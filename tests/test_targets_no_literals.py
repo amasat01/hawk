@@ -15,7 +15,7 @@ import hawk
 #: ``(file relative to hawk/, literal)``: a site that cannot read a row, and why.
 ALLOWED: dict[tuple[str, str], str] = {}
 
-NAMES = ("cuda", "host")
+NAMES = ("cuda", "host", "metal")
 
 
 def _hits():

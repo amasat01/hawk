@@ -158,10 +158,10 @@ def test_unknown_target_message_names_c(tmp_path):
     with pytest.raises(HawkError) as err:
         build(K.drag, tmp_path / "u", targets=("device",))
     assert str(err.value) == (
-        "unknown target 'device': the valid targets are 'cuda', 'host' and 'c' "
+        "unknown target 'device': the valid targets are 'cuda', 'host', 'c' and 'metal' "
         "('cuda' builds for the GPU, 'host' for the CPU, 'c' a standalone MISRA C "
-        "unit for an embedded build); pass targets=('cuda',), targets=('host',) "
-        "or targets=('c',)")
+        "unit for an embedded build, 'metal' MSL source for an Apple GPU); pass "
+        "targets=('cuda',), targets=('host',), targets=('c',) or targets=('metal',)")
 
 
 def test_no_target_is_refused(tmp_path, cache_dir, fresh):

@@ -199,6 +199,9 @@ def plugins(bundle: Bundle, *, device_loader=None) -> dict:
         if registry is not None and entry_of(art, ENTRY_DEVICE):
             loaded = registry[art.name]
             entries["device_function"] = loaded.fn.kernel.ptr
+            # the eagle backend that runs the function: the device row's
+            entries["device_backend"] = next(TARGETS[t].backend for t in art.entries
+                                             if TARGETS[t].entry == ENTRY_DEVICE)
             keep += [registry, loaded]
         out[art.name] = SimpleNamespace(name=art.name, _keepalive=tuple(keep),
                                         sidecar=MappingProxyType(art.sidecar), bundle_plugins=out,

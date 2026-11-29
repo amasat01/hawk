@@ -249,7 +249,9 @@ def _unit_key(names, walk_digests, declarations, *, targets, smode, kind, define
                   if embedded_profile else ""),
                  ("source_digests:" + "\x00".join(str(d) for d in source_digests)
                   if exported else ""),
-                 ("c_core:" + _c_core_version() if exported else "")):
+                 ("c_core:" + _c_core_version() if exported else ""),
+                 ("msl_core:" + _msl_core_version()
+                  if any(r.compile is None and r.entry is not None for r in rows) else "")):
         h.update(part.encode("utf-8"))
         h.update(b"\0")
     if any(g > 1 for g in groups):
@@ -268,6 +270,14 @@ def declaration_digest(kernel) -> str:
     return hashlib.sha256(repr(sorted(
         (name, p) for name, p in planes.items()
         if isinstance(p, Plane))).encode("utf-8")).hexdigest()
+
+
+def _msl_core_version() -> str:
+    """``aether_dsc.msl_core.MSL_VERSION``, read at call time: the core a unit of MSL source (``metal``) inlines,
+    a term of its unit key."""
+    from aether_dsc import msl_core
+
+    return msl_core.MSL_VERSION
 
 
 def _c_core_version() -> str:

@@ -357,15 +357,33 @@ def _native(targets) -> tuple:
 
 
 def _exported(targets) -> tuple:
-    """The targets whose row is written whole and never compiled."""
+    """The targets whose row is written whole and never compiled by hawk."""
     return tuple(t for t in targets if TARGETS[t].compile is None)
 
 
+def _described(targets) -> tuple:
+    """The targets the manifest and the sidecar describe: every row eagle enters. A compiled row, and a row of
+    source eagle's backend compiles at load (``metal``)."""
+    return tuple(t for t in targets if TARGETS[t].entry is not None)
+
+
 def _lead(entries) -> str:
-    """The compiled entry a manifest plugin names: the device object when the
-    unit has one, else the first compiled."""
-    native = _native(entries)
-    return next((t for t in native if TARGETS[t].entry == ENTRY_DEVICE), native[0])
+    """The entry a manifest plugin names: the device unit when there is one, else the first described."""
+    described = _described(entries)
+    return next((t for t in described if TARGETS[t].entry == ENTRY_DEVICE), described[0])
+
+
+def _refuse_rows(name: str, smode, targets) -> None:
+    """Refuse, before anything is built, a row asked for in a scalar mode it does not build, and two device
+    rows in one bundle (a kernel has one device entry)."""
+    for t in targets:
+        modes = TARGETS[t].modes
+        if modes is not None and smode.id not in modes:
+            raise HawkError(f"{name!r}: {t!r} builds {' and '.join(modes)} only; build it with mode={modes[0]!r}")
+    devices = [t for t in targets if TARGETS[t].entry == ENTRY_DEVICE]
+    if len(devices) > 1:
+        raise HawkError(f"{name!r}: {' and '.join(repr(t) for t in devices)} are both device targets, and a "
+                        "kernel has one device entry; build each in its own bundle")
 
 
 def _refuse_cells_off_device(name: str, smode, targets) -> None:
@@ -498,6 +516,16 @@ class _ExportResult:
     closure: tuple = ()
 
 
+def _source_part(row, source) -> tuple:
+    """A loaded-source target's share of a draft (``metal``): the unit, checked by its exporter (a compile with
+    the toolchain when there is one), as the one file eagle's backend compiles at load. Returns
+    ``(result, files)``."""
+    checks = row.export.check(source)
+    blob = _blob(source.text)
+    result = _ExportResult(hashlib.sha256(blob).hexdigest(), False, float(checks.get("seconds", 0.0)))
+    return result, [_File(f"{source.name}{row.artifact}", _digest_bytes(blob), blob=blob)]
+
+
 def _export_part(row, source, profile) -> tuple:
     """An exported target's share of a draft: the audit and the toolchain
     checks (any finding refuses, before anything is written), then the report
@@ -599,7 +627,7 @@ def _local_memory(name: str, entries: dict, lead: str) -> tuple | None:
     ``source`` is ``"ptxas"`` (the compiler's stack frame of a CUBIN, the real number) or ``"ptx"``
     (the local depots the PTX declares: ptxas can only shrink them, so it is a ceiling). ``None`` for a
     unit with no device object."""
-    if TARGETS[lead].entry != ENTRY_DEVICE:
+    if TARGETS[lead].compile != GPU:
         return None
     result, _, _, fmt = entries[lead]
     if result.ptxas:
@@ -721,18 +749,22 @@ def _draft(kernel, sources, *, name, smode, kind, defines, cache_dir, device_arc
     report = None
     for target in _exported(targets):
         row = TARGETS[target]
-        result, report, part = _export_part(
-            row, sources[target], embedded_profile if embedded_profile is not None
-            else row.export.EmbeddedProfile())
+        if row.entry is not None:          # source eagle's backend compiles at load: one file, no report
+            result, part = _source_part(row, sources[target])
+        else:
+            result, report, part = _export_part(
+                row, sources[target], embedded_profile if embedded_profile is not None
+                else row.export.EmbeddedProfile())
         files += part
         entries[target] = (result, f"{name}{row.artifact}", f"{name}{row.source}",
                            row.format)
-    if not native:
+    described = _described(targets)
+    if not described:
         return _Draft(name, report, f"{name}.embedded.json", entries, tuple(files))
 
     lead = _lead(entries)
     meta = _sidecar(
-        kernel, name=name, smode=smode, kind=kind, native=native,
+        kernel, name=name, smode=smode, kind=kind, native=described,
         # The real format: the detected device format when a device object
         # was built, else the first compiled one — mirrors build_bundle's
         # manifest-entry choice so the sidecar and manifest never disagree.
@@ -740,7 +772,7 @@ def _draft(kernel, sources, *, name, smode, kind, defines, cache_dir, device_arc
         box=getattr(sources[lead], "box", None),
         block=block if any(TARGETS[t].compile == GPU for t in native) else None,
         ptxas=(_resource_report(kernel, entries[lead][0].ptxas, smode.id, resolved_arch)
-               if TARGETS[lead].entry == ENTRY_DEVICE else None),
+               if TARGETS[lead].compile == GPU else None),
         local=_local_memory(name, entries, lead),
         wide=_wide_with_class({**_wide.walk_record(kernel.walk), **_wide.walk_record(kernel.one_step.walk)} if getattr(kernel, "one_step", None) is not None
                               else _wide.walk_record(kernel.walk), resolved_arch),
@@ -808,7 +840,7 @@ def _artifact_of(draft: _Draft, directory: Path) -> Artifact:
                       result.key, result.hit, result.seconds,
                       tuple(result.closure),
                       directory / f"{draft.name}.embedded.json"
-                      if TARGETS[target].compile is None else None)
+                      if TARGETS[target].compile is None and TARGETS[target].entry is None else None)
         for target, (result, art_name, src_name, _fmt) in draft.entries.items()
     }
     return Artifact(draft.name, directory, directory / draft.sidecar_name,
@@ -1429,6 +1461,7 @@ def build_bundle(kernels, directory, *, mode: str = "float64",
     names = [name or k.name for k in kernels]
     _refuse_targets(names[0] if names else "", targets)
     _refuse_cells_off_device(names[0] if names else "", smode, targets)
+    _refuse_rows(names[0] if names else "", smode, targets)
     native = _native(targets)
     exported = _exported(targets)
     if exported and embedded_profile is None:
@@ -1541,9 +1574,9 @@ def build_bundle(kernels, directory, *, mode: str = "float64",
                      embedded_profile=embedded_profile, split=split.get(n), block=block)
               for k, n, kd, d in zip(kernels, names, kinds, per_kernel_derivative)]
     files = tuple(f for d in drafts for f in d.files)
-    # The manifest describes the NATIVE targets only; a unit built for the
+    # The manifest describes the rows eagle enters; a unit built for the
     # standalone C target alone has nothing for eagle to load and writes none.
-    doc = _manifest_of(drafts) if native else None
+    doc = _manifest_of(drafts) if _described(targets) else None
     if doc is not None:
         manifest_blob = _blob(json.dumps(doc, indent=2) + "\n")
         files += (_File("manifest.json", _digest_bytes(manifest_blob),
