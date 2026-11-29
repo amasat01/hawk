@@ -173,3 +173,24 @@ def test_scatter_adds_into_shared_rows_atomically():
 
 if os.environ.get("HAWK_METAL_PRINT"):        # pragma: no cover - a debugging aid
     print(render(K.drag).text)
+
+
+def _many_params(count):
+    """A kernel with ``count`` uniforms and one output: ``count + 1`` argument-table entries."""
+    import hawk
+    from hawk import Mutable, Param, Scalar
+
+    from raptor.flow import exec_source
+
+    names = [f"p{i}" for i in range(count)]
+    scope = {"hawk": hawk, "Mutable": Mutable, "Param": Param, "Scalar": Scalar}
+    exec_source(f"def wide({', '.join(f'{n}: Param' for n in names)}, y: Mutable[Scalar]):\n"
+                f"    y = {' + '.join(names)}\n", scope)
+    return hawk.kernel(scope["wide"])
+
+
+def test_an_argument_table_metal_cannot_bind_is_refused_by_name():
+    # Metal binds 31 argument slots; the backend takes three (base, count, n_samples), the kernel 28
+    render(_many_params(26))                     # 26 uniforms + y and its length: 28
+    with pytest.raises(HawkError, match=r"takes 29 argument slots.*Metal binds 28"):
+        render(_many_params(27))

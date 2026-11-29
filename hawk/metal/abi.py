@@ -40,6 +40,9 @@ _ELEM = {"f64": "hawk_real_t", "f32": "hawk_real_t", "i32": "hawk_int_t", "i64":
          "int32": "int32_t", "uint32": "uint32_t", "bool": "uint8_t"}
 #: Roles addressed through the sample pitch: one buffer, no length.
 _PITCHED = ("out", "vec_in", "mat_in")
+#: Metal's argument table: buffer indices 0..30. The backend takes the last three (base, count, n_samples).
+METAL_SLOTS = 31
+KERNEL_SLOTS = METAL_SLOTS - 3
 
 #: The C target's type names and literal macros, in MSL.
 _SCALARS = """\
@@ -122,6 +125,15 @@ def _bindings(table: list[dict], body: str) -> list[str]:
     return lines
 
 
+def refuse_unbindable(name: str, table: list[dict]) -> None:
+    """Refuse, by name, an argument table larger than Metal binds (:data:`KERNEL_SLOTS` for the kernel)."""
+    if len(table) > KERNEL_SLOTS:
+        raise HawkError(f"{name!r}: the kernel takes {len(table)} argument slots (a uniform or a pitched plane "
+                        f"one, any other plane two: its buffer and length), and Metal binds {KERNEL_SLOTS} beside "
+                        "the partition; the metal target refuses it. Pass related numbers as one table, or split "
+                        "the kernel")
+
+
 def _entry(name: str, table: list[dict], body: str) -> str:
     args = [f"{p['decl']} [[buffer({k})]]" for k, p in enumerate(table)]
     k = len(table)
@@ -194,8 +206,9 @@ def tu_text(name: str, sidecar_walk, mode, body: str, writer) -> str:
     kernel's argument table); ``body`` the body rendered through ``writer``."""
     from .. import __version__
 
-    helpers, _order = helper_closure(writer)
     table = params(sidecar_walk)
+    refuse_unbindable(name, table)
+    helpers, _order = helper_closure(writer)
     kernel = _entry(name, table, body)
     code = "\n\n".join(t for t in (helpers, kernel) if t)
     # a helper's call into the C core is the MSL core's function of the same stem
