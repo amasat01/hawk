@@ -70,3 +70,25 @@ def test_the_traced_kernel_declares_one_state_in_and_one_state_out(example):
     assert roles["x"] == "vec_in" and roles["x_next"] == "mutable"
     assert roles["w1"] == roles["b1"] == roles["w2"] == roles["b2"] == "lookup"
     assert roles["dt"] == "uniform"
+
+
+def _metal_available() -> bool:
+    try:
+        from eagle import _core
+
+        return bool(_core.cuda_backend("metal")["loaded"]) and _core.device_count(backend="metal") > 0
+    except Exception:
+        return False
+
+
+@pytest.mark.skipif(not _metal_available(), reason="eagle's Metal backend or an Apple GPU is not available")
+def test_the_device_arm_runs_on_an_apple_gpu(example):
+    """On a Mac, ``--device`` steps the rollout on the Apple GPU through eagle's Metal backend, and it agrees
+    with the torch eager rollout and beats the two-body model, as the CPU arm does."""
+    pytest.importorskip("torch")
+    results = example.run_demo(steps=40, batch=256, seed=0, target="device", verbose=False)
+
+    assert results["target"] == "metal"
+    assert results["exec_targets"] == ["device"]
+    assert results["match"] <= example.MATCH_TOL
+    assert results["hybrid_error"] < example.ERROR_RATIO * results["two_body_error"]

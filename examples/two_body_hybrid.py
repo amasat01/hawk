@@ -9,6 +9,8 @@ a small tanh network is trained in torch to predict exactly the missing piece of
 the acceleration. hawk then traces ONE kernel that performs a whole RK4 step
 with that network evaluated inline, compiles it, and eagle runs the compiled
 kernel over the whole batch -- on CPU threads, or as a replayed CUDA graph.
+On a Mac, ``--device`` runs it on the Apple GPU through eagle's Metal backend,
+one launch per step on arrays that stay on the GPU.
 
 Run it with ``python examples/two_body_hybrid.py --host`` (CPU) or
 ``--device`` (GPU).
@@ -386,6 +388,56 @@ def run_device(bundle, state: np.ndarray, weights: dict, dt: float,
     return cp.asnumpy(buffers[0]), elapsed
 
 
+def run_metal(bundle, state: np.ndarray, weights: dict, dt: float,
+              steps: int) -> tuple:
+    """Run the rollout on the Apple GPU through eagle's Metal backend.
+
+    A Metal plan has no captured graph and no bound launch yet, so each step
+    is one ``plan.run``; the state, its ping-pong partner and the weight tables
+    are eagle arrays on ``metal:0`` and stay there, so the data decides that
+    every step runs on the GPU.
+    """
+    import eagle.exec as eexec
+    from eagle import arrays
+    from eagle import plan as eplan
+    from eagle.registry import load_manifest
+    from hawk.artifact import plugins
+
+    def on_gpu(a):
+        return arrays.asarray(np.ascontiguousarray(a, dtype=np.float32), None, "metal:0")
+
+    batch = state.shape[1]
+    buffers = [on_gpu(state), arrays.zeros((4, batch), "float32", "metal:0")]
+    tables = {name: on_gpu(weights[name]) for name in ("w1", "b1", "w2", "b2")}
+    plan = eplan.plan(plugins(bundle, device_loader=load_manifest)[KERNEL_NAME],
+                      structure=eexec.DeviceKernel)
+    # One step first, so the timed loop measures a warm pipeline; it writes the
+    # partner buffer only, which the rollout overwrites before reading it.
+    plan.run(x=buffers[0], x_next=buffers[1], dt=dt, **tables)
+
+    start = time.perf_counter()
+    for step in range(steps):
+        plan.run(x=buffers[step % 2], x_next=buffers[(step + 1) % 2], dt=dt, **tables)
+    elapsed = time.perf_counter() - start
+    return np.asarray(buffers[steps % 2].get()), elapsed
+
+
+def _gpu_target() -> str:
+    """hawk's device row for this machine's GPU: the first whose eagle backend sees a device (Metal on a Mac)."""
+    from eagle import _core
+    from hawk.targets import ENTRY_DEVICE, TARGETS
+
+    for target, row in TARGETS.items():
+        if row.entry != ENTRY_DEVICE:
+            continue
+        try:
+            if _core.device_count(backend=row.backend) > 0:
+                return target
+        except Exception:      # that backend is not installed here
+            continue
+    raise SystemExit("--device: no GPU backend of eagle sees a device here; run with --host")
+
+
 # --------------------------------------------------------------------------- #
 # The demo itself.
 # --------------------------------------------------------------------------- #
@@ -396,13 +448,19 @@ def run_demo(steps: int = 200, batch: int = 1024, dt: float = 0.01,
     state = seed_states(batch, seed)
     weights = train_correction(seed)
 
-    targets = ("host",) if target == "host" else ("cuda",)
+    from hawk.targets import TARGETS
+
+    gpu = None if target == "host" else _gpu_target()
+    targets = ("host",) if target == "host" else (gpu,)
     with tempfile.TemporaryDirectory() as tmpdir:
         where = pathlib.Path(build_dir or tmpdir) / "two_body_hybrid"
         bundle = build_artifact(where, targets)
         manifest = check_manifest(bundle)
         if target == "host":
             final, elapsed = run_host(bundle, state, weights, dt, steps)
+        elif TARGETS[gpu].format == "msl":
+            target = "metal"
+            final, elapsed = run_metal(bundle, state, weights, dt, steps)
         else:
             final, elapsed = run_device(bundle, state, weights, dt, steps)
 

@@ -122,6 +122,27 @@ def test_the_device_arm_matches_torch_and_zero_copy_holds(example):
     assert results["behavioural_ok"] is True
 
 
+def _metal_available() -> bool:
+    try:
+        from eagle import _core
+
+        return bool(_core.cuda_backend("metal")["loaded"]) and _core.device_count(backend="metal") > 0
+    except Exception:
+        return False
+
+
+@pytest.mark.skipif(not _metal_available(), reason="eagle's Metal backend or an Apple GPU is not available")
+def test_the_device_arm_runs_on_an_apple_gpu(example):
+    """On a Mac, ``--device`` runs on the Apple GPU through eagle's Metal backend, checked as the host arm is:
+    the float64 finite difference (and torch on the CPU when it is installed)."""
+    results = example.run_demo(batch=4096, dt=0.02, seed=0, target="device", verbose=False)
+
+    assert results["target"] == "metal"
+    assert results["exec_targets"] == ["device"]
+    assert results["vjp_fd_rel_err"] <= example.REL_TOL
+    assert results["jvp_fd_rel_err"] <= example.REL_TOL
+
+
 def test_a_wrong_cotangent_fails_the_same_agreement_check(example):
     """NON-VACUITY: the finite-difference agreement check this example uses
     must be able to say "no". Re-running it with the vjp/jvp cotangent and

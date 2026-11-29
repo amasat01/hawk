@@ -28,7 +28,10 @@ torch CUDA tensors through ``eagle.to_cupy`` (zero-copy, as in
 gradients back from torch's own storage, asserting pointer identity the same
 way. The host arm (``--host``) needs no GPU, cupy or torch: its reference is
 the float64 finite difference alone (torch, if importable, adds an optional
-CPU cross-check).
+CPU cross-check). On a Mac, ``--device`` runs on the Apple GPU through
+eagle's Metal backend: the planes are eagle arrays on ``metal:0`` and the
+checks are the host arm's (the float64 finite difference, and torch on the
+CPU when it is installed); torch CUDA, cupy and the timing are CUDA's.
 
 ``--device`` also times, per call: hawk's vjp kernel against
 ``torch.autograd.grad`` (forward + backward, which is what torch must do for
@@ -350,10 +353,17 @@ def run_host(bundle, state: np.ndarray, dt: float, seed: int = 1) -> dict:
         "torch_available": False,
     }
 
+    result.update(_torch_cpu_errors(x32, v32, t32, dt, bar_x, dot_next))
+    return result
+
+
+def _torch_cpu_errors(x32, v32, t32, dt, bar_x, dot_next) -> dict:
+    """The OPTIONAL torch-CPU cross-check of ``bar_x``/``dot_next``: ``{"torch_available": False}``
+    without torch."""
     try:
         import torch
     except ImportError:
-        return result
+        return {"torch_available": False}
 
     def rhs_t(s, dt_):
         r2 = s[0] * s[0] + s[1] * s[1]
@@ -375,12 +385,73 @@ def run_host(bundle, state: np.ndarray, dt: float, seed: int = 1) -> dict:
     with torch.no_grad():
         x0 = torch.from_numpy(x32.copy())
         _out2, torch_dot_next = torch.func.jvp(lambda xx: step_t(xx, dt), (x0,), (tt,))
-    result.update({
+    return {
         "torch_available": True,
         "vjp_torch_rel_err": _max_rel_norm(bar_x, torch_bar_x),
         "jvp_torch_rel_err": _max_rel_norm(dot_next, torch_dot_next.numpy()),
-    })
-    return result
+    }
+
+
+# --------------------------------------------------------------------------- #
+# The Metal arm: eagle arrays on the Apple GPU, the host arm's checks.
+# --------------------------------------------------------------------------- #
+def run_metal(bundle, state: np.ndarray, dt: float, seed: int = 1) -> dict:
+    """Run the primal, vjp and jvp kernels on the Apple GPU through eagle's
+    Metal backend: every plane is an eagle array on ``metal:0`` and the
+    data decides that the run is the device plan's. The checks are the host
+    arm's: the float64 finite difference, and torch on the CPU when it is
+    installed."""
+    import eagle.exec as eexec
+    from eagle import arrays
+    from eagle import plan as eplan
+    from eagle.registry import load_manifest
+    from hawk.artifact import plugins
+
+    names = _plane_names()
+    batch = state.shape[1]
+    rng = np.random.default_rng(seed)
+    x32 = np.ascontiguousarray(state, dtype=np.float32)
+    v32 = rng.normal(size=(4, batch)).astype(np.float32)
+    t32 = rng.normal(size=(4, batch)).astype(np.float32)
+
+    built = plugins(bundle, device_loader=load_manifest)
+    _assert_plane_roles(built[VJP_NAME], {names.bar_out: "vec_in", names.bar_wrt: "mutable"})
+    _assert_plane_roles(built[JVP_NAME], {names.dot_wrt: "vec_in", names.dot_out: "mutable"})
+    plan_p, plan_v, plan_j = (eplan.plan(built[n], structure=eexec.DeviceKernel)
+                              for n in (KERNEL_NAME, VJP_NAME, JVP_NAME))
+
+    def on_gpu(a):
+        return arrays.asarray(a, None, "metal:0")
+
+    x, v, t = on_gpu(x32), on_gpu(v32), on_gpu(t32)
+    x_next, bar_x, dot_next = (arrays.zeros(x32.shape, "float32", "metal:0") for _ in range(3))
+    plan_p.run(x=x, dt=dt, x_next=x_next)
+    plan_v.run(**{"x": x, "dt": dt, names.bar_out: v, names.bar_wrt: bar_x})
+    plan_j.run(**{"x": x, "dt": dt, names.dot_wrt: t, names.dot_out: dot_next})
+    bar_x, dot_next = np.asarray(bar_x.get()), np.asarray(dot_next.get())
+
+    vjp_fd_rel_err, jvp_fd_rel_err = _fd_directional_errors(
+        state.astype(np.float64), dt, v32, t32, bar_x, dot_next)
+    return {"batch": batch, "dt": dt, "state": state, "v32": v32, "t32": t32,
+            "bar_x": bar_x, "dot_next": dot_next,
+            "vjp_fd_rel_err": vjp_fd_rel_err, "jvp_fd_rel_err": jvp_fd_rel_err,
+            **_torch_cpu_errors(x32, v32, t32, dt, bar_x, dot_next)}
+
+
+def _gpu_target() -> str:
+    """hawk's device row for this machine's GPU: the first whose eagle backend sees a device (Metal on a Mac)."""
+    from eagle import _core
+    from hawk.targets import ENTRY_DEVICE, TARGETS
+
+    for target, row in TARGETS.items():
+        if row.entry != ENTRY_DEVICE:
+            continue
+        try:
+            if _core.device_count(backend=row.backend) > 0:
+                return target
+        except Exception:      # that backend is not installed here
+            continue
+    raise SystemExit("--device: no GPU backend of eagle sees a device here; run with --host")
 
 
 # --------------------------------------------------------------------------- #
@@ -677,6 +748,13 @@ def run_sweep(dt: float = 0.01, seed: int = 0, build_dir=None, reps: int = 1) ->
 # --------------------------------------------------------------------------- #
 # The demo itself.
 # --------------------------------------------------------------------------- #
+def _row_format(target: str) -> str:
+    """The manifest format hawk's ``target`` row builds (``msl``: Metal source)."""
+    from hawk.targets import TARGETS
+
+    return TARGETS[target].format
+
+
 def run_demo(batch: int | None = None, dt: float = 0.01, seed: int = 0,
             target: str = "host", reps: int = 3, build_dir=None,
             verbose: bool = True) -> dict:
@@ -685,13 +763,18 @@ def run_demo(batch: int | None = None, dt: float = 0.01, seed: int = 0,
         batch = 65536 if target == "device" else 1024
 
     state = seed_states(batch, seed)
-    targets = ("host",) if target == "host" else ("cuda",)
+    gpu = None if target == "host" else _gpu_target()
+    targets = ("host",) if target == "host" else (gpu,)
     with tempfile.TemporaryDirectory() as tmpdir:
         where = pathlib.Path(build_dir or tmpdir) / "autodiff_vs_torch"
         bundle = build_artifact(where, targets)
         manifest = check_manifest(bundle)
         if target == "host":
             arm = run_host(bundle, state, dt)
+            timing = None
+        elif _row_format(gpu) == "msl":
+            target = "metal"
+            arm = run_metal(bundle, state, dt)
             timing = None
         else:
             arm = run_device(bundle, state, dt)
@@ -708,7 +791,7 @@ def run_demo(batch: int | None = None, dt: float = 0.01, seed: int = 0,
     assert results["jvp_fd_rel_err"] <= REL_TOL, (
         f"jvp vs float64 FD: max relative error {results['jvp_fd_rel_err']:.3e}, "
         f"tolerance {REL_TOL:.0e}")
-    if target == "host":
+    if target in ("host", "metal"):
         if results["torch_available"]:
             assert results["vjp_torch_rel_err"] <= REL_TOL
             assert results["jvp_torch_rel_err"] <= REL_TOL
@@ -741,7 +824,7 @@ def report(results: dict) -> None:
           f"{results['vjp_fd_rel_err']:.3e} (tolerance {REL_TOL:.0e})")
     print(f"jvp vs float64 FD ({FD_SAMPLES} samples): max relative error = "
           f"{results['jvp_fd_rel_err']:.3e} (tolerance {REL_TOL:.0e})")
-    if results["target"] == "host":
+    if results["target"] in ("host", "metal"):
         if results["torch_available"]:
             print(f"vjp vs torch.autograd.grad (CPU): max relative error = "
                   f"{results['vjp_torch_rel_err']:.3e} (tolerance {REL_TOL:.0e})")
