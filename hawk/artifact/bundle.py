@@ -62,7 +62,7 @@ from ..ir import wide as _wide
 from ..ir.split import stages as _split_stages
 from ..ir import split as _split
 from ..ir.team import PARTIAL
-from ..targets import DEFAULT_TARGETS, ENTRY_DEVICE, ENTRY_HOST, GPU, TARGETS
+from ..targets import DEFAULT_TARGETS, ENTRY_DEVICE, ENTRY_HOST, GPU, TARGETS, default_targets
 from ..targets.cards import build_arch
 from ..types import Slot, TensorType
 from . import layout as _layout
@@ -957,7 +957,7 @@ def _resolve_bundle_kind(names: list, kernels: list, explicit_kind):
 
 
 # -- The public entry points. ----------------------------------------------- #
-def build(kernel, directory, *, mode: str = "float64", targets=DEFAULT_TARGETS,
+def build(kernel, directory, *, mode: str = "float64", targets=None,
           kind=None, layout_sizes_override=None, defines=(), cache_dir=None,
           device_arch: str = "", name: str | None = None,
           derivative: dict | None = None, host_profile: str = "",
@@ -985,6 +985,7 @@ def build(kernel, directory, *, mode: str = "float64", targets=DEFAULT_TARGETS,
     Refuses a ``segmented`` dispatch, which needs K artifacts: call
     :func:`build_bundle` with ``[kernel]`` instead."""
     name = name or kernel.name
+    targets = default_targets(getattr(mode, "id", mode)) if targets is None else tuple(targets)
     kind, kernel, smode, sources = _emitted(kernel, name, mode, kind, targets, device_arch, layout_sizes_override,
                                             literal_table, embedded_profile, "build() publishes", "build_bundle")
     directory = Path(directory)
@@ -1379,7 +1380,7 @@ def _manifest_of(drafts) -> dict:
 
 @_routed
 def build_bundle(kernels, directory, *, mode: str = "float64",
-                 targets=DEFAULT_TARGETS, kind=None, layout_sizes_override=None,
+                 targets=None, kind=None, layout_sizes_override=None,
                  defines=(), cache_dir=None, device_arch: str = "",
                  name: str | None = None,
                  derivative: Mapping[str, str] | None = None,
@@ -1457,7 +1458,7 @@ def build_bundle(kernels, directory, *, mode: str = "float64",
     kernels = list(kernels)
     smode = scalar_mode(mode)
     directory = Path(directory)
-    targets = tuple(targets)
+    targets = default_targets(smode.id) if targets is None else tuple(targets)
     names = [name or k.name for k in kernels]
     _refuse_targets(names[0] if names else "", targets)
     _refuse_cells_off_device(names[0] if names else "", smode, targets)

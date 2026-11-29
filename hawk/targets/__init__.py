@@ -16,6 +16,7 @@ compiler is exported, not built. Adding a target is adding a row to
 
 from __future__ import annotations
 
+import sys
 from dataclasses import dataclass
 
 from .. import embedded, metal
@@ -49,8 +50,9 @@ class Target:
     manifest format, ``about`` the words that say what the row builds, and
     ``features`` the names from :data:`FEATURES` it builds (plus ``vectorise``
     when its loop over samples may be vectorised). ``backend`` is the eagle
-    backend kind that runs a device entry, and ``modes`` the scalar modes the
-    row builds (``None``: both)."""
+    backend kind that runs a device entry, ``modes`` the scalar modes the
+    row builds (``None``: both), and ``platforms`` the ``sys.platform`` values
+    it is a default target on (``None``: every one)."""
 
     id: str
     about: str
@@ -65,20 +67,31 @@ class Target:
     export: object = None
     backend: str | None = None
     modes: tuple | None = None
+    platforms: frozenset | None = None
 
 
 TARGETS: dict[str, Target] = {t.id: t for t in (
     Target("cuda", "builds for the GPU", AETHER, CUDA, GPU, ENTRY_DEVICE, "ptx",
-           ".ptx", ".cu", frozenset(FEATURES), backend="cuda"),
+           ".ptx", ".cu", frozenset(FEATURES), backend="cuda", platforms=frozenset({"linux", "win32"})),
     Target("host", "for the CPU", AETHER, HOST, CPU, ENTRY_HOST, "host",
            ".so", ".cpp", frozenset(FEATURES) | {"vectorise"}),
     Target("c", "a standalone MISRA C unit for an embedded build", CWriter, None,
            None, None, "c", ".h", ".c", frozenset({"linalg"}), export=embedded),
     Target("metal", "MSL source for an Apple GPU", MslWriter, None,
            None, ENTRY_DEVICE, "msl", ".metal", ".metal", frozenset({"linalg"}), export=metal,
-           backend="metal", modes=("float32",)),
+           backend="metal", modes=("float32",), platforms=frozenset({"darwin"})),
 )}
 
-#: What ``build`` builds when ``targets`` is not given: every row with a compiler (``metal`` is asked for by
-#: name: it builds float32 only).
+#: The rows hawk compiles: what :func:`~hawk.artifact.emit_source` emits when ``targets`` is not given.
 DEFAULT_TARGETS = tuple(t for t, row in TARGETS.items() if row.compile is not None)
+
+
+def default_targets(mode: str = "float64") -> tuple:
+    """What ``build`` builds when ``targets`` is not given, for a ``mode`` build here: every row eagle enters that
+    is a default on this platform (``sys.platform``) and builds ``mode``. On Linux that is ``cuda`` and ``host``;
+    on a Mac ``host``, and ``metal`` for a float32 build (Metal has no float64, and there is no CUDA on macOS)."""
+    mode = getattr(mode, "id", mode)
+    return tuple(t for t, row in TARGETS.items()
+                 if row.entry is not None
+                 and (row.platforms is None or sys.platform in row.platforms)
+                 and (row.modes is None or mode in row.modes))
