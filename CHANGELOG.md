@@ -2,6 +2,12 @@
 
 Releases after 0.6.5 are on [GitHub](https://github.com/amasat01/hawk/releases): the notes are the pull request body.
 
+## 0.7.9 (unreleased)
+
+### Fixed
+
+- A damaged file in the compile cache (truncated, emptied or overwritten) was served as a hit on every later build, so the same load error came back until the entry was deleted by hand. The cache now records each compiled file's digest and rebuilds an entry that no longer matches. Entries written by earlier releases carry no digest and are built once more.
+
 ## 0.7.8 (2026-11-17)
 
 ### Fixed
