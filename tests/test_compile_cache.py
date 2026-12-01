@@ -89,12 +89,14 @@ function at all)::
 
 from __future__ import annotations
 
+import ctypes
 import json
 
 import pytest
 
 from hawk.compile import (
     CompileOptions,
+    _reset_artifact_memo,
     cache_stats,
     compile_source,
     lookup_key,
@@ -326,6 +328,29 @@ def test_include_path_shadowing_is_the_DOCUMENTED_false_hit(tree):
         "documentation is now wrong and must be updated with the mechanism"
     )
     assert second.key == first.key
+
+
+@pytest.mark.parametrize("damage", [lambda b: b[:len(b) // 2], lambda b: b"", lambda b: bytes(len(b) + 1)],
+                         ids=["truncated", "emptied", "overwritten"])
+def test_a_damaged_artifact_is_a_miss_and_is_rebuilt(tree, damage):
+    first, _ = _compile(tree)
+    built = first.artifact.read_bytes()
+    first.artifact.write_bytes(damage(built))
+    _reset_artifact_memo()                          # a new process: only the disk answers
+    second, answer = _compile(tree)
+    assert answer == "miss" and second.key == first.key
+    assert second.artifact.stat().st_size == len(built)
+    assert ctypes.CDLL(str(second.artifact)).hawk_cache_probe() == 1
+
+
+def test_a_record_that_does_not_vouch_for_its_artifact_is_a_miss(tree):
+    result, _ = _compile(tree)
+    target = result.artifact.parent / "validity.json"
+    record = json.loads(target.read_text())
+    del record["artifact_digest"]                   # as an earlier hawk wrote it
+    target.write_text(json.dumps(record))
+    _reset_artifact_memo()
+    assert _compile(tree)[1] == "miss"
 
 
 def test_the_key_and_the_record_never_mention_mtime(tree):

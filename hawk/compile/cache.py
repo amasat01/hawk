@@ -396,8 +396,9 @@ class Cache:
         return self.root / key[:2] / key
 
     def check(self, key: str, *, payload_digest: str | None = None) -> bool:
-        """Is the entry at ``key`` valid? Absent record or missing
-        artifact => ``False``.
+        """Is the entry at ``key`` valid? An absent record, or an artifact that
+        is missing or no longer holds the bytes the record was written for, =>
+        ``False``: a damaged entry is rebuilt, never handed to a loader.
 
         Two validity rules, by what the stored record carries: no
         ``payload_digest`` field (the nvcc/g++ path) re-hashes the
@@ -415,8 +416,11 @@ class Cache:
             data = json.loads(record.read_text())
         except (OSError, ValueError):                        # pragma: no cover
             return False
-        artifact = slot / data.get("artifact", "")
-        if not artifact.is_file():
+        # The same size+mtime-then-content rule as the closure's: a record with
+        # no digest for its artifact cannot vouch for it.
+        wanted = data.get("artifact_digest")
+        if wanted is None or not closure_unchanged(
+                ((str(slot / data["artifact"]), wanted),), (data["artifact_sig"],)):
             return False
         recorded_payload_digest = data.get("payload_digest")
         if recorded_payload_digest is not None:
@@ -431,7 +435,8 @@ class Cache:
     def store(self, key: str, *, artifact: Path, closure, meta: dict) -> None:
         """Write the validity record for ``key`` beside the artifact,
         atomically (:func:`write_atomic`): written AFTER the artifact is in
-        place, so a reader that finds a record finds a whole artifact."""
+        place, so a reader that finds a record finds a whole artifact. The
+        record holds the artifact's digest, which :meth:`check` holds it to."""
         slot = self.slot(key)
         slot.mkdir(parents=True, exist_ok=True)
         pairs = validity_digest(closure)
@@ -442,8 +447,11 @@ class Cache:
                 sigs.append([st.st_size, st.st_mtime_ns])
             except OSError:
                 sigs.append([-1, -1])
+        built = os.stat(artifact)
         write_atomic(slot / "validity.json", json.dumps({
             "artifact": artifact.name,
+            "artifact_digest": digest_file(artifact),
+            "artifact_sig": [built.st_size, built.st_mtime_ns],
             "closure": [list(pair) for pair in pairs],
             "sigs": sigs,
             **meta,
