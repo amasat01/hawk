@@ -897,11 +897,10 @@ mod tests {
     }
 
     /// Oracle: the structure of the text the writers state for a group by key: the two pointers over the made planes, one loop over
-    /// the groups of the call, the run of each group from the starts, and each lane read through the order. The device refuses the
-    /// group by name.
+    /// the groups of the call, the run of each group from the starts, and each lane read through the order. The device's block
+    /// states the same runs and leaves alone a run longer than the group states.
     #[test]
-    fn a_key_group_is_written_over_the_runs_of_the_order_on_the_host_and_refused_by_name_on_the_device(
-    ) {
+    fn a_key_group_is_written_over_the_runs_of_the_order_of_its_lanes_on_the_host_and_the_device() {
         let (ctx, group) = loaded(&keyed(TILE));
         let request = request_for("keyed", group, &[], Target::Host);
         let answer = lower(&TestHost, ctx, &request.to_json(), &shipped());
@@ -922,16 +921,21 @@ mod tests {
 
         let (ctx, group) = loaded(&keyed(TILE));
         let request = request_for("keyed", group, &[], Target::Device);
-        let why = lower(&TestDevice, ctx, &request.to_json(), &shipped())
-            .map(|_| ())
-            .expect_err("a refusal");
+        let answer = lower(&TestDevice, ctx, &request.to_json(), &shipped());
         // SAFETY: `ctx` is the live context made above and is not used after.
         unsafe { rx_ctx_free(ctx) };
-        assert_eq!(why.kind, RefusalKind::NotWritten, "{}", why.reason);
-        assert_eq!(
-            why.reason,
-            "\"keyed\": a group by key is not written on the device yet"
-        );
+        let answer = answer.expect("the device text of a key group");
+        let text = &answer.units[0].texts[0].text;
+        for stated in [
+            "hawk_key_order = reinterpret_cast<const std::int32_t*>(",
+            "hawk_key_starts = reinterpret_cast<const std::int32_t*>(",
+            "const std::int64_t hawk_base = hawk_key_starts[hawk_g];",
+            "const std::int64_t hawk_size = hawk_key_starts[hawk_g + 1] - hawk_base;",
+            "if (hawk_size > ",
+            "hawk_key_order[hawk_base + hawk_rank]",
+        ] {
+            assert!(text.contains(stated), "{stated}\n{text}");
+        }
     }
 
     #[test]
