@@ -11,7 +11,7 @@ use crate::wire;
 use rcore::json::J;
 use rcore::sha256;
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// The tool side of one OSPREY.
 #[derive(Debug)]
@@ -202,6 +202,40 @@ impl Toolkit {
             ("runs_here", J::Bool(runs_here)),
             ("why", wire::s(&why)),
         ])))
+    }
+
+    /// The path of the tool `name` of the table, found by the same rules as `machine`.
+    ///
+    /// # Errors
+    /// Refuses a malformed table, and a tool the machine does not have, with the reason `machine` gives for its absence.
+    pub fn tool_path(&self, name: &str) -> Done<PathBuf> {
+        let found = discover::find(&self.spec, &self.env.fresh(), None, &self.grammars)?;
+        found
+            .tool(name)
+            .map(|tool| tool.path.clone())
+            .ok_or_else(|| {
+                Refusal::new(
+                    Kind::ToolAbsent,
+                    found
+                        .absent
+                        .unwrap_or_else(|| format!("the tool table has no tool {name}")),
+                )
+            })
+    }
+
+    /// The folder of the embedded header tree `name` under `root`, written on first use (see [`HeaderTree::serve`]).
+    ///
+    /// # Errors
+    /// Refuses a name the library embeds no tree under, and what serving the tree refuses.
+    pub fn serve_tree(&self, name: &str, root: &Path) -> Done<PathBuf> {
+        let tree = self
+            .trees
+            .iter()
+            .find(|tree| tree.name == name)
+            .ok_or_else(|| {
+                Refusal::bad(format!("this library embeds no header tree named {name}"))
+            })?;
+        tree.serve(root)
     }
 
     /// The runtime compile library when a tool was replaced by it, and the reason for the tools still missing: the machine's own,

@@ -344,6 +344,20 @@ int ob_state(rx_ctx* ctx, ob_backend* lib, const char* op, const char* root, cha
     return status;
 }
 
+int ob_raise(rx_ctx* ctx, ob_backend* lib, const char* request, size_t n_request, char* buf,
+    size_t cap, size_t* len)
+{
+    rx_ctx* inner = lib->table->ctx_new();
+    if (!inner)
+        return fail(ctx, RX_REFUSED, "raise", "the library cannot create a context");
+    lib->code[0] = '\0';
+    int status   = lib->table->raise(inner, request, n_request, buf, cap, len);
+    if (status != RX_OK && status != RX_TRUNC)
+        status = forward_tool(ctx, lib, inner, status, "raise");
+    lib->table->ctx_free(inner);
+    return status;
+}
+
 int ob_merge(rx_ctx* ctx, ob_backend* lib, const char* answers, size_t n_answers, char* buf,
     size_t cap, size_t* len)
 {

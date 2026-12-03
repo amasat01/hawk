@@ -4,7 +4,7 @@ Every file with its line count (this file excluded):
      12  osprey_host/.clang-format
       8  osprey_host/.clang-tidy
       5  osprey_host/.gitignore
-    118  osprey_host/Cargo.lock
+    130  osprey_host/Cargo.lock
       8  osprey_host/Cargo.toml
      12  osprey_host/Makefile
      91  osprey_host/binding/build.sh
@@ -18,7 +18,7 @@ Every file with its line count (this file excluded):
     116  osprey_host/binding/template/types.c
    1080  osprey_host/binding/test_binding.py
    2422  osprey_host/binding/test_door.py
-    314  osprey_host/binding/test_end_to_end.py
+    349  osprey_host/binding/test_end_to_end.py
     311  osprey_host/binding/test_plane_axes.py
      96  osprey_host/binding/test_sideways.py
      46  osprey_host/check_exports.sh
@@ -27,18 +27,18 @@ Every file with its line count (this file excluded):
      42  osprey_host/ci/export_rules.sh
      53  osprey_host/ci/export_rules_test.sh
     270  osprey_host/ci/gate.sh
-     40  osprey_host/ci/headers.sh
-     22  osprey_host/ci/prepare_headers.sh
+     43  osprey_host/ci/headers.sh
+     34  osprey_host/ci/prepare_headers.sh
      25  osprey_host/ci/version.sh
     214  osprey_host/ci/wheels.py
       1  osprey_host/clippy.toml
-     12  osprey_host/components/lowering/Cargo.toml
+     13  osprey_host/components/lowering/Cargo.toml
      55  osprey_host/components/lowering/build_support.rs
-    189  osprey_host/components/lowering/src/backend.rs
-    655  osprey_host/components/lowering/src/door.rs
+    194  osprey_host/components/lowering/src/backend.rs
+    675  osprey_host/components/lowering/src/door.rs
     457  osprey_host/components/lowering/src/facts.rs
     120  osprey_host/components/lowering/src/index_width.rs
-     18  osprey_host/components/lowering/src/lib.rs
+     19  osprey_host/components/lowering/src/lib.rs
     181  osprey_host/components/lowering/src/lower/active.rs
      51  osprey_host/components/lowering/src/lower/blocks.rs
      35  osprey_host/components/lowering/src/lower/boxed.rs
@@ -63,6 +63,7 @@ Every file with its line count (this file excluded):
     695  osprey_host/components/lowering/src/lower/stages.rs
    1094  osprey_host/components/lowering/src/lower/unit_meta.rs
     246  osprey_host/components/lowering/src/lower/warp.rs
+    203  osprey_host/components/lowering/src/raise.rs
     511  osprey_host/components/lowering/src/testing.rs
     496  osprey_host/components/lowering/src/tool.rs
       1  osprey_host/components/lowering/tests/data/device_machine.json
@@ -101,7 +102,7 @@ Every file with its line count (this file excluded):
     157  osprey_host/components/toolkit/src/runtime_job.rs
     120  osprey_host/components/toolkit/src/shellwords.rs
     336  osprey_host/components/toolkit/src/store.rs
-    446  osprey_host/components/toolkit/src/toolkit.rs
+    480  osprey_host/components/toolkit/src/toolkit.rs
     174  osprey_host/components/toolkit/src/wire.rs
     183  osprey_host/components/toolkit/src/witness.rs
     210  osprey_host/components/toolkit/tests/cache_key.rs
@@ -112,10 +113,10 @@ Every file with its line count (this file excluded):
      30  osprey_host/components/toolkit/tests/state.rs
     219  osprey_host/components/toolkit/tests/store_races.rs
      33  osprey_host/corpus_accepted.tsv
-    225  osprey_host/include/osprey.h
-    410  osprey_host/loader/loader.c
+    242  osprey_host/include/osprey.h
+    424  osprey_host/loader/loader.c
      23  osprey_host/osprey_cpu/Cargo.toml
-     18  osprey_host/osprey_cpu/build.rs
+     19  osprey_host/osprey_cpu/build.rs
      15  osprey_host/osprey_cpu/door/Cargo.toml
     189  osprey_host/osprey_cpu/door/build.rs
      10  osprey_host/osprey_cpu/door/src/lib.rs
@@ -133,16 +134,16 @@ Every file with its line count (this file excluded):
     395  osprey_host/osprey_cpu/src/host_facts.rs
     221  osprey_host/osprey_cpu/src/host_state.rs
      55  osprey_host/osprey_cpu/src/identity.rs
-    212  osprey_host/osprey_cpu/src/lib.rs
+    215  osprey_host/osprey_cpu/src/lib.rs
     198  osprey_host/osprey_cpu/src/unit_build.rs
     172  osprey_host/osprey_cpu/tests/common/mod.rs
      70  osprey_host/osprey_cpu/tests/data/gcc_masked_call.cpp
     111  osprey_host/osprey_cpu/tests/end_to_end.rs
-    259  osprey_host/osprey_cpu/tests/host_tools.rs
+    292  osprey_host/osprey_cpu/tests/host_tools.rs
      70  osprey_host/osprey_cpu/tests/live_environment.rs
     159  osprey_host/osprey_cpu/tests/probes.rs
      25  osprey_host/osprey_cuda/Cargo.toml
-     55  osprey_host/osprey_cuda/build.rs
+     56  osprey_host/osprey_cuda/build.rs
      15  osprey_host/osprey_cuda/door/Cargo.toml
     339  osprey_host/osprey_cuda/door/build.rs
     114  osprey_host/osprey_cuda/door/object_list.rs
@@ -160,7 +161,7 @@ Every file with its line count (this file excluded):
     238  osprey_host/osprey_cuda/src/figures.rs
     100  osprey_host/osprey_cuda/src/fusion.rs
     159  osprey_host/osprey_cuda/src/image.rs
-    299  osprey_host/osprey_cuda/src/lib.rs
+    302  osprey_host/osprey_cuda/src/lib.rs
     146  osprey_host/osprey_cuda/src/local_memory.rs
     437  osprey_host/osprey_cuda/src/unit_build.rs
     314  osprey_host/osprey_cuda/tests/build_paths.rs
@@ -214,6 +215,7 @@ Every file with its line count (this file excluded):
     642  osprey_host/replay/tests/own_cards.rs
      54  osprey_host/replay/tests/param_cell.rs
      41  osprey_host/replay/tests/quantity.rs
+    266  osprey_host/replay/tests/raise.rs
     638  osprey_host/replay/tests/set_text.rs
     317  osprey_host/replay/tests/stage_records.rs
      72  osprey_host/replay/tests/structural_keys.rs

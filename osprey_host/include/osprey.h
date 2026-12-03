@@ -16,7 +16,7 @@ extern "C" {
 /* The abi number of the entry table, the one source of it: the library reads it from this file when
    it is built. Rule: a table whose shape (fields or their signatures) changes moves this number.
    ob_open refuses any other number by name. */
-#define OB_ABI 11
+#define OB_ABI 12
 
 /* The version of the typed contract the caller was built for (the JSON a render takes, with its
    closed schema). A library carries its own in the table; ob_open refuses any other version by
@@ -68,6 +68,7 @@ typedef struct {
         size_t*);
     int (*state)(rx_ctx*, const char*, const char*, char*, size_t, size_t*);
     int (*merge)(rx_ctx*, const char*, size_t, char*, size_t, size_t*);
+    int (*raise)(rx_ctx*, const char*, size_t, char*, size_t, size_t*);
     const char* (*last_code)(const rx_ctx*);
 } ob_table;
 
@@ -177,6 +178,22 @@ int ob_state(rx_ctx* ctx, ob_backend* lib, const char* op, const char* root, cha
 int ob_merge(rx_ctx* ctx, ob_backend* lib, const char* answers, size_t n_answers, char* buf,
     size_t cap, size_t* len);
 
+/* Raises C++ kernel bodies into the IR. request is JSON of the author's build only: {"entry": <the
+   translation unit that includes the kernels>, "kernels": [<qualified names>], "roots": [<folders
+   whose files are the project's>], "include": [<folders>], "define": ["NAME" or "NAME=VALUE"],
+   "std": <language standard, "c++20" when left out>, "response_files": [<compiler response files
+   that state any of these>], "out": <the folder the raise works in, created when missing>}. The
+   library supplies the rest from itself: its host C++ compiler, the trace headers and the
+   recording archive (written under out). A request that names a compiler ("cxx", "compiler" or
+   --cxx in a response file), the trace headers, the IR folder or a link argument is refused by
+   name, and so is a library whose facts state no host C++ compiler. The answer is {"kernels":
+   [{"name", "ir": <the canonical dump text of the kernel's IR>, "planes": <its plane report>}, ...]}
+   in the order the kernels were asked for; a kernel the raise refuses (an unbounded loop on a traced
+   value, a name that is not defined) refuses the call, naming the step and the source line. A
+   refusal carries a code as ob_machine's do. */
+int ob_raise(rx_ctx* ctx, ob_backend* lib, const char* request, size_t n_request, char* buf,
+    size_t cap, size_t* len);
+
 /* The manifest side. These three calls need no opened library: they say what a valid manifest is,
    so that a caller passes folder paths and raw target names and gets back checked facts. Each
    writes its text into buf as ob_facts writes its text (RX_TRUNC when cap is too small, len filled
@@ -205,7 +222,7 @@ int ob_roster(rx_ctx* ctx, const char* folders, char* buf, size_t cap, size_t* l
 int ob_serving(
     rx_ctx* ctx, const char* roster, const char* target, char* buf, size_t cap, size_t* len);
 
-/* The code of the last refusal of ob_machine, ob_build, ob_link or ob_state on this library (the
+/* The code of the last refusal of ob_machine, ob_build, ob_link, ob_state or ob_raise on this library (the
    kind names above); empty when the last such call succeeded. */
 const char* ob_last_code(ob_backend* lib);
 

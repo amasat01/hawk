@@ -21,7 +21,7 @@ fn files_under(dir: &Path, relative: &Path, out: &mut Vec<PathBuf>) -> Done<()> 
     Ok(())
 }
 
-/// Writes to `out` the source of `pub const TREES: &[toolkit::HeaderTree]`: one tree for each `(name, variable)` of `trees`, whose
+/// Writes to `out` the source of `pub static TREES: &[toolkit::HeaderTree]`: one tree for each `(name, variable)` of `trees`, whose
 /// files are those under the folder the build-time environment variable names, embedded by `include_bytes!`. Prints the
 /// `cargo:rerun-if-changed` and `cargo:rerun-if-env-changed` lines the build script needs.
 ///
@@ -29,7 +29,7 @@ fn files_under(dir: &Path, relative: &Path, out: &mut Vec<PathBuf>) -> Done<()> 
 /// Refuses when a variable is unset or names a folder that cannot be read, or `out` cannot be written.
 pub fn write_table(trees: &[(&str, &str)], out: &Path) -> Done<()> {
     let mut source = String::from(
-        "/// The header trees this library embeds.\npub const TREES: &[toolkit::HeaderTree] = &[\n",
+        "/// The header trees this library embeds.\npub static TREES: &[toolkit::HeaderTree] = &[\n",
     );
     for (name, variable) in trees {
         println!("cargo:rerun-if-env-changed={variable}");

@@ -8,6 +8,18 @@ for kind in cpu cuda; do
   echo "== $kind (files, bytes)"
   sh ci/headers.sh $kind "$writers" "$aether" "$eagle" "$cards/$kind" "$out/$kind"
 done
+# The raise entry links the recording archive with the IR's C header: the tree both libraries embed is the layout the raise driver
+# reads (rs/ir/include and target/release/libraptor_ir.a), staged from the built raptor sibling.
+raptor=../raptor
+[ -f "$raptor/target/release/libraptor_ir.a" ] || { echo "prepare_headers.sh: $raptor/target/release/libraptor_ir.a is missing; build raptor_ir in release first" >&2; exit 1; }
+for kind in cpu cuda; do
+  ir=$out/$kind/ir
+  rm -rf "$ir"; mkdir -p "$ir/rs/ir" "$ir/target/release"
+  cp -R "$raptor/rs/ir/include" "$ir/rs/ir/include"
+  cp "$raptor/target/release/libraptor_ir.a" "$ir/target/release/libraptor_ir.a"
+done
+echo "== ir (files, bytes)"
+echo "ir $(find "$out/cpu/ir" -type f | wc -l | tr -d ' ') $(find "$out/cpu/ir" -type f -print0 | xargs -0 cat | wc -c | tr -d ' ')"
 # The runtime compiler has no system C++ headers: the cuda library serves it aether's shims of them under their bare standard names
 # and eagle's layout header under the name the unit includes. The offline compiler never sees this tree (it would shadow the host's
 # own standard headers), so it is no include root of any other tree.

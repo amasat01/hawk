@@ -151,6 +151,11 @@ pub trait Backend: Default + Sync + 'static {
     fn reserved_names_prelude(&self) -> Option<&'static str> {
         None
     }
+    /// The name, in the tool table, of the host C++ compiler the library's facts state; none for a library whose facts state none, which
+    /// then refuses the raise of C++ kernels.
+    fn host_compiler(&self) -> Option<&'static str> {
+        None
+    }
     /// The writer that renders a unit for the served target.
     fn render(&self) -> Renderer;
     /// The width in bytes of the index type of a unit this library compiles with the build's `defines` (`NAME=value`), from the

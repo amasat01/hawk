@@ -119,6 +119,10 @@ pub struct OspreyV1 {
     /// Merges the answers the libraries of one build gave for one kernel into one answer (JSON in, JSON out).
     pub merge:
         extern "C" fn(*mut Ctx, *const c_char, usize, *mut c_char, usize, *mut usize) -> c_int,
+    /// Raises the C++ kernels a request (JSON, with its length) names into the IR, with the library's own compiler, trace headers
+    /// and recording archive: the answer (JSON) holds the IR document and the plane report of each kernel.
+    pub raise:
+        extern "C" fn(*mut Ctx, *const c_char, usize, *mut c_char, usize, *mut usize) -> c_int,
     /// The code (the refusal kind's name) of the last refusal of the tool side, or an empty text.
     pub last_code: unsafe extern "C" fn(*const Ctx) -> *const c_char,
 }
@@ -600,6 +604,21 @@ extern "C" fn merge(
     }
 }
 
+/// Raises the C++ kernels of a request into the IR.
+extern "C" fn raise<B: Backend>(
+    ctx: *mut Ctx,
+    json: *const c_char,
+    n: usize,
+    buf: *mut c_char,
+    cap: usize,
+    len: *mut usize,
+) -> c_int {
+    let args = tool_bytes(json, n, "request").map(|request| vec!["raise".into(), request.into()]);
+    tool_call(ctx, (buf, cap, len), args, |a| {
+        crate::raise::raise(&B::default(), &a[1])
+    })
+}
+
 /// Writes the identity and its terminating NUL into the caller's 65-byte buffer.
 extern "C" fn identity<B: Backend>(out65: *mut c_char) -> c_int {
     if out65.is_null() {
@@ -637,6 +656,7 @@ pub fn table<B: Backend>() -> OspreyV1 {
         link: link::<B>,
         state: state::<B>,
         merge,
+        raise: raise::<B>,
         last_code: rx_last_code,
     }
 }

@@ -144,6 +144,40 @@ def same_build_asked_otherwise(c, lib, ask, unset, profile):
     assert lower["key"] != unset["key"] and lower["stated"]["asked"]["opt_level"] == "O1"
 
 
+def raise_through_the_binding(o, c, lib, root, done, raises):
+    """Raise a C++ kernel of the aether checkout's example project with the library's own compiler.
+
+    The oracle is the digest recorded for the same kernel beside the project; a request that names a
+    compiler is refused by name, with its code.
+    """
+    aether = os.environ.get("OSPREY_AETHER_SRC")
+    assert aether, "OSPREY_AETHER_SRC names the aether checkout whose example project this raises"
+    tests = os.path.join(aether, "tests", "raise")
+    project = os.path.join(tests, "project")
+    asked = {
+        "entry": os.path.join(project, "physics", "kernels.cpp"),
+        "kernels": ["physics::band"],
+        "roots": [os.path.join(project, "physics"), os.path.join(project, "numerics")],
+        "include": [
+            os.path.join(project, "physics", "include"),
+            os.path.join(project, "numerics", "include"),
+        ],
+        "out": os.path.join(root, "raise"),
+    }
+    [kernel] = json.loads(c.backend_raise(lib, json.dumps(asked)))["kernels"]
+    assert kernel["name"] == "physics::band" and kernel["planes"], kernel
+    reader = o.Ctx()
+    walk = reader.canonical(reader.load(kernel["ir"]), "()", None, "()")
+    with open(os.path.join(tests, "expected", "digests.txt")) as recorded:
+        expected = next(line.split()[2] for line in recorded if line.split()[1] == "band")
+    assert reader.digest(walk) == expected, (reader.digest(walk), expected)
+    done.append("end to end: raise gives the recorded digest of a C++ kernel")
+    named = json.dumps({**asked, "cxx": "/usr/bin/c++"})
+    e = raises(o.NotWritten, lambda: c.backend_raise(lib, named), "raise: a named compiler")
+    assert "names cxx" in str(e) and getattr(e, "code", None) == "bad_request", (e, e.code)
+    done.append("end to end: raise refuses a request that names a compiler, by name")
+
+
 def run(done, o, raises, folders, header_abi, make_nodes):
     """Check the cpu folder end to end and the cuda folder's refusals; folders maps name to path."""
     work = tempfile.mkdtemp(prefix="osprey_e2e_")
@@ -219,6 +253,7 @@ def run(done, o, raises, folders, header_abi, make_nodes):
     stats = json.loads(c.backend_state(lib, "stats", root))
     assert stats["tool_runs"] >= len(units) + 2 and stats["hits"] >= len(units), stats
     done.append("end to end: state counts the tool runs and the hits")
+    raise_through_the_binding(o, c, lib, root, done, raises)
     e = raises(o.BadRequest, lambda: c.backend_merge(lib, "[]"), "merge: no answers")
     assert "a merge of no answers" in str(e), str(e)
     done.append("end to end: merge refuses an empty list of answers by name")

@@ -3,6 +3,17 @@
 version = 4
 
 [[package]]
+name = "aether_raise"
+version = "0.1.0"
+dependencies = [
+ "aether_reader",
+]
+
+[[package]]
+name = "aether_reader"
+version = "0.1.0"
+
+[[package]]
 name = "aether_writers"
 version = "0.0.1"
 
@@ -54,6 +65,7 @@ version = "0.0.0"
 name = "osprey_lowering"
 version = "0.0.1"
 dependencies = [
+ "aether_raise",
  "aether_writers",
  "raptor_ir",
  "raptor_wings",

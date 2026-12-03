@@ -3,7 +3,8 @@
 # Usage: sh ci/headers.sh <cpu|cuda> <source folders, colon separated> <aether checkout> <eagle checkout> <raptor wings cards folder> <out folder>
 # Writes <out>/aether and <out>/eagle (include roots holding aether/ and eagle/ + plugin/) and <out>/facts (the library's
 # raptor_facts.h), and prints "<tree> <files> <bytes>" for each. The entry headers are the #include lines of the sources that write the texts (the writers' and the lowering's)
-# (the device texts only for cuda); every header they reach by #include is copied, whatever condition guards the line.
+# (the device texts only for cuda), and every header of the trace arm (aether/raise), which the raise entry compiles; every header they
+# reach by #include is copied, whatever condition guards the line.
 set -e
 kind=$1; sources=$2; aether=$3; eagle=$4; cards=$5; out=$6
 [ -n "$out" ] || { echo "usage: headers.sh <cpu|cuda> <writers src> <aether> <eagle> <cards> <out>" >&2; exit 2; }
@@ -15,6 +16,8 @@ if [ "$kind" = cpu ]; then
 else
   echo "$sources" | tr ':' '\n' | xargs -I{} find {} -name '*.rs' -print0 | xargs -0 cat
 fi | sed 's/\\"/"/g' | grep -oE '#include [<"](aether|eagle|plugin)/[^>"]+[>"]' | sed -E 's/#include [<"]([^>"]+)[>"]/\1/' | sort -u > "$queue"
+(cd "$aether" && find aether/raise -type f -name '*.h') >> "$queue"
+sort -u -o "$queue" "$queue"
 # the root that holds a header named relative to an include root
 find_root() { for r in "$aether" "$eagle"; do [ -f "$r/$1" ] && { echo "$r"; return 0; }; done; return 1; }
 while [ -s "$queue" ]; do

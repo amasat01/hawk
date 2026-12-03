@@ -257,3 +257,36 @@ fn a_host_table_runs_here_whether_or_not_its_tools_are_found() {
     assert!(matches!(answer.get("runs_here"), Some(J::Bool(true))));
     assert_eq!(answer.get("why").and_then(J::str), Some(""));
 }
+
+/// Oracle: the path of the machine answer under the same variables; with no compiler anywhere, the refusal of a tool that is absent.
+#[test]
+fn the_path_of_a_tool_is_the_one_the_machine_answer_states() {
+    let bin = folder_of("tool_path", &["hawk-cxx"]);
+    let hawk = bin.join("hawk-cxx").display().to_string();
+    let vars = [("PATH", ""), ("HAWK_CXX", hawk.as_str())];
+    let tk = common::new_toolkit(&shipped(), &[], Env::from_pairs(&vars)).unwrap();
+    assert_eq!(
+        tk.tool_path("compiler").unwrap().display().to_string(),
+        compiler_of(&machine(&vars))
+    );
+    let bare = common::new_toolkit(&shipped(), &[], Env::from_pairs(&[("PATH", "")])).unwrap();
+    assert_eq!(
+        bare.tool_path("compiler").unwrap_err().kind,
+        Kind::ToolAbsent
+    );
+}
+
+/// Oracle: the bytes of the tree as embedded; a name the library embeds no tree under is refused.
+#[test]
+fn an_embedded_tree_is_served_by_name_and_an_unknown_name_is_refused() {
+    const TREE: toolkit::HeaderTree = toolkit::HeaderTree {
+        name: "own",
+        files: &[("a/b.h", b"#define B 1\n")],
+    };
+    let tk = common::new_toolkit(&shipped(), &[TREE], Env::from_pairs(&[])).unwrap();
+    let root = scratch("serve_tree");
+    let served = tk.serve_tree("own", &root).unwrap();
+    assert_eq!(fs::read(served.join("a/b.h")).unwrap(), b"#define B 1\n");
+    let why = tk.serve_tree("other", &root).unwrap_err();
+    assert!(why.message.contains("other"), "{why}");
+}

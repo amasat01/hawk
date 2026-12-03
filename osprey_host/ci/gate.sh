@@ -20,7 +20,7 @@ trap 'rm -f "$out" "$out".*' EXIT
 CFILES=$(git ls-files loader include binding/template | grep -E '\.(c|h)$')
 
 # The libraries embed the headers their compiles include, from folders their build names (OSPREY_CPU_* and OSPREY_CUDA_* _AETHER_HEADERS,
-# _EAGLE_HEADERS, _FACTS_HEADERS). This gate prunes them from the checkouts named by OSPREY_AETHER_SRC (the aether checkout) and
+# _EAGLE_HEADERS, _FACTS_HEADERS, _IR_HEADERS). This gate prunes them from the checkouts named by OSPREY_AETHER_SRC (the aether checkout) and
 # OSPREY_EAGLE_SRC (the eagle checkout that holds eagle/door and plugin/) into target/headers, and exports the six variables; a leg that builds is red without the two.
 build_env() {
   [ -z "$OSPREY_CPU_AETHER_HEADERS" ] || return 0
@@ -29,7 +29,7 @@ build_env() {
   cat "$out.headers"
   for kind in cpu cuda; do
     up=$(echo $kind | tr a-z A-Z)
-    for tree in aether eagle facts; do
+    for tree in aether eagle facts ir; do
       tu=$(echo $tree | tr a-z A-Z)
       eval "export OSPREY_${up}_${tu}_HEADERS=$PWD/target/headers/$kind/$tree"
     done

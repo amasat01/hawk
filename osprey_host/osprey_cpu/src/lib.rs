@@ -150,6 +150,9 @@ impl Backend for Cpu {
     fn index_bytes(&self, defines: &[String]) -> Result<Option<i64>, Refusal> {
         osprey_lowering::index_width::of_trees(trees::TREES, defines).map(Some)
     }
+    fn host_compiler(&self) -> Option<&'static str> {
+        Some("compiler")
+    }
     fn toolkit(&self) -> Result<&'static Toolkit, toolkit::Refusal> {
         /// The tool side, made on first use from the table, the trees and the process environment.
         static TOOLKIT: OnceLock<Result<Toolkit, toolkit::Refusal>> = OnceLock::new();

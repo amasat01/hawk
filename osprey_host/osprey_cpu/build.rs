@@ -11,6 +11,7 @@ fn main() {
             ("eagle", "OSPREY_CPU_EAGLE_HEADERS"),
             ("door", "OSPREY_CPU_EAGLE_HEADERS"),
             ("facts", "OSPREY_CPU_FACTS_HEADERS"),
+            ("ir", "OSPREY_CPU_IR_HEADERS"),
         ],
         &out,
     )

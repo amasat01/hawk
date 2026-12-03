@@ -11,6 +11,7 @@ pub mod door;
 pub mod facts;
 pub mod index_width;
 pub mod lower;
+pub mod raise;
 #[cfg(test)]
 mod testing;
 pub mod tool;
