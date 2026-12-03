@@ -28,7 +28,6 @@ from __future__ import annotations
 import linecache
 import math
 
-import _deploy as L
 import numpy as np
 import pytest
 from _eval import evaluate
@@ -489,24 +488,16 @@ def test_compiled_trajectory_stops_each_sample_at_its_own_step(bundles, runner):
 
 
 def test_compiled_trajectory_under_an_active_set_map(bundles):
-    """The early exit inside a compacted launch: eagle's ActiveSet maps launch
+    """The early exit inside a compacted launch: the active set maps launch
     positions to the live samples, the break happens inside each one."""
-    import eagle.exec as eexec
-    from eagle import ActiveSet
-    from eagle import plan as eplan
-
     omega, nstop, terminated, x0, v0 = _trajectory_inputs()
     dt = 0.05
-    bundle = bundles["map"]
-    plugin = L.host_plugin(bundle.directory, "trajectory",
-                           sidecar_of(bundle, "trajectory"))
+    loaded = hawk.load(bundles["map"].directory, "trajectory")
     x, v, k = x0.copy(), v0.copy(), np.zeros(N)
-    aset = ActiveSet(terminated)
-    aset.compact()
-    assert aset.live == N - int(terminated.sum())
-    eplan.plan(plugin, structure=eexec.HostTeam).bind(
-        omega=omega, nstop=nstop, dt=dt, terminated=terminated, x=x, v=v, k=k,
-        **aset.planes()).launch()
+    live = hawk.ActiveSet(terminated).planes(loaded)
+    assert int(live["active_count"][0]) == N - int(terminated.sum())
+    hawk.plan(loaded).bind(
+        omega=omega, nstop=nstop, dt=dt, terminated=terminated, x=x, v=v, k=k, **live).launch()
     want = _trajectory_want(omega, nstop, terminated, x0, v0, dt)
     for a, b in zip((x, v, k), want):
         np.testing.assert_allclose(a, b, rtol=1e-13, atol=1e-14)

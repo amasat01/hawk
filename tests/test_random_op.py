@@ -217,17 +217,14 @@ def _host_run(loaded, n: int, seed, counter) -> np.ndarray:
     return y
 
 
-def _device_run(bundle, name, sidecar, n: int, seed, counter) -> np.ndarray:
+def _device_run(bundle, name, n: int, seed, counter) -> np.ndarray:
     import cupy as cp
-    import eagle.exec as eexec
-    from eagle import plan as eplan
 
-    plugin = device_plugin(bundle.directory, name, sidecar)
     y = cp.empty(n, dtype=np.float64)
-    got = eplan.plan(plugin, structure=eexec.DeviceKernel).run(
-        seed=_plane(n, seed), counter=_plane(n, counter), y=y)
+    got = hawk.plan(hawk.load(bundle.directory, name), hawk.DeviceKernel).run(
+        seed=cp.asarray(_plane(n, seed)), counter=cp.asarray(_plane(n, counter)), y=y)
     cp.cuda.get_current_stream().synchronize()
-    return cp.asnumpy(got.get() if hasattr(got, "get") else got)
+    return cp.asnumpy(got)
 
 
 # --------------------------------------------------------------------------- #
@@ -243,8 +240,8 @@ def test_device_replay_and_host_device_twin(tmp_path, cache_dir):
     sc = sidecar_of(bundle, "draw_uniform")
     hloaded = RT.load(bundle.directory, "draw_uniform", sc)
 
-    dev1 = _device_run(bundle, "draw_uniform", sc, n, 7, 0)
-    dev2 = _device_run(bundle, "draw_uniform", sc, n, 7, 0)
+    dev1 = _device_run(bundle, "draw_uniform", n, 7, 0)
+    dev2 = _device_run(bundle, "draw_uniform", n, 7, 0)
     assert np.array_equal(dev1, dev2), (
         "R2: two device launches of plane(seed=7, counter=0) must be bit-equal")
 
@@ -253,10 +250,10 @@ def test_device_replay_and_host_device_twin(tmp_path, cache_dir):
         "R2: host and device must be bit-equal (aether's own host==device "
         "contract, exercised through HAWK for the first time here)")
 
-    dev_seed8 = _device_run(bundle, "draw_uniform", sc, n, 8, 0)
+    dev_seed8 = _device_run(bundle, "draw_uniform", n, 8, 0)
     assert not np.array_equal(dev1, dev_seed8), "R2: seed 8 must differ"
 
-    dev_c1 = _device_run(bundle, "draw_uniform", sc, n, 7, 1)
+    dev_c1 = _device_run(bundle, "draw_uniform", n, 7, 1)
     assert not np.array_equal(dev1, dev_c1), "R2: counter 1 must differ"
 
     assert not np.all(dev1[1:] == dev1[:-1]), (
@@ -553,8 +550,8 @@ def test_poisson1_matches_the_reference_from_the_devices_own_uniforms(tmp_path, 
                           targets=("cuda", "host"), cache_dir=cache_dir)
     sc_u = sidecar_of(bundle, "draw_uniform")
     sc_p = sidecar_of(bundle, "draw_poisson1")
-    dev = _device_run(bundle, "draw_poisson1", sc_p, n, 7, counter)
-    draws = np.stack([_device_run(bundle, "draw_uniform", sc_u, n, 7, counter * 16 + k)
+    dev = _device_run(bundle, "draw_poisson1", n, 7, counter)
+    draws = np.stack([_device_run(bundle, "draw_uniform", n, 7, counter * 16 + k)
                       for k in range(16)])
     prefix = np.cumprod(draws, axis=0)  # f64, the device's own left-to-right order
     ref = (prefix > math.exp(-1.0)).sum(axis=0).astype(np.float64)
@@ -563,7 +560,7 @@ def test_poisson1_matches_the_reference_from_the_devices_own_uniforms(tmp_path, 
         f"own uniform sub-draws; {int((dev != ref).sum())} lanes differ")
     host = _host_run(RT.load(bundle.directory, "draw_poisson1", sc_p), n, 7, counter)
     assert np.array_equal(dev, host), "R10: host and device poisson1 must be bit-equal"
-    assert not np.array_equal(dev, _device_run(bundle, "draw_poisson1", sc_p, n, 7, counter + 1)), (
+    assert not np.array_equal(dev, _device_run(bundle, "draw_poisson1", n, 7, counter + 1)), (
         "R10: replicate counter+1 must draw fresh weights")
 
 

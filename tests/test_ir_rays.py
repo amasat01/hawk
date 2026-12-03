@@ -212,13 +212,9 @@ def test_a_one_metre_facet_at_orbit_scale_is_better_in_scene_local_coordinates(l
 
 def _device(kernel, name, arrays, n, cache_dir, tmp, mode="float64"):
     import cupy as cp
-    import eagle.exec as eexec
-    from _deploy import device_plugin
-    from eagle import plan as eplan
 
     bundle = build_bundle([kernel], tmp, targets=("cuda",), cache_dir=cache_dir,
                           mode=mode)
-    plugin = device_plugin(bundle.directory, name, sidecar_of(bundle, name))
     planes = {k: cp.asarray(v) for k, v in arrays.items()}
-    eplan.plan(plugin, structure=eexec.DeviceKernel, npartitions=1).run(**planes)
+    hawk.plan(hawk.load(bundle.directory, name), hawk.DeviceKernel, npartitions=1).run(**planes)
     return bundle, {k: cp.asnumpy(v) for k, v in planes.items()}

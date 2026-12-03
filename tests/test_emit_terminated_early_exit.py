@@ -39,11 +39,9 @@ outputs are the same before and after, which is the point.
 
 from __future__ import annotations
 
-import _deploy as L
 import _deployable as D
 import numpy as np
 import pytest
-from conftest import sidecar_of
 
 import hawk
 from hawk import Index, Kernel, Mutable, Scalar, Table, Terminated, kernel
@@ -138,11 +136,7 @@ def _host(bundle, name, **kw):
 
 
 def _device(bundle, name, **kw):
-    import eagle.exec as eexec
-    from eagle import plan as eplan
-
-    plugin = L.device_plugin(bundle.directory, name, sidecar_of(bundle, name))
-    return eplan.plan(plugin, structure=eexec.DeviceKernel).run(**kw)
+    return hawk.plan(hawk.load(bundle.directory, name), hawk.DeviceKernel).run(**kw)
 
 
 def _np(a):

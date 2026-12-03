@@ -155,14 +155,10 @@ def test_a_float_column_is_still_refused_by_name(built):
 
 
 def _device(built, name, tag_set=False, **planes):
-    import _deploy as L
     import cupy as cp
-    import eagle.exec as eexec
-    from eagle import plan as eplan
 
     dev = {k: cp.asarray(v) for k, v in planes.items()}
-    plugin = L.device_plugin(built[name].directory, KERNELS[name].name, sidecar_of(built[name], KERNELS[name].name))
-    eplan.plan(plugin, structure=eexec.DeviceKernel).bind(**dev).launch()
+    hawk.plan(hawk.load(built[name].directory, KERNELS[name].name), hawk.DeviceKernel).bind(**dev).launch()
     cp.cuda.Device().synchronize()
     return dev["y"].get()
 

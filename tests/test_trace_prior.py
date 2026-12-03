@@ -21,7 +21,6 @@ derivative. Every plant was then removed."""
 
 from __future__ import annotations
 
-import _deploy as L
 import numpy as np
 import pytest
 from conftest import sidecar_of
@@ -182,27 +181,22 @@ def test_the_derivative_of_a_prior_recurrence_refuses():
 # --------------------------------------------------------------------------- #
 @pytest.mark.gpu
 def test_running_max_matches_on_host_and_device(prior_bundle):
-    import eagle.exec as eexec
-    from eagle import plan as eplan
+    import cupy as cp
 
     mask = np.zeros(N, dtype=bool)
 
-    def two_launches(plugin, structure):
-        plan = eplan.plan(plugin, structure=structure)
+    def two_launches(structure, memory):
+        plan = hawk.plan(hawk.load(prior_bundle.directory, "running_apogee"), structure)
         r0 = np.zeros(N)
-        got1 = plan.run(position=np.tile(np.array([3.0, 0.0, 0.0])[:, None], (1, N)),
-                        terminated=mask, r_max=r0)
+        got1 = plan.run(position=memory(np.tile(np.array([3.0, 0.0, 0.0])[:, None], (1, N))),
+                        terminated=memory(mask), r_max=memory(r0))
         r1 = np.asarray(got1.get() if hasattr(got1, "get") else got1)
-        got2 = plan.run(position=np.tile(np.array([9.0, 0.0, 0.0])[:, None], (1, N)),
-                        terminated=mask, r_max=r1)
+        got2 = plan.run(position=memory(np.tile(np.array([9.0, 0.0, 0.0])[:, None], (1, N))),
+                        terminated=memory(mask), r_max=memory(r1))
         return np.asarray(got2.get() if hasattr(got2, "get") else got2)
 
-    host_plugin = L.host_plugin(prior_bundle.directory, "running_apogee",
-                                sidecar_of(prior_bundle, "running_apogee"))
-    dev_plugin = L.device_plugin(prior_bundle.directory, "running_apogee",
-                                 sidecar_of(prior_bundle, "running_apogee"))
-    r_host = two_launches(host_plugin, eexec.HostTeam)
-    r_dev = two_launches(dev_plugin, eexec.DeviceKernel)
+    r_host = two_launches(hawk.HostTeam, np.asarray)
+    r_dev = two_launches(hawk.DeviceKernel, cp.asarray)
     np.testing.assert_array_equal(r_host, r_dev)
     np.testing.assert_array_equal(r_host, np.full(N, 9.0))
 

@@ -213,14 +213,11 @@ def test_refine_entry_refusals():
 @pytest.mark.gpu
 def test_refine_entry_dt_dtau_is_one_on_the_device(built):
     """The device arm of the compiled ``d t / d tau == 1`` row."""
-    import _deploy as L
     import cupy as cp
-    import eagle.exec as eexec
-    from eagle import plan as eplan
 
     name = "osc_refine_jvp"
     sidecar = json.loads((built / f"{name}.json").read_text())
-    plugin = L.device_plugin(built, name, sidecar)
+    plan = hawk.plan(hawk.load(built, name), hawk.DeviceKernel)
     rng = np.random.default_rng(9)
     planes = {"x": cp.asarray(rng.uniform(0.2, 1.0, N)),
               "v": cp.asarray(rng.uniform(-1.0, 1.0, N)),
@@ -235,5 +232,5 @@ def test_refine_entry_dt_dtau_is_one_on_the_device(built):
     # applied_steps or dt, so the derived kernel does not declare them.
     declared = {n for _, n in sidecar["arg_spec"]}
     planes = {k: v for k, v in planes.items() if k in declared}
-    eplan.plan(plugin, structure=eexec.DeviceKernel).bind(a=0.4, **planes, **outs).launch()
+    plan.bind(a=0.4, **planes, **outs).launch()
     assert (cp.asnumpy(outs["dot_t_refined"]) == 1.0).all()

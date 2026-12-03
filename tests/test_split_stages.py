@@ -4,8 +4,9 @@
 """A value reduced over samples and read later is a launch boundary.
 
 * **two stages** — ``z = x / hawk.sum(x)`` is two kernels; ``hawk.run``
-  runs them with the host finish between, matches numpy, and is bitwise the
-  same stages run through eagle's ``ordered`` finish (skipped without eagle);
+  runs them with the host finish between, matches numpy, is bitwise the same
+  stages run by a team plan, and is within a stated count of
+  ulps of the correctly rounded value;
 * **three stages** — a chain whose reduction reads an earlier cell;
 * **derivative** — the vjp is taken on the unsplit kernel and then split; its
   gradient matches central differences;
@@ -134,46 +135,37 @@ def test_two_stages_through_hawk_run_match_numpy(built, n):
     np.testing.assert_allclose(z, want, rtol=_tol(mode), atol=0)
 
 
-def _eagle_stages(bundle, name, mode, **inputs):
-    """The stages run one by one through eagle's plan, each cell finished by
-    eagle's ``ordered`` tree and bound to the next stage as a one-cell plane."""
-    eexec = pytest.importorskip("eagle.exec")
-    from eagle.sidecar import internal_roles
-    from eagle import plan as eplan
+def _planned_stages(bundle, name, **inputs):
+    """The stages of ``name`` run by a team plan: the host threads share each stage, where ``runtime.run`` runs it serially. A
+    kernel that reads a value reduced over every sample runs over the whole range, so the plan cannot be cut into partitions."""
+    hawk.plan(hawk.load(bundle.directory, name)).bind(**inputs).launch()
 
-    import _deploy as L
-    from conftest import sidecar_of
 
-    first = sidecar_of(bundle, name)
-    cells, outputs = {}, {}
-    for record in first["stages"]:
-        sidecar = dict(sidecar_of(bundle, record["kernel"]))
-        sidecar["cells"] = {c: first["cells"][c] for c in record["cells_out"]}
-        sidecar.pop("stages", None)
-        if not sidecar["cells"]:
-            sidecar.pop("cells")
-        plugin = L.host_plugin(bundle.directory, record["kernel"], sidecar)
-        plugin._meta = internal_roles(sidecar, name=record["kernel"])
-        names = {n for _, n in sidecar["arg_spec"]}
-        args = {k: v for k, v in inputs.items() if k in names}
-        args.update({c: cells[c] for c in record["cells_in"]})
-        got = eplan.plan(plugin, structure=eexec.HostTeam).run(**args)
-        written = [n for r, n in sidecar["arg_spec"] if r in ("mutable", "out")]
-        got = got if isinstance(got, dict) else {(record["cells_out"] or written)[0]: got}
-        for c in record["cells_out"]:
-            cells[c] = np.asarray(got[c], dtype=mode).reshape(-1)
-        outputs.update({k: np.asarray(v) for k, v in got.items()})
-    return outputs
+def _ulps_from(got, want, mode):
+    """The largest distance of ``got`` from ``want`` in ulps of ``want`` at the plane's precision."""
+    want = np.asarray(want, dtype=mode)
+    return float(np.max(np.abs(np.asarray(got, dtype=np.float64) - want) / np.spacing(np.abs(want)).astype(np.float64)))
+
+
+#: The finish of a sum is a compensated sum, within one ulp of the exact sum rounded to the plane's precision. A value that
+#: divides by it carries that ulp, relative to the sum, into the quotient (up to two ulps of the quotient, whose ulp may be
+#: half as large relative to it) and adds the rounding of its own division and of the reference's: three ulps.
+_QUOTIENT_ULPS = 3.0
+_TOTAL_ULPS = 1.0
 
 
 @pytest.mark.parametrize("n", SIZES)
-def test_two_stages_through_hawk_run_are_eagles_ordered_bits(built, n):
+def test_two_stages_through_hawk_run_are_bitwise_the_planned_stages_and_the_rounded_quotient(built, n):
     bundles, mode = built
     x = _x(n, mode)
     z = np.full(n, np.nan, dtype=mode)
     runtime.run(runtime.load(bundles["share"].directory, "share"), x=x, z=z)
-    want = _eagle_stages(bundles["share"], "share", mode, x=x)["z"]
-    assert z.tobytes() == want.astype(mode).tobytes()
+    planned = np.full(n, np.nan, dtype=mode)
+    _planned_stages(bundles["share"], "share", x=x, z=planned)
+    assert z.tobytes() == planned.tobytes()
+    # the sum is the exactly rounded sum of the plane's values, and the quotient is formed in the plane's precision
+    total = np.asarray(math.fsum(x.astype(np.float64).tolist()), dtype=mode)
+    assert _ulps_from(z, x / total, mode) <= _QUOTIENT_ULPS
 
 
 @pytest.mark.parametrize("n", (1, 33, 1000))
@@ -192,7 +184,7 @@ def test_a_stored_and_read_vector_sum_reuses_its_cell(tmp_path, cache_dir, n):
 
 
 @pytest.mark.parametrize("n", (1, 33, 1000))
-def test_a_stored_and_read_vector_sum_is_eagles_ordered_bits(tmp_path, cache_dir, n):
+def test_a_stored_and_read_vector_sum_is_bitwise_the_team_run_and_the_rounded_value(tmp_path, cache_dir, n):
     bundle = _bundle([stored_vec], tmp_path, "float64", cache_dir)
     x = _x(n, "float64")
     tot, z = np.zeros(3), np.full((3, n), np.nan)
@@ -201,6 +193,11 @@ def test_a_stored_and_read_vector_sum_is_eagles_ordered_bits(tmp_path, cache_dir
     team_z = hawk.deploy(stored_vec, cache_dir=cache_dir).run(x=x, tot=team_tot)
     assert z.tobytes() == np.asarray(team_z, dtype=np.float64).reshape(z.shape).tobytes()
     assert tot.tobytes() == team_tot.tobytes()
+    # the value: each column's total is the exactly rounded sum of its terms, and the quotients divide by it
+    v = np.stack([x, x * x, 2.0 * x])
+    exact = np.array([math.fsum(row.tolist()) for row in v])
+    assert _ulps_from(tot, exact, "float64") <= _TOTAL_ULPS
+    assert _ulps_from(z, v / exact[:, None], "float64") <= _QUOTIENT_ULPS
 
 
 # -- three stages -----------------------------------------------------------

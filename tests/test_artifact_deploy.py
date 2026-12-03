@@ -88,15 +88,14 @@ def test_the_artifact_runs_on_the_host_through_a_plan(built, bundle_name, kernel
 @pytest.mark.parametrize("bundle_name,kernel,kw,want", _cases(),
                          ids=[c[0] for c in _cases()])
 @pytest.mark.gpu
-def test_the_artifact_runs_on_the_device_through_eagle(built, bundle_name, kernel,
-                                                       kw, want):
-    import eagle.exec as eexec
-    from eagle import plan as eplan
+def test_the_artifact_runs_on_the_device_through_a_plan(built, bundle_name, kernel,
+                                                        kw, want):
+    import cupy as cp
 
     bundle = built[bundle_name]
     sc = sidecar_of(bundle, kernel)
-    plugin = L.device_plugin(bundle.directory, kernel, sc)
-    got = eplan.plan(plugin, structure=eexec.DeviceKernel).run(**kw)
+    on_card = {k: cp.asarray(v) if isinstance(v, np.ndarray) else v for k, v in kw.items()}
+    got = hawk.plan(hawk.load(bundle.directory, kernel), hawk.DeviceKernel).run(returns="numpy", **on_card)
     _compare(got, want, np.float32 if sc["scalar_type"] == "float32" else np.float64)
 
 

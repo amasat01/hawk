@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-from _deploy import device_plugin
 from _eval import evaluate
 from conftest import sidecar_of
 
@@ -342,14 +341,11 @@ def test_forward_dispatch_matches_the_serial_oracle_on_the_host(
 @pytest.mark.gpu
 def test_forward_dispatch_matches_the_serial_oracle_on_the_device(
         dispatch_bundle, name, K, rank, dtype):
-    import eagle.exec as eexec
-    from eagle import plan as eplan
+    import cupy as cp
 
     kw, want = _case_kw_and_want(K, rank, dtype)
-    plugin = device_plugin(dispatch_bundle.directory, name,
-                           sidecar_of(dispatch_bundle, name))
-    got = np.asarray(eplan.plan(plugin, structure=eexec.DeviceKernel,
-                                npartitions=1).run(**kw))
+    plan = hawk.plan(hawk.load(dispatch_bundle.directory, name), hawk.DeviceKernel, npartitions=1)
+    got = cp.asnumpy(plan.run(**{k: cp.asarray(v) for k, v in kw.items()}))
     np.testing.assert_array_equal(got, want, err_msg=f"{name}: device dispatch")
 
 
@@ -450,9 +446,6 @@ def test_segmented_forward_matches_the_serial_oracle_on_the_device(
     stops it past the true run length — the SAME mechanism, at a larger
     cap than the host row above uses."""
     import cupy as cp
-    import eagle.exec as eexec
-    from eagle import plan as eplan
-
     base_name = _SEG_BASE[K]
     kinds, counts = _sorted_kind_with_empty_run(K, N)
     offsets = _seg_offsets(counts)
@@ -465,9 +458,7 @@ def test_segmented_forward_matches_the_serial_oracle_on_the_device(
     off_dev = cp.asarray(offsets)
     for j in range(K):
         uname = f"{base_name}__k{j}"
-        sidecar = sidecar_of(segmented_bundle, uname)
-        plugin = device_plugin(segmented_bundle.directory, uname, sidecar)
-        p = eplan.plan(plugin, structure=eexec.DeviceKernel, npartitions=1)
+        p = hawk.plan(hawk.load(segmented_bundle.directory, uname), hawk.DeviceKernel, npartitions=1)
         p.bind(bs=bs_dev, y=y_dev, **{offs_name: off_dev}).launch()
     cp.cuda.get_current_stream().synchronize()
     got = cp.asnumpy(y_dev)
@@ -592,17 +583,12 @@ def test_training_switch_rewrites_the_kind_plane_without_rebuild_or_retrace(
     import sys
 
     import cupy
-    import eagle.exec as eexec
-    from eagle import plan as eplan
-
     # the publisher module
     _build = sys.modules["hawk.artifact.bundle"]
 
     name = "disp_train_k4"
     K = 4
-    sidecar = sidecar_of(dispatch_bundle, name)
-    plugin = device_plugin(dispatch_bundle.directory, name, sidecar)
-    p = eplan.plan(plugin, structure=eexec.DeviceKernel, npartitions=1)
+    p = hawk.plan(hawk.load(dispatch_bundle.directory, name), hawk.DeviceKernel, npartitions=1)
 
     n = 32
     rng = np.random.default_rng(20260908)
@@ -617,9 +603,9 @@ def test_training_switch_rewrites_the_kind_plane_without_rebuild_or_retrace(
     bound = p.bind(k=kind_dev, bs=bs_dev, y=y_dev)
 
     stream = cupy.cuda.Stream(non_blocking=True)
-    with stream:
+    with stream, hawk.Stream(stream.ptr):
         stream.begin_capture()
-        bound.launch(stream=stream)
+        bound.launch()
         graph = stream.end_capture()
     graph_id = id(graph)
 
@@ -688,9 +674,6 @@ def test_segmented_training_switch_rewrites_offsets_without_rebuild_or_retrace(
     import sys
 
     import cupy as cp
-    import eagle.exec as eexec
-    from eagle import plan as eplan
-
     K = 5
     base_name = _SEG_BASE[K]
     n = 32
@@ -716,16 +699,14 @@ def test_segmented_training_switch_rewrites_offsets_without_rebuild_or_retrace(
     bounds = []
     for j in range(K):
         uname = f"{base_name}__k{j}"
-        plugin = device_plugin(segmented_bundle.directory, uname,
-                               sidecar_of(segmented_bundle, uname))
-        p = eplan.plan(plugin, structure=eexec.DeviceKernel, npartitions=1)
+        p = hawk.plan(hawk.load(segmented_bundle.directory, uname), hawk.DeviceKernel, npartitions=1)
         bounds.append(p.bind(bs=bs_dev, y=y_dev, **{offs_name: off_dev}))
 
     stream = cp.cuda.Stream(non_blocking=True)
-    with stream:
+    with stream, hawk.Stream(stream.ptr):
         stream.begin_capture()
         for bound in bounds:
-            bound.launch(stream=stream)
+            bound.launch()
         graph = stream.end_capture()
     graph_id = id(graph)
 
@@ -821,9 +802,6 @@ def test_a_kernel_written_kind_plane_is_consumed_in_the_same_captured_graph(
     import sys
 
     import cupy as cp
-    import eagle.exec as eexec
-    from eagle import plan as eplan
-
     import hawk.runtime as RT
 
     bundle = build_bundle([argmax_router, argmax_consumer],
@@ -841,11 +819,8 @@ def test_a_kernel_written_kind_plane_is_consumed_in_the_same_captured_graph(
     assert np.array_equal(kind_host, want)
     assert np.issubdtype(kind_host.dtype, np.integer)
 
-    router = eplan.plan(device_plugin(bundle.directory, "argmax_router", sc_r),
-                        structure=eexec.DeviceKernel, npartitions=1)
-    consumer = eplan.plan(
-        device_plugin(bundle.directory, "argmax_consumer", sc_c),
-        structure=eexec.DeviceKernel, npartitions=1)
+    router = hawk.plan(hawk.load(bundle.directory, "argmax_router"), hawk.DeviceKernel, npartitions=1)
+    consumer = hawk.plan(hawk.load(bundle.directory, "argmax_consumer"), hawk.DeviceKernel, npartitions=1)
     logits_dev = cp.asarray(logits)
     kind_dev = cp.zeros(n, dtype=np.int64)
     x = np.arange(n, dtype=np.float64)
@@ -859,10 +834,10 @@ def test_a_kernel_written_kind_plane_is_consumed_in_the_same_captured_graph(
     # fill of kind_dev can land after the graph's own write.
     cp.cuda.Stream.null.synchronize()
     stream = cp.cuda.Stream(non_blocking=True)
-    with stream:
+    with stream, hawk.Stream(stream.ptr):
         stream.begin_capture()
-        bound_router.launch(stream=stream)
-        bound_consumer.launch(stream=stream)
+        bound_router.launch()
+        bound_consumer.launch()
         graph = stream.end_capture()
 
     _build = sys.modules["hawk.artifact.bundle"]

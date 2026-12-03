@@ -219,11 +219,6 @@ def test_the_forward_derivative_of_a_table_read_is_written_and_runs(tmp_path):
     _agree(native, central, 1e-9, "native against central differences")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="the written read `dot_table(row)` carries no edge rule: a row outside the table gives NaN natively where "
-    "hawk's run applies the rule (rows -3 and 14 of a 12-entry table)",
-)
 @pytest.mark.parametrize("name", ["tableClamped", "tableRead"])
 def test_the_written_table_read_keeps_the_edge_rule_of_the_read_it_came_from(
     name, tmp_path

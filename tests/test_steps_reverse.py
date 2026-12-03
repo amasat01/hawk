@@ -208,11 +208,7 @@ def test_jvp_of_a_fused_kernel_is_the_fused_step_jvp():
 
 def _device_runner(bundle, arts):
     import cupy as cp
-    import eagle.exec as eexec
     from conftest import sidecar_of
-    from eagle import plan as eplan
-
-    import _deploy as L
 
     def run(name, **arrays):
         arrays = {k: v for k, v in arrays.items() if k in _decl(arts[name])}
@@ -221,8 +217,7 @@ def _device_runner(bundle, arts):
         sidecar = sidecar_of(bundle, name)
         if sidecar.get("finish"):
             dev["finished_count"] = cp.zeros(1, dtype=cp.uint32)
-        plugin = L.device_plugin(bundle.directory, name, sidecar)
-        eplan.plan(plugin, structure=eexec.DeviceKernel).bind(**dev).launch()
+        hawk.plan(hawk.load(bundle.directory, name), hawk.DeviceKernel).bind(**dev).launch()
         for k, v in arrays.items():
             if isinstance(v, np.ndarray) and v.dtype != np.int32:
                 v[...] = dev[k].get()

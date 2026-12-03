@@ -11,7 +11,6 @@ touched (their outputs keep their values); a ``hawk.sum`` and a keyed sum add th
 from __future__ import annotations
 
 import math
-import _deploy as L
 import numpy as np
 import pytest
 from conftest import sidecar_of
@@ -77,16 +76,13 @@ def _go(bundle, name, target, planes, outs):
         rt.run(rt.load(bundle.directory, name, sidecar_of(bundle, name)), **planes)
         return {k: planes[k] for k in outs}
     import cupy as cp
-    import eagle.exec as eexec
-    from eagle import plan as eplan
     cells = sidecar_of(bundle, name).get("cells") or {}
     rows = -(-N // 32)
     rows = -(-N // 32)
     dev = {k: cp.asarray(v) for k, v in planes.items() if k not in cells}
     for c in cells:                     # a cell is rows on the device (stale: 9.0 in every row), the finish is the caller's
         dev[c], dev[c + "_comp"] = cp.full(rows, 9.0), cp.zeros(rows)
-    plugin = L.device_plugin(bundle.directory, name, sidecar_of(bundle, name))
-    eplan.plan(plugin, structure=eexec.DeviceKernel).bind(**dev).launch()
+    hawk.plan(hawk.load(bundle.directory, name), hawk.DeviceKernel).bind(**dev).launch()
     cp.cuda.get_current_stream().synchronize()
     out = {k: cp.asnumpy(dev[k]) for k in outs if k not in cells}
     for c in cells:                     # the plain finish over every row: a row past the count holds the identity

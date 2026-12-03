@@ -33,7 +33,6 @@ from __future__ import annotations
 
 import math
 
-import _deploy as L
 import numpy as np
 import pytest
 from _unit_sidecar import finish_mask, sidecar_of_kernel
@@ -425,20 +424,6 @@ def test_a_derivative_of_the_auto_kernel_refuses(transform):
 K_SEQ = (1, 3, 64, 7, 2, 16, 5, 33)
 
 
-def _bind(bundle, name, target, planes, active):
-    """The plan bound over ``planes``. The active set of a device row binds through eagle's plan; a host kernel over an active
-    set runs under a runner that makes it (:func:`test_a_runner_over_an_active_set_takes_exactly_its_cap_in_steps`)."""
-    if not active:
-        return _launch(bundle, name, target, planes)
-    import eagle.exec as eexec
-    from eagle import plan as eplan
-
-    plugin = (L.host_plugin(bundle.directory, name, sidecar_of(bundle, name)) if target == "host"
-              else L.device_plugin(bundle.directory, name, sidecar_of(bundle, name)))
-    structure = eexec.HostTeam if target == "host" else eexec.DeviceKernel
-    return eplan.plan(plugin, structure=structure).bind(**planes)
-
-
 def _driver(bundle, name, which, target, *, active=False, never=False):
     """``(bound, planes, counter, word, xp, active_planes)`` of one run."""
     sidecar = sidecar_of(bundle, name)
@@ -455,7 +440,7 @@ def _driver(bundle, name, which, target, *, active=False, never=False):
     if active:
         extra["active_map"] = xp.arange(N, dtype=xp.int32)
         extra["active_count"] = xp.full(1, N, dtype=xp.uint32)
-    bound = _bind(bundle, name, target, {"dt": DT, "finished_count": counter, **planes, **extra}, active)
+    bound = _launch(bundle, name, target, {"dt": DT, "finished_count": counter, **planes, **extra})
     return bound, planes, counter, extra, xp
 
 

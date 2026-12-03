@@ -26,7 +26,6 @@ from __future__ import annotations
 
 import importlib
 
-import _deploy as L
 import numpy as np
 import pytest
 from conftest import sidecar_of
@@ -97,34 +96,23 @@ def test_the_sidecar_records_the_group(bundles):
 
 def _run(bundle, target, live_groups):
     """One launch with every lane outside ``live_groups`` (``G``-wide splits of
-    ``N`` samples) terminated, over the group map of the lanes still live: hawk's own plan on the host, eagle's
-    group-aware ``ActiveSet`` on the device."""
+    ``N`` samples) terminated, over the group map of the lanes still live, through hawk's plan on the target's structure."""
     dead = np.ones(N, dtype=bool)
     for g in live_groups:
         dead[g * G:(g + 1) * G] = False
     omega = np.linspace(-1.0, 1.0, N)
     if target == "host":
-        loaded = hawk.load(bundle.directory, "_step")
-        x = np.linspace(0.0, 3.0, N)
-        stated = hawk.ActiveSet(dead)
-        hawk.plan(loaded).bind(omega=omega, dt=DT, terminated=dead, x=x, **stated.planes(loaded)).launch()
-        return x.copy()
-    import cupy as xp
-    import eagle.exec as eexec
-    from eagle import ActiveSet
-    from eagle import plan as eplan
+        memory, structure = np.asarray, hawk.HostTeam
+    else:
+        import cupy
 
-    sidecar = sidecar_of(bundle, "_step")
-    terminated = xp.asarray(dead)
-    live = ActiveSet(terminated, group=sidecar["launch"]["lane_space"]["group"])
-    live.compact()
-    plugin, structure = L.device_plugin(bundle.directory, "_step", sidecar), eexec.DeviceKernel
-    x = xp.asarray(np.linspace(0.0, 3.0, N))
-    bound = eplan.plan(plugin, structure=structure).bind(
-        omega=xp.asarray(omega), dt=DT, terminated=terminated, x=x,
-        active_map=live.map, active_count=live.count)
-    bound.launch()
-    return np.asarray(x.get()).copy()
+        memory, structure = cupy.asarray, hawk.DeviceKernel
+    loaded = hawk.load(bundle.directory, "_step")
+    x = memory(np.linspace(0.0, 3.0, N))
+    live = {name: memory(plane) for name, plane in hawk.ActiveSet(dead).planes(loaded).items()}
+    hawk.plan(loaded, structure).bind(omega=memory(omega), dt=DT, terminated=memory(dead), x=x, **live).launch()
+    hawk.synchronize()
+    return hawk.to_numpy(x).copy()
 
 
 @pytest.mark.parametrize("target", ["host", pytest.param("cuda", marks=pytest.mark.gpu)])

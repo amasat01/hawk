@@ -158,16 +158,11 @@ def test_the_reverse_loop_runs_the_last_n_iterations_of_the_tape_on_the_host(rev
 
 @pytest.mark.gpu
 def test_the_reverse_loop_runs_the_last_n_iterations_of_the_tape_on_the_device(reverse_bundle):
-    import _deploy as L
     import cupy as cp
-    import eagle.exec as eexec
-    from eagle import plan as eplan
 
     bar = cp.zeros(4)
     planes = {"x": cp.full(4, 0.7), "n": cp.asarray(COUNTS), "bar_y": cp.ones(4), "bar_x": bar}
-    plugin = L.device_plugin(reverse_bundle.directory, "powers_vjp",
-                             sidecar_of(reverse_bundle, "powers_vjp"))
-    eplan.plan(plugin, structure=eexec.DeviceKernel).bind(**planes).launch()
+    hawk.plan(hawk.load(reverse_bundle.directory, "powers_vjp"), hawk.DeviceKernel).bind(**planes).launch()
     cp.cuda.Device().synchronize()
     np.testing.assert_allclose(bar.get(), _want(), rtol=1e-6, atol=1e-7)
 

@@ -1,11 +1,10 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-"""hawk's plane classifier on every corpus array, every one-sample shape and the ``samples_first`` / ``samples_last`` markers.
+"""hawk's plane classifier on a corpus of arrays, every one-sample shape and the ``samples_first`` / ``samples_last`` markers.
 
-hawk's rule is ``hawk._plane_layout.plane_layout``; the other side is ``eagle._layout.classify``. The two must give the same word
-for the same array, so a plane is read the same way whichever package binds it: the two agreement rows import the older package
-and are skipped without it. The one-sample rows state the class hawk gives and need hawk alone."""
+The rule is ``hawk._plane_layout.plane_layout``. Each row states the word it must give as a literal, with the rule that
+produces it beside the table, so a reader can recompute every word by hand from the shape and strides."""
 
 from __future__ import annotations
 
@@ -17,21 +16,31 @@ from hawk._plane_layout import plane_layout
 W, N = 3, 8
 
 
-def _cls(a, head=(W,)):
-    _layout = pytest.importorskip("eagle._layout")
-    return _layout.classify(a.shape, [s // a.itemsize for s in a.strides], head)
-
-
-def test_hawk_and_eagle_classify_every_corpus_array_identically():
+#: Every corpus array with the word its shape and strides give, for width ``W = 3``. The rule, for an array that is not one
+#: sample: when it is not 2-D it is "native"; when its first extent is ``W`` it is "native" (``(W, L)`` is the native
+#: layout); when its second extent is not ``W`` it is "native" too (it reads as nothing else); otherwise it is sample-major
+#: ``(L, W)``: "view" when its transpose is C-contiguous (the bytes ARE the native layout), "copy" when only a copy could
+#: bind it. ``(W, W)`` reads both ways and is "ambiguous".
+def _corpus():
     base = np.zeros((W, N))
-    corpus = [base, base.T, np.zeros((N, W)), np.zeros((W, W)),
-              np.zeros((W, W)).T, np.zeros((1, W)), np.zeros((W, 1)),
-              np.zeros((N, 2 * W))[:, ::2], np.zeros((2 * W, N))[::2].T,
-              np.zeros((2, N)), np.zeros(N)]
-    for a in corpus:
-        eagle_says = _cls(a)
-        hawk_says = plane_layout(memoryview(a), W)
-        assert eagle_says == hawk_says, (a.shape, a.strides, eagle_says, hawk_says)
+    return [
+        (base, "native"),                                   # (3, 8): first extent is W
+        (base.T, "view"),                                   # (8, 3), strides (8, 64): the transpose is C-contiguous
+        (np.zeros((N, W)), "copy"),                         # (8, 3) C order: the transpose is not C-contiguous
+        (np.zeros((W, W)), "ambiguous"),                    # (3, 3): both readings
+        (np.zeros((W, W)).T, "ambiguous"),                  # still (3, 3)
+        (np.zeros((1, W)), "view"),                         # (1, 3): one row is contiguous in both orders
+        (np.zeros((W, 1)), "native"),                       # (3, 1): first extent is W
+        (np.zeros((N, 2 * W))[:, ::2], "copy"),             # (8, 3), strides (48, 16): a gap, so only a copy binds
+        (np.zeros((2 * W, N))[::2].T, "copy"),              # (8, 3), strides (8, 128): skipped source rows
+        (np.zeros((2, N)), "native"),                       # (2, 8): neither extent is W
+        (np.zeros(N), "native"),                            # 1-D
+    ]
+
+
+def test_hawk_classifies_every_corpus_array_as_stated():
+    for a, expected in _corpus():
+        assert plane_layout(memoryview(a), W) == expected, (a.shape, a.strides)
 
 
 #: ONE SAMPLE: ``(head, flat width, shape, expected)``. A shape that is both a
@@ -59,15 +68,24 @@ def test_hawk_classifies_every_single_sample_shape_as_stated(head, width, shape,
     assert plane_layout(memoryview(np.zeros(shape)), width) == expected
 
 
-def test_hawk_and_eagle_agree_on_the_ambiguous_cases_and_markers():
-    _layout = pytest.importorskip("eagle._layout")
-    for a in (np.zeros((W, W)), np.zeros((W, W)).T, np.asfortranarray(np.zeros((W, W)))):
-        st = [s // 8 for s in a.strides]
-        for axis in (None, "first", "last"):
-            for layout in (None, "samples_first", "samples_last"):
-                assert _layout.classify(a.shape, st, (W,), axis, layout) == \
-                    plane_layout(memoryview(a), W, axis, layout), (a.strides, axis, layout)
-    for a in (np.zeros((W, N)), np.zeros((W, N)).T, np.zeros((N, W))):
-        st = [s // 8 for s in a.strides]
-        for axis in (None, "first", "last"):
-            assert _layout.classify(a.shape, st, (W,), axis) == plane_layout(memoryview(a), W, axis)
+#: ``(array, axis marker, per-call layout, expected word)``. A marker names the axis that holds the samples and beats the
+#: call's layout. Samples first ("first"): sample-major, so "view" when the transpose is C-contiguous (the transpose of a
+#: C-order square and an F-order square are), else "copy". Samples last ("last"): "native". Neither: "ambiguous" for
+#: ``(W, W)``. A marker the shape contradicts is a "conflict": "first" needs a second extent of ``W``, "last" a first.
+def _marker_cases():
+    square_c, square_f = np.zeros((W, W)), np.asfortranarray(np.zeros((W, W)))
+    cases = []
+    for a, first in ((square_c, "copy"), (square_c.T, "view"), (square_f, "view")):
+        cases += [(a, None, None, "ambiguous"), (a, None, "samples_first", first), (a, None, "samples_last", "native")]
+        cases += [(a, "first", layout, first) for layout in (None, "samples_first", "samples_last")]
+        cases += [(a, "last", layout, "native") for layout in (None, "samples_first", "samples_last")]
+    for a, none, first, last in ((np.zeros((W, N)), "native", "conflict", "native"),
+                                 (np.zeros((W, N)).T, "view", "view", "conflict"),
+                                 (np.zeros((N, W)), "copy", "copy", "conflict")):
+        cases += [(a, None, None, none), (a, "first", None, first), (a, "last", None, last)]
+    return cases
+
+
+def test_hawk_resolves_the_ambiguous_cases_and_markers_as_stated():
+    for a, axis, layout, expected in _marker_cases():
+        assert plane_layout(memoryview(a), W, axis, layout) == expected, (a.shape, a.strides, axis, layout)

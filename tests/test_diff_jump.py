@@ -900,10 +900,7 @@ def test_the_jump_term_is_emitted_inside_one_support_switch(rig):
 @pytest.mark.gpu
 @pytest.mark.parametrize("op", sorted(_TABLE))
 def test_device_matches_host(rig, tmp_path, cache_dir, op):
-    import _deploy as L
     import cupy
-    import eagle.exec as eexec
-    from eagle import plan as eplan
 
     from hawk.artifact import build_bundle
 
@@ -914,13 +911,11 @@ def test_device_matches_host(rig, tmp_path, cache_dir, op):
     host = rig.grad(primal, ("t",), {"bar_y": ybar}, x=x, t=T, a=A, b=B)["t"]
     bundle = build_bundle([primal, Kernel("g", vjp(primal, wrt=("t",)))], tmp_path,
                           targets=("cuda",), cache_dir=cache_dir)
-    side = json.loads((tmp_path / "g.json").read_text())
     runs = []
     for _ in range(3):
         planes = {"bar_y": cupy.asarray(ybar), "bar_t": cupy.zeros(n),
                   "x": cupy.asarray(x), "t": T, "a": A, "b": B}
-        eplan.plan(L.device_plugin(bundle.directory, "g", side),
-                   structure=eexec.DeviceKernel).bind(**planes).launch()
+        hawk.plan(hawk.load(bundle.directory, "g"), hawk.DeviceKernel).bind(**planes).launch()
         runs.append(cupy.asnumpy(planes["bar_t"]))
     np.testing.assert_array_equal(runs[0], host)
     assert all(np.array_equal(r, runs[0]) for r in runs[1:])
@@ -928,10 +923,7 @@ def test_device_matches_host(rig, tmp_path, cache_dir, op):
 
 @pytest.mark.gpu
 def test_device_matches_host_through_a_loop(rig, tmp_path, cache_dir):
-    import _deploy as L
     import cupy
-    import eagle.exec as eexec
-    from eagle import plan as eplan
 
     from hawk.artifact import build_bundle
 
@@ -941,13 +933,11 @@ def test_device_matches_host_through_a_loop(rig, tmp_path, cache_dir):
     host = rig.grad(k_loop_carried, ("t",), {"bar_y": ybar}, x=x, t=T)["t"]
     bundle = build_bundle([k_loop_carried, Kernel("g", vjp(k_loop_carried, wrt=("t",)))],
                           tmp_path, targets=("cuda",), cache_dir=cache_dir)
-    side = json.loads((tmp_path / "g.json").read_text())
     runs = []
     for _ in range(3):
         planes = {"bar_y": cupy.asarray(ybar), "bar_t": cupy.zeros(n),
                   "x": cupy.asarray(x), "t": T}
-        eplan.plan(L.device_plugin(bundle.directory, "g", side),
-                   structure=eexec.DeviceKernel).bind(**planes).launch()
+        hawk.plan(hawk.load(bundle.directory, "g"), hawk.DeviceKernel).bind(**planes).launch()
         runs.append(cupy.asnumpy(planes["bar_t"]))
     np.testing.assert_array_equal(runs[0], host)
     assert all(np.array_equal(r, runs[0]) for r in runs[1:])

@@ -16,6 +16,8 @@ from collections.abc import Mapping
 from os import PathLike
 from pathlib import Path
 
+from types import MappingProxyType
+
 from . import _ir, ospreys
 from .artifact import default_cache_dir
 from .diff.transform import Derived
@@ -27,7 +29,7 @@ from .trace.kernel import Kernel
 
 #: The element types a plane report states, by name: the scalar types of a plane taken by value and the types of a view
 #: (an integer view is an index plane, reported as ``index``).
-_ELEMENTS = {"f64": "f64", "i32": "int32", "index": "i32"}
+_ELEMENTS = MappingProxyType({"f64": "f64", "i32": "int32", "index": "i32"})
 #: The roles a plane report line has for a plane raised into a kernel.
 _ROLES = ("plane_in", "uniform", "mutable", "lookup")
 

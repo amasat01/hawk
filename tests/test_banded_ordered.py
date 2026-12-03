@@ -118,32 +118,21 @@ def _total(contract, n):
 
 
 def _launch_cells(kernel, target, tmp_path, planes, out, runs=3):
-    """The cells of plane ``out`` after ``runs`` fresh launches of ``kernel`` through eagle's staged plan."""
+    """The cells of plane ``out`` after ``runs`` fresh launches of ``kernel`` through its plan, stages included."""
     import numpy as np
 
-    import eagle
-    import eagle.exec as eexec
-    from eagle import arrays
-    from eagle import plan as eplan
-    from eagle import _split
-    from hawk.artifact import plugins
-
     bundle = build_bundle([kernel], tmp_path / target, mode="banded", targets=(target,), host_profile="native")
-    by = plugins(bundle, device_loader=eagle.registry.load_manifest if target == "cuda" else None)
-    linked = _split.linked(by[kernel.name], "test_banded_ordered")
-    plan = eplan.plan(linked, structure=eexec.DeviceKernel if target == "cuda" else eexec.HostTeam)
+    plan = hawk.plan(hawk.load(bundle.directory, kernel.name), hawk.DeviceKernel if target == "cuda" else hawk.HostTeam)
     cells = []
     for _ in range(runs):
-        bound = {k: eagle.banded_pack(arrays.asarray(v)) if v.dtype.kind == "f" else arrays.asarray(v)
+        bound = {k: hawk.banded_pack(hawk.asarray(v)) if v.dtype.kind == "f" else hawk.asarray(v)
                  for k, v in {**planes, out: np.zeros_like(planes[out])}.items()}
         if target == "cuda":
-            bound = {k: arrays.asarray(v, device="cuda:0") for k, v in bound.items()}
+            bound = {k: hawk.asarray(v, device="cuda:0") for k, v in bound.items()}
         plan.bind(**bound).launch()
         if target == "cuda":
-            from eagle._alloc import synchronize
-
-            synchronize()
-        got = bound[out].get() if target == "cuda" else bound[out]
+            hawk.synchronize()
+        got = hawk.to_numpy(bound[out])
         cells.append(np.asarray(got).view(np.uint64).copy())
         last = got
     return cells, last
@@ -159,12 +148,10 @@ def test_a_banded_column_sum_is_the_same_cell_every_run_and_within_half_an_ulp_o
     import numpy as np
     from fractions import Fraction
 
-    import eagle
-
     x = data(n)
     cells, last = _launch_cells(_total(contract, n), target, tmp_path, {"x": x, "out": np.zeros(1)}, "out")
     assert cells[0].tobytes() == cells[1].tobytes() == cells[2].tobytes()
-    got = float(np.asarray(eagle.banded_unpack(last))[0])
+    got = float(hawk.banded_unpack(last)[0])
     want = _exact(x)
     ulp = abs(Fraction(got) - want) / Fraction(float(np.spacing(abs(float(want)))))
     assert ulp <= 0.5, float(ulp)
@@ -175,17 +162,11 @@ def test_a_banded_column_sum_is_the_same_cell_every_run_and_within_half_an_ulp_o
 @pytest.mark.gpu
 def test_a_banded_warp_sum_is_the_same_cells_every_run_and_close_to_the_exact_dot_product(cache_dir, tmp_path):
     """A wide dot product in the warp form sums its lanes' slices with ``warp_sum``: the accumulators fan in through
-    eagle's ``shflXor`` and every lane ends with the same bits, run after run."""
+    the device library's lane exchange and every lane ends with the same bits, run after run."""
     import numpy as np
     from fractions import Fraction
 
     import _wide_kernels as W
-    import eagle
-    import eagle.plan
-    from eagle import _split
-    from eagle import arrays
-    from eagle._alloc import synchronize
-    from eagle.registry import load_manifest
 
     n = 64
     rng = np.random.default_rng(11)
@@ -193,19 +174,17 @@ def test_a_banded_warp_sum_is_the_same_cells_every_run_and_close_to_the_exact_do
     x, w = f32(rng.uniform(0.5, 2.0, (W.W, n))), f32(rng.uniform(0.5, 2.0, (W.ROWS, W.W)))
     # the warp (team) form on a banded build, asked for through the build's own wide_form; the plan runs the plugin it wrote
     bundle = build_bundle([W.matvec_in], tmp_path / "banded", targets=("cuda",), mode="banded", cache_dir=cache_dir, wide_form="team")
-    by_name = hawk.artifact.plugins(bundle, device_loader=load_manifest)
-    # the stages attach to the plugin only through the link eagle.deploy makes for its own build
-    plan = eagle.plan.auto(_split.linked(by_name[W.matvec_in.name], "test_banded_ordered"))
+    plan = hawk.plan(hawk.load(bundle.directory, W.matvec_in.name), hawk.DeviceKernel)
     runs = []
     for _ in range(3):
-        planes = {k: arrays.asarray(eagle.banded_pack(arrays.asarray(v)), device="cuda:0")
+        planes = {k: hawk.asarray(hawk.banded_pack(hawk.asarray(v)), device="cuda:0")
                   for k, v in {"x": x, "w": w, "y": np.zeros((W.ROWS, n))}.items()}
         plan.bind(**planes).launch()
-        synchronize()
-        held = planes["y"].get()
+        hawk.synchronize()
+        held = hawk.to_numpy(planes["y"])
         runs.append(np.asarray(held).view(np.uint64).copy())
     assert runs[0].tobytes() == runs[1].tobytes() == runs[2].tobytes()
-    got = np.asarray(eagle.banded_unpack(held))
+    got = hawk.banded_unpack(held)
     worst = 0.0
     for r in range(W.ROWS):
         for lane in range(0, n, 9):
@@ -227,15 +206,13 @@ def test_a_banded_scatter_is_the_same_cells_every_run_and_within_half_an_ulp_per
     import numpy as np
     from fractions import Fraction
 
-    import eagle
-
     n = 30000
     key = (np.random.default_rng(cells).integers(0, cells, n)).astype(np.int32)
     key[::7] = -1
     x = data(n)
     got_cells, last = _launch_cells(kernel, target, tmp_path, {"key": key, "x": x, "acc": np.zeros(cells)}, "acc")
     assert got_cells[0].tobytes() == got_cells[1].tobytes() == got_cells[2].tobytes()
-    got = np.asarray(eagle.banded_unpack(last))
+    got = hawk.banded_unpack(last)
     worst = 0.0
     for c in range(cells):
         want = _exact(x[key == c])

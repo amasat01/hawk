@@ -36,35 +36,22 @@ def _data():
 
 
 def _run(kernel, name, x, target, tmp_path):
-    import _deploy as L
-    import eagle
-    import eagle.exec as eexec
-    from conftest import sidecar_of
-    from eagle import arrays
-    from eagle import plan as eplan
-    from eagle._alloc import synchronize
-
     from hawk.artifact import build_bundle
 
     bundle = build_bundle([kernel], tmp_path / target, mode="banded", targets=(target,), host_profile="native")
-    sidecar = sidecar_of(bundle, kernel.name)
-    plugin, structure = L.device_plugin(bundle.directory, kernel.name, sidecar), eexec.DeviceKernel
     planes = {"x": x, name: np.zeros(ROWS)}
-    planes = {k: eagle.banded_pack(arrays.asarray(v)) for k, v in planes.items()}
+    planes = {k: hawk.banded_pack(hawk.asarray(v)) for k, v in planes.items()}
     if target == "cuda":
-        planes = {k: arrays.asarray(v, device="cuda:0") for k, v in planes.items()}
-    eplan.plan(plugin, structure=structure).bind(**planes).launch()
+        planes = {k: hawk.asarray(v, device="cuda:0") for k, v in planes.items()}
+    hawk.plan(hawk.load(bundle.directory, kernel.name), hawk.DeviceKernel).bind(**planes).launch()
     if target == "cuda":
-        synchronize()
-    out = planes[name].get() if target == "cuda" else planes[name]
-    return np.asarray(eagle.banded_unpack(out)).copy(), np.asarray(out).view(np.uint64).copy()
+        hawk.synchronize()
+    out = hawk.to_numpy(planes[name])
+    return np.asarray(hawk.banded_unpack(out)).copy(), np.asarray(out).view(np.uint64).copy()
 
 
 def _decoded(x):
-    import eagle
-    from eagle import arrays
-
-    return np.asarray(eagle.banded_unpack(eagle.banded_pack(arrays.asarray(x)))).copy()
+    return np.asarray(hawk.banded_unpack(hawk.banded_pack(hawk.asarray(x)))).copy()
 
 
 CASES = ((peak, "hi", np.max), (trough, "lo", np.min))
@@ -74,7 +61,6 @@ IDS = ("max", "min")
 @pytest.mark.gpu
 @pytest.mark.parametrize("kernel,name,ref", CASES, ids=IDS)
 def test_a_banded_row_extreme_on_the_gpu_is_bitwise_numpys(kernel, name, ref, tmp_path):
-    pytest.importorskip("eagle")
     x = _data()
     got, _ = _run(kernel, name, x, "cuda", tmp_path)
     d = _decoded(x)

@@ -55,7 +55,6 @@ its own arm, and a defect in it is visible everywhere.
 
 from __future__ import annotations
 
-import _deploy as L
 import _deployable as D
 import _oracle as O
 import numpy as np
@@ -130,13 +129,13 @@ def _host_plan(bundle, kernel, kw, npartitions: int):
     return hawk.plan(hawk.load(bundle.directory, kernel), npartitions=npartitions).run(**kw)
 
 
-def _eagle_device(bundle, kernel, kw, npartitions: int):
-    import eagle.exec as eexec
-    from eagle import plan as eplan
+def _device_plan(bundle, kernel, kw, npartitions: int):
+    """The kernel run by a device plan over ``npartitions`` partitions, its outputs back on the host."""
+    import cupy as cp
 
-    plugin = L.device_plugin(bundle.directory, kernel, sidecar_of(bundle, kernel))
-    return eplan.plan(plugin, structure=eexec.DeviceKernel,
-                      npartitions=npartitions).run(**kw)
+    on_card = {k: cp.asarray(v) if isinstance(v, np.ndarray) else v for k, v in kw.items()}
+    plan = hawk.plan(hawk.load(bundle.directory, kernel), hawk.DeviceKernel, npartitions=npartitions)
+    return plan.run(returns="numpy", **on_card)
 
 
 def _partitions_for(bundle, kernel) -> tuple:
@@ -171,7 +170,7 @@ def test_the_device_structure_is_within_the_ruled_band_of_the_oracle(
     scalar_type = sidecar_of(bundle, kernel)["scalar_type"]
     oracle = _oracle_run(bundle, kernel, kw)
     for npartitions in _partitions_for(bundle, kernel):
-        got = _eagle_device(bundle, kernel, kw, npartitions)
+        got = _device_plan(bundle, kernel, kw, npartitions)
         _assert_banded(got, oracle, scalar_type,
                        f"{kernel} under DeviceKernel({npartitions})")
 

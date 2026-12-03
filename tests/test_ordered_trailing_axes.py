@@ -57,29 +57,17 @@ def auto_leading(lane: Grid["a":A, "b":B], x: Scalar, y: Mutable["b":B]):
 
 
 def _run(bundle, name, target, ins, outs, **extent):
-    """The ``outs`` planes after one launch of ``name``: through hawk's plan on the host, eagle's staged plan on the device
+    """The ``outs`` planes after one launch of ``name``: through hawk's plan on the host, the device structure on the device
     (an ordered sum runs in stages)."""
     if target == "host":
         planes = {k: np.asarray(v) for k, v in {**ins, **outs}.items()}
         hawk.plan(hawk.load(bundle.directory, name)).bind(**extent, **planes).launch()
         return {k: planes[k] for k in outs}
-    import eagle
-    import eagle.exec as eexec
-    from eagle import _split, arrays
-    from eagle import plan as eplan
-    from eagle._alloc import synchronize
-
-    from hawk.artifact import plugins
-
-    by = plugins(bundle, device_loader=eagle.registry.load_manifest)
-    plan = eplan.plan(
-        _split.linked(by[name], "test_ordered_trailing_axes"),
-        structure=eexec.DeviceKernel,
-    )
-    bound = {k: arrays.asarray(v, device="cuda:0") for k, v in {**ins, **outs}.items()}
+    plan = hawk.plan(hawk.load(bundle.directory, name), hawk.DeviceKernel)
+    bound = {k: hawk.asarray(v, device="cuda:0") for k, v in {**ins, **outs}.items()}
     plan.bind(**extent, **bound).launch()
-    synchronize()
-    return {k: np.asarray(bound[k].get()) for k in outs}
+    hawk.synchronize()
+    return {k: hawk.to_numpy(bound[k]) for k in outs}
 
 
 @pytest.mark.parametrize("target", TARGETS)

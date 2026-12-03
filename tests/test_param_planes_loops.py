@@ -19,7 +19,6 @@ loop. Rows, for an accumulator, a recurrence, a nested loop and a loop with a
 
 from __future__ import annotations
 
-import _deploy as L
 import numpy as np
 import pytest
 from conftest import sidecar_of
@@ -134,11 +133,7 @@ def _run(built, kernel, target, values, dtype):
     if target == "host":
         bound_plan = hawk.plan(hawk.load(built.directory, kernel.name)).bind(**bound)
     else:
-        import eagle.exec as eexec
-        from eagle import plan as eplan
-
-        plugin = L.device_plugin(built.directory, kernel.name, sidecar)
-        bound_plan = eplan.plan(plugin, structure=eexec.DeviceKernel).bind(**bound)
+        bound_plan = hawk.plan(hawk.load(built.directory, kernel.name), hawk.DeviceKernel).bind(**bound)
     bound_plan.launch()
 
     def host(a):

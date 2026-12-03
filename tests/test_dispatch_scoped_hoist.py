@@ -269,11 +269,6 @@ def test_the_reverse_of_a_ladder_is_scoped_and_matches_a_finite_difference():
 @pytest.mark.gpu
 def test_a_ladder_equals_its_explicit_dispatch_on_the_device(tmp_path_factory, cache_dir):
     import cupy as cp
-    import eagle.exec as eexec
-    from _deploy import device_plugin
-    from conftest import sidecar_of
-    from eagle import plan as eplan
-
     from hawk.artifact import build_bundle
 
     root = tmp_path_factory.mktemp("hawk_ladder_cuda")
@@ -283,10 +278,9 @@ def test_a_ladder_equals_its_explicit_dispatch_on_the_device(tmp_path_factory, c
     kind, x = _ladder_inputs(n)
     outs = []
     for name in ("_dk_ladder", "_dk_ladder_explicit"):
-        plugin = device_plugin(bundle.directory, name, sidecar_of(bundle, name))
+        plan = hawk.plan(hawk.load(bundle.directory, name), hawk.DeviceKernel, npartitions=1)
         planes = {p: cp.zeros(n) for p in ("y", "z", "w")}
-        eplan.plan(plugin, structure=eexec.DeviceKernel, npartitions=1).run(
-            k=cp.asarray(kind), x=cp.asarray(x), **planes)
+        plan.run(k=cp.asarray(kind), x=cp.asarray(x), **planes)
         outs.append({p: v.get() for p, v in planes.items()})
     for p in ("y", "z", "w"):
         np.testing.assert_array_equal(outs[0][p], outs[1][p])

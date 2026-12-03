@@ -42,32 +42,21 @@ def _exact_rows(x):
 
 
 def _run(x, target, tmp_path):
-    import _deploy as L
-    import eagle
-    import eagle.exec as eexec
-    from conftest import sidecar_of
-    from eagle import arrays
-    from eagle import plan as eplan
-    from eagle._alloc import synchronize
-
     from hawk.artifact import build_bundle
 
     bundle = build_bundle([total], tmp_path / target, mode="banded", targets=(target,), host_profile="native")
-    sidecar = sidecar_of(bundle, "total")
-    plugin, structure = L.device_plugin(bundle.directory, "total", sidecar), eexec.DeviceKernel
     planes = {"x": x, "s": np.zeros(ROWS), "s_comp": np.zeros(ROWS), "s_c": np.zeros(ROWS), "s_c_comp": np.zeros(ROWS)}
-    planes = {k: eagle.banded_pack(arrays.asarray(v)) for k, v in planes.items()}
+    planes = {k: hawk.banded_pack(hawk.asarray(v)) for k, v in planes.items()}
     if target == "cuda":
-        planes = {k: arrays.asarray(v, device="cuda:0") for k, v in planes.items()}
-    eplan.plan(plugin, structure=structure).bind(**planes).launch()
+        planes = {k: hawk.asarray(v, device="cuda:0") for k, v in planes.items()}
+    hawk.plan(hawk.load(bundle.directory, "total"), hawk.DeviceKernel).bind(**planes).launch()
     if target == "cuda":
-        synchronize()
-    out = planes["s"].get() if target == "cuda" else planes["s"]
-    return np.asarray(eagle.banded_unpack(out)).copy(), np.asarray(out).view(np.uint64).copy()
+        hawk.synchronize()
+    out = hawk.to_numpy(planes["s"])
+    return np.asarray(hawk.banded_unpack(out)).copy(), np.asarray(out).view(np.uint64).copy()
 
 
 def _check(x, target, tmp_path, bound):
-    pytest.importorskip("eagle")
     got, cells = _run(x, target, tmp_path)
     for g, want in zip(got, _exact_rows(x)):
         ulp = abs(Fraction(float(g)) - want) / Fraction(float(np.spacing(abs(float(want)))))

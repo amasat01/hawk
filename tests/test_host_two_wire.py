@@ -22,7 +22,8 @@ well as a swap of the mirrors.
 THE WHOLE PATH IS HAWK'S. The artifact is HAWK-emitted and HAWK-compiled, the
 library is opened and self-checked by ``hawk._core``, the ``void*[]`` is
 ``hawk._core``'s, the mirrors are written by its ``bind``, and the call is its
-serial ``run``. eagle is used only as the SECOND opinion at the bottom.
+serial ``run``. A fresh load run against the NumPy definition is the SECOND
+opinion at the bottom.
 
 This test previously failed via two plants, both rebuilt and both then removed.
 
@@ -41,16 +42,14 @@ mirror", in bounds and without a crash, which is the shape::
     double
     AssertionError: the plane_in wire is not read
 
-Four of the seven rows went red together, including ``eagle agrees about both
-wires``; the three that stayed green are the two structural ones (which read the
-descriptor, not the answer) and the pointer-signature one (this plant produces
+Four of the seven rows went red together, including the fresh-load row; the three that stayed green are the two
+structural ones (which read the descriptor, not the answer) and the pointer-signature one (this plant produces
 a wrong REAL number, not a pointer read as a double — the two signatures are
 asserted apart on purpose).
 """
 
 from __future__ import annotations
 
-import _deploy as L
 import _deployable as D
 import _oracle as O
 import numpy as np
@@ -127,22 +126,18 @@ def test_the_wires_are_not_interchangeable(kernel):
     )
 
 
-def test_eagle_agrees_about_both_wires(built):
-    """The second opinion. eagle packs the same artifact with its OWN classifier
-    (``eagle.roles.classify_arg``, the far side); if HAWK's marshal and
-    eagle's disagreed about which wire rides which mirror, the two answers would
-    differ even though each is internally consistent."""
-    import eagle.exec as eexec
-    from eagle import plan as eplan
-
+def test_a_fresh_load_of_the_artifact_agrees_about_both_wires(built):
+    """The second opinion. A SEPARATE load of the same artifact, run in one shot
+    (not the module's cached ``kernel``), must match the definition of the
+    body — output q is ``2.0 * q``, output w is ``3.0 * w`` — bit for bit; if
+    one load marshalled a wire onto the other's mirror, the answers would
+    differ from the NumPy reference even though each is internally consistent."""
     bundle = built["two_wire"]
     sidecar = sidecar_of(bundle, "two_wire")
     q, w = D.quat(N), np.linspace(0.5, 2.0, N)
     kw = {WIRES[0][1]: q, WIRES[1][1]: w}
 
-    plugin = L.host_plugin(bundle.directory, "two_wire", sidecar)
-    eagle_result = eplan.plan(plugin, structure=eexec.HostTeam).run(**kw)
-    eagle_q, eagle_w = eagle_result["out_q"], eagle_result["out_w"]
     hawk_q, hawk_w = O.run(bundle.directory, "two_wire", N, sidecar, **kw)
-    assert np.asarray(eagle_q).tobytes() == np.asarray(hawk_q).tobytes()
-    assert np.asarray(eagle_w).tobytes() == np.asarray(hawk_w).tobytes()
+    want_q, want_w = 2.0 * q, 3.0 * w
+    assert np.asarray(hawk_q).tobytes() == want_q.tobytes()
+    assert np.asarray(hawk_w).tobytes() == want_w.tobytes()
