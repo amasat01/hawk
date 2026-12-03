@@ -7,7 +7,7 @@ use super::request::DeclaredSlot;
 use super::unit_meta as m;
 use aether_writers::contract::types::{Dtype, Role, Scalar};
 use aether_writers::refuse::{bad, fault, not_written, Refusal};
-use aether_writers::spell::group::{scratch_slot, work_array};
+use aether_writers::spell::group::{key_order_slot, key_starts_slot, scratch_slot, work_array};
 use aether_writers::unit::group::{hoisted_planes, work_arrays};
 use raptor_ir::record::Ctx;
 use raptor_ir::value::{text_val, Val};
@@ -210,9 +210,37 @@ fn spanned(ctx: &Ctx, group: u32, parts: &Parts) -> Result<(Vec<usize>, Option<i
     Ok((at, lanes))
 }
 
+/// The node the key is read from: the key itself, or for a key stated as an index plane the plane under the cast that gives it the
+/// walk's whole-number type, which keeps every value (a cast to the type the plane already has).
+fn key_source(ctx: &Ctx, key: u32) -> u32 {
+    let node = &ctx.nodes[key as usize];
+    let text = |name: &str| match ctx.field(key, name) {
+        Ok(Val::Str(text)) => Some(text),
+        _ => None,
+    };
+    let keeps_values = |inner: u32, literal: Option<String>| {
+        let held = ctx.nodes[inner as usize].dtype.as_str();
+        matches!(
+            (literal.as_deref(), held),
+            (Some("i32"), "int32") | (Some("i64"), "int64")
+        )
+    };
+    match node.ops.first() {
+        Some(&inner)
+            if ctx.table.is_a(node.class, "Op")
+                && text("kind").as_deref() == Some("cast")
+                && keeps_values(inner, text("literal")) =>
+        {
+            inner
+        }
+        _ => key,
+    }
+}
+
 /// The slot of the plane a `key` group reads its per-lane key from: the key must be a plane of the lanes, not a computed value.
 fn key_slot(ctx: &Ctx, key: u32, parts: &Parts) -> Result<usize, Refusal> {
     let kernel = &parts.pending.member.name;
+    let key = key_source(ctx, key);
     let node = &ctx.nodes[key as usize];
     let is_plane = ctx.table.is_a(node.class, "Leaf")
         && matches!(ctx.field(key, "role"), Ok(Val::Str(role)) if role == "plane_in");
@@ -236,6 +264,20 @@ fn key_slot(ctx: &Ctx, key: u32, parts: &Parts) -> Result<usize, Refusal> {
         })
 }
 
+/// The slot of the plane the runtime makes under `name` for the unit, which the walk declares beside its own slots.
+fn made_slot(parts: &Parts, name: &str) -> Result<usize, Refusal> {
+    parts
+        .typed
+        .slots
+        .iter()
+        .position(|slot| slot.name == name)
+        .ok_or_else(|| {
+            fault(format!(
+                "the plane '{name}' is made by the runtime for a group by key but its slot is not in the walk"
+            ))
+        })
+}
+
 /// The group record of the unit, or `None` for a unit whose walk has no group.
 pub(super) fn record(parts: &Parts) -> Result<Option<m::Group>, Refusal> {
     // SAFETY: `ctx` is the live context the caller holds; it is only read here.
@@ -246,6 +288,7 @@ pub(super) fn record(parts: &Parts) -> Result<Option<m::Group>, Refusal> {
     let Val::Str(kind) = fact(ctx, group, "membership")? else {
         return Err(fault("the membership of a group is not a text"));
     };
+    let (mut key_bound, mut order_slot, mut starts_slot) = (0, None, None);
     let (membership, count, key, axes, bound) = match kind.as_str() {
         "count" => {
             let lanes = whole(&fact(ctx, group, "count")?, "the lanes of a count group")?;
@@ -269,7 +312,13 @@ pub(super) fn record(parts: &Parts) -> Result<Option<m::Group>, Refusal> {
                 &fact(ctx, group, "max_size")?,
                 "the size bound of a key group",
             )?;
+            key_bound = whole(
+                &fact(ctx, group, "keys")?,
+                "the bound of the keys of a key group",
+            )?;
             let slot = key_slot(ctx, key, parts)?;
+            order_slot = Some(made_slot(parts, &key_order_slot())?);
+            starts_slot = Some(made_slot(parts, &key_starts_slot())?);
             (m::GroupMembership::Key, None, Some(slot), vec![], bound)
         }
         other => return Err(fault(format!("a group of membership {other}"))),
@@ -310,6 +359,9 @@ pub(super) fn record(parts: &Parts) -> Result<Option<m::Group>, Refusal> {
         key_slot: key,
         count,
         max_size: bound,
+        key_bound,
+        order_slot,
+        starts_slot,
         scratch_bytes: scratch.iter().map(|plane| plane.bytes).sum(),
         axes,
         scratch,
@@ -347,15 +399,25 @@ pub(super) fn planed_names(
         .collect())
 }
 
-/// The slots the runtime makes for the scratch entries it holds, as lookup planes of each plane's element type, to join the
-/// member's declared slots.
+/// The slots the runtime makes for the group among `sinks`, as lookup planes, to join the member's declared slots: for a group by
+/// key the order of the lanes and the first place of each key's run (whole numbers of 32 bits), then each scratch entry it holds,
+/// of the entry's element type.
 pub(super) fn plane_slots(
     ctx: *mut Ctx,
     sinks: &[u32],
     scalar: Scalar,
     card: &BuildNumbers,
 ) -> Result<Vec<DeclaredSlot>, Refusal> {
-    planed(ctx, sinks, scalar, card)?
+    let mut slots = vec![];
+    // SAFETY: `ctx` is the live context the caller holds; it is only read here.
+    let record = unsafe { &*ctx };
+    if let Some(group) = group_of(record, sinks) {
+        if matches!(fact(record, group, "membership")?, Val::Str(kind) if kind == "key") {
+            slots.push(DeclaredSlot::lookup(&key_order_slot(), Dtype::Int32));
+            slots.push(DeclaredSlot::lookup(&key_starts_slot(), Dtype::Int32));
+        }
+    }
+    let held: Result<Vec<DeclaredSlot>, Refusal> = planed(ctx, sinks, scalar, card)?
         .into_iter()
         .map(|plane| {
             let dtype = match plane.dtype {
@@ -372,7 +434,9 @@ pub(super) fn plane_slots(
             };
             Ok(DeclaredSlot::lookup(&scratch_slot(&plane.name), dtype))
         })
-        .collect()
+        .collect();
+    slots.extend(held?);
+    Ok(slots)
 }
 
 /// The slots of the planes the host text reaches through restrict pointers, from the writers' own decision
@@ -431,7 +495,7 @@ mod tests {
     /// a stated bound of 8 in place of the count: the key leaf is node 9, the group node 10.
     fn keyed(dump: &str) -> String {
         let key = "n|Leaf|i32|()|None|()|(('kind', 'vocab_read'), ('role', 'plane_in'), ('name', 'k'), ('quantity', None), ('wire_index', 0), ('sorted', False), ('axes', ()))\n";
-        let group = "n|Group|bool|()|None|(#9,)|(('membership', 'key'), ('count', None), ('grid', ()), ('axes', ()), ('max_size', 8), ('scratch', (#1,)), ('body_sinks', (#4, #8)))\nroot|#10\n";
+        let group = "n|Group|bool|()|None|(#9,)|(('membership', 'key'), ('count', None), ('grid', ()), ('axes', ()), ('max_size', 8), ('keys', 8), ('scratch', (#1,)), ('body_sinks', (#4, #8)))\nroot|#10\n";
         let kept: Vec<&str> = dump
             .lines()
             .filter(|l| !l.contains("|Group|") && !l.starts_with("root|"))
@@ -755,7 +819,13 @@ mod tests {
     #[test]
     fn a_key_group_names_the_slot_of_its_key_plane_and_its_stated_bound() {
         let (ctx, group) = loaded(&keyed(TILE));
-        let request = request_for("keyed", group, &[], Target::Host);
+        let mut request = request_for("keyed", group, &[], Target::Host);
+        let Body::Plain(member) = &mut request.body else {
+            unreachable!("a plain request")
+        };
+        member
+            .declared
+            .extend(plane_slots(ctx, &[group], Scalar::Float64, &card_with_limit(None)).unwrap());
         let (found, slots) = described(ctx, &request).unwrap();
         // SAFETY: `ctx` is the live context made above and is not used after.
         unsafe { rx_ctx_free(ctx) };
@@ -764,9 +834,57 @@ mod tests {
             (found.membership, found.max_size, found.count),
             (m::GroupMembership::Key, Some(8), None)
         );
+        assert_eq!(found.key_bound, 8);
         let key = found.key_slot.expect("a key slot");
         assert_eq!(slots[key], (Role::PlaneIn, "k".to_string()));
-        assert_eq!(found.scratch_bytes, 64);
+        // the plane `t` of 8 doubles and the work array of the reduce, which a key group holds for the bound it states
+        assert_eq!(found.scratch_bytes, 128);
+        // the runtime makes the order of the lanes and the start of each key's run as two whole-number planes of the walk
+        let order = found.order_slot.expect("an order slot");
+        let starts = found.starts_slot.expect("a starts slot");
+        assert_eq!(slots[order], (Role::Lookup, "group_key_order".to_string()));
+        assert_eq!(
+            slots[starts],
+            (Role::Lookup, "group_key_starts".to_string())
+        );
+    }
+
+    /// Oracle: the structure of the text the writers state for a group by key: the two pointers over the made planes, one loop over
+    /// the groups of the call, the run of each group from the starts, and each lane read through the order. The device refuses the
+    /// group by name.
+    #[test]
+    fn a_key_group_is_written_over_the_runs_of_the_order_on_the_host_and_refused_by_name_on_the_device(
+    ) {
+        let (ctx, group) = loaded(&keyed(TILE));
+        let request = request_for("keyed", group, &[], Target::Host);
+        let answer = lower(&TestHost, ctx, &request.to_json(), &shipped());
+        // SAFETY: `ctx` is the live context made above and is not used after.
+        unsafe { rx_ctx_free(ctx) };
+        let answer = answer.expect("the host text of a key group");
+        let text = &answer.units[0].texts[0].text;
+        for stated in [
+            "hawk_key_order = reinterpret_cast<const std::int32_t*>(",
+            "hawk_key_starts = reinterpret_cast<const std::int32_t*>(",
+            "for (std::int64_t hawk_g = base; hawk_g < base + count; ++hawk_g) {",
+            "const std::int64_t hawk_base = hawk_key_starts[hawk_g];",
+            "const std::int64_t hawk_size = hawk_key_starts[hawk_g + 1] - hawk_base;",
+            "const std::int64_t hawk_i = hawk_key_order[hawk_base + hawk_rank];",
+        ] {
+            assert!(text.contains(stated), "{stated}\n{text}");
+        }
+
+        let (ctx, group) = loaded(&keyed(TILE));
+        let request = request_for("keyed", group, &[], Target::Device);
+        let why = lower(&TestDevice, ctx, &request.to_json(), &shipped())
+            .map(|_| ())
+            .expect_err("a refusal");
+        // SAFETY: `ctx` is the live context made above and is not used after.
+        unsafe { rx_ctx_free(ctx) };
+        assert_eq!(why.kind, RefusalKind::NotWritten, "{}", why.reason);
+        assert_eq!(
+            why.reason,
+            "\"keyed\": a group by key is not written on the device yet"
+        );
     }
 
     #[test]

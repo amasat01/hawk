@@ -697,6 +697,7 @@ fn group(out: &mut Out, group: Option<&Group>) -> String {
         ("n_scratch", planes.len().to_string()),
         ("count", g.count.unwrap_or(0).to_string()),
         ("max_size", g.max_size.unwrap_or(-1).to_string()),
+        ("key_bound", g.key_bound.to_string()),
         ("scratch_bytes", g.scratch_bytes.to_string()),
         ("axes", out.numbers("int32_t", "group_axes", &g.axes)),
         (
@@ -709,6 +710,8 @@ fn group(out: &mut Out, group: Option<&Group>) -> String {
         ),
         ("n_distinct", g.distinct_slots.len().to_string()),
         ("reserved1", "0".into()),
+        ("order_slot", index(g.order_slot)),
+        ("starts_slot", index(g.starts_slot)),
     ];
     format!("&{}", out.record("eg_unit_group", "group", &members))
 }

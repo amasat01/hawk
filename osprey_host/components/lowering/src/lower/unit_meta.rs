@@ -760,6 +760,12 @@ record! {
         pub count: Option<i64>,
         /// The size bound of a group in lanes; absent when the bound is known only at run time or is not stated.
         pub max_size: Option<i64>,
+        /// A key group: the bound of the keys, every key of a lane lies in `[0, key_bound)`; 0 for any other membership.
+        pub key_bound: i64,
+        /// A key group: the slot of the plane the runtime makes for the order of the lanes by key.
+        pub order_slot: Option<usize>,
+        /// A key group: the slot of the plane the runtime makes for the first place of each key's run in that order.
+        pub starts_slot: Option<usize>,
         /// The bytes of all scratch entries of one group, local and held by the runtime alike.
         pub scratch_bytes: i64,
         /// An axes group: the indices of the launch's lane axes that span a group.

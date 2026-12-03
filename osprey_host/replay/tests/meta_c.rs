@@ -325,6 +325,9 @@ fn full_tree() -> (LibraryMeta, UnitMeta) {
             key_slot: None,
             count: None,
             max_size: Some(5),
+            key_bound: 0,
+            order_slot: None,
+            starts_slot: None,
             scratch_bytes: 160,
             axes: vec![1],
             scratch: vec![
@@ -510,9 +513,9 @@ int main(void) {
                (long long)c->c_rows, (long long)c->c_cols);
     }
     const struct eg_unit_group* group = unit->group;
-    printf("group %d phases %d key %d count %lld max %lld bytes %lld axes %d first %d scratch %d\n", group ? group->membership : -1,
+    printf("group %d phases %d key %d count %lld max %lld bound %lld bytes %lld axes %d first %d scratch %d\n", group ? group->membership : -1,
            group ? group->phases : -1, group ? group->key_slot : -1, group ? (long long)group->count : -1,
-           group ? (long long)group->max_size : -1, group ? (long long)group->scratch_bytes : -1, group ? group->n_axes : -1,
+           group ? (long long)group->max_size : -1, group ? (long long)group->key_bound : -1, group ? (long long)group->scratch_bytes : -1, group ? group->n_axes : -1,
            group ? group->axes[0] : -1, group ? group->n_scratch : -1);
     if (group) {
         for (int i = 0; i < group->n_scratch; ++i) {
@@ -564,7 +567,7 @@ fn a_c_reader_of_the_compiled_record_sees_the_branch_costs_and_the_products_that
         "call flags 9 slots 1 0 2 shape 8 -1 8 6 -1 6\n",
         // the group record: AXES over lane axis 1, bound 5, one scratch of 3-value rows (15 scalars, 120 bytes) and the work array of a
         // reduce (5 scalars, 40 bytes)
-        "group 1 phases 2 key -1 count 0 max 5 bytes 160 axes 1 first 1 scratch 2\n",
+        "group 1 phases 2 key -1 count 0 max 5 bound 0 bytes 160 axes 1 first 1 scratch 2\n",
         "scratch t kind 0 dtype 0 rank 1 shape 3 elements 15 bytes 120\n",
         "scratch hawk_work_7 kind 1 dtype 0 rank 0 shape 0 elements 5 bytes 40\n",
         // the planes the unit assumes distinct: two slots, 0 and 2
