@@ -927,31 +927,34 @@ mod tests {
     }
 
     #[test]
-    fn a_group_reduce_is_written_on_the_host_and_refused_by_name_on_the_device() {
-        // `tile` holds a group reduce: the host writes it as a work array reduced after the loop that stores the operands,
-        // the device writer refuses it by name
-        let (ctx, group) = loaded(TILE);
-        let request = request_for("tile", group, &[], Target::Host);
-        let answer = lower(&TestHost, ctx, &request.to_json(), &shipped());
-        // SAFETY: `ctx` is the live context made above and is not used after.
-        unsafe { rx_ctx_free(ctx) };
-        let answer = answer.expect("the host text of tile");
-        let text = &answer.units[0].texts[0].text;
-        assert!(text.contains("hawk_work_"), "{text}");
-        assert!(text.contains("const Real hawk_total_"), "{text}");
-
-        let (ctx, group) = loaded(TILE);
-        let request = request_for("tile", group, &[], Target::Device);
-        let why = lower(&TestDevice, ctx, &request.to_json(), &shipped())
-            .map(|_| ())
-            .expect_err("a refusal");
-        // SAFETY: `ctx` is the live context made above and is not used after.
-        unsafe { rx_ctx_free(ctx) };
-        assert_eq!(why.kind, RefusalKind::NotWritten, "{}", why.reason);
-        assert_eq!(
-            why.reason,
-            "\"tile\": a group reduce is not written on the device yet"
-        );
+    fn a_group_reduce_is_written_on_both_targets_and_the_device_folds_it_on_one_thread_between_barriers(
+    ) {
+        // `tile` holds a group reduce: each writer stores the operands in a work array and folds it after that loop; in a block the
+        // first thread folds, between two barriers, and every thread binds the total
+        for (target, host) in [(Target::Host, true), (Target::Device, false)] {
+            let (ctx, group) = loaded(TILE);
+            let request = request_for("tile", group, &[], target);
+            let answer = if host {
+                lower(&TestHost, ctx, &request.to_json(), &shipped())
+            } else {
+                lower(&TestDevice, ctx, &request.to_json(), &shipped())
+            };
+            // SAFETY: `ctx` is the live context made above and is not used after.
+            unsafe { rx_ctx_free(ctx) };
+            let answer = answer.expect("the text of tile");
+            let text = &answer.units[0].texts[0].text;
+            assert!(text.contains("hawk_work_"), "{text}");
+            let bound = text.find("const Real hawk_total_").expect("the total");
+            assert_eq!(text.contains("if (threadIdx.x == 0) {"), !host, "{text}");
+            if !host {
+                let fold = text.find("if (threadIdx.x == 0) {").expect("the fold");
+                assert!(
+                    text[..fold].trim_end().ends_with("__syncthreads();"),
+                    "{text}"
+                );
+                assert!(text[fold..bound].contains("__syncthreads();"), "{text}");
+            }
+        }
     }
 
     #[test]
