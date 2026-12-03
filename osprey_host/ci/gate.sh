@@ -39,7 +39,9 @@ build_env() {
 
 leg_skips=0; test_skips=0
 need() { [ "$2" -gt 0 ] || { echo "RED: $1 examined nothing"; return 1; }; }
-passed() { awk '/^test result:/ { p += $4 } END { print p + 0 }' "$out"; }
+# The harness prints `test <name> ... ` and its verdict in two writes, and with --nocapture a test's own line can land between them, so
+# a summary or a skip line does not always start its line: both are counted wherever they stand.
+passed() { grep -o 'test result: [a-zA-Z]*\. [0-9]* passed' "$out" | awk '{ p += $4 } END { print p + 0 }'; }
 
 leg_fmt() {
   cargo fmt --all --check >"$out" 2>&1 || { head -5 "$out"; echo "RED: fmt differs"; return 1; }
@@ -71,11 +73,11 @@ leg_test() {
     files="$files $(basename "$f" .rs)=$count"
     [ "$count" -gt 0 ] || empty="$empty $f"
   done
-  skips=$(grep -c '^skipped: ' "$out"); test_skips=$skips
+  skips=$(grep -o 'skipped: ' "$out" | grep -c .); test_skips=$skips
   echo "examined: $n tests passed, $skips skipped; per file:$files"
   [ $rc -eq 0 ] || { echo "RED: cargo test"; return 1; }
   [ -z "$empty" ] || { echo "RED: test files that contribute no tests:$empty"; return 1; }
-  for v in $(grep -o '^skipped: .*\[[A-Z_]*\]$' "$out" | sed -E 's/.*\[([A-Z_]*)\]$/\1/' | sort -u); do
+  for v in $(grep -o 'skipped: .*\[[A-Z_]*\]$' "$out" | sed -E 's/.*\[([A-Z_]*)\]$/\1/' | sort -u); do
     eval "state=\${$v+set}"
     [ "$state" != set ] || { echo "RED: a test was skipped on $v, which is set"; return 1; }
   done
@@ -236,7 +238,7 @@ leg_replay() {
 oracle() {
   cargo test --release -j "$JOBS" -p osprey_replay --features old-contract --test facts_oracle -- --nocapture >"$out" 2>&1 \
     || { grep -E "FAILED|panicked|^error" "$out" | head -3; echo "RED: facts oracle"; return 1; }
-  if grep -q "^skipped: .*no recording" "$out"; then grep "^skipped: .*no recording" "$out" | head -1; return 0; fi
+  if grep -q "skipped: .*no recording" "$out"; then grep -o "skipped: .*no recording.*" "$out" | head -1; return 0; fi
   echo "examined: facts oracle, $(passed) test passed"; need oracle "$(passed)"
 }
 
