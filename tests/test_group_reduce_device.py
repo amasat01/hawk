@@ -14,6 +14,8 @@ import numpy as np
 import pytest
 from test_group_reduce_host import (
     BIG,
+    MANY,
+    PLANED_LANES,
     RNG,
     SIZES,
     _expected,
@@ -26,12 +28,15 @@ from test_group_reduce_host import (
     group_any,
     group_max,
     group_min,
+    many_maxima,
     over_cols,
     over_rows,
+    scratch_over_max,
     share,
     share_twice,
     sum_of_sums,
     third_sum_alone,
+    three_sums,
 )
 
 import hawk
@@ -45,7 +50,8 @@ KERNELS = (
     + [_sum_kernel(n, "tree") for n in BIG]
     + [_sum_kernel(LONG, "lane")]
     + [_scan_kernel(n) for n in (1, 3, 8, 100, LONG)]
-    + [group_min, group_max, group_any, group_all, share, share_twice, sum_of_sums, over_cols, over_rows, third_sum_alone]
+    + [group_min, group_max, group_any, group_all, share, share_twice, sum_of_sums, over_cols, over_rows]
+    + [three_sums, third_sum_alone, many_maxima, scratch_over_max]
 )
 
 
@@ -194,3 +200,34 @@ def test_a_sum_whose_work_array_is_a_large_share_of_a_blocks_memory(bundle):
     y = np.zeros(x.size)
     _run(bundle, "third_sum_alone", x=x, y=y)
     np.testing.assert_array_equal(y, _expected(x * 3.0, 4096, lambda g: _tree_sum(g, np.float64), np.float64))
+
+
+def test_three_sums_whose_work_arrays_a_block_holds_partly_in_planes_add_in_the_tree_order(bundle):
+    """Oracle: ``_tree_sum`` of each group of the operand at its own scale; one work array fits the block's shared memory and two
+    are slices of device planes."""
+    n = 2 * PLANED_LANES + 77
+    x = RNG.normal(size=n) * 10.0 ** RNG.integers(-3, 4, size=n)
+    a, b, c = (np.zeros(n) for _ in range(3))
+    _run(bundle, "three_sums", x=x, a=a, b=b, c=c)
+    for got, scale in ((a, 1.0), (b, 2.0), (c, 3.0)):
+        np.testing.assert_array_equal(got, _expected(x, PLANED_LANES, lambda g: _tree_sum(g * scale, np.float64), np.float64))
+
+
+def test_twenty_group_maxima_of_one_block_equal_the_numpy_reference(bundle):
+    """Oracle: each scaled maximum is the group's maximum times the scale, added in the kernel's order."""
+    x = RNG.normal(size=3 * PLANED_LANES + 11)
+    y = np.zeros_like(x)
+    _run(bundle, "many_maxima", x=x, y=y)
+    for group, got in zip(_groups(x, PLANED_LANES), _groups(y, PLANED_LANES)):
+        want = group.max() * 1.0
+        for k in range(2, MANY + 1):
+            want = want + group.max() * float(k)
+        np.testing.assert_array_equal(got, np.full(len(group), want))
+
+
+def test_a_scratch_and_the_work_array_of_its_maximum_both_in_planes_give_the_numpy_values(bundle):
+    """Oracle: ``numpy`` per group: each square over the group's largest square."""
+    x = RNG.normal(size=3 * 8192 + 5)
+    y = np.zeros_like(x)
+    _run(bundle, "scratch_over_max", x=x, y=y)
+    np.testing.assert_array_equal(y, np.concatenate([g * g / (g * g).max() for g in _groups(x, 8192)]))

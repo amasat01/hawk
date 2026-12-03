@@ -35,7 +35,7 @@ from test_group_host import (
 )
 
 import hawk
-from hawk import Mutable, Scalar
+from hawk import Mutable, Scalar, Vector
 from hawk.artifact import build_bundle, emit_source
 
 @hawk.kernel
@@ -214,11 +214,29 @@ def local_and_planed(x: Scalar, y: Mutable[Scalar]):
         y = a.at(g.rank + 1, edge="wrap") + b.at(g.rank + 2, edge="wrap")
 
 
+@hawk.kernel
+def crossed_scratch(v: Vector[6], x: Scalar, y: Mutable[Scalar]):
+    """60,000 bytes of scratch and then 10,000: the host holds the first in its text and the second in a plane, a block the other way round."""
+    with hawk.group(lanes=1250) as g:
+        a = g.scratch("a", Vector[6])
+        b = g.scratch("b", Scalar)
+        a[g.rank] = v + x
+        b[g.rank] = 3.0 * x
+        g.barrier()
+        moved = a.at(g.rank + 1, edge="wrap")
+        y = moved[0] + moved[5] + b.at(g.rank + 2, edge="wrap")
+
+
+def _run_host(bundle, name, **planes):
+    """The kernel ``name`` run on the host over the NumPy ``planes``."""
+    hawk.plan(hawk.load(bundle.directory, name), hawk.HostTeam).bind(**planes).launch()
+
+
 @pytest.fixture(scope="module")
 def planed_bundle(tmp_path_factory, cache_dir):
     """The scratch ring below, above and far above a block's shared memory, and a group with one scratch of each kind."""
     return build_bundle(
-        [_scratch_ring(lanes) for lanes in PLANED_SIZES] + [local_and_planed],
+        [_scratch_ring(lanes) for lanes in PLANED_SIZES] + [local_and_planed, crossed_scratch],
         tmp_path_factory.mktemp("group_device_planed"),
         targets=("cuda", "host"),
         cache_dir=cache_dir,
@@ -233,16 +251,37 @@ def test_a_group_keeps_its_scratch_in_shared_memory_up_to_the_limit_and_reads_a_
     assert "__restrict scr_t = " in above and "__shared__" not in above
     mixed = _device_text(local_and_planed)
     assert "__shared__" in mixed and "__restrict scr_b = " in mixed and "__restrict scr_a" not in mixed
+    crossed = _device_text(crossed_scratch)
+    assert "__shared__" in crossed and "__restrict scr_a_0 = " in crossed and "__restrict scr_b" not in crossed
+    on_host = emit_source(crossed_scratch, targets=("host",)).sources["host"].text
+    assert "__restrict scr_b = " in on_host and "__restrict scr_a" not in on_host
 
 
 @pytest.mark.gpu
 @pytest.mark.parametrize("lanes", PLANED_SIZES)
 def test_a_group_below_and_above_the_shared_memory_limit_gives_the_numpy_values_with_a_short_last_group(planed_bundle, lanes):
-    """Oracle: ``_scratch_ring_oracle``: the same two operations on the same entries wherever the scratch is held."""
+    """Oracle: ``_scratch_ring_oracle``: the same two operations on the same entries wherever each target holds the scratch."""
     x = RNG.normal(size=3 * lanes + 5)
-    y = np.zeros(x.size)
-    _run(planed_bundle, f"scratch_ring_{lanes}", x=x, y=y)
-    np.testing.assert_array_equal(y, _scratch_ring_oracle(x, lanes))
+    for run in (_run, _run_host):
+        y = np.zeros(x.size)
+        run(planed_bundle, f"scratch_ring_{lanes}", x=x, y=y)
+        np.testing.assert_array_equal(y, _scratch_ring_oracle(x, lanes))
+
+
+@pytest.mark.gpu
+def test_two_scratches_the_host_and_a_block_hold_the_other_way_round_give_the_numpy_values_on_both(planed_bundle):
+    """Oracle: NumPy over each group's slice: the first and last component of ``v + x`` one lane on plus ``3 x`` two lanes on,
+    both wrapping in the group."""
+    n = 2 * 1250 + 7
+    v, x = RNG.normal(size=(6, n)), RNG.normal(size=n)
+    w = v + x
+    want = np.concatenate(
+        [np.roll(f, -1) + np.roll(s, -2) for f, s in zip(_groups(w[0] + w[5], 1250), _groups(3.0 * x, 1250))]
+    )
+    for run in (_run, _run_host):
+        y = np.zeros(n)
+        run(planed_bundle, "crossed_scratch", v=v, x=x, y=y)
+        np.testing.assert_allclose(y, want, rtol=1e-14, atol=1e-14)
 
 
 @pytest.mark.gpu
