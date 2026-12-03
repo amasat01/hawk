@@ -8,7 +8,7 @@ use raptor_ir::canon::{rx_canonical, rx_digest};
 use raptor_ir::door::{RX_OK, RX_TRUNC};
 use raptor_ir::dump::rx_load;
 use rcore::json::{self, J};
-use std::ffi::{c_char, CStr};
+use std::ffi::{c_char, CStr, CString};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -263,4 +263,85 @@ fn an_unbounded_while_on_a_traced_value_is_refused_naming_its_line() {
     let (why, code) = raise(&request).unwrap_err();
     assert!(why.contains("bad.h:9"), "{why}");
     assert_eq!(code, "tool_failed");
+}
+
+/// The author entry over the roots of an IR document: the text and the size the entry stated on a call made with a buffer of
+/// one byte, or the refusal text. The size is the text's length, and a buffer of that length plus the NUL holds the text.
+fn author(ir: &str, name: &str) -> Result<(usize, String), String> {
+    let table: &OspreyV1 = osprey_replay::table_of(Target::Host);
+    let ctx = (table.ctx_new)();
+    let (mut roots, mut count) = ([0u32; 64], 0usize);
+    let name = CString::new(name).unwrap();
+    // SAFETY: every pointer is valid for the length given beside it, and `ctx` is live until freed below.
+    let done = unsafe {
+        let loaded = rx_load(
+            ctx,
+            ir.as_ptr().cast(),
+            ir.len(),
+            roots.as_mut_ptr(),
+            roots.len(),
+            &mut count,
+        );
+        assert_eq!(loaded, RX_OK, "load");
+        let ask = |buf: &mut Vec<c_char>, len: &mut usize| {
+            (table.author)(
+                ctx,
+                roots.as_ptr(),
+                count,
+                name.as_ptr(),
+                buf.as_mut_ptr(),
+                buf.len(),
+                len,
+            )
+        };
+        let (mut buf, mut len) = (vec![0 as c_char; 1], 0usize);
+        let mut status = ask(&mut buf, &mut len);
+        let stated = len;
+        if status == RX_TRUNC {
+            buf = vec![0 as c_char; len + 1];
+            status = ask(&mut buf, &mut len);
+        }
+        if status == RX_OK {
+            let bytes: Vec<u8> = buf[..len].iter().map(|c| *c as u8).collect();
+            Ok((stated, String::from_utf8(bytes).unwrap()))
+        } else {
+            Err(CStr::from_ptr((table.last_error)(ctx))
+                .to_str()
+                .unwrap()
+                .to_string())
+        }
+    };
+    // SAFETY: `ctx` came from this table's `ctx_new` and is freed once.
+    unsafe { (table.ctx_free)(ctx) };
+    done
+}
+
+/// Oracle: the digest of the kernel the raise gave. The text the entry writes for a kernel is raised again, from a header that holds
+/// it, and has the digest of the original; the first call of the two-call sizing states the length of the text.
+#[test]
+fn the_text_written_for_a_raised_kernel_raises_again_to_its_digest() {
+    let answered = kernels(&raise(&request(&scratch("author"))).unwrap());
+    let (name, ir, _) = answered.into_iter().next().unwrap();
+    let function = name.replace("::", "_");
+    let (stated, text) = author(&ir, &function).unwrap();
+    assert_eq!(stated, text.len());
+    assert!(text.contains(&format!("inline void {function}(")), "{text}");
+    let folder = scratch("author_again");
+    std::fs::write(folder.join("written.h"), &text).unwrap();
+    std::fs::write(folder.join("entry.cpp"), "#include \"written.h\"\n").unwrap();
+    let again = format!(
+        r#"{{"entry": "{0}", "kernels": ["{function}"], "roots": ["{1}"], "include": ["{1}"], "out": "{1}"}}"#,
+        folder.join("entry.cpp").display(),
+        folder.display()
+    );
+    let [(_, ir_again, _)] = <[_; 1]>::try_from(kernels(&raise(&again).unwrap())).unwrap();
+    assert_eq!(digest(&ir_again), digest(&ir));
+}
+
+/// Oracle: the refusal names the kernel, and the call writes no text.
+#[test]
+fn a_barrier_outside_a_group_is_refused_by_name_with_no_text() {
+    let ir = "raptor.ir.dump/1\nn|Barrier|bool|()|None|()|()\nroot|#0\n";
+    let why = author(ir, "stray").unwrap_err();
+    assert!(why.starts_with("kernel stray"), "{why}");
 }

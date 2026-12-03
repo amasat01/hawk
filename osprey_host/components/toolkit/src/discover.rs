@@ -167,6 +167,7 @@ pub fn find(
     spec: &J,
     env: &Env,
     root: Option<&Path>,
+    answers: &Answers,
     grammars: &[(&str, Grammar)],
 ) -> Done<Machine> {
     let mut machine = Machine::default();
@@ -181,7 +182,7 @@ pub fn find(
             continue;
         }
         let found = match locate(name, tool_spec, env, &machine)? {
-            Ok(path) => describe(&path, tool_spec, env, root, grammars)?,
+            Ok(path) => describe(&path, tool_spec, env, root, answers, grammars)?,
             Err(reason) => Err(reason),
         };
         match (found, swap) {
@@ -329,24 +330,47 @@ fn resolve(value: &str, child: Option<&str>, env: &Env) -> Option<PathBuf> {
     found.and_then(|p| std::path::absolute(p).ok())
 }
 
-/// The memo of probe answers: the same executable (path, size, modification time) asked the same arguments answers once.
-type Memo = HashMap<(PathBuf, u64, u128, Vec<String>), String>;
-/// The probe answers of this process.
-static PROBES: Mutex<Option<Memo>> = Mutex::new(None);
+/// The key of a probe answer: the executable (path, size, modification time) and the arguments it was asked.
+type AnswerKey = (PathBuf, u64, u128, Vec<String>);
 
-/// Forgets every memoised probe answer.
-pub fn forget_probes() {
-    if let Ok(mut memo) = PROBES.lock() {
-        *memo = None;
+/// The probe answers of one toolkit: the same executable asked the same arguments answers once for as long as the toolkit lives.
+/// Each toolkit owns its own, so forgetting the answers of one leaves every other toolkit of the process undisturbed.
+#[derive(Debug, Default)]
+pub struct Answers(Mutex<HashMap<AnswerKey, String>>);
+
+impl Answers {
+    /// The answer remembered for `key`, if any.
+    fn recall(&self, key: &AnswerKey) -> Option<String> {
+        self.0.lock().ok()?.get(key).cloned()
+    }
+
+    /// Remembers `answer` for `key`.
+    fn remember(&self, key: AnswerKey, answer: String) {
+        if let Ok(mut memo) = self.0.lock() {
+            memo.insert(key, answer);
+        }
+    }
+
+    /// Forgets every remembered answer.
+    pub fn forget(&self) {
+        if let Ok(mut memo) = self.0.lock() {
+            memo.clear();
+        }
     }
 }
 
 /// The standard output of `<path> <args>`, or why it did not run: the operating system's error when it could not be started,
-/// else the exit code and the tool's own complaint. A success is memoised per executable for this process and, when `root` is
+/// else the exit code and the tool's own complaint. A success is memoised per executable in `answers` and, when `root` is
 /// given, kept in the store under it, keyed on the executable's path, size and modification time, the arguments, the release
 /// of the operating system and the values of [`ANSWER_VARIABLES`], so a fresh process and a second process do not ask the tool again, and neither a replaced executable
 /// nor an updated system reads the old answer. Where the system's release cannot be asked, the answer is not kept.
-fn probe(path: &Path, args: &[String], env: &Env, root: Option<&Path>) -> Result<String, String> {
+fn probe(
+    path: &Path,
+    args: &[String],
+    env: &Env,
+    root: Option<&Path>,
+    answers: &Answers,
+) -> Result<String, String> {
     let unreadable = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
     let meta = std::fs::metadata(path).map_err(|e| unreadable(&e))?;
     let mtime = meta
@@ -356,11 +380,7 @@ fn probe(path: &Path, args: &[String], env: &Env, root: Option<&Path>) -> Result
         .map_err(|e| unreadable(&e))?
         .as_nanos();
     let key = (path.to_path_buf(), meta.len(), mtime, args.to_vec());
-    let remembered = PROBES
-        .lock()
-        .ok()
-        .and_then(|m| m.as_ref().and_then(|m| m.get(&key).cloned()));
-    if let Some(hit) = remembered {
+    if let Some(hit) = answers.recall(&key) {
         return Ok(hit);
     }
     let ask = || {
@@ -379,10 +399,7 @@ fn probe(path: &Path, args: &[String], env: &Env, root: Option<&Path>) -> Result
         (Some(root), Some(release)) => kept(root, release, env, &key, ask)?,
         _ => ask()?,
     };
-    if let Ok(mut memo) = PROBES.lock() {
-        memo.get_or_insert_with(HashMap::new)
-            .insert(key, answer.clone());
-    }
+    answers.remember(key, answer.clone());
     Ok(answer)
 }
 
@@ -420,7 +437,7 @@ fn kept(
     root: &Path,
     release: &str,
     env: &Env,
-    key: &(PathBuf, u64, u128, Vec<String>),
+    key: &AnswerKey,
     ask: impl Fn() -> Result<String, String>,
 ) -> Result<String, String> {
     let (path, size, mtime, args) = key;
@@ -470,13 +487,14 @@ fn describe(
     spec: &J,
     env: &Env,
     root: Option<&Path>,
+    answers: &Answers,
     grammars: &[(&str, Grammar)],
 ) -> Done<Result<Tool, String>> {
     let args = match spec.get("identity_args") {
         Some(_) => wire::texts(spec, "identity_args", "tool")?,
         None => vec!["--version".to_string()],
     };
-    let text = match probe(path, &args, env, root) {
+    let text = match probe(path, &args, env, root, answers) {
         Ok(text) => text,
         Err(why) => {
             return Ok(Err(format!(
@@ -492,7 +510,7 @@ fn describe(
     let mut facts = vec![];
     for p in spec.get("probes").map_or(&[][..], J::arr) {
         let name = wire::text(p, "name", "probe")?;
-        let answer = probe(path, &wire::texts(p, "args", "probe")?, env, root).ok();
+        let answer = probe(path, &wire::texts(p, "args", "probe")?, env, root, answers).ok();
         facts.push((
             name.to_string(),
             read_probe(p, answer.as_deref(), grammars)?,

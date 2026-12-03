@@ -123,6 +123,17 @@ pub struct OspreyV1 {
     /// and recording archive: the answer (JSON) holds the IR document and the plane report of each kernel.
     pub raise:
         extern "C" fn(*mut Ctx, *const c_char, usize, *mut c_char, usize, *mut usize) -> c_int,
+    /// Writes the C++ text of the kernel whose statements are the given nodes of the context, as an author would write it, under
+    /// the function name given, into the caller's buffer, as `lower` does.
+    pub author: unsafe extern "C" fn(
+        *mut Ctx,
+        *const u32,
+        usize,
+        *const c_char,
+        *mut c_char,
+        usize,
+        *mut usize,
+    ) -> c_int,
     /// The code (the refusal kind's name) of the last refusal of the tool side, or an empty text.
     pub last_code: unsafe extern "C" fn(*const Ctx) -> *const c_char,
 }
@@ -619,6 +630,55 @@ extern "C" fn raise<B: Backend>(
     })
 }
 
+/// Writes the author-form C++ text of the kernel whose statements are `roots`; a construct with no author spelling is refused
+/// naming the kernel, under the status of its kind.
+///
+/// # Safety
+/// `ctx` is a live context, `roots` points at `n` nodes of it and `name` is a NUL-terminated text.
+unsafe extern "C" fn author(
+    ctx: *mut Ctx,
+    roots: *const u32,
+    n: usize,
+    name: *const c_char,
+    buf: *mut c_char,
+    cap: usize,
+    len: *mut usize,
+) -> c_int {
+    if ctx.is_null() || len.is_null() || name.is_null() || (roots.is_null() && n > 0) {
+        return RX_BADARG;
+    }
+    // SAFETY: the caller passes `n` readable nodes at `roots` and a NUL-terminated `name`.
+    let (nodes, name) = unsafe {
+        (
+            if n == 0 {
+                &[][..]
+            } else {
+                std::slice::from_raw_parts(roots, n)
+            },
+            CStr::from_ptr(name).to_str(),
+        )
+    };
+    let Ok(name) = name else {
+        return RX_BADARG;
+    };
+    let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        aether_writers::author::kernel_text(ctx as *mut RxCtx, nodes, name)
+    }))
+    .unwrap_or_else(|_| Err(fault("panic in author")));
+    match done {
+        Ok(text) => match put(buf, cap, len, &text) {
+            Ok(()) => RX_OK,
+            Err(Fault::Truncated) => RX_TRUNC,
+            Err(_) => RX_BADARG,
+        },
+        Err(refusal) => {
+            // SAFETY: `ctx` is the live context the caller holds.
+            unsafe { &mut *ctx }.set_err(&refusal.reason);
+            status_of(refusal.kind)
+        }
+    }
+}
+
 /// Writes the identity and its terminating NUL into the caller's 65-byte buffer.
 extern "C" fn identity<B: Backend>(out65: *mut c_char) -> c_int {
     if out65.is_null() {
@@ -657,6 +717,7 @@ pub fn table<B: Backend>() -> OspreyV1 {
         state: state::<B>,
         merge,
         raise: raise::<B>,
+        author,
         last_code: rx_last_code,
     }
 }

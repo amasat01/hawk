@@ -112,9 +112,11 @@ static int declare_dialects(rx_ctx* ctx, const ob_table* table, rx_ctx* inner, c
 
 /* Loads the dump into the library's fresh context. The request names nodes by their position in
    the dump, so every root must come back with the position its `root|#<position>` line states:
-   a context that numbered the nodes otherwise would make the request's handles name other nodes. */
+   a context that numbered the nodes otherwise would make the request's handles name other nodes.
+   When kept is not NULL the roots' handles in the library's context are handed to the caller in it
+   (to be freed) on success, in the order of the dump's root lines. */
 static int load_unit(rx_ctx* ctx, const ob_table* table, rx_ctx* inner, const char* dump,
-    size_t n_dump, const char* dialects)
+    size_t n_dump, const char* dialects, rx_node** kept)
 {
     int status = declare_dialects(ctx, table, inner, dialects);
     if (status != RX_OK)
@@ -140,7 +142,10 @@ static int load_unit(rx_ctx* ctx, const ob_table* table, rx_ctx* inner, const ch
             at += 7;
         }
     }
-    free(handles);
+    if (status == RX_OK && kept != NULL)
+        *kept = handles;
+    else
+        free(handles);
     return status;
 }
 
@@ -154,7 +159,7 @@ static int prepare_unit(rx_ctx* ctx, const ob_table* table, rx_ctx* inner, const
         return fail(ctx, RX_REFUSED, "load", "out of memory");
     for (size_t i = 0; i < nsinks; i++)
         walk_sinks[i] = (rx_node)sinks[i];
-    int status = load_unit(ctx, table, inner, dump, n_dump, dialects);
+    int status = load_unit(ctx, table, inner, dump, n_dump, dialects, NULL);
     if (status == RX_OK) {
         status = table->canonical(inner, walk_sinks, nsinks, declared, force, exempt, walk);
         if (status != RX_OK)
@@ -243,7 +248,7 @@ int ob_lower(rx_ctx* ctx, ob_backend* lib, const char* dump, size_t n_dump, cons
     rx_ctx* inner         = table->ctx_new();
     if (!inner)
         return fail(ctx, RX_REFUSED, "lower", "the library cannot create a context");
-    int status = load_unit(ctx, table, inner, dump, n_dump, dialects);
+    int status = load_unit(ctx, table, inner, dump, n_dump, dialects, NULL);
     if (status == RX_OK) {
         status = table->lower(inner, request, n_request, buf, cap, len);
         if (status != RX_OK && status != RX_TRUNC)
@@ -354,6 +359,52 @@ int ob_raise(rx_ctx* ctx, ob_backend* lib, const char* request, size_t n_request
     int status   = lib->table->raise(inner, request, n_request, buf, cap, len);
     if (status != RX_OK && status != RX_TRUNC)
         status = forward_tool(ctx, lib, inner, status, "raise");
+    lib->table->ctx_free(inner);
+    return status;
+}
+
+/* The dump of the roots, which are nodes of ctx, in a buffer the caller frees. */
+static int dump_roots(
+    rx_ctx* ctx, const rx_node* roots, size_t n_roots, char** dump, size_t* n_dump)
+{
+    size_t cap = (size_t)1 << 16;
+    *dump      = NULL;
+    for (;;) {
+        char* grown = realloc(*dump, cap);
+        if (!grown)
+            return fail(ctx, RX_REFUSED, "author", "out of memory");
+        *dump      = grown;
+        int status = rx_dump(ctx, roots, n_roots, *dump, cap, n_dump);
+        if (status == RX_OK)
+            return RX_OK;
+        if (status != RX_TRUNC) {
+            free(*dump);
+            *dump = NULL;
+            return status;
+        }
+        cap = *n_dump + 1;
+    }
+}
+
+int ob_author(rx_ctx* ctx, ob_backend* lib, const rx_node* roots, size_t n_roots, const char* name,
+    char* buf, size_t cap, size_t* len)
+{
+    rx_ctx* inner = lib->table->ctx_new();
+    if (!inner)
+        return fail(ctx, RX_REFUSED, "author", "the library cannot create a context");
+    char* dump      = NULL;
+    size_t n_dump   = 0;
+    rx_node* inside = NULL;
+    int status      = dump_roots(ctx, roots, n_roots, &dump, &n_dump);
+    if (status == RX_OK)
+        status = load_unit(ctx, lib->table, inner, dump, n_dump, "", &inside);
+    if (status == RX_OK) {
+        status = lib->table->author(inner, inside, n_roots, name, buf, cap, len);
+        if (status != RX_OK && status != RX_TRUNC)
+            status = forward(ctx, lib->table, inner, status, "author");
+    }
+    free(inside);
+    free(dump);
     lib->table->ctx_free(inner);
     return status;
 }

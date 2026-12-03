@@ -1,6 +1,6 @@
 //! The handle an OSPREY holds: its tool table, its embedded header trees and the environment it was started in; and the two
 //! door functions that need no compile, `machine` and `state`.
-use crate::discover::{self, Env, Machine};
+use crate::discover::{self, Answers, Env, Machine};
 use crate::headers::HeaderTree;
 use crate::refusal::{Done, Kind, Refusal};
 use crate::registry::{names, Grammar, Probe, ProbeAnswer, ProbeInput};
@@ -30,6 +30,8 @@ pub struct Toolkit {
     grammars: Vec<(&'static str, Grammar)>,
     /// The digest naming the machine's processor that a witness key carries, when the backend registered one.
     identity: Option<fn() -> String>,
+    /// What the tools of this toolkit answered when asked who they are; `reset` forgets it.
+    answers: Answers,
 }
 
 impl Toolkit {
@@ -48,6 +50,7 @@ impl Toolkit {
             probes: vec![],
             grammars: vec![],
             identity: None,
+            answers: Answers::default(),
         })
     }
 
@@ -125,6 +128,7 @@ impl Toolkit {
             &self.spec,
             &env,
             ask.get("root").and_then(J::str).map(Path::new),
+            &self.answers,
             &self.grammars,
         )?;
         let (runtime, absent) = self.runtime_for(&found)?;
@@ -209,7 +213,13 @@ impl Toolkit {
     /// # Errors
     /// Refuses a malformed table, and a tool the machine does not have, with the reason `machine` gives for its absence.
     pub fn tool_path(&self, name: &str) -> Done<PathBuf> {
-        let found = discover::find(&self.spec, &self.env.fresh(), None, &self.grammars)?;
+        let found = discover::find(
+            &self.spec,
+            &self.env.fresh(),
+            None,
+            &self.answers,
+            &self.grammars,
+        )?;
         found
             .tool(name)
             .map(|tool| tool.path.clone())
@@ -286,7 +296,7 @@ impl Toolkit {
     }
 
     /// The counters of this process (`op` `"stats"`: `{"hits", "misses", "tool_runs"}`) or their reset (`op` `"reset"`, which
-    /// also forgets the memoised tool probes; the slots on disk stay). `root` is the store's root, unused by both ops today and
+    /// also forgets the tool probes this toolkit memoised; the slots on disk stay). `root` is the store's root, unused by both ops today and
     /// part of the door's shape for ops that read it.
     ///
     /// # Errors
@@ -303,7 +313,7 @@ impl Toolkit {
             }
             "reset" => {
                 store::reset_stats();
-                discover::forget_probes();
+                self.answers.forget();
                 Ok("{}".to_string())
             }
             other => Err(Refusal::bad(format!(
@@ -314,7 +324,13 @@ impl Toolkit {
 
     /// The tools of the table, found, or the refusal that names what is missing.
     pub(crate) fn tools(&self, root: Option<&Path>) -> Done<Machine> {
-        let machine = discover::find(&self.spec, &self.env.fresh(), root, &self.grammars)?;
+        let machine = discover::find(
+            &self.spec,
+            &self.env.fresh(),
+            root,
+            &self.answers,
+            &self.grammars,
+        )?;
         match &machine.absent {
             Some(reason) => Err(Refusal::new(
                 crate::refusal::Kind::ToolAbsent,

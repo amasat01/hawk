@@ -140,6 +140,30 @@ fn a_compiler_is_asked_who_it_is_once_however_often_the_machine_is_stated() {
     assert_eq!(asked(&dir), 1);
 }
 
+/// Oracle: the fake counts the questions it is asked, one counter per compiler folder.
+#[test]
+fn a_reset_forgets_the_answers_of_its_own_toolkit_only() {
+    let (dir_a, dir_b) = (scratch("reset_own"), scratch("reset_other"));
+    compiler_saying(&dir_a, "built with patch a");
+    compiler_saying(&dir_b, "built with patch b");
+    let (own, other) = (toolkit(&dir_a, &[]), toolkit(&dir_b, &[]));
+    own.machine("{\"key_terms\":[\"k\"]}").unwrap();
+    other.machine("{\"key_terms\":[\"k\"]}").unwrap();
+    own.state("reset", &dir_a).unwrap();
+    other.machine("{\"key_terms\":[\"k\"]}").unwrap();
+    assert_eq!(
+        asked(&dir_b),
+        1,
+        "a reset of another toolkit made this one ask again"
+    );
+    own.machine("{\"key_terms\":[\"k\"]}").unwrap();
+    assert_eq!(
+        asked(&dir_a),
+        2,
+        "a reset must make its own toolkit ask again"
+    );
+}
+
 #[test]
 fn a_replaced_compiler_never_answers_with_the_old_identity() {
     let dir = scratch("probe_replaced");
