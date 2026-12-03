@@ -128,7 +128,7 @@ def test_the_membership_of_each_form_is_stated_to_the_library_as_written():
 def test_a_group_by_key_with_a_bound_declares_scratch_of_that_size():
     @hawk.kernel
     def by_key(cell: Index, x: Scalar, y: Mutable[Scalar]):
-        with hawk.group(key=cell, max_size=16) as g:
+        with hawk.group(key=cell, keys=8, max_size=16) as g:
             t = g.scratch("t", Scalar)
             t[g.rank] = x
             g.barrier()
@@ -136,13 +136,14 @@ def test_a_group_by_key_with_a_bound_declares_scratch_of_that_size():
 
     group = _group_of(by_key)
     assert (group.field_text("membership"), group.field_int("max_size")) == ("key", 16)
+    assert group.field_int("keys") == 8
     assert group.field_nodes("key")[0] is not None
 
 
 def test_a_group_by_key_without_scratch_needs_no_bound():
     @hawk.kernel
     def by_key(cell: Index, x: Scalar, y: Mutable[Scalar]):
-        with hawk.group(key=cell) as g:
+        with hawk.group(key=cell, keys=8) as g:
             y = g.sum(x)
 
     assert _group_of(by_key).field_text("membership") == "key"
@@ -288,7 +289,7 @@ def test_a_key_group_with_scratch_and_no_bound_is_refused_by_the_library():
 
         @hawk.kernel
         def unbounded(cell: Index, x: Scalar, y: Mutable[Scalar]):
-            with hawk.group(key=cell) as g:
+            with hawk.group(key=cell, keys=8) as g:
                 t = g.scratch("t", Scalar)
                 t[g.rank] = x
                 y = t[g.rank]
@@ -353,3 +354,39 @@ def test_an_exclusive_scan_is_refused_by_name():
         def exclusive(x: Scalar, y: Mutable[Scalar]):
             with hawk.group(lanes=8) as g:
                 y = g.scan(x, exclusive=True)
+
+
+def test_a_key_group_states_its_key_bound_and_the_other_groups_state_none():
+    @hawk.kernel
+    def keyed(cell: Index, x: Scalar, y: Mutable[Scalar]):
+        with hawk.group(key=cell, keys=12) as g:
+            y = g.sum(x)
+
+    @hawk.kernel
+    def counted(x: Scalar, y: Mutable[Scalar]):
+        with hawk.group(lanes=4) as g:
+            y = g.sum(x)
+
+    assert _group_of(keyed).field_int("keys") == 12
+    assert _group_of(counted).field_int("keys") is None
+
+
+@pytest.mark.parametrize(
+    ("stated", "refusal"),
+    [
+        ({"key": 1}, r"hawk.group\(key=...\) needs keys=K"),
+        ({"lanes": 4, "keys": 3}, r"hawk.group\(keys=...\) bounds the values of key="),
+        (
+            {"key": 1, "keys": 0},
+            r"hawk.group\(keys=...\) is a positive whole number, got 0",
+        ),
+        ({"key": 1, "keys": -2}, r"is a positive whole number, got -2"),
+        ({"key": 1, "keys": 2.5}, r"is a positive whole number, got 2.5"),
+        ({"key": 1, "keys": True}, r"is a positive whole number, got True"),
+    ],
+)
+def test_the_bound_of_the_keys_is_required_with_key_and_refused_without_it(
+    stated, refusal
+):
+    with pytest.raises(HawkError, match=refusal):
+        hawk.group(**stated)

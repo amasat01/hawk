@@ -135,6 +135,7 @@ def tangent_group(
         grid=_ir.field_pairs(group, "grid"),
         axes=group.field_names("axes"),
         max_size=group.field_int("max_size"),
+        keys=group.field_int("keys"),
     )
 
 
@@ -420,6 +421,7 @@ def reverse_group(
         grid=_ir.field_pairs(group, "grid"),
         axes=group.field_names("axes"),
         max_size=group.field_int("max_size"),
+        keys=group.field_int("keys"),
     )
 
 

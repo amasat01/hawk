@@ -505,11 +505,12 @@ def scratch(context: Any, name: str, ttype: Sequence, axes: Sequence[tuple[str, 
 def group(
     context: Any, membership: str, body: Sequence[Any], scratches: Sequence[Any], *, key: Any = None, count: int | None = None,
     grid: Sequence[tuple[str, int | None]] = (), axes: Sequence[str] = (), max_size: int | None = None,
+    keys: int | None = None,
 ) -> Any:
     """Make the group of ``membership`` (``count``, ``axes`` or ``key``) declaring ``scratches``, over the sinks ``body`` in order.
 
     ``count`` is the lanes of a ``count`` group, ``grid`` the kernel's lane axes and ``axes`` the labels among them one
-    group spans, ``key`` the per-lane key node and ``max_size`` the largest group of a ``key`` group. The library types the
+    group spans, ``key`` the per-lane key node and ``max_size`` the largest group of a ``key`` group and ``keys`` the bound of its keys. The library types the
     group and refuses what it cannot hold."""
     refs = [*body, *scratches, *([] if key is None else [key])]
     body_refs = "".join(f"#{k}, " for k in range(len(body)))
@@ -517,7 +518,7 @@ def group(
     key_ref = "None" if key is None else f"#{len(refs) - 1}"
     fields = (
         f"(('membership', {membership!r}), ('body_sinks', ({body_refs})), ('key', {key_ref}), ('count', {count!r}), "
-        f"('grid', {_text(tuple(grid))}), ('axes', {_text(tuple(axes))}), ('max_size', {max_size!r}), "
+        f"('grid', {_text(tuple(grid))}), ('axes', {_text(tuple(axes))}), ('max_size', {max_size!r}), ('keys', {keys!r}), "
         f"('scratch', ({scratch_refs})))"
     )
     return context.new("Group", fields, refs)

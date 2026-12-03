@@ -54,14 +54,15 @@ def group(
     lanes: int | None = None,
     over: Any = None,
     key: Any = None,
+    keys: int | None = None,
     max_size: int | None = None,
 ) -> GroupScope:
     """The scope of a group of lanes: ``with hawk.group(lanes=8) as g: ...``.
 
     Exactly one of three says which lanes make one group. ``lanes=N``: N consecutive lanes. ``over=("col",)``: the lanes
     along the named axes of the kernel's ``Grid`` (a label, or a tuple of labels); the other axes tell the groups apart.
-    ``key=k``: the lanes whose integer value ``k`` is equal; ``max_size=N`` bounds the lanes of one such group and is needed
-    when the body declares scratch. Anything else is refused by name here; whether the facts make a group (a lane count of
+    ``key=k``: the lanes whose integer value ``k`` is equal; ``keys=K`` is then required and states that every key lies in
+    ``[0, K)``, and ``max_size=N`` bounds the lanes of one such group and is needed when the body declares scratch. Anything else is refused by name here; whether the facts make a group (a lane count of
     zero, an axis the kernel does not have, a scratch larger than the group) is the library's refusal, raised when the
     scope closes.
 
@@ -78,19 +79,40 @@ def group(
                 + (f"got {' and '.join(stated)}" if stated else "got none")
             )
         )
-    return GroupScope(lanes, over, key, max_size)
+    if keys is not None and key is None:
+        raise _named(
+            HawkError(
+                "hawk.group(keys=...) bounds the values of key=, which is not given"
+            )
+        )
+    if key is not None and keys is None:
+        raise _named(
+            HawkError(
+                "hawk.group(key=...) needs keys=K, the bound of its values: every key lies in [0, K)"
+            )
+        )
+    if keys is not None and not (
+        isinstance(keys, int) and not isinstance(keys, bool) and keys >= 1
+    ):
+        raise _named(
+            HawkError(f"hawk.group(keys=...) is a positive whole number, got {keys!r}")
+        )
+    return GroupScope(lanes, over, key, keys, max_size)
 
 
 class GroupScope:
     """The open scope of one group: the handle ``g`` of ``with hawk.group(...) as g``. Made by :func:`group`."""
 
-    def __init__(self, lanes: Any, over: Any, key: Any, max_size: Any) -> None:
+    def __init__(
+        self, lanes: Any, over: Any, key: Any, keys: int | None, max_size: Any
+    ) -> None:
         self._membership = (
             "count" if lanes is not None else "axes" if over is not None else "key"
         )
         self._count = self._whole("lanes", lanes)
         self._axes = self._labels(over)
         self._key = None if key is None else node_of(key)
+        self._keys = keys
         self._max_size = self._whole("max_size", max_size)
         self._body: list = []
         self._scratch: list = []
@@ -169,6 +191,7 @@ class GroupScope:
                 grid=grid,
                 axes=self._axes,
                 max_size=self._max_size,
+                keys=self._keys,
             )
 
     @staticmethod

@@ -10,5 +10,5 @@ n|At|f64|()|None|(#1, #5)|(('kind', 'at'), ('literal', None), ('edge', 'wrap'))
 n|Op|f64|()|None|(#6, #7)|(('kind', 'add'), ('literal', None))
 n|Assign|f64|()|None|(#8,)|(('kind', 'assign'), ('role', 'mutable'), ('name', 'y'), ('axes', ()))
 n|Barrier|bool|()|None|()|()
-n|Group|bool|()|None|()|(('membership', 'count'), ('count', 8), ('grid', ()), ('axes', ()), ('max_size', None), ('scratch', (#1,)), ('body_sinks', (#3, #10, #9)))
+n|Group|bool|()|None|()|(('membership', 'count'), ('count', 8), ('grid', ()), ('axes', ()), ('max_size', None), ('keys', None), ('scratch', (#1,)), ('body_sinks', (#3, #10, #9)))
 root|#11

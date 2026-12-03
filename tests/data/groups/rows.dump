@@ -6,5 +6,5 @@ n|GroupReduce|f64|()|None|(#0,)|(('op', 'min'), ('order', 'tree'))
 n|Assign|f64|()|None|(#3,)|(('kind', 'assign'), ('role', 'mutable'), ('name', 'least'), ('axes', ()))
 n|GroupRank|i32|()|None|()|()
 n|Assign|i32|()|None|(#5,)|(('kind', 'assign'), ('role', 'mutable'), ('name', 'place'), ('axes', ()))
-n|Group|bool|()|None|()|(('membership', 'axes'), ('count', None), ('grid', (('row', None), ('col', 4))), ('axes', ('col',)), ('max_size', None), ('scratch', ()), ('body_sinks', (#2, #4, #6)))
+n|Group|bool|()|None|()|(('membership', 'axes'), ('count', None), ('grid', (('row', None), ('col', 4))), ('axes', ('col',)), ('max_size', None), ('keys', None), ('scratch', ()), ('body_sinks', (#2, #4, #6)))
 root|#7

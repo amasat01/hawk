@@ -872,16 +872,20 @@ def test_a_group_reduce_is_written_on_the_host():
     assert "hawk_work_" in _host_text(summed)
 
 
-def test_a_group_by_key_is_refused_by_name_on_the_host():
+def test_a_group_by_key_is_written_on_the_host_over_the_runs_of_the_order_of_its_lanes():
+    """The host writes a group by key (its values are checked in ``test_group_key_host``)."""
+
     @hawk.kernel
     def keyed(cell: Index, x: Scalar, y: Mutable[Scalar]):
-        with hawk.group(key=cell, max_size=16) as g:
+        with hawk.group(key=cell, keys=8, max_size=16) as g:
             t = g.scratch("t", Scalar)
             t[g.rank] = x
             g.barrier()
             y = t[g.rank]
 
-    assert "a group by key is not written on the host yet" in _refusal(keyed)
+    text = _host_text(keyed)
+    assert "hawk_key_starts[hawk_g]" in text
+    assert "hawk_key_order[hawk_base + hawk_rank]" in text
 
 
 def test_two_run_time_lane_axes_cannot_be_authored_so_a_group_over_them_is_not_asked_for():
@@ -900,14 +904,16 @@ def test_a_group_reduce_and_a_group_by_key_are_refused_by_name_on_the_device():
 
     @hawk.kernel
     def keyed(cell: Index, x: Scalar, y: Mutable[Scalar]):
-        with hawk.group(key=cell, max_size=16) as g:
+        with hawk.group(key=cell, keys=8, max_size=16) as g:
             t = g.scratch("t", Scalar)
             t[g.rank] = x
             g.barrier()
             y = t[g.rank]
 
     for kernel, what in ((summed, "a group reduce"), (keyed, "a group by key")):
-        with pytest.raises(HawkError, match=rf"{what} is not written on the device yet"):
+        with pytest.raises(
+            HawkError, match=rf"{what} is not written on the device yet"
+        ):
             emit_source(kernel, targets=("cuda",))
 
 
