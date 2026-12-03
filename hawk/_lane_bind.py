@@ -101,65 +101,6 @@ def output_shape(sidecar: dict, name: str, width: int, n: int, extents: dict | N
     return head + (n // prod(static),) + static
 
 
-def keyed_size(sidecar: dict, spec: dict, n: int) -> int:
-    """The elements of a keyed plane the runtime owns between the stages of a
-    split kernel: ``spec["width"]`` payload entries over the kept lane axes
-    (a runtime kept axis is as long as the lane axis)."""
-    axes = lane_axes(sidecar)
-    runtime = n // prod(e for _a, e in axes[1:]) if axes else n
-    return spec["width"] * prod(runtime if e is None else e for _a, e in spec["axes"])
-
-
-def key_count(sidecar: dict, spec: dict, n: int) -> int:
-    """The keys of a block sum over ``n`` lanes (``spec`` is a team stage's ``keyed``, or a team
-    plane's ``keys``): the kept lane axes' extents, a runtime axis as long as the lane axis allows."""
-    return keyed_size(sidecar, spec, n) // spec["width"]
-
-
-def scatter_chunks(n: int, targets: int, max_chunks: int) -> int:
-    """The chunks an ordered scatter of ``n`` lanes into ``targets`` cells adds in:
-    ``clamp(n // targets, 1, max_chunks)`` (the wing's ``scatter.max_chunks``), so the partial sums (``chunks * targets`` cells) stay O(n)."""
-    return min(max_chunks, max(1, n // max(targets, 1)))
-
-
-def chunk_cap(sidecar: dict) -> int:
-    """The unit's ``scatter_chunks`` (the wing's ``scatter.max_chunks``); a sidecar without it is refused by name."""
-    if "scatter_chunks" not in sidecar:
-        raise HawkError("the sidecar states no scatter_chunks (a unit built before the chunk cap became a fact): rebuild the unit")
-    return int(sidecar["scatter_chunks"])
-
-
-def target_size(arrays: dict, name: str) -> int:
-    """Elements of the bound plane ``name``, the cells an ordered scatter adds into."""
-    size = getattr(arrays[name], "size", None)
-    return int(size() if callable(size) else size)
-
-
-def team_grid(sidecar: dict, team: dict, n: int, arrays: dict) -> int:
-    """The blocks a team stage launches over ``n`` lanes: a lane (no ``grid``), a key of a block sum
-    (``"keys"``), a lane chunk (``"chunks"``) or a target cell (``"targets"``) of an ordered scatter
-    into the plane ``team["of"]``."""
-    kind = team.get("grid", "lanes")
-    if kind == "keys":
-        return key_count(sidecar, team["keyed"], n) * team.get("groups", 1)
-    if kind == "chunks":
-        return scatter_chunks(n, target_size(arrays, team["of"]), chunk_cap(sidecar))
-    if kind == "targets":
-        return target_size(arrays, team["of"])
-    return -(-n // (team.get("lanes", 1) * team.get("warps", 1)))      # a block serving ``lanes`` lanes, or ``warps`` warps of one lane each
-
-
-def team_units(sidecar: dict, spec: dict, n: int, arrays: dict) -> int:
-    """Elements of a team plane per ``per_lane``: lanes, keys, one (``once``), or (``per_target``: the
-    plane an ordered scatter adds into) ``chunks * targets`` cells."""
-    if spec.get("once"):
-        return 1
-    if "per_target" in spec:
-        size = target_size(arrays, spec["per_target"])
-        return scatter_chunks(n, size, chunk_cap(sidecar)) * size
-    return n if "keys" not in spec else key_count(sidecar, spec["keys"], n)
-
-
 def check_total(sidecar: dict, n: int) -> None:
     """Refuse a flat lane count ``n`` that is not a whole number of rows of a
     ``Grid``'s static axes."""
