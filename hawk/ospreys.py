@@ -186,6 +186,10 @@ class Osprey:
         """
         return self._call("build", json.dumps(unit), str(root))
 
+    def raise_kernels(self, request: dict) -> dict:
+        """Return the library's raise of the kernels ``request`` names: ``{"kernels": [{"name", "ir", "planes"}, ...]}``."""
+        return self._call("raise", json.dumps(request))
+
     def merge(self, answers: list) -> dict:
         """Return the one answer this OSPREY makes of the lowering ``answers`` of every OSPREY of a build, as given."""
         return self._call("merge", json.dumps(answers))
