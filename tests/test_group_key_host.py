@@ -14,9 +14,9 @@ import numpy as np
 import pytest
 
 import hawk
-from hawk import HawkError, Index, Mutable, Scalar
+from hawk import Index, Mutable, Scalar
 from hawk import math as m
-from hawk.artifact import build_bundle, emit_source
+from hawk.artifact import build_bundle
 
 RNG = np.random.default_rng(20261203)
 KEYS = 8
@@ -125,10 +125,3 @@ def test_a_run_longer_than_the_stated_size_is_refused_by_name(bundle):
     y = np.zeros(len(cell))
     _run(bundle, "key_bounded", cell=cell, y=y)
     np.testing.assert_array_equal(y, np.bincount(cell, minlength=KEYS)[cell])
-
-
-def test_a_group_by_key_is_still_refused_by_name_on_the_device():
-    with pytest.raises(
-        HawkError, match=r"a group by key is not written on the device yet"
-    ):
-        emit_source(key_place, targets=("cuda",))

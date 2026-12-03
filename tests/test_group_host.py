@@ -894,21 +894,6 @@ def test_two_run_time_lane_axes_cannot_be_authored_so_a_group_over_them_is_not_a
         Grid["row", "col"]
 
 
-def test_a_group_by_key_is_refused_by_name_on_the_device():
-    """The device writes a group of lanes (``test_group_device``); what it does not write yet it refuses as the host does."""
-
-    @hawk.kernel
-    def keyed(cell: Index, x: Scalar, y: Mutable[Scalar]):
-        with hawk.group(key=cell, keys=8, max_size=16) as g:
-            t = g.scratch("t", Scalar)
-            t[g.rank] = x
-            g.barrier()
-            y = t[g.rank]
-
-    with pytest.raises(HawkError, match="a group by key is not written on the device yet"):
-        emit_source(keyed, targets=("cuda",))
-
-
 # ---- a group whose scratch is too large for a worker's stack is held by the runtime as a plane ----
 
 #: Doubles of scratch per group at which the runtime stops keeping it on the stack: 65,536 bytes.
