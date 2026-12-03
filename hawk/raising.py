@@ -1,10 +1,11 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-"""Kernels written in native C++, raised into hawk kernels: :func:`raise_kernel`.
+"""Kernels written in native C++, raised into hawk kernels: :func:`raise_kernel`, and written back: :func:`write_kernel`.
 
 The library of a target does the raising with the compiler and the headers it holds; hawk forwards the author's build
 (the entry file, the roots, the include folders, the definitions, the language standard) and makes a kernel of the answer.
+The library also writes a kernel as C++ text, which hawk returns as it is.
 """
 
 from __future__ import annotations
@@ -78,3 +79,18 @@ def raise_kernel(
     [raised] = osprey.raise_kernels(asked)["kernels"]
     roots = _ir.new_context().load(raised["ir"])
     return Kernel(name.replace("::", "_"), tuple(roots), _planes(raised["planes"]))
+
+
+def write_kernel(kernel: Kernel, *, target: str | None = None) -> str:
+    """The C++ text of ``kernel`` as an author would write it: its includes and one function named after the kernel.
+
+    The library serving ``target`` (default: the one a build links its library with) writes the text, so that raising it
+    with :func:`raise_kernel` gives a kernel of the same IR digest. A construct the library has no author spelling for
+    refuses the call, as :class:`~hawk.errors.HawkError` naming the kernel and the construct; no partial text is returned.
+    """
+    if not isinstance(kernel, Kernel):
+        raise HawkError(
+            f"write_kernel: a kernel is required, not {type(kernel).__name__}"
+        )
+    osprey = ospreys.serving(host_target().id if target is None else target)
+    return osprey.author(tuple(kernel.sinks), kernel.name)

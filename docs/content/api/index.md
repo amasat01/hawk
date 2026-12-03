@@ -72,11 +72,14 @@ The declarations a kernel is written in, and the top-level functions. Each has i
 
 `hawk.raise_kernel(request, name)` raises the C++ kernel `name` into a hawk kernel that differentiates, builds and runs like one written in hawk. `request` is the path of a compiler response file or a mapping of the build: `entry`, `roots`, `include`, `define` and `std`. The library of the target does the raising and states what it refuses.
 
+`hawk.write_kernel(kernel)` is the way back: it returns the C++ text of a kernel, as an author would write it, which `hawk.raise_kernel` raises into a kernel of the same IR digest. The library of the target writes the text and refuses, by name, a construct it has no C++ spelling for.
+
 ```{eval-rst}
 .. autosummary::
    :toctree: generated
 
    hawk.raise_kernel
+   hawk.write_kernel
 ```
 
 ## Running a kernel on the host

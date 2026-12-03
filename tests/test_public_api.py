@@ -63,7 +63,7 @@ _EXPECTED_MANIFEST = {
         "WideOut", "__version__", "append", "asarray", "banded_pack", "banded_unpack", "build", "chain", "compact", "copy", "deploy", "device_props", "fft", "function", "geometry", "group",
         "host_step", "host_threads", "kernel", "load", "matmul", "max", "mean", "min", "native", "plan", "raise_kernel", "reduce", "reorder", "repeat_while", "resolve_dispatch", "reverse", "run",
         "sample_position", "samples_first", "samples_last", "scan", "scatter", "set_host_threads", "simulate", "skippable", "sort", "steps", "sum", "synchronize",
-        "to_numpy", "until_done",
+        "to_numpy", "until_done", "write_kernel",
     ],
     "hawk.trace": [],
     "hawk.math": [

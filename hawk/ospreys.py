@@ -190,6 +190,17 @@ class Osprey:
         """Return the library's raise of the kernels ``request`` names: ``{"kernels": [{"name", "ir", "planes"}, ...]}``."""
         return self._call("raise", json.dumps(request))
 
+    def author(self, roots: tuple, name: str) -> str:
+        """Return the C++ text of the kernel whose statements are the nodes ``roots``, as a function called ``name``.
+
+        The library writes the kernel as an author would; a construct it has no spelling for is refused by name.
+        """
+        module, _context, library = self._opened()
+        try:
+            return roots[0].ctx.backend_author(library, roots, name)
+        except (module.NotWritten, module.BadRequest, module.Fault) as refusal:
+            raise self._refused(f"the kernel {name!r}", refusal) from refusal
+
     def merge(self, answers: list) -> dict:
         """Return the one answer this OSPREY makes of the lowering ``answers`` of every OSPREY of a build, as given."""
         return self._call("merge", json.dumps(answers))
