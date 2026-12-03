@@ -16,8 +16,20 @@ import pytest
 
 import hawk
 import hawk.math as m
-from hawk import HawkError, Mutable, Param, Scalar, _ir
+from hawk import (
+    HawkError,
+    Index,
+    Mutable,
+    Param,
+    Scalar,
+    Table,
+    Terminated,
+    Vector,
+    _ir,
+)
+from hawk.trace.decl import Grid
 from hawk.diff import jvp, vjp
+from hawk.raising import _planes
 from hawk.trace.kernel import Kernel
 
 SOURCES = pathlib.Path(__file__).parent / "data" / "raised"
@@ -192,3 +204,112 @@ def test_a_raised_kernel_is_an_ordinary_kernel_built_and_run_for_the_default_tar
     out = np.zeros(N)
     hawk.run(plan, x=X, y=Y, k=1.5, out=out)
     np.testing.assert_allclose(out, 1.5 * X * Y + X - 0.5 * Y, rtol=1e-14)
+
+
+@hawk.kernel
+def table_clamped(row: Index, table: Table[Scalar], x: Scalar, y: Mutable[Scalar]):
+    y = table.at(row) * x + table.at(row + 1)
+
+
+@hawk.kernel
+def dot_and_gap(a: Vector[3], b: Vector[3], gain: Param, y: Mutable[Scalar]):
+    y = gain * m.dot(a, b) + m.norm(a - b)
+
+
+def test_a_kernel_with_a_lookup_table_is_raised_to_the_digest_of_its_authored_twin():
+    build = {**BUILD, "entry": str(SOURCES / "derivative_entry.cpp")}
+    raised = hawk.raise_kernel(build, "tests::tableClamped")
+    assert _ir.digest(raised.walk) == _ir.digest(table_clamped.walk)
+    length = 12
+    # Rows below, inside and above the table: the clamp rule reads the edge entry.
+    row = np.array([-3, 0, 5, 10, 11, 14], dtype=np.int32)
+    table, x = RNG.uniform(-1.0, 1.0, length), RNG.uniform(1.0, 2.0, row.size)
+    got = raised(row=row, table=table, x=x)
+    assert np.array_equal(got, table_clamped(row=row, table=table, x=x))
+    reference = (
+        table[np.clip(row, 0, length - 1)] * x + table[np.clip(row + 1, 0, length - 1)]
+    )
+    np.testing.assert_allclose(got, reference, rtol=1e-14, atol=1e-14)
+
+
+def test_a_kernel_with_vector_planes_is_raised_to_the_digest_of_its_authored_twin():
+    build = {**BUILD, "entry": str(SOURCES / "derivative_entry.cpp")}
+    raised = hawk.raise_kernel(build, "tests::dotAndGap")
+    assert _ir.digest(raised.walk) == _ir.digest(dot_and_gap.walk)
+    a, b = RNG.uniform(1.0, 2.0, (3, N)), RNG.uniform(-2.0, -1.0, (3, N))
+    got = raised(a=a, b=b, gain=1.5)
+    assert np.array_equal(got, dot_and_gap(a=a, b=b, gain=1.5))
+    reference = 1.5 * np.sum(a * b, axis=0) + np.linalg.norm(a - b, axis=0)
+    np.testing.assert_allclose(got, reference, rtol=1e-14, atol=1e-14)
+
+
+@hawk.kernel
+def group_along_axis(lane: Grid["row", "col":4], x: Scalar, y: Mutable[Scalar]):  # noqa: F821 axis labels
+    with hawk.group(over=("col",)) as g:
+        y = m.where(g.any(x > 0.5), g.max(x), 0.0)
+
+
+@hawk.kernel
+def finish_above(x: Scalar, y: Mutable[Scalar], terminated: Terminated):
+    y = x * 2.0
+    terminated = y > 3.0
+
+
+def test_a_group_along_an_axis_is_raised_to_the_digest_of_its_authored_twin():
+    build = {**BUILD, "entry": str(SOURCES / "derivative_entry.cpp")}
+    raised = hawk.raise_kernel(build, "tests::groupAlongAxis")
+    assert _ir.digest(raised.walk) == _ir.digest(group_along_axis.walk)
+    x = RNG.uniform(0.0, 1.0, (3, 4))
+    got, twin = np.zeros_like(x), np.zeros_like(x)
+    raised(x=x, y=got)
+    group_along_axis(x=x, y=twin)
+    assert np.array_equal(got, twin)
+    peak = np.where(
+        (x > 0.5).any(axis=1, keepdims=True), x.max(axis=1, keepdims=True), 0.0
+    )
+    assert np.array_equal(got, np.broadcast_to(peak, x.shape))
+
+
+def test_a_kernel_with_a_terminated_mask_is_raised_to_the_digest_of_the_step_of_its_authored_twin():
+    build = {**BUILD, "entry": str(SOURCES / "derivative_entry.cpp")}
+    raised = hawk.raise_kernel(build, "tests::finishAbove")
+    # An authored kernel with a mask repeats its body until every sample is finished; the raised kernel is the body.
+    assert _ir.digest(raised.walk) == _ir.digest(finish_above.one_step.walk)
+    x = np.linspace(0.0, 3.0, N)
+    got, mask = np.zeros(N), np.zeros(N, dtype=bool)
+    raised(x=x, y=got, terminated=mask)
+    np.testing.assert_allclose(got, 2.0 * x, rtol=1e-15)
+    assert np.array_equal(mask, 2.0 * x > 3.0)
+
+
+def test_the_plane_report_is_read_in_every_form_the_library_states_it():
+    planes = _planes(
+        "plane_in a f64 3 -\nplane_in row index - -\nlookup table f64 - dyn\nuniform k f64\nmutable n i32"
+    )
+    assert [(p.form, p.ttype.shape, p.ttype.dtype) for p in planes.values()][:3] == [
+        ("in", (3,), "f64"),
+        ("in", (), "i32"),
+        ("table", (), "f64"),
+    ]
+    assert _planes("mutable b f64 3x3 -")["b"].ttype.shape == (3, 3)
+
+
+@pytest.mark.parametrize(
+    ("line", "sentence"),
+    [
+        ("axis row", "the plane report line 'axis row' is not an axis line"),
+        (
+            "terminated t i32",
+            "the plane report line 'terminated t i32' is not one hawk reads",
+        ),
+        (
+            "plane_out bins f64 - -",
+            "the plane report line 'plane_out bins f64 - -' is not one hawk reads",
+        ),
+        ("lookup t f64 - -", "states the extent '-', wrong for the role 'lookup'"),
+        ("plane_in a f32 - -", "has the type 'f32'"),
+    ],
+)
+def test_a_plane_report_line_hawk_does_not_read_is_refused_by_name(line, sentence):
+    with pytest.raises(HawkError, match=sentence):
+        _planes(line)

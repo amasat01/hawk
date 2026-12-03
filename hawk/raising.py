@@ -18,39 +18,90 @@ from pathlib import Path
 
 from . import _ir, ospreys
 from .artifact import default_cache_dir
+from .diff.transform import Derived
 from .errors import HawkError
 from .targets import host_target
 from .trace import decl
 from .trace.kernel import Kernel
 
 
-def _declaration(plane: str, role: str, dtype: str):
-    """The declaration of one plane of a raised kernel, from its line of the plane report."""
-    # The scalar types a raised kernel's planes can have, by the name the plane report states.
-    scalars = {"f64": decl.Scalar, "i32": decl.Int32}
-    if dtype not in scalars:
+#: The element types a plane report states, by name: the scalar types of a plane taken by value and the types of a view
+#: (an integer view is an index plane, reported as ``index``).
+_ELEMENTS = {"f64": "f64", "i32": "int32", "index": "i32"}
+#: The roles a plane report line has for a plane raised into a kernel.
+_ROLES = ("plane_in", "uniform", "mutable", "lookup")
+
+
+def _element(plane: str, dtype: str, dims: str) -> decl.PayloadType:
+    """The payload type of a plane line: the element type and its shape (``-``, ``3`` or ``3x3``)."""
+    if dtype not in _ELEMENTS:
         raise HawkError(
-            f"raise_kernel: the plane {plane!r} has the type {dtype!r}; the types hawk takes are {sorted(scalars)}"
+            f"raise_kernel: the plane {plane!r} has the type {dtype!r}; the types hawk takes are {sorted(_ELEMENTS)}"
         )
-    scalar = scalars[dtype]
-    if role == "plane_in":
-        return decl.Plane("in", scalar)
-    if role == "uniform":
-        return decl.Param
+    shape = () if dims == "-" else tuple(int(extent) for extent in dims.split("x"))
+    return decl.PayloadType(shape, _ELEMENTS[dtype])
+
+
+def _declaration(line: str):
+    """The plane's name and declaration from one line of the plane report.
+
+    A line is ``role plane type`` for a plane taken by value, or ``role plane type shape extent`` for a view, where
+    ``shape`` is ``-`` or the extents of an element (``3``, ``3x3``) and ``extent`` is ``dyn`` for a lookup table and
+    ``-`` otherwise. A terminated mask is ``terminated plane bool``.
+    """
+    fields = line.split()
+    if len(fields) == 3 and fields[0] == "terminated" and fields[2] == "bool":
+        return fields[1], decl.Terminated
+    if len(fields) not in (3, 5) or fields[0] not in _ROLES:
+        raise HawkError(
+            f"raise_kernel: the plane report line {line!r} is not one hawk reads; "
+            f"the roles hawk takes are {', '.join(_ROLES)}, as `role plane type` or `role plane type shape extent`"
+        )
+    role, plane, dtype, *view = fields
+    dims, extent = view or ("-", "-")
+    if extent != ("dyn" if role == "lookup" else "-"):
+        raise HawkError(
+            f"raise_kernel: the plane {plane!r} states the extent {extent!r}, wrong for the role {role!r}"
+        )
+    payload = _element(plane, dtype, dims)
+    if role == "uniform" and payload.shape:
+        raise HawkError(
+            f"raise_kernel: the uniform {plane!r} is a value of one number, not of shape {dims}"
+        )
+    if role == "lookup":
+        return plane, decl.Table[payload]
     if role == "mutable":
-        return decl.Mutable[scalar]
-    raise HawkError(
-        f"raise_kernel: the plane {plane!r} has the role {role!r}; the roles hawk takes are plane_in, uniform, mutable"
-    )
+        return plane, decl.Mutable[payload]
+    return plane, decl.Param if role == "uniform" else decl.Plane("in", payload)
+
+
+def _axis(line: str) -> str | slice:
+    """The launch axis of an ``axis label extent`` line: the label of a runtime extent, else ``slice(label, extent)``."""
+    fields = line.split()
+    if len(fields) != 3 or not (fields[2] == "dyn" or fields[2].isdigit()):
+        raise HawkError(
+            f"raise_kernel: the plane report line {line!r} is not an axis line, `axis label extent` with the extent "
+            "`dyn` or a number"
+        )
+    return fields[1] if fields[2] == "dyn" else slice(fields[1], int(fields[2]))
 
 
 def _planes(report: str) -> dict:
-    """The declarations of the planes a plane report states, one ``role plane dtype`` line each."""
-    planes = {}
-    for line in report.splitlines():
-        role, plane, dtype = line.split()
-        planes[plane] = _declaration(plane, role, dtype)
-    return planes
+    """The declarations of the planes a plane report states, one line each.
+
+    The axis lines of a group along an axis state the launch shape, which is one ``Grid`` declaration, held under the
+    plane name ``lane`` ahead of the others.
+    """
+    lines = report.splitlines()
+    axes = tuple(_axis(line) for line in lines if line.startswith("axis "))
+    planes = dict(_declaration(line) for line in lines if not line.startswith("axis "))
+    if not axes:
+        return planes
+    if "lane" in planes:
+        raise HawkError(
+            "raise_kernel: a kernel with launch axes cannot also have a plane named 'lane'"
+        )
+    return {"lane": decl.Grid[axes], **planes}
 
 
 def raise_kernel(
@@ -81,16 +132,29 @@ def raise_kernel(
     return Kernel(name.replace("::", "_"), tuple(roots), _planes(raised["planes"]))
 
 
-def write_kernel(kernel: Kernel, *, target: str | None = None) -> str:
-    """The C++ text of ``kernel`` as an author would write it: its includes and one function named after the kernel.
+def write_kernel(
+    kernel: Kernel | Derived, *, name: str | None = None, target: str | None = None
+) -> str:
+    """The C++ text of ``kernel`` as an author would write it: its includes and one function named ``name``.
 
+    ``kernel`` is a kernel, or what :func:`~hawk.diff.jvp` or :func:`~hawk.diff.vjp` return for one. The function is
+    named ``name``, which must be a C++ identifier; by default the kernel's own name, or the primal's name and the
+    direction (``<primal>_jvp``, ``<primal>_vjp``) for a derivative.
     The library serving ``target`` (default: the one a build links its library with) writes the text, so that raising it
     with :func:`raise_kernel` gives a kernel of the same IR digest. A construct the library has no author spelling for
     refuses the call, as :class:`~hawk.errors.HawkError` naming the kernel and the construct; no partial text is returned.
     """
-    if not isinstance(kernel, Kernel):
+    if isinstance(kernel, Derived):
+        named = name or f"{kernel.primal or 'derivative'}_{kernel.kind}"
+        sinks = tuple(kernel)
+    elif isinstance(kernel, Kernel):
+        named = name or kernel.name
+        sinks = tuple(kernel.sinks)
+    else:
         raise HawkError(
             f"write_kernel: a kernel is required, not {type(kernel).__name__}"
         )
+    if not named.isidentifier():
+        raise HawkError(f"write_kernel: {named!r} is not a C++ identifier; pass name=")
     osprey = ospreys.serving(host_target().id if target is None else target)
-    return osprey.author(tuple(kernel.sinks), kernel.name)
+    return osprey.author(sinks, named)
