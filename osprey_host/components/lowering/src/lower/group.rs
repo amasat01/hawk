@@ -155,8 +155,9 @@ fn entries(ctx: *mut Ctx, group: u32, scalar: Scalar) -> Result<Vec<m::GroupScra
     Ok(entries)
 }
 
-/// Where each entry lives: the unit's own text holds entries, in order, while the bytes of all of them stay within the card's
-/// limit (the stack of the thread that runs a group); an entry past it is held by the runtime, one slice per group. A card with no
+/// Where each entry lives: the unit's own text holds entries, in order, while the bytes of all of them, each rounded up to eight
+/// as the device text lays them out, stay within the card's limit (the stack of the thread that runs a group, or the shared
+/// memory of its block); an entry past it is held by the runtime, one slice per group. A card with no
 /// limit states a target that writes no group, and every entry stays local.
 fn realise(entries: &mut [m::GroupScratch], card: &BuildNumbers) {
     let Some(limit) = card.group_local_scratch_bytes else {
@@ -164,10 +165,11 @@ fn realise(entries: &mut [m::GroupScratch], card: &BuildNumbers) {
     };
     let mut local = 0;
     for entry in entries {
-        if local + entry.bytes > limit {
+        let bytes = (entry.bytes + 7) / 8 * 8;
+        if local + bytes > limit {
             entry.realisation = m::ScratchRealisation::Plane;
         } else {
-            local += entry.bytes;
+            local += bytes;
         }
     }
 }
@@ -771,6 +773,20 @@ mod tests {
         let slot = record.scratch[1].slot.expect("the planed entry's slot");
         assert_eq!(slots[slot].1, "group_scratch_hawk_work_6");
         assert_eq!(record.scratch_bytes, 128);
+    }
+
+    /// Oracle: two entries of 12 bytes take 16 each where the device text lays them out, 32 together: a limit of 28 holds the
+    /// first one only, although their own bytes come to 24.
+    #[test]
+    fn each_local_entry_counts_against_the_limit_with_its_bytes_rounded_up_to_eight() {
+        let mut found = vec![plane_t(m::WireDtype::Int32, 12), work_of("hawk_work_1", 3)];
+        found[1].bytes = 12;
+        realise(&mut found, &card_with_limit(Some(28)));
+        let held: Vec<_> = found.iter().map(|e| e.realisation).collect();
+        assert_eq!(
+            held,
+            vec![m::ScratchRealisation::Local, m::ScratchRealisation::Plane]
+        );
     }
 
     #[test]

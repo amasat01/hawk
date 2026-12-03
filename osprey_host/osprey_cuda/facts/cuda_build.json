@@ -23,6 +23,7 @@
   "warp_size": 32,
   "max_threads_per_sm": 2048,
   "max_threads_per_block": 1024,
+  "group_local_scratch_bytes": 49152,
   "wide_rows": [],
   "arch_features": {
     "61": [32, 65536, 2048, true],

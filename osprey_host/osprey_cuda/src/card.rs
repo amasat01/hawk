@@ -108,6 +108,10 @@ pub struct DeviceCard {
     pub max_threads_per_sm: i64,
     /// The most threads one block of a launch holds.
     pub max_threads_per_block: i64,
+    /// The bytes of a group's scratch and work arrays that may share the memory of its block, together: the dynamic shared memory
+    /// a block of every supported architecture can ask for without opting into more. An entry past it is held by the runtime in a
+    /// device plane.
+    pub group_local_scratch_bytes: i64,
     /// The wide thresholds measured for one architecture and scalar type, which replace the card's own for that type.
     pub wide_rows: Vec<WideRow>,
     /// The build settings the device declares, by the names a request states them under.
@@ -503,7 +507,7 @@ impl DeviceCard {
             copy_threads: self.copy_threads,
             team_threads: self.team_threads,
             team_threads_large: self.team_threads_large,
-            group_local_scratch_bytes: None,
+            group_local_scratch_bytes: Some(self.group_local_scratch_bytes),
             box_lanes: self.box_lanes.clone(),
             steps_reverse: None,
             device_steps_reverse: Some(self.steps_reverse.clone()),
@@ -679,6 +683,10 @@ pub fn device_build(text: &str) -> Result<DeviceCard, Refusal> {
         max_threads_per_block: positive(
             number(&mut top, "max_threads_per_block")?,
             "max_threads_per_block",
+        )?,
+        group_local_scratch_bytes: positive(
+            number(&mut top, "group_local_scratch_bytes")?,
+            "group_local_scratch_bytes",
         )?,
         wide_rows: wide_rows(&rows)?,
         settings: setting_names(
