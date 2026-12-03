@@ -8,7 +8,8 @@ Every row (the ``gpu`` mark) builds the kernels of ``test_group_host`` for the c
 
 * a neighbour read, the rank and the size of a lane, two scratch planes (one vector-valued) across a barrier, a partial last group;
 * a group over the trailing, the leading or two separated axes of the lane grid;
-* the scratch is carved from the block's dynamic shared memory, the barrier is ``__syncthreads()``, and a phase is a strided loop.
+* the scratch is carved from the block's dynamic shared memory, the barrier is ``__syncthreads()``, and a phase is a strided loop;
+* a scratch past the block's shared memory is the block's slice of a device plane the runtime holds.
 """
 
 from __future__ import annotations
@@ -22,6 +23,8 @@ from test_group_host import (
     _moved,
     _ring,
     _ring_oracle,
+    _scratch_ring,
+    _scratch_ring_oracle,
     beside,
     fill,
     over_cols,
@@ -191,3 +194,62 @@ def test_a_fill_and_a_read_in_two_phases_gives_x(bundle):
     y = np.zeros(100)
     _run(bundle, "fill", x=x, y=y)
     np.testing.assert_allclose(y, np.sqrt(x) * np.sqrt(x), rtol=1e-14)
+
+
+# ---- a group whose scratch does not fit its block's shared memory holds it in a device plane ----
+
+#: Doubles of scratch per group at which a block stops holding it in its shared memory: 49,152 bytes.
+SHARED_LIMIT = 6144
+PLANED_SIZES = (SHARED_LIMIT, SHARED_LIMIT + 1, 80_000)
+
+
+@hawk.kernel
+def local_and_planed(x: Scalar, y: Mutable[Scalar]):
+    with hawk.group(lanes=4000) as g:
+        a = g.scratch("a", Scalar)
+        b = g.scratch("b", Scalar)
+        a[g.rank] = x
+        b[g.rank] = 3.0 * x
+        g.barrier()
+        y = a.at(g.rank + 1, edge="wrap") + b.at(g.rank + 2, edge="wrap")
+
+
+@pytest.fixture(scope="module")
+def planed_bundle(tmp_path_factory, cache_dir):
+    """The scratch ring below, above and far above a block's shared memory, and a group with one scratch of each kind."""
+    return build_bundle(
+        [_scratch_ring(lanes) for lanes in PLANED_SIZES] + [local_and_planed],
+        tmp_path_factory.mktemp("group_device_planed"),
+        targets=("cuda", "host"),
+        cache_dir=cache_dir,
+        host_profile="native",
+    )
+
+
+def test_a_group_keeps_its_scratch_in_shared_memory_up_to_the_limit_and_reads_a_device_plane_above_it():
+    below = _device_text(_scratch_ring(SHARED_LIMIT))
+    above = _device_text(_scratch_ring(SHARED_LIMIT + 1))
+    assert "hawk_scratch" in below and "__restrict scr_t" not in below
+    assert "__restrict scr_t = " in above and "__shared__" not in above
+    mixed = _device_text(local_and_planed)
+    assert "__shared__" in mixed and "__restrict scr_b = " in mixed and "__restrict scr_a" not in mixed
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("lanes", PLANED_SIZES)
+def test_a_group_below_and_above_the_shared_memory_limit_gives_the_numpy_values_with_a_short_last_group(planed_bundle, lanes):
+    """Oracle: ``_scratch_ring_oracle``: the same two operations on the same entries wherever the scratch is held."""
+    x = RNG.normal(size=3 * lanes + 5)
+    y = np.zeros(x.size)
+    _run(planed_bundle, f"scratch_ring_{lanes}", x=x, y=y)
+    np.testing.assert_array_equal(y, _scratch_ring_oracle(x, lanes))
+
+
+@pytest.mark.gpu
+def test_a_group_with_one_scratch_in_shared_memory_and_one_in_a_plane_reads_both(planed_bundle):
+    """Oracle: NumPy over each group's slice: its next entry plus three times the one after that, both wrapping in the group."""
+    x = RNG.normal(size=3 * 4000 + 7)
+    y = np.zeros(x.size)
+    _run(planed_bundle, "local_and_planed", x=x, y=y)
+    want = np.concatenate([np.roll(g, -1) + np.roll(3.0 * g, -2) for g in _groups(x, 4000)])
+    np.testing.assert_array_equal(y, want)
