@@ -529,12 +529,8 @@ fn kernel_units(
     for unit in &mut pending {
         for body in std::iter::once(&mut unit.member).chain(unit.one_step.as_mut()) {
             body.declared.extend(finished_slot(ctx, body));
-            body.declared.extend(group::plane_slots(
-                ctx,
-                &body.sinks,
-                request.scalar,
-                &cards.deciding,
-            )?);
+            body.declared
+                .extend(group::plane_slots(ctx, &body.sinks, request.scalar)?);
         }
     }
     for step in STEPS {
@@ -602,6 +598,7 @@ fn write(
     let (meta, contraction) = meta_fill::unit(&meta_fill::Parts {
         ctx,
         request,
+        served: cards.served,
         card: &cards.deciding,
         image: cards.target.image(),
         artifact: cards.artifact.as_deref(),
@@ -665,8 +662,12 @@ fn write_target(
         unit.exports = Exports::Text(String::new());
     }
     unit.functions = functions::table(ctx, walk, cards.served_name)?;
-    unit.planed_scratch =
-        group::planed_names(ctx, &pending.member.sinks, request.scalar, &cards.deciding)?;
+    unit.planed_scratch = group::planed_names(
+        ctx,
+        &pending.member.sinks,
+        request.scalar,
+        (&cards.deciding, target),
+    )?;
     unit.segment = pending.segment.clone();
     unit.one_step = pending
         .one_step

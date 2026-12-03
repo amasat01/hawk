@@ -23,6 +23,8 @@ pub(super) struct Parts<'a> {
     pub ctx: *mut Ctx,
     /// The request.
     pub request: &'a KernelRequest,
+    /// The target the library serves: the group record states where this target's text holds each scratch entry.
+    pub served: Target,
     /// The numbers the lowering decided on.
     pub card: &'a BuildNumbers,
     /// The command that makes the device image, when the request names the device.

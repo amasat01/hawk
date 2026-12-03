@@ -2,7 +2,7 @@
 //! returns the one answer a single library serving every target would have given.
 use super::meta_c;
 use super::request::{KernelAnswer, UnitAnswer};
-use super::unit_meta::UnitMeta;
+use super::unit_meta::{GroupScratch, UnitMeta};
 use aether_writers::contract::types::Target;
 use aether_writers::contract::Contract;
 use aether_writers::refuse::{bad, Refusal};
@@ -145,6 +145,16 @@ fn join_unit(first: UnitAnswer, second: UnitAnswer) -> Result<UnitAnswer, Refusa
     })
 }
 
+/// The scratch entries of the unit's group, none for a unit without a group.
+fn scratch_of(meta: &mut UnitMeta) -> impl Iterator<Item = &mut GroupScratch> {
+    meta.group.iter_mut().flat_map(|group| &mut group.scratch)
+}
+
+/// The scratch entries of the unit's group, none for a unit without a group.
+fn scratch_of_ref(meta: &UnitMeta) -> impl Iterator<Item = &GroupScratch> {
+    meta.group.iter().flat_map(|group| &group.scratch)
+}
+
 /// Copies into `dst` every member of a unit meta that the device's answer alone states.
 fn device_members(dst: &mut UnitMeta, src: &UnitMeta) {
     dst.device_image = src.device_image.clone();
@@ -156,6 +166,9 @@ fn device_members(dst: &mut UnitMeta, src: &UnitMeta) {
     dst.device_flags = src.device_flags.clone();
     dst.device_ptx_isa = src.device_ptx_isa;
     dst.launch.device_box = src.launch.device_box.clone();
+    for (to, from) in scratch_of(dst).zip(scratch_of_ref(src)) {
+        to.device_realisation = from.device_realisation;
+    }
     if let (Some(to), Some(from)) = (&mut dst.finish, &src.finish) {
         to.device_persist_function = from.device_persist_function.clone();
         to.device_range_function = from.device_range_function.clone();
@@ -170,6 +183,9 @@ fn device_members(dst: &mut UnitMeta, src: &UnitMeta) {
 fn host_members(dst: &mut UnitMeta, src: &UnitMeta) {
     dst.host_entry = src.host_entry.clone();
     dst.launch.host_box = src.launch.host_box.clone();
+    for (to, from) in scratch_of(dst).zip(scratch_of_ref(src)) {
+        to.host_realisation = from.host_realisation;
+    }
     if let (Some(to), Some(from)) = (&mut dst.finish, &src.finish) {
         to.host_steps_reverse = from.host_steps_reverse.clone();
     }

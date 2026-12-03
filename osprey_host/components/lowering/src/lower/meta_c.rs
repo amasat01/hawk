@@ -675,7 +675,8 @@ fn group(out: &mut Out, group: Option<&Group>) -> String {
             let members = [
                 ("dtype", p.dtype.c_name().into()),
                 ("rank", p.shape.len().to_string()),
-                ("realisation", p.realisation.c_name().into()),
+                ("host_realisation", p.host_realisation.c_name().into()),
+                ("device_realisation", p.device_realisation.c_name().into()),
                 (
                     "shape",
                     out.numbers("int64_t", &format!("gs{at}_shape"), &p.shape),

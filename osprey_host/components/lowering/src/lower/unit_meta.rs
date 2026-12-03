@@ -741,9 +741,11 @@ record! {
         pub bytes: i64,
         /// The declared name.
         pub name: String,
-        /// Where the plane lives.
-        pub realisation: ScratchRealisation,
-        /// The slot the runtime makes for a plane it holds, else none.
+        /// Where the host's text holds the entry.
+        pub host_realisation: ScratchRealisation,
+        /// Where the device's text holds the entry.
+        pub device_realisation: ScratchRealisation,
+        /// The slot the runtime makes for the entry where a target holds it in a plane; every lowered entry states one.
         pub slot: Option<usize>,
     }
 }
