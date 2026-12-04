@@ -2902,6 +2902,28 @@ static PyObject* m_launch_target(PyObject* self, PyObject* args)
     return PyCapsule_New((void*)launch_target_handler, "xla._CUSTOM_CALL_TARGET", NULL);
 }
 
+/* launch_platform(device_type): the name the framework calls the handler's platform by, for
+ * memory of the DLPack device type a door's context states. The handler owns this: the name
+ * decides which of its two paths (host memory, or device memory on the framework's stream) a
+ * registration reaches. 0 is a host context's own word for host memory. Another device type is
+ * ValueError: the handler has no path for it. */
+static PyObject* m_launch_platform(PyObject* self, PyObject* args)
+{
+    (void)self;
+    int device_type = 0;
+    if (!PyArg_ParseTuple(args, "i", &device_type))
+        return NULL;
+    // a host context states no device type (0): its planes are host memory
+    if (device_type == 0 || device_type == kDLCPU)
+        return PyUnicode_FromString("cpu");
+    if (device_type == kDLCUDA)
+        return PyUnicode_FromString("CUDA");
+    PyErr_Format(PyExc_ValueError,
+        "launch_platform: the launch handler serves no memory of DLPack device type %d",
+        device_type);
+    return NULL;
+}
+
 /* The slot a Python value names: an int, or None (-1) where `allow_none`. */
 static int slot_index(PyObject* item, int allow_none, int32_t* out)
 {
@@ -3268,8 +3290,8 @@ static PyType_Spec handle_spec    = { "_osprey.Handle", sizeof(Handle), 0,
     Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE | Py_TPFLAGS_DISALLOW_INSTANTIATION,
     handle_slots };
 
-static PyMethodDef module_functions[]
-    = { { "launch_target", m_launch_target, METH_NOARGS, NULL }, { NULL, NULL, 0, NULL } };
+static PyMethodDef module_functions[] = { { "launch_target", m_launch_target, METH_NOARGS, NULL },
+    { "launch_platform", m_launch_platform, METH_VARARGS, NULL }, { NULL, NULL, 0, NULL } };
 
 /* The door's enums and flag bits, under the header's own names. */
 #define DOOR_CONSTANTS(X)                                                                          \

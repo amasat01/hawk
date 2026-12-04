@@ -276,8 +276,14 @@ def check_threads(door, done):
 
 def run(done, raises, backends):
     """Run every row on a host context of the cpu library; `raises` is the harness's check."""
-    jax.ffi.register_ffi_target(TARGET, o.launch_target(), platform="cpu")
     door = o.Door(backends["cpu"])
+    platform = o.launch_platform(door.ctx_info()["device_type"])
+    jax.ffi.register_ffi_target(TARGET, o.launch_target(), platform=platform)
+    refused = raises(ValueError, lambda: o.launch_platform(99), "launch_platform: an unserved type")
+    assert "DLPack device type 99" in str(refused)
+    done.append(
+        "launch_platform: the framework's platform name of a door's memory; another type is refused"
+    )
     check_formula(door, done)
     check_sum(door, done)
     check_state(door, done, raises)

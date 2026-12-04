@@ -132,6 +132,7 @@ assert pub == [
     "Fault",
     "Node",
     "NotWritten",
+    "launch_platform",
     "launch_target",
 ], pub
 assert issubclass(o.NotWritten, ValueError) and issubclass(o.BadRequest, ValueError)
