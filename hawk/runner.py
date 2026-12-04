@@ -24,7 +24,7 @@ from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import NamedTuple
 
-import _osprey
+import _aerie
 
 from .errors import HawkError
 from .host_steps import BoundHostStep
@@ -36,8 +36,8 @@ from .trace import Kernel
 __all__ = ["ActiveSet", "GradientReport", "Gradients", "RunRecord", "RunReport", "Runner", "SimResult", "simulate", "until_done"]
 
 #: The door's choice of how a recorded run is reversed, by the word the caller states.
-_STEPS_REVERSE = MappingProxyType({"per_step": _osprey.EG_STEPS_REVERSE_PER_STEP,
-                                   "fused": _osprey.EG_STEPS_REVERSE_FUSED, "auto": _osprey.EG_STEPS_REVERSE_AUTO})
+_STEPS_REVERSE = MappingProxyType({"per_step": _aerie.EG_STEPS_REVERSE_PER_STEP,
+                                   "fused": _aerie.EG_STEPS_REVERSE_FUSED, "auto": _aerie.EG_STEPS_REVERSE_AUTO})
 
 
 class ActiveSet:
@@ -243,10 +243,10 @@ class Runner:
         if active is not None:
             options["every"] = active.every or 0
             if active.reorder is not None:
-                options["flags"] = _osprey.EG_RUN_REORDER
+                options["flags"] = _aerie.EG_RUN_REORDER
                 options["reorder_theta"] = float(active.reorder)
         if record:
-            options["flags"] = options.get("flags", 0) | _osprey.EG_RUN_RECORD
+            options["flags"] = options.get("flags", 0) | _aerie.EG_RUN_RECORD
         options["window"] = window or 0
         options["memory_budget"] = memory_budget or 0
         options["steps_reverse"] = _STEPS_REVERSE[steps_reverse]
@@ -300,8 +300,8 @@ class Runner:
             self._counted[i] = latest
         return RunReport(n=report["n"], finished=report["finished"], launches=report["launches"], steps=report["steps"],
                          compactions=report["compactions"], reorders=report["reorders"], mapped=report["mapped"],
-                         done=bool(report["flags"] & _osprey.EG_REPORT_DONE),
-                         exact_steps=bool(report["flags"] & _osprey.EG_REPORT_EXACT_STEPS), wall_s=wall)
+                         done=bool(report["flags"] & _aerie.EG_REPORT_DONE),
+                         exact_steps=bool(report["flags"] & _aerie.EG_REPORT_EXACT_STEPS), wall_s=wall)
 
     def reset(self) -> None:
         """Put the loop back as the library made it: the done mask and the counters cleared, every sample live. The caller rewrites

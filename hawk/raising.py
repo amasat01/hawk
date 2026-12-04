@@ -17,7 +17,7 @@ from pathlib import Path
 
 from types import MappingProxyType
 
-from . import _ir, ospreys
+from . import _ir, backends
 from .artifact import default_cache_dir
 from .diff.transform import Derived
 from .errors import HawkError
@@ -126,14 +126,14 @@ def raise_kernel(
             f"raise_kernel: the request is a response file path or a mapping, not {type(request).__name__}"
         )
     asked["kernels"] = [name]
-    osprey = ospreys.serving(host_target().id if target is None else target)
+    backend = backends.serving(host_target().id if target is None else target)
     work = default_cache_dir() / "raise"
     work.mkdir(parents=True, exist_ok=True)
     # The library builds and runs a program in the folder it is given, so every call gets a folder of its own: two
     # calls for one kernel at the same time would otherwise write the same files.
     with tempfile.TemporaryDirectory(dir=work) as out:
         asked["out"] = out
-        [raised] = osprey.raise_kernels(asked)["kernels"]
+        [raised] = backend.raise_kernels(asked)["kernels"]
     roots = _ir.new_context().load(raised["ir"])
     return Kernel(name.replace("::", "_"), tuple(roots), _planes(raised["planes"]))
 
@@ -162,5 +162,5 @@ def write_kernel(
         )
     if not named.isidentifier():
         raise HawkError(f"write_kernel: {named!r} is not a C++ identifier; pass name=")
-    osprey = ospreys.serving(host_target().id if target is None else target)
-    return osprey.author(sinks, named)
+    backend = backends.serving(host_target().id if target is None else target)
+    return backend.author(sinks, named)

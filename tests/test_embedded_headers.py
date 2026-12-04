@@ -1,7 +1,7 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-"""A host build needs no header tree on the machine: the numerics headers a unit includes are embedded in the OSPREY.
+"""A host build needs no header tree on the machine: the numerics headers a unit includes are embedded in the backend.
 
 The build runs with every variable and prefix that could name a header folder unset, the shape of a machine that has only
 the installed wheels, and the kernel it builds (vector math and a reduction) equals NumPy.

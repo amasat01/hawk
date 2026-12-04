@@ -384,7 +384,7 @@ def sidecar_meta(name: str, walk, *, fmt: str, scalar_type: str, steps: int | st
     entries count samples finished on entry into the finish counter, so the
     runtime zeroes the counter instead of counting the mask before a run.
     ``measured`` is the library's record of the unit's launch needs, written into ``launch`` as given. ``tool`` is
-    ``{OSPREY name: the figures its build gave}`` and ``stated`` the machine record each OSPREY stated, both written as given
+    ``{backend name: the figures its build gave}`` and ``stated`` the machine record each backend stated, both written as given
     for a reader of the artifact; nothing in hawk acts on them."""
     planes = planes or {}
     sorted_in = _sorted_inputs(walk, planes)

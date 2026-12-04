@@ -6,7 +6,7 @@
 ``python tools/dev_dists.py <directory>`` writes, into ``<directory>`` (put it on ``PYTHONPATH``), for every in-tree distribution
 (hawk's own pyproject): a ``<name>-<version>.dist-info`` folder (METADATA, entry_points.txt, RECORD)
 generated FROM the distribution's pyproject, so an entry point is declared once, there; and a link per package that makes it
-importable from that directory. hawk finds wings and OSPREYs through these dist-info folders exactly as it
+importable from that directory. hawk finds wings and AERIEs through these dist-info folders exactly as it
 does through an installed wheel: there is no second discovery path. Standard library only (Python 3.11+ for ``tomllib``)."""
 
 from __future__ import annotations

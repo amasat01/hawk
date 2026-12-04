@@ -22,7 +22,7 @@ import pytest
 import hawk
 
 #: The folder holding the library's ``aether/`` headers, which the library is built from.
-HEADERS = "OSPREY_AETHER_SRC"
+HEADERS = "AERIE_AETHER_SRC"
 
 
 def raised_from_text(text: str, name: str, folder: pathlib.Path) -> hawk.Kernel:

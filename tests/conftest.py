@@ -276,7 +276,7 @@ _ABSENT = "toolchain-absent"
 def toolchains() -> dict:
     """The host-feature probes of the rows that declare ``needs_toolchain``, once per session: ``name -> (present, what)``.
 
-    No compiler is probed here: a missing compiler reaches a row as the ``ToolchainAbsent`` an OSPREY's ``machine`` answers.
+    No compiler is probed here: a missing compiler reaches a row as the ``ToolchainAbsent`` a backend's ``machine`` answers.
     """
     x86 = platform.machine().lower() in ("x86_64", "amd64")
     linux = sys.platform.startswith("linux")

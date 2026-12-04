@@ -21,13 +21,13 @@ from fractions import Fraction
 from types import MappingProxyType
 from typing import Any, Callable, Iterable, Iterator, Mapping, NamedTuple, Sequence
 
-import _osprey
+import _aerie
 
 from .errors import HawkError
 
 # ---- the library's constants, read once ----
 
-_CONTEXT_OF_CONSTANTS = _osprey.Ctx()
+_CONTEXT_OF_CONSTANTS = _aerie.Ctx()
 # The constants a one-element answer stands for as a plain string (the library answers every
 # constant as a tuple).
 _STRING_CONSTANTS = (
@@ -67,7 +67,7 @@ SINK_ROLES = _CONTEXT_OF_CONSTANTS.const_names("SINK_ROLES")
 _ROLE_PAIRS = _CONTEXT_OF_CONSTANTS.const_names("QUANTITY_ROLE_PAIRS")
 
 #: The handle class of a node (an operand check is ``isinstance(x, Node)``).
-Node = _osprey.Node
+Node = _aerie.Node
 
 #: The two loop classes: the labels :func:`classify_loop` answers with (they carry no contract
 # meaning).
@@ -274,7 +274,7 @@ def new_context() -> Any:
 
     The wings' kinds (dispatch strategies, block sums, ordered writes) are declared in it.
     """
-    context = _osprey.Ctx()
+    context = _aerie.Ctx()
     context.declare_kinds()
     return context
 
@@ -1084,7 +1084,7 @@ class Quantity:
         """
         wires = tuple(wires)
         pairs = tuple((wire.role, wire.name) for wire in wires)
-        _osprey.Ctx().quantity_check(slug, pack, _text(pairs))
+        _aerie.Ctx().quantity_check(slug, pack, _text(pairs))
         self.slug, self.name, self.wires, self.pack = slug, name, wires, pack
 
     @property
@@ -1440,7 +1440,7 @@ def compensated_target(
     the target is a wide output.
     """
     sinks = list(sinks)
-    context = sinks[0].ctx if sinks else _osprey.Ctx()
+    context = sinks[0].ctx if sinks else _aerie.Ctx()
     return context.split_compensated_target(
         sink_id, compensation or "", returned_slot, "\n".join(output_names), sinks
     )

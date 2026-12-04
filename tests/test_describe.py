@@ -164,7 +164,7 @@ def test_a_host_only_build_states_the_dispatch_cost_record_with_nulls(
 
 
 def test_describe_refuses_what_build_refuses_by_the_same_words():
-    with pytest.raises(HawkError, match="served by no OSPREY"):
+    with pytest.raises(HawkError, match="served by no backend"):
         describe([square], targets=("nowhere",))
     with pytest.raises(HawkError, match="at least one"):
         describe([])
@@ -252,7 +252,7 @@ def test_the_stated_machine_of_a_target_is_the_one_the_sidecar_of_a_build_carrie
 def test_asking_the_machine_of_a_target_no_library_serves_is_refused_by_name():
     from hawk.targets import machine
 
-    with pytest.raises(HawkError, match="served by no OSPREY"):
+    with pytest.raises(HawkError, match="served by no backend"):
         machine("nowhere")
 
 

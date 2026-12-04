@@ -4,7 +4,7 @@
 """Where an array lives, which door serves that place, and how arrays cross it: the one home of hawk's device handling.
 
 Arrays cross by the DLPack protocol and nothing else. hawk reads an array's device tuple (``__dlpack_device__``), asks the
-OSPREYs for the door of that place (:func:`door_of`), wraps the array as a plane through it and hands arrays back by the
+backends for the door of that place (:func:`door_of`), wraps the array as a plane through it and hands arrays back by the
 protocol too: a plane the door makes is read by the array library the caller's own arrays come from (NumPy on the host). hawk
 imports no array library, holds no stream and decides nothing about a device: a device context, its stream and its memory are
 the door's, and whether a library runs here is its own machine answer (:func:`hawk.targets.runs_here`).
@@ -17,9 +17,9 @@ import sys
 import weakref
 from types import MappingProxyType
 
-import _osprey
+import _aerie
 
-from . import ospreys
+from . import backends
 from ._plane_layout import MARK_ATTR
 from .errors import HawkError
 from .targets import host_target, runs_here
@@ -96,29 +96,29 @@ def place_of(arrays: dict, where: str) -> tuple | None:
 
 
 def open_door(target: str, ordinal: int):
-    """The door of ``target``'s OSPREY for device ``ordinal``; a library that cannot make it is refused with the machine's
+    """The door of ``target``'s backend for device ``ordinal``; a library that cannot make it is refused with the machine's
     reason why it does not run here."""
-    osprey = ospreys.serving(target)
+    backend = backends.serving(target)
     try:
-        return osprey.runtime_door(ordinal)
+        return backend.runtime_door(ordinal)
     except HawkError as refusal:
         runs, why = runs_here(target)
         if not runs:
-            raise HawkError(f"the {osprey.name} library does not run here: {why}") from refusal
+            raise HawkError(f"the {backend.name} library does not run here: {why}") from refusal
         raise
 
 
 def door_of(device: tuple):
     """The runtime door of the place ``device`` (a DLPack ``(type, id)``), as the binding answers which library serves it: the
-    host OSPREY's for host memory, else the door of the installed device OSPREY whose device ``id`` is of that type, made on
+    host backend's for host memory, else the door of the installed device backend whose device ``id`` is of that type, made on
     first use and kept. A place no library serves is refused by name with each library's reason."""
     if device == HOST:
-        serving, place = [ospreys.serving(host_target().id)], None
+        serving, place = [backends.serving(host_target().id)], None
     else:
-        serving, place = [o for o in ospreys.found().values() if o.serves_a_device()], device
+        serving, place = [o for o in backends.found().values() if o.serves_a_device()], device
     try:
-        return _osprey.door_serving([o.library() for o in serving], place)
-    except (_osprey.NotWritten, _osprey.BadRequest, _osprey.Fault) as refusal:
+        return _aerie.door_serving([o.library() for o in serving], place)
+    except (_aerie.NotWritten, _aerie.BadRequest, _aerie.Fault) as refusal:
         raise HawkError("; ".join([str(refusal), *_absent(serving)])) from refusal
 
 
@@ -126,11 +126,11 @@ def _absent(serving) -> list:
     """What each of the ``serving`` libraries that does not run on this machine says about it, in its own words: the reason
     a user needs when no door could be made for a place."""
     said = []
-    for osprey in serving:
-        for target, row in osprey.targets.items():
+    for backend in serving:
+        for target, row in backend.targets.items():
             runs, why = runs_here(target) if row["device"] else (True, "")
             if not runs:
-                said.append(f"the {osprey.name} library does not run here: {why}")
+                said.append(f"the {backend.name} library does not run here: {why}")
                 break
     return said
 
@@ -186,7 +186,7 @@ class Maker:
         layout = self.door.array_layout(array)
         source = wrap(self.door, array)
         try:
-            made = self.door.plane_new(list(layout["shape"]), *layout["dtype"][:2], kind=_osprey.EG_MEM_DEVICE,
+            made = self.door.plane_new(list(layout["shape"]), *layout["dtype"][:2], kind=_aerie.EG_MEM_DEVICE,
                                        device=self.device[1])
             try:
                 self.door.copy(source, made)
@@ -210,10 +210,10 @@ class Maker:
     def _made(self, shape, dtype: tuple):
         """The zeroed plane of ``shape`` and DLPack ``dtype`` the door makes, as an array of this place (:func:`read`)."""
         if self.device == HOST:
-            kind, member = _osprey.EG_MEM_HOST, _osprey.EG_DEVICE_DEFAULT
+            kind, member = _aerie.EG_MEM_HOST, _aerie.EG_DEVICE_DEFAULT
         else:
-            kind, member = _osprey.EG_MEM_DEVICE, self.device[1]
-        plane = self.door.plane_new([int(n) for n in shape], *dtype, kind=kind, flags=_osprey.EG_PLANE_ZERO, device=member)
+            kind, member = _aerie.EG_MEM_DEVICE, self.device[1]
+        plane = self.door.plane_new([int(n) for n in shape], *dtype, kind=kind, flags=_aerie.EG_PLANE_ZERO, device=member)
         return read(self.door, plane, self.device, self._like)
 
 
@@ -237,7 +237,7 @@ def to_host(array):
     code, bits, _lanes = layout["dtype"]
     source = wrap(door, array)
     try:
-        target = door.plane_new(list(layout["shape"]), code, bits, kind=_osprey.EG_MEM_HOST)
+        target = door.plane_new(list(layout["shape"]), code, bits, kind=_aerie.EG_MEM_HOST)
         try:
             door.copy(source, target)
             door.sync()
@@ -250,7 +250,7 @@ def to_host(array):
 
 
 def to_device(array, target: str, ordinal: int):
-    """The NumPy array ``array`` copied into the memory of device ``ordinal`` of the OSPREY serving ``target``, as the object that
+    """The NumPy array ``array`` copied into the memory of device ``ordinal`` of the backend serving ``target``, as the object that
     exports it (an array library reads it with its ``from_dlpack``)."""
     door = open_door(target, ordinal)
     info = door.ctx_info()

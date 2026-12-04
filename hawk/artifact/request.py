@@ -189,7 +189,7 @@ def request(kernel, *, name: str, scalar: str, kind, targets, settings, position
             sizes=None, exports_block: bool = True, derived=()) -> dict:
     """The request of ``kernel`` for ``targets`` as a dict: ``name`` the unit name wanted, ``scalar`` the scalar mode's name,
     ``kind`` the kind the kernel is built under, ``settings`` the :class:`hawk.build_settings.Settings` of the build, ``position``
-    the handle of each node (:func:`hawk._ir.dump_numbers`), ``machines`` ``{target: the machine answer of its OSPREY}`` and ``sizes`` the layout sizes a test states. The texts carry the
+    the handle of each node (:func:`hawk._ir.dump_numbers`), ``machines`` ``{target: the machine answer of its backend}`` and ``sizes`` the layout sizes a test states. The texts carry the
     self-check block of a library unit unless ``exports_block`` is false, which a build asks: its units are linked with the text of the
     set, which carries the block once. ``derived`` are the :class:`hawk.diff.recording.DerivedUnit` built with ``kernel`` in one
     library, each stated by its own kernel members and its facts."""

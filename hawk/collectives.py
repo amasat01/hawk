@@ -17,7 +17,7 @@ import weakref
 from types import MappingProxyType, SimpleNamespace
 from typing import Any, Callable
 
-import _osprey
+import _aerie
 
 from . import _place, graph_builder, streams
 from .errors import HawkError
@@ -27,31 +27,31 @@ __all__ = ["compact", "copy", "fft", "matmul", "reduce", "reorder", "scan", "sor
 
 _OPS = MappingProxyType(
     {
-        "sum": _osprey.EG_REDUCE_SUM,
-        "min": _osprey.EG_REDUCE_MIN,
-        "max": _osprey.EG_REDUCE_MAX,
-        "all": _osprey.EG_REDUCE_ALL,
-        "any": _osprey.EG_REDUCE_ANY,
+        "sum": _aerie.EG_REDUCE_SUM,
+        "min": _aerie.EG_REDUCE_MIN,
+        "max": _aerie.EG_REDUCE_MAX,
+        "all": _aerie.EG_REDUCE_ALL,
+        "any": _aerie.EG_REDUCE_ANY,
     }
 )
 _SCAN_OPS = MappingProxyType(
     {
-        "sum": _osprey.EG_SCAN_SUM,
-        "min": _osprey.EG_SCAN_MIN,
-        "max": _osprey.EG_SCAN_MAX,
+        "sum": _aerie.EG_SCAN_SUM,
+        "min": _aerie.EG_SCAN_MIN,
+        "max": _aerie.EG_SCAN_MAX,
     }
 )
 _CONTRACTS = MappingProxyType(
     {
-        "compensated": _osprey.EG_REDUCE_COMPENSATED,
-        "fixed": _osprey.EG_REDUCE_FIXED,
+        "compensated": _aerie.EG_REDUCE_COMPENSATED,
+        "fixed": _aerie.EG_REDUCE_FIXED,
     }
 )
 _NORMS = MappingProxyType(
     {
-        "backward": _osprey.EG_FFT_NORM_BACKWARD,
-        "forward": _osprey.EG_FFT_NORM_FORWARD,
-        "ortho": _osprey.EG_FFT_NORM_ORTHO,
+        "backward": _aerie.EG_FFT_NORM_BACKWARD,
+        "forward": _aerie.EG_FFT_NORM_FORWARD,
+        "ortho": _aerie.EG_FFT_NORM_ORTHO,
     }
 )
 #: The DLPack type codes the runtime runs, as the words the sidecar spells a dtype with.
@@ -219,7 +219,7 @@ def _scan(p: Any, op: str, exclusive: bool, out: Any, with_winners: bool) -> Any
     layout = _layout(door, p)
     result = _result(out, p, tuple(layout["shape"]), layout["dtype"])
     where = _made(p, tuple(layout["shape"]), (0, 32, 1)) if with_winners else None
-    flags = _osprey.EG_SCAN_EXCLUSIVE if exclusive else 0
+    flags = _aerie.EG_SCAN_EXCLUSIVE if exclusive else 0
 
     def run(door: Any, planes: list) -> None:
         door.scan(
@@ -361,10 +361,10 @@ def matmul(
     (a_rows, a_cols), (b_rows, b_cols) = la["shape"], lb["shape"]
     m, n = (a_cols if transpose_a else a_rows), (b_rows if transpose_b else b_cols)
     result = _result(out, a, (m, n), la["dtype"])
-    flags = (_osprey.EG_GEMM_TRANS_A if transpose_a else 0) | (
-        _osprey.EG_GEMM_TRANS_B if transpose_b else 0
+    flags = (_aerie.EG_GEMM_TRANS_A if transpose_a else 0) | (
+        _aerie.EG_GEMM_TRANS_B if transpose_b else 0
     )
-    flags |= _osprey.EG_GEMM_ACCUMULATE if accumulate else 0
+    flags |= _aerie.EG_GEMM_ACCUMULATE if accumulate else 0
     plan = through_door(
         door.gemm_new,
         la["shape"],
@@ -407,7 +407,7 @@ def _transform(
     door = _door_of(p, f"fft.{label}")
     layout = _layout(door, p)
     shape, dtype = tuple(layout["shape"]), layout["dtype"]
-    complex_in = kind != _osprey.EG_FFT_R2C
+    complex_in = kind != _aerie.EG_FFT_R2C
     data = (
         shape[:-1] if complex_in else shape
     )  # the transform's input, without its trailing 2
@@ -418,9 +418,9 @@ def _transform(
         else [axis % ndim for axis in ((axes,) if isinstance(axes, int) else axes)]
     )
     halved = chosen[-1]
-    if kind == _osprey.EG_FFT_C2C:
+    if kind == _aerie.EG_FFT_C2C:
         real_side, made = data, shape
-    elif kind == _osprey.EG_FFT_R2C:
+    elif kind == _aerie.EG_FFT_R2C:
         real_side = data
         made = (*data[:halved], data[halved] // 2 + 1, *data[halved + 1 :], 2)
     elif out is not None:
@@ -437,7 +437,7 @@ def _transform(
         dtype[1],
         real_side,
         chosen,
-        _osprey.EG_FFT_INVERSE if inverse else 0,
+        _aerie.EG_FFT_INVERSE if inverse else 0,
     )
 
     def run(door: Any, planes: list) -> None:
@@ -468,7 +468,7 @@ def _c2c(
     """The complex-to-complex transform of ``p`` over ``axes`` (every data axis by default); ``inverse=True`` runs the inverse
     direction. ``norm`` is ``"backward"`` (no scale forward, ``1/n`` inverse), ``"forward"`` or ``"ortho"``. Returns the
     result plane, which ``out=`` replaces by the caller's."""
-    return _transform(_osprey.EG_FFT_C2C, "c2c", p, out, axes, norm, inverse)
+    return _transform(_aerie.EG_FFT_C2C, "c2c", p, out, axes, norm, inverse)
 
 
 def _r2c(
@@ -481,7 +481,7 @@ def _r2c(
     """The real-to-complex transform of the real plane ``p`` over ``axes`` (every axis by default): the last of the axes keeps
     ``n // 2 + 1`` bins. ``norm`` is as for ``c2c``; ``inverse=True`` is refused by the runtime. Returns the complex result
     plane, which ``out=`` replaces by the caller's."""
-    return _transform(_osprey.EG_FFT_R2C, "r2c", p, out, axes, norm, inverse)
+    return _transform(_aerie.EG_FFT_R2C, "r2c", p, out, axes, norm, inverse)
 
 
 def _c2r(
@@ -494,7 +494,7 @@ def _c2r(
     """The complex-to-real transform of the complex plane ``p`` over ``axes`` (every data axis by default). The real length of
     the last of the axes is not in ``p``: it is ``2 * (bins - 1)`` unless ``out=`` states it by its shape. ``norm`` is as for
     ``c2c``; ``inverse=True`` is refused by the runtime. Returns the real result plane, which ``out=`` replaces."""
-    return _transform(_osprey.EG_FFT_C2R, "c2r", p, out, axes, norm, inverse)
+    return _transform(_aerie.EG_FFT_C2R, "c2r", p, out, axes, norm, inverse)
 
 
 #: ``hawk.fft.c2c``, ``hawk.fft.r2c`` and ``hawk.fft.c2r``.

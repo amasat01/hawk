@@ -53,7 +53,7 @@ def test_a_plane_made_for_a_device_states_the_member_of_its_place():
     assert [asked["device"] for asked in door.asked] == [
         1,
         1,
-        place._osprey.EG_DEVICE_DEFAULT,
+        place._aerie.EG_DEVICE_DEFAULT,
     ]
 
 

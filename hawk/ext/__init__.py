@@ -290,7 +290,7 @@ class Kind:
     form: ``@Kind(...)`` == ``hawk.kernel(fn, kind=that Kind)``.
 
     ``compile_hook(request) -> request`` returns the build request of one unit (plain data: the text, the options, the
-    defines) an OSPREY is asked to build."""
+    defines) a backend is asked to build."""
 
     slug: str
     vocabulary: Mapping[str, Any] | tuple = field(default_factory=dict)

@@ -47,7 +47,7 @@ Sorted
   lanes. A promise that lets hawk add each run of equal keys once.
 
 target
-  What an OSPREY library serves: one thing `hawk.build(targets=...)` builds
+  What a backend library serves: one thing `hawk.build(targets=...)` builds
   (`host`, `cuda`). Its id is what that argument takes. See
   [Add a target](contributing/add_a_target).
 

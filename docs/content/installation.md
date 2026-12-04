@@ -8,8 +8,8 @@ pip install "raptor-hawk[cuda,cuda12]" "raptor-eagle[cuda12]"    # GPU route; [c
 ```
 
 Linux x86_64 or aarch64, or macOS arm64 (with Homebrew's LLVM clang: `brew install llvm` and `export HAWK_CXX=$(brew --prefix llvm)/bin/clang++`; Apple's clang 15 does not accept C++23 yet), CPython 3.9-3.15 (including free-threaded 3.14t and 3.15t), and on Linux a host `g++` 11 or newer (check with `g++ --version`). `raptor-hawk` pulls
-in the compiled libraries that build your kernels, as two more wheels: `raptor-osprey` (the module hawk talks to them
-through) and `raptor-osprey-cpu` (the host backend). The `cuda` extra adds `raptor-osprey-cuda`, the GPU backend. Each
+in the compiled libraries that build your kernels, as two more wheels: `raptor-aerie` (the module hawk talks to them
+through) and `raptor-aerie-cpu` (the host backend). The `cuda` extra adds `raptor-aerie-cuda`, the GPU backend. Each
 library carries the headers it compiles against, so there is no source checkout to make. No
 `nvcc` or CUDA toolkit is needed.
 
@@ -91,7 +91,7 @@ To work on hawk itself, build it from a clone: see
 - CUDA 12.6 or newer for the device target (the toolkit each performance card was measured with is recorded in the card).
 - A CUDA-capable GPU is **optional** for authoring and host execution; it is
   required only to compile and run a kernel's device target.
-  `hawk.targets.buildable("cuda")` reports whether the `cuda` OSPREY library
+  `hawk.targets.buildable("cuda")` reports whether the `cuda` backend library
   finds its tools on the current machine.
 
 ## Going deeper

@@ -3,7 +3,7 @@
 
 """The defines a unit needs are the library's to state per target, and the build hands each target's request its own.
 
-The libraries lower for real and no compiler runs: the build call of every OSPREY is replaced by one that records its request.
+The libraries lower for real and no compiler runs: the build call of every backend is replaced by one that records its request.
 """
 
 from __future__ import annotations
@@ -11,17 +11,17 @@ from __future__ import annotations
 import pytest
 from test_host_interchange import oscillator
 
-from hawk import HawkError, ospreys
+from hawk import HawkError, backends
 from hawk.artifact import bundle
 from hawk.build_settings import BuildSettings
 
-pytest.importorskip("_osprey")
+pytest.importorskip("_aerie")
 try:
-    ospreys.serving("host")
-    ospreys.serving("cuda")
+    backends.serving("host")
+    backends.serving("cuda")
 except Exception as why:  # a library of the build is not at hand
     pytest.skip(
-        f"the host and device OSPREYs are not available: {why}", allow_module_level=True
+        f"the host and device backends are not available: {why}", allow_module_level=True
     )
 
 #: The define the device library states for an until-done kernel built with fast entries.
@@ -29,7 +29,7 @@ FAST_ENTRIES = "HAWK_FAST_ENTRIES=1"
 
 
 def requests_of_a_build(monkeypatch, tmp_path, targets):
-    """``{request target: the build request of the OSPREY that serves it}`` for ``oscillator`` built with fast entries and the
+    """``{request target: the build request of the backend that serves it}`` for ``oscillator`` built with fast entries and the
     user's define ``USER=1``."""
     seen = {}
 
@@ -44,7 +44,7 @@ def requests_of_a_build(monkeypatch, tmp_path, targets):
             "format": "f",
         }
 
-    monkeypatch.setattr(ospreys.Osprey, "build", record)
+    monkeypatch.setattr(backends.Backend, "build", record)
     settings = bundle._resolved_settings(BuildSettings(fast_entries=True), targets)
     kinds, machines, answers = bundle._lowered(
         [oscillator],

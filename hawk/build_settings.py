@@ -56,7 +56,7 @@ LINALG_FORMS = ("auto", "thread", "team")
 WIDE_FORMS = ("auto", "thread", "team")
 
 #: How a dense contraction is run is the device card's choice per scalar type; no build setting states it.
-CONTRACTION_REFUSAL = ("contraction is not a build setting: the device card of the OSPREY chooses, per scalar type and architecture, "
+CONTRACTION_REFUSAL = ("contraction is not a build setting: the device card of the backend chooses, per scalar type and architecture, "
                        "whether a dense contraction runs as the kernel's own loop or as a matrix product")
 
 

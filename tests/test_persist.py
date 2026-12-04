@@ -4,7 +4,7 @@
 """The persistent device entry of an automatic kernel agrees with the fused one within rounding.
 
 An automatic (``steps="auto"``) kernel's device unit carries, beside its
-fused entry, ``<name>_persist`` (:func:`ospreys.cuda.emit.persist_entry`):
+fused entry, ``<name>_persist`` (:func:`backends.cuda.emit.persist_entry`):
 lanes fetch samples off a counter, run each to its finish or to the step
 budget the ``fused_steps`` word holds, commit it and fetch the next. What
 is pinned:

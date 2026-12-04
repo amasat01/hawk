@@ -1,10 +1,10 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-"""Finding and opening the OSPREY libraries a build calls.
+"""Finding and opening the backend libraries a build calls.
 
-An OSPREY is a folder ``osprey_<name>/`` holding ``osprey.json``, its facts and one compiled library
-``libosprey_<name>``. The manifest states ``name``, ``version``, ``door`` (the version of the door
+A backend is a folder ``aerie_<name>/`` holding ``aerie.json``, its facts and one compiled library
+``libaerie_<name>``. The manifest states ``name``, ``version``, ``door`` (the version of the door
 the library speaks) and ``targets``: a list of rows ``{"request": what users write (the target's id: host, cuda), "target": the library's own name for
 it (the name its requests and answers spell it by), "about": a phrase, "device": whether it builds for a
 device, "entry": "host" or "device" (how a runtime enters it), "format": the manifest's word for
@@ -12,9 +12,9 @@ its object}``. Which manifests are valid and how a target id is spelled are deci
 and raw names and takes its checked answers and refusals as they are.
 
 hawk looks in the folders that installed distributions declare under the entry-point group
-``hawk.ospreys`` (the value is a data path, nothing is imported) and in the folders of the
-environment variable ``HAWK_OSPREY_PATH``. It asks a library for nothing but the door calls of
-:class:`Osprey`: the machine, the lowering, one unit's build, the link, the store's state, and the runtime door that
+``hawk.backends`` (the value is a data path, nothing is imported) and in the folders of the
+environment variable ``HAWK_BACKEND_PATH``. It asks a library for nothing but the door calls of
+:class:`Backend`: the machine, the lowering, one unit's build, the link, the store's state, and the runtime door that
 loads and launches the built units.
 """
 
@@ -30,8 +30,8 @@ from pathlib import Path
 
 from .errors import HawkError, ToolchainAbsent
 
-ENTRY_POINT_GROUP = "hawk.ospreys"
-SEARCH_ENV = "HAWK_OSPREY_PATH"
+ENTRY_POINT_GROUP = "hawk.backends"
+SEARCH_ENV = "HAWK_BACKEND_PATH"
 
 
 @functools.cache
@@ -41,9 +41,9 @@ def _manifest_ctx():
     A manifest call reads only its arguments and writes nothing to the context but the text of a refusal, which it raises
     in the same call under the interpreter lock; so the answers never change and one context serves every thread.
     """
-    import _osprey
+    import _aerie
 
-    return _osprey.Ctx()
+    return _aerie.Ctx()
 
 
 def _ask(call: str, *args) -> str:
@@ -52,11 +52,11 @@ def _ask(call: str, *args) -> str:
     The binding decides what a valid manifest is and what a target id is; its refusal sentence names the folder or the id and the
     rule, and is passed on as it is.
     """
-    import _osprey
+    import _aerie
 
     try:
         return getattr(_manifest_ctx(), "backend_" + call)(*args)
-    except (_osprey.NotWritten, _osprey.BadRequest, _osprey.Fault) as refusal:
+    except (_aerie.NotWritten, _aerie.BadRequest, _aerie.Fault) as refusal:
         raise HawkError(str(refusal)) from refusal
 
 
@@ -71,15 +71,15 @@ def target_id(name: str) -> str:
     return _ask("target_id", name)
 
 
-class Osprey:
-    """One found OSPREY: its manifest as data and, once a call needs it, its opened library.
+class Backend:
+    """One found backend: its manifest as data and, once a call needs it, its opened library.
 
     Every method takes and returns plain data (dicts parsed from the library's JSON). A refusal
     of the library is raised as :class:`~hawk.errors.HawkError` with the library's ``code``.
     """
 
     def __init__(self, folder: Path, manifest: dict) -> None:
-        """Hold the OSPREY of ``folder`` described by its checked ``manifest``; open nothing yet."""
+        """Hold the backend of ``folder`` described by its checked ``manifest``; open nothing yet."""
         self.folder = folder
         self.name = manifest["name"]
         self.version = manifest["version"]
@@ -92,25 +92,25 @@ class Osprey:
         """``(binding module, context, library)``, opened on the first call."""
         with self._lock:
             if self._open is None:
-                import _osprey
+                import _aerie
 
                 suffix = "dylib" if sys.platform == "darwin" else "so"
-                library = self.folder / f"libosprey_{self.name}.{suffix}"
+                library = self.folder / f"libaerie_{self.name}.{suffix}"
                 if not library.is_file():
                     raise HawkError(
-                        f"the OSPREY {self.name!r} at {self.folder} holds no {library.name}"
+                        f"the {self.name} backend at {self.folder} holds no {library.name}"
                     )
-                context = _osprey.Ctx()
+                context = _aerie.Ctx()
                 try:
-                    self._open = (_osprey, context, context.backend_open(str(library)))
-                except (_osprey.NotWritten, _osprey.BadRequest, _osprey.Fault) as refusal:
+                    self._open = (_aerie, context, context.backend_open(str(library)))
+                except (_aerie.NotWritten, _aerie.BadRequest, _aerie.Fault) as refusal:
                     raise HawkError(
-                        f"the OSPREY {self.name!r} at {self.folder} cannot be opened: {refusal}"
+                        f"the {self.name} backend at {self.folder} cannot be opened: {refusal}"
                     ) from refusal
             return self._open
 
     def library(self) -> int:
-        """The handle of this OSPREY's opened library, as the binding's door calls take it; opened on the first call."""
+        """The handle of this backend's opened library, as the binding's door calls take it; opened on the first call."""
         return self._opened()[2]
 
     def serves_a_device(self) -> bool:
@@ -118,7 +118,7 @@ class Osprey:
         return any(row["device"] for row in self.targets.values())
 
     def runtime_door(self, device: int | None = None):
-        """Return the runtime door of this library: one :class:`_osprey.Door` for the host (``device=None``) or one for each
+        """Return the runtime door of this library: one :class:`_aerie.Door` for the host (``device=None``) or one for each
         device ordinal, each made by the binding on first use and kept with the opened library.
 
         Units, planes and plans are made through it; its context admits one calling thread at a time, and a device door has
@@ -130,7 +130,7 @@ class Osprey:
         except (module.NotWritten, module.BadRequest, module.Fault) as refusal:
             place = "" if device is None else f" for device {device}"
             raise HawkError(
-                f"the OSPREY {self.name!r} at {self.folder} has no runtime door{place}: {refusal}"
+                f"the {self.name} backend at {self.folder} has no runtime door{place}: {refusal}"
             ) from refusal
 
     def open_doors(self) -> tuple:
@@ -147,7 +147,7 @@ class Osprey:
         code = getattr(refusal, "code", None)
         if code == "tool_absent":
             return ToolchainAbsent(f"{self.name}: {refusal}", toolchain=self.name)
-        error = HawkError(f"the OSPREY {self.name!r} refuses {what}: {refusal}")
+        error = HawkError(f"the {self.name} backend refuses {what}: {refusal}")
         error.code = code
         return error
 
@@ -210,7 +210,7 @@ class Osprey:
             raise self._refused(f"the kernel {name!r}", refusal) from refusal
 
     def merge(self, answers: list) -> dict:
-        """Return the one answer this OSPREY makes of the lowering ``answers`` of every OSPREY of a build, as given."""
+        """Return the one answer this backend makes of the lowering ``answers`` of every backend of a build, as given."""
         return self._call("merge", json.dumps(answers))
 
     def link(self, parts: list, set_text: str, name: str, root: Path) -> dict:
@@ -248,7 +248,7 @@ def _declared_folders() -> list:
 def _roster() -> tuple:
     """Return ``(the binding's roster text, the same parsed)`` of the folders the search list holds.
 
-    Two OSPREYs that serve one target are refused by name; a folder whose manifest is refused is listed with its reason and the
+    Two backends that serve one target are refused by name; a folder whose manifest is refused is listed with its reason and the
     others are kept.
     """
     text = _ask("roster", json.dumps([str(folder) for folder in _declared_folders()]))
@@ -257,8 +257,8 @@ def _roster() -> tuple:
 
 @functools.lru_cache(maxsize=None)
 def found() -> dict:
-    """Return ``{OSPREY name: Osprey}`` of every OSPREY the search list holds, each manifest as the binding checked it."""
-    return {m["name"]: Osprey(Path(m["folder"]), m) for m in _roster()[1]["ospreys"]}
+    """Return ``{backend name: Backend}`` of every backend the search list holds, each manifest as the binding checked it."""
+    return {m["name"]: Backend(Path(m["folder"]), m) for m in _roster()[1]["aeries"]}
 
 
 def refused() -> dict:
@@ -273,19 +273,19 @@ def forget() -> None:
 
 
 def targets() -> dict:
-    """Return ``{target id: its manifest row}`` of every target some OSPREY serves."""
-    return {t: row for osprey in found().values() for t, row in osprey.targets.items()}
+    """Return ``{target id: its manifest row}`` of every target some backend serves."""
+    return {t: row for backend in found().values() for t, row in backend.targets.items()}
 
 
-def serving(target: str) -> Osprey:
-    """Return the OSPREY that serves ``target``, in any spelling of its id; a target nobody serves is refused by name.
+def serving(target: str) -> Backend:
+    """Return the backend that serves ``target``, in any spelling of its id; a target nobody serves is refused by name.
 
     The binding states the folders that were searched; where those folders come from is what this module decides, so the
-    refusal ends with it: a reader with no OSPREY installed learns how one is found.
+    refusal ends with it: a reader with no backend installed learns how one is found.
     """
     try:
         answer = _ask("serving", _roster()[0], target)
     except HawkError as refusal:
         places = f"the {ENTRY_POINT_GROUP} entry points and ${SEARCH_ENV}"
-        raise HawkError(f"{refusal}; OSPREY folders are found through {places}") from refusal
-    return found()[json.loads(answer)["osprey"]]
+        raise HawkError(f"{refusal}; backend folders are found through {places}") from refusal
+    return found()[json.loads(answer)["aerie"]]

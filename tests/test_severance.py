@@ -7,7 +7,7 @@ One scanner reads every module of the package: ``import`` and ``from`` statement
 classes and ``try`` blocks, and the string literals given to ``importlib.import_module``, ``__import__`` and
 ``importlib.util.find_spec``. Relative imports stay inside the package and are not edges.
 
-1. hawk imports no ``raptor``, ``aether`` or ``ospreys`` package, at any level;
+1. hawk imports no ``raptor``, ``aether`` or ``aerie`` package, at any level;
 2. hawk imports no runtime (``eagle``) at import time;
 3. at most one module of hawk names the runtime at all, and it does so lazily.
 """
@@ -94,9 +94,9 @@ def hawk_edges() -> list:
     ]
 
 
-def test_hawk_imports_no_raptor_aether_or_ospreys_package_at_any_level():
-    """The family's libraries are reached through the compiled OSPREYs, so no Python package of theirs is named."""
-    bad = [e for e in hawk_edges() if e.top in {"raptor", "aether", "ospreys"}]
+def test_hawk_imports_no_raptor_aether_or_aeries_package_at_any_level():
+    """The family's libraries are reached through the compiled backends, so no Python package of theirs is named."""
+    bad = [e for e in hawk_edges() if e.top in {"raptor", "aether", "aerie"}]
     assert not bad, "\n".join(f"  hawk/{e.file}:{e.line} imports {e.top}" for e in bad)
 
 

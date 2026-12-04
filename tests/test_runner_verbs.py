@@ -6,7 +6,7 @@ that steps the same recurrence, and a run under a team of workers against the se
 
 from __future__ import annotations
 
-import _osprey
+import _aerie
 import numpy as np
 import pytest
 
@@ -165,7 +165,7 @@ def test_a_counter_array_receives_what_each_run_finished_and_a_reset_starts_over
 
 def test_a_runner_reports_its_figures_and_refuses_a_run_once_closed(loaded):
     runner = hawk.until_done(hawk.plan(loaded["ramp"]), max_steps=10, rate=RATE, goal=GOAL, x=np.zeros(N))
-    assert runner.figures()["mode"] == _osprey.EG_MODE_HOST
+    assert runner.figures()["mode"] == _aerie.EG_MODE_HOST
     runner.close()
     runner.close()
     with pytest.raises(HawkError):

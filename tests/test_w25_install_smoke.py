@@ -3,8 +3,8 @@
 
 """Discovery from INSTALLED distributions only (no source tree on the path).
 
-Name the python of a clean environment holding hawk and the three OSPREY wheels (``raptor-osprey``, ``raptor-osprey-cpu``,
-``raptor-osprey-cuda``) and nothing else of ours in ``HAWK_INSTALL_PYTHON``: this row runs the smoke below in it. Without
+Name the python of a clean environment holding hawk and the three backend wheels (``raptor-aerie``, ``raptor-aerie-cpu``,
+``raptor-aerie-cuda``) and nothing else of ours in ``HAWK_INSTALL_PYTHON``: this row runs the smoke below in it. Without
 it the row is skipped.
 """
 
@@ -18,17 +18,17 @@ import pytest
 PYTHON = os.environ.get("HAWK_INSTALL_PYTHON")
 pytestmark = pytest.mark.skipif(not PYTHON, reason="HAWK_INSTALL_PYTHON names no install environment")
 
-#: Run with ``python -I`` from a folder that holds no source tree: where hawk came from, the OSPREYs the entry points
+#: Run with ``python -I`` from a folder that holds no source tree: where hawk came from, the AERIEs the entry points
 #: name, and one host kernel built and run.
 SMOKE = """
 import os, sys, tempfile
 import hawk
-from hawk import ospreys
+from hawk import backends
 
 print(hawk.__file__)
 work = tempfile.mkdtemp()
 os.environ["HAWK_CACHE_DIR"] = os.path.join(work, "cache")
-found = ospreys.found()
+found = backends.found()
 assert {"cpu", "cuda"} <= set(found), sorted(found)
 assert all(o.folder.is_dir() for o in found.values())
 
@@ -41,7 +41,7 @@ print("INSTALL SMOKE OK host")
 """
 
 
-def test_an_installed_hawk_finds_the_osprey_wheels_and_builds_a_host_kernel(tmp_path):
+def test_an_installed_hawk_finds_the_aerie_wheels_and_builds_a_host_kernel(tmp_path):
     done = subprocess.run(
         [PYTHON, "-I", "-c", SMOKE],
         capture_output=True,

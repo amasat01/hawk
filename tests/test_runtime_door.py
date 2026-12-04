@@ -10,13 +10,13 @@ import _oracle as O
 import numpy as np
 from conftest import sidecar_of
 
-from hawk import ospreys, runtime
+from hawk import backends, runtime
 
 
 def test_one_door_is_made_for_a_library_and_every_kernel_runs_through_it(built):
     """The door belongs to the opened library: asked twice it is the same object, and two loaded kernels hold it."""
-    door = ospreys.serving("host").runtime_door()
-    assert ospreys.serving("host").runtime_door() is door
+    door = backends.serving("host").runtime_door()
+    assert backends.serving("host").runtime_door() is door
     axpb = O.load(built["axpb"].directory, "axpb", sidecar_of(built["axpb"], "axpb"))
     vec3 = O.load(built["vec3"].directory, "vec3_scale", sidecar_of(built["vec3"], "vec3_scale"))
     assert axpb._door is door and vec3._door is door

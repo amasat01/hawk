@@ -118,9 +118,9 @@ def test_an_array_on_a_device_no_library_runs_on_is_refused_with_each_librarys_r
 
 def test_synchronize_waits_on_the_host_door_once_it_is_open(plan):
     plan.run(x=np.arange(N, dtype=np.float64), a=1.0, b=0.0)
-    from hawk import ospreys
+    from hawk import backends
 
-    assert any(osprey.open_doors() for osprey in ospreys.found().values())
+    assert any(backend.open_doors() for backend in backends.found().values())
     assert hawk.synchronize() is None
 
 

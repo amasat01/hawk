@@ -254,7 +254,7 @@ The same hawk kernel also runs on a CPU alone, through eagle's host team: on an 
 
 Clone `aether` and `eagle` next to this checkout (so `../aether`
 and `../eagle` sit beside `hawk/`), then install the compiled backend
-libraries (the wheels `raptor-osprey`, `raptor-osprey-cpu` and, for a GPU, `raptor-osprey-cuda`) before hawk itself:
+libraries (the wheels `raptor-aerie`, `raptor-aerie-cpu` and, for a GPU, `raptor-aerie-cuda`) before hawk itself:
 
 ```bash
 pip install <wheels>/*.whl

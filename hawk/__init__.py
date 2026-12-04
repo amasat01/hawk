@@ -9,10 +9,10 @@ host execution path — emitting ``aether-abi/2`` artifacts eagle deploys
 under the heterogeneous execution contract eagle enforces.
 
 This module is the authoring surface. Importing it never imports
-:mod:`hawk._ir` or :mod:`hawk.ospreys`.
+:mod:`hawk._ir` or :mod:`hawk.backends`.
 
 Runtime dependency: numpy only. Nothing under ``hawk/`` imports ``eagle``: a kernel call
-(``k(...)``) is ``hawk.deploy(k)(...)``, which runs through the compiled OSPREY libraries.
+(``k(...)``) is ``hawk.deploy(k)(...)``, which runs through the compiled backend libraries.
 
 This module also adds the authoring names (``kernel``, the declaration
 vocabulary, ``Quantity``), bound lazily through

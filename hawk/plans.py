@@ -26,9 +26,9 @@ import threading
 from dataclasses import dataclass
 from pathlib import Path
 
-import _osprey
+import _aerie
 
-from . import _broadcast, _ir, _place, graph_builder, ospreys
+from . import _broadcast, _ir, _place, graph_builder, backends
 from ._bind_checks import expand_records
 from .errors import HawkError
 from .runtime import BoundPlan, LoadedKernel, load, through_door
@@ -54,11 +54,11 @@ class Structure:
 
 
 #: The host library's team of workers over contiguous tiles of the range.
-HostTeam = Structure("HostTeam", _osprey.EG_STRUCTURE_HOST_TEAM)
+HostTeam = Structure("HostTeam", _aerie.EG_STRUCTURE_HOST_TEAM)
 #: One serial call per partition: the reference every other structure is judged against.
-HostSerial = Structure("HostSerial", _osprey.EG_STRUCTURE_HOST_SERIAL)
+HostSerial = Structure("HostSerial", _aerie.EG_STRUCTURE_HOST_SERIAL)
 #: One device launch per partition, on the device library's door.
-DeviceKernel = Structure("DeviceKernel", _osprey.EG_STRUCTURE_DEVICE)
+DeviceKernel = Structure("DeviceKernel", _aerie.EG_STRUCTURE_DEVICE)
 
 
 @dataclass(frozen=True)
@@ -343,8 +343,8 @@ def deploy(kernels, *, targets=None, scalar_type: str = "float64", cache_dir=Non
     """Build one kernel, or a list of them as one bundle, and return its :class:`Plan`, or a tuple of plans in order.
 
     A repeat deploy of an unchanged kernel compiles nothing (the build is cached under ``cache_dir``, default
-    :func:`hawk.artifact.default_cache_dir`). ``targets`` defaults to every target whose OSPREY says it runs on this machine; a
-    stated target (or list) is exactly those, and one that does not run here is refused with its OSPREY's reason.
+    :func:`hawk.artifact.default_cache_dir`). ``targets`` defaults to every target whose backend says it runs on this machine; a
+    stated target (or list) is exactly those, and one that does not run here is refused with its backend's reason.
     ``scalar_type`` is ``"float64"``, ``"float32"`` or, for a device target, ``"banded"``. The plan takes no ``structure=``: it
     runs under :data:`HostTeam` over arrays in host memory and :data:`DeviceKernel` over arrays in device memory; :func:`plan`
     over a loaded kernel is the call that states one. The plan keeps the kernel and these settings: calling it runs the kernel (``k(...)`` is ``deploy(k)(...)``), and a per-lane input given
@@ -364,7 +364,7 @@ def deploy(kernels, *, targets=None, scalar_type: str = "float64", cache_dir=Non
     plan is that of the group, loaded through the branch unit the build's own records name first.
 
     ``options`` are the target options of the build entries (``{"<target id>.<key>": value}``, :mod:`hawk.options`), handed as
-    given to the OSPREY that serves each target: the place to state what a build is made for when that is not this machine
+    given to the backend that serves each target: the place to state what a build is made for when that is not this machine
     (the architecture of the device the published library will run on, say). They are part of what names the build.
     """
     from .artifact import build_bundle, build_key, default_cache_dir
@@ -450,15 +450,15 @@ def _primal_units(kernels: list, settings: dict) -> dict:
 
 
 def _targets_here(targets) -> tuple:
-    """The target ids to build and run: every target whose OSPREY says it runs here when ``targets`` is ``None``, else exactly
-    the stated ones. An OSPREY that does not run here is refused with its own reason, which is carried as it states it."""
+    """The target ids to build and run: every target whose backend says it runs here when ``targets`` is ``None``, else exactly
+    the stated ones. A backend that does not run here is refused with its own reason, which is carried as it states it."""
     if targets is None:
         states = {target: runs_here(target) for target in TARGETS}
         ids = tuple(target for target, (runs, _why) in states.items() if runs)
         if not ids:
-            raise HawkError("no installed OSPREY runs here: " + "; ".join(f"{t}: {why}" for t, (_runs, why) in states.items()))
+            raise HawkError("no installed backend runs here: " + "; ".join(f"{t}: {why}" for t, (_runs, why) in states.items()))
         return ids
-    ids = tuple(ospreys.target_id(t) for t in ([targets] if isinstance(targets, str) else targets))
+    ids = tuple(backends.target_id(t) for t in ([targets] if isinstance(targets, str) else targets))
     for target in ids:
         runs, why = runs_here(target)
         if not runs:
@@ -481,7 +481,7 @@ def to_numpy(x):
 
 
 def _device_target(device: str, where: str) -> tuple:
-    """``(target, ordinal)`` of ``device``, ``"<target>:<ordinal>"`` of a device target the OSPREYs serve, or a refusal by name."""
+    """``(target, ordinal)`` of ``device``, ``"<target>:<ordinal>"`` of a device target the backends serve, or a refusal by name."""
     target, _, ordinal = device.partition(":")
     served = TARGETS.get(target)
     if served is None or not served.device or not (ordinal or "0").isdigit():
@@ -546,7 +546,7 @@ def asarray(x, device: str | None = None):
     sequence or a number is copied.
 
     ``device="<target>:<ordinal>"`` (``"cuda:0"``) gives the array in the memory of that device, copied by the door of the
-    OSPREY serving the target: an object that exports DLPack, which the caller's array library reads with its ``from_dlpack``.
+    backend serving the target: an object that exports DLPack, which the caller's array library reads with its ``from_dlpack``.
     An array already in that memory is returned as it is.
     """
     import numpy as np
@@ -573,8 +573,8 @@ def synchronize() -> None:
     """Return when every launch made so far has finished, on every door in use. A host launch has finished when it returns; a
     launch over device memory that was queued (:meth:`~hawk.runtime.BoundPlan.launch`, :meth:`hawk.Graph.launch`) has when this
     returns."""
-    for osprey in ospreys.found().values():
-        for door in osprey.open_doors():
+    for backend in backends.found().values():
+        for door in backend.open_doors():
             through_door(door.sync)
 
 
@@ -583,7 +583,7 @@ def banded_pack(values):
     import numpy as np
 
     values = np.asarray(values, dtype=np.float64)
-    door = ospreys.serving(host_target().id).runtime_door()
+    door = backends.serving(host_target().id).runtime_door()
     cells = through_door(door.banded_pack, values.ravel().tolist())
     return np.array(cells, dtype=np.uint64).reshape(values.shape)
 
@@ -593,6 +593,6 @@ def banded_unpack(cells):
     import numpy as np
 
     cells = np.asarray(cells, dtype=np.uint64)
-    door = ospreys.serving(host_target().id).runtime_door()
+    door = backends.serving(host_target().id).runtime_door()
     values = through_door(door.banded_unpack, cells.ravel().tolist())
     return np.array(values, dtype=np.float64).reshape(cells.shape)

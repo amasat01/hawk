@@ -847,7 +847,7 @@ REPEATS = {"fill_mask_seg": 3, "matvec_in_seg": 3, "index_set": 25, "narrow4": 1
 
 
 def device_arch() -> str:
-    """The device arch the gate builds for and times on (empty: the OSPREY picks its own)."""
+    """The device arch the gate builds for and times on (empty: the backend picks its own)."""
     return os.environ.get("HAWK_GATE_ARCH", "")
 
 

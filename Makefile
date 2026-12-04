@@ -15,8 +15,8 @@
 # The environment:
 #   a venv and the sibling build trees are made under GATE_DIR (default build/gate, git-ignored), afresh by every run; GATE_REUSE=1 keeps them
 #   (the inner loop: GATE_REUSE=1 make gate-test PYTEST_ARGS="tests/test_foo.py").
-#   OSPREY_WHEELS is the folder holding the three wheels of the OSPREY libraries (raptor-osprey, raptor-osprey-cpu,
-#   raptor-osprey-cuda; the library repository's `ci/wheels.py build` writes them to dist/wheels): they are installed first, then hawk.
+#   AERIE_WHEELS is the folder holding the three wheels of the AERIE libraries (raptor-aerie, raptor-aerie-cpu,
+#   raptor-aerie-cuda; the library repository's `ci/wheels.py build` writes them to dist/wheels): they are installed first, then hawk.
 #   Siblings come from PyPI (the declared dependencies) unless a source directory is given:
 #   AETHER_SRC (the headers hawk._core and eagle build against), EAGLE_SRC (built against the headers of AETHER_SRC and its own),
 #   RAPTOR_SRC (the checkout whose public-name checker gate-names runs; its Python package is installed before eagle's, which declares it).
@@ -32,7 +32,7 @@ PYTEST_JOBS ?= $(GATE_JOBS)
 # GPU rows share the one card: their time is mostly host compiles, so a few workers overlap them with the device runs
 GPU_PYTEST_JOBS ?= 3
 PYTEST_ARGS ?= tests
-OSPREY_WHEELS ?=
+AERIE_WHEELS ?=
 RAPTOR_SRC ?=
 AETHER_SRC ?=
 EAGLE_SRC ?=
@@ -82,7 +82,7 @@ gate-all: gate gate-gpu
 gate-tools:
 	@mkdir -p $(GATE_ABS)/tmp $(HAWK_GATE_CACHE) $(HAWK_CACHE_DIR)
 	@test -n "$(CXX)" || { echo "gate: CXX is unset (the C++ compiler the host objects are built with)" >&2; exit 2; }
-	@test -d "$(OSPREY_WHEELS)" || { echo "gate: OSPREY_WHEELS (the folder holding the three OSPREY wheels) is unset or not a folder" >&2; exit 2; }
+	@test -d "$(AERIE_WHEELS)" || { echo "gate: AERIE_WHEELS (the folder holding the three AERIE wheels) is unset or not a folder" >&2; exit 2; }
 	@command -v "$${CUDACXX:-nvcc}" >/dev/null || { echo "gate: nvcc is not on PATH and CUDACXX is unset" >&2; exit 2; }
 	@command -v "$${HAWK_CPPCHECK:-cppcheck}" >/dev/null || { echo "gate: cppcheck is not on PATH and HAWK_CPPCHECK is unset" >&2; exit 2; }
 
@@ -94,8 +94,8 @@ gate-venv: gate-tools
 	@if [ ! -x $(VPY) ]; then $(PYTHON) -m venv $(VENV); fi
 	$(VPY) -m pip install --quiet --upgrade pip
 	$(VPY) -m pip install --quiet "scikit-build-core>=0.10" "setuptools-scm>=8" "nanobind>=3.1,<4" cmake ninja -c ci/constraints.txt
-	# the OSPREY wheels and no other package of ours: hawk's requirements on them are then already met (the builds go to GATE_DIR, never into a sibling checkout)
-	$(VPY) -m pip install --quiet --no-index --no-deps "$(OSPREY_WHEELS)"/*.whl
+	# the AERIE wheels and no other package of ours: hawk's requirements on them are then already met (the builds go to GATE_DIR, never into a sibling checkout)
+	$(VPY) -m pip install --quiet --no-index --no-deps "$(AERIE_WHEELS)"/*.whl
 	# eagle: both header sets into a prefix of the gate's own, then its binding built against it; the raptor Python package goes in
 	# first because eagle's Python declares it (this install goes when eagle's Python stops declaring it)
 	if [ -n "$(EAGLE_SRC)" ]; then \
@@ -115,7 +115,7 @@ gate-venv: gate-tools
 	    -e ".[$(EXTRAS)]" -c ci/constraints.txt
 	# installing hawk re-resolves its requirements on our packages and would replace a sibling below the floor by the index's release: the
 	# environment ends with the siblings that were given, or the gate stops (raptor and eagle are installed only when EAGLE_SRC is given)
-	$(VPY) tools/check_siblings.py $(if $(EAGLE_SRC),--source "$(abspath $(RAPTOR_SRC))" --source "$(abspath $(EAGLE_SRC))/python") --wheels "$(OSPREY_WHEELS)"
+	$(VPY) tools/check_siblings.py $(if $(EAGLE_SRC),--source "$(abspath $(RAPTOR_SRC))" --source "$(abspath $(EAGLE_SRC))/python") --wheels "$(AERIE_WHEELS)"
 
 # -- the CPU legs CI runs -----------------------------------------------------------------------------------------------------
 # lint: ruff (the repo's config), the manifesto copy (raptor main, or MANIFESTO_SOURCE), and the documented numbers and capability

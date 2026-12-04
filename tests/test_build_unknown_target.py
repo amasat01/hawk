@@ -1,7 +1,7 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-"""``hawk.artifact.build`` with a target name no OSPREY serves (``"device"`` is eagle's word) names the
+"""``hawk.artifact.build`` with a target name no backend serves (``"device"`` is eagle's word) names the
 targets that are served."""
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ def test_unknown_target_lists_the_served_names(tmp_path):
     with pytest.raises(HawkError) as err:
         build(_identity, tmp_path / "unit", targets=("device",))
     text = str(err.value)
-    assert "target 'device' is served by no OSPREY found" in text
+    assert "target 'device' is served by no backend found" in text
     assert "the served targets are" in text
 
 

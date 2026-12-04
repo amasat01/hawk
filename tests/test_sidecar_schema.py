@@ -18,7 +18,7 @@ from _unit_sidecar import sidecar_of_kernel
 import hawk
 from hawk import Grid, Scalar, Vector
 
-pytest.importorskip("_osprey")
+pytest.importorskip("_aerie")
 
 
 @hawk.kernel

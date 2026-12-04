@@ -3,7 +3,7 @@
 
 """The user's target options: ``options={"<target id>.<key>": value}`` on the build entries.
 
-hawk checks the shape and the target and hands the options, as plain data, to the OSPREY that serves the target; the library
+hawk checks the shape and the target and hands the options, as plain data, to the backend that serves the target; the library
 refuses a key it does not take. The old keywords are folded here, in one table."""
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ import dataclasses
 import json
 import warnings
 
-from . import ospreys
+from . import backends
 from .errors import HawkError
 
 #: old keyword -> the option that replaces it; a keyword left at its default (``None``, ``False``, ``""``) is not given
@@ -37,18 +37,18 @@ def merge(options, **old) -> dict:
 
 def check(options) -> None:
     """Refuse, with a sentence and before anything is lowered, an option not spelled ``<target id>.<key>``, one whose target no
-    OSPREY serves, or one whose value is not plain data."""
+    backend serves, or one whose value is not plain data."""
     for name, value in options.items():
         prefix, dot, key = name.partition(".")
         if not (dot and key):
             raise HawkError(f"option {name!r} must be spelled '<target id>.<key>'")
-        ospreys.serving(prefix)
+        backends.serving(prefix)
         canon(name, value)
 
 
 def of_target(options, target: str) -> dict:
     """The options under the prefix ``target``, prefix dropped."""
-    return {key: v for k, v in options.items() for prefix, _, key in [k.partition(".")] if ospreys.target_id(prefix) == target}
+    return {key: v for k, v in options.items() for prefix, _, key in [k.partition(".")] if backends.target_id(prefix) == target}
 
 
 def canon(name: str, value) -> str:

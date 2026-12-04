@@ -3,7 +3,7 @@
 
 """The ``hawk`` package starts no process, loads no library by its path and reads no setting of a toolchain.
 
-Compilers, linkers, their flags and the libraries they produce belong to the OSPREY that serves a target; ``hawk`` reaches
+Compilers, linkers, their flags and the libraries they produce belong to the backend that serves a target; ``hawk`` reaches
 them only through the binding. A new module that imports a process or foreign-function module, a call that starts a
 program or loads a module from a file, and a read of an environment variable that is not written into ``ENVIRONMENT`` with
 what it is for all fail here.
@@ -58,9 +58,9 @@ ENVIRONMENT = {
         "'HAWK_CHECK_SORTED'",
     ): "turns on the check that inputs declared sorted are sorted",
     (
-        "ospreys.py",
+        "backends.py",
         "SEARCH_ENV",
-    ): "more folders to look for OSPREYs in; the folders are handed to the binding",
+    ): "more folders to look for backends in; the folders are handed to the binding",
     (
         "build_settings.py",
         "'HAWK_TEAM_THREADS'",

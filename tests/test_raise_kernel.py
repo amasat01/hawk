@@ -347,19 +347,19 @@ def test_every_raise_call_works_in_a_folder_of_its_own(monkeypatch):
     """
     import hawk.raising as raising
 
-    real = raising.ospreys.serving
+    real = raising.backends.serving
     seen = []
 
     class Watched:
-        def __init__(self, osprey):
-            self._osprey = osprey
+        def __init__(self, backend):
+            self._aerie = backend
 
         def raise_kernels(self, asked):
             seen.append((asked["out"], pathlib.Path(asked["out"]).is_dir()))
-            return self._osprey.raise_kernels(asked)
+            return self._aerie.raise_kernels(asked)
 
     monkeypatch.setattr(
-        raising.ospreys, "serving", lambda target: Watched(real(target))
+        raising.backends, "serving", lambda target: Watched(real(target))
     )
     for _ in range(2):
         _raised("scaled")

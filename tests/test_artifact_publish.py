@@ -3,7 +3,7 @@
 
 """Publishing a deployment unit is content-addressed and idempotent.
 
-A repeat build of an unchanged unit is served by the OSPREY's store (no tool runs) and gives the same unit digest; into
+A repeat build of an unchanged unit is served by the backend's store (no tool runs) and gives the same unit digest; into
 another directory it lays down the same bytes; into the directory that already holds it, it leaves the files alone; a directory whose file was altered is laid down again.
 """
 

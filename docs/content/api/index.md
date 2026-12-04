@@ -7,7 +7,7 @@ distributions, at `hawk.math`. `hawk.native` is the
 escape hatch: a function whose body is your own text per target, for code the vocabulary cannot spell.
 
 The compiled `hawk._core` extension and the IR internals are implementation detail and not documented here; they may
-change between releases. The compiled backend libraries are reached only through `hawk.ospreys`, `hawk.targets` and
+change between releases. The compiled backend libraries are reached only through `hawk.backends`, `hawk.targets` and
 `hawk.artifact`.
 
 ```{eval-rst}
@@ -20,7 +20,7 @@ change between releases. The compiled backend libraries are reached only through
    hawk.ext
    hawk.diff
    hawk.diff.event
-   hawk.ospreys
+   hawk.backends
    hawk.targets
    hawk.runtime
    hawk.plans

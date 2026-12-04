@@ -5,7 +5,7 @@ usage: python tools/names_check.py --label NAME (--src DIR | --package NAME)... 
   --src DIR       a directory of sources to read (repeatable)
   --package NAME  an importable package whose directory is read (repeatable); it must resolve to a real package directory
   --tree DIR      the hawk tree whose packages resolve the names (default: the tree this file is in)
-  --first-party   the packages whose names are resolved (default: hawk,raptor,ospreys)
+  --first-party   the packages whose names are resolved (default: hawk,raptor,aerie)
 Prints ``<label>: statements S; names N; unresolved U; toolchain-blocked T`` and every unresolved and blocked name.
 Exit status: the number of unresolved names; 1000 when no statement was found, a package is not a real directory, or the resolver failed.
 A name in a module that cannot be imported for want of a non-first-party library (a toolchain) is reported as blocked, never as resolved."""
@@ -19,7 +19,7 @@ import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent.parent
-FIRST_PARTY = ("hawk", "raptor", "ospreys")
+FIRST_PARTY = ("hawk", "raptor", "aerie")
 
 
 def collect(sources, first_party=FIRST_PARTY):

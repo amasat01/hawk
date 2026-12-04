@@ -181,7 +181,7 @@ def test_sidecar_lists_the_cells(built):
     assert sidecar["exec_access"] == sidecar_of(built[0], "law_params")["exec_access"]
 
 
-# ---- the rows a warp folds in one call (ospreys.cuda.emit._fold_shape) ----
+# ---- the rows a warp folds in one call (backends.cuda.emit._fold_shape) ----
 
 @kernel
 def fold1(x: Scalar, s: Mutable[Scalar]):

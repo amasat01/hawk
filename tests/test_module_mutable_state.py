@@ -48,7 +48,7 @@ VALUE_BASES = {
 
 KEPT_AS_FOUND = "held since before this guard existed; not reviewed one by one"
 VIEW = (
-    "a read-only view over what the served OSPREYs state; it holds nothing of its own"
+    "a read-only view over what the served backends state; it holds nothing of its own"
 )
 VALUE = "an immutable payload type: a slotless TensorType, never changed"
 BASELINE = {

@@ -57,7 +57,7 @@ from __future__ import annotations
 
 import weakref
 
-import _osprey
+import _aerie
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -478,11 +478,11 @@ class _Prim:
             level, device, mode, n, cells
         )
         try:
-            platform = _osprey.launch_platform(door.ctx_info()["device_type"])
+            platform = _aerie.launch_platform(door.ctx_info()["device_type"])
         except ValueError as refusal:
             raise HawkError(f"{_WHO}: {refusal}") from refusal
         # registering the one handler again is harmless: the name and capsule are the same
-        jax.ffi.register_ffi_target(TARGET, _osprey.launch_target(), platform=platform)
+        jax.ffi.register_ffi_target(TARGET, _aerie.launch_target(), platform=platform)
         shapes = [
             jax.ShapeDtypeStruct(
                 sig.shape(o, n, cells) if o not in sig.cells else (1,),

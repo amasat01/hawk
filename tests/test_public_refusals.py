@@ -8,7 +8,7 @@ from __future__ import annotations
 import pytest
 
 import hawk
-from hawk import HawkError, Scalar, _ir, errors, ospreys
+from hawk import HawkError, Scalar, _ir, errors, backends
 from hawk.artifact import build_bundle
 
 
@@ -85,10 +85,10 @@ def test_a_build_for_no_target_is_refused_naming_the_served_targets_and_publishe
     assert not (tmp_path / "bundle").exists()
 
 
-def test_a_target_no_osprey_serves_is_refused_naming_it_and_where_the_search_looked(
+def test_a_target_no_backend_serves_is_refused_naming_it_and_where_the_search_looked(
     tmp_path,
 ):
-    """The refusal quotes the unknown target, lists the served ones and names the two places OSPREYs are found and the folders
+    """The refusal quotes the unknown target, lists the served ones and names the two places backends are found and the folders
     that were searched."""
 
     @hawk.kernel
@@ -96,7 +96,7 @@ def test_a_target_no_osprey_serves_is_refused_naming_it_and_where_the_search_loo
         return x * 2.0
 
     with pytest.raises(
-        HawkError, match=r"target 'nosuch' is served by no OSPREY found"
+        HawkError, match=r"target 'nosuch' is served by no backend found"
     ) as refused:
         build_bundle(
             [scaled],
@@ -104,7 +104,7 @@ def test_a_target_no_osprey_serves_is_refused_naming_it_and_where_the_search_loo
             targets=("nosuch",),
             cache_dir=tmp_path / "cache",
         )
-    assert "the hawk.ospreys entry points and $HAWK_OSPREY_PATH" in str(refused.value)
+    assert "the hawk.backends entry points and $HAWK_BACKEND_PATH" in str(refused.value)
     assert "(searched: " in str(refused.value)
-    assert all(str(osprey.folder) in str(refused.value) for osprey in ospreys.found().values())
+    assert all(str(backend.folder) in str(refused.value) for backend in backends.found().values())
     assert not (tmp_path / "bundle").exists()

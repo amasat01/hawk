@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import NamedTuple
 
-import _osprey
+import _aerie
 
 from . import _place, graph_builder, streams
 from .errors import HawkError
@@ -36,7 +36,7 @@ __all__ = ["Edge", "Graph", "GraphPipeline", "GraphRecord", "RepeatWhile", "Skip
            "skippable"]
 
 #: The conditional kinds of the library's door.
-_IF, _IF_ELSE, _WHILE, _SWITCH = _osprey.EG_COND_IF, _osprey.EG_COND_IF_ELSE, _osprey.EG_COND_WHILE, _osprey.EG_COND_SWITCH
+_IF, _IF_ELSE, _WHILE, _SWITCH = _aerie.EG_COND_IF, _aerie.EG_COND_IF_ELSE, _aerie.EG_COND_WHILE, _aerie.EG_COND_SWITCH
 
 
 # -- the recorded tree ------------------------------------------------------------------------------------------------------ #
@@ -95,13 +95,13 @@ class _Wait:
 
 #: The words of the library's node and edge kinds, by their codes.
 _NODE_WORDS = MappingProxyType({
-    _osprey.EG_GNODE_LAUNCH: "launch", _osprey.EG_GNODE_RUN: "run", _osprey.EG_GNODE_REDUCE: "reduce", _osprey.EG_GNODE_SCAN: "scan", _osprey.EG_GNODE_COMPACT: "compact", _osprey.EG_GNODE_ORDER: "sort", _osprey.EG_GNODE_REORDER: "reorder",
-    _osprey.EG_GNODE_COPY: "copy", _osprey.EG_GNODE_FFT: "fft", _osprey.EG_GNODE_GEMM: "gemm", _osprey.EG_GNODE_COND: "cond",
-    _osprey.EG_GNODE_FORK: "fork", _osprey.EG_GNODE_BRANCH: "branch", _osprey.EG_GNODE_JOIN: "join",
-    _osprey.EG_GNODE_WAIT: "wait"})
+    _aerie.EG_GNODE_LAUNCH: "launch", _aerie.EG_GNODE_RUN: "run", _aerie.EG_GNODE_REDUCE: "reduce", _aerie.EG_GNODE_SCAN: "scan", _aerie.EG_GNODE_COMPACT: "compact", _aerie.EG_GNODE_ORDER: "sort", _aerie.EG_GNODE_REORDER: "reorder",
+    _aerie.EG_GNODE_COPY: "copy", _aerie.EG_GNODE_FFT: "fft", _aerie.EG_GNODE_GEMM: "gemm", _aerie.EG_GNODE_COND: "cond",
+    _aerie.EG_GNODE_FORK: "fork", _aerie.EG_GNODE_BRANCH: "branch", _aerie.EG_GNODE_JOIN: "join",
+    _aerie.EG_GNODE_WAIT: "wait"})
 _EDGE_WORDS = MappingProxyType({
-    _osprey.EG_GEDGE_RAW: "RAW", _osprey.EG_GEDGE_WAR: "WAR", _osprey.EG_GEDGE_WAW: "WAW", _osprey.EG_GEDGE_WAIT: "WAIT",
-    _osprey.EG_GEDGE_JOIN: "JOIN", _osprey.EG_GEDGE_ORDER: "ORDER"})
+    _aerie.EG_GEDGE_RAW: "RAW", _aerie.EG_GEDGE_WAR: "WAR", _aerie.EG_GEDGE_WAW: "WAW", _aerie.EG_GEDGE_WAIT: "WAIT",
+    _aerie.EG_GEDGE_JOIN: "JOIN", _aerie.EG_GEDGE_ORDER: "ORDER"})
 _COND_WORDS = MappingProxyType({_IF: "if", _IF_ELSE: "if / else", _WHILE: "while", _SWITCH: "switch"})
 #: The Mermaid arrow and the DOT style of each edge kind: hazards solid or dashed, a wait bold, a recording-order edge dotted.
 _MERMAID_ARROWS = MappingProxyType({"RAW": "-->", "WAR": "-.->", "WAW": "-.->", "WAIT": "==>", "JOIN": "-->", "ORDER": "-.->"})
@@ -430,7 +430,7 @@ class GraphPipeline:
         kinds = [node["kind"] for node in self._described()[0]["nodes"]]
         lines = ["digraph hawk_graph {", "    rankdir=TB;"]
         for i, (label, kind) in enumerate(zip(labels, kinds)):
-            shape = {_osprey.EG_GNODE_COND: "diamond", _osprey.EG_GNODE_LAUNCH: "box"}.get(kind, "ellipse")
+            shape = {_aerie.EG_GNODE_COND: "diamond", _aerie.EG_GNODE_LAUNCH: "box"}.get(kind, "ellipse")
             lines.append(f'    n{i} [label="{i} {_quoted(label)}", shape={shape}];')
         for edge in self.edges():
             note = f', label="{edge.plane or ""}"' if edge.plane else ""
@@ -530,12 +530,12 @@ def _node_label(node: dict, names: list, labels: list, nodes: list) -> str:
     conditional (``then`` and ``else``, ``body`` of a loop, ``case k``), the rest by their kind."""
     kind = node["kind"]
     detail = node["arm"]   # the kind of a conditional, or the place of an arm in its conditional
-    if kind == _osprey.EG_GNODE_LAUNCH:
+    if kind == _aerie.EG_GNODE_LAUNCH:
         return labels[node["launch"]]
-    if kind == _osprey.EG_GNODE_HOST:
+    if kind == _aerie.EG_GNODE_HOST:
         return node["unit"]
     touched = [names[plane] for plane in node["planes"] if plane >= 0]
-    if kind == _osprey.EG_GNODE_COND:
+    if kind == _aerie.EG_GNODE_COND:
         if detail == _SWITCH:
             return f"switch {touched[0]}[{node['cell_index']}]"
         test = f"{touched[0]}[{node['cell_index']}]"
@@ -545,10 +545,10 @@ def _node_label(node: dict, names: list, labels: list, nodes: list) -> str:
             test = f"not {test}"
         cap = f" (at most {node['max_iters']})" if node["max_iters"] else ""
         return f"{_COND_WORDS[detail]} {test}{cap}"
-    if kind == _osprey.EG_GNODE_ARM:
+    if kind == _aerie.EG_GNODE_ARM:
         owner = nodes[node["parent"]]["arm"]
         return {_WHILE: "body", _SWITCH: f"case {detail}"}.get(owner, ("then", "else")[detail] if detail < 2 else f"case {detail}")
-    if kind == _osprey.EG_GNODE_WAIT:
+    if kind == _aerie.EG_GNODE_WAIT:
         return f"wait {', '.join(touched)}"
     return _NODE_WORDS[kind]
 

@@ -11,7 +11,7 @@ import tomllib
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-GROUPS = {"raptor.wings", "aether.wings", "eagle.wings", "ospreys"}
+GROUPS = {"raptor.wings", "aether.wings", "eagle.wings", "hawk.backends"}
 
 
 def _files(name_or_glob: str):
@@ -36,7 +36,7 @@ def _fail(rule, bad):
 
 
 def test_only_the_final_entry_point_groups_are_declared():
-    _fail("entry-point groups other than raptor.wings, aether.wings, eagle.wings, ospreys",
+    _fail("entry-point groups other than raptor.wings, aether.wings, eagle.wings, hawk.backends",
           [f"{p.relative_to(REPO)}: {g}" for p, g in _groups() if g not in GROUPS])
 
 
@@ -56,18 +56,18 @@ def test_every_wing_manifest_starts_with_family_name_parent_and_has_no_component
     _fail("wing manifests", bad)
 
 
-def test_every_osprey_row_names_its_wings_and_no_retired_key():
+def test_every_aerie_row_names_its_wings_and_no_retired_key():
     bad = []
-    for p in _files("osprey.json"):
-        for row in json.loads(p.read_text()).get("backends", []):
+    for p in _files("aerie.json"):
+        for row in json.loads(p.read_text()).get("aeries", []):
             where = f"{p.relative_to(REPO)}: backend {row.get('name')!r}"
             if not isinstance(row.get("wings"), dict) or not row["wings"] or set(row["wings"]) - {"raptor", "aether", "eagle"}:
                 bad.append(f"{where}: no 'wings' with keys within raptor, aether, eagle")
             bad += [f"{where}: has the key {k!r}" for k in ("vari" + "ant", "components") if k in row]
     for d in [*REPO.glob("tests/plugins/*/*/")]:
-        if (d / "__init__.py").is_file() and not (d / "osprey.json").is_file():
-            bad.append(f"{d.relative_to(REPO)}: no osprey.json")
-    _fail("OSPREY manifests", bad)
+        if (d / "__init__.py").is_file() and not (d / "aerie.json").is_file():
+            bad.append(f"{d.relative_to(REPO)}: no aerie.json")
+    _fail("backend manifests", bad)
 
 
 def test_no_python_file_spells_a_retired_group():
@@ -79,7 +79,7 @@ def test_no_python_file_spells_a_retired_group():
 
 # ---- the four renamed packages: no old import name, no old folder, no old dialect name -----------------------------------------
 
-OLD = ("low" + "ering", "simt", "hawk_c", "osprey_cpu", "hawk_cuda")
+OLD = ("low" + "ering", "simt", "hawk_c", "aerie_cpu", "hawk_cuda")
 TEXT = (".py", ".json", ".toml", ".md", ".txt", ".yml", ".yaml", ".cfg", ".in", ".cmake", ".sh", ".ipynb", ".rst")
 
 
@@ -106,14 +106,14 @@ def test_no_import_statement_names_an_old_top_level_package():
         for n in ast.walk(tree):
             names = [a.name for a in n.names] if isinstance(n, ast.Import) else [n.module or ""] if isinstance(n, ast.ImportFrom) and not n.level else []
             bad += [f"{p}:{n.lineno}: {x}" for x in names if x.split(".")[0] in OLD]
-    _fail("an import statement of lowering, simt, hawk_c, osprey_cpu or hawk_cuda", bad)
+    _fail("an import statement of lowering, simt, hawk_c, aerie_cpu or hawk_cuda", bad)
 
 
 def test_no_dotted_module_string_names_an_old_top_level_package():
     import re
 
     pat = re.compile(r"(?<![\w.])(" + "|".join(OLD) + r")(?=\.[A-Za-z_])")
-    _fail("a dotted module name starting with lowering, simt, hawk_c, osprey_cpu or hawk_cuda",
+    _fail("a dotted module name starting with lowering, simt, hawk_c, aerie_cpu or hawk_cuda",
           [f"{p}:{n}" for p in _text_files() if p != "tests/test_discovery_words.py"
            for n, line in enumerate((REPO / p).read_text(errors="replace").splitlines(), 1) if pat.search(line)])
 
@@ -128,7 +128,7 @@ def test_no_manifest_or_spelling_row_names_the_dialect_of_the_old_base_wing():
 
     pat = re.compile(r'"dialect":\s*"' + OLD[0] + '"')
     _fail("a manifest row that names the dialect lowering",
-          [f"{p}:{n}" for p in _tracked() if p.endswith(("wing.json", "osprey.json"))
+          [f"{p}:{n}" for p in _tracked() if p.endswith(("wing.json", "aerie.json"))
            for n, line in enumerate((REPO / p).read_text().splitlines(), 1) if pat.search(line)])
 
 

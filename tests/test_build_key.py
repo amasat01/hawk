@@ -1,7 +1,7 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-"""The build key names what a build is made of; ``buildable`` asks the serving OSPREY whether its tools are present."""
+"""The build key names what a build is made of; ``buildable`` asks the serving backend whether its tools are present."""
 
 from __future__ import annotations
 
@@ -90,7 +90,7 @@ def test_the_key_changes_when_the_targets_change():
 
 
 def test_a_key_for_an_unserved_target_is_refused_by_name():
-    with pytest.raises(HawkError, match="target 'tpu' is served by no OSPREY"):
+    with pytest.raises(HawkError, match="target 'tpu' is served by no backend"):
         build_key([make_axpb()], targets=("tpu",))
 
 
@@ -99,5 +99,5 @@ def test_a_served_target_answers_whether_its_tools_are_present():
 
 
 def test_an_unserved_target_is_refused_by_name_when_asked_if_buildable():
-    with pytest.raises(HawkError, match="target 'tpu' is served by no OSPREY"):
+    with pytest.raises(HawkError, match="target 'tpu' is served by no backend"):
         buildable("tpu")

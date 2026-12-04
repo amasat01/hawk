@@ -10,16 +10,16 @@ from __future__ import annotations
 
 import threading
 
-import _osprey
+import _aerie
 import numpy as np
 
 import hawk
-from hawk import ospreys
+from hawk import backends
 
 
 def test_a_hundred_eager_scans_build_the_manifest_context_once(monkeypatch):
     built = []
-    real = _osprey.Ctx
+    real = _aerie.Ctx
 
     def counting():
         built.append(1)
@@ -30,8 +30,8 @@ def test_a_hundred_eager_scans_build_the_manifest_context_once(monkeypatch):
     hawk.scan(
         x, "sum", out=out
     )  # opens the library once, which makes a context of its own
-    ospreys._manifest_ctx.cache_clear()
-    monkeypatch.setattr(_osprey, "Ctx", counting)
+    backends._manifest_ctx.cache_clear()
+    monkeypatch.setattr(_aerie, "Ctx", counting)
     for _ in range(100):
         hawk.scan(x, "sum", out=out)
         hawk.scan(x, "sum")

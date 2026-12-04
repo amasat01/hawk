@@ -25,7 +25,7 @@ def private_cache(tmp_path, monkeypatch):
 
 
 def _tool_runs() -> int:
-    """How many times the OSPREYs ran a tool for the store under ``$HAWK_CACHE_DIR``, as their counters state."""
+    """How many times the backends ran a tool for the store under ``$HAWK_CACHE_DIR``, as their counters state."""
     return sum(figures["tool_runs"] for figures in cache_stats().values())
 
 

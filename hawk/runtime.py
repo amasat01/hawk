@@ -1,14 +1,14 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-"""Loading a built kernel and running it over the runtime door of the OSPREY that serves the memory its arrays live in (host or
+"""Loading a built kernel and running it over the runtime door of the backend that serves the memory its arrays live in (host or
 device, :mod:`hawk._place`): the one-call :func:`run`, and the :class:`BoundPlan` that :func:`hawk.plan` makes, which both end
 in the same door calls.
 
 hawk's part is what no target decides: it resolves a plane's name to its slot from the kernel's sidecar,
 classifies each array's layout, infers and checks the sample count and refuses a wrong argument by name, all
 the failures of one call together. Everything that runs is the library's, reached through one
-:class:`_osprey.Door` (:meth:`hawk.ospreys.Osprey.runtime_door`): the unit is loaded, each array is wrapped as a plane,
+:class:`_aerie.Door` (:meth:`hawk.backends.Backend.runtime_door`): the unit is loaded, each array is wrapped as a plane,
 a plan is made over the range, the planes are bound and the plan is launched. The scratch planes a kernel
 owns (the finished counter, the active set of a runner's plans, the compensation companions, the rows of a sum over samples, the
 planes between the stages of a split kernel) are made and folded by the door, so no array library is needed
@@ -65,9 +65,9 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import NamedTuple
 
-import _osprey
+import _aerie
 
-from . import _broadcast, _ir, _lane_bind, _place, ospreys
+from . import _broadcast, _ir, _lane_bind, _place, backends
 from ._bind_checks import _PER_SAMPLE_ROLES, _check_bind, _n_from, narrow_index, refuse_index_width, widen_index
 from ._place import Maker
 from ._plane_layout import LayoutChoice, describe, is_ndarray, samples_last, split_marks
@@ -83,10 +83,10 @@ _ACTIVE_SET_PLANES = ("active_map", "active_count")
 
 #: The door's role code of each derived unit a recorded run takes, by the word the sidecar's ``derived`` records state it.
 _DERIVED_ROLE_CODES = MappingProxyType({
-    "tape": _osprey.EG_DERIVED_TAPE,
-    "tape_fused": _osprey.EG_DERIVED_TAPE_FUSED,
-    "step_vjp": _osprey.EG_DERIVED_STEP_VJP,
-    "fused_vjp": _osprey.EG_DERIVED_FUSED_VJP,
+    "tape": _aerie.EG_DERIVED_TAPE,
+    "tape_fused": _aerie.EG_DERIVED_TAPE_FUSED,
+    "step_vjp": _aerie.EG_DERIVED_STEP_VJP,
+    "fused_vjp": _aerie.EG_DERIVED_FUSED_VJP,
 })
 
 
@@ -107,7 +107,7 @@ def through_door(call, *args, **kwargs):
     unchanged."""
     try:
         return call(*args, **kwargs)
-    except (_osprey.NotWritten, _osprey.BadRequest, _osprey.Fault) as refusal:
+    except (_aerie.NotWritten, _aerie.BadRequest, _aerie.Fault) as refusal:
         raise HawkError(str(refusal)) from refusal
 
 
@@ -129,7 +129,7 @@ class _Arguments(NamedTuple):
 
 
 class LoadedKernel:
-    """One built kernel: its sidecar and its unit, loaded through the host OSPREY's door, or through a device's door when the
+    """One built kernel: its sidecar and its unit, loaded through the host backend's door, or through a device's door when the
     kernel was built with no host target.
 
     Construction is per kernel; it holds no bound planes. :func:`hawk.plan` makes a plan over it, :func:`run` runs it once.
@@ -729,7 +729,7 @@ class BoundPlan:
         self._planes: list = []
         self._finalizer = weakref.finalize(self, _release, self._door, self._plans, self._planes)
         try:
-            self._plan = through_door(self._door.plan_new, kernel.unit_on(self._door), structure, _osprey.EG_REDUCE_COMPENSATED, self._n,
+            self._plan = through_door(self._door.plan_new, kernel.unit_on(self._door), structure, _aerie.EG_REDUCE_COMPENSATED, self._n,
                                        **ranges)
             self._plans.append(self._plan)
             self._wire(arguments)
@@ -750,9 +750,9 @@ class BoundPlan:
                 else:
                     wrapped[name] = self._store.plane(view)
             for name in kernel._own_cell_planes(arguments.planes):
-                kind = _osprey.EG_MEM_HOST if self._place.device == _place.HOST else _osprey.EG_MEM_DEVICE
+                kind = _aerie.EG_MEM_HOST if self._place.device == _place.HOST else _aerie.EG_MEM_DEVICE
                 wrapped[name] = through_door(door.plane_new, [1], 2, 32 if kernel.scalar_type == "float32" else 64, kind=kind,
-                                              flags=_osprey.EG_PLANE_ZERO)
+                                              flags=_aerie.EG_PLANE_ZERO)
                 owned.append(wrapped[name])
             through_door(
                 door.bind,
@@ -918,18 +918,18 @@ class BoundPlan:
 
 
 def _load_door(path: Path, sidecar: dict):
-    """The door a load of ``sidecar``'s unit is checked on: the host OSPREY's when the unit has a host entry, else that of device 0
-    of a device OSPREY the sidecar says built it. Refused by name when none of those runs here."""
+    """The door a load of ``sidecar``'s unit is checked on: the host backend's when the unit has a host entry, else that of device 0
+    of a device backend the sidecar says built it. Refused by name when none of those runs here."""
     if sidecar.get("host_entry"):
-        return ospreys.serving(host_target().id).runtime_door()
+        return backends.serving(host_target().id).runtime_door()
     asked = []
     for target in TARGETS.values():
-        if target.device and target.osprey in sidecar["stated"]:
+        if target.device and target.backend in sidecar["stated"]:
             try:
                 return _place.open_door(target.id, 0)
             except HawkError as refusal:
-                asked.append(f"{target.osprey}: {refusal}")
-    raise HawkError(f"{path}: the kernel was built with no host target, and no device OSPREY that built it runs here: "
+                asked.append(f"{target.backend}: {refusal}")
+    raise HawkError(f"{path}: the kernel was built with no host target, and no device backend that built it runs here: "
                     + ("; ".join(asked) or "none of them is installed"))
 
 

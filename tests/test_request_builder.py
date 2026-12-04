@@ -3,7 +3,7 @@
 
 """The request one kernel sends to the lowering library, against a hand-written request for each body kind.
 
-The machine answers are stood in for by plain text (they come from the OSPREYs); every other member is read from the kernel and
+The machine answers are stood in for by plain text (they come from the backends); every other member is read from the kernel and
 the build settings by the builder under test. A sink is the position of its node in the text of the dump, so each test also
 checks that the handles a request states are lines of that dump.
 """

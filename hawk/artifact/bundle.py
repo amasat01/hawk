@@ -8,9 +8,9 @@ build call, its host code and its device images (with a link ``<unit>.so`` to it
 emitted SOURCE of each, one JSON sidecar per kernel and one ``manifest.json`` per bundle. Nothing here launches anything: eagle
 loads and runs the device object and the host object; HAWK's job ends at the bytes on disk.
 
-hawk does not compile. A build asks each OSPREY that serves a target for its machine, sends the kernel-side request to the
-OSPREYs' lowering, asks each for the build of every unit, asks the host OSPREY (a device OSPREY for a build of no host target)
-to link the set, and publishes what came back with a sidecar. The OSPREYs keep the compilers, the flags, the headers and the
+hawk does not compile. A build asks each backend that serves a target for its machine, sends the kernel-side request to the
+backends' lowering, asks each for the build of every unit, asks the host backend (a device backend for a build of no host target)
+to link the set, and publishes what came back with a sidecar. The backends keep the compilers, the flags, the headers and the
 store of built units under the one folder hawk names (:func:`default_cache_dir`), so a second build of an unchanged unit runs
 no compiler there.
 """
@@ -31,7 +31,7 @@ from types import SimpleNamespace
 
 from .. import _contracts, _ir
 from .. import options as _options_mod
-from .. import ospreys
+from .. import backends
 from ..build_settings import BuildSettings, check as _check_settings, default_settings, refuse_choice, settings_of as _settings_of
 from ..errors import EMBEDDED_C, HawkError
 from ..ext import DEFAULT_KIND
@@ -45,7 +45,7 @@ from .sidecar import sidecar_of_unit
 @dataclass(frozen=True)
 class Entry:
     """One built target of one kernel: ``artifact`` its compiled object (a host entry names the build's library), ``source`` the
-    unit's text, ``key`` the OSPREY's key of the build, ``hit`` whether the store served it and ``seconds`` what it took."""
+    unit's text, ``key`` the backend's key of the build, ``hit`` whether the store served it and ``seconds`` what it took."""
 
     target: str
     artifact: Path
@@ -109,7 +109,7 @@ class UnitFile:
     """One file of a unit: its name, its bytes, and their digest.
 
     ``blob`` is carried inline (HAWK-made text) or fetched from the
-    a file of an OSPREY's store on demand (a compiled object, never held in
+    a file of a backend's store on demand (a compiled object, never held in
     memory). Either way the digest is of the bytes on disk, so the unit
     digest is re-computable from the published tree by anyone. A file with
     ``link_to`` is a symbolic link to the file of that name beside it; its
@@ -231,23 +231,23 @@ def _refuse_segmented_position(kernels, names) -> None:
 
 
 def _target_ids(targets) -> tuple:
-    """``targets`` as a tuple of canonical target ids (:func:`hawk.ospreys.target_id`): the spelling every lookup below uses."""
-    return tuple(ospreys.target_id(target) for target in targets)
+    """``targets`` as a tuple of canonical target ids (:func:`hawk.backends.target_id`): the spelling every lookup below uses."""
+    return tuple(backends.target_id(target) for target in targets)
 
 
 def _refuse_targets(name: str, targets) -> None:
-    """Refuse an empty ``targets``, the embedded C target, and a target no OSPREY serves (by name, with the served ones, sorted by id)."""
+    """Refuse an empty ``targets``, the embedded C target, and a target no backend serves (by name, with the served ones, sorted by id)."""
     if "c" in targets:
         raise HawkError(EMBEDDED_C)
     if not targets:
         raise HawkError(f"{name!r}: no target to build; the served targets are {tuple(sorted(TARGETS)) or 'none'}")
     for target in targets:
-        ospreys.serving(target)
+        backends.serving(target)
 
 
-# -- The store the OSPREYs keep their built units in: hawk names the folder and asks for its state. -------------------------- #
+# -- The store the AERIEs keep their built units in: hawk names the folder and asks for its state. -------------------------- #
 def default_cache_dir() -> Path:
-    """The folder the OSPREYs store built units under: ``$HAWK_CACHE_DIR``, else ``$XDG_CACHE_HOME/hawk``, else ``~/.cache/hawk``."""
+    """The folder the backends store built units under: ``$HAWK_CACHE_DIR``, else ``$XDG_CACHE_HOME/hawk``, else ``~/.cache/hawk``."""
     override = os.environ.get("HAWK_CACHE_DIR")
     if override:
         return Path(override)
@@ -256,16 +256,16 @@ def default_cache_dir() -> Path:
 
 
 def cache_stats(cache_dir=None) -> dict:
-    """``{OSPREY name: the counters of its store}`` under ``cache_dir`` (default: :func:`default_cache_dir`), as the libraries state them."""
+    """``{backend name: the counters of its store}`` under ``cache_dir`` (default: :func:`default_cache_dir`), as the libraries state them."""
     root = Path(cache_dir) if cache_dir else default_cache_dir()
-    return {name: osprey.state("stats", root) for name, osprey in ospreys.found().items()}
+    return {name: backend.state("stats", root) for name, backend in backends.found().items()}
 
 
 def reset(cache_dir=None) -> None:
-    """Empty every OSPREY's store under ``cache_dir`` (default: :func:`default_cache_dir`)."""
+    """Empty every backend's store under ``cache_dir`` (default: :func:`default_cache_dir`)."""
     root = Path(cache_dir) if cache_dir else default_cache_dir()
-    for osprey in ospreys.found().values():
-        osprey.state("reset", root)
+    for backend in backends.found().values():
+        backend.state("reset", root)
 
 
 def build_key(kernels, *, targets, mode: str = "float64", options: Mapping | None = None, opt_level: str = "",
@@ -273,7 +273,7 @@ def build_key(kernels, *, targets, mode: str = "float64", options: Mapping | Non
     """One opaque text naming everything a build of ``kernels`` for ``targets`` is made of.
 
     Per kernel: its name, the text of its traced nodes, the request the lowering is asked (declarations, kind, sinks, settings)
-    and its derivative tag; per target: the ``key`` the serving OSPREY states for the machine, which covers the level and the options
+    and its derivative tag; per target: the ``key`` the serving backend states for the machine, which covers the level and the options
     as it resolves them (a default stated and a default left out are one key); and ``mode``. Equal requests give equal texts, and a change in any of these gives another. A caller that has choices of its
     own (a folder name, say) hashes this text together with them. ``record``, ``derivative`` and ``reverse`` are those of :func:`build_bundle`: the
     window whose derived units are part of what is built, the primal each derivative names, and whether each kernel is built
@@ -295,13 +295,13 @@ def build_key(kernels, *, targets, mode: str = "float64", options: Mapping | Non
     return hashlib.sha256(json.dumps([plans, derivative], sort_keys=True, default=repr).encode()).hexdigest()
 
 
-# -- The calls to the OSPREYs. ------------------------------------------------------------------------------------------------ #
+# -- The calls to the AERIEs. ------------------------------------------------------------------------------------------------ #
 def _machines(targets, options, opt_level: str, root: Path) -> dict:
-    """``{target: the machine answer of its OSPREY}``, stored as given; a machine with no tools still states itself.
+    """``{target: the machine answer of its backend}``, stored as given; a machine with no tools still states itself.
 
-    ``root`` is the folder the OSPREY may keep what it finds out about the machine in (the store of the build).
+    ``root`` is the folder the backend may keep what it finds out about the machine in (the store of the build).
     """
-    return {t: ospreys.serving(t).machine({"target": t, "options": _options_mod.of_target(options, t), "opt_level": opt_level,
+    return {t: backends.serving(t).machine({"target": t, "options": _options_mod.of_target(options, t), "opt_level": opt_level,
                                            "root": str(root)})
             for t in targets}
 
@@ -326,7 +326,7 @@ def _plans(kernels, names, kinds, *, mode, targets, settings, machines, sizes, e
 
 
 def _restricted(request: dict, names) -> dict:
-    """``request`` asking only for the targets spelled ``names`` (the ones one OSPREY serves)."""
+    """``request`` asking only for the targets spelled ``names`` (the ones one backend serves)."""
     mine = {**request, "targets": list(names), "machine": {n: request["machine"][n] for n in names}}
     reserved = next((m["stated"]["reserved_names"] for m in mine["machine"].values()
                      if isinstance(m.get("stated"), dict) and "reserved_names" in m["stated"]), None)
@@ -336,23 +336,23 @@ def _restricted(request: dict, names) -> dict:
 
 
 def _linker(targets):
-    """The OSPREY that merges and links the build: the one serving the first host-entry target, else, for a build of devices
+    """The backend that merges and links the build: the one serving the first host-entry target, else, for a build of devices
     alone, the one serving the first target."""
-    return ospreys.serving(next((t for t in targets if TARGETS[t].host_entry), targets[0]))
+    return backends.serving(next((t for t in targets if TARGETS[t].host_entry), targets[0]))
 
 
 def _lower(plan, targets) -> dict:
-    """The answer to one kernel's request, as the linking OSPREY merges the answers of the OSPREYs lowered.
+    """The answer to one kernel's request, as the linking backend merges the answers of the backends lowered.
 
-    The leader (the OSPREY whose target row says ``device``) is lowered first and its request carries ``companions``, the
-    target names of the other OSPREYs of the build (none for a build of one). The ``peer`` member of its answer is passed on,
-    unread, in the request of every other OSPREY as ``peer: {leader's target name: record}``. All answers go, as given, to
-    the linking OSPREY's ``merge``, which states a merged answer with no ``peer``.
+    The leader (the backend whose target row says ``device``) is lowered first and its request carries ``companions``, the
+    target names of the other backends of the build (none for a build of one). The ``peer`` member of its answer is passed on,
+    unread, in the request of every other backend as ``peer: {leader's target name: record}``. All answers go, as given, to
+    the linking backend's ``merge``, which states a merged answer with no ``peer``.
     """
     request, dump, dialects = plan
     owned = {}
     for target in targets:
-        owned.setdefault(ospreys.serving(target).name, []).append(target)
+        owned.setdefault(backends.serving(target).name, []).append(target)
     leader = next((n for n, ts in owned.items() if any(TARGETS[t].device for t in ts)), None)
     leader_target = None if leader is None else next(TARGETS[t].target for t in owned[leader] if TARGETS[t].device)
     companions = [TARGETS[t].target for n, ts in owned.items() if n != leader for t in ts]
@@ -363,7 +363,7 @@ def _lower(plan, targets) -> dict:
             mine["companions"] = companions
         elif leader is not None:
             mine["peer"] = {leader_target: peer}
-        answer = ospreys.found()[name].lower(mine, dump, dialects)
+        answer = backends.found()[name].lower(mine, dump, dialects)
         if name == leader:
             peer = answer.get("peer")
         answers.append(answer)
@@ -373,11 +373,11 @@ def _lower(plan, targets) -> dict:
 def _require_tools(machines: dict) -> None:
     """Raise ``ToolchainAbsent`` for the first target whose machine says its tools are absent: a build needs them."""
     for target, machine in machines.items():
-        ospreys.serving(target).require_tools(machine)
+        backends.serving(target).require_tools(machine)
 
 
 def _texts(unit: dict, targets) -> dict:
-    """``{target: the text record the OSPREYs wrote for it}`` of one answered unit; a target with no text is refused by name, and
+    """``{target: the text record the backends wrote for it}`` of one answered unit; a target with no text is refused by name, and
     so is a define the library states for a target this build does not have: it would be dropped, never built."""
     if stray := [t for t in unit.get("defines", {}) if t not in targets]:
         raise HawkError(f"the lowering states defines for {stray[0]!r}, which is not a target of this build {tuple(targets)}")
@@ -389,14 +389,14 @@ def _texts(unit: dict, targets) -> dict:
 
 
 def _build_one(target: str, texts: dict, unit: dict, *, machines, options, defines, opt_level: str, block, kind, root: Path) -> dict:
-    """The build of one unit for one target, as its OSPREY answers: the files, the format, the figures."""
+    """The build of one unit for one target, as its backend answers: the files, the format, the figures."""
     request = {"v": 1, "name": unit["meta"]["name"], "target": TARGETS[target].target, "text": texts[target]["text"], "meta": unit["meta"],
                "machine": machines[target], "options": _options_mod.of_target(options, target),
                # the defines the user gave, then the ones the library states its text for this target needs
                "defines": [*defines, *unit.get("defines", {}).get(target, [])],
                "opt_level": opt_level, "block": block}
-    answer = ospreys.serving(target).build(kind.apply(request), root)
-    if not answer["hit"]:  # the OSPREY states whether the store answered; only a build that ran a tool is announced
+    answer = backends.serving(target).build(kind.apply(request), root)
+    if not answer["hit"]:  # the backend states whether the store answered; only a build that ran a tool is announced
         logging.getLogger("hawk").info(
             "building %s (%s) in %s — delete the directory to rebuild", request["name"], target, root)
     return answer
@@ -408,12 +408,12 @@ def _built(answer: dict) -> tuple:
 
 
 def _draft(kernel, unit, family, answers, *, mode, targets, machines, derivative, block, records=None, derived=None) -> _Draft:
-    """Assemble the unit CONTENT of one answered unit from what each target's OSPREY built for it.
+    """Assemble the unit CONTENT of one answered unit from what each target's backend built for it.
 
     Everything here is a pure function of the answers; nothing is written, which lets the publish step lay the files down at once.
     ``unit`` is the unit's record in the lowering answer, ``family`` the records of every unit the answer holds for ``kernel``,
     ``answers`` ``{target: its build answer}``. The sidecar is the unit's record and the kernel's own declarations, with the
-    figures each OSPREY gave and the machine it stated, written as given. ``derived`` is the list a recordable kernel's sidecar holds
+    figures each backend gave and the machine it stated, written as given. ``derived`` is the list a recordable kernel's sidecar holds
     (:func:`_owners`).
     """
     name = unit["meta"]["name"]
@@ -440,12 +440,12 @@ def _sidecar(kernel, unit, family, *, mode, targets, machines, derivative, block
     build answer}``) is given, what the builds measured (the unit's launch figures and each tool's figures). :func:`describe` and
     :func:`build` both come through here, so the one document has one writer."""
     lead = _lead(built if built is not None else dict.fromkeys(targets))
-    stated = {ospreys.serving(t).name: machines[t]["stated"] for t in targets}
+    stated = {backends.serving(t).name: machines[t]["stated"] for t in targets}
     host = next((t for t in targets if TARGETS[t].host_entry), None)
     measured = tool = None
     if built is not None:
         measured = built[lead].get("launch")
-        tool = {ospreys.serving(t).name: built[t]["figures"] for t in targets}
+        tool = {backends.serving(t).name: built[t]["figures"] for t in targets}
         if host is not None:    # the build states the width under the defines it compiled with; the lowering states the default
             records = {**records, "index_bytes": built[host]["index_bytes"]}
     return sidecar_of_unit(kernel, unit, lead_device=TARGETS[lead].device, fmt=built[lead]["format"] if built else TARGETS[lead].format,
@@ -464,7 +464,7 @@ class _Library:
 
 
 def _link_set(drafts, answers, built, *, targets, stem: str, exports, root: Path) -> _Library:
-    """Link the units of ``drafts`` into one library with the OSPREY :func:`_linker` names: each unit's part for every target,
+    """Link the units of ``drafts`` into one library with the backend :func:`_linker` names: each unit's part for every target,
     the host's first, with the text of the set. A build of no host target links the same way: its library holds the units'
     records and device images and no host code. The set lists every unit of every answer in the answers' order: a unit with no
     text (the source unit of a split kernel, which names its stages) has a record in the library and no part. Each unit also gets
@@ -634,7 +634,7 @@ def _manifest_of(families, library: "_Library | None" = None) -> dict:
             d.name, order,
             d.entries[_lead(d.entries)][1],
             d.sidecar_name,
-            # The real format (the OSPREY states it for the compiled
+            # The real format (the AERIE states it for the compiled
             # bytes), not a static "ptx" guess.
             d.entries[_lead(d.entries)][3],
             None if library is None else library.name)
@@ -669,7 +669,7 @@ def _resolved_settings(settings, targets, *, emit_form=None, linalg_form=None, w
 
 def _user_options(options, literal_table, embedded_profile, device_arch, host_profile) -> dict:
     """The user's ``options`` with the old keywords folded in, checked (:mod:`hawk.options`)."""
-    if embedded_profile is not None or any(ospreys.target_id(str(key).partition(".")[0]) == "c" for key in options or ()):
+    if embedded_profile is not None or any(backends.target_id(str(key).partition(".")[0]) == "c" for key in options or ()):
         raise HawkError(EMBEDDED_C)
     merged = _options_mod.merge(options, literal_table=literal_table, device_arch=device_arch, host_profile=host_profile)
     _options_mod.check(merged)
@@ -724,7 +724,7 @@ def _lowered(kernels, names, kind, *, mode, targets, cfg, options, opt_level, ro
 
 
 def _build_units(families, *, targets, machines, options, defines, opt_level, block, kinds, root) -> list:
-    """The build answers of every unit of every family, ``[[{target: answer}]]``: every call runs on its own thread and the OSPREYs
+    """The build answers of every unit of every family, ``[[{target: answer}]]``: every call runs on its own thread and the backends
     bound how many compiles run at once; a failure is the first one in order, raised after every started call has finished."""
     calls = [[[(target, unit, _texts(unit, targets), kind) for target in targets] for unit in answer["units"] if unit["texts"]]
              for answer, kind in zip(families, kinds)]
@@ -798,7 +798,7 @@ def build(kernel, directory, *, mode: str = "float64", targets=DEFAULT_TARGETS,
     test-only door threaded to the export block.
 
     This is the PRIMITIVE, not the deployment unit: no ``manifest.json``; :func:`build_bundle` publishes a unit (one manifest per
-    bundle). ``opt_level`` is the optimisation level asked of every OSPREY, as it spells it (empty: its own default).
+    bundle). ``opt_level`` is the optimisation level asked of every backend, as it spells it (empty: its own default).
 
     Refuses a ``segmented`` dispatch, which needs K artifacts: call :func:`build_bundle` with ``[kernel]`` instead."""
     name = name or kernel.name
@@ -821,7 +821,7 @@ def build(kernel, directory, *, mode: str = "float64", targets=DEFAULT_TARGETS,
 
 @dataclass(frozen=True)
 class EmitUnit:
-    """What :func:`emit_source` returns: ``sources`` (target name to the text record its OSPREY wrote, with ``.text``, of each as
+    """What :func:`emit_source` returns: ``sources`` (target name to the text record its backend wrote, with ``.text``, of each as
     :func:`build` would write it), the ``sidecar`` dict without the figures only a build gives, and ``unit``, the kernel as it
     was emitted."""
 
@@ -835,8 +835,8 @@ def describe(kernels, *, targets=None, mode: str = "float64", options: Mapping |
 
     The document has the sidecar's own shape, less the members that exist only after a compile (the unit files, each tool's
     figures and the unit's measured launch figures), so one reader serves a kernel before and after its build. It asks each target's
-    OSPREY for its machine and the lowering and nothing more, so it answers on a machine whose tools are absent. ``targets`` left
-    unset is every target an OSPREY serves, as :func:`build` chooses; the refusals are :func:`build`'s up to the compile. A kernel
+    backend for its machine and the lowering and nothing more, so it answers on a machine whose tools are absent. ``targets`` left
+    unset is every target a backend serves, as :func:`build` chooses; the refusals are :func:`build`'s up to the compile. A kernel
     that splits into several units answers with its first unit, which lists the stages (``stages``) of the others: each stage
     carries ``sidecar``, the document of its own unit, the one :func:`build` writes beside that unit.
     """
@@ -921,7 +921,7 @@ def build_bundle(kernels, directory, *, mode: str = "float64",
     device kernel and records ``launch.block = threads`` in the sidecar. Every member must agree on the execution axis (a
     manifest-level declaration): a set that does not agree is two bundles.
 
-    This is the DEPLOYMENT UNIT. The OSPREYs store what they build under ``cache_dir`` (default :func:`default_cache_dir`), so a
+    This is the DEPLOYMENT UNIT. The backends store what they build under ``cache_dir`` (default :func:`default_cache_dir`), so a
     repeat build of an unchanged definition runs no compiler.
 
     ``derivative`` names each derivative kernel's primal, per kernel: ``{kernel_name: primal_name}``, or leave it (``None``) to use a
@@ -929,8 +929,8 @@ def build_bundle(kernels, directory, *, mode: str = "float64",
     ``{kernel_name: (primal_name, primal_unit_digest)}`` via its :attr:`Bundle.digest`.
 
     ``host_profile``, ``device_arch`` and ``literal_table`` are the old spellings of the target options ``host.profile``,
-    ``cuda.arch`` and ``cuda.literal_table`` (:mod:`hawk.options`); ``opt_level`` is the optimisation level asked of every OSPREY.
-    Only the targets an OSPREY serves are built: any other target, ``"c"`` included, is refused by name."""
+    ``cuda.arch`` and ``cuda.literal_table`` (:mod:`hawk.options`); ``opt_level`` is the optimisation level asked of every backend.
+    Only the targets a backend serves are built: any other target, ``"c"`` included, is refused by name."""
     options = _user_options(options, literal_table, embedded_profile, device_arch, host_profile)
     kernels = list(kernels)
     directory = Path(directory)

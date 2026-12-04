@@ -22,7 +22,7 @@ import hawk
 import hawk.math as m
 from hawk import Grid, Index, Mutable, Scalar, Table
 from hawk import runtime as rt
-from hawk import ospreys
+from hawk import backends
 from hawk.artifact import build_bundle
 from hawk.build_settings import default_settings
 from hawk.ext import DEFAULT_KIND, IndexSet, Kind
@@ -56,7 +56,7 @@ def _exports_block(kernel, root) -> str:
     closing of its sizes. ``root`` is the folder the library keeps what it finds out about the machine in."""
     _, unit, _, _ = B._emitted(kernel, kernel.name, "float64", None, ("host",), "", "", default_settings(), {}, "", None, root,
                                exports_block=False)
-    text = ospreys.serving("host").set_text([unit["meta"]])
+    text = backends.serving("host").set_text([unit["meta"]])
     start = text.index("// The self-check exports")
     return text[start:text.index("};\n", start) + len("};\n")]
 

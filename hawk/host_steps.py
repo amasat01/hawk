@@ -16,7 +16,7 @@ import typing
 from collections.abc import Callable
 from typing import NamedTuple
 
-import _osprey
+import _aerie
 
 from . import _place, graph_builder
 from .errors import HawkError
@@ -25,8 +25,8 @@ from .trace.decl import Mutable, Plane
 
 __all__ = ["host_step"]
 
-_READ = _osprey.EG_ACCESS_READ
-_READ_WRITE = _osprey.EG_ACCESS_READ | _osprey.EG_ACCESS_WRITE
+_READ = _aerie.EG_ACCESS_READ
+_READ_WRITE = _aerie.EG_ACCESS_READ | _aerie.EG_ACCESS_WRITE
 
 
 class _Argument(NamedTuple):

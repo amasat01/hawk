@@ -145,10 +145,10 @@ def describe(value):
             return memoryview(value)
         except TypeError:
             raise TypeError(f"{type(value).__name__} exports neither the buffer protocol nor DLPack") from None
-    from . import ospreys
+    from . import backends
     from .targets import host_target
 
-    return _Described(ospreys.serving(host_target().id).runtime_door().array_layout(value))
+    return _Described(backends.serving(host_target().id).runtime_door().array_layout(value))
 
 
 def _is_single(shape: tuple, width: int) -> bool:

@@ -3,7 +3,7 @@
 
 """The builds of a unit's targets overlap, and a failure is raised in target order after every started build has finished.
 
-The libraries lower for real and no compiler runs: the build call of every OSPREY is replaced by one that waits or fails.
+The libraries lower for real and no compiler runs: the build call of every backend is replaced by one that waits or fails.
 """
 
 from __future__ import annotations
@@ -13,16 +13,16 @@ import threading
 import pytest
 from test_host_interchange import oscillator
 
-from hawk import HawkError, ospreys
+from hawk import HawkError, backends
 from hawk.artifact import bundle
 
-pytest.importorskip("_osprey")
+pytest.importorskip("_aerie")
 try:
-    ospreys.serving("host")
-    ospreys.serving("cuda")
+    backends.serving("host")
+    backends.serving("cuda")
 except Exception as why:  # a library of the build is not at hand
     pytest.skip(
-        f"the host and device OSPREYs are not available: {why}", allow_module_level=True
+        f"the host and device backends are not available: {why}", allow_module_level=True
     )
 
 TARGETS = ("host", "cuda")
@@ -54,7 +54,7 @@ def test_the_builds_of_the_two_targets_overlap(monkeypatch, tmp_path):
         meeting.wait()  # a sequential build never lets the second start: the wait breaks
         return ANSWER
 
-    monkeypatch.setattr(ospreys.Osprey, "build", wait_for_the_other)
+    monkeypatch.setattr(backends.Backend, "build", wait_for_the_other)
     assert len(build_all(tmp_path)[0]) == 1
 
 
@@ -69,7 +69,7 @@ def test_the_first_failing_target_is_raised_after_both_builds_finished(
             raise HawkError("cpu: the compile failed")
         return ANSWER
 
-    monkeypatch.setattr(ospreys.Osprey, "build", fail_on_the_host)
+    monkeypatch.setattr(backends.Backend, "build", fail_on_the_host)
     with pytest.raises(HawkError, match="^cpu: the compile failed"):
         build_all(tmp_path)
     assert len(finished) == 2

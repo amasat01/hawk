@@ -3,9 +3,9 @@
 
 """Every user option of a built target moves the build key, and the same options in another order give the same key.
 
-``options={"<target id>.<key>": value}`` is stated to the OSPREY that serves the target, which puts it into the key it answers
+``options={"<target id>.<key>": value}`` is stated to the backend that serves the target, which puts it into the key it answers
 for the machine; ``hawk.artifact.build_key`` reads that key without compiling anything. The options are those the shipped
-OSPREYs declare: ``host.profile`` and ``cuda.literal_table`` / ``cuda.arch``.
+backends declare: ``host.profile`` and ``cuda.literal_table`` / ``cuda.arch``.
 """
 
 from __future__ import annotations
