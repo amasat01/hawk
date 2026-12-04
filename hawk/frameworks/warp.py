@@ -59,6 +59,7 @@ import weakref
 from collections import OrderedDict
 from typing import Any
 
+import _aerie
 import numpy as np
 import warp as wp
 
@@ -80,10 +81,6 @@ _KEPT = 16
 
 #: The Warp release whose private active-tape attribute this module reads.
 _SUPPORTED_WARP = "1.17"
-
-#: The handle of CUDA's legacy default stream, which Warp states as ``None``; a hawk
-#: stream reads ``0`` as the library's own queue.
-_LEGACY_STREAM = 1
 
 
 def function(kernel, *, wrt=None, cache_dir=None, options=None):
@@ -174,7 +171,8 @@ def _on(stream):
     """The scope that puts hawk's launches on the Warp ``stream`` (nothing on the CPU)."""
     if stream is None:
         return contextlib.nullcontext()
-    return hawk.Stream(stream.cuda_stream or _LEGACY_STREAM)
+    # Warp states the driver's default stream as ``None``; a hawk stream reads ``0`` as the library's own queue
+    return hawk.Stream(stream.cuda_stream or _aerie.EG_STREAM_DRIVER_DEFAULT)
 
 
 class _Bound:

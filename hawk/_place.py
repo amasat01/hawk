@@ -54,8 +54,8 @@ class _Exported:
         weakref.finalize(self, door.plane_free, plane)
 
     def __dlpack__(self, *, stream=None, max_version=None, dl_device=None, copy=None):
-        """A fresh export of the plane; the consumer's stream is the door's to order against, not this object's."""
-        return self._door.plane_dlpack(self._plane)
+        """A fresh export of the plane in the capsule form ``max_version`` asks for."""
+        return self._door.plane_dlpack(self._plane, max_version)
 
     def __dlpack_device__(self) -> tuple:
         """The DLPack ``(type, id)`` of the memory."""
