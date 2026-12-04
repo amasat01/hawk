@@ -111,8 +111,9 @@ def test_only_an_array_in_device_memory_is_wrapped_behind_the_doors_stream():
 
 
 def test_an_array_on_a_device_no_library_runs_on_is_refused_with_each_librarys_reason(plan):
-    with pytest.raises(HawkError, match=r"no library serves the DLPack device \(2, 0\): library \d+: ."):
-        plan.run(x=_Elsewhere(np.arange(N, dtype=np.float64)), a=1.0, b=0.0)
+    # DLPack device type 7 (Vulkan) is one no library serves, whatever the machine holds
+    with pytest.raises(HawkError, match=r"no library serves the DLPack device \(7, 0\): library \d+: ."):
+        plan.run(x=_Elsewhere(np.arange(N, dtype=np.float64), device=(7, 0)), a=1.0, b=0.0)
 
 
 def test_synchronize_waits_on_the_host_door_once_it_is_open(plan):
@@ -139,7 +140,8 @@ def test_deploy_for_a_stated_device_target_carries_the_librarys_reason_unchanged
     assert why in str(refusal.value) and "does not run here" in str(refusal.value)
 
 
-def test_deploy_without_targets_builds_the_targets_that_run_here(plan):
+def test_deploy_without_targets_builds_the_targets_that_run_here(cache_dir):
+    plan = hawk.deploy(axpb, cache_dir=cache_dir)
     assert plan._deployed.settings["targets"] == tuple(t for t in TARGETS if runs_here(t)[0])
 
 

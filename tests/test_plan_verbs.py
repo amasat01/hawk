@@ -351,7 +351,7 @@ def test_a_deployed_cut_chain_equals_its_uncut_oracle(cache_dir, structure):
     long-double evaluation of the members one after the other, within a few ulp of the scalar type."""
     width, n_members = 16, 10
     chain = hawk.chain(*fan_in(n_members, width), name="cut")
-    plan = hawk.deploy(chain, cache_dir=cache_dir)
+    plan = hawk.deploy(chain, targets=("host",), cache_dir=cache_dir)    # a build with a device takes the device's cut
     assert plan.kernel.sidecar["stages"], "the host cuts this chain; the test needs the stages"
     x = np.random.default_rng(3).uniform(0.1, 2.0, N)
     planes = {name: x.copy() if name == "x" else np.zeros((width, N)) for _, name in chain.arg_spec}
