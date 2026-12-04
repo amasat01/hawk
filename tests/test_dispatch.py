@@ -363,15 +363,10 @@ def test_the_dispatch_sidecar_entries_land_on_the_deployed_artifact(dispatch_bun
 
 
 # --------------------------------------------------------------------------- #
-# 2b. Segmented: build([kern]) returns K units; each is run PER-UNIT (its
-# own `count = cap_j`) against the SAME serial oracle predicated/switch match.
+# 2b. Segmented: build([kern]) returns K units; one plan of the group runs them
+# all against the SAME serial oracle predicated/switch match.
 # --------------------------------------------------------------------------- #
 _SEG_BASE = {2: "disp_r0_k2_seg", 5: "disp_r0_k5_seg", 16: "disp_r0_k16_seg"}
-
-#: How far a unit's launch cap is padded PAST its true run length — the
-#: idle tail ( asks for a `cap_j > run length` case explicitly).
-_SEG_PAD = 3
-
 
 def _sorted_kind_with_empty_run(K: int, n: int) -> tuple:
     """A SORTED kind plane over ``n`` samples with bucket ``K // 2``
@@ -407,11 +402,6 @@ def _seg_offsets_name(bundle, base_name: str) -> str:
     return next(nm for role, nm in sidecar["arg_spec"] if role == "lookup")
 
 
-def _seg_plane(offs_name: str, what: str) -> str:
-    """A group's ``class``/``stale`` plane name, from its offsets plane's."""
-    return offs_name.replace("_offsets", f"_{what}")
-
-
 @pytest.mark.parametrize("K", [2, 5, 16])
 def test_segmented_forward_matches_the_serial_oracle_on_the_host(segmented_bundle, K):
     """A `segmented` dispatch's group runs from ONE launch of any of its branch units: the library classifies the samples
@@ -434,35 +424,19 @@ def test_segmented_forward_matches_the_serial_oracle_on_the_host(segmented_bundl
 @pytest.mark.gpu
 def test_segmented_forward_matches_the_serial_oracle_on_the_device(
         segmented_bundle, K):
-    """The same K units, launched on the DEVICE — ``eagle.plan``'s own
-    ``npartitions=1`` whole-view geometry (``count = N``, the SAME shape the
-    predicated/switch device row above already uses), which is itself a
-    ``cap_j > run length`` launch for every bucket here (``N=40`` against
-    bucket sizes of a handful each): ``eagle.plan``'s partition model has no
-    door for an explicit ``count`` SMALLER than the bound planes' own sample
-    count (:meth:`eagle.plan.Plan.bind`'s own words: "the sample count comes
-    off the bound planes' shape"), so the launch cap this row exercises is
-    the WHOLE view and the unit's own OFFSETS-bounded early exit is what
-    stops it past the true run length — the SAME mechanism, at a larger
-    cap than the host row above uses."""
+    """The group runs on the device from ONE plan of its first branch unit, as on the host: the caller binds the selector
+    plane ``k`` and the library classifies the samples and plans the group's planes. With one bucket EMPTY the launch
+    reproduces the SAME serial oracle predicated/switch match."""
     import cupy as cp
-    base_name = _SEG_BASE[K]
-    kinds, counts = _sorted_kind_with_empty_run(K, N)
-    offsets = _seg_offsets(counts)
+    kinds, _counts = _sorted_kind_with_empty_run(K, N)
     bs = _seg_bs(K)
     want = bs[kinds, np.arange(N)]
-    offs_name = _seg_offsets_name(segmented_bundle, base_name)
 
     y_dev = cp.zeros(N, dtype=np.float64)
-    bs_dev = cp.asarray(bs)
-    off_dev = cp.asarray(offsets)
-    for j in range(K):
-        uname = f"{base_name}__k{j}"
-        p = hawk.plan(hawk.load(segmented_bundle.directory, uname), hawk.DeviceKernel, npartitions=1)
-        p.bind(bs=bs_dev, y=y_dev, **{offs_name: off_dev}).launch()
-    cp.cuda.get_current_stream().synchronize()
-    got = cp.asnumpy(y_dev)
-    np.testing.assert_array_equal(got, want, err_msg=f"K={K}: segmented device run")
+    loaded = hawk.load(segmented_bundle.directory, f"{_SEG_BASE[K]}__k0")
+    hawk.plan(loaded, hawk.DeviceKernel).bind(k=cp.asarray(kinds), bs=cp.asarray(bs), y=y_dev).launch()
+    hawk.synchronize()
+    np.testing.assert_array_equal(cp.asnumpy(y_dev), want, err_msg=f"K={K}: segmented device run")
 
 
 def test_segmented_units_carry_distinct_unit_digests(segmented_bundle):
