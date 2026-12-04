@@ -107,6 +107,7 @@ door_root() {
 }
 
 # builds the binding for the interpreter $1 (its headers $2; empty: the interpreter's own) and runs binding/test_binding.py on it
+# (the built binding first on PYTHONPATH, then the caller's own entries: an optional library a row asks for, such as Warp, comes from there)
 build_and_test_binding() {
   door_root || return 1
   cargo build --release -j "$JOBS" --manifest-path "${RAPTOR:-../raptor}/Cargo.toml" -p raptor_ir -p raptor_wings -p raptor_support >"$out" 2>&1 \
@@ -117,7 +118,7 @@ build_and_test_binding() {
   [ $rc -eq 0 ] || { echo "RED: binding build"; return 1; }; need binding "$g" || return 1
   JOBS=$JOBS sh ci/dist.sh >"$out" 2>&1 || { grep -E "^error" "$out" | head -3; echo "RED: library build (ci/dist.sh)"; return 1; }
   case $(uname -s) in Darwin) ext=dylib ;; *) ext=so ;; esac
-  (cd binding && PYTHONPATH=build AERIE_DIST="$PWD/../dist" HOST_LIB="$PWD/../dist/aerie_cpu/libaerie_cpu.$ext" CUDA_LIB="$PWD/../dist/aerie_cuda/libaerie_cuda.$ext" ABI1_LIB="build/libabi1.$ext" \
+  (cd binding && PYTHONPATH="build${PYTHONPATH:+:$PYTHONPATH}" AERIE_DIST="$PWD/../dist" HOST_LIB="$PWD/../dist/aerie_cpu/libaerie_cpu.$ext" CUDA_LIB="$PWD/../dist/aerie_cuda/libaerie_cuda.$ext" ABI1_LIB="build/libabi1.$ext" \
     CONTRACT0_LIB="build/libcontract0.$ext" "$1" test_binding.py) >"$out" 2>&1 || { tail -5 "$out"; echo "RED: test_binding.py"; return 1; }
   line=$(grep -E "^test_binding: [0-9]+ checks passed" "$out"); echo "examined: $line"
   need binding "$(echo "$line" | tr -dc '0-9 ' | awk '{print $1 + 0}')"
