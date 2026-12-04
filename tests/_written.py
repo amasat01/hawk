@@ -100,7 +100,8 @@ def run_lanes(
     """Build ``text`` natively and run kernel ``name`` on ``lanes`` lanes; the printed outputs by plane.
 
     ``inputs`` maps every ``in`` plane to an array of one value per lane, every ``uniform`` plane to a number and every
-    ``view`` plane to an array of the plane (a vector plane has its components first). With ``group_lanes`` the lanes
+    ``view`` plane to an array of the plane (a vector plane has its components first); a view the kernel writes starts
+    from the array given and is returned, flattened, with the outputs. With ``group_lanes`` the lanes
     are launched in groups of that many through ``aether::launchGroups``.
     """
     compiler, headers = toolchain()
@@ -131,6 +132,8 @@ def run_lanes(
                 "aether::Device{});"
             )
             arguments.append(plane)
+            if "const" not in kind:
+                printing.append(f'print("{plane}", {plane}Data);')
     call = f"{name}({', '.join(arguments)});"
     if group_lanes is None:
         launch = f"for (std::size_t lane = 0; lane < {lanes}; ++lane) {{ {call} }}"

@@ -2,6 +2,7 @@
 #pragma once
 #include <cstdint>
 
+#include "aether/accum/Scatter.h"
 #include "aether/expr/Assign.h"
 #include "aether/expr/Terminated.h"
 #include "aether/expr/nodes/Constant.h"
@@ -71,6 +72,21 @@ inline void dotAndGap(const View<const double, extents<3, dyn>> a, const View<co
     aether::Item<Real, 3> v = b[i].get();
     aether::Item<Real, 3> gap = u - v;
     y = gain * u.dot(v) + gap.norm();
+}
+
+/// The values added into bins by key.
+inline void scatterTotals(const View<const std::int32_t, extents<dyn>> key, const View<const double, extents<dyn>> value,
+                          View<double, extents<dyn>> bins, SampleIndex i) {
+    aether::scatter(bins)[key[i].eval<>()] += value[i].eval<>();
+}
+
+/// The gain times the product of the component sum of a vector and the component sum of the sum of two.
+inline void vectorTotals(const View<const double, extents<3, dyn>> a, const View<const double, extents<3, dyn>> b,
+                         aether::Uniform<Real> gain, Mutable<Real> y, SampleIndex i) {
+    aether::Item<Real, 3> u = a[i].get();
+    aether::Item<Real, 3> v = b[i].get();
+    aether::Item<Real, 3> both = u + v;
+    y = gain * (u.sum() * both.sum());
 }
 
 } // namespace tests

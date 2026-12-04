@@ -53,6 +53,11 @@ def vectors_authored(x: Vector[3], y: Mutable[Vector[3]]):
     y = x * 2.0
 
 
+@hawk.kernel
+def negated_authored(x: Vector[3], y: Mutable[Vector[3]]):
+    y = -x
+
+
 def _raised_from_text(text: str, name: str, folder: pathlib.Path) -> hawk.Kernel:
     """Raise the kernel ``name`` from a header holding ``text``, through an entry file that includes it."""
     (folder / "written.h").write_text(text)
@@ -74,8 +79,20 @@ def test_a_raised_kernel_written_and_raised_again_has_its_digest(tmp_path):
 
 @pytest.mark.parametrize(
     "kernel",
-    [magnitude_authored, clamped_authored, tile_authored],
-    ids=["math calls", "a select", "a group of lanes"],
+    [
+        magnitude_authored,
+        clamped_authored,
+        tile_authored,
+        vectors_authored,
+        negated_authored,
+    ],
+    ids=[
+        "math calls",
+        "a select",
+        "a group of lanes",
+        "a vector stored whole",
+        "a negated vector",
+    ],
 )
 def test_a_kernel_authored_in_hawk_is_written_as_cxx_and_raised_to_its_digest(
     kernel, tmp_path
@@ -84,14 +101,6 @@ def test_a_kernel_authored_in_hawk_is_written_as_cxx_and_raised_to_its_digest(
     assert f"inline void {kernel.name}(" in text
     again = _raised_from_text(text, kernel.name, tmp_path)
     assert _ir.digest(again.walk) == _ir.digest(kernel.walk)
-
-
-def test_a_construct_with_no_author_spelling_is_refused_naming_the_kernel_and_the_construct():
-    with pytest.raises(
-        HawkError,
-        match="kernel vectors_authored: a vector value for the plane y has no author spelling",
-    ):
-        hawk.write_kernel(vectors_authored)
 
 
 def test_only_a_kernel_is_written():

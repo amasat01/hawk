@@ -25,6 +25,7 @@ from hawk import (
     Table,
     Terminated,
     Vector,
+    WideOut,
     _ir,
 )
 from hawk.trace.decl import Grid
@@ -244,6 +245,28 @@ def test_a_kernel_with_vector_planes_is_raised_to_the_digest_of_its_authored_twi
 
 
 @hawk.kernel
+def scatter_totals(key: Index, value: Scalar, bins: WideOut[Scalar]):
+    hawk.scatter(bins)[key] += value
+
+
+def test_a_kernel_that_scatters_is_raised_to_the_digest_of_its_authored_twin():
+    build = {**BUILD, "entry": str(SOURCES / "derivative_entry.cpp")}
+    raised = hawk.raise_kernel(build, "tests::scatterTotals")
+    assert _ir.digest(raised.walk) == _ir.digest(scatter_totals.walk)
+    bins = 5
+    key = RNG.integers(0, bins, N).astype(np.int32)
+    value = RNG.uniform(-1.0, 1.0, N)
+    got, twin = np.zeros(bins), np.zeros(bins)
+    raised(key=key, value=value, bins=got)
+    scatter_totals(key=key, value=value, bins=twin)
+    assert np.array_equal(got, twin)
+    # The sums of at most N values below one in magnitude, in any order: N * 2**-53 each, taken as N * 1e-16 absolute.
+    reference = np.zeros(bins)
+    np.add.at(reference, key, value)
+    np.testing.assert_allclose(got, reference, rtol=0, atol=N * 1e-16)
+
+
+@hawk.kernel
 def group_along_axis(lane: Grid["row", "col":4], x: Scalar, y: Mutable[Scalar]):  # noqa: F821 axis labels
     with hawk.group(over=("col",)) as g:
         y = m.where(g.any(x > 0.5), g.max(x), 0.0)
@@ -292,6 +315,7 @@ def test_the_plane_report_is_read_in_every_form_the_library_states_it():
         ("table", (), "f64"),
     ]
     assert _planes("mutable b f64 3x3 -")["b"].ttype.shape == (3, 3)
+    assert _planes("plane_out bins f64 - -")["bins"].form == "wide_out"
 
 
 @pytest.mark.parametrize(
@@ -303,8 +327,8 @@ def test_the_plane_report_is_read_in_every_form_the_library_states_it():
             "the plane report line 'terminated t i32' is not one hawk reads",
         ),
         (
-            "plane_out bins f64 - -",
-            "the plane report line 'plane_out bins f64 - -' is not one hawk reads",
+            "wide_in bins f64 - -",
+            "the plane report line 'wide_in bins f64 - -' is not one hawk reads",
         ),
         ("lookup t f64 - -", "states the extent '-', wrong for the role 'lookup'"),
         ("plane_in a f32 - -", "has the type 'f32'"),
@@ -313,3 +337,33 @@ def test_the_plane_report_is_read_in_every_form_the_library_states_it():
 def test_a_plane_report_line_hawk_does_not_read_is_refused_by_name(line, sentence):
     with pytest.raises(HawkError, match=sentence):
         _planes(line)
+
+
+def test_every_raise_call_works_in_a_folder_of_its_own(monkeypatch):
+    """Two calls for one kernel never share the folder the library builds in, and each folder is gone after its call.
+
+    Oracle: the folders the library is asked to work in, seen at the door. Two test processes raising one kernel at the
+    same time wrote the same program file and one of them failed.
+    """
+    import hawk.raising as raising
+
+    real = raising.ospreys.serving
+    seen = []
+
+    class Watched:
+        def __init__(self, osprey):
+            self._osprey = osprey
+
+        def raise_kernels(self, asked):
+            seen.append((asked["out"], pathlib.Path(asked["out"]).is_dir()))
+            return self._osprey.raise_kernels(asked)
+
+    monkeypatch.setattr(
+        raising.ospreys, "serving", lambda target: Watched(real(target))
+    )
+    for _ in range(2):
+        _raised("scaled")
+    (first, first_there), (second, second_there) = seen
+    assert first != second
+    assert first_there and second_there
+    assert not pathlib.Path(first).exists() and not pathlib.Path(second).exists()

@@ -272,23 +272,79 @@ def test_the_forward_derivative_of_a_vector_kernel_is_written_and_runs(tmp_path)
     _agree(native, central, 1e-8, "native against central differences")
 
 
-def test_a_vector_kernel_with_a_dot_product_has_no_written_forward_derivative_and_the_refusal_names_the_construct():
-    with pytest.raises(
-        hawk.HawkError,
-        match="kernel vector_dot_forward: the operation sum has no author spelling",
-    ):
-        hawk.write_kernel(
-            jvp(_raised("derivative_entry.cpp", "dotAndGap"), wrt=("a", "b")),
-            name="vector_dot_forward",
-        )
+def test_the_forward_derivative_of_a_dot_product_and_a_norm_is_written_and_runs(
+    tmp_path,
+):
+    tangent = {
+        "dot_a": RNG.uniform(-1.0, 1.0, (3, N)),
+        "dot_b": RNG.uniform(-1.0, 1.0, (3, N)),
+    }
+    run, native, central = _forward_raised(
+        "derivative_entry.cpp",
+        "dotAndGap",
+        ("a", "b"),
+        VECTOR_PRIMAL,
+        tangent,
+        tmp_path,
+    )
+    # The text has under 20 operations on terms under 22: a dot-product tangent is under 3 * 2 * 2 = 12, times the
+    # gain 1.5 is 18, and the tangent of the norm of a gap (components under 4) is a unit vector times a tangent
+    # difference, under 4.
+    _agree(native, run, rounding_bound(20, 22.0), "native against hawk")
+    # The norm has a third derivative under 2 along a unit step for gaps longer than 3, so the truncation of a central
+    # difference is 1e-5**2 * 2 / 6 = 7e-11; its rounding is 3 * 2**-53 * 22 / 1e-5 = 7e-10, and 1e-7 keeps a
+    # large margin.
+    _agree(native, central, 1e-7, "native against central differences")
 
 
-def test_the_reverse_derivative_of_a_vector_kernel_is_refused_naming_the_kernel_and_the_construct():
-    with pytest.raises(
-        hawk.HawkError,
-        match="kernel vector_reverse: a vector value for the plane bar_a has no author spelling",
-    ):
-        hawk.write_kernel(
-            vjp(_raised("derivative_entry.cpp", "vectorComponents"), wrt=("a", "b")),
-            name="vector_reverse",
+def test_the_forward_derivative_of_a_component_sum_is_written_and_runs(tmp_path):
+    tangent = {
+        "dot_a": RNG.uniform(-1.0, 1.0, (3, N)),
+        "dot_b": RNG.uniform(-1.0, 1.0, (3, N)),
+    }
+    run, native, central = _forward_raised(
+        "derivative_entry.cpp",
+        "vectorTotals",
+        ("a", "b"),
+        VECTOR_PRIMAL,
+        tangent,
+        tmp_path,
+    )
+    # The text has under 16 operations on terms under 60: a sum of components is under 6 (u) and 12 (u + v at worst),
+    # their tangent sums under 3 and 6, so a product term is under 1.5 * 6 * 6 = 54.
+    _agree(native, run, rounding_bound(16, 60.0), "native against hawk")
+    # The kernel is quadratic in (a, b), so the central difference has no truncation term; the rounding of values
+    # under 108 is 3 * 2**-53 * 108 / 1e-5 = 4e-9, and 1e-7 keeps a 25-fold margin.
+    _agree(native, central, 1e-7, "native against central differences")
+
+
+def test_the_reverse_derivative_of_a_vector_kernel_is_written_and_runs(tmp_path):
+    kernel = _raised("derivative_entry.cpp", "vectorComponents")
+    derived, text = _written(kernel, vjp, ("a", "b"), "vector_reverse", tmp_path)
+    inputs = {**VECTOR_PRIMAL, "bar_y": RNG.uniform(-1.0, 1.0, N)}
+    zeros = {f"bar_{name}": np.zeros((3, N)) for name in ("a", "b")}
+    native = run_lanes(text, "vector_reverse", {**inputs, **zeros}, N, tmp_path)
+    native = {plane: values.reshape(3, N) for plane, values in native.items()}
+    run = derived(**inputs)
+    # The text has at most 12 operations on terms under 3: the cotangent is under 1 and a partial derivative is a
+    # component of a vector (under 2) or the gain times one (under 3).
+    for plane in ("bar_a", "bar_b"):
+        _agree(
+            native[plane],
+            run[plane],
+            rounding_bound(12, 3.0),
+            f"{plane}: native against hawk",
         )
+        # Samples do not interact: component k of the vjp of a sample is the cotangent times the change of the output
+        # along the unit step of component k. The kernel is bilinear, so the central difference has no truncation
+        # term; its rounding is 3 * 2**-53 * 10 / 1e-5 = 3e-10, and 1e-8 keeps a 30-fold margin.
+        for k in range(3):
+            unit = np.zeros((3, N))
+            unit[k] = 1.0
+            shift = {name: unit for name in ("a", "b") if f"bar_{name}" == plane}
+            _agree(
+                native[plane][k],
+                inputs["bar_y"] * _central(kernel, VECTOR_PRIMAL, shift),
+                1e-8,
+                f"{plane}[{k}]: native against central differences",
+            )

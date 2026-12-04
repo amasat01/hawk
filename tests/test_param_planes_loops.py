@@ -11,13 +11,15 @@ loop. Rows, for an accumulator, a recurrence, a nested loop and a loop with a
 
 * the promoted kernel's values equal the ``Param`` kernel's (bit for bit on the
   host, to a few ulps on the device, whose compiler contracts the spellings apart);
-* its ``vjp`` gives the ``Param`` kernel's per-sample gradient summed per 32
-  samples, which sums to a central difference (float64);
+* its ``vjp`` gives the ``Param`` kernel's per-sample gradient summed over the
+  samples into one cell, which equals a central difference (float64);
 * its ``jvp``, and the second-order routes ``jvp(vjp)`` and ``vjp(jvp)``, equal
-  the ``Param`` kernel's (a parameter's gradient summed per 32 samples).
+  the ``Param`` kernel's (a parameter's gradient summed into one cell).
 """
 
 from __future__ import annotations
+
+import math
 
 import numpy as np
 import pytest
@@ -104,7 +106,7 @@ TARGETS = ["host", pytest.param("cuda", marks=pytest.mark.gpu)]
 
 
 def _summed(built, kernel) -> set:
-    """The names of the planes a kernel sums per 32 samples: the targets of the sidecar's ``cells``. The compensation plane
+    """The names of the planes a kernel sums over its samples: the targets of the sidecar's ``cells``. The compensation plane
     beside each is an ``zeroed plane_out`` slot too, but it is nobody's target."""
     return set(sidecar_of(built, kernel.name).get("cells", {}))
 
@@ -119,10 +121,8 @@ def _run(built, kernel, target, values, dtype):
         if role == "mutable":
             outs[name] = bound[name] = xp.zeros(N, dtype=dtype)
         elif role == "plane_out" and name in sidecar_of(built, kernel.name)["zeroed_outputs"]:
-            if name in summed:       # the host library folds the rows into the one cell and owns the compensation plane
-                outs[name] = bound[name] = xp.full(1 if target == "host" else -(-N // 32), np.nan, dtype=dtype)
-            elif target != "host":
-                bound[name] = xp.full(-(-N // 32), np.nan, dtype=dtype)
+            if name in summed:       # the library folds the rows into the one cell and makes the compensation plane itself
+                outs[name] = bound[name] = xp.full(1, np.nan, dtype=dtype)
         elif role == "uniform":
             bound[name] = float(values[name])
         elif role == "lookup":
@@ -139,14 +139,12 @@ def _run(built, kernel, target, values, dtype):
     def host(a):
         return np.asarray(a.get() if target == "cuda" else a, dtype=np.float64)
 
-    # a sample_sum plane comes back as its row sums: the plane plus its compensation
-    return {n: host(a) + (host(bound[n + "_comp"]) if n in summed and target == "cuda" else 0.0)
-            for n, a in outs.items()}
+    return {n: host(a) for n, a in outs.items()}
 
 
-def _per_32(plane):
-    """A per-sample plane summed over every 32 samples, as a sample_sum row."""
-    return np.add.reduceat(plane, np.arange(0, plane.size, 32))
+def _one_cell(plane):
+    """A per-sample plane summed over all its samples, as the one cell a summed plane comes back as."""
+    return np.array([math.fsum(plane)])
 
 
 def _point(kernel, dtype):
@@ -174,8 +172,8 @@ def test_a_promoted_loop_kernel_equals_the_param_kernel_at_every_level(
     assert got.keys() == want.keys()
     for n in want:
         if n in _summed(built, promoted):
-            # the promoted gradient is summed per 32 samples; the plain one is not
-            np.testing.assert_allclose(got[n], _per_32(want[n]),
+            # the promoted gradient is summed over the samples into one cell; the plain one is not
+            np.testing.assert_allclose(got[n], _one_cell(want[n]),
                                        rtol=64 * np.finfo(MODES[mode]).eps)
         elif target == "host":
             np.testing.assert_array_equal(got[n], want[n])
@@ -187,7 +185,7 @@ def test_a_promoted_loop_kernel_equals_the_param_kernel_at_every_level(
 
 @pytest.mark.parametrize("target", TARGETS)
 @pytest.mark.parametrize("subject", sorted(SUBJECTS))
-def test_the_promoted_gradient_is_summed_per_32_samples_and_sums_to_a_difference(bundle, subject, target):
+def test_the_promoted_gradient_is_one_cell_that_equals_a_central_difference(bundle, subject, target):
     mode, built = bundle
     if mode != "float64":
         pytest.skip("the float64 reference row")
@@ -196,7 +194,7 @@ def test_the_promoted_gradient_is_summed_per_32_samples_and_sums_to_a_difference
     point = _point(v, np.float64)
     point["bar_y"] = np.ones(N)
     bar = _run(built, v, target, point, np.float64)["bar_g"]
-    assert bar.shape == (-(-N // 32),)
+    assert bar.shape == (1,)
 
     def total(g):
         return _run(built, f, target, {**point, "g": g}, np.float64)["y"].sum()

@@ -10,8 +10,7 @@ The library also writes a kernel as C++ text, which hawk returns as it is.
 
 from __future__ import annotations
 
-import hashlib
-import json
+import tempfile
 from collections.abc import Mapping
 from os import PathLike
 from pathlib import Path
@@ -31,7 +30,7 @@ from .trace.kernel import Kernel
 #: (an integer view is an index plane, reported as ``index``).
 _ELEMENTS = MappingProxyType({"f64": "f64", "i32": "int32", "index": "i32"})
 #: The roles a plane report line has for a plane raised into a kernel.
-_ROLES = ("plane_in", "uniform", "mutable", "lookup")
+_ROLES = ("plane_in", "uniform", "mutable", "lookup", "plane_out")
 
 
 def _element(plane: str, dtype: str, dims: str) -> decl.PayloadType:
@@ -74,6 +73,8 @@ def _declaration(line: str):
         return plane, decl.Table[payload]
     if role == "mutable":
         return plane, decl.Mutable[payload]
+    if role == "plane_out":
+        return plane, decl.WideOut[payload]
     return plane, decl.Param if role == "uniform" else decl.Plane("in", payload)
 
 
@@ -125,11 +126,14 @@ def raise_kernel(
             f"raise_kernel: the request is a response file path or a mapping, not {type(request).__name__}"
         )
     asked["kernels"] = [name]
-    asked.pop("out", None)
-    key = hashlib.sha256(json.dumps(asked, sort_keys=True).encode()).hexdigest()
-    asked["out"] = str(default_cache_dir() / "raise" / key)
     osprey = ospreys.serving(host_target().id if target is None else target)
-    [raised] = osprey.raise_kernels(asked)["kernels"]
+    work = default_cache_dir() / "raise"
+    work.mkdir(parents=True, exist_ok=True)
+    # The library builds and runs a program in the folder it is given, so every call gets a folder of its own: two
+    # calls for one kernel at the same time would otherwise write the same files.
+    with tempfile.TemporaryDirectory(dir=work) as out:
+        asked["out"] = out
+        [raised] = osprey.raise_kernels(asked)["kernels"]
     roots = _ir.new_context().load(raised["ir"])
     return Kernel(name.replace("::", "_"), tuple(roots), _planes(raised["planes"]))
 
