@@ -707,10 +707,12 @@ def reduce_samples(
     count: Any = None,
     contract: str = "auto",
     kept: Sequence[tuple] = (),
+    grid: Sequence[tuple] = (),
 ) -> Any:
     """Make the reduction of ``value`` over samples; ``key`` and ``count`` are edges or ``None``.
 
-    ``kept`` holds one (label or ``None``, extent or ``None``) pair per lane axis the reduction keeps.
+    ``kept`` holds one (label or ``None``, extent or ``None``) pair per lane axis the reduction keeps;
+    ``grid`` the same pairs for every lane axis of the launch, stated by a keyed reduction only.
     """
     refs = [value] + [node for node in (key, count) if node is not None]
     edges = "".join(
@@ -720,7 +722,7 @@ def reduce_samples(
         )
     )
     head = f"(('op', {op!r}), ('value', #0), ('contract', {contract!r})"
-    fields = f"{head}, ('kept', {_text(tuple(kept))}){edges})"
+    fields = f"{head}, ('kept', {_text(tuple(kept))}), ('grid', {_text(tuple(grid))}){edges})"
     return value.ctx.new("ReduceSamples", fields, refs)
 
 
@@ -728,9 +730,10 @@ def reduce_samples(
 def recount(node: Any, count: Any) -> Any:
     """Return the keyed reduction ``node`` over ``count`` kept coordinates.
 
-    The kept axes are carried over as the node states them: (label, extent) pairs.
+    The kept axes and the launch grid are carried over as the node states them: (label, extent) pairs.
     """
     kept = field_pairs(node, "kept") if node.field_kind("kept") else ()
+    grid = field_pairs(node, "grid")
     return reduce_samples(
         node.field_text("op"),
         node.operands[0],
@@ -738,6 +741,7 @@ def recount(node: Any, count: Any) -> Any:
         count=count,
         contract=node.field_text("contract"),
         kept=kept,
+        grid=grid,
     )
 
 

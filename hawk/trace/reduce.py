@@ -20,9 +20,14 @@ from ..errors import HawkError
 from .value import Value, _op, _operands, index_node, n_samples, node_of, real, select, vec
 
 
-def _block_sum(value: Any, key: Any, count: Any, contract: str, kept: tuple = ()) -> Any:
-    """The sum of ``value`` over the lanes of ``key`` (``count`` keys), as the block-shaped kind the library lowers whole."""
-    return _ir.make_node("BlockSum", _ir.type_of(value), [value, key, count], contract=contract, kept=kept)
+def _block_sum(value: Any, key: Any, count: Any, contract: str, kept: tuple = (), grid: tuple = ()) -> Any:
+    """The sum of ``value`` over the lanes of ``key`` (``count`` keys), as the block-shaped kind the library lowers whole.
+
+    ``kept`` and ``grid`` are the (label, extent) pairs of the kept lane axes and of every lane axis of the launch;
+    the grid is stated by a keyed sum only."""
+    return _ir.make_node(
+        "BlockSum", _ir.type_of(value), [value, key, count], contract=contract, kept=kept, grid=grid
+    )
 
 
 def _axis(value: Value, axis: Any, op: str):
@@ -296,11 +301,11 @@ def _reduce(op: str, x: Any, over: Any, where_mask: Any, contract: Any) -> Any:
     count = Value(index_node(count)) if isinstance(count, int) else count
     kept_axes = tuple(axes[i] for i in kept)
     if _ir.block_shaped(node_of(value), contract):
-        reduced = _block_sum(node_of(value), node_of(key), node_of(count), contract, kept_axes)
+        reduced = _block_sum(node_of(value), node_of(key), node_of(count), contract, kept_axes, axes)
     else:
         reduced = _ir.reduce_samples(
             "sum", node_of(value), key=node_of(key), count=node_of(count),
-            contract=contract, kept=kept_axes,
+            contract=contract, kept=kept_axes, grid=axes,
         )  # fmt: skip
     return Reduced(reduced, kept_axes, tuple(node_of(lane[i]) for i in kept))
 
