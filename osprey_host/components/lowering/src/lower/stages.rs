@@ -2,6 +2,8 @@
 //! run in sequence, and a kernel the host runs with interchanged loops has its wide values placed in scratch planes (shared by
 //! name across the stages). The IR decisions are the wing's; this module turns each stage into a pending unit and notes what the
 //! answer's stage block says of it.
+use std::collections::BTreeSet;
+
 use super::active::{self, COUNT_PLANE, MAP_PLANE};
 use super::card::BuildNumbers;
 use super::meta_fill;
@@ -15,9 +17,10 @@ use super::unit_meta::UnitMeta;
 use super::unit_meta::{Body, Launch};
 use super::{canonical, finished_slot, typed_walk, Cards, Pending, FINISHED_PLANE};
 use aether_writers::contract::types::{
-    Active, Form, Grid, KeyAxis, Scalar, Step, StepOp, Target, TeamShape, TeamStage,
+    Active, Form, Grid, KeyAxis, Scalar, Step, StepOp, Target, TeamShape, TeamStage, Walk,
 };
 use aether_writers::refuse::{bad, fault, nib, Refusal};
+use aether_writers::RxCtx;
 use raptor_ir::record::{Ctx, Fault};
 use raptor_wings::scatter;
 use raptor_wings::stages::Keyed;
@@ -239,13 +242,54 @@ fn stage_declared(ctx: *mut Ctx, base: &Member) -> Result<Vec<DeclaredSlot>, Ref
     Ok(member.declared)
 }
 
+/// The compensation planes of the sums and keyed adds of `whole` that no stage of `stages` declares. A stage's walk declares those
+/// of the adds it stores; an add the stages hold exactly has none.
+fn unheld_compensations(
+    ctx: *mut Ctx,
+    whole: &Member,
+    stages: &[Pending],
+) -> Result<BTreeSet<String>, Refusal> {
+    let (walk, _) = canonical(ctx, whole)?;
+    // SAFETY: `ctx` is the live context the caller holds; it is only read here.
+    let summed = raptor_wings::cells::walk_companions(unsafe { &*ctx }, walk).map_err(wing)?;
+    let keyed = aether_writers::ir::analysis::companions(ctx as *mut RxCtx, walk)?;
+    let mut unheld: BTreeSet<String> = summed
+        .into_iter()
+        .map(|(_, plane)| plane)
+        .chain(keyed.into_iter().map(|(plane, _)| plane))
+        .collect();
+    for stage in stages {
+        let (walk, _) = canonical(ctx, &stage.member)?;
+        for slot in typed_walk(ctx, walk)?.slots {
+            unheld.remove(&slot.name);
+        }
+    }
+    Ok(unheld)
+}
+
+/// Takes the planes of `names` out of the walk's slots, each with the slots that carry the extents of its run-time axes.
+fn drop_planes(walk: &mut Walk, names: &BTreeSet<String>) {
+    let extents: BTreeSet<String> = walk
+        .slots
+        .iter()
+        .filter(|slot| names.contains(&slot.name))
+        .flat_map(|slot| {
+            let open = slot.axes.iter().flatten().filter(|a| a.extent.is_none());
+            open.map(|a| aether_writers::unit::extent_name(&slot.name, &a.label))
+        })
+        .collect();
+    walk.slots
+        .retain(|slot| !names.contains(&slot.name) && !extents.contains(&slot.name));
+}
+
 /// The unit of a cut kernel that lists its stages and has no entry of its own: its slots are what the caller binds over the whole
-/// kernel and its digest is that of the kernel's walk. Its launch is the caller's view too: the kernel's lane space and the declared
-/// axes of its sink planes.
+/// kernel, less the planes of `unlisted`, and its digest is that of the kernel's walk. Its launch is the caller's view too: the
+/// kernel's lane space and the declared axes of its sink planes.
 pub(super) fn source_unit(
     ctx: *mut Ctx,
     request: &KernelRequest,
     member: &Member,
+    unlisted: &BTreeSet<String>,
 ) -> Result<UnitMeta, Refusal> {
     // An index set is the caller's: the source lists the planes of it that the stages read, so each stage's plane joins a source slot.
     let mut member = member.clone();
@@ -256,7 +300,8 @@ pub(super) fn source_unit(
         member.declared.extend(active::index_planes(request));
     }
     let (walk, digest) = canonical(ctx, &member)?;
-    let typed = typed_walk(ctx, walk)?;
+    let mut typed = typed_walk(ctx, walk)?;
+    drop_planes(&mut typed, unlisted);
     let slots = meta_fill::slots(ctx, walk, &typed, request)?;
     let mut launch = Launch {
         group: request.group,
@@ -298,9 +343,6 @@ fn staged(
     for stage in &cut.stages {
         taken.extend(names_under(unsafe { &*ctx }, &stage.sinks).map_err(wing)?);
     }
-    let source = (cut.stages.len() > 1)
-        .then(|| source_unit(ctx, request, &unit.member))
-        .transpose()?;
     let cells = cell_records(cut.cells.clone(), &request.planes);
     let keyed: Vec<KeyedRecord> = cut
         .keyed
@@ -377,13 +419,20 @@ fn staged(
                 cells: if first { cells.clone() } else { vec![] },
                 planes,
                 keyed: if first { keyed.clone() } else { vec![] },
-                source: if first { source.clone() } else { None },
+                source: None,
             }),
             warp: None,
             group: None,
             auto_set: None,
             exports_block: true,
         });
+    }
+    if cut.stages.len() > 1 {
+        let unheld = unheld_compensations(ctx, &unit.member, &out)?;
+        let source = source_unit(ctx, request, &unit.member, &unheld)?;
+        if let Some(note) = out.first_mut().and_then(|first| first.note.as_mut()) {
+            note.source = Some(source);
+        }
     }
     Ok(out)
 }
@@ -633,7 +682,7 @@ mod tests {
         let RequestBody::Plain(member) = &request.body else {
             panic!("a plain body");
         };
-        let source = source_unit(ctx, &request, member).unwrap();
+        let source = source_unit(ctx, &request, member, &BTreeSet::new()).unwrap();
         // SAFETY: `ctx` is the live context made above and is not used after.
         unsafe { rx_ctx_free(ctx) };
         source
@@ -642,6 +691,85 @@ mod tests {
     /// The index of the slot of that name in the source unit.
     fn slot_of(source: &UnitMeta, name: &str) -> Option<usize> {
         source.body.slots.iter().position(|s| s.name == name)
+    }
+
+    #[test]
+    fn a_compensation_plane_no_stage_declares_is_not_listed_by_the_source() {
+        let ctx = rx_ctx_new();
+        // SAFETY: `ctx` is the live context just made, and is not used after the free below.
+        let context = unsafe { &mut *ctx };
+        assert_eq!(
+            unsafe { raptor_wings::declare::rw_declare_kinds(ctx) },
+            RX_OK
+        );
+        let leaf = |context: &mut raptor_ir::record::Ctx, name: &str| {
+            let fields = format!("(('kind', 'vocab_read'), ('role', 'plane_in'), ('name', '{name}'), ('quantity', None), ('wire_index', 0), ('sorted', False))");
+            context
+                .make("Leaf", "f64", &[], None, &[], &fields)
+                .unwrap()
+        };
+        let x = leaf(context, "x");
+        let sum = context
+            .new_node(
+                "SampleSum",
+                "(('name', 'y'), ('value', #0), ('op', 'sum'))",
+                &[x],
+            )
+            .unwrap();
+        let key = context
+            .make(
+                "Leaf",
+                "i64",
+                &[],
+                None,
+                &[],
+                "(('kind', 'vocab_read'), ('role', 'plane_in'), ('name', 'key'), ('quantity', None), ('wire_index', 1), ('sorted', False))",
+            )
+            .unwrap();
+        let keyed = context
+            .new_node(
+                "Update",
+                "(('name', 's'), ('value', #0), ('indices', (#1,)), ('op', 'add'), ('summation', 'compensated'), ('order', 'any'), ('conflict', 'unique'), ('returns_old', False), ('edge', 'unchecked'), ('axes', (('k', None),)))",
+                &[x, key],
+            )
+            .unwrap();
+        let copy = context
+            .new_node("Assign", "(('name', 'z'), ('value', #0))", &[x])
+            .unwrap();
+        let request = KernelRequest::from_json(&format!(
+            r#"{{"v": 1, "name": "k", "scalar": "Float64", "targets": ["Host"], "kind": {{"guard": "Default", "active_set": false, "sink": "Plain"}}, "body": {{"Plain": {{"name": "k", "sinks": [{sum}, {keyed}], "declared": [{{"role": "PlaneOut", "name": "s_c", "dtype": "F64", "shape": [], "axes": [{{"label": "k"}}], "zeroed": true}}], "exempt": []}}}}, "facts": {{"Host": "{{}}"}}}}"#
+        ))
+        .unwrap();
+        let RequestBody::Plain(whole) = &request.body else {
+            panic!("a plain body");
+        };
+        let without = Pending::of(
+            &Member {
+                sinks: vec![copy],
+                declared: vec![],
+                ..whole.clone()
+            },
+            None,
+        );
+        let with = Pending::of(whole, None);
+        let unheld = unheld_compensations(ctx, whole, &[without]).unwrap();
+        let held = unheld_compensations(ctx, whole, &[with]).unwrap();
+        let all = source_unit(ctx, &request, whole, &BTreeSet::new()).unwrap();
+        let source = source_unit(ctx, &request, whole, &unheld).unwrap();
+        // SAFETY: `ctx` is the live context made above and is not used after.
+        unsafe { rx_ctx_free(ctx) };
+        // the plane of the sum over samples and the declared one of the keyed add
+        assert_eq!(unheld.len(), 2);
+        assert!(held.is_empty());
+        assert!(slot_of(&source, "y").is_some() && slot_of(&source, "s").is_some());
+        for plane in &unheld {
+            assert!(slot_of(&all, plane).is_some());
+            assert!(!source
+                .body
+                .slots
+                .iter()
+                .any(|slot| slot.name.starts_with(plane.as_str())));
+        }
     }
 
     #[test]

@@ -13,7 +13,7 @@ use aether_writers::contract::types::Scalar;
 use aether_writers::refuse::{bad, nib, Refusal};
 use raptor_ir::record::Ctx;
 use raptor_wings::chain::{bind, cuts, pieces, Member as ChainMember, Piece};
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 /// The lanes the cut rule weighs a cut at: the extent is not known when the kernel is built.
 const CHAIN_SAMPLES: i64 = 1 << 16;
@@ -110,7 +110,7 @@ fn source_of(
         force: None,
         exempt,
     };
-    source_unit(ctx, request, &whole)
+    source_unit(ctx, request, &whole, &BTreeSet::new())
 }
 
 /// The pending units of a chain, one per piece, each noting the planes it hands to the next piece. The first piece of a cut chain
