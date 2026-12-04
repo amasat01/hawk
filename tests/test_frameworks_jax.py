@@ -50,6 +50,7 @@ import hawk  # noqa: E402
 from hawk import Mutable, Param, Scalar, Terminated, Vector  # noqa: E402
 from hawk.frameworks import LayoutWarning  # noqa: E402
 from hawk.frameworks import jax as hawk_jax  # noqa: E402
+from hawk.ext import Guard, Kind  # noqa: E402
 from hawk.math import dot, sqrt  # noqa: E402
 
 PLATFORMS = ["cpu", pytest.param("cuda", marks=pytest.mark.gpu)]
@@ -92,6 +93,16 @@ def step_and_finish(
     k1 = k + 1.0
     k_next = k1
     terminated = k1 >= nstop
+
+
+@hawk.kernel(kind=Kind("jax_active_spring", guard=Guard(active_set=True)))
+def _active_spring(
+    w: Scalar,
+    a: Param,
+    terminated: Terminated,
+    y: Mutable[Scalar],
+):
+    y = a * w * w + sqrt(w)
 
 
 def _device(platform):
@@ -364,21 +375,51 @@ def test_a_call_with_a_wrong_argument_is_refused_by_name(ops):
         ops["drag"](x, p)
 
 
-def test_a_kernel_reading_an_active_set_is_refused_by_name(tmp_path):
-    """A plain launch binds no index map for an active-set kernel, so the bridge refuses
-    it by what hawk states of the kernel, not by guessing."""
-    from hawk.errors import HawkError
-    from hawk.ext import Guard, Kind
+def test_a_kernel_reading_an_active_set_is_served_over_every_sample(tmp_path):
+    """The bridge binds the identity map and the full count, so the function equals the
+    kernel over all samples. Oracle: NumPy's ``a * w * w + sqrt(w)``."""
+    w = np.linspace(0.5, 3.0, 7)
+    with jax.default_device(_device("cpu")):
+        K = hawk_jax.function(_active_spring, cache_dir=tmp_path)
+        got = np.asarray(K(jnp.asarray(w), 0.7, jnp.zeros(7, bool)))
+    np.testing.assert_allclose(got, 0.7 * w * w + np.sqrt(w), rtol=1e-12)
 
-    @hawk.kernel(kind=Kind("jax_refused_active", guard=Guard(active_set=True)))
-    def spring(w: Scalar, a: Param, terminated: Terminated, y: Mutable[Scalar]):
-        y = a * w * w + sqrt(w)
 
-    plain = hawk.deploy(spring, cache_dir=tmp_path)
-    with pytest.raises(HawkError, match="'active_map'.*no value was bound"):
-        plain.bind(w=np.ones(4), a=0.7, terminated=np.zeros(4, bool), y=np.zeros(4))
-    with pytest.raises(HawkError, match="'spring' reads an active set"):
-        hawk_jax.function(spring, cache_dir=tmp_path)
+@pytest.mark.parametrize("n", [5, 33])
+def test_an_active_set_kernel_matches_numpy_in_value_jvp_and_vjp(tmp_path, n):
+    """Oracle: NumPy over all samples. ``y = a w^2 + sqrt(w)`` has the derivative
+    ``2 a w + 0.5 / sqrt(w)`` by ``w`` and ``w^2`` by ``a``. Tolerances are a few ulp of
+    float64. A sum over samples is not in this kernel: the library refuses one under an
+    active set, by name, so no banded reduction can be read here."""
+    w = np.random.default_rng(n).uniform(0.5, 3.0, n)
+    a, off = 0.7, jnp.zeros(n, bool)
+    with jax.default_device(_device("cpu")):
+        K = hawk_jax.function(_active_spring, cache_dir=tmp_path)
+        np.testing.assert_allclose(
+            K(jnp.asarray(w), a, off), a * w * w + np.sqrt(w), rtol=1e-12
+        )
+        tangent = np.random.default_rng(1).uniform(-1, 1, n)
+        _, ty = jax.jvp(
+            lambda x: K(x, a, off), (jnp.asarray(w),), (jnp.asarray(tangent),)
+        )
+        np.testing.assert_allclose(
+            ty, (2 * a * w + 0.5 / np.sqrt(w)) * tangent, rtol=1e-11
+        )
+        grad_w = jax.grad(lambda x: K(x, a, off).sum())(jnp.asarray(w))
+        np.testing.assert_allclose(grad_w, 2 * a * w + 0.5 / np.sqrt(w), rtol=1e-11)
+        grad_a = jax.grad(lambda c: K(jnp.asarray(w), c, off).sum())(a)
+        np.testing.assert_allclose(grad_a, np.sum(w * w), rtol=1e-11)
+
+
+def test_an_active_set_kernel_reuses_its_planes_for_one_shape(tmp_path):
+    """The identity planes are made with the recipe: a second call of the same shape
+    makes no second recipe, a new shape makes one. Observed through the recipe table."""
+    with jax.default_device(_device("cpu")):
+        K = hawk_jax.function(_active_spring, cache_dir=tmp_path)
+        for n in (4, 4, 9):
+            K(jnp.ones(n), 0.5, jnp.zeros(n, bool))
+        made = K.level.slots["recipes"]._numbers
+    assert sorted(key[2] for key in made) == [4, 9]
 
 
 # -- the lowering --------------------------------------------------------------------
@@ -1027,18 +1068,15 @@ def test_a_second_process_with_the_same_build_folder_runs_the_same_function(tmp_
 
 # -- rows left, each with its reason --------------------------------------------------
 
-GAP_8 = (
-    "a plain launch of an active-set kernel does not bind its index map (hawk refuses it "
-    "with 'argument active_map ... no value was bound'), so the bridge refuses such a "
-    "kernel by name; the rows that ran an active-set kernel through the bridge wait for "
-    "hawk to bind it"
-)
 
-
-@pytest.mark.skip(reason=GAP_8)
-def test_an_active_set_kernel_runs_every_sample_and_differentiates():
-    """Left: the old row; oracle would be NumPy's ``a * w * w + sqrt(w)`` and its
-    derivatives ``2 a w + 0.5 / sqrt(w)`` and ``sum(w * w)``."""
+@pytest.mark.gpu
+def test_an_active_set_kernel_binds_its_identity_planes_on_a_device(tmp_path):
+    """NOT RUN here (no device): the map and count are copied into the device's memory."""
+    w = np.linspace(0.5, 3.0, 7)
+    with jax.default_device(_device("cuda")):
+        K = hawk_jax.function(_active_spring, cache_dir=tmp_path)
+        got = np.asarray(K(jnp.asarray(w), 0.7, jnp.zeros(7, bool)))
+    np.testing.assert_allclose(got, 0.7 * w * w + np.sqrt(w), rtol=1e-12)
 
 
 @pytest.mark.skip(

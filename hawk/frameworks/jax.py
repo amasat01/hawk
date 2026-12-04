@@ -66,6 +66,7 @@ from jax.interpreters import ad, batching, mlir
 
 from hawk import _ir, _place
 from hawk.errors import HawkError
+from hawk.runner import ActiveSet
 
 from ._kernel_planes import call_mode, promote
 from ._layout import warn_promoted
@@ -112,13 +113,7 @@ class KernelFunction:
 
     def __init__(self, kernel, *, wrt=None, cache_dir=None, options=None):
         """Read ``kernel`` as a bridge binds it; nothing is deployed until the first call.
-        A kernel built to read an active set is refused: a plain launch binds no index map."""
-        if kernel.kind.guard.active_set:
-            raise HawkError(
-                f"{_WHO}: kernel {kernel.name!r} reads an active set (Guard(active_set=True)), "
-                "which a plain launch does not bind; a framework bridge serves kernels that "
-                "run every sample"
-            )
+        A kernel built to read an active set runs every sample: its plans bind the identity map."""
         promoted = promote(kernel)
         with LOCK:
             self.level = Level(
@@ -301,6 +296,10 @@ class _Recipes:
             # sample ``i`` reads cell ``i % cells``
             index = np.tile(np.arange(cells, dtype=np.int64), n // cells)
             planes[sig.cell_plane] = maker.copy_of(index)
+        if plan.kernel.active_set:
+            # every sample live, in order: the map and count the plan owns for this shape
+            every = ActiveSet(mask=np.zeros(n, dtype=bool)).planes(plan)
+            planes |= {name: maker.copy_of(array) for name, array in every.items()}
         bound = plan.bind(layout="samples_last", **planes)
         door = bound.door
         convention = _Convention(level, known, bound.kernel.slot)

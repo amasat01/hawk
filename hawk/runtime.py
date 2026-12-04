@@ -78,7 +78,7 @@ __all__ = ["BoundPlan", "LoadedKernel", "PlaneStore", "check_scatter_status", "d
 
 #: The two planes a kernel built under ``Guard(active_set=True)`` reads: the live samples and their count. A plain plan
 #: takes the caller's; a runner makes and compacts its own, and refuses a plan that holds the caller's.
-_ACTIVE_SET_PLANES = ("active_map", "active_count")
+ACTIVE_SET_PLANES = ("active_map", "active_count")
 
 
 #: The door's role code of each derived unit a recorded run takes, by the word the sidecar's ``derived`` records state it.
@@ -170,7 +170,7 @@ class LoadedKernel:
         self.slot_of = {pair: self._slot_named[pair[1]] for pair in self.bind_spec}
         #: the names of the active map and count when the unit reads an active set the caller or a runner makes, else ()
         self.active_set = (() if self.declared.get("launch", {}).get("index_set") is not None
-                           else tuple(name for name in _ACTIVE_SET_PLANES if name in self._slot_named))
+                           else tuple(name for name in ACTIVE_SET_PLANES if name in self._slot_named))
         self._one_step_words: dict = {}
         self._vjps: dict = {}
         #: the names of the slots the loaded unit says its library makes; the caller need not bind them

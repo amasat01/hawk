@@ -30,6 +30,8 @@ from types import MappingProxyType
 
 import numpy as np
 
+from hawk.runtime import ACTIVE_SET_PLANES
+
 __all__ = [
     "FLOAT_MODES",
     "INPUT_ROLES",
@@ -145,6 +147,8 @@ class Signature:
             finish.get("counter"),
             description.get("steps_plane"),
             self.cell_plane,
+            # the identity map and full count a bridge's plan owns for an active-set kernel
+            *(n for _, n in self.arg_spec if n in ACTIVE_SET_PLANES),
         }
         self._refuse_unbindable(who, description, self.per_cell)
         self.state = tuple(
