@@ -1,7 +1,7 @@
 //! The entry table of each library: abi, name, identity, the render call that reaches the writer crate, the facts entry and its
 //! refusals, and the refusal of the target the other library serves.
+use aerie_lowering::door::AerieV1;
 use aether_writers::contract::types::Target;
-use osprey_lowering::door::OspreyV1;
 use std::ffi::{c_char, CStr};
 
 /// Both libraries: the target each serves, its name, and a stated machine and compiler its facts question takes.
@@ -23,13 +23,13 @@ const LIBRARIES: [(Target, &str, &CStr, &CStr, &CStr); 2] = [
 ];
 
 /// The table of the library that serves `target`.
-fn table(target: Target) -> &'static OspreyV1 {
-    osprey_replay::table_of(target)
+fn table(target: Target) -> &'static AerieV1 {
+    aerie_replay::table_of(target)
 }
 
 /// The data files of the library that serves `target`, NUL-terminated as the table takes a directory.
 fn facts_dir(target: Target) -> std::ffi::CString {
-    std::ffi::CString::new(osprey_replay::facts_of(target)).unwrap()
+    std::ffi::CString::new(aerie_replay::facts_of(target)).unwrap()
 }
 
 #[test]
@@ -40,10 +40,10 @@ fn each_table_forwards_and_identifies() {
 }
 
 /// The checks of one library's table.
-fn table_forwards_and_identifies(t: &OspreyV1, name: &str) {
+fn table_forwards_and_identifies(t: &AerieV1, name: &str) {
     assert_eq!(
         (t.abi, unsafe { CStr::from_ptr(t.name) }.to_str().unwrap()),
-        (osprey_host_abi(), name)
+        (aerie_host_abi(), name)
     );
     assert_eq!(t.contract, header_number("OB_CONTRACT"));
     let mut id = [0 as c_char; 65];
@@ -78,13 +78,13 @@ fn table_forwards_and_identifies(t: &OspreyV1, name: &str) {
 }
 
 /// The abi number the header defines, which the library must carry.
-fn osprey_host_abi() -> u32 {
+fn aerie_host_abi() -> u32 {
     header_number("OB_ABI")
 }
 
 /// The number the header defines under `name`.
 fn header_number(name: &str) -> u32 {
-    let header = include_str!("../../include/osprey.h");
+    let header = include_str!("../../include/aerie.h");
     let prefix = format!("#define {name} ");
     let line = header.lines().find_map(|l| l.strip_prefix(prefix.as_str()));
     line.unwrap().trim().parse().unwrap()
@@ -132,7 +132,7 @@ fn a_facts_question_for_the_other_librarys_target_is_refused_by_name() {
 /// The checks of one library's facts entry: its own target answers, a target nobody serves and a malformed stated machine are
 /// the caller's mistakes (status 2), and a data directory that is none is the library's fault (status 4).
 fn facts_entry_answers_and_refuses(
-    t: &OspreyV1,
+    t: &AerieV1,
     (dir, target, compiler, stated_ok): (&CStr, &CStr, &CStr, &CStr),
 ) {
     let dir = dir.as_ptr();
@@ -185,7 +185,7 @@ fn facts_entry_answers_and_refuses(
         &mut len,
     );
     assert_eq!(malformed, 2);
-    let none = c"/nonexistent/osprey_facts";
+    let none = c"/nonexistent/aerie_facts";
     let missing = (t.facts)(
         c,
         none.as_ptr(),
@@ -200,7 +200,7 @@ fn facts_entry_answers_and_refuses(
     let why = unsafe { CStr::from_ptr((t.last_error)(c)) };
     assert_eq!(
         why.to_str().unwrap(),
-        "facts: /nonexistent/osprey_facts is not a directory"
+        "facts: /nonexistent/aerie_facts is not a directory"
     );
     // SAFETY: `c` came from this table's `ctx_new` and is freed once.
     unsafe { (t.ctx_free)(c) };

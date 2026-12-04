@@ -1,7 +1,7 @@
 /* The lifecycle of the two types and the module init: the only hand-written C of the extension. */
 #include "module.h"
 
-PyTypeObject* osprey_node_type = NULL;
+PyTypeObject* aerie_node_type = NULL;
 
 /* Makes a Ctx: a new IR context owned by the Python object. */
 static PyObject* Ctx_new(PyTypeObject* t, PyObject* a, PyObject* k)
@@ -42,8 +42,8 @@ static void Node_dealloc(PyObject* o)
  * by node. */
 static PyObject* Node_richcompare(PyObject* a, PyObject* b, int op)
 {
-    if ((op != Py_EQ && op != Py_NE) || !PyObject_TypeCheck(a, osprey_node_type)
-        || !PyObject_TypeCheck(b, osprey_node_type))
+    if ((op != Py_EQ && op != Py_NE) || !PyObject_TypeCheck(a, aerie_node_type)
+        || !PyObject_TypeCheck(b, aerie_node_type))
         Py_RETURN_NOTIMPLEMENTED;
     int same = ((Node*)a)->ctx == ((Node*)b)->ctx && ((Node*)a)->h == ((Node*)b)->h;
     return PyBool_FromLong(op == Py_EQ ? same : !same);
@@ -66,22 +66,22 @@ static PyMemberDef node_members[] = { { "ctx", Py_T_OBJECT_EX, offsetof(Node, ct
 /* no Py_TPFLAGS_BASETYPE: not subclassable; no dict offset: no attribute can be added;
  * IMMUTABLETYPE: the type cannot be patched */
 static PyType_Slot ctx_slots[] = { { Py_tp_new, (void*)Ctx_new },
-    { Py_tp_dealloc, (void*)Ctx_dealloc }, { Py_tp_methods, osprey_ctx_methods }, { 0, 0 } };
+    { Py_tp_dealloc, (void*)Ctx_dealloc }, { Py_tp_methods, aerie_ctx_methods }, { 0, 0 } };
 static PyType_Spec ctx_spec
-    = { "_osprey.Ctx", sizeof(Ctx), 0, Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE, ctx_slots };
+    = { "_aerie.Ctx", sizeof(Ctx), 0, Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE, ctx_slots };
 static PyType_Slot node_slots[]
     = { { Py_tp_dealloc, (void*)Node_dealloc }, { Py_tp_richcompare, (void*)Node_richcompare },
-          { Py_tp_hash, (void*)Node_hash }, { Py_tp_methods, osprey_node_methods },
-          { Py_tp_getset, osprey_node_getset }, { Py_tp_members, node_members }, { 0, 0 } };
-static PyType_Spec node_spec = { "_osprey.Node", sizeof(Node), 0,
+          { Py_tp_hash, (void*)Node_hash }, { Py_tp_methods, aerie_node_methods },
+          { Py_tp_getset, aerie_node_getset }, { Py_tp_members, node_members }, { 0, 0 } };
+static PyType_Spec node_spec = { "_aerie.Node", sizeof(Node), 0,
     Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE | Py_TPFLAGS_DISALLOW_INSTANTIATION, node_slots };
-static struct PyModuleDef osprey_module
-    = { PyModuleDef_HEAD_INIT, "_osprey", NULL, -1, NULL, NULL, NULL, NULL, NULL };
+static struct PyModuleDef aerie_module
+    = { PyModuleDef_HEAD_INIT, "_aerie", NULL, -1, NULL, NULL, NULL, NULL, NULL };
 
 /* The module: the Ctx and Node types and the abi version of the door. */
-PyMODINIT_FUNC PyInit__osprey(void)
+PyMODINIT_FUNC PyInit__aerie(void)
 {
-    PyObject* m = PyModule_Create(&osprey_module);
+    PyObject* m = PyModule_Create(&aerie_module);
     if (!m)
         return NULL;
     PyObject* ct = PyType_FromSpec(&ctx_spec);
@@ -92,12 +92,12 @@ PyMODINIT_FUNC PyInit__osprey(void)
         Py_DECREF(m);
         return NULL;
     }
-    osprey_node_type = (PyTypeObject*)nt;
+    aerie_node_type = (PyTypeObject*)nt;
     Py_INCREF(nt);
     if (PyModule_AddObject(m, "Ctx", ct) < 0 || PyModule_AddObject(m, "Node", nt) < 0
         || PyModule_AddIntConstant(m, "ABI_VERSION", (long)rx_abi_version()) < 0
         || PyModule_AddIntConstant(m, "CONTRACT_VERSION", (long)OB_CONTRACT) < 0
-        || osprey_add_errors(m) < 0 || osprey_add_door(m) < 0) {
+        || aerie_add_errors(m) < 0 || aerie_add_door(m) < 0) {
         Py_DECREF(m);
         return NULL;
     }

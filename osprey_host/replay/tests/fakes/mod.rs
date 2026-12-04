@@ -11,7 +11,7 @@ pub fn shipped_beside_the_program() {
     MADE.call_once(|| {
         let beside = std::env::current_exe().unwrap().with_file_name("facts");
         std::fs::create_dir_all(&beside).unwrap();
-        for file in std::fs::read_dir(osprey_replay::merged_facts()).unwrap() {
+        for file in std::fs::read_dir(aerie_replay::merged_facts()).unwrap() {
             let file = file.unwrap().path();
             std::fs::copy(&file, beside.join(file.file_name().unwrap())).unwrap();
         }
@@ -20,7 +20,7 @@ pub fn shipped_beside_the_program() {
 
 /// A fresh store root for one test.
 pub fn store(test: &str) -> PathBuf {
-    let root = std::env::temp_dir().join(format!("osprey_tool_side_{}_{test}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("aerie_tool_side_{}_{test}", std::process::id()));
     shipped_beside_the_program();
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();

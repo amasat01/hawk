@@ -41,7 +41,7 @@ def answers(o, path, facts_dir):
 
 def alone(o, path, facts_source):
     """Return `answers` read from a folder holding the library and a copy of its own documents."""
-    folder = tempfile.mkdtemp(prefix="osprey_alone_")
+    folder = tempfile.mkdtemp(prefix="aerie_alone_")
     try:
         copy = os.path.join(folder, os.path.basename(path))
         shutil.copy(path, copy)

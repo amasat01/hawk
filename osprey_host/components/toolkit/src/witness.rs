@@ -1,4 +1,4 @@
-//! Witnesses: a small program the OSPREY supplies as data, built and run (or only built) with the tools of the machine to learn a
+//! Witnesses: a small program the AERIE supplies as data, built and run (or only built) with the tools of the machine to learn a
 //! fact about them that no version number states, such as whether a compiler release miscompiles a known pattern. The ask gives each
 //! witness's source, its compile and link argv templates and a map from the exit code of its run to a verdict word; the answer is
 //! the verdict, kept in the store under the tools' identity and the witness's digest so a witness runs once per toolchain.

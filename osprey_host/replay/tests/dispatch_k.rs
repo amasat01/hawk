@@ -2,7 +2,7 @@
 //! (and, for a segmented group, the number of its branch units, listed in order); a segmented kernel's records follow the rule of its
 //! selector (a static one lists the classify unit and no sweep, a dynamic one the sweep unit, the stale slot and the sweep's own count
 //! slot); and each sweep unit's text is the text of the same kernel requested with its dispatch as a switch and its guard an active set.
-//! Runs where the recordings are found (`OSPREY_CORPUS`, else the folder beside the clones); each recording that is not there is skipped
+//! Runs where the recordings are found (`AERIE_CORPUS`, else the folder beside the clones); each recording that is not there is skipped
 //! with a line.
 #![cfg(feature = "old-contract")]
 mod common;
@@ -38,7 +38,7 @@ fn rows(report: &str, prefix: &str) -> Vec<Vec<usize>> {
 
 #[test]
 fn every_group_states_the_recorded_branch_count_and_every_sweep_is_the_switch_form() {
-    let corpus = std::env::var("OSPREY_CORPUS").map_or_else(
+    let corpus = std::env::var("AERIE_CORPUS").map_or_else(
         |_| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus"),
         PathBuf::from,
     );
@@ -52,7 +52,7 @@ fn every_group_states_the_recorded_branch_count_and_every_sweep_is_the_switch_fo
     let mut pairs: BTreeMap<String, usize> = BTreeMap::new();
     if !RECORDINGS.iter().any(|name| corpus.join(name).exists()) {
         common::skipped(
-            Some("OSPREY_CORPUS"),
+            Some("AERIE_CORPUS"),
             &format!("no recording under {}", corpus.display()),
         );
         return;
@@ -61,7 +61,7 @@ fn every_group_states_the_recorded_branch_count_and_every_sweep_is_the_switch_fo
         let folder = corpus.join(name);
         if !folder.exists() {
             common::skipped(
-                Some("OSPREY_CORPUS"),
+                Some("AERIE_CORPUS"),
                 &format!("no recording at {}", folder.display()),
             );
             continue;

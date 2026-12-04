@@ -3,9 +3,9 @@
 //! compiler is a script that writes a fixed image; the host compiler and the symbol tool are the machine's.
 mod common;
 mod fakes;
+use aerie_lowering::lower::unit_meta::image_symbols;
+use aerie_lowering::tool;
 use fakes::{script, store};
-use osprey_lowering::lower::unit_meta::image_symbols;
-use osprey_lowering::tool;
 use rcore::json::{self, J};
 use std::path::Path;
 use std::process::Command;
@@ -34,7 +34,7 @@ fn host_machine(root: &Path) -> Option<String> {
         r#"{{"target": "host", "options": {{}}, "opt_level": "O1", "root": "{}"}}"#,
         root.display()
     );
-    let answer = tool::machine(&osprey_cpu_lib::Cpu, &ask).unwrap();
+    let answer = tool::machine(&aerie_cpu_lib::Cpu, &ask).unwrap();
     member_text(&answer, "tools_absent")
         .is_none()
         .then_some(answer)
@@ -54,11 +54,11 @@ fn device_machine(root: &Path) -> String {
     static NAMED: std::sync::Once = std::sync::Once::new();
     NAMED.call_once(|| std::env::set_var("HAWK_NVCC", tools.join("nvcc")));
     let ask = r#"{"target": "cuda", "options": {"arch": "sm_61"}, "opt_level": ""}"#;
-    tool::machine(&osprey_cuda_lib::Cuda, ask).unwrap()
+    tool::machine(&aerie_cuda_lib::Cuda, ask).unwrap()
 }
 
 /// The answer of a build of the unit `k` by `library` with the text `text` on `machine`.
-fn built<B: osprey_lowering::backend::Backend + Default>(
+fn built<B: aerie_lowering::backend::Backend + Default>(
     library: &B,
     machine: &str,
     text: &str,
@@ -98,15 +98,15 @@ fn a_unit_with_a_device_image_defines_it_under_the_symbols_its_meta_names() {
     let device = device_machine(&root);
     let parts = format!(
         "[{},{}]",
-        built(&osprey_cpu_lib::Cpu, &host, HOST_UNIT, &root),
+        built(&aerie_cpu_lib::Cpu, &host, HOST_UNIT, &root),
         built(
-            &osprey_cuda_lib::Cuda,
+            &aerie_cuda_lib::Cuda,
             &device,
             "__global__ void k() {}",
             &root
         )
     );
-    let linked = tool::link(&osprey_cpu_lib::Cpu, &parts, SET, "with_image.so", &root).unwrap();
+    let linked = tool::link(&aerie_cpu_lib::Cpu, &parts, SET, "with_image.so", &root).unwrap();
     let library = member_text(&linked, "library").unwrap();
     let (image, size) = image_symbols("k");
     let defined = defined_symbols(&library);
@@ -136,8 +136,8 @@ fn a_host_only_unit_defines_no_device_image() {
     let Some(host) = host_machine(&root) else {
         return common::skipped(None, "the machine has no host compiler");
     };
-    let parts = format!("[{}]", built(&osprey_cpu_lib::Cpu, &host, HOST_UNIT, &root));
-    let linked = tool::link(&osprey_cpu_lib::Cpu, &parts, SET, "without_image.so", &root).unwrap();
+    let parts = format!("[{}]", built(&aerie_cpu_lib::Cpu, &host, HOST_UNIT, &root));
+    let linked = tool::link(&aerie_cpu_lib::Cpu, &parts, SET, "without_image.so", &root).unwrap();
     let (image, size) = image_symbols("k");
     let defined = defined_symbols(&member_text(&linked, "library").unwrap());
     assert!(
@@ -161,10 +161,10 @@ fn a_set_of_device_units_alone_is_linked_by_the_device_library() {
     );
     let parts = format!(
         "[{}]",
-        tool::build(&osprey_cuda_lib::Cuda, &request, &root).unwrap()
+        tool::build(&aerie_cuda_lib::Cuda, &request, &root).unwrap()
     );
     let set = "#include \"plugin/gref_layout.h\"\nextern \"C\" int s() { return WIDTH; }\n";
-    let linked = tool::link(&osprey_cuda_lib::Cuda, &parts, set, "alone.so", &root).unwrap();
+    let linked = tool::link(&aerie_cuda_lib::Cuda, &parts, set, "alone.so", &root).unwrap();
     let defined = defined_symbols(&member_text(&linked, "library").unwrap());
     let (image, size) = image_symbols("k");
     assert!(
@@ -173,7 +173,7 @@ fn a_set_of_device_units_alone_is_linked_by_the_device_library() {
             .all(|name| defined.iter().any(|d| d == name)),
         "{defined:?}"
     );
-    let why = tool::link(&osprey_cpu_lib::Cpu, &parts, set, "refused.so", &root).unwrap_err();
+    let why = tool::link(&aerie_cpu_lib::Cpu, &parts, set, "refused.so", &root).unwrap_err();
     assert!(
         why.message.contains("no part holds a host object"),
         "{}",

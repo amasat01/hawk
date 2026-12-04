@@ -1,0 +1,15 @@
+[package]
+name = "aerie_cpu_door"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+build = "build.rs"
+
+[lib]
+# the loadable object of the cpu AERIE: libaerie_cpu.dylib / .so
+name = "aerie_cpu"
+crate-type = ["cdylib"]
+
+[dependencies]
+aerie_lowering = { path = "../../components/lowering" }
+aerie_cpu_lib = { package = "aerie_cpu", path = ".." }

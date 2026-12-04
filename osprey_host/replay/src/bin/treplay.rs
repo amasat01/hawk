@@ -3,12 +3,12 @@
 //! compared with the recorded one, and the unit's text is rendered by the writer crate and compared with the recorded text.
 #![warn(missing_docs)]
 #![warn(clippy::missing_docs_in_private_items)]
+use aerie_lowering::facts;
 use aether_writers::contract::old::typed_of;
 use aether_writers::contract::types::{Isa, Machine, Target, Unit};
 use aether_writers::contract::{Contract, Json};
 use aether_writers::refuse::Refusal;
 use aether_writers::{cuda_render, entry_body, host_render, RxCtx};
-use osprey_lowering::facts;
 use raptor_ir::door::rx_ctx_new;
 use raptor_ir::record::Ctx;
 use raptor_support::corpus::replay_ctx;
@@ -223,7 +223,7 @@ fn find<'a>(json: &'a Json, key: &str) -> Option<&'a Json> {
 fn recorded_machine(
     unit: &Unit,
     contract: &Contract,
-) -> (osprey_cpu_lib::host_state::Stated, &'static str) {
+) -> (aerie_cpu_lib::host_state::Stated, &'static str) {
     let isa = unit.machine.isa.as_ref().map(|isa| match isa {
         Isa::Arm64 => "arm64".to_string(),
         Isa::X86_64 => "x86_64".to_string(),
@@ -231,7 +231,7 @@ fn recorded_machine(
     let host_profile = find(&contract.0, "host_profile").and_then(Json::str);
     let gcc = matches!(find(&contract.0, "arm64_gcc"), Some(Json::Bool(true)))
         || (isa.as_deref() == Some("x86_64") && host_profile.is_some_and(|p| p.contains("vector")));
-    let stated = osprey_cpu_lib::host_state::Stated {
+    let stated = aerie_cpu_lib::host_state::Stated {
         isa,
         vector_isa: find(&contract.0, "vector_isa")
             .and_then(Json::str)
@@ -248,13 +248,13 @@ fn recorded_machine(
 /// the `machine` of the unit's own JSON, which is read back.
 fn facts_machine(unit: &Unit, contract: &Contract) -> Result<Machine, String> {
     let (stated, compiler) = recorded_machine(unit, contract);
-    let dir = std::path::Path::new(osprey_replay::CPU_FACTS);
+    let dir = std::path::Path::new(aerie_replay::CPU_FACTS);
     let answer = facts::answer(
         dir,
-        &osprey_cpu_lib::Cpu,
+        &aerie_cpu_lib::Cpu,
         compiler,
         &[],
-        &osprey_cpu_lib::host_state::probe(),
+        &aerie_cpu_lib::host_state::probe(),
         &stated,
     )
     .map_err(String::from)?;

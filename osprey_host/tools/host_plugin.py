@@ -198,7 +198,7 @@ def render(ctx, library, unit, timing=None):
     mirror and dump ("mirror_dump").
     """
     started = time.perf_counter()
-    mirror = _osprey().Ctx()
+    mirror = _aerie().Ctx()
     sm.declare(mirror, sm.manifests(unit.inputs))
     nodes = sm.mirror(mirror, unit.inputs)
     dump = mirror.dump(nodes)
@@ -218,10 +218,10 @@ def render(ctx, library, unit, timing=None):
     return text, body, entry, json.loads(meta)
 
 
-def _osprey():
-    import _osprey
+def _aerie():
+    import _aerie
 
-    return _osprey
+    return _aerie
 
 
 # ---------------------------------------------------------------- the live plugin
@@ -584,7 +584,7 @@ def pytest_configure(config):
             kroute.clear()
         kroute.install(_LIB)
         return
-    ctx = _osprey().Ctx()
+    ctx = _aerie().Ctx()
     _state["ctx"], _state["lib"] = ctx, ctx.backend_open(_LIB)
     _state["identity"] = ctx.backend_identity(_state["lib"])
     tp._install_facts()

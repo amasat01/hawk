@@ -1,4 +1,4 @@
-//! The handle an OSPREY holds: its tool table, its embedded header trees and the environment it was started in; and the two
+//! The handle an AERIE holds: its tool table, its embedded header trees and the environment it was started in; and the two
 //! door functions that need no compile, `machine` and `state`.
 use crate::discover::{self, Answers, Env, Machine};
 use crate::headers::HeaderTree;
@@ -13,12 +13,12 @@ use rcore::sha256;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-/// The tool side of one OSPREY.
+/// The tool side of one AERIE.
 #[derive(Debug)]
 pub struct Toolkit {
-    /// The OSPREY's table: `tools` (see [`discover`]), and optionally `process_env` and `limits`.
+    /// The AERIE's table: `tools` (see [`discover`]), and optionally `process_env` and `limits`.
     pub(crate) spec: J,
-    /// The header trees the OSPREY embeds.
+    /// The header trees the AERIE embeds.
     pub(crate) trees: Vec<HeaderTree>,
     /// The environment the discovery and the tools run in.
     pub(crate) env: Env,
@@ -35,7 +35,7 @@ pub struct Toolkit {
 }
 
 impl Toolkit {
-    /// A toolkit from the OSPREY's table (JSON text), its embedded trees and the environment to read.
+    /// A toolkit from the AERIE's table (JSON text), its embedded trees and the environment to read.
     ///
     /// # Errors
     /// Refuses with a [`Refusal`](crate::refusal::Refusal) that names what is wrong with the request or the tool.

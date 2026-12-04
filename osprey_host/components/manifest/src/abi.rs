@@ -73,7 +73,7 @@ pub unsafe extern "C" fn omf_roster(
     write(read(folders).and_then(roster::of_folders), buf, cap, len)
 }
 
-/// The OSPREY that serves a target, over a roster ([`roster::serving`]).
+/// The AERIE that serves a target, over a roster ([`roster::serving`]).
 ///
 /// # Safety
 /// `roster` and `target` are NUL-terminated strings; `buf` holds `cap` bytes; `len` is valid.

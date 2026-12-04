@@ -20,8 +20,8 @@ const MACHINE_WORDS: [&str; 12] = [
 const PIECES: [&str; 5] = [
     "components/lowering/src",
     "components/toolkit/src",
-    "osprey_cpu/src",
-    "osprey_cuda/src",
+    "aerie_cpu/src",
+    "aerie_cuda/src",
     "../raptor/rs/wings/src",
 ];
 

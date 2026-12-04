@@ -1,13 +1,13 @@
 [package]
-name = "osprey_replay"
+name = "aerie_replay"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
-osprey_lowering = { path = "../components/lowering" }
-osprey_cpu = { path = "../osprey_cpu" }
-osprey_cuda = { path = "../osprey_cuda" }
+aerie_lowering = { path = "../components/lowering" }
+aerie_cpu = { path = "../aerie_cpu" }
+aerie_cuda = { path = "../aerie_cuda" }
 raptor_ir = { path = "../../raptor/rs/ir" }
 rcore = { path = "../../raptor/rs/core" }
 raptor_wings = { path = "../../raptor/rs/wings" }

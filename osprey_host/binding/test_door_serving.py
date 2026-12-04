@@ -6,7 +6,7 @@ place, and `doors_made` the doors made so far. The binding keeps a door with its
 
 import gc
 
-import _osprey as o
+import _aerie as o
 
 
 def run(done, raises, not_run, backends):

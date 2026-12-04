@@ -1,6 +1,6 @@
 //! The facts oracle: the machine record the converter derives from every recorded host unit of the two newest recordings equals
 //! the facts answer for the machine that recording states (its instruction set, cache sizes and host profile), so the rules of
-//! the cards are what is tested. Runs only where the recordings are found (`OSPREY_CORPUS`, else the folder beside the clones).
+//! the cards are what is tested. Runs only where the recordings are found (`AERIE_CORPUS`, else the folder beside the clones).
 #![cfg(feature = "old-contract")]
 mod common;
 use std::path::PathBuf;
@@ -8,14 +8,14 @@ use std::process::Command;
 
 /// The replay tool's report on the recording `name`, or none when the recording is not there.
 fn report(name: &str) -> Option<String> {
-    let corpus = std::env::var("OSPREY_CORPUS").map_or_else(
+    let corpus = std::env::var("AERIE_CORPUS").map_or_else(
         |_| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus"),
         PathBuf::from,
     );
     let texts = corpus.join(name).join("texts.jsonl");
     if !texts.exists() {
         common::skipped(
-            Some("OSPREY_CORPUS"),
+            Some("AERIE_CORPUS"),
             &format!("no recording at {}", texts.display()),
         );
         return None;

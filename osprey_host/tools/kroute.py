@@ -620,7 +620,7 @@ def _plan(c, kernel, name, smode, targets):
         raise Unbuildable("no spec")
     enc = c["enc"]
     inputs = {"nodes": list(enc.nodes), "kinds": list(enc.kinds), "objs": list(enc.objs)}
-    mirror = _osprey().Ctx()
+    mirror = _aerie().Ctx()
     sm.declare(mirror, sm.manifests(inputs))
     dump = mirror.dump(sm.mirror(mirror, inputs))
     dialects = "".join(m + "\n" + k + "\n" for m, k in sm.manifests(inputs))
@@ -688,10 +688,10 @@ def _plan(c, kernel, name, smode, targets):
     return plan
 
 
-def _osprey():
-    import _osprey
+def _aerie():
+    import _aerie
 
-    return _osprey
+    return _aerie
 
 
 # ------------------------------------------------------------------ the seams
@@ -864,7 +864,7 @@ def install(lib_path):
         None,
     )
     _S["k6"] = k6
-    _S["ctx"] = _osprey().Ctx()
+    _S["ctx"] = _aerie().Ctx()
     _S["lib"] = _S["ctx"].backend_open(lib_path)
     k6._ON = True
     bundle.lower = _wrap_lower(bundle.lower)

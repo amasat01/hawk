@@ -14,7 +14,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-import _osprey as o
+import _aerie as o
 
 jax.config.update("jax_enable_x64", True)
 
@@ -22,7 +22,7 @@ EXT = "dylib" if sys.platform == "darwin" else "so"
 FIXTURE = os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "build", f"libfixture_unit.{EXT}"
 )
-TARGET = "osprey_launch_recipe"
+TARGET = "aerie_launch_recipe"
 EPS = np.finfo(np.float64).eps
 N = 1000
 

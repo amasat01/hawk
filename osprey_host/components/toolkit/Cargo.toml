@@ -3,7 +3,7 @@ name = "toolkit"
 version = "0.0.1"
 edition = "2021"
 license = "Apache-2.0"
-description = "The tool side of an OSPREY: tool discovery, a content-addressed store, header serving, compiler runs and links."
+description = "The tool side of an AERIE: tool discovery, a content-addressed store, header serving, compiler runs and links."
 
 [dependencies]
 # the JSON reader and the sha256 the other crates of the tree already use; nothing is added to the tree

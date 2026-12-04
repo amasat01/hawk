@@ -32,9 +32,9 @@ def written(record, ctx, library):
 
 def pick(corpus, count, out):
     """Write the picklist of the largest host units the library writes identically."""
-    import _osprey
+    import _aerie
 
-    ctx = _osprey.Ctx()
+    ctx = _aerie.Ctx()
     library = ctx.backend_open(os.environ["HOST_LIB"])
     rows = []
     with open(corpus) as handle:

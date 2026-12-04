@@ -1,13 +1,13 @@
 # Door additions for the tool side (crate `components/toolkit`)
 
-Authority: handover to the lead | Consumed by: the lead, when wiring the toolkit into each OSPREY after the split | Archive condition: the four
-entries are in `osprey.h`, the loader, the binding and both OSPREYs, and the gate is green.
+Authority: handover to the lead | Consumed by: the lead, when wiring the toolkit into each AERIE after the split | Archive condition: the four
+entries are in `aerie.h`, the loader, the binding and both AERIEs, and the gate is green.
 
-The call shapes a CALLER uses are those of `include/osprey.h` (the caller states a target, options, a level and a cache root, and hands the machine answer back as given); the requests described below are what the library composes from them for the toolkit. The engine is `toolkit::Toolkit` (crate `components/toolkit`, dependency `rcore` only, which is already in the tree). An OSPREY makes
+The call shapes a CALLER uses are those of `include/aerie.h` (the caller states a target, options, a level and a cache root, and hands the machine answer back as given); the requests described below are what the library composes from them for the toolkit. The engine is `toolkit::Toolkit` (crate `components/toolkit`, dependency `rcore` only, which is already in the tree). An AERIE makes
 one `Toolkit` from its tool table (JSON), its embedded header trees and the process environment, and its four door entries call
-`machine`, `build`, `link` and `state` on it. Every difference between OSPREYs is in the three inputs.
+`machine`, `build`, `link` and `state` on it. Every difference between AERIEs is in the three inputs.
 
-## 1. C declarations (header `osprey.h`; bumps `OB_ABI` by one)
+## 1. C declarations (header `aerie.h`; bumps `OB_ABI` by one)
 
 Four fields are appended to `ob_table`, in this order, after `card`:
 
@@ -22,9 +22,9 @@ and four loader functions, written like `ob_set_text` (JSON in and out, `RX_TRUN
 refusal reads in `rx_last_error(ctx)`, its text starting with the refusal kind name and a colon):
 
 ```c
-/* The machine the OSPREY's tools run on. ask is JSON: {"key_terms": [text...], "host": bool, "root": <store root>?, "device_arch":
+/* The machine the AERIE's tools run on. ask is JSON: {"key_terms": [text...], "host": bool, "root": <store root>?, "device_arch":
    <pin>?, "reserved_names": {"prelude": <the unit's include block>}?, "witnesses": [<witness>...]?}. key_terms are the texts the key
-   must cover beyond what the machine states (the OSPREY's facts identity and flags); host asks for the host's own facts
+   must cover beyond what the machine states (the AERIE's facts identity and flags); host asks for the host's own facts
    (architecture, vector instruction set, cache sizes, a processor digest); root is the store root, needed by the facts that serve a header
    tree or keep a verdict (reserved_names, witnesses); device_arch is a pin. A witness is {"name", "source", "source_suffix"?,
    "compile": [argv template], "link": [argv template], "exit_verdicts": {"<exit code>": "<verdict word>"}, "timeout": seconds}.
@@ -40,7 +40,7 @@ refusal reads in `rx_last_error(ctx)`, its text starting with the refusal kind n
    preprocess that fails and a missing root are refusals. */
 int ob_machine(rx_ctx* ctx, ob_backend* lib, const char* ask, char* buf, size_t cap, size_t* len);
 
-/* Builds one unit: runs the OSPREY's tool on the text under the instructions the request states, through the store under root (a
+/* Builds one unit: runs the AERIE's tool on the text under the instructions the request states, through the store under root (a
    folder; created when missing). unit is JSON (section 3). Answer: {"files": {"output": <path>}, "key": <hex>, "hit": bool,
    "figures": {...}, "report": {"argv": [...], "seconds": n, "elf": bool}}. A
    second call for the same unit on the same machine runs no tool and answers "hit": true. */
@@ -67,11 +67,11 @@ template), so the set text is compiled and cached like any unit.
 `ctx_free`. `ob_build` and `ob_link` take a length with the JSON because the request carries source text; `ob_machine` and `ob_state`
 take NUL-terminated text. The binding's generator adds the four names to its list, as for the existing `ob_*` functions.
 
-## 2. Glue in each OSPREY (`src/lib.rs`, the same text in both)
+## 2. Glue in each AERIE (`src/lib.rs`, the same text in both)
 
 ```rust
 mod trees { include!(concat!(env!("OUT_DIR"), "/trees.rs")); }   // pub const TREES, from build.rs (section 4)
-const TOOL_TABLE: &str = include_str!("../facts/tools.json");    // the OSPREY's own table (section 5)
+const TOOL_TABLE: &str = include_str!("../facts/tools.json");    // the AERIE's own table (section 5)
 
 static TOOLKIT: OnceLock<Result<Toolkit, Refusal>> = OnceLock::new();
 
@@ -107,7 +107,7 @@ extern "C" fn build(ctx: *mut Ctx, unit: *const c_char, n: usize, root: *const c
 ```
 
 `bytes_arg` is the existing `set_text` slice-to-UTF-8 step made a function (`std::slice::from_raw_parts` over `n` bytes, refused when
-not UTF-8). The four entries are listed in the `OspreyV1` table the library returns. `Refusal` is `Clone`, so the one-time failure of
+not UTF-8). The four entries are listed in the `AerieV1` table the library returns. `Refusal` is `Clone`, so the one-time failure of
 `Toolkit::new` (a table that does not parse) is the answer of every call.
 
 ## 3. The unit request (`ob_build`) and the places a template may use
@@ -116,8 +116,8 @@ JSON members: `name` (names the files), `text`, `template` (the argv, as the fac
 place that is a whole element of the template stands for one element per item), `extra` (appended after the template), `key_terms`
 (texts the key covers: target, mode, profile, optimisation level, C library, processor digest; the library's answers state them),
 `keep_source` (publish the source text beside the output; the answer's `files.source`), `source_suffix` (default `.cpp`), `output_suffix` (default `.o`), `figures` (the grammar of the figures to read from the tool's
-output; the grammars a backend registers are the ones that exist), `places` ({"{include:facts}": "<text>"} for a place the OSPREY fills itself),
-`as` ({"compiler": "host_compiler"}: the place `{compiler}` is the tool the table calls `host_compiler`; a link of a device OSPREY
+output; the grammars a backend registers are the ones that exist), `places` ({"{include:facts}": "<text>"} for a place the AERIE fills itself),
+`as` ({"compiler": "host_compiler"}: the place `{compiler}` is the tool the table calls `host_compiler`; a link of a device AERIE
 needs it), and `runtime` ({"options": [text with places...], "target": <image kind>, "headers": [tree names]}): the in-process compile used when the machine has no offline compiler (`stated.runtime` present); the unit's `template` is used when the tool exists. `figures` also knows `image_resources`: the register and frame figures read off an ELF image (no tool, no device).
 
 Places: `{<tool>}` for each tool of the table, `{source}`, `{output}` / `{object}`, `{depfile}`, `{include:<tree>}` (the served folder
@@ -126,9 +126,9 @@ text, the template as given, the lists, the extras, the key terms, the identity 
 each tree it includes; it does not cover the paths the argv is filled with.
 
 The header shape of the facts maps to trees: `roots` -> two trees named `aether` and `eagle`; `served` -> one tree named `served`;
-`{include:facts}` -> a tree named `facts`; `{include:door}` -> a tree named `door`. The OSPREY embeds the trees its templates name.
+`{include:facts}` -> a tree named `facts`; `{include:door}` -> a tree named `door`. The AERIE embeds the trees its templates name.
 
-## 4. Embedding the trees (`build.rs` of each OSPREY)
+## 4. Embedding the trees (`build.rs` of each AERIE)
 
 ```toml
 [build-dependencies]
@@ -139,7 +139,7 @@ toolkit = { path = "../toolkit" }          # components/toolkit
 fn main() {
     let out = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("trees.rs");
     toolkit::embed::write_table(
-        &[("aether", "OSPREY_AETHER_HEADERS"), ("eagle", "OSPREY_EAGLE_HEADERS"), ("facts", "OSPREY_FACTS_HEADERS")],
+        &[("aether", "AERIE_AETHER_HEADERS"), ("eagle", "AERIE_EAGLE_HEADERS"), ("facts", "AERIE_FACTS_HEADERS")],
         &out,
     ).unwrap_or_else(|e| panic!("{e}"));
 }
@@ -148,7 +148,7 @@ fn main() {
 The environment variables name the folders at ITS build; the build refuses by name when one is unset. The generated source holds
 the bytes (`include_bytes!`); a served tree is written once under `<root>/headers/<digest>` and the digest is a key term.
 
-## 5. The tool table (`facts/tools.json` of each OSPREY; data only)
+## 5. The tool table (`facts/tools.json` of each AERIE; data only)
 
 `{"tools": {name: {"rules": [...], "fix": "<how to put the tool in place>", "identity_args": ["--version"], "probes": [...]}},
 "process_env": {...}, "limits": {...}}`; tools are found in the table's order and a tool may use an earlier one.

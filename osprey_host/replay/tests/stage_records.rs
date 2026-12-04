@@ -1,7 +1,7 @@
 //! The meta records of recorded split kernels: each stage's sum cells name the planes that compensate their rows, every
 //! sample-count slot is the unsigned 32-bit the runtime passes, and the classify unit of a segmented group with a static selector
 //! holds a dispatch record of its own. Each kernel is replayed from its recorded call and the C source of its meta is read.
-//! Runs where the recordings are found (`OSPREY_CORPUS`, else the folder beside the clones); otherwise it skips with a line.
+//! Runs where the recordings are found (`AERIE_CORPUS`, else the folder beside the clones); otherwise it skips with a line.
 #![cfg(feature = "old-contract")]
 mod common;
 use std::path::PathBuf;
@@ -20,14 +20,14 @@ struct Emitted {
 /// Replays the recorded call of `recording` whose line holds `test` and every text of `units`, and reads the C source of the meta
 /// of its kernel `kernel`; none when the recording is not there.
 fn emit(recording: &str, test: &str, units: &[&str], kernel: &str) -> Option<Emitted> {
-    let corpus = std::env::var("OSPREY_CORPUS").map_or_else(
+    let corpus = std::env::var("AERIE_CORPUS").map_or_else(
         |_| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus"),
         PathBuf::from,
     );
     let folder = corpus.join(recording);
     if !folder.exists() {
         common::skipped(
-            Some("OSPREY_CORPUS"),
+            Some("AERIE_CORPUS"),
             &format!("no recording at {}", folder.display()),
         );
         return None;
@@ -50,7 +50,7 @@ fn emit(recording: &str, test: &str, units: &[&str], kernel: &str) -> Option<Emi
         }
     }
     let id = id.unwrap_or_else(|| panic!("no recorded call of {kernel} for {test}"));
-    let dir = std::env::temp_dir().join(format!("osprey_stage_records_{kernel}"));
+    let dir = std::env::temp_dir().join(format!("aerie_stage_records_{kernel}"));
     std::fs::create_dir_all(&dir).unwrap();
     let run = Command::new(env!("CARGO_BIN_EXE_kreplay"))
         .arg(&folder)
@@ -79,9 +79,9 @@ fn meta_source(recording: &str, test: &str, units: &[&str], kernel: &str) -> Opt
 
 /// The include root of the runtime's door headers, when the environment names it.
 fn door_dir() -> Option<PathBuf> {
-    let dir = std::env::var_os("OSPREY_EAGLE_SRC").map(PathBuf::from);
+    let dir = std::env::var_os("AERIE_EAGLE_SRC").map(PathBuf::from);
     if dir.is_none() {
-        common::skipped(Some("OSPREY_EAGLE_SRC"), "OSPREY_EAGLE_SRC is not set");
+        common::skipped(Some("AERIE_EAGLE_SRC"), "AERIE_EAGLE_SRC is not set");
     }
     dir
 }

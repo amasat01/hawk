@@ -3,6 +3,83 @@
 version = 4
 
 [[package]]
+name = "aerie_cpu"
+version = "0.0.1"
+dependencies = [
+ "aerie_lowering",
+ "aether_writers",
+ "raptor_ir",
+ "raptor_wings",
+ "rcore",
+ "toolkit",
+]
+
+[[package]]
+name = "aerie_cpu_door"
+version = "0.0.1"
+dependencies = [
+ "aerie_cpu",
+ "aerie_lowering",
+]
+
+[[package]]
+name = "aerie_cuda"
+version = "0.0.1"
+dependencies = [
+ "aerie_lowering",
+ "aether_writers",
+ "raptor_ir",
+ "raptor_wings",
+ "rcore",
+ "toolkit",
+]
+
+[[package]]
+name = "aerie_cuda_door"
+version = "0.0.1"
+dependencies = [
+ "aerie_cuda",
+ "aerie_lowering",
+]
+
+[[package]]
+name = "aerie_gen"
+version = "0.0.0"
+
+[[package]]
+name = "aerie_lowering"
+version = "0.0.1"
+dependencies = [
+ "aether_raise",
+ "aether_writers",
+ "raptor_ir",
+ "raptor_wings",
+ "rcore",
+ "toolkit",
+]
+
+[[package]]
+name = "aerie_manifest"
+version = "0.0.1"
+dependencies = [
+ "rcore",
+]
+
+[[package]]
+name = "aerie_replay"
+version = "0.0.1"
+dependencies = [
+ "aerie_cpu",
+ "aerie_cuda",
+ "aerie_lowering",
+ "aether_writers",
+ "raptor_ir",
+ "raptor_support",
+ "raptor_wings",
+ "rcore",
+]
+
+[[package]]
 name = "aether_raise"
 version = "0.1.0"
 dependencies = [
@@ -16,83 +93,6 @@ version = "0.1.0"
 [[package]]
 name = "aether_writers"
 version = "0.0.1"
-
-[[package]]
-name = "osprey_cpu"
-version = "0.0.1"
-dependencies = [
- "aether_writers",
- "osprey_lowering",
- "raptor_ir",
- "raptor_wings",
- "rcore",
- "toolkit",
-]
-
-[[package]]
-name = "osprey_cpu_door"
-version = "0.0.1"
-dependencies = [
- "osprey_cpu",
- "osprey_lowering",
-]
-
-[[package]]
-name = "osprey_cuda"
-version = "0.0.1"
-dependencies = [
- "aether_writers",
- "osprey_lowering",
- "raptor_ir",
- "raptor_wings",
- "rcore",
- "toolkit",
-]
-
-[[package]]
-name = "osprey_cuda_door"
-version = "0.0.1"
-dependencies = [
- "osprey_cuda",
- "osprey_lowering",
-]
-
-[[package]]
-name = "osprey_gen"
-version = "0.0.0"
-
-[[package]]
-name = "osprey_lowering"
-version = "0.0.1"
-dependencies = [
- "aether_raise",
- "aether_writers",
- "raptor_ir",
- "raptor_wings",
- "rcore",
- "toolkit",
-]
-
-[[package]]
-name = "osprey_manifest"
-version = "0.0.1"
-dependencies = [
- "rcore",
-]
-
-[[package]]
-name = "osprey_replay"
-version = "0.0.1"
-dependencies = [
- "aether_writers",
- "osprey_cpu",
- "osprey_cuda",
- "osprey_lowering",
- "raptor_ir",
- "raptor_support",
- "raptor_wings",
- "rcore",
-]
 
 [[package]]
 name = "raptor_ir"

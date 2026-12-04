@@ -1,16 +1,16 @@
-"""Writes the three wheels of the OSPREY libraries and checks that they install and are found.
+"""Writes the three wheels of the AERIE libraries and checks that they install and are found.
 
 ``python ci/wheels.py build``: after ``ci/dist.sh`` and ``binding/build.sh``, writes into
-``dist/wheels/`` ``raptor-osprey`` (the binding module ``_osprey`` with the base OSPREY inside,
-tagged for the stable ABI), ``raptor-osprey-cpu`` and ``raptor-osprey-cuda``. The two backend
-wheels hold their folder as package data and an entry point of the group ``hawk.ospreys`` whose
+``dist/wheels/`` ``raptor-aerie`` (the binding module ``_aerie`` with the base AERIE inside,
+tagged for the stable ABI), ``raptor-aerie-cpu`` and ``raptor-aerie-cuda``. The two backend
+wheels hold their folder as package data and an entry point of the group ``hawk.backends`` whose
 value is that folder; they hold no importable module. A backend library may carry a runtime beside
 its entry (the cpu library carries the host runtime): its manifest then states it as ``runtime``
 (``"eagle-door/1"``), the library exports that door's functions, and the binding's ``Door`` is made
 from the opened backend; a library whose manifest states none carries none.
 ``python ci/wheels.py check <version>``: run by the interpreter of an environment holding only
 these wheels, from outside the tree; asserts that each of the three is installed once, at
-``<version>``, and brings no module but ``_osprey``; imports ``_osprey``, opens every folder the
+``<version>``, and brings no module but ``_aerie``; imports ``_aerie``, opens every folder the
 entry points name and opens the cpu library through the binding.
 
 Version: ``ci/version.sh`` is the one owner of ``0.8.0.dev<N>``. ``ci/dist.sh`` puts it in the
@@ -37,7 +37,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 WHEELS = ROOT / "dist" / "wheels"
-GROUP = "hawk.ospreys"
+GROUP = "hawk.backends"
 BACKENDS = ("cpu", "cuda")
 # a fixed stamp keeps two builds of the same files byte-identical
 STAMP = (1980, 1, 1, 0, 0, 0)
@@ -51,7 +51,7 @@ def platform_tag() -> str:
 def manifest_version() -> str:
     """Return the family version the manifests state; they must state one."""
     manifests = [
-        json.loads((ROOT / "dist" / f"osprey_{b}" / "osprey.json").read_text()) for b in BACKENDS
+        json.loads((ROOT / "dist" / f"aerie_{b}" / "aerie.json").read_text()) for b in BACKENDS
     ]
     versions = {m["version"] for m in manifests}
     if len(versions) != 1:
@@ -88,7 +88,7 @@ def write_wheel(
     )
     members[f"{info}/WHEEL"] = (
         (
-            "Wheel-Version: 1.0\nGenerator: osprey ci/wheels.py\nRoot-Is-Purelib: false\n"
+            "Wheel-Version: 1.0\nGenerator: aerie ci/wheels.py\nRoot-Is-Purelib: false\n"
             f"Tag: {tag}\n"
         ).encode(),
         0o644,
@@ -113,12 +113,12 @@ def write_wheel(
 
 
 def folder_files(name: str) -> dict:
-    """Return ``{path inside the wheel: file on disk}`` for every file of ``dist/osprey_<name>``."""
-    folder = ROOT / "dist" / f"osprey_{name}"
+    """Return ``{path inside the wheel: file on disk}`` for every file of ``dist/aerie_<name>``."""
+    folder = ROOT / "dist" / f"aerie_{name}"
     if not folder.is_dir():
         raise SystemExit(f"{folder} does not exist; run ci/dist.sh first")
     return {
-        f"osprey_{name}/{path.relative_to(folder).as_posix()}": path
+        f"aerie_{name}/{path.relative_to(folder).as_posix()}": path
         for path in sorted(folder.rglob("*"))
         if path.is_file()
     }
@@ -127,25 +127,25 @@ def folder_files(name: str) -> dict:
 def build(out_dir: Path) -> None:
     """Write the binding wheel and one wheel per backend into ``out_dir``."""
     version = manifest_version()
-    binding = ROOT / "binding" / "build" / "_osprey.abi3.so"
+    binding = ROOT / "binding" / "build" / "_aerie.abi3.so"
     if not binding.is_file():
         raise SystemExit(f"{binding} does not exist; run binding/build.sh first")
     platform = platform_tag()
     built = [
         write_wheel(
             out_dir,
-            "raptor-osprey",
+            "raptor-aerie",
             version,
             f"cp312-abi3-{platform}",
-            {"_osprey.abi3.so": binding},
+            {"_aerie.abi3.so": binding},
         )
     ]
     for name in BACKENDS:
-        entry = f"[{GROUP}]\n{name} = osprey_{name}\n"
+        entry = f"[{GROUP}]\n{name} = aerie_{name}\n"
         built.append(
             write_wheel(
                 out_dir,
-                f"raptor-osprey-{name}",
+                f"raptor-aerie-{name}",
                 version,
                 f"py3-none-{platform}",
                 folder_files(name),
@@ -157,13 +157,13 @@ def build(out_dir: Path) -> None:
 
 
 def check_installed(version: str) -> None:
-    """Refuse unless each wheel is installed once, at ``version``, with no module but ``_osprey``.
+    """Refuse unless each wheel is installed once, at ``version``, with no module but ``_aerie``.
 
     A wheel's files are its RECORD: the binding is one extension file, a backend is a folder of
     data, and nothing ends in ``.py`` or ``.pyc``.
     """
-    allowed = {"_osprey.abi3.so", "osprey_cpu", "osprey_cuda"}
-    for name in ("raptor-osprey", *(f"raptor-osprey-{b}" for b in BACKENDS)):
+    allowed = {"_aerie.abi3.so", "aerie_cpu", "aerie_cuda"}
+    for name in ("raptor-aerie", *(f"raptor-aerie-{b}" for b in BACKENDS)):
         installed = [d for d in importlib.metadata.distributions() if d.metadata["Name"] == name]
         if [d.version for d in installed] != [version]:
             found = [d.version for d in installed]
@@ -175,8 +175,8 @@ def check_installed(version: str) -> None:
 
 
 def check(version: str) -> None:
-    """Check the installed wheels, import ``_osprey``, open each backend and the cpu library."""
-    import _osprey
+    """Check the installed wheels, import ``_aerie``, open each backend and the cpu library."""
+    import _aerie
 
     check_installed(version)
 
@@ -185,22 +185,22 @@ def check(version: str) -> None:
     found = {}
     for point in points:
         folder = Path(point.dist.locate_file(point.value))
-        manifest = json.loads((folder / "osprey.json").read_text())
-        library = folder / f"libosprey_{manifest['name']}.{suffix}"
+        manifest = json.loads((folder / "aerie.json").read_text())
+        library = folder / f"libaerie_{manifest['name']}.{suffix}"
         if not library.is_file():
             raise SystemExit(f"{folder} holds no {library.name}")
         found[point.name] = manifest["name"]
     if found != {b: b for b in BACKENDS}:
         raise SystemExit(f"the entry points of {GROUP} name {found}, expected {list(BACKENDS)}")
-    cpu = Path(importlib.metadata.entry_points(group=GROUP)["cpu"].dist.locate_file("osprey_cpu"))
-    context = _osprey.Ctx()
-    library = context.backend_open(str(cpu / f"libosprey_cpu.{suffix}"))
+    cpu = Path(importlib.metadata.entry_points(group=GROUP)["cpu"].dist.locate_file("aerie_cpu"))
+    context = _aerie.Ctx()
+    library = context.backend_open(str(cpu / f"libaerie_cpu.{suffix}"))
     name = context.backend_name(library)
     context.backend_close(library)
     if name != "cpu":
         raise SystemExit(f"the cpu library names itself {name!r}")
     print(
-        f"checks: _osprey imported from {Path(_osprey.__file__).parent}; opened {sorted(found)}; "
+        f"checks: _aerie imported from {Path(_aerie.__file__).parent}; opened {sorted(found)}; "
         f"version {version}"
     )
 

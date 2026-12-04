@@ -1,5 +1,5 @@
 //! What a backend library states about itself: the one thing the door and the lowering ask of it. The trait is implemented by
-//! the OSPREY crates; this crate never names one, so no branch on the backend exists here.
+//! the AERIE crates; this crate never names one, so no branch on the backend exists here.
 use crate::facts::{CardSet, Failed};
 use crate::lower::card::TargetCards;
 use crate::lower::request::KernelRequest;

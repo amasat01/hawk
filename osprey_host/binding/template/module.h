@@ -1,6 +1,6 @@
 /* Shared declarations of the extension: types and tables, no function bodies. */
-#ifndef OSPREY_MODULE_H
-#define OSPREY_MODULE_H
+#ifndef AERIE_MODULE_H
+#define AERIE_MODULE_H
 #define PY_SSIZE_T_CLEAN
 /* The floor is Python 3.12: the stable ABI of that version, nothing newer. */
 #define Py_LIMITED_API 0x030C0000
@@ -8,7 +8,7 @@
  * header fixes. The empty line keeps the formatter from sorting it below the others. */
 #include <Python.h>
 
-#include "osprey.h"
+#include "aerie.h"
 #include "raptor_ir.h"
 
 typedef struct {
@@ -19,13 +19,13 @@ typedef struct {
     rx_node h;
 } Node;
 
-extern PyTypeObject* osprey_node_type;
+extern PyTypeObject* aerie_node_type;
 /* Makes the exception classes of the three kinds of refusal and adds them to the module (defined in
  * the generated code). */
-int osprey_add_errors(PyObject* module);
-/* Adds the door's types and constants (door.c); after osprey_add_errors. */
-int osprey_add_door(PyObject* module);
-extern PyMethodDef osprey_ctx_methods[];
-extern PyMethodDef osprey_node_methods[];
-extern PyGetSetDef osprey_node_getset[];
+int aerie_add_errors(PyObject* module);
+/* Adds the door's types and constants (door.c); after aerie_add_errors. */
+int aerie_add_door(PyObject* module);
+extern PyMethodDef aerie_ctx_methods[];
+extern PyMethodDef aerie_node_methods[];
+extern PyGetSetDef aerie_node_getset[];
 #endif

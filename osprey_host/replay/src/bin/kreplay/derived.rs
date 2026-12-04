@@ -2,10 +2,10 @@
 //! with the list of derived kernels. The stated facts are converted from the reserved names the old build used (`tape`,
 //! `applied_steps`, `tape_on`, `<time>_0`, `bar_*`, `*_next`): a guess of this proof tool, not a rule of the library.
 use super::*;
+use aerie_lowering::lower::derived::{DerivedFacts, DerivedKernel, TapedPlane};
+use aerie_lowering::lower::events;
+use aerie_lowering::lower::links::LinkFact;
 use meta::{DerivedRole, LinkForm, LinkWhat, SlotRole, WireDtype};
-use osprey_lowering::lower::derived::{DerivedFacts, DerivedKernel, TapedPlane};
-use osprey_lowering::lower::events;
-use osprey_lowering::lower::links::LinkFact;
 
 /// What one set of a call came to.
 enum Built {
@@ -671,7 +671,7 @@ pub fn census(file: &Path, only: Option<&str>, dir: Option<&Path>) -> Totals {
             }
         }
         if let Some((c, _)) = ctx {
-            osprey_host_free(c);
+            aerie_host_free(c);
         }
         let units: Vec<&str> = call_units(&call)
             .iter()
@@ -898,7 +898,7 @@ pub fn event_census(file: &Path) -> Events {
             }
         }
         if let Some((c, _)) = ctx {
-            osprey_host_free(c);
+            aerie_host_free(c);
         }
     }
     tally
@@ -968,7 +968,7 @@ pub fn split_blocks(file: &Path) -> [usize; 3] {
             }
         }
         if let Some((c, _)) = ctx {
-            osprey_host_free(c);
+            aerie_host_free(c);
         }
     }
     [answers, host, device]

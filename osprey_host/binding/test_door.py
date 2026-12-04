@@ -15,7 +15,7 @@ import weakref
 
 import numpy as np
 
-import _osprey as o
+import _aerie as o
 
 EXT = "dylib" if sys.platform == "darwin" else "so"
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -440,7 +440,7 @@ def check_auto_set(door, done, raises):
 
     source = open(os.path.join(HERE, "fixture", "auto_set_meta.c")).read()
     entries = re.findall(r'M\(host_entry, "([^"]+)"\)', source)
-    root = os.environ["OSPREY_EAGLE_SRC"]
+    root = os.environ["AERIE_EAGLE_SRC"]
     # the meta carries no code: the entries are empty functions, and the size block is the one every
     # unit library exports (GRefMirror, ScalarHandle, IntHandle, the index type, the triple)
     stubs = "".join(f"void {name}(void) {{}}\n" for name in entries) + (

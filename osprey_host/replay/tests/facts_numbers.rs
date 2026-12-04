@@ -24,8 +24,8 @@ fn number(facts: &J, group: Option<&str>, key: &str) -> i64 {
 #[test]
 fn the_team_dimension_limit_of_both_libraries_is_4096() {
     for (library, name) in [
-        ("osprey_cpu", "build.json"),
-        ("osprey_cuda", "cuda_build.json"),
+        ("aerie_cpu", "build.json"),
+        ("aerie_cuda", "cuda_build.json"),
     ] {
         assert_eq!(
             number(&facts(library, name), None, "linalg_team_max_dim"),
@@ -37,18 +37,18 @@ fn the_team_dimension_limit_of_both_libraries_is_4096() {
 
 #[test]
 fn the_device_cell_row_is_one_warp_and_the_host_row_a_power_of_two() {
-    let device = facts("osprey_cuda", "cuda_build.json");
+    let device = facts("aerie_cuda", "cuda_build.json");
     assert_eq!(
         number(&device, None, "cells_row"),
         number(&device, None, "warp_size")
     );
-    let row = number(&facts("osprey_cpu", "build.json"), None, "cells_row");
+    let row = number(&facts("aerie_cpu", "build.json"), None, "cells_row");
     assert!(row >= 1 && row & (row - 1) == 0, "{row}");
 }
 
 #[test]
 fn a_device_block_holds_whole_warps_and_at_least_one() {
-    let device = facts("osprey_cuda", "cuda_build.json");
+    let device = facts("aerie_cuda", "cuda_build.json");
     let (block, warp) = (
         number(&device, None, "max_threads_per_block"),
         number(&device, None, "warp_size"),
@@ -60,14 +60,14 @@ fn a_device_block_holds_whole_warps_and_at_least_one() {
 fn the_scatter_chunk_cap_of_both_libraries_is_at_least_one() {
     assert!(
         number(
-            &facts("osprey_cuda", "cuda_build.json"),
+            &facts("aerie_cuda", "cuda_build.json"),
             Some("scatter"),
             "max_chunks"
         ) >= 1
     );
     assert!(
         number(
-            &facts("osprey_cpu", "build.json"),
+            &facts("aerie_cpu", "build.json"),
             None,
             "scatter_max_chunks"
         ) >= 1

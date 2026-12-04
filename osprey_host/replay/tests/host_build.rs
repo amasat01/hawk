@@ -55,12 +55,12 @@ fn stated(row: &Json) -> String {
 
 /// The commands a facts answer states for a recorded line, or why it refused.
 fn asked(row: &Json) -> Result<Json, String> {
-    let dir = osprey_replay::merged_facts();
-    let state = osprey_replay::host_stated(&stated(row)).map_err(String::from)?;
-    let answer = osprey_replay::answer_host(
+    let dir = aerie_replay::merged_facts();
+    let state = aerie_replay::host_stated(&stated(row)).map_err(String::from)?;
+    let answer = aerie_replay::answer_host(
         &dir,
         &identity(row),
-        &osprey_cpu_lib::host_state::probe(),
+        &aerie_cpu_lib::host_state::probe(),
         &state,
     )
     .map_err(String::from)?;
@@ -145,16 +145,16 @@ fn the_commands_of_every_recorded_combination_are_the_old_ones() {
 
 #[test]
 fn a_gcc_release_is_read_from_the_identity_when_none_is_stated() {
-    let dir = osprey_replay::merged_facts();
+    let dir = aerie_replay::merged_facts();
     let state = |witness: &str| {
         let text = format!("{{\"headers\":\"roots\",\"isa\":\"x86_64\",\"vector_isa\":\"avx2\",\"host_profile\":\"native-vector-math\",\"masked_call_witness\":\"{witness}\"}}");
-        osprey_replay::host_stated(&text).unwrap()
+        aerie_replay::host_stated(&text).unwrap()
     };
     let flag = |identity: &str, witness: &str| {
-        let answer = osprey_replay::answer_host(
+        let answer = aerie_replay::answer_host(
             &dir,
             identity,
-            &osprey_cpu_lib::host_state::probe(),
+            &aerie_cpu_lib::host_state::probe(),
             &state(witness),
         )
         .unwrap();
@@ -175,13 +175,13 @@ fn a_gcc_release_is_read_from_the_identity_when_none_is_stated() {
 
 #[test]
 fn headers_are_required_and_closed() {
-    let dir = osprey_replay::merged_facts();
+    let dir = aerie_replay::merged_facts();
     let refusal = |record: &str| -> String {
-        let state = osprey_replay::host_stated(record).unwrap();
-        osprey_replay::answer_host(
+        let state = aerie_replay::host_stated(record).unwrap();
+        aerie_replay::answer_host(
             &dir,
             "c++ || clang version 17.0.1 || 0",
-            &osprey_cpu_lib::host_state::probe(),
+            &aerie_cpu_lib::host_state::probe(),
             &state,
         )
         .map_err(String::from)
@@ -193,12 +193,12 @@ fn headers_are_required_and_closed() {
 
 #[test]
 fn the_unit_and_the_set_compile_each_have_one_place_for_defines() {
-    let state = osprey_replay::host_stated(r#"{"headers":"served"}"#).unwrap();
-    let dir = osprey_replay::merged_facts();
-    let answer = osprey_replay::answer_host(
+    let state = aerie_replay::host_stated(r#"{"headers":"served"}"#).unwrap();
+    let dir = aerie_replay::merged_facts();
+    let answer = aerie_replay::answer_host(
         &dir,
         "c++ || clang version 17.0.1 || 0",
-        &osprey_cpu_lib::host_state::probe(),
+        &aerie_cpu_lib::host_state::probe(),
         &state,
     )
     .unwrap();

@@ -2031,7 +2031,7 @@ static void HostView_dealloc(PyObject* o)
 
 static PyType_Slot host_view_slots[] = { { Py_tp_dealloc, (void*)HostView_dealloc },
     { Py_tp_methods, host_view_methods }, { 0, 0 } };
-static PyType_Spec host_view_spec    = { "_osprey.HostView", sizeof(HostView), 0,
+static PyType_Spec host_view_spec    = { "_aerie.HostView", sizeof(HostView), 0,
     Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE | Py_TPFLAGS_DISALLOW_INSTANTIATION,
     host_view_slots };
 
@@ -3271,11 +3271,11 @@ static void Handle_dealloc(PyObject* o)
 
 static PyType_Slot door_slots[] = { { Py_tp_new, (void*)Door_new },
     { Py_tp_dealloc, (void*)Door_dealloc }, { Py_tp_methods, door_methods }, { 0, 0 } };
-static PyType_Spec door_spec    = { "_osprey.Door", sizeof(Door), 0,
-    Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE, door_slots };
+static PyType_Spec door_spec
+    = { "_aerie.Door", sizeof(Door), 0, Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE, door_slots };
 static PyType_Slot handle_slots[]
     = { { Py_tp_dealloc, (void*)Handle_dealloc }, { Py_tp_getset, handle_getset }, { 0, 0 } };
-static PyType_Spec handle_spec = { "_osprey.Handle", sizeof(Handle), 0,
+static PyType_Spec handle_spec = { "_aerie.Handle", sizeof(Handle), 0,
     Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE | Py_TPFLAGS_DISALLOW_INSTANTIATION,
     handle_slots };
 
@@ -3585,8 +3585,8 @@ static PyMethodDef module_functions[] = { { "launch_target", m_launch_target, ME
     X(EG_GEMM_ACCUMULATE)
 
 /* Adds the Door and Handle types, the door's constants and the digest width to the module; the
- * exception classes must be in it already (osprey_add_errors). */
-int osprey_add_door(PyObject* module)
+ * exception classes must be in it already (aerie_add_errors). */
+int aerie_add_door(PyObject* module)
 {
     static const char* const error_names[3] = { "NotWritten", "BadRequest", "Fault" };
     for (int i = 0; i < 3; i++) {

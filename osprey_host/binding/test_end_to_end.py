@@ -31,11 +31,11 @@ REQUEST = {
 
 
 def library_of(folder):
-    """Return the manifest of an OSPREY folder and the path of the library it holds."""
-    with open(os.path.join(folder, "osprey.json")) as manifest_file:
+    """Return the manifest of an AERIE folder and the path of the library it holds."""
+    with open(os.path.join(folder, "aerie.json")) as manifest_file:
         manifest = json.load(manifest_file)
     ext = "dylib" if sys.platform == "darwin" else "so"
-    return manifest, os.path.join(folder, f"libosprey_{manifest['name']}.{ext}")
+    return manifest, os.path.join(folder, f"libaerie_{manifest['name']}.{ext}")
 
 
 def exported(path):
@@ -150,8 +150,8 @@ def raise_through_the_binding(o, c, lib, root, done, raises):
     The oracle is the digest recorded for the same kernel beside the project; a request that names a
     compiler is refused by name, with its code.
     """
-    aether = os.environ.get("OSPREY_AETHER_SRC")
-    assert aether, "OSPREY_AETHER_SRC names the aether checkout whose example project this raises"
+    aether = os.environ.get("AERIE_AETHER_SRC")
+    assert aether, "AERIE_AETHER_SRC names the aether checkout whose example project this raises"
     tests = os.path.join(aether, "tests", "raise")
     project = os.path.join(tests, "project")
     asked = {
@@ -180,7 +180,7 @@ def raise_through_the_binding(o, c, lib, root, done, raises):
 
 def run(done, o, raises, folders, header_abi, make_nodes):
     """Check the cpu folder end to end and the cuda folder's refusals; folders maps name to path."""
-    work = tempfile.mkdtemp(prefix="osprey_e2e_")
+    work = tempfile.mkdtemp(prefix="aerie_e2e_")
     root = os.path.join(work, "store")
     c = o.Ctx()
     manifest, path = library_of(folders["cpu"])

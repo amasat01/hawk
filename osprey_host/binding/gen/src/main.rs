@@ -20,7 +20,7 @@ const TEMPLATE_ALLOW: [&str; 7] = [
     "Node_new",
     "Node_richcompare",
     "Node_hash",
-    "PyInit__osprey",
+    "PyInit__aerie",
 ];
 const TEMPLATE_RX: [&str; 3] = ["rx_ctx_new", "rx_ctx_free", "rx_abi_version"];
 // the Node surface: python name, door function, getter (true) or method (false). A front end reads back what it made through
@@ -555,7 +555,7 @@ fn wrapper(p: &Proto) -> String {
                 decl += &format!("  PyObject* o_{n}; rx_node a_{n};\n");
                 fmt += "O";
                 refs.push(format!("&o_{n}"));
-                conv += &format!("  if (osprey_handle(s, o_{n}, &a_{n}) < 0) goto done;\n");
+                conv += &format!("  if (aerie_handle(s, o_{n}, &a_{n}) < 0) goto done;\n");
                 args.push(format!("a_{n}"))
             }
             P::WalkIn(n) => {
@@ -583,7 +583,7 @@ fn wrapper(p: &Proto) -> String {
                     &format!("  PyObject* o_{n}; int64_t* a_{n} = NULL; Py_ssize_t l_{l} = 0;\n");
                 fmt += "O";
                 refs.push(format!("&o_{n}"));
-                conv += &format!("  if (osprey_i64s(o_{n}, &a_{n}, &l_{l}) < 0) goto done;\n");
+                conv += &format!("  if (aerie_i64s(o_{n}, &a_{n}, &l_{l}) < 0) goto done;\n");
                 done += &format!("  PyMem_Free(a_{n});\n");
                 args.push(format!("a_{n}"));
                 args.push(format!("(size_t)l_{l}"))
@@ -593,7 +593,7 @@ fn wrapper(p: &Proto) -> String {
                     &format!("  PyObject* o_{n}; rx_node* a_{n} = NULL; Py_ssize_t l_{n} = 0;\n");
                 fmt += "O";
                 refs.push(format!("&o_{n}"));
-                conv += &format!("  if (osprey_nodes(s, o_{n}, &a_{n}, &l_{n}) < 0) goto done;\n");
+                conv += &format!("  if (aerie_nodes(s, o_{n}, &a_{n}, &l_{n}) < 0) goto done;\n");
                 done += &format!("  PyMem_Free(a_{n});\n");
                 args.push(format!("a_{n}"))
             }
@@ -607,7 +607,7 @@ fn wrapper(p: &Proto) -> String {
                 );
                 fmt += "O";
                 refs.push(format!("&o_{n}"));
-                conv += &format!("  if (o_{n} != Py_None) {{ if (osprey_handle(s, o_{n}, &a_{n}) < 0) goto done; p_{n} = &a_{n}; }}\n");
+                conv += &format!("  if (o_{n} != Py_None) {{ if (aerie_handle(s, o_{n}, &a_{n}) < 0) goto done; p_{n} = &a_{n}; }}\n");
                 args.push(format!("p_{n}"))
             }
             P::OptI64(n) => {
@@ -658,22 +658,22 @@ fn wrapper(p: &Proto) -> String {
     };
     let mut tail = String::new();
     match out {
-        None => tail += &format!("  st = {};\n  if (st != RX_OK) {{ osprey_fail(s, st); goto done; }}\n  Py_INCREF(Py_None); res = Py_None;\n", call(&[])),
-        Some(P::OutText) => tail += &format!("  char sb[256]; char* hb = NULL; size_t len = 0;\n  st = {};\n  if (st == RX_TRUNC) {{ hb = PyMem_Malloc(len + 1); if (!hb) {{ PyErr_NoMemory(); goto done; }} st = {}; }}\n  if (st != RX_OK) {{ osprey_fail(s, st); goto done; }}\n  res = PyUnicode_DecodeUTF8(hb ? hb : sb, (Py_ssize_t)len, \"strict\");\n  PyMem_Free(hb);\n", call(&["sb", "sizeof sb", "&len"]), call(&["hb", "len + 1", "&len"])),
+        None => tail += &format!("  st = {};\n  if (st != RX_OK) {{ aerie_fail(s, st); goto done; }}\n  Py_INCREF(Py_None); res = Py_None;\n", call(&[])),
+        Some(P::OutText) => tail += &format!("  char sb[256]; char* hb = NULL; size_t len = 0;\n  st = {};\n  if (st == RX_TRUNC) {{ hb = PyMem_Malloc(len + 1); if (!hb) {{ PyErr_NoMemory(); goto done; }} st = {}; }}\n  if (st != RX_OK) {{ aerie_fail(s, st); goto done; }}\n  res = PyUnicode_DecodeUTF8(hb ? hb : sb, (Py_ssize_t)len, \"strict\");\n  PyMem_Free(hb);\n", call(&["sb", "sizeof sb", "&len"]), call(&["hb", "len + 1", "&len"])),
         Some(P::OutNodes) => {
             let (first, again, made) = if trail {
-                (call(&["sn", "64", "&cnt", "&oc"]), call(&["hn", "cnt", "&cnt", "&oc"]), "Py_BuildValue(\"(NN)\", osprey_node_tuple(s, hn ? hn : sn, cnt), PyBool_FromLong(oc))")
+                (call(&["sn", "64", "&cnt", "&oc"]), call(&["hn", "cnt", "&cnt", "&oc"]), "Py_BuildValue(\"(NN)\", aerie_node_tuple(s, hn ? hn : sn, cnt), PyBool_FromLong(oc))")
             } else {
-                (call(&["sn", "64", "&cnt"]), call(&["hn", "cnt", "&cnt"]), "osprey_node_tuple(s, hn ? hn : sn, cnt)")
+                (call(&["sn", "64", "&cnt"]), call(&["hn", "cnt", "&cnt"]), "aerie_node_tuple(s, hn ? hn : sn, cnt)")
             };
             let flag = if trail { " int oc = 0;" } else { "" };
-            tail += &format!("  rx_node sn[64]; rx_node* hn = NULL; size_t cnt = 0;{flag}\n  st = {first};\n  if (st == RX_TRUNC) {{ hn = PyMem_Malloc((cnt ? cnt : 1) * sizeof(rx_node)); if (!hn) {{ PyErr_NoMemory(); goto done; }} st = {again}; }}\n  if (st != RX_OK) {{ osprey_fail(s, st); PyMem_Free(hn); goto done; }}\n  res = {made};\n  PyMem_Free(hn);\n")
+            tail += &format!("  rx_node sn[64]; rx_node* hn = NULL; size_t cnt = 0;{flag}\n  st = {first};\n  if (st == RX_TRUNC) {{ hn = PyMem_Malloc((cnt ? cnt : 1) * sizeof(rx_node)); if (!hn) {{ PyErr_NoMemory(); goto done; }} st = {again}; }}\n  if (st != RX_OK) {{ aerie_fail(s, st); PyMem_Free(hn); goto done; }}\n  res = {made};\n  PyMem_Free(hn);\n")
         }
-        Some(P::OutCompensated) => tail += &format!("  rw_compensated_target ot; memset(&ot, 0, sizeof ot); char sb[256]; char* hb = NULL; size_t len = 0;\n  st = {};\n  if (st == RX_TRUNC) {{ hb = PyMem_Malloc(len + 1); if (!hb) {{ PyErr_NoMemory(); goto done; }} st = {}; }}\n  if (st != RX_OK) {{ osprey_fail(s, st); PyMem_Free(hb); goto done; }}\n  if (!ot.found) {{ Py_INCREF(Py_None); res = Py_None; }}\n  else res = Py_BuildValue(\"(NN)\", PyUnicode_DecodeUTF8(hb ? hb : sb, (Py_ssize_t)len, \"strict\"), PyBool_FromLong(ot.own_column));\n  PyMem_Free(hb);\n", call(&["&ot", "sb", "sizeof sb", "&len"]), call(&["&ot", "hb", "len + 1", "&len"])),
-        Some(P::OutKeyRun) => tail += &format!("  rw_key_run ok; memset(&ok, 0, sizeof ok);\n  st = {};\n  if (st != RX_OK) {{ osprey_fail(s, st); goto done; }}\n  res = osprey_key_run_tuple(&ok);\n", call(&["&ok"])),
-        Some(P::OutGather) => tail += &format!("  rw_gather og; memset(&og, 0, sizeof og);\n  st = {};\n  if (st != RX_OK) {{ osprey_fail(s, st); goto done; }}\n  res = osprey_gather_tuple(s, &og);\n", call(&["&og"])),
-        Some(P::OutPlaneRows) => tail += &format!("  rw_plane_row sr[16]; rw_plane_row* hr = NULL; size_t cnt = 0;\n  st = {};\n  if (st == RX_TRUNC) {{ hr = PyMem_Malloc((cnt ? cnt : 1) * sizeof(rw_plane_row)); if (!hr) {{ PyErr_NoMemory(); goto done; }} st = {}; }}\n  if (st != RX_OK) {{ osprey_fail(s, st); PyMem_Free(hr); goto done; }}\n  res = osprey_rows_tuple(s, hr ? hr : sr, cnt);\n  PyMem_Free(hr);\n", call(&["sr", "16", "&cnt"]), call(&["hr", "cnt", "&cnt"])),
-        Some(P::OutFlags(list)) => tail += &format!("  int* fl = PyMem_Malloc((l_{list} ? (size_t)l_{list} : 1) * sizeof(int));\n  if (!fl) {{ PyErr_NoMemory(); goto done; }}\n  memset(fl, 0, (l_{list} ? (size_t)l_{list} : 1) * sizeof(int));\n  st = {};\n  if (st != RX_OK) {{ osprey_fail(s, st); PyMem_Free(fl); goto done; }}\n  res = osprey_flags_tuple(fl, (size_t)l_{list});\n  PyMem_Free(fl);\n", call(&["fl"])),
+        Some(P::OutCompensated) => tail += &format!("  rw_compensated_target ot; memset(&ot, 0, sizeof ot); char sb[256]; char* hb = NULL; size_t len = 0;\n  st = {};\n  if (st == RX_TRUNC) {{ hb = PyMem_Malloc(len + 1); if (!hb) {{ PyErr_NoMemory(); goto done; }} st = {}; }}\n  if (st != RX_OK) {{ aerie_fail(s, st); PyMem_Free(hb); goto done; }}\n  if (!ot.found) {{ Py_INCREF(Py_None); res = Py_None; }}\n  else res = Py_BuildValue(\"(NN)\", PyUnicode_DecodeUTF8(hb ? hb : sb, (Py_ssize_t)len, \"strict\"), PyBool_FromLong(ot.own_column));\n  PyMem_Free(hb);\n", call(&["&ot", "sb", "sizeof sb", "&len"]), call(&["&ot", "hb", "len + 1", "&len"])),
+        Some(P::OutKeyRun) => tail += &format!("  rw_key_run ok; memset(&ok, 0, sizeof ok);\n  st = {};\n  if (st != RX_OK) {{ aerie_fail(s, st); goto done; }}\n  res = aerie_key_run_tuple(&ok);\n", call(&["&ok"])),
+        Some(P::OutGather) => tail += &format!("  rw_gather og; memset(&og, 0, sizeof og);\n  st = {};\n  if (st != RX_OK) {{ aerie_fail(s, st); goto done; }}\n  res = aerie_gather_tuple(s, &og);\n", call(&["&og"])),
+        Some(P::OutPlaneRows) => tail += &format!("  rw_plane_row sr[16]; rw_plane_row* hr = NULL; size_t cnt = 0;\n  st = {};\n  if (st == RX_TRUNC) {{ hr = PyMem_Malloc((cnt ? cnt : 1) * sizeof(rw_plane_row)); if (!hr) {{ PyErr_NoMemory(); goto done; }} st = {}; }}\n  if (st != RX_OK) {{ aerie_fail(s, st); PyMem_Free(hr); goto done; }}\n  res = aerie_rows_tuple(s, hr ? hr : sr, cnt);\n  PyMem_Free(hr);\n", call(&["sr", "16", "&cnt"]), call(&["hr", "cnt", "&cnt"])),
+        Some(P::OutFlags(list)) => tail += &format!("  int* fl = PyMem_Malloc((l_{list} ? (size_t)l_{list} : 1) * sizeof(int));\n  if (!fl) {{ PyErr_NoMemory(); goto done; }}\n  memset(fl, 0, (l_{list} ? (size_t)l_{list} : 1) * sizeof(int));\n  st = {};\n  if (st != RX_OK) {{ aerie_fail(s, st); PyMem_Free(fl); goto done; }}\n  res = aerie_flags_tuple(fl, (size_t)l_{list});\n  PyMem_Free(fl);\n", call(&["fl"])),
         Some(P::OutScalars(run)) => {
             let found = run[0].1 == "found";
             let (mut decls, mut extra, mut items) = (String::new(), vec![], String::new());
@@ -686,7 +686,7 @@ fn wrapper(p: &Proto) -> String {
                 }
                 let item = match kind {
                     'i' => format!("PyBool_FromLong(r{k})"),
-                    'n' => format!("(r{k} == UINT32_MAX ? (Py_INCREF(Py_None), Py_None) : osprey_wrap_node(s, r{k}))"),
+                    'n' => format!("(r{k} == UINT32_MAX ? (Py_INCREF(Py_None), Py_None) : aerie_wrap_node(s, r{k}))"),
                     _ => format!("PyLong_FromLongLong((long long)r{k})"),
                 };
                 items += &format!("  PyTuple_SetItem(res, {}, {item}); /* {name} */\n", k - usize::from(found));
@@ -694,25 +694,25 @@ fn wrapper(p: &Proto) -> String {
             let refs: Vec<&str> = extra.iter().map(String::as_str).collect();
             let count = run.len() - usize::from(found);
             let none = if found { "  if (!r0) { Py_INCREF(Py_None); res = Py_None; goto done; }\n" } else { "" };
-            tail += &format!("{decls}\n  st = {};\n  if (st != RX_OK) {{ osprey_fail(s, st); goto done; }}\n{none}  res = PyTuple_New({count});\n  if (!res) goto done;\n{items}", call(&refs));
+            tail += &format!("{decls}\n  st = {};\n  if (st != RX_OK) {{ aerie_fail(s, st); goto done; }}\n{none}  res = PyTuple_New({count});\n  if (!res) goto done;\n{items}", call(&refs));
         }
-        Some(P::OutNodeList) => tail += &format!("  rx_node ob0 = 0; rx_node sn[64]; rx_node* hn = NULL; size_t cnt = 0;\n  st = {};\n  if (st == RX_TRUNC) {{ hn = PyMem_Malloc((cnt ? cnt : 1) * sizeof(rx_node)); if (!hn) {{ PyErr_NoMemory(); goto done; }} st = {}; }}\n  if (st != RX_OK) {{ osprey_fail(s, st); PyMem_Free(hn); goto done; }}\n  res = Py_BuildValue(\"(NN)\", osprey_wrap_node(s, ob0), osprey_node_tuple(s, hn ? hn : sn, cnt));\n  PyMem_Free(hn);\n", call(&["&ob0", "sn", "64", "&cnt"]), call(&["&ob0", "hn", "cnt", "&cnt"])),
-        Some(P::OutNode) => tail += &format!("  rx_node oh = 0;\n  st = {};\n  if (st != RX_OK) {{ osprey_fail(s, st); goto done; }}\n  res = osprey_wrap_node(s, oh);\n", call(&["&oh"])),
-        Some(P::OutInt) => tail += &format!("  int oi = 0;\n  st = {};\n  if (st != RX_OK) {{ osprey_fail(s, st); goto done; }}\n  res = PyBool_FromLong(oi);\n", call(&["&oi"])),
-        Some(P::OutParts) => tail += &format!("  ob_parts parts = {{0}};\n  st = {};\n  if (st != RX_OK) {{ osprey_fail(s, st); goto done; }}\n  res = osprey_parts_tuple(&parts);\n", call(&["&parts"])),
-        Some(P::OutHandle) => tail += &format!("  ob_backend* ob = NULL;\n  st = {};\n  if (st != RX_OK) {{ osprey_fail(s, st); goto done; }}\n  res = PyLong_FromVoidPtr(ob);\n", call(&["&ob"])),
-        Some(P::OutWalk) => tail += &format!("  rx_walk ow = 0;\n  st = {};\n  if (st != RX_OK) {{ osprey_fail(s, st); goto done; }}\n  res = PyLong_FromUnsignedLong(ow);\n", call(&["&ow"])),
-        Some(P::OutCode) => tail += &format!("  int oc = 0;\n  st = {};\n  if (st != RX_OK) {{ osprey_fail(s, st); goto done; }}\n  res = PyLong_FromLong(oc);\n", call(&["&oc"])),
-        Some(P::OutI64) => tail += &format!("  int64_t oi = 0;\n  st = {};\n  if (st != RX_OK) {{ osprey_fail(s, st); goto done; }}\n  res = PyLong_FromLongLong(oi);\n", call(&["&oi"])),
-        Some(P::OutF64) => tail += &format!("  double od = 0;\n  st = {};\n  if (st != RX_OK) {{ osprey_fail(s, st); goto done; }}\n  res = PyFloat_FromDouble(od);\n", call(&["&od"])),
-        Some(P::OutType) => tail += &format!("  rx_type ot; memset(&ot, 0, sizeof ot);\n  st = {};\n  if (st != RX_OK) {{ osprey_fail(s, st); goto done; }}\n  res = osprey_type_tuple(&ot);\n", call(&["&ot"])),
-        Some(P::OutI64s) => tail += &format!("  int64_t si[64]; int64_t* hi = NULL; size_t cnt = 0;\n  st = {};\n  if (st == RX_TRUNC) {{ hi = PyMem_Malloc((cnt ? cnt : 1) * sizeof(int64_t)); if (!hi) {{ PyErr_NoMemory(); goto done; }} st = {}; }}\n  if (st != RX_OK) {{ osprey_fail(s, st); PyMem_Free(hi); goto done; }}\n  res = osprey_i64_tuple(hi ? hi : si, cnt);\n  PyMem_Free(hi);\n", call(&["si", "64", "&cnt"]), call(&["hi", "cnt", "&cnt"])),
-        Some(P::OutNames) => tail += &format!("  char sb[256]; char* hb = NULL; size_t len = 0, cnt = 0;\n  st = {};\n  if (st == RX_TRUNC) {{ hb = PyMem_Malloc(len + 1); if (!hb) {{ PyErr_NoMemory(); goto done; }} st = {}; }}\n  if (st != RX_OK) {{ osprey_fail(s, st); PyMem_Free(hb); goto done; }}\n  res = osprey_names_tuple(hb ? hb : sb, len);\n  PyMem_Free(hb);\n", call(&["sb", "sizeof sb", "&len", "&cnt"]), call(&["hb", "len + 1", "&len", "&cnt"])),
+        Some(P::OutNodeList) => tail += &format!("  rx_node ob0 = 0; rx_node sn[64]; rx_node* hn = NULL; size_t cnt = 0;\n  st = {};\n  if (st == RX_TRUNC) {{ hn = PyMem_Malloc((cnt ? cnt : 1) * sizeof(rx_node)); if (!hn) {{ PyErr_NoMemory(); goto done; }} st = {}; }}\n  if (st != RX_OK) {{ aerie_fail(s, st); PyMem_Free(hn); goto done; }}\n  res = Py_BuildValue(\"(NN)\", aerie_wrap_node(s, ob0), aerie_node_tuple(s, hn ? hn : sn, cnt));\n  PyMem_Free(hn);\n", call(&["&ob0", "sn", "64", "&cnt"]), call(&["&ob0", "hn", "cnt", "&cnt"])),
+        Some(P::OutNode) => tail += &format!("  rx_node oh = 0;\n  st = {};\n  if (st != RX_OK) {{ aerie_fail(s, st); goto done; }}\n  res = aerie_wrap_node(s, oh);\n", call(&["&oh"])),
+        Some(P::OutInt) => tail += &format!("  int oi = 0;\n  st = {};\n  if (st != RX_OK) {{ aerie_fail(s, st); goto done; }}\n  res = PyBool_FromLong(oi);\n", call(&["&oi"])),
+        Some(P::OutParts) => tail += &format!("  ob_parts parts = {{0}};\n  st = {};\n  if (st != RX_OK) {{ aerie_fail(s, st); goto done; }}\n  res = aerie_parts_tuple(&parts);\n", call(&["&parts"])),
+        Some(P::OutHandle) => tail += &format!("  ob_backend* ob = NULL;\n  st = {};\n  if (st != RX_OK) {{ aerie_fail(s, st); goto done; }}\n  res = PyLong_FromVoidPtr(ob);\n", call(&["&ob"])),
+        Some(P::OutWalk) => tail += &format!("  rx_walk ow = 0;\n  st = {};\n  if (st != RX_OK) {{ aerie_fail(s, st); goto done; }}\n  res = PyLong_FromUnsignedLong(ow);\n", call(&["&ow"])),
+        Some(P::OutCode) => tail += &format!("  int oc = 0;\n  st = {};\n  if (st != RX_OK) {{ aerie_fail(s, st); goto done; }}\n  res = PyLong_FromLong(oc);\n", call(&["&oc"])),
+        Some(P::OutI64) => tail += &format!("  int64_t oi = 0;\n  st = {};\n  if (st != RX_OK) {{ aerie_fail(s, st); goto done; }}\n  res = PyLong_FromLongLong(oi);\n", call(&["&oi"])),
+        Some(P::OutF64) => tail += &format!("  double od = 0;\n  st = {};\n  if (st != RX_OK) {{ aerie_fail(s, st); goto done; }}\n  res = PyFloat_FromDouble(od);\n", call(&["&od"])),
+        Some(P::OutType) => tail += &format!("  rx_type ot; memset(&ot, 0, sizeof ot);\n  st = {};\n  if (st != RX_OK) {{ aerie_fail(s, st); goto done; }}\n  res = aerie_type_tuple(&ot);\n", call(&["&ot"])),
+        Some(P::OutI64s) => tail += &format!("  int64_t si[64]; int64_t* hi = NULL; size_t cnt = 0;\n  st = {};\n  if (st == RX_TRUNC) {{ hi = PyMem_Malloc((cnt ? cnt : 1) * sizeof(int64_t)); if (!hi) {{ PyErr_NoMemory(); goto done; }} st = {}; }}\n  if (st != RX_OK) {{ aerie_fail(s, st); PyMem_Free(hi); goto done; }}\n  res = aerie_i64_tuple(hi ? hi : si, cnt);\n  PyMem_Free(hi);\n", call(&["si", "64", "&cnt"]), call(&["hi", "cnt", "&cnt"])),
+        Some(P::OutNames) => tail += &format!("  char sb[256]; char* hb = NULL; size_t len = 0, cnt = 0;\n  st = {};\n  if (st == RX_TRUNC) {{ hb = PyMem_Malloc(len + 1); if (!hb) {{ PyErr_NoMemory(); goto done; }} st = {}; }}\n  if (st != RX_OK) {{ aerie_fail(s, st); PyMem_Free(hb); goto done; }}\n  res = aerie_names_tuple(hb ? hb : sb, len);\n  PyMem_Free(hb);\n", call(&["sb", "sizeof sb", "&len", "&cnt"]), call(&["hb", "len + 1", "&len", "&cnt"])),
         Some(P::OutPairs) => {
-            let rows = if GROUPED_PAIRS.contains(&p.name.as_str()) { "osprey_grouped_pairs_tuple" } else { "osprey_pairs_tuple" };
-            tail += &format!("  rx_pair sp[16]; rx_pair* hp = NULL; size_t cnt = 0;\n  st = {};\n  if (st == RX_TRUNC) {{ hp = PyMem_Malloc((cnt ? cnt : 1) * sizeof(rx_pair)); if (!hp) {{ PyErr_NoMemory(); goto done; }} st = {}; }}\n  if (st != RX_OK) {{ osprey_fail(s, st); PyMem_Free(hp); goto done; }}\n  res = {rows}(hp ? hp : sp, cnt);\n  PyMem_Free(hp);\n", call(&["sp", "16", "&cnt"]), call(&["hp", "cnt", "&cnt"]), rows = rows);
+            let rows = if GROUPED_PAIRS.contains(&p.name.as_str()) { "aerie_grouped_pairs_tuple" } else { "aerie_pairs_tuple" };
+            tail += &format!("  rx_pair sp[16]; rx_pair* hp = NULL; size_t cnt = 0;\n  st = {};\n  if (st == RX_TRUNC) {{ hp = PyMem_Malloc((cnt ? cnt : 1) * sizeof(rx_pair)); if (!hp) {{ PyErr_NoMemory(); goto done; }} st = {}; }}\n  if (st != RX_OK) {{ aerie_fail(s, st); PyMem_Free(hp); goto done; }}\n  res = {rows}(hp ? hp : sp, cnt);\n  PyMem_Free(hp);\n", call(&["sp", "16", "&cnt"]), call(&["hp", "cnt", "&cnt"]), rows = rows);
         },
-        Some(P::OutChars(n)) => tail += &format!("  char dg[{n}] = {{0}};\n  st = {};\n  if (st != RX_OK) {{ osprey_fail(s, st); goto done; }}\n  res = PyUnicode_FromString(dg);\n", call(&["dg"])),
+        Some(P::OutChars(n)) => tail += &format!("  char dg[{n}] = {{0}};\n  st = {};\n  if (st != RX_OK) {{ aerie_fail(s, st); goto done; }}\n  res = PyUnicode_FromString(dg);\n", call(&["dg"])),
         _ => unreachable!(),
     }
     if p.name.starts_with(ABSENT_READERS) && !CODE_OUTPUTS.contains(&p.name.as_str()) {
@@ -727,8 +727,8 @@ fn wrapper(p: &Proto) -> String {
     let text = format!("/* wrapper: {n} */\n/* {t} */\nstatic PyObject* call_{n}(Ctx* s, PyObject* args) {{\n  PyObject* res = NULL; int st;\n{decl}{parse}{conv}{tail}done:\n{done}  return res;\n}}\nstatic PyObject* m_{n}(PyObject* self, PyObject* args) {{ return call_{n}((Ctx*)self, args); }}\n\n", n = short(&p.name), t = p.text);
     if CODED.contains(&p.name.as_str()) {
         text.replace(
-            "osprey_fail(s, st)",
-            "osprey_fail_lib(s, st, (ob_backend*)(uintptr_t)a_lib)",
+            "aerie_fail(s, st)",
+            "aerie_fail_lib(s, st, (ob_backend*)(uintptr_t)a_lib)",
         )
     } else {
         text
@@ -744,57 +744,57 @@ const PRELUDE: &str = r#"/* Generated by gen from the headers of the door. Do no
 #include <string.h>
 
 /* The exception classes of the three kinds of refusal: a construct not written and a bad request are value errors, a fault is a
-   runtime error. Made at module init by osprey_add_errors; osprey_fail chooses by the door's status. NotWritten has an attribute
+   runtime error. Made at module init by aerie_add_errors; aerie_fail chooses by the door's status. NotWritten has an attribute
    `code` (a str, or None): a code is a promise to callers, who may match on it; the text is not. */
-static PyObject* osprey_errors[3];
+static PyObject* aerie_errors[3];
 
-int osprey_add_errors(PyObject* module) {
+int aerie_add_errors(PyObject* module) {
   static const char* const names[3] = {"NotWritten", "BadRequest", "Fault"};
   PyObject* const bases[3] = {PyExc_ValueError, PyExc_ValueError, PyExc_RuntimeError};
   for (int i = 0; i < 3; i++) {
     char full[40];
-    snprintf(full, sizeof full, "_osprey.%s", names[i]);
+    snprintf(full, sizeof full, "_aerie.%s", names[i]);
     /* NotWritten has a class attribute `code` (None), set on an instance when the refusal has a code. */
     PyObject* members = i == 0 ? Py_BuildValue("{sO}", "code", Py_None) : NULL;
     if (i == 0 && !members) return -1;
-    osprey_errors[i] = PyErr_NewException(full, bases[i], members);
+    aerie_errors[i] = PyErr_NewException(full, bases[i], members);
     Py_XDECREF(members);
-    if (!osprey_errors[i]) return -1;
-    Py_INCREF(osprey_errors[i]);
-    if (PyModule_AddObject(module, names[i], osprey_errors[i]) < 0) return -1;
+    if (!aerie_errors[i]) return -1;
+    Py_INCREF(aerie_errors[i]);
+    if (PyModule_AddObject(module, names[i], aerie_errors[i]) < 0) return -1;
   }
   return 0;
 }
 
 /* Raises NotWritten carrying the code of the refusal: a code is a promise to callers, the text is not. */
-static void osprey_raise_coded(const char* why, const char* code) {
-  PyObject* exc = PyObject_CallFunction(osprey_errors[0], "s", why);
+static void aerie_raise_coded(const char* why, const char* code) {
+  PyObject* exc = PyObject_CallFunction(aerie_errors[0], "s", why);
   PyObject* text = exc ? PyUnicode_FromString(code) : NULL;
-  if (text && PyObject_SetAttrString(exc, "code", text) == 0) PyErr_SetObject(osprey_errors[0], exc);
+  if (text && PyObject_SetAttrString(exc, "code", text) == 0) PyErr_SetObject(aerie_errors[0], exc);
   Py_XDECREF(text);
   Py_XDECREF(exc);
 }
 
-static inline void osprey_fail(Ctx* s, int st);
+static inline void aerie_fail(Ctx* s, int st);
 /* A refusal of the tool side: NotWritten carrying the library's code, a code being a promise to callers. */
-static inline void osprey_fail_lib(Ctx* s, int st, ob_backend* lib) {
+static inline void aerie_fail_lib(Ctx* s, int st, ob_backend* lib) {
   const char* code = ob_last_code(lib);
-  if (st == RX_REFUSED && *code) osprey_raise_coded(rx_last_error(s->c), code);
-  else osprey_fail(s, st);
+  if (st == RX_REFUSED && *code) aerie_raise_coded(rx_last_error(s->c), code);
+  else aerie_fail(s, st);
 }
 
-static inline void osprey_fail(Ctx* s, int st) {
+static inline void aerie_fail(Ctx* s, int st) {
   const char* why = rx_last_error(s->c);
   const char* code = rx_last_code(s->c);
-  if (st == RX_REFUSED && *code) osprey_raise_coded(why, code);
-  else if (st == RX_REFUSED) PyErr_SetString(osprey_errors[0], why);
-  else if (st == RX_BADARG) PyErr_SetString(osprey_errors[1], why);
-  else if (st == RX_PANIC) PyErr_SetString(osprey_errors[2], why);
+  if (st == RX_REFUSED && *code) aerie_raise_coded(why, code);
+  else if (st == RX_REFUSED) PyErr_SetString(aerie_errors[0], why);
+  else if (st == RX_BADARG) PyErr_SetString(aerie_errors[1], why);
+  else if (st == RX_PANIC) PyErr_SetString(aerie_errors[2], why);
   else PyErr_Format(PyExc_RuntimeError, "door status %d: %s", st, why);
 }
 
-static inline PyObject* osprey_wrap_node(Ctx* s, rx_node h) {
-  Node* n = (Node*)PyType_GenericAlloc(osprey_node_type, 0);
+static inline PyObject* aerie_wrap_node(Ctx* s, rx_node h) {
+  Node* n = (Node*)PyType_GenericAlloc(aerie_node_type, 0);
   if (!n) return NULL;
   Py_INCREF((PyObject*)s);
   n->ctx = s;
@@ -802,7 +802,7 @@ static inline PyObject* osprey_wrap_node(Ctx* s, rx_node h) {
   return (PyObject*)n;
 }
 
-static inline PyObject* osprey_parts_tuple(const ob_parts* parts) {
+static inline PyObject* aerie_parts_tuple(const ob_parts* parts) {
   const char* texts[4] = {parts->text, parts->body, parts->entry, parts->meta};
   const size_t lengths[4] = {parts->text_len, parts->body_len, parts->entry_len, parts->meta_len};
   PyObject* t = PyTuple_New(4);
@@ -815,41 +815,41 @@ static inline PyObject* osprey_parts_tuple(const ob_parts* parts) {
   return t;
 }
 
-static inline PyObject* osprey_node_tuple(Ctx* s, const rx_node* v, size_t n) {
+static inline PyObject* aerie_node_tuple(Ctx* s, const rx_node* v, size_t n) {
   PyObject* t = PyTuple_New((Py_ssize_t)n);
   if (!t) return NULL;
   for (size_t i = 0; i < n; i++) {
-    PyObject* w = osprey_wrap_node(s, v[i]);
+    PyObject* w = aerie_wrap_node(s, v[i]);
     if (!w) { Py_DECREF(t); return NULL; }
     PyTuple_SetItem(t, (Py_ssize_t)i, w);
   }
   return t;
 }
 
-static inline int osprey_handle(Ctx* s, PyObject* o, rx_node* h) {
-  if (!PyObject_TypeCheck(o, osprey_node_type)) { PyErr_SetString(PyExc_TypeError, "expected a Node"); return -1; }
+static inline int aerie_handle(Ctx* s, PyObject* o, rx_node* h) {
+  if (!PyObject_TypeCheck(o, aerie_node_type)) { PyErr_SetString(PyExc_TypeError, "expected a Node"); return -1; }
   if (((Node*)o)->ctx != s) {
-    osprey_raise_coded("a Node of another Ctx: a node built in one document cannot be an operand in another", "foreign_node");
+    aerie_raise_coded("a Node of another Ctx: a node built in one document cannot be an operand in another", "foreign_node");
     return -1;
   }
   *h = ((Node*)o)->h;
   return 0;
 }
 
-static inline int osprey_nodes(Ctx* s, PyObject* seq, rx_node** v, Py_ssize_t* n) {
+static inline int aerie_nodes(Ctx* s, PyObject* seq, rx_node** v, Py_ssize_t* n) {
   PyObject* t = PySequence_Tuple(seq);
   if (!t) return -1;
   *n = PyTuple_Size(t);
   *v = PyMem_Malloc((size_t)(*n ? *n : 1) * sizeof(rx_node));
   if (!*v) { Py_DECREF(t); PyErr_NoMemory(); return -1; }
   for (Py_ssize_t i = 0; i < *n; i++) {
-    if (osprey_handle(s, PyTuple_GetItem(t, i), &(*v)[i]) < 0) { Py_DECREF(t); PyMem_Free(*v); *v = NULL; return -1; }
+    if (aerie_handle(s, PyTuple_GetItem(t, i), &(*v)[i]) < 0) { Py_DECREF(t); PyMem_Free(*v); *v = NULL; return -1; }
   }
   Py_DECREF(t);
   return 0;
 }
 
-static inline PyObject* osprey_i64_tuple(const int64_t* v, size_t n) {
+static inline PyObject* aerie_i64_tuple(const int64_t* v, size_t n) {
   PyObject* t = PyTuple_New((Py_ssize_t)n);
   if (!t) return NULL;
   for (size_t i = 0; i < n; i++) {
@@ -861,7 +861,7 @@ static inline PyObject* osprey_i64_tuple(const int64_t* v, size_t n) {
 }
 
 /* The texts a reader packs, each NUL-terminated and back to back in `len` bytes, as a tuple of str. */
-static inline PyObject* osprey_names_tuple(const char* packed, size_t len) {
+static inline PyObject* aerie_names_tuple(const char* packed, size_t len) {
   Py_ssize_t count = 0;
   for (size_t i = 0; i < len; i++) if (packed[i] == 0) count++;
   PyObject* t = PyTuple_New(count);
@@ -878,10 +878,10 @@ static inline PyObject* osprey_names_tuple(const char* packed, size_t len) {
 }
 
 /* The dtype names, in the order of the RX_ codes of raptor_ir_front.h. */
-static const char* const osprey_dtype_names[] = {"f64", "f32", "i32", "i64", "bool", "int32", "uint32"};
+static const char* const aerie_dtype_names[] = {"f64", "f32", "i32", "i64", "bool", "int32", "uint32"};
 
 /* One part of a pair as None, an int or a str. */
-static inline PyObject* osprey_pair_part(const rx_pair_part* part) {
+static inline PyObject* aerie_pair_part(const rx_pair_part* part) {
   if (part->kind == 1) return PyLong_FromLongLong((long long)part->number);
   if (part->kind == 2) return PyUnicode_FromString(part->text);
   Py_INCREF(Py_None);
@@ -889,11 +889,11 @@ static inline PyObject* osprey_pair_part(const rx_pair_part* part) {
 }
 
 /* A tuple of pairs as a tuple of 2-tuples, an absent part None. */
-static inline PyObject* osprey_pairs_tuple(const rx_pair* pairs, size_t n) {
+static inline PyObject* aerie_pairs_tuple(const rx_pair* pairs, size_t n) {
   PyObject* out = PyTuple_New((Py_ssize_t)n);
   if (!out) return NULL;
   for (size_t i = 0; i < n; i++) {
-    PyObject* item = Py_BuildValue("(NN)", osprey_pair_part(&pairs[i].first), osprey_pair_part(&pairs[i].second));
+    PyObject* item = Py_BuildValue("(NN)", aerie_pair_part(&pairs[i].first), aerie_pair_part(&pairs[i].second));
     if (!item) { Py_DECREF(out); return NULL; }
     PyTuple_SetItem(out, (Py_ssize_t)i, item);
   }
@@ -901,7 +901,7 @@ static inline PyObject* osprey_pairs_tuple(const rx_pair* pairs, size_t n) {
 }
 
 /* One flag per node as a tuple of bool. */
-static inline PyObject* osprey_flags_tuple(const int* flags, size_t n) {
+static inline PyObject* aerie_flags_tuple(const int* flags, size_t n) {
   PyObject* t = PyTuple_New((Py_ssize_t)n);
   if (!t) return NULL;
   for (size_t i = 0; i < n; i++) PyTuple_SetItem(t, (Py_ssize_t)i, PyBool_FromLong(flags[i]));
@@ -909,7 +909,7 @@ static inline PyObject* osprey_flags_tuple(const int* flags, size_t n) {
 }
 
 /* A key run as None or (form name, width, whether it is a block), the forms in the order of the RW_KEY_ codes of raptor_wings_front.h. */
-static inline PyObject* osprey_key_run_tuple(const rw_key_run* run) {
+static inline PyObject* aerie_key_run_tuple(const rw_key_run* run) {
   static const char* const forms[] = {"proven", "sorted", "tested"};
   if (!run->found) Py_RETURN_NONE;
   if (run->form < RW_KEY_PROVEN || run->form > RW_KEY_TESTED) {
@@ -920,17 +920,17 @@ static inline PyObject* osprey_key_run_tuple(const rw_key_run* run) {
 }
 
 /* A gather as None or (plane node, base node or None, start, step, whether it is clamped, the lead index nodes as a tuple). */
-static inline PyObject* osprey_gather_tuple(Ctx* s, const rw_gather* run) {
+static inline PyObject* aerie_gather_tuple(Ctx* s, const rw_gather* run) {
   if (!run->found) Py_RETURN_NONE;
   PyObject* lead = PyTuple_New((Py_ssize_t)run->nlead);
   if (!lead) return NULL;
-  for (size_t i = 0; i < run->nlead; i++) PyTuple_SetItem(lead, (Py_ssize_t)i, osprey_wrap_node(s, run->lead[i]));
-  PyObject* base = run->base == UINT32_MAX ? (Py_INCREF(Py_None), Py_None) : osprey_wrap_node(s, run->base);
-  return Py_BuildValue("(NNLLNN)", osprey_wrap_node(s, run->plane), base, (long long)run->start, (long long)run->step, PyBool_FromLong(run->clamped), lead);
+  for (size_t i = 0; i < run->nlead; i++) PyTuple_SetItem(lead, (Py_ssize_t)i, aerie_wrap_node(s, run->lead[i]));
+  PyObject* base = run->base == UINT32_MAX ? (Py_INCREF(Py_None), Py_None) : aerie_wrap_node(s, run->base);
+  return Py_BuildValue("(NNLLNN)", aerie_wrap_node(s, run->plane), base, (long long)run->start, (long long)run->step, PyBool_FromLong(run->clamped), lead);
 }
 
 /* The placed planes as a tuple of (plane node, layout name, width), the layouts as the RW_LAYOUT_ codes of raptor_wings_front.h. */
-static inline PyObject* osprey_rows_tuple(Ctx* s, const rw_plane_row* rows, size_t n) {
+static inline PyObject* aerie_rows_tuple(Ctx* s, const rw_plane_row* rows, size_t n) {
   static const char* const layouts[] = {"plane_major", "warp_tiled"};
   PyObject* out = PyTuple_New((Py_ssize_t)n);
   if (!out) return NULL;
@@ -940,7 +940,7 @@ static inline PyObject* osprey_rows_tuple(Ctx* s, const rw_plane_row* rows, size
       PyErr_SetString(PyExc_ValueError, "a plane layout this binding does not know");
       return NULL;
     }
-    PyObject* item = Py_BuildValue("(NsL)", osprey_wrap_node(s, rows[i].plane), layouts[rows[i].layout], (long long)rows[i].width);
+    PyObject* item = Py_BuildValue("(NsL)", aerie_wrap_node(s, rows[i].plane), layouts[rows[i].layout], (long long)rows[i].width);
     if (!item) { Py_DECREF(out); return NULL; }
     PyTuple_SetItem(out, (Py_ssize_t)i, item);
   }
@@ -948,19 +948,19 @@ static inline PyObject* osprey_rows_tuple(Ctx* s, const rw_plane_row* rows, size
 }
 
 /* The pairs of one first part together, as a tuple of (first part, tuple of the second parts); the pairs of a part are consecutive. */
-static inline PyObject* osprey_grouped_pairs_tuple(const rx_pair* pairs, size_t n) {
+static inline PyObject* aerie_grouped_pairs_tuple(const rx_pair* pairs, size_t n) {
   PyObject* out = PyList_New(0);
   if (!out) return NULL;
   PyObject* seconds = NULL;
   for (size_t i = 0; i < n; i++) {
     if (i == 0 || strcmp(pairs[i].first.text, pairs[i - 1].first.text) != 0) {
       seconds = PyList_New(0);
-      PyObject* row = seconds ? Py_BuildValue("(NO)", osprey_pair_part(&pairs[i].first), seconds) : NULL;
+      PyObject* row = seconds ? Py_BuildValue("(NO)", aerie_pair_part(&pairs[i].first), seconds) : NULL;
       if (!row || PyList_Append(out, row) < 0) { Py_XDECREF(row); Py_XDECREF(seconds); Py_DECREF(out); return NULL; }
       Py_DECREF(row);
       Py_DECREF(seconds);
     }
-    PyObject* part = osprey_pair_part(&pairs[i].second);
+    PyObject* part = aerie_pair_part(&pairs[i].second);
     if (!part || PyList_Append(seconds, part) < 0) { Py_XDECREF(part); Py_DECREF(out); return NULL; }
     Py_DECREF(part);
   }
@@ -977,8 +977,8 @@ static inline PyObject* osprey_grouped_pairs_tuple(const rx_pair* pairs, size_t 
 }
 
 /* A node's type as (shape tuple, dtype name, tag or None). */
-static inline PyObject* osprey_type_tuple(const rx_type* ty) {
-  if (ty->dtype < 0 || ty->dtype >= (int)(sizeof osprey_dtype_names / sizeof *osprey_dtype_names)) {
+static inline PyObject* aerie_type_tuple(const rx_type* ty) {
+  if (ty->dtype < 0 || ty->dtype >= (int)(sizeof aerie_dtype_names / sizeof *aerie_dtype_names)) {
     PyErr_SetString(PyExc_ValueError, "a dtype code this binding does not know");
     return NULL;
   }
@@ -993,10 +993,10 @@ static inline PyObject* osprey_type_tuple(const rx_type* ty) {
   if (ty->tag[0]) tag = PyUnicode_FromString(ty->tag);
   else { Py_INCREF(Py_None); tag = Py_None; }
   if (!tag) { Py_DECREF(shape); return NULL; }
-  return Py_BuildValue("(NsN)", shape, osprey_dtype_names[ty->dtype], tag);
+  return Py_BuildValue("(NsN)", shape, aerie_dtype_names[ty->dtype], tag);
 }
 
-static inline int osprey_i64s(PyObject* seq, int64_t** v, Py_ssize_t* n) {
+static inline int aerie_i64s(PyObject* seq, int64_t** v, Py_ssize_t* n) {
   PyObject* t = PySequence_Tuple(seq);
   if (!t) return -1;
   *n = PyTuple_Size(t);
@@ -1030,7 +1030,7 @@ fn generate(header: &str) -> Result<(String, usize, usize), String> {
     for p in &wrapped {
         c += &wrapper(p)
     }
-    c += "PyMethodDef osprey_ctx_methods[] = {\n";
+    c += "PyMethodDef aerie_ctx_methods[] = {\n";
     for p in &wrapped {
         c += &format!(
             "  {{\"{}\", m_{}, METH_VARARGS, NULL}},\n",
@@ -1052,13 +1052,13 @@ fn generate(header: &str) -> Result<(String, usize, usize), String> {
             c += &format!("static PyObject* n_{py}(PyObject* self, PyObject* args) {{\n  PyObject* h = PyTuple_Pack(1, self);\n  if (!h) return NULL;\n  PyObject* a = PySequence_Concat(h, args);\n  Py_DECREF(h);\n  if (!a) return NULL;\n  PyObject* r = call_{n}(((Node*)self)->ctx, a);\n  Py_DECREF(a);\n  return r;\n}}\n\n");
         }
     }
-    c += "PyGetSetDef osprey_node_getset[] = {\n";
+    c += "PyGetSetDef aerie_node_getset[] = {\n";
     for (py, _, g) in NODE_SURFACE {
         if g {
             c += &format!("  {{\"{py}\", g_{py}, NULL, NULL, NULL}},\n")
         }
     }
-    c += "  {NULL, NULL, NULL, NULL, NULL}\n};\n\nPyMethodDef osprey_node_methods[] = {\n";
+    c += "  {NULL, NULL, NULL, NULL, NULL}\n};\n\nPyMethodDef aerie_node_methods[] = {\n";
     for (py, _, g) in NODE_SURFACE {
         if !g {
             c += &format!("  {{\"{py}\", n_{py}, METH_VARARGS, NULL}},\n")
@@ -1326,9 +1326,9 @@ fn check(hsrc: &str, tdir: &str, genfile: &str, ext: &str, door: Option<(String,
             report(
                 "4 the extension exports exactly one symbol",
                 syms == [if cfg!(target_os = "macos") {
-                    "_PyInit__osprey"
+                    "_PyInit__aerie"
                 } else {
-                    "PyInit__osprey"
+                    "PyInit__aerie"
                 }],
                 format!("{} symbol(s): {}", syms.len(), syms.join(" ")),
             );

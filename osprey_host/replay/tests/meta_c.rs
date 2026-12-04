@@ -1,25 +1,25 @@
 //! The C source of the unit meta compiles against the runtime's headers as C11 and as C++17, follows the headers' member order, and
 //! builds a shared object whose only exported symbol is the meta function and whose data is read-only. The headers are found through
-//! OSPREY_EAGLE_SRC, which names the include root that holds `eagle/door/eg_door.h` and `eagle/door/eg_unit_meta.h` (the tree's and the
+//! AERIE_EAGLE_SRC, which names the include root that holds `eagle/door/eg_door.h` and `eagle/door/eg_unit_meta.h` (the tree's and the
 //! installed form); without it each test prints that it skipped and passes.
 mod common;
-use osprey_lowering::lower::meta_c;
-use osprey_lowering::lower::unit_meta::*;
+use aerie_lowering::lower::meta_c;
+use aerie_lowering::lower::unit_meta::*;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// The include root that holds `eagle/door/eg_door.h` and `eagle/door/eg_unit_meta.h`, when the environment names it.
 fn door_dir() -> Option<PathBuf> {
-    let dir = std::env::var_os("OSPREY_EAGLE_SRC").map(PathBuf::from);
+    let dir = std::env::var_os("AERIE_EAGLE_SRC").map(PathBuf::from);
     if dir.is_none() {
-        common::skipped(Some("OSPREY_EAGLE_SRC"), "OSPREY_EAGLE_SRC is not set");
+        common::skipped(Some("AERIE_EAGLE_SRC"), "AERIE_EAGLE_SRC is not set");
     }
     dir
 }
 
 /// A folder of this test's own under the system's temporary folder.
 fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("osprey_meta_c_{name}"));
+    let dir = std::env::temp_dir().join(format!("aerie_meta_c_{name}"));
     std::fs::create_dir_all(&dir).expect("a scratch folder");
     dir
 }

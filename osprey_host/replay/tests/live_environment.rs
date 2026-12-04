@@ -1,14 +1,14 @@
 //! The variables that choose the host build (`HAWK_HOST_PROFILE`, `HAWK_OPT_LEVEL`) are read on every machine ask of a process, not
 //! only the first: the answer, its key and the build flags that follow from it move with them, and come back with them.
 #![cfg(feature = "old-contract")]
+use aerie_lowering::tool;
 use aether_writers::contract::{Contract, Json};
-use osprey_lowering::tool;
 
 /// Puts the shipped documents of the libraries in the folder `facts` beside the running program, where the tool side reads them.
 fn shipped_beside_the_program() {
     let beside = std::env::current_exe().unwrap().with_file_name("facts");
     std::fs::create_dir_all(&beside).unwrap();
-    for file in std::fs::read_dir(osprey_replay::merged_facts()).unwrap() {
+    for file in std::fs::read_dir(aerie_replay::merged_facts()).unwrap() {
         let file = file.unwrap().path();
         std::fs::copy(&file, beside.join(file.file_name().unwrap())).unwrap();
     }
@@ -16,9 +16,9 @@ fn shipped_beside_the_program() {
 
 /// The host library's machine answer under the variables as they are now, and the facts answer (the build flags) it leads to.
 fn ask_now() -> (Json, String) {
-    let text = tool::machine(&osprey_cpu_lib::Cpu, r#"{"target": "host", "options": {}}"#).unwrap();
+    let text = tool::machine(&aerie_cpu_lib::Cpu, r#"{"target": "host", "options": {}}"#).unwrap();
     let machine = Contract::parse(&text).unwrap().0;
-    let facts = tool::facts_for(&osprey_cpu_lib::Cpu, &machine).unwrap();
+    let facts = tool::facts_for(&aerie_cpu_lib::Cpu, &machine).unwrap();
     (machine, facts)
 }
 

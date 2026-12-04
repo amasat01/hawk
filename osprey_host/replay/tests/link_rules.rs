@@ -1,9 +1,9 @@
 //! The library's table of valid links against the runtime's own: the rows of `EG_LINK_RULES(X)` in its header and the library's
-//! constant must be the same set. Runs only where the runtime's tree is found (`OSPREY_EAGLE_SRC`); without it, it says so and skips.
+//! constant must be the same set. Runs only where the runtime's tree is found (`AERIE_EAGLE_SRC`); without it, it says so and skips.
 #![cfg(feature = "old-contract")]
 mod common;
-use osprey_lowering::lower::links::LINK_RULES;
-use osprey_lowering::lower::unit_meta::{DerivedRole, LinkForm, LinkWhat};
+use aerie_lowering::lower::links::LINK_RULES;
+use aerie_lowering::lower::unit_meta::{DerivedRole, LinkForm, LinkWhat};
 use std::collections::BTreeSet;
 
 /// The rows of the header's table, as the three macro names of each.
@@ -66,8 +66,8 @@ fn differing(ours: &BTreeSet<[String; 3]>, theirs: &BTreeSet<[String; 3]>) -> Ve
 
 #[test]
 fn the_library_table_is_the_headers_table() {
-    let Some(door) = std::env::var_os("OSPREY_EAGLE_SRC") else {
-        common::skipped(Some("OSPREY_EAGLE_SRC"), "OSPREY_EAGLE_SRC is not set");
+    let Some(door) = std::env::var_os("AERIE_EAGLE_SRC") else {
+        common::skipped(Some("AERIE_EAGLE_SRC"), "AERIE_EAGLE_SRC is not set");
         return;
     };
     let header =

@@ -4,8 +4,8 @@
 #![cfg(feature = "old-contract")]
 mod common;
 mod fakes;
+use aerie_lowering::tool;
 use fakes::{script, shipped_beside_the_program, store};
-use osprey_lowering::tool;
 use rcore::json::{self, J};
 
 /// The host library's machine answer for this machine, none when it has no compiler.
@@ -14,7 +14,7 @@ fn host_machine(root: &std::path::Path) -> Option<String> {
         r#"{{"target": "host", "options": {{}}, "opt_level": "O1", "root": "{}"}}"#,
         root.display()
     );
-    let answer = tool::machine(&osprey_cpu_lib::Cpu, &ask).unwrap();
+    let answer = tool::machine(&aerie_cpu_lib::Cpu, &ask).unwrap();
     let parsed = json::parse(&answer).unwrap();
     match parsed.get("tools_absent") {
         Some(J::Str(_)) => None,
@@ -29,7 +29,7 @@ fn build_unit(machine: &str, text: &str, defines: &[&str], root: &std::path::Pat
         r#"{{"name": "u", "text": {text:?}, "machine": {machine}, "defines": [{}]}}"#,
         list.join(", ")
     );
-    tool::build(&osprey_cpu_lib::Cpu, &request, root).unwrap()
+    tool::build(&aerie_cpu_lib::Cpu, &request, root).unwrap()
 }
 
 /// Oracle: the compiler's own refusal of a mark nobody defined. A unit compiled with `MARK=7` makes a set text that reads `MARK`
@@ -45,7 +45,7 @@ fn the_defines_of_a_unit_reach_the_compile_of_its_set() {
     let linked = |defines: &[&str], name: &str| {
         let part = build_unit(&machine, unit, defines, &root);
         let parts = format!("[{part}]");
-        tool::link(&osprey_cpu_lib::Cpu, &parts, set, name, &root)
+        tool::link(&aerie_cpu_lib::Cpu, &parts, set, name, &root)
     };
     assert!(linked(&["MARK=7"], "with.dylib").is_ok());
     let why = linked(&[], "without.dylib").unwrap_err();
@@ -89,13 +89,13 @@ fn a_device_text_is_written_under_the_cards_release_on_a_machine_with_no_device_
     let parsed = aether_writers::contract::Contract::parse(machine)
         .unwrap()
         .0;
-    let facts = tool::facts_for(&osprey_cuda_lib::Cuda, &parsed).unwrap();
+    let facts = tool::facts_for(&aerie_cuda_lib::Cuda, &parsed).unwrap();
     let answer = json::parse(&facts).unwrap();
     let build = answer.get("device_build").unwrap();
     assert_eq!(build.get("compiler").and_then(J::str), Some("nvcc 12.6"));
     assert_eq!(build.get("ptx_isa").map(J::int), Some(85));
     let request = format!(r#"{{"name": "u", "text": "", "machine": {machine}}}"#);
-    let why = tool::build(&osprey_cuda_lib::Cuda, &request, &store("absent")).unwrap_err();
+    let why = tool::build(&aerie_cuda_lib::Cuda, &request, &store("absent")).unwrap_err();
     assert!(
         why.message.contains("no device compiler"),
         "{}",
@@ -142,31 +142,27 @@ fn member_text(text: &str, key: &str) -> Option<String> {
 fn a_ptx_the_driver_cannot_load_is_refused_and_an_unnamed_format_is_the_one_that_loads() {
     shipped_beside_the_program();
     let newer = stated_device(Some("12.9"), "12.6");
-    let unnamed = tool::with_facts(&osprey_cuda_lib::Cuda, &lower_request(&newer, None)).unwrap();
+    let unnamed = tool::with_facts(&aerie_cuda_lib::Cuda, &lower_request(&newer, None)).unwrap();
     assert_eq!(
         member_text(&unnamed, "image_format").as_deref(),
         Some("Cubin")
     );
     let why =
-        tool::with_facts(&osprey_cuda_lib::Cuda, &lower_request(&newer, Some("Ptx"))).unwrap_err();
+        tool::with_facts(&aerie_cuda_lib::Cuda, &lower_request(&newer, Some("Ptx"))).unwrap_err();
     assert!(
         why.reason.contains("12.9") && why.reason.contains("12.6") && why.reason.contains("Ptx"),
         "{}",
         why.reason
     );
-    let named = tool::with_facts(
-        &osprey_cuda_lib::Cuda,
-        &lower_request(&newer, Some("Cubin")),
-    )
-    .unwrap();
+    let named =
+        tool::with_facts(&aerie_cuda_lib::Cuda, &lower_request(&newer, Some("Cubin"))).unwrap();
     assert_eq!(
         member_text(&named, "image_format").as_deref(),
         Some("Cubin")
     );
     let level = stated_device(Some("12.6"), "12.6");
     for format in [None, Some("Ptx")] {
-        let text =
-            tool::with_facts(&osprey_cuda_lib::Cuda, &lower_request(&level, format)).unwrap();
+        let text = tool::with_facts(&aerie_cuda_lib::Cuda, &lower_request(&level, format)).unwrap();
         assert_eq!(member_text(&text, "image_format").as_deref(), Some("Ptx"));
     }
 }
@@ -180,7 +176,7 @@ fn the_runtime_compiler_states_its_own_label_and_options() {
         .unwrap()
         .0;
     let facts = aether_writers::contract::Contract::parse(
-        &tool::facts_for(&osprey_cuda_lib::Cuda, &machine).unwrap(),
+        &tool::facts_for(&aerie_cuda_lib::Cuda, &machine).unwrap(),
     )
     .unwrap()
     .0;
@@ -244,12 +240,12 @@ fn a_device_unit_is_built_through_the_door_with_the_found_compiler_and_a_second_
     // the fakes have no GPU: the driver library is told to see none, so a GPU on the machine that runs this test states no driver
     std::env::set_var("CUDA_VISIBLE_DEVICES", "");
     let ask = r#"{"target": "cuda", "options": {"arch": "sm_61"}, "opt_level": ""}"#;
-    let machine = tool::machine(&osprey_cuda_lib::Cuda, ask).unwrap();
+    let machine = tool::machine(&aerie_cuda_lib::Cuda, ask).unwrap();
     assert_eq!(member_text(&machine, "tools_absent"), None, "{machine}");
     let request = format!(
         r#"{{"name": "k", "text": "__global__ void k() {{}}", "machine": {machine}, "defines": ["WIDTH=4"]}}"#
     );
-    let built = tool::build(&osprey_cuda_lib::Cuda, &request, &root).unwrap();
+    let built = tool::build(&aerie_cuda_lib::Cuda, &request, &root).unwrap();
     let answer = json::parse(&built).unwrap();
     // no driver is stated here, so the image is the one that loads whatever the driver is
     assert_eq!(answer.get("artifact").and_then(J::str), Some("k.cubin"));
@@ -281,8 +277,7 @@ fn a_device_unit_is_built_through_the_door_with_the_found_compiler_and_a_second_
     let recipe = answer.get("link_recipe").unwrap();
     assert_eq!(recipe.get("unit").and_then(J::str), Some("k"));
     assert!(recipe.get("embed").unwrap().get("source").is_some());
-    let again =
-        json::parse(&tool::build(&osprey_cuda_lib::Cuda, &request, &root).unwrap()).unwrap();
+    let again = json::parse(&tool::build(&aerie_cuda_lib::Cuda, &request, &root).unwrap()).unwrap();
     assert!(matches!(again.get("hit"), Some(J::Bool(true))));
     assert_eq!(std::fs::read_to_string(&runs).unwrap().lines().count(), 1);
     // a unit whose frame is past the card's limit is refused by name, with the number, the limit and the way out
@@ -290,7 +285,7 @@ fn a_device_unit_is_built_through_the_door_with_the_found_compiler_and_a_second_
         "__global__ void k() {}",
         "__global__ void k() {} // HUGE_FRAME",
     );
-    let why = tool::build(&osprey_cuda_lib::Cuda, &huge, &root).unwrap_err();
+    let why = tool::build(&aerie_cuda_lib::Cuda, &huge, &root).unwrap_err();
     assert!(
         why.message.starts_with(
             "kernel 'k': 600,000 bytes of local memory per thread (ptxas), past the device limit of 524,288; the launch would fail."
@@ -300,7 +295,7 @@ fn a_device_unit_is_built_through_the_door_with_the_found_compiler_and_a_second_
     );
     // a request that names the other format is refused by name
     let other = request.replace(r#""defines""#, r#""image_format": "Ptx", "defines""#);
-    let why = tool::build(&osprey_cuda_lib::Cuda, &other, &root).unwrap_err();
+    let why = tool::build(&aerie_cuda_lib::Cuda, &other, &root).unwrap_err();
     assert!(
         why.message.contains("names the image format Ptx"),
         "{}",

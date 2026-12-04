@@ -1,4 +1,4 @@
-//! Serving an embedded header tree: the OSPREY holds the bytes of the headers it compiles against (embedded at its own build);
+//! Serving an embedded header tree: the AERIE holds the bytes of the headers it compiles against (embedded at its own build);
 //! a compile needs a folder. The tree is written once into a private folder named by its digest, so the same tree is the same
 //! folder for every process, a changed tree is a new folder, and the digest is a key term that needs no walk of the files.
 use crate::refusal::{Done, Refusal};

@@ -1,14 +1,14 @@
-//! Reading and checking the manifest `osprey.json` of one OSPREY folder.
+//! Reading and checking the manifest `aerie.json` of one AERIE folder.
 use crate::json::name;
 use crate::target::{canonical, not_an_id};
 use rcore::json::{parse, J};
 use std::path::Path;
 
 /// The file a folder holds its manifest in.
-pub const FILE: &str = "osprey.json";
+pub const FILE: &str = "aerie.json";
 /// The members a manifest states, in the order the checked manifest keeps them.
 const MEMBERS: [&str; 4] = ["name", "version", "door", "targets"];
-/// The member an OSPREY that carries a runtime states: the name and version of the door its library exports the runtime through.
+/// The member an AERIE that carries a runtime states: the name and version of the door its library exports the runtime through.
 const RUNTIME: &str = "runtime";
 /// The members every row of `targets` states.
 const ROW_MEMBERS: [&str; 6] = ["request", "target", "about", "device", "entry", "format"];
@@ -56,7 +56,7 @@ fn checked_row(path: &str, row: &J) -> Result<J, String> {
     Ok(J::Obj(pairs))
 }
 
-/// The refusal for a manifest whose members or keys are not those of an OSPREY, or `None` when its shape is right.
+/// The refusal for a manifest whose members or keys are not those of an AERIE, or `None` when its shape is right.
 fn shape_refusal(path: &str, manifest: &J) -> Option<String> {
     let J::Obj(pairs) = manifest else {
         return Some(format!("{path}: the manifest is not a JSON object"));
@@ -67,7 +67,7 @@ fn shape_refusal(path: &str, manifest: &J) -> Option<String> {
     }
     if manifest.get("wings").is_some() {
         return Some(format!(
-            "{path}: an OSPREY keeps its wings inside its library; a Python wing is refused"
+            "{path}: a backend keeps its wings inside its library; a Python wing is refused"
         ));
     }
     let mut unknown: Vec<&str> = pairs
@@ -86,7 +86,7 @@ fn shape_refusal(path: &str, manifest: &J) -> Option<String> {
 }
 
 /// The manifest of `folder`, checked, as the object `{"folder", "name", "version", "door", "targets"}` (and `"runtime"` when the
-/// OSPREY states one) whose target requests are in their canonical spelling.
+/// AERIE states one) whose target requests are in their canonical spelling.
 ///
 /// # Errors
 /// The sentence that names the manifest file and the rule broken: the file is not readable JSON, a member is missing or

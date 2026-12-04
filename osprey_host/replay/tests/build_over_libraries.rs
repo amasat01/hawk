@@ -3,11 +3,11 @@
 //! meet, the answer states the steps table and the dispatch costs of its target, and a reserved kernel name is refused.
 #![cfg(feature = "old-contract")]
 mod fakes;
+use aerie_lowering::backend::Backend;
+use aerie_lowering::lower::request::{KernelAnswer, KernelRequest, LaneAxis};
+use aerie_lowering::tool;
 use aether_writers::contract::types::Target;
 use fakes::{script, store};
-use osprey_lowering::backend::Backend;
-use osprey_lowering::lower::request::{KernelAnswer, KernelRequest, LaneAxis};
-use osprey_lowering::tool;
 use raptor_ir::door::{rx_ctx_free, rx_ctx_new, RX_OK};
 use raptor_ir::dump::rx_load;
 use raptor_ir::record::Ctx;
@@ -79,16 +79,16 @@ fn request_for(target: Target, sink: u32) -> KernelRequest {
         r#"{{"v": 1, "name": "k", "scalar": "Float64", "targets": ["Host"], "kind": {{"guard": "Default", "active_set": false, "sink": "Plain"}}, "body": {{"Plain": {{"name": "k", "sinks": [{sink}], "declared": [], "exempt": []}}}}, "facts": {{"Host": "{{}}"}}}}"#
     );
     let mut request = KernelRequest::from_json(&base).unwrap();
-    let dir = osprey_replay::merged_facts();
+    let dir = aerie_replay::merged_facts();
     let (name, compiler, stated) = match target {
         Target::Host => ("host", HOST_COMPILER, r#"{"headers":"roots"}"#),
         Target::Device => ("cuda", DEVICE_COMPILER, "{}"),
     };
-    let facts = osprey_replay::answer_named(
+    let facts = aerie_replay::answer_named(
         &dir,
         name,
         compiler,
-        &osprey_cpu_lib::host_state::probe(),
+        &aerie_cpu_lib::host_state::probe(),
         stated,
     )
     .unwrap();
@@ -102,19 +102,19 @@ fn request_for(target: Target, sink: u32) -> KernelRequest {
 /// checkout: its answer text, or the status and the error text as the door gives them.
 fn lowered(ctx: *mut Ctx, request: &KernelRequest) -> Result<String, String> {
     let target = request.targets[0];
-    let facts_dir = Path::new(osprey_replay::facts_of(target));
+    let facts_dir = Path::new(aerie_replay::facts_of(target));
     let text = request.to_json();
     let done = match target {
-        Target::Host => osprey_lowering::lower::lower(&osprey_cpu_lib::Cpu, ctx, &text, facts_dir),
+        Target::Host => aerie_lowering::lower::lower(&aerie_cpu_lib::Cpu, ctx, &text, facts_dir),
         Target::Device => {
-            osprey_lowering::lower::lower(&osprey_cuda_lib::Cuda, ctx, &text, facts_dir)
+            aerie_lowering::lower::lower(&aerie_cuda_lib::Cuda, ctx, &text, facts_dir)
         }
     };
     match done {
         Ok(answer) => Ok(answer.to_json()),
         Err(refusal) => Err(format!(
             "{}|{}",
-            osprey_lowering::door::status_of(refusal.kind),
+            aerie_lowering::door::status_of(refusal.kind),
             refusal.reason
         )),
     }
@@ -157,7 +157,7 @@ fn the_merge_of_the_two_answers_holds_both_targets_in_the_order_host_then_device
     let (ctx, sink) = plain_kernel();
     let (lead, beside) = both(ctx, sink);
     // the answers are given in the other order than the merge's
-    let merged = osprey_lowering::lower::merge(&format!("[{lead},{beside}]")).unwrap();
+    let merged = aerie_lowering::lower::merge(&format!("[{lead},{beside}]")).unwrap();
     let answer = KernelAnswer::from_json(&merged).unwrap();
     let targets: Vec<Target> = answer.units[0].texts.iter().map(|t| t.target).collect();
     assert_eq!(targets, [Target::Host, Target::Device]);
@@ -165,7 +165,7 @@ fn the_merge_of_the_two_answers_holds_both_targets_in_the_order_host_then_device
     assert!(meta.host_entry.is_some() && meta.device_function.is_some());
     assert!(answer.steps_reverse.host.is_some() && answer.steps_reverse.device.is_some());
     assert!(answer.peer.is_none() && !answer.meta_source.is_empty());
-    let twice = osprey_lowering::lower::merge(&format!("[{lead},{lead}]")).unwrap_err();
+    let twice = aerie_lowering::lower::merge(&format!("[{lead},{lead}]")).unwrap_err();
     assert!(twice.reason.contains("same target"), "{}", twice.reason);
     // SAFETY: the context is not used again.
     unsafe { rx_ctx_free(ctx) };
@@ -195,7 +195,7 @@ fn a_companion_refuses_a_cut_it_cannot_meet_by_naming_both_cuts() {
 fn the_merged_answer_states_the_dispatch_costs_of_a_host_only_build_with_every_member_unstated() {
     let (ctx, sink) = plain_kernel();
     let host = lowered(ctx, &request_for(Target::Host, sink)).unwrap();
-    let merged = osprey_lowering::lower::merge(&format!("[{host}]")).unwrap();
+    let merged = aerie_lowering::lower::merge(&format!("[{host}]")).unwrap();
     let costs = KernelAnswer::from_json(&merged)
         .unwrap()
         .dispatch_costs
@@ -338,12 +338,12 @@ fn a_two_library_merge_keeps_the_defines_of_the_device_and_states_none_for_the_h
         stating.contains("\"defines\":{\"cuda\":[\"HAWK_FAST_ENTRIES=1\"]}"),
         "{stating}"
     );
-    let merged = osprey_lowering::lower::merge(&format!("[{stating},{beside}]")).unwrap();
+    let merged = aerie_lowering::lower::merge(&format!("[{stating},{beside}]")).unwrap();
     assert_eq!(
         defines(&merged),
         [("cuda".to_string(), "HAWK_FAST_ENTRIES=1".to_string())]
     );
-    let plain = osprey_lowering::lower::merge(&format!("[{lead},{beside}]")).unwrap();
+    let plain = aerie_lowering::lower::merge(&format!("[{lead},{beside}]")).unwrap();
     assert!(
         !plain.contains("\"defines\""),
         "an answer with no define has no member"
@@ -359,7 +359,7 @@ fn a_merged_pair_states_each_member_of_a_target_as_the_library_of_that_target_di
     let (ctx, sink) = plain_kernel();
     let (lead, beside) = both(ctx, sink);
     let merged = KernelAnswer::from_json(
-        &osprey_lowering::lower::merge(&format!("[{lead},{beside}]")).unwrap(),
+        &aerie_lowering::lower::merge(&format!("[{lead},{beside}]")).unwrap(),
     )
     .unwrap();
     let (device, host) = (
@@ -421,8 +421,7 @@ fn the_device_build_request_filled_from_the_merged_answer_carries_the_define_in_
     let (ctx, sink) = plain_kernel();
     let (lead, beside) = both(ctx, sink);
     let merged =
-        osprey_lowering::lower::merge(&format!("[{},{beside}]", with_device_define(&lead)))
-            .unwrap();
+        aerie_lowering::lower::merge(&format!("[{},{beside}]", with_device_define(&lead))).unwrap();
     let answer = KernelAnswer::from_json(&merged).unwrap();
     let defines: Vec<String> = answer.units[0]
         .defines
@@ -454,12 +453,12 @@ fn the_device_build_request_filled_from_the_merged_answer_carries_the_define_in_
     std::env::set_var("HAWK_NVCC", tools.join("nvcc"));
     std::env::set_var("HAWK_NVCC_CCBIN", tools.join("host"));
     let ask = r#"{"target": "cuda", "options": {"arch": "sm_61"}, "opt_level": ""}"#;
-    let machine = tool::machine(&osprey_cuda_lib::Cuda, ask).unwrap();
+    let machine = tool::machine(&aerie_cuda_lib::Cuda, ask).unwrap();
     let request = format!(
         r#"{{"name": "k", "text": {text:?}, "machine": {machine}, "defines": [{}]}}"#,
         defines.join(", ")
     );
-    tool::build(&osprey_cuda_lib::Cuda, &request, &root).unwrap();
+    tool::build(&aerie_cuda_lib::Cuda, &request, &root).unwrap();
     let recorded = std::fs::read_to_string(&argv).unwrap();
     assert!(
         recorded.contains("-DHAWK_FAST_ENTRIES=1"),
@@ -490,7 +489,7 @@ fn a_plane_the_request_states_a_broadcast_pattern_for_is_a_gathered_slot_with_th
     let held = slot_a(&stated);
     assert_eq!(held.gather, Some(vec![true]));
     assert_ne!(
-        held.flags & osprey_lowering::lower::unit_meta::SLOT_GATHER,
+        held.flags & aerie_lowering::lower::unit_meta::SLOT_GATHER,
         0
     );
     // SAFETY: `ctx` is the live context `kernel_named` made and nothing refers to it after this.
@@ -514,7 +513,7 @@ fn no_unit_the_lowering_emits_is_gathered_without_a_keep_mask_of_one_flag_per_la
             for unit in &answer.units {
                 let axes = unit.meta.launch.lane_labels.len();
                 for slot in &unit.meta.body.slots {
-                    let gathered = slot.flags & osprey_lowering::lower::unit_meta::SLOT_GATHER != 0;
+                    let gathered = slot.flags & aerie_lowering::lower::unit_meta::SLOT_GATHER != 0;
                     assert_eq!(gathered, slot.gather.is_some(), "{name}: {}", slot.name);
                     if let Some(mask) = &slot.gather {
                         assert_eq!(mask.len(), axes, "{name}: {}", slot.name);
@@ -534,7 +533,7 @@ fn no_unit_the_lowering_emits_is_gathered_without_a_keep_mask_of_one_flag_per_la
 #[test]
 fn a_table_of_scalars_with_a_stated_pattern_and_payload_is_a_gathered_lookup_and_no_other_table_is()
 {
-    use osprey_lowering::lower::unit_meta::{SlotRole, SLOT_GATHER, SLOT_SHARED};
+    use aerie_lowering::lower::unit_meta::{SlotRole, SLOT_GATHER, SLOT_SHARED};
     let cases = json::parse(
         &std::fs::read_to_string(concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -608,23 +607,23 @@ fn the_device_library_names_the_form_of_its_artifact_and_refuses_the_others() {
     let mut request = request_for(Target::Device, 0);
     for form in ["Ptx", "Cubin", "Fatbin"] {
         request.image_format = Some(form.into());
-        let found = osprey_cuda_lib::Cuda.artifact_form(&request).unwrap();
+        let found = aerie_cuda_lib::Cuda.artifact_form(&request).unwrap();
         assert_eq!(found.as_deref(), Some(form));
     }
     request.image_format = Some("Elf".into());
-    let why = osprey_cuda_lib::Cuda.artifact_form(&request).unwrap_err();
+    let why = aerie_cuda_lib::Cuda.artifact_form(&request).unwrap_err();
     assert!(
         why.reason.contains("member Elf of image_format"),
         "{}",
         why.reason
     );
     request.image_format = None;
-    let why = osprey_cuda_lib::Cuda.artifact_form(&request).unwrap_err();
+    let why = aerie_cuda_lib::Cuda.artifact_form(&request).unwrap_err();
     assert!(
         why.reason.contains("a device target needs one"),
         "{}",
         why.reason
     );
     let host = request_for(Target::Host, 0);
-    assert_eq!(osprey_cpu_lib::Cpu.artifact_form(&host).unwrap(), None);
+    assert_eq!(aerie_cpu_lib::Cpu.artifact_form(&host).unwrap(), None);
 }

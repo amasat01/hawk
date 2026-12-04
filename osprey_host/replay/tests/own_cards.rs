@@ -2,15 +2,15 @@
 //! changed number moves the decision it governs. The answers come from the replay tool over the recorded calls.
 #![cfg(feature = "old-contract")]
 mod common;
+use aerie_cpu_lib::card::host_build_of;
+use aerie_cpu_lib::host_facts::host_fusion;
+use aerie_cpu_lib::host_state::Probe;
+use aerie_cuda_lib::card::device_build_of;
+use aerie_cuda_lib::device_facts::device_fusion;
+use aerie_lowering::facts::{CardSet, Failed};
+use aerie_replay::answer_named as answer;
 use aether_writers::contract::Json;
 use aether_writers::refuse::{Refusal, RefusalKind};
-use osprey_cpu_lib::card::host_build_of;
-use osprey_cpu_lib::host_facts::host_fusion;
-use osprey_cpu_lib::host_state::Probe;
-use osprey_cuda_lib::card::device_build_of;
-use osprey_cuda_lib::device_facts::device_fusion;
-use osprey_lowering::facts::{CardSet, Failed};
-use osprey_replay::answer_named as answer;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -20,8 +20,8 @@ const CALLS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/meta_calls.
 /// The cards file of the replay tool: each document of the closed set as the text of the file shipped, with `edit` applied to
 /// each of `edits` (document name, old text, new text) applied to its document.
 fn cards_file(folder: &Path, edits: &[(&str, &str, &str)]) -> PathBuf {
-    let shipped = osprey_replay::merged_facts();
-    let documents: Vec<String> = osprey_replay::ALL_CARDS
+    let shipped = aerie_replay::merged_facts();
+    let documents: Vec<String> = aerie_replay::ALL_CARDS
         .iter()
         .map(|name| {
             let mut text = std::fs::read_to_string(shipped.join(name)).expect("a shipped document");
@@ -70,7 +70,7 @@ fn answers(folder: &Path, file: Option<&Path>) -> Vec<(String, String)> {
 
 /// A folder of this test's own.
 fn folder(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("osprey_own_cards_{name}"));
+    let dir = std::env::temp_dir().join(format!("aerie_own_cards_{name}"));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("a folder");
     dir
@@ -183,20 +183,20 @@ fn chain_units(folder: &Path, cards: Option<&Path>) -> (usize, usize) {
 /// instruction set document that leaves one register for a lane cuts more of the chains, so fewer chain units are written.
 #[test]
 fn a_fusion_row_stated_in_the_instruction_set_document_moves_the_cuts_of_the_recorded_chains() {
-    let corpus = std::env::var("OSPREY_CORPUS").map_or_else(
+    let corpus = std::env::var("AERIE_CORPUS").map_or_else(
         |_| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus"),
         PathBuf::from,
     );
     let recorded = corpus.join("k6_record");
     if !recorded.exists() {
-        common::skipped(Some("OSPREY_CORPUS"), "no recording of chains");
+        common::skipped(Some("AERIE_CORPUS"), "no recording of chains");
         return;
     }
     let dir = folder("fusion");
     for name in ["k92094.jsonl", "t92094.jsonl"] {
         std::fs::copy(recorded.join(name), dir.join(name)).expect("the recorded chains");
     }
-    let shipped = osprey_replay::merged_facts();
+    let shipped = aerie_replay::merged_facts();
     let documents: Vec<String> = ["arm.json", "x86.json"]
         .iter()
         .map(|name| {
@@ -270,7 +270,7 @@ type Reader = fn(&CardSet) -> Result<(), Refusal>;
 
 /// The shipped text of the document `name`.
 fn shipped_text(name: &str) -> String {
-    std::fs::read_to_string(osprey_replay::merged_facts().join(name)).expect("a shipped document")
+    std::fs::read_to_string(aerie_replay::merged_facts().join(name)).expect("a shipped document")
 }
 
 /// The shipped text with `old` put as `new`, which must occur in it.
@@ -290,8 +290,8 @@ fn with_unknown_key(name: &str) -> String {
 
 /// The set of the shipped directory in which the caller states `name` as `text`.
 fn stating(name: &str, text: String) -> CardSet {
-    let dir = osprey_replay::merged_facts();
-    CardSet::new(&dir, &[(name.to_string(), text)], osprey_replay::ALL_CARDS)
+    let dir = aerie_replay::merged_facts();
+    CardSet::new(&dir, &[(name.to_string(), text)], aerie_replay::ALL_CARDS)
 }
 
 /// The answer of the host facts call, for an Arm64 machine under a clang compiler, as the set's documents state it.
@@ -407,7 +407,7 @@ fn a_mistake_in_a_document_the_facts_call_states_is_a_bad_request_that_names_the
     for (name, target, texts) in calls {
         for text in texts {
             let stated = record(target == "host", &[(name, text)]);
-            let dir = osprey_replay::merged_facts();
+            let dir = aerie_replay::merged_facts();
             let failed = answer(&dir, target, compiler, &probe, &stated).expect_err(name);
             let why = failed.refusal();
             assert_eq!(why.kind, RefusalKind::BadRequest, "{name}: {}", why.reason);
@@ -425,7 +425,7 @@ fn a_document_name_the_library_does_not_have_is_a_bad_request_that_names_it() {
         caches: None,
     };
     let compiler = "c++ || Apple clang version 21.0.0 || 0";
-    let dir = osprey_replay::merged_facts();
+    let dir = aerie_replay::merged_facts();
     let why = answer(&dir, "host", compiler, &probe, stated)
         .expect_err("an unknown document")
         .refusal();
@@ -452,7 +452,7 @@ fn a_defect_in_a_shipped_document_is_a_fault_of_the_library() {
         for name in ["build.json", "cuda_build.json", "cuda.json", "arm.json"] {
             std::fs::write(dir.join(name), broken).expect("a broken document");
         }
-        let set = CardSet::new(&dir, &[], osprey_replay::ALL_CARDS);
+        let set = CardSet::new(&dir, &[], aerie_replay::ALL_CARDS);
         for read in readers {
             let why = read(&set).expect_err("a broken shipped document");
             assert_eq!(why.kind, RefusalKind::Fault, "{broken}: {}", why.reason);
@@ -508,7 +508,7 @@ fn the_same_lookup_failing_on_the_shipped_device_document_is_a_fault() {
     for (what, text) in unsatisfiable_device_cards() {
         let dir = folder("shipped_lookup");
         std::fs::write(dir.join("cuda_build.json"), text).expect("a broken document");
-        let card = device_build_of(&CardSet::new(&dir, &[], osprey_replay::ALL_CARDS))
+        let card = device_build_of(&CardSet::new(&dir, &[], aerie_replay::ALL_CARDS))
             .expect("the document reads");
         let why = card.wide_class("sm_61").expect_err(what);
         assert_eq!(why.kind, RefusalKind::Fault, "{what}: {}", why.reason);
@@ -532,7 +532,7 @@ fn record(headers: bool, cards: &[(&str, String)]) -> String {
 /// The host facts call for an Arm64 machine stating `arm.json` as `text`, or the shipped directory's copies but for `arm.json`
 /// being `text` in a directory of its own when `shipped` is set.
 fn host_answer(text: String, shipped: bool) -> Result<String, Failed> {
-    let facts = osprey_replay::merged_facts();
+    let facts = aerie_replay::merged_facts();
     let probe = Probe {
         isa: "arm64".into(),
         vector_isa: "neon".into(),
@@ -551,7 +551,7 @@ fn host_answer(text: String, shipped: bool) -> Result<String, Failed> {
         cards.push(("arm.json", text));
         facts
     };
-    osprey_replay::answer_named(
+    aerie_replay::answer_named(
         &dir,
         "host",
         "/usr/bin/c++ || Apple clang version 21.0.0 || 0",

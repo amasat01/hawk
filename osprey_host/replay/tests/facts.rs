@@ -1,15 +1,15 @@
 //! The facts answer: the profile and instruction-set rules, the refusals by name, and the schema check of the data files.
+use aerie_cpu_lib::host_state::{Probe, Stated};
+use aerie_cuda_lib::card::{device_build_of, DeviceCard};
+use aerie_cuda_lib::device_facts::device_fusion;
+use aerie_lowering::facts::CardSet;
+use aerie_replay::{answer_host, answer_named};
 use aether_writers::contract::types::Caches;
-use osprey_cpu_lib::host_state::{Probe, Stated};
-use osprey_cuda_lib::card::{device_build_of, DeviceCard};
-use osprey_cuda_lib::device_facts::device_fusion;
-use osprey_lowering::facts::CardSet;
-use osprey_replay::{answer_host, answer_named};
 use std::path::{Path, PathBuf};
 
 /// The data files that ship with the library.
 fn shipped() -> PathBuf {
-    osprey_replay::merged_facts()
+    aerie_replay::merged_facts()
 }
 
 /// A compiler identity whose version line is `line`.
@@ -192,7 +192,7 @@ fn refusals_name_their_cause() {
 
 /// A copy of the data files in a folder of its own, with `file` replaced by `text`.
 fn changed(name: &str, file: &str, text: &str) -> PathBuf {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("osprey_facts_{name}"));
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("aerie_facts_{name}"));
     std::fs::create_dir_all(&dir).unwrap();
     for entry in std::fs::read_dir(shipped()).unwrap() {
         let path = entry.unwrap().path();
@@ -333,7 +333,7 @@ fn a_stated_machine_is_refused_by_name() {
 
 #[test]
 fn the_device_card_states_a_fusion_row() {
-    let row = device_fusion(&CardSet::new(&shipped(), &[], osprey_replay::ALL_CARDS))
+    let row = device_fusion(&CardSet::new(&shipped(), &[], aerie_replay::ALL_CARDS))
         .unwrap()
         .defaults;
     assert_eq!((row.regs_base, row.regs_file), (20, 255));
@@ -455,14 +455,14 @@ fn a_profile_the_other_compiler_family_builds_says_which_family() {
 
 #[test]
 fn the_shipped_text_of_each_named_document_is_its_file_and_another_name_is_refused_by_name() {
-    for name in osprey_replay::ALL_CARDS {
+    for name in aerie_replay::ALL_CARDS {
         let file = std::fs::read_to_string(shipped().join(name)).unwrap();
         assert_eq!(
-            osprey_replay::shipped_card_named(&shipped(), name).unwrap(),
+            aerie_replay::shipped_card_named(&shipped(), name).unwrap(),
             file
         );
     }
-    let why = String::from(osprey_replay::shipped_card_named(&shipped(), "cpu.json").unwrap_err());
+    let why = String::from(aerie_replay::shipped_card_named(&shipped(), "cpu.json").unwrap_err());
     assert!(why.contains("cpu.json"), "{why}");
 }
 
@@ -472,7 +472,7 @@ fn device_card_stating(old: &str, new: &str) -> Result<DeviceCard, String> {
     let text = std::fs::read_to_string(shipped().join("cuda_build.json")).unwrap();
     assert!(text.contains(old), "the shipped card holds {old}");
     let stated = [("cuda_build.json".to_string(), text.replacen(old, new, 1))];
-    device_build_of(&CardSet::new(&shipped(), &stated, osprey_replay::ALL_CARDS))
+    device_build_of(&CardSet::new(&shipped(), &stated, aerie_replay::ALL_CARDS))
         .map_err(|why| why.reason)
 }
 
@@ -532,7 +532,7 @@ fn the_contraction_and_the_rows_of_the_device_thread_box_are_read_and_a_bad_one_
 /// asked for.
 #[test]
 fn the_card_decides_the_route_of_a_contraction_per_scalar_type_and_architecture() {
-    use osprey_lowering::lower::card::ContractionRoute::{Direct, Gemm};
+    use aerie_lowering::lower::card::ContractionRoute::{Direct, Gemm};
     let kept = device_card_stating("\"float32\": \"gemm\"", "\"float32\": \"gemm\"").unwrap();
     for (arch, scalar) in [
         ("sm_61", "float32"),
@@ -608,7 +608,7 @@ fn the_exact_profiles_compile_with_contraction_off_and_the_default_with_it_fast(
 /// Oracle: the machine the library runs on states a level 1 data cache, a level 2 cache at least as large, and where it read them.
 #[test]
 fn the_probe_of_this_machine_states_its_caches() {
-    let caches = osprey_cpu_lib::host_state::probe()
+    let caches = aerie_cpu_lib::host_state::probe()
         .caches
         .expect("this machine states its cache sizes");
     assert!(caches.l1d_bytes > 0 && caches.l2_bytes >= caches.l1d_bytes);

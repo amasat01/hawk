@@ -1,6 +1,6 @@
 //! The rules of a manifest, of a target id and of the roster, through the Rust functions and through the C face.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // test code: a panic is the failure
-use osprey_manifest::{abi, manifest, roster, target};
+use aerie_manifest::{abi, manifest, roster, target};
 use rcore::json::{parse, J};
 use std::ffi::{c_char, CString};
 use std::path::{Path, PathBuf};
@@ -12,16 +12,16 @@ const ROW: &str = r#"{"request":"host","target":"Host","about":"a","device":fals
 fn folder_with(text: &str) -> PathBuf {
     static COUNT: AtomicUsize = AtomicUsize::new(0);
     let dir = std::env::temp_dir().join(format!(
-        "osprey_manifest_{}_{}",
+        "aerie_manifest_{}_{}",
         std::process::id(),
         COUNT.fetch_add(1, Ordering::Relaxed)
     ));
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("osprey.json"), text).unwrap();
+    std::fs::write(dir.join("aerie.json"), text).unwrap();
     dir
 }
 
-/// The manifest text of an OSPREY `name` with the target rows `rows`.
+/// The manifest text of an AERIE `name` with the target rows `rows`.
 fn manifest_of(name: &str, rows: &[&str]) -> String {
     format!(
         r#"{{"name":"{name}","version":"0","door":11,"targets":[{}]}}"#,
@@ -59,7 +59,7 @@ fn a_target_id_is_one_spelling_and_a_bad_one_is_refused_naming_it() {
         assert!(
             why.starts_with(&format!(
                 "the target id {} is not a target id",
-                osprey_manifest::json::quote(bad)
+                aerie_manifest::json::quote(bad)
             )),
             "{why}"
         );
@@ -68,11 +68,11 @@ fn a_target_id_is_one_spelling_and_a_bad_one_is_refused_naming_it() {
 
 #[test]
 fn a_manifest_that_is_unreadable_is_refused_naming_the_file() {
-    let dir = std::env::temp_dir().join("osprey_manifest_absent");
+    let dir = std::env::temp_dir().join("aerie_manifest_absent");
     assert!(manifest::read(&dir)
         .unwrap_err()
-        .contains("osprey_manifest_absent/osprey.json: no readable osprey.json"));
-    assert!(refusal("{not json").contains("osprey.json: no readable osprey.json"));
+        .contains("aerie_manifest_absent/aerie.json: no readable aerie.json"));
+    assert!(refusal("{not json").contains("aerie.json: no readable aerie.json"));
 }
 
 #[test]
@@ -82,7 +82,7 @@ fn a_manifest_missing_a_member_or_stating_an_unknown_one_is_refused_naming_it() 
         if let J::Obj(pairs) = &mut object {
             pairs.retain(|(k, _)| k != drop);
         }
-        let why = refusal(&osprey_manifest::json::emit(&object));
+        let why = refusal(&aerie_manifest::json::emit(&object));
         assert!(why.contains(&format!("the manifest lacks {drop}")), "{why}");
     }
     let extra = manifest_of("m", &[ROW]).replace("\"name\"", "\"overrides\":[],\"name\"");
@@ -101,8 +101,7 @@ fn a_target_row_missing_a_member_or_with_a_bad_or_repeated_id_is_refused() {
         .contains("the target request: the target id '9x' is not a target id"));
     let twice = refusal(&manifest_of("m", &[&row("abcd"), &row("Ab-Cd")]));
     assert!(
-        twice
-            .contains("osprey.json: the manifest states the target id 'abcd' in more than one row"),
+        twice.contains("aerie.json: the manifest states the target id 'abcd' in more than one row"),
         "{twice}"
     );
 }
@@ -140,11 +139,11 @@ fn a_manifest_may_state_the_runtime_its_library_carries_and_it_must_be_text() {
 }
 
 #[test]
-fn a_roster_isolates_a_refused_folder_and_refuses_two_ospreys_serving_one_id() {
+fn a_roster_isolates_a_refused_folder_and_refuses_two_aeries_serving_one_id() {
     let good = folder_with(&manifest_of("a", &[&row("host")]));
     let broken = folder_with("{not json");
     let out = parse(&roster::of_folders(&folders(&[&good, &broken])).unwrap()).unwrap();
-    assert_eq!(out.get("ospreys").unwrap().arr().len(), 1);
+    assert_eq!(out.get("aeries").unwrap().arr().len(), 1);
     assert!(out
         .get("refused")
         .unwrap()
@@ -164,13 +163,13 @@ fn a_target_in_any_spelling_resolves_and_an_unserved_one_lists_the_served_and_th
     let made = roster::of_folders(&folders(&[&good, &broken])).unwrap();
     assert_eq!(
         roster::serving(&made, " Ho-st ").unwrap(),
-        r#"{"id":"host","osprey":"first"}"#
+        r#"{"id":"host","aerie":"first"}"#
     );
     let why = roster::serving(&made, "tpu").unwrap_err();
     let searched = format!("(searched: {}, {})", good.display(), broken.display());
-    let head = format!("target 'tpu' is served by no OSPREY found; the served targets are ('host',) {searched}; refused: ");
+    let head = format!("target 'tpu' is served by no backend found; the served targets are ('host',) {searched}; refused: ");
     assert!(why.starts_with(&head), "{why}");
-    assert!(why.contains("osprey.json: no readable osprey.json"));
+    assert!(why.contains("aerie.json: no readable aerie.json"));
     let none = roster::of_folders("[]").unwrap();
     assert!(roster::serving(&none, "tpu")
         .unwrap_err()

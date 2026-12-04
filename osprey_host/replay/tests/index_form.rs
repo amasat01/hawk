@@ -1,7 +1,7 @@
 //! The affine form of an index expression equals the old `raptor.ir.access.index_form` for the index of every table read of
 //! the recorded graphs, against the sample index and against loop indices, with and without quotients. The oracle is
 //! `tests/data/index_forms.json`, written by raptor's `rs/support/tests/tools/gen_data_oracle.py`; the graphs are rebuilt from
-//! the recording in `OSPREY_CORPUS` (else the folder beside the clones).
+//! the recording in `AERIE_CORPUS` (else the folder beside the clones).
 #![cfg(feature = "old-contract")]
 mod common;
 use raptor_ir::door::{rx_ctx_free, rx_ctx_new};
@@ -13,14 +13,14 @@ use std::path::PathBuf;
 
 #[test]
 fn the_index_form_equals_the_old_function_for_every_recorded_index_expression() {
-    let corpus = std::env::var("OSPREY_CORPUS").map_or_else(
+    let corpus = std::env::var("AERIE_CORPUS").map_or_else(
         |_| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus"),
         PathBuf::from,
     );
     let dir = corpus.join("k6_record");
     if !dir.exists() {
         common::skipped(
-            Some("OSPREY_CORPUS"),
+            Some("AERIE_CORPUS"),
             &format!("no recording at {}", dir.display()),
         );
         return;

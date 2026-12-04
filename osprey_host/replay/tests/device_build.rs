@@ -19,7 +19,7 @@ fn texts(record: &Json, key: &str) -> Vec<String> {
 
 /// The `device_build` record the facts answer gives for the stated machine of a recorded line, or why it refused.
 fn asked(row: &Json) -> Result<Json, String> {
-    let dir = osprey_replay::merged_facts();
+    let dir = aerie_replay::merged_facts();
     let text = |key: &str| row.get(key).and_then(Json::str).unwrap_or("").to_string();
     let mut members = vec![
         format!("\"device_arch\":\"{}\"", text("arch")),
@@ -33,10 +33,10 @@ fn asked(row: &Json) -> Result<Json, String> {
             members.push(format!("\"{stated}\":\"{}\"", text(key)));
         }
     }
-    let state = osprey_replay::device_stated(&format!("{{{}}}", members.join(",")))
-        .map_err(String::from)?;
+    let state =
+        aerie_replay::device_stated(&format!("{{{}}}", members.join(","))).map_err(String::from)?;
     let identity = "/usr/local/cuda/bin/nvcc || Cuda compilation tools || 0";
-    let answer = osprey_replay::answer_device(&dir, identity, &state).map_err(String::from)?;
+    let answer = aerie_replay::answer_device(&dir, identity, &state).map_err(String::from)?;
     let machine = Contract::parse(&answer).unwrap().0;
     Ok(machine.get("device_build").expect("a device_build").clone())
 }
@@ -104,11 +104,11 @@ fn the_image_form_and_the_compile_of_every_recorded_combination_are_the_old_ones
 
 #[test]
 fn a_driver_release_that_is_not_major_minor_is_refused_by_name() {
-    let dir = osprey_replay::merged_facts();
+    let dir = aerie_replay::merged_facts();
     let state =
-        osprey_replay::device_stated(r#"{"device_release":"12.6","driver_release":"12"}"#).unwrap();
+        aerie_replay::device_stated(r#"{"device_release":"12.6","driver_release":"12"}"#).unwrap();
     let identity = "/usr/local/cuda/bin/nvcc || Cuda compilation tools || 0";
-    let why = osprey_replay::answer_device(&dir, identity, &state)
+    let why = aerie_replay::answer_device(&dir, identity, &state)
         .map_err(String::from)
         .unwrap_err();
     assert_eq!(

@@ -1,7 +1,7 @@
 //! The derived sets of recorded calls (a primal, its taping twin and its reverse unit) answered as one table: the emitted derived
 //! records against the records the runtime's owner loaded for the same set, the meta compiled as C and as C++17, and the texts and the
-//! meta linked into one library. Runs only where the recordings (`OSPREY_CORPUS`, else the folder beside the clones) and the runtime's
-//! tree (`OSPREY_EAGLE_SRC`, which holds `eagle/door/test/derived/*.c`) are found; the link leg also needs `EAGLE_ROOT`.
+//! meta linked into one library. Runs only where the recordings (`AERIE_CORPUS`, else the folder beside the clones) and the runtime's
+//! tree (`AERIE_EAGLE_SRC`, which holds `eagle/door/test/derived/*.c`) are found; the link leg also needs `EAGLE_ROOT`.
 #![cfg(feature = "old-contract")]
 mod common;
 use std::collections::BTreeMap;
@@ -92,7 +92,7 @@ fn differences(oracle: &Path, ours: &Path) -> (Vec<String>, Vec<String>) {
 
 /// A scratch folder of this test.
 fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("osprey_derived_{name}_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("aerie_derived_{name}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
@@ -100,18 +100,18 @@ fn scratch(name: &str) -> PathBuf {
 
 /// Replays `call` of the recording `file` as a derived set into a folder; returns the folder and the `--derived` lines.
 fn replay(file: &str, call: &str, name: &str) -> Option<(PathBuf, String, PathBuf)> {
-    let corpus = std::env::var("OSPREY_CORPUS").map_or_else(
+    let corpus = std::env::var("AERIE_CORPUS").map_or_else(
         |_| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus"),
         PathBuf::from,
     );
     let calls = corpus.join("k7e_record").join(file);
-    let Some(door) = std::env::var_os("OSPREY_EAGLE_SRC").map(PathBuf::from) else {
-        common::skipped(Some("OSPREY_EAGLE_SRC"), "OSPREY_EAGLE_SRC is not set");
+    let Some(door) = std::env::var_os("AERIE_EAGLE_SRC").map(PathBuf::from) else {
+        common::skipped(Some("AERIE_EAGLE_SRC"), "AERIE_EAGLE_SRC is not set");
         return None;
     };
     if !calls.is_file() {
         common::skipped(
-            Some("OSPREY_CORPUS"),
+            Some("AERIE_CORPUS"),
             &format!("no recording at {}", calls.display()),
         );
         return None;

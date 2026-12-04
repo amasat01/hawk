@@ -1,7 +1,7 @@
 //! The structural keys of the core partition the nodes of an order exactly as the old `raptor.ir.walk.structural_keys` does,
 //! over every node the old package can build in a sample of the recorded graphs. The oracle is
 //! `tests/data/structural_keys.json`, written by raptor's `rs/support/tests/tools/gen_data_oracle.py`; the graphs are rebuilt
-//! from the recording in `OSPREY_CORPUS` (else the folder beside the clones).
+//! from the recording in `AERIE_CORPUS` (else the folder beside the clones).
 #![cfg(feature = "old-contract")]
 mod common;
 use raptor_ir::door::{rx_ctx_free, rx_ctx_new};
@@ -12,14 +12,14 @@ use std::path::PathBuf;
 
 #[test]
 fn the_structural_keys_partition_every_recorded_order_as_the_old_function_does() {
-    let corpus = std::env::var("OSPREY_CORPUS").map_or_else(
+    let corpus = std::env::var("AERIE_CORPUS").map_or_else(
         |_| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus"),
         PathBuf::from,
     );
     let dir = corpus.join("k6_record");
     if !dir.exists() {
         common::skipped(
-            Some("OSPREY_CORPUS"),
+            Some("AERIE_CORPUS"),
             &format!("no recording at {}", dir.display()),
         );
         return;

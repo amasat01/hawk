@@ -1,6 +1,6 @@
 //! The event count of a kernel against the recorded kernels: for every kernel of the recorded set that has a finish, the library's
 //! `n_events` must equal the number of comparisons its recorded stop rule is made of (read from the recorded nodes by the replay
-//! tool's own, separate reading of the `or` chain). Runs where the recordings are found (`OSPREY_CORPUS`, else the folder beside the
+//! tool's own, separate reading of the `or` chain). Runs where the recordings are found (`AERIE_CORPUS`, else the folder beside the
 //! clones); without them it says so and skips.
 #![cfg(feature = "old-contract")]
 mod common;
@@ -9,14 +9,14 @@ use std::process::Command;
 
 #[test]
 fn every_recorded_kernel_with_a_finish_has_the_recorded_number_of_events() {
-    let corpus = std::env::var("OSPREY_CORPUS").map_or_else(
+    let corpus = std::env::var("AERIE_CORPUS").map_or_else(
         |_| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus"),
         PathBuf::from,
     );
     let calls = corpus.join("k7e_record");
     if !calls.is_dir() {
         common::skipped(
-            Some("OSPREY_CORPUS"),
+            Some("AERIE_CORPUS"),
             &format!("no recording at {}", calls.display()),
         );
         return;

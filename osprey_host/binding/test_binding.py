@@ -11,7 +11,7 @@ import os
 import sys
 import tempfile
 
-import _osprey as o
+import _aerie as o
 
 LEAF = (
     "(('kind', 'vocab_read'), ('role', 'plane_in'), ('name', '%s'), ('quantity', None), "
@@ -66,7 +66,7 @@ UNIT = {
 def header_abi():
     """The abi number the loader's header defines (the one source of it)."""
     here = os.path.dirname(os.path.abspath(__file__))
-    with open(os.path.join(here, "..", "include", "osprey.h")) as header:
+    with open(os.path.join(here, "..", "include", "aerie.h")) as header:
         return next(int(line.split()[2]) for line in header if line.startswith("#define OB_ABI "))
 
 
@@ -793,9 +793,9 @@ if lib_path:
         lambda: c.backend_open(
             "/usr/lib/libSystem.B.dylib" if sys.platform == "darwin" else "libc.so.6"
         ),
-        "backend_open: a library without osprey_v1",
+        "backend_open: a library without aerie_v1",
     )
-    assert str(e).startswith("open: ") and "osprey_v1" in str(e), str(e)
+    assert str(e).startswith("open: ") and "aerie_v1" in str(e), str(e)
     old_abi = os.environ.get("ABI1_LIB")
     if old_abi:
         e = raises(
@@ -858,9 +858,7 @@ if lib_path:
     )
     assert str(e) == "set_text: a unit set without a unit", str(e)
     done.append("backend_set_text")
-    facts_dir = os.path.join(
-        os.path.dirname(os.path.abspath(__file__)), "..", "osprey_cpu", "facts"
-    )
+    facts_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "aerie_cpu", "facts")
     shipped = c.backend_card(lib, facts_dir, "build.json")
     assert json.loads(shipped)["lanes"]["team_threads"] == 128, shipped
     e = raises(
@@ -881,12 +879,12 @@ if lib_path:
             raises,
             {"cpu": lib_path, "cuda": cuda_path},
             {
-                "cpu": os.path.join(repo, "osprey_cpu", "facts"),
-                "cuda": os.path.join(repo, "osprey_cuda", "facts"),
+                "cpu": os.path.join(repo, "aerie_cpu", "facts"),
+                "cuda": os.path.join(repo, "aerie_cuda", "facts"),
             },
             lambda opened: render_in(c3, every, opened, json.dumps(UNIT)),
         )
-    dist = os.environ.get("OSPREY_DIST")
+    dist = os.environ.get("AERIE_DIST")
     if dist:
         import test_end_to_end
 
@@ -899,8 +897,8 @@ if lib_path:
             return cx, [a, b, total, mk(cx, "Assign", [total], test_end_to_end.ASSIGN)], [3]
 
         folders = {
-            "cpu": os.path.join(dist, "osprey_cpu"),
-            "cuda": os.path.join(dist, "osprey_cuda"),
+            "cpu": os.path.join(dist, "aerie_cpu"),
+            "cuda": os.path.join(dist, "aerie_cuda"),
         }
         test_end_to_end.run(done, o, raises, folders, header_abi(), make_nodes)
     assert c.backend_close(lib) is None
@@ -1039,12 +1037,12 @@ ROW = {
 }
 
 
-def osprey_folder(root, name, rows, **extra):
-    """A folder under root holding a manifest of the OSPREY name."""
+def aerie_folder(root, name, rows, **extra):
+    """A folder under root holding a manifest of the AERIE name."""
     folder = os.path.join(root, name)
     os.makedirs(folder)
     manifest = {"name": name, "version": "0", "door": 11, "targets": rows, **extra}
-    with open(os.path.join(folder, "osprey.json"), "w") as out:
+    with open(os.path.join(folder, "aerie.json"), "w") as out:
         out.write(json.dumps(manifest))
     return folder
 
@@ -1058,28 +1056,28 @@ e = raises(
 )
 assert str(e).startswith("the target id '9x' is not a target id"), str(e)
 with tempfile.TemporaryDirectory() as root:
-    good = osprey_folder(root, "cpu", [ROW])
-    twin = osprey_folder(root, "twin", [{**ROW, "request": "Ho-st"}])
-    wings = osprey_folder(root, "wings", [ROW], wings={})
+    good = aerie_folder(root, "cpu", [ROW])
+    twin = aerie_folder(root, "twin", [{**ROW, "request": "Ho-st"}])
+    wings = aerie_folder(root, "wings", [ROW], wings={})
     answer = json.loads(c.backend_roster(json.dumps([good, wings])))
-    assert [m["name"] for m in answer["ospreys"]] == ["cpu"], answer
+    assert [m["name"] for m in answer["aeries"]] == ["cpu"], answer
     assert answer["refused"][wings].endswith("a Python wing is refused"), answer
     done.append("backend_roster: the checked manifests and the folders refused with their reason")
     e = raises(
         ValueError,
         lambda: c.backend_roster(json.dumps([good, twin])),
-        "backend_roster: two ospreys serving one id are refused",
+        "backend_roster: two aeries serving one id are refused",
     )
     assert str(e) == "target 'host' is served by both 'cpu' and 'twin'; keep one", str(e)
     made = c.backend_roster(json.dumps([good, wings]))
-    assert json.loads(c.backend_serving(made, "HOST")) == {"id": "host", "osprey": "cpu"}
-    done.append("backend_serving: the OSPREY that serves a target in any spelling")
+    assert json.loads(c.backend_serving(made, "HOST")) == {"id": "host", "aerie": "cpu"}
+    done.append("backend_serving: the AERIE that serves a target in any spelling")
     e = raises(
         ValueError,
         lambda: c.backend_serving(made, "tpu"),
         "backend_serving: a target nobody serves is refused naming the served and the refused",
     )
-    head = "target 'tpu' is served by no OSPREY found; the served targets are ('host',) "
+    head = "target 'tpu' is served by no backend found; the served targets are ('host',) "
     assert str(e).startswith(head + f"(searched: {good}, {wings}); refused: "), str(e)
 
 try:

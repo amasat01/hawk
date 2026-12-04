@@ -1,4 +1,4 @@
-//! Tool discovery by a table the OSPREY passes: for each named tool an ordered list of rules (an environment variable, a name on
+//! Tool discovery by a table the AERIE passes: for each named tool an ordered list of rules (an environment variable, a name on
 //! `PATH`, a flag inside another variable, another tool), then the probes that state its identity and facts. Nothing here names a
 //! tool: the table does. A rule that cannot be satisfied falls through to the next, except an environment variable marked
 //! `required`, which is an explicit override and refuses when it does not resolve.

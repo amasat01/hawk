@@ -1,4 +1,4 @@
-"""Run: HOST_LIB=<library> PYTHONPATH=<osprey build>:<shadow> <python> test_host_axpb.py
+"""Run: HOST_LIB=<library> PYTHONPATH=<aerie build>:<shadow> <python> test_host_axpb.py
 <texts.jsonl>
 Opens the host library through the binding, prints its name and identity, and renders the recorded
 unit `axpb` (ladder rung 1).
@@ -9,7 +9,7 @@ import json
 import os
 import sys
 
-import _osprey
+import _aerie
 import host_plugin as hp
 
 NEEDED = ("02d7b16cedb128ab", 137)
@@ -38,7 +38,7 @@ def main(path):
     """Render the recorded axpb unit through the binding and check it against the record."""
     record, want = recorded_axpb(path)
     inputs = record["inputs"]
-    ctx = _osprey.Ctx()
+    ctx = _aerie.Ctx()
     lib = ctx.backend_open(os.environ["HOST_LIB"])
     print("library", ctx.backend_name(lib), ctx.backend_identity(lib))
     digest = hp.Unit(inputs, None).digest

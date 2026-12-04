@@ -2,7 +2,7 @@
 //! automatic group has a static selector (`mix_auto`, three branches). Asked: the fused unit's text is the one it has without the
 //! request's member, its record differs only by the branch and classify references, the set's units are added after it (the branch
 //! units as segmented records over the same group, and the classify unit) and no other kernel of the call changes. Not asked: no
-//! reference and no added unit. Runs where the recordings are found (`OSPREY_CORPUS`).
+//! reference and no added unit. Runs where the recordings are found (`AERIE_CORPUS`).
 #![cfg(feature = "old-contract")]
 mod common;
 use std::path::{Path, PathBuf};
@@ -15,7 +15,7 @@ const RECORDING: &str = "k8_record";
 
 /// The files of the replay's emission of the call, with the request's member set or not.
 fn emitted(corpus: &Path, asked: bool, into: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("osprey_auto_set_{into}"));
+    let dir = std::env::temp_dir().join(format!("aerie_auto_set_{into}"));
     let _ = std::fs::remove_dir_all(&dir);
     let mut run = Command::new(env!("CARGO_BIN_EXE_kreplay"));
     run.arg(corpus.join(RECORDING))
@@ -52,12 +52,12 @@ fn names(dir: &Path) -> Vec<String> {
 
 #[test]
 fn an_asked_set_adds_its_units_and_two_references_and_changes_nothing_else() {
-    let corpus = std::env::var("OSPREY_CORPUS").map_or_else(
+    let corpus = std::env::var("AERIE_CORPUS").map_or_else(
         |_| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus"),
         PathBuf::from,
     );
     if !corpus.join(RECORDING).exists() {
-        return common::skipped(Some("OSPREY_CORPUS"), "no k8_record");
+        return common::skipped(Some("AERIE_CORPUS"), "no k8_record");
     }
     let (plain, asked) = (
         emitted(&corpus, false, "plain"),
@@ -169,16 +169,16 @@ fn records(source: &str, first: usize, count: usize) -> Vec<Vec<String>> {
 
 #[test]
 fn the_units_of_an_asked_set_are_those_of_the_segmented_form_of_the_same_kernel() {
-    let corpus = std::env::var("OSPREY_CORPUS").map_or_else(
+    let corpus = std::env::var("AERIE_CORPUS").map_or_else(
         |_| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus"),
         PathBuf::from,
     );
     if !corpus.join(RECORDING).exists() {
-        return common::skipped(Some("OSPREY_CORPUS"), "no k8_record");
+        return common::skipped(Some("AERIE_CORPUS"), "no k8_record");
     }
     let asked = emitted(&corpus, true, "asked_twin");
     // the twin: the same recorded request with its automatic dispatch pinned to the segmented strategy
-    let dir = std::env::temp_dir().join("osprey_auto_set_twin");
+    let dir = std::env::temp_dir().join("aerie_auto_set_twin");
     let _ = std::fs::remove_dir_all(&dir);
     let out = Command::new(env!("CARGO_BIN_EXE_kreplay"))
         .arg(corpus.join(RECORDING))

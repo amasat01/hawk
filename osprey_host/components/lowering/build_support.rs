@@ -1,4 +1,4 @@
-// The part of an OSPREY library's build script that is the same for every library; the script includes this file. It writes
+// The part of an AERIE library's build script that is the same for every library; the script includes this file. It writes
 // `abi.rs` (the abi number read from the door's header) and `identity.txt` (sha256 over the bytes of the library's own sources,
 // the lowering crate's and the writer crate's) into `OUT_DIR`.
 use std::path::{Path, PathBuf};
@@ -27,7 +27,7 @@ fn write_abi(header: &Path, out: &Path) {
         .lines()
         .find_map(|line| line.strip_prefix("#define OB_ABI "))
         .and_then(|rest| rest.trim().parse::<u32>().ok())
-        .expect("include/osprey.h defines OB_ABI");
+        .expect("include/aerie.h defines OB_ABI");
     std::fs::write(out.join("abi.rs"), number.to_string()).unwrap();
 }
 
@@ -50,6 +50,6 @@ fn write_build_facts(here: &Path) {
         }
     }
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
-    write_abi(&here.join("../include/osprey.h"), &out);
+    write_abi(&here.join("../include/aerie.h"), &out);
     std::fs::write(out.join("identity.txt"), rcore::sha256::hex(&data)).unwrap();
 }

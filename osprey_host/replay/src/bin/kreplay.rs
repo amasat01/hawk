@@ -17,17 +17,17 @@
 //!
 //! A unit is `equal` only when it equals the last recorded render and the request needed none of
 //! the first two.
-use aether_writers::contract::types::{Access, Guard, Scalar, SinkPolicy, Target};
-use aether_writers::contract::types::{Caches, MapBits};
-use osprey_lowering::facts;
-use osprey_lowering::facts::FusionRow;
-use osprey_lowering::lower::request::{
+use aerie_lowering::facts;
+use aerie_lowering::facts::FusionRow;
+use aerie_lowering::lower::request::{
     Body, DeclaredSlot, IndexSet, KernelAnswer, KernelRequest, LaneAxis, Member, RequestKind,
     Settings, Steps, UnitAnswer, WideForm, ACCESSES, DTYPES, FOLD_FORMS, LINALG_FORMS, ROLES,
     SCALARS, WIDE_FORMS,
 };
-use osprey_lowering::lower::unit_meta as meta;
-use osprey_lowering::Backend;
+use aerie_lowering::lower::unit_meta as meta;
+use aerie_lowering::Backend;
+use aether_writers::contract::types::{Access, Guard, Scalar, SinkPolicy, Target};
+use aether_writers::contract::types::{Caches, MapBits};
 use raptor_support::corpus::{declare, make_nodes, manifests, Vals};
 use raptor_support::migrate;
 use rcore::json::{self, J};
@@ -333,7 +333,7 @@ fn facts_answer(
     if let Some(found) = cache.get(&key) {
         return Ok(found.clone());
     }
-    let stated = osprey_cpu_lib::host_state::Stated {
+    let stated = aerie_cpu_lib::host_state::Stated {
         isa,
         vector_isa: text(get("vector_isa")).map(String::from),
         caches,
@@ -341,13 +341,13 @@ fn facts_answer(
         headers: Some("roots".into()),
         ..Default::default()
     };
-    let dir = Path::new(osprey_replay::CPU_FACTS);
+    let dir = Path::new(aerie_replay::CPU_FACTS);
     let answer = facts::answer(
         dir,
-        &osprey_cpu_lib::Cpu,
+        &aerie_cpu_lib::Cpu,
         COMPILERS[gcc as usize],
         cards,
-        &osprey_cpu_lib::host_state::probe(),
+        &aerie_cpu_lib::host_state::probe(),
         &stated,
     )
     .map_err(String::from)?;
@@ -1264,9 +1264,9 @@ fn fusion_of(call: &J) -> Option<FusionRow> {
 /// instruction set document of the host's vector instruction set) with the recorded row in place of the shipped one.
 fn call_cards(call: &J, device: bool) -> Vec<(String, String)> {
     let shipped = if device {
-        osprey_cuda_lib::Cuda.card_names()
+        aerie_cuda_lib::Cuda.card_names()
     } else {
-        osprey_cpu_lib::Cpu.card_names()
+        aerie_cpu_lib::Cpu.card_names()
     };
     // a library is asked only about the documents it ships
     let mut cards: Vec<(String, String)> = stated_cards()
@@ -1276,7 +1276,7 @@ fn call_cards(call: &J, device: bool) -> Vec<(String, String)> {
     let Some(row) = fusion_of(call) else {
         return cards;
     };
-    let dir = Path::new(osprey_replay::facts_of(if device {
+    let dir = Path::new(aerie_replay::facts_of(if device {
         Target::Device
     } else {
         Target::Host
@@ -1285,16 +1285,16 @@ fn call_cards(call: &J, device: bool) -> Vec<(String, String)> {
         dir,
         &cards,
         if device {
-            osprey_cuda_lib::Cuda.card_names()
+            aerie_cuda_lib::Cuda.card_names()
         } else {
-            osprey_cpu_lib::Cpu.card_names()
+            aerie_cpu_lib::Cpu.card_names()
         },
     );
     let (name, vector, shipped) = if device {
         (
             "cuda.json",
             None,
-            osprey_cuda_lib::device_facts::device_fusion(&set).map(|rows| rows.defaults),
+            aerie_cuda_lib::device_facts::device_fusion(&set).map(|rows| rows.defaults),
         )
     } else {
         let (name, record, vector) = host_row_place(call);
@@ -1302,7 +1302,7 @@ fn call_cards(call: &J, device: bool) -> Vec<(String, String)> {
         (
             name,
             Some(vector),
-            osprey_cpu_lib::host_facts::host_fusion(&set, &answer),
+            aerie_cpu_lib::host_facts::host_fusion(&set, &answer),
         )
     };
     if shipped.as_ref().ok() == Some(&row) {
@@ -1325,7 +1325,7 @@ fn host_row_place(call: &J) -> (&'static str, &'static str, String) {
     let mp = machine
         .and_then(|m| m.get("facts"))
         .and_then(|f| f.get("mp"));
-    let probed = osprey_cpu_lib::host_state::probe();
+    let probed = aerie_cpu_lib::host_state::probe();
     let isa = machine
         .and_then(|m| text(m.get("isa")))
         .unwrap_or(&probed.isa);
@@ -1351,9 +1351,9 @@ fn with_fusion_row(
     let base = match cards.iter().find(|(stated, _)| stated == name) {
         Some((_, text)) => text.clone(),
         None if name == "cuda.json" => {
-            facts::shipped_card(&osprey_cuda_lib::Cuda, dir, name).ok()?
+            facts::shipped_card(&aerie_cuda_lib::Cuda, dir, name).ok()?
         }
-        None => facts::shipped_card(&osprey_cpu_lib::Cpu, dir, name).ok()?,
+        None => facts::shipped_card(&aerie_cpu_lib::Cpu, dir, name).ok()?,
     };
     let mut document = aether_writers::contract::Contract::parse(&base).ok()?.0;
     let Json::Obj(top) = &mut document else {
@@ -1443,21 +1443,21 @@ fn shared_of(kernel: &J) -> Vec<String> {
 /// library's folder of the checkout; the answer is the library's text, as the door gives it.
 fn ask_library(ctx: *mut raptor_ir::record::Ctx, request: &str) -> Result<String, String> {
     let device = request.contains("\"targets\":[\"Device\"");
-    let facts_dir = Path::new(osprey_replay::facts_of(if device {
+    let facts_dir = Path::new(aerie_replay::facts_of(if device {
         Target::Device
     } else {
         Target::Host
     }));
     let done = if device {
-        osprey_lowering::lower::lower(&osprey_cuda_lib::Cuda, ctx, request, facts_dir)
+        aerie_lowering::lower::lower(&aerie_cuda_lib::Cuda, ctx, request, facts_dir)
     } else {
-        osprey_lowering::lower::lower(&osprey_cpu_lib::Cpu, ctx, request, facts_dir)
+        aerie_lowering::lower::lower(&aerie_cpu_lib::Cpu, ctx, request, facts_dir)
     };
     match done {
         Ok(answer) => Ok(answer.to_json()),
         Err(refusal) => Err(format!(
             "{}|{}",
-            osprey_lowering::door::status_of(refusal.kind),
+            aerie_lowering::door::status_of(refusal.kind),
             refusal.reason
         )),
     }
@@ -1556,7 +1556,7 @@ fn ask_build(ctx: *mut raptor_ir::record::Ctx, request: &str) -> Result<KernelAn
         ..only(Target::Host)
     };
     let beside_text = ask_library(ctx, &beside.to_json())?;
-    let merged = osprey_lowering::lower::merge(&format!("[{lead_text},{beside_text}]"))
+    let merged = aerie_lowering::lower::merge(&format!("[{lead_text},{beside_text}]"))
         .map_err(|r| r.reason)?;
     compare_to_oracle(request, &merged);
     KernelAnswer::from_json(&merged).map_err(|r| r.reason)
@@ -1744,7 +1744,7 @@ fn replay(kpath: &Path, tpath: &Path, show: usize, tallies: &mut [Tally; 2]) {
             }
         }
         if let Some((c, _)) = ctx {
-            osprey_host_free(c);
+            aerie_host_free(c);
         }
     }
 }
@@ -1940,14 +1940,14 @@ fn own_card(spec: &J, device: bool) -> bool {
 fn device_facts(call: &J, cards: &[(String, String)]) -> Result<String, String> {
     let stated =
         text(build_option(call, "device_arch")).or_else(|| text(build_option(call, "arch")));
-    let dir = Path::new(osprey_replay::CUDA_FACTS);
-    let machine = osprey_cuda_lib::device_state::Stated {
+    let dir = Path::new(aerie_replay::CUDA_FACTS);
+    let machine = aerie_cuda_lib::device_state::Stated {
         device_arch: stated.map(String::from),
         ..Default::default()
     };
     facts::answer(
         dir,
-        &osprey_cuda_lib::Cuda,
+        &aerie_cuda_lib::Cuda,
         DEVICE_COMPILER,
         cards,
         &(),
@@ -2262,14 +2262,14 @@ fn check_split(
         .map(|j| format!("{name}__k{j}"))
         .take_while(|unit| named(unit).is_some())
         .collect();
-    let refers = |r: &osprey_lowering::lower::unit_meta::UnitRef| {
+    let refers = |r: &aerie_lowering::lower::unit_meta::UnitRef| {
         named(&r.name).is_some_and(|u| u.meta.digest == r.digest)
     };
     // the classify unit of a static selector holds the record of its own: the class plane it writes and the group's branch count
     if let Some(unit) = named(&format!("{name}__cls")) {
         let held = |at: Option<usize>| at.map(|at| unit.meta.body.slots[at].name.as_str());
         let fine = matches!(&unit.meta.body.dispatches[..], [d]
-            if d.strategy == osprey_lowering::lower::unit_meta::DispatchStrategy::Segmented
+            if d.strategy == aerie_lowering::lower::unit_meta::DispatchStrategy::Segmented
                 && d.k == branches.len()
                 && held(d.class_slot).is_some_and(|n| n == format!("{}_class", d.name))
                 && d.mix_slot.is_none() && d.stale_slot.is_none() && d.offsets_slot.is_none()
@@ -2323,11 +2323,11 @@ fn chained_refusal(
     let facts = facts_all(found, kernel, machines)?;
     let (c, handles) = load(found.call)?;
     let mut request = request_for(found.call, kernel, facts, &handles)?;
-    if let osprey_lowering::lower::request::Body::Plain(member) = request.body.clone() {
-        request.body = osprey_lowering::lower::request::Body::Chain(vec![member]);
+    if let aerie_lowering::lower::request::Body::Plain(member) = request.body.clone() {
+        request.body = aerie_lowering::lower::request::Body::Chain(vec![member]);
     }
     let answer = ask_side(found.target, c, &request.to_json());
-    osprey_host_free(c);
+    aerie_host_free(c);
     match answer {
         Err(why) if why.contains("the sweep unit of a segmented group with a dynamic selector") => {
             Ok(())
@@ -2430,7 +2430,7 @@ fn maskless_answer(
         request.kind.active_set = true;
     }
     let answer = ask_side(found.target, c, &request.to_json());
-    osprey_host_free(c);
+    aerie_host_free(c);
     answer
 }
 
@@ -2512,7 +2512,7 @@ fn switched_text(
     let mut request = request_for(&call, kernel, facts, &handles)?;
     request.kind.active_set = true;
     let answer = ask_side(found.target, c, &request.to_json());
-    osprey_host_free(c);
+    aerie_host_free(c);
     match &answer?.units[..] {
         [unit] => Ok((unit.texts[0].text.clone(), access_word(unit))),
         other => Err(format!("{} units", other.len())),
@@ -2943,7 +2943,7 @@ fn replay_staged(
 
 /// A context holding the call's nodes, and the handles the record's node numbers stand for.
 fn load(call: &J) -> Result<(*mut raptor_ir::record::Ctx, Vec<u32>), String> {
-    let table = osprey_cpu_lib::table();
+    let table = aerie_cpu_lib::table();
     let c = (table.ctx_new)();
     declare(c, &manifests(call)).map_err(|e| format!("declare: {e}"))?;
     let twin = auto_as_segmented().then(|| segmented_twin(call));
@@ -2953,8 +2953,8 @@ fn load(call: &J) -> Result<(*mut raptor_ir::record::Ctx, Vec<u32>), String> {
 }
 
 /// Frees a context of the library.
-fn osprey_host_free(c: *mut raptor_ir::record::Ctx) {
-    let table = osprey_cpu_lib::table();
+fn aerie_host_free(c: *mut raptor_ir::record::Ctx) {
+    let table = aerie_cpu_lib::table();
     unsafe { (table.ctx_free)(c) };
 }
 

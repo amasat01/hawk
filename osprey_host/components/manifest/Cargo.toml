@@ -1,9 +1,9 @@
 [package]
-name = "osprey_manifest"
+name = "aerie_manifest"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "What a valid OSPREY manifest is: its checks, the one spelling of a target id, and the answer to which folder serves a target."
+description = "What a valid AERIE manifest is: its checks, the one spelling of a target id, and the answer to which folder serves a target."
 
 [lib]
 # the staticlib is linked into the binding module (its loader answers three calls with it); the rlib is for the unit tests

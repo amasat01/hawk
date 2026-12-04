@@ -2,8 +2,8 @@
 //! compiler, trace headers and recording archive, and their IR digests are the ones the command-line tool gives for the same request.
 //! Needs `CXX` (the compiler the tool is run with) and the built tool, as `tests/raise/run.sh` of the aether checkout builds it.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // test code: a panic is the failure
+use aerie_lowering::door::AerieV1;
 use aether_writers::contract::types::Target;
-use osprey_lowering::door::OspreyV1;
 use raptor_ir::canon::{rx_canonical, rx_digest};
 use raptor_ir::door::{RX_OK, RX_TRUNC};
 use raptor_ir::dump::rx_load;
@@ -19,7 +19,7 @@ fn aether() -> PathBuf {
 
 /// A fresh empty working folder for one test.
 fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("osprey_raise_{name}_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("aerie_raise_{name}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
@@ -36,7 +36,7 @@ fn project(path: &str) -> String {
 
 /// The status of the raise entry and its answer, or the refusal text and its code.
 fn raise(request: &str) -> Result<String, (String, String)> {
-    let table: &OspreyV1 = osprey_replay::table_of(Target::Host);
+    let table: &AerieV1 = aerie_replay::table_of(Target::Host);
     let ctx = (table.ctx_new)();
     let mut buf = vec![0 as c_char; 1 << 20];
     let mut len = 0usize;
@@ -82,7 +82,7 @@ fn raise(request: &str) -> Result<String, (String, String)> {
 
 /// The canonical digest of an IR document, read in a context of the library as a front end reads it.
 fn digest(ir: &str) -> String {
-    let table = osprey_replay::table_of(Target::Host);
+    let table = aerie_replay::table_of(Target::Host);
     let ctx = (table.ctx_new)();
     let (mut roots, mut count) = ([0u32; 64], 0usize);
     let mut walk = 0u32;
@@ -268,7 +268,7 @@ fn an_unbounded_while_on_a_traced_value_is_refused_naming_its_line() {
 /// The author entry over the roots of an IR document: the text and the size the entry stated on a call made with a buffer of
 /// one byte, or the refusal text. The size is the text's length, and a buffer of that length plus the NUL holds the text.
 fn author(ir: &str, name: &str) -> Result<(usize, String), String> {
-    let table: &OspreyV1 = osprey_replay::table_of(Target::Host);
+    let table: &AerieV1 = aerie_replay::table_of(Target::Host);
     let ctx = (table.ctx_new)();
     let (mut roots, mut count) = ([0u32; 64], 0usize);
     let name = CString::new(name).unwrap();

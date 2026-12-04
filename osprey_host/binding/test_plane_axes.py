@@ -15,7 +15,7 @@ import tempfile
 import numpy as np
 import test_end_to_end as e2
 
-import _osprey as o
+import _aerie as o
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LEAF = (
@@ -31,13 +31,13 @@ class Host:
     """The cpu library opened once, with the store its builds go to."""
 
     def __init__(self):
-        """Open the library of the dist folder (or of OSPREY_DIST) and ask it for this machine."""
-        dist = os.environ.get("OSPREY_DIST") or os.path.join(HERE, "..", "dist")
-        _, path = e2.library_of(os.path.join(dist, "osprey_cpu"))
+        """Open the library of the dist folder (or of AERIE_DIST) and ask it for this machine."""
+        dist = os.environ.get("AERIE_DIST") or os.path.join(HERE, "..", "dist")
+        _, path = e2.library_of(os.path.join(dist, "aerie_cpu"))
         self.ctx = o.Ctx()
         self.lib = self.ctx.backend_open(path)
         self.path = path
-        self.root = tempfile.mkdtemp(prefix="osprey_axes_")
+        self.root = tempfile.mkdtemp(prefix="aerie_axes_")
         ask = {"target": "host", "options": {}, "opt_level": "", "root": self.root}
         self.machine = json.loads(self.ctx.backend_machine(self.lib, json.dumps(ask)))
 

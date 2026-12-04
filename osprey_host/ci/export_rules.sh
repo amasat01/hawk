@@ -1,5 +1,5 @@
 #!/bin/sh
-# The rules an OSPREY library's exports must satisfy, as functions over plain lists (one name per line on standard input) so that
+# The rules an AERIE library's exports must satisfy, as functions over plain lists (one name per line on standard input) so that
 # ci/export_rules_test.sh can feed them synthetic lists. Sourced by check_exports.sh and ci/dist.sh; each function prints what it
 # refuses and prints nothing, with status 0, for a clean list.
 
@@ -34,7 +34,7 @@ export_differences() {
 # The OpenMP runtime's symbols, defined or needed: no backend library brings a threading runtime into the process that loads it.
 openmp_symbols() { grep -E '^_*(GOMP_|omp_|kmpc_)' || true; }
 
-# The needed libraries that must stay out of an OSPREY library: an OpenMP runtime, and the CUDA runtime and libraries, which are
+# The needed libraries that must stay out of an AERIE library: an OpenMP runtime, and the CUDA runtime and libraries, which are
 # linked statically and kept private or loaded by the door at use.
 forbidden_needed() { grep -E '^lib(gomp|omp|iomp|cudart|cufft|cublas|nvrtc)' || true; }
 

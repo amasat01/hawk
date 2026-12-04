@@ -1,6 +1,6 @@
 //! The feather question of the core equals the old `raptor.ir.nodes.has_feather` for every feather and every node of two
 //! recorded graphs that the old package can build. The oracle is `tests/data/feathers.json`, written by raptor's
-//! `rs/support/tests/tools/gen_data_oracle.py`; the graphs are rebuilt from the recording in `OSPREY_CORPUS` (else the folder
+//! `rs/support/tests/tools/gen_data_oracle.py`; the graphs are rebuilt from the recording in `AERIE_CORPUS` (else the folder
 //! beside the clones).
 #![cfg(feature = "old-contract")]
 mod common;
@@ -12,14 +12,14 @@ use std::path::PathBuf;
 
 #[test]
 fn has_feather_equals_the_old_function_for_every_feather_and_every_buildable_recorded_node() {
-    let corpus = std::env::var("OSPREY_CORPUS").map_or_else(
+    let corpus = std::env::var("AERIE_CORPUS").map_or_else(
         |_| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus"),
         PathBuf::from,
     );
     let dir = corpus.join("k6_record");
     if !dir.exists() {
         common::skipped(
-            Some("OSPREY_CORPUS"),
+            Some("AERIE_CORPUS"),
             &format!("no recording at {}", dir.display()),
         );
         return;

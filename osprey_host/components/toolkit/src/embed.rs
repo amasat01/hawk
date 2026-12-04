@@ -1,4 +1,4 @@
-//! For an OSPREY's build script: turns header folders named by build-time environment variables into the Rust source of its
+//! For an AERIE's build script: turns header folders named by build-time environment variables into the Rust source of its
 //! embedded trees, so the library carries the headers it compiles against and reads nothing from the machine at run time.
 use crate::refusal::{Done, Refusal};
 use std::fmt::Write;

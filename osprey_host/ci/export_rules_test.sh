@@ -19,7 +19,7 @@ for lib in libgomp.so.1 libomp.so.5 libiomp5.so libcudart.so.12 libcudart_static
   expect "needed $lib" forbidden_needed "libc.so.6
 $lib" "$lib"
 done
-expect "a clean defined list" cuda_symbols 'osprey_v1
+expect "a clean defined list" cuda_symbols 'aerie_v1
 eg_ctx_new
 eg_status_text' ''
 for sym in cudaMalloc cudaGetDeviceCount cuInit cuCtxCreate; do
@@ -36,18 +36,18 @@ for sym in GOMP_parallel omp_get_num_threads __kmpc_fork_call _GOMP_barrier; do
   expect "OpenMP symbol $sym" openmp_symbols "memcpy
 $sym" "$sym"
 done
-expect "mode with the door" door_mode 'osprey_v1
+expect "mode with the door" door_mode 'aerie_v1
 eg_ctx_new' 'with the device runtime'
-expect "mode without the door" door_mode 'osprey_v1' 'without the device runtime'
-expect "mode with a partial door" door_mode 'osprey_v1
+expect "mode without the door" door_mode 'aerie_v1' 'without the device runtime'
+expect "mode with a partial door" door_mode 'aerie_v1
 eg_status_text' 'without the device runtime'
 rows=$((rows + 1))
-got=$(printf 'osprey_v1\neg_a\nstray\n' | export_differences 'osprey_v1
+got=$(printf 'aerie_v1\neg_a\nstray\n' | export_differences 'aerie_v1
 eg_a
 eg_b' | tr '\n' ' ')
 [ "$got" = "eg_b stray " ] || { echo "FAIL: export_differences gave [$got], wanted [eg_b stray ]"; failed=1; }
 rows=$((rows + 1))
-[ -z "$(printf 'osprey_v1\neg_a\n' | export_differences 'osprey_v1
+[ -z "$(printf 'aerie_v1\neg_a\n' | export_differences 'aerie_v1
 eg_a')" ] || { echo "FAIL: export_differences of equal lists is not empty"; failed=1; }
 [ "$failed" -eq 0 ] && echo "export rules: $rows rows hold"
 exit "$failed"

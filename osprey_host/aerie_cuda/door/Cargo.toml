@@ -1,0 +1,15 @@
+[package]
+name = "aerie_cuda_door"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+build = "build.rs"
+
+[lib]
+# the loadable object of the cuda AERIE: libaerie_cuda.dylib / .so
+name = "aerie_cuda"
+crate-type = ["cdylib"]
+
+[dependencies]
+aerie_lowering = { path = "../../components/lowering" }
+aerie_cuda_lib = { package = "aerie_cuda", path = ".." }

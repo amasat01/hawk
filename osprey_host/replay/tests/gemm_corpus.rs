@@ -9,13 +9,13 @@ use std::process::Command;
 
 #[test]
 fn the_recorded_contractions_are_written_as_recorded_and_the_forward_ones_state_their_product() {
-    let corpus = std::env::var("OSPREY_CORPUS").map_or_else(
+    let corpus = std::env::var("AERIE_CORPUS").map_or_else(
         |_| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus"),
         PathBuf::from,
     );
     let recorded = corpus.join("g_record");
     if !recorded.exists() {
-        common::skipped(Some("OSPREY_CORPUS"), "no recording of contractions");
+        common::skipped(Some("AERIE_CORPUS"), "no recording of contractions");
         return;
     }
     let done = Command::new(env!("CARGO_BIN_EXE_kreplay"))

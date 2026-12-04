@@ -1,7 +1,7 @@
 //! The loop rules of the core (the terms of an `add` chain, the nested loops a derivative cannot carry, accumulator or
 //! recurrence) equal the answers of the old Python functions over every recorded loop and two hand-made nested loops. The oracle is
 //! `tests/data/loop_rules_oracle.jsonl`, written by raptor's `rs/support/tests/tools/gen_loop_oracle.py` from the old
-//! `raptor.ir.loops` over the kernel recording; the graphs are rebuilt from that recording in `OSPREY_CORPUS` (else the
+//! `raptor.ir.loops` over the kernel recording; the graphs are rebuilt from that recording in `AERIE_CORPUS` (else the
 //! folder beside the clones).
 #![cfg(feature = "old-contract")]
 mod common;
@@ -92,14 +92,14 @@ impl Drop for Case {
 
 /// Every oracle row with its graph rebuilt, or none when the recording is not there.
 fn cases() -> Option<Vec<Case>> {
-    let corpus = std::env::var("OSPREY_CORPUS").map_or_else(
+    let corpus = std::env::var("AERIE_CORPUS").map_or_else(
         |_| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus"),
         PathBuf::from,
     );
     let dir = corpus.join("k6_record");
     if !dir.exists() {
         common::skipped(
-            Some("OSPREY_CORPUS"),
+            Some("AERIE_CORPUS"),
             &format!("no recording at {}", dir.display()),
         );
         return None;

@@ -1,6 +1,6 @@
-//! The tool side of an OSPREY, compiled: find the compiler and tools by a table, keep a content-addressed store with one build
+//! The tool side of an AERIE, compiled: find the compiler and tools by a table, keep a content-addressed store with one build
 //! per key, serve embedded headers, run the compiler under the machine guards and link a library. A backend's difference is data
-//! the OSPREY passes (its tool table, its argv templates, its header trees) and registers (its probes and grammars); no function
+//! the AERIE passes (its tool table, its argv templates, its header trees) and registers (its probes and grammars); no function
 //! here names a backend.
 //!
 //! The four door functions are methods of [`Toolkit`]: [`Toolkit::machine`], [`Toolkit::build`], [`Toolkit::link`] and

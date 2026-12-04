@@ -1,4 +1,4 @@
-//! The entry table every OSPREY library hands out through its one exported symbol, `osprey_v1`: loading and canonical forms go to
+//! The entry table every AERIE library hands out through its one exported symbol, `aerie_v1`: loading and canonical forms go to
 //! the IR core's door, rendering to the backend's writer, facts and lowering to this crate. A library builds its table with
 //! `table::<Backend>()`, so every library offers the same door.
 use crate::backend::Backend;
@@ -18,7 +18,7 @@ use std::ffi::{c_char, c_int, CStr};
 
 #[repr(C)]
 /// The entry table of the library, as the header's `ob_table` declares it: the same fields in the same order.
-pub struct OspreyV1 {
+pub struct AerieV1 {
     /// The abi number of the table's shape.
     pub abi: u32,
     /// The version of the typed contract the library reads.
@@ -138,9 +138,9 @@ pub struct OspreyV1 {
     pub last_code: unsafe extern "C" fn(*const Ctx) -> *const c_char,
 }
 // SAFETY: the table holds function pointers and a pointer to a static name, neither of which is ever written.
-unsafe impl Sync for OspreyV1 {}
+unsafe impl Sync for AerieV1 {}
 // SAFETY: as above, nothing in the table is tied to the thread that made it.
-unsafe impl Send for OspreyV1 {}
+unsafe impl Send for AerieV1 {}
 
 /// Renders through the writer crate once and writes text, body, entry and meta one after the other into the buffer, their
 /// lengths into `lens` (four numbers); a refusal becomes the context's last error, as for the door's own functions. A buffer
@@ -693,9 +693,9 @@ extern "C" fn identity<B: Backend>(out65: *mut c_char) -> c_int {
 }
 
 /// The table of the backend `B`: what its library's one symbol hands out.
-pub fn table<B: Backend>() -> OspreyV1 {
+pub fn table<B: Backend>() -> AerieV1 {
     let backend = B::default();
-    OspreyV1 {
+    AerieV1 {
         abi: backend.abi(),
         contract: aether_writers::contract::types::CONTRACT_VERSION,
         name: backend.name().as_ptr(),

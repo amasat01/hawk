@@ -5,7 +5,7 @@ typedef struct {
     uint32_t abi;
 } table;
 static const table old_table = { 1 };
-const table* osprey_v1(void)
+const table* aerie_v1(void)
 {
     return &old_table;
 }

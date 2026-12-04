@@ -1,14 +1,14 @@
 //! The set text: one C++ text for the units of one or several answers built into one library. The answers come from the recorded calls
 //! of `tests/data/meta_calls.jsonl`, lowered by `kreplay --emit-meta`, once asking for the texts of a single kernel (the exports block
 //! in the first text) and once for the texts of a set (no block anywhere). The compile and link legs need the aether tree beside the
-//! clones, `EAGLE_ROOT` and `OSPREY_EAGLE_SRC`, and a system C++ compiler; each prints that it skipped when one is absent.
+//! clones, `EAGLE_ROOT` and `AERIE_EAGLE_SRC`, and a system C++ compiler; each prints that it skipped when one is absent.
 #![cfg(feature = "old-contract")]
 mod common;
+use aerie_lowering::lower::request::KernelAnswer;
+use aerie_lowering::lower::unit_meta::Wire;
+use aerie_lowering::lower::{set_text, SET_HEADERS};
 use aether_writers::contract::types::Exports;
 use aether_writers::contract::Json;
-use osprey_lowering::lower::request::KernelAnswer;
-use osprey_lowering::lower::unit_meta::Wire;
-use osprey_lowering::lower::{set_text, SET_HEADERS};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
@@ -31,7 +31,7 @@ const DEVICE_KERNEL: &str = "80036.18__matrix_cuda";
 fn answers_dir() -> &'static Path {
     static DIR: OnceLock<PathBuf> = OnceLock::new();
     DIR.get_or_init(|| {
-        let dir = std::env::temp_dir().join("osprey_set_text_answers");
+        let dir = std::env::temp_dir().join("aerie_set_text_answers");
         let _ = std::fs::remove_dir_all(&dir);
         let out = Command::new(env!("CARGO_BIN_EXE_kreplay"))
             .args(["--emit-meta", CALLS, dir.to_str().unwrap(), "--emit-set"])
@@ -183,11 +183,11 @@ impl Tools {
     /// The trees and the build instructions, when the environment names the trees; a line says what is missing.
     fn found() -> Option<Tools> {
         let var = |name: &str| std::env::var_os(name).map(PathBuf::from);
-        let (Some(eagle), Some(door)) = (var("EAGLE_ROOT"), var("OSPREY_EAGLE_SRC")) else {
+        let (Some(eagle), Some(door)) = (var("EAGLE_ROOT"), var("AERIE_EAGLE_SRC")) else {
             let missing = if var("EAGLE_ROOT").is_none() {
                 "EAGLE_ROOT"
             } else {
-                "OSPREY_EAGLE_SRC"
+                "AERIE_EAGLE_SRC"
             };
             common::skipped(Some(missing), &format!("{missing} is not set"));
             return None;
@@ -198,12 +198,12 @@ impl Tools {
         };
         let line = String::from_utf8_lossy(&version.stdout);
         let identity = format!("c++ || {} || 0", line.lines().next().unwrap_or(""));
-        let facts_dir = osprey_replay::merged_facts();
-        let stated = osprey_replay::host_stated(r#"{"headers":"roots"}"#).unwrap();
-        let answer = osprey_replay::answer_host(
+        let facts_dir = aerie_replay::merged_facts();
+        let stated = aerie_replay::host_stated(r#"{"headers":"roots"}"#).unwrap();
+        let answer = aerie_replay::answer_host(
             &facts_dir,
             &identity,
-            &osprey_cpu_lib::host_state::probe(),
+            &aerie_cpu_lib::host_state::probe(),
             &stated,
         )
         .expect("the facts of this machine");
@@ -289,7 +289,7 @@ impl Tools {
 
 /// A folder of this test's own.
 fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("osprey_set_text_{name}"));
+    let dir = std::env::temp_dir().join(format!("aerie_set_text_{name}"));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
@@ -414,9 +414,8 @@ fn the_units_of_three_kernels_and_the_set_text_link_into_one_library_that_resolv
 fn embed_of(facts_dir: &Path) -> Result<Json, String> {
     let identity =
         "/usr/local/cuda/bin/nvcc || Cuda compilation tools, release 12.6, V12.6.77 || 0";
-    let stated = osprey_replay::device_stated("{}").unwrap();
-    let answer =
-        osprey_replay::answer_device(facts_dir, identity, &stated).map_err(String::from)?;
+    let stated = aerie_replay::device_stated("{}").unwrap();
+    let answer = aerie_replay::answer_device(facts_dir, identity, &stated).map_err(String::from)?;
     let machine = aether_writers::contract::Contract::parse(&answer)
         .unwrap()
         .0;
@@ -426,7 +425,7 @@ fn embed_of(facts_dir: &Path) -> Result<Json, String> {
 
 /// The shipped data directory.
 fn shipped() -> PathBuf {
-    osprey_replay::merged_facts()
+    aerie_replay::merged_facts()
 }
 
 /// The assembler source of an embed recipe for an operating system, with its places filled.

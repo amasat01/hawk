@@ -1,5 +1,5 @@
-/* Opens a backend library by path and drives it through its one entry symbol, osprey_v1. Owns the
-   C functions of include/osprey.h; holds no state between calls beyond the handle the caller
+/* Opens a backend library by path and drives it through its one entry symbol, aerie_v1. Owns the
+   C functions of include/aerie.h; holds no state between calls beyond the handle the caller
    keeps. */
 /* strndup and the dl functions are POSIX: a strict C11 build on glibc hides them without this. */
 #define _POSIX_C_SOURCE 200809L
@@ -8,7 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "osprey.h"
+#include "aerie.h"
 
 /* The library, its table, and the bytes of its last render (the parts point into them). */
 struct ob_backend {
@@ -40,10 +40,10 @@ int ob_open(rx_ctx* ctx, const char* path, ob_backend** out)
     void* handle = dlopen(path, RTLD_NOW | RTLD_LOCAL);
     if (!handle)
         return fail(ctx, RX_REFUSED, "open", dlerror());
-    const ob_table* (*entry)(void) = (const ob_table* (*)(void))dlsym(handle, "osprey_v1");
+    const ob_table* (*entry)(void) = (const ob_table* (*)(void))dlsym(handle, "aerie_v1");
     if (!entry) {
         dlclose(handle);
-        return fail(ctx, RX_REFUSED, "open", "the library has no symbol osprey_v1");
+        return fail(ctx, RX_REFUSED, "open", "the library has no symbol aerie_v1");
     }
     const ob_table* table = entry();
     if (!table || table->abi != OB_ABI) {

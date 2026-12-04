@@ -1,11 +1,11 @@
 //! The meta of the answer's units against the sidecars the old build recorded for the same units, member by member, and the mode
 //! that writes the C source of the meta of recorded kernels to files (the source's compile test reads those).
 use super::{
-    ask, facts_all, load, name_as_built, needed_keys, osprey_host_free, recorded_broadcast,
+    aerie_host_free, ask, facts_all, load, name_as_built, needed_keys, recorded_broadcast,
     request_for, texts_of, unit_targets, Found, SIDES,
 };
-use osprey_lowering::lower::request::{KernelAnswer, UnitAnswer};
-use osprey_lowering::lower::unit_meta as meta;
+use aerie_lowering::lower::request::{KernelAnswer, UnitAnswer};
+use aerie_lowering::lower::unit_meta as meta;
 use rcore::json::{self, J};
 use std::collections::BTreeMap;
 use std::collections::HashMap;
@@ -1315,7 +1315,7 @@ pub fn emit(file: &Path, dir: &Path, only: Option<&str>, sets: bool) {
             }
         }
         if let Some((c, _)) = ctx {
-            osprey_host_free(c);
+            aerie_host_free(c);
         }
     }
 }
