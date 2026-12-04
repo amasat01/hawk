@@ -97,7 +97,7 @@ def make_plane(door, array, views, name):
     get = ctypes.pythonapi.PyCapsule_GetPointer
     get.restype = ctypes.c_void_p
     get.argtypes = [ctypes.py_object, ctypes.c_char_p]
-    capsule = door.plane_dlpack(plane)
+    capsule = door.plane_dlpack(plane, (1, 0))
     tensor = e2.ManagedTensor.from_address(get(capsule, b"dltensor_versioned"))
     raw = (ctypes.c_char * array.nbytes).from_address(tensor.data)
     view = np.frombuffer(raw, dtype=array.dtype).reshape(array.shape)

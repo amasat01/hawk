@@ -183,6 +183,73 @@ def check_legacy_dlpack(door, done, raises):
         assert str(e) == "no export here" and producer.calls == calls, (str(e), producer.calls)
 
 
+def check_legacy_export(door, library, done, raises):
+    """A plane exported to a consumer from before DLPack 1.0; numpy is the oracle."""
+    made = door.plane_new([4], 2, 64, flags=o.EG_PLANE_ZERO)
+    for asked, name in (
+        ((), "dltensor"),
+        ((None,), "dltensor"),
+        (((0, 8),), "dltensor"),
+        (((1, 0),), "dltensor_versioned"),
+        (((1, 3),), "dltensor_versioned"),
+    ):
+        capsule = door.plane_dlpack(made, *asked)
+        assert f'"{name}"' in repr(capsule), (asked, capsule)
+    assert '"dltensor_versioned"' in repr(door.plane_dlpack(made, max_version=(1, 0)))
+    raises(TypeError, lambda: door.plane_dlpack(made, 1), "plane_dlpack: a max_version of 1")
+    done.append("plane_dlpack: the capsule has the form max_version asks for")
+
+    legacy = np.from_dlpack(Export(door.plane_dlpack(made)))
+    versioned = np.from_dlpack(Export(door.plane_dlpack(made, (1, 0))))
+    versioned[:] = np.arange(4.0)
+    assert np.array_equal(legacy, np.arange(4.0)), legacy
+    if legacy.flags.writeable:
+        legacy[:] = -legacy
+        assert np.array_equal(versioned, -np.arange(4.0)), versioned
+    door.plane_free(made)
+    done.append("plane_dlpack: a legacy export is the plane's own memory")
+
+    for consumed in (False, True):
+        theirs = np.arange(4.0)
+        alive = weakref.ref(theirs)
+        plane = door.plane_wrap(theirs)
+        export = door.plane_dlpack(plane)
+        if consumed:
+            export = np.from_dlpack(Export(export))
+        del theirs
+        door.plane_free(plane)
+        gc.collect()
+        assert alive() is not None, "the export holds the plane"
+        del export
+        gc.collect()
+        assert alive() is None, ("the export gives the plane back", consumed)
+    done.append("plane_dlpack: a legacy export is released once, by its consumer or its capsule")
+
+    frozen = np.arange(4.0)
+    frozen.flags.writeable = False
+    alive = weakref.ref(frozen)
+    plane = door.plane_wrap(frozen)
+    e = raises(BufferError, lambda: door.plane_dlpack(plane), "plane_dlpack: read-only, legacy")
+    assert "read-only" in str(e) and "max_version=(1, 0)" in str(e), str(e)
+    view = np.from_dlpack(Export(door.plane_dlpack(plane, (1, 0))))
+    assert not view.flags.writeable and np.array_equal(view, np.arange(4.0)), view
+    door.plane_free(plane)
+    del frozen, view, e
+    gc.collect()
+    assert alive() is None, "the refused export released its hold on the plane"
+    done.append("plane_dlpack: a read-only plane asked as legacy is refused and holds nothing")
+
+    owner = o.Door(library)
+    zeroed = owner.plane_new([4], 2, 64, flags=o.EG_PLANE_ZERO)
+    outstanding = np.from_dlpack(Export(owner.plane_dlpack(zeroed)))
+    owner.plane_free(zeroed)
+    owner.ctx_free()
+    assert not outstanding.any()
+    del outstanding, owner
+    gc.collect()
+    done.append("ctx_free with a legacy export outstanding: the array stays readable")
+
+
 def check_device_warp(door, done, not_run):
     """A real Warp array on the card, whose export predates DLPack 1.0, as a door plane."""
     try:
@@ -387,7 +454,7 @@ def check_gemm(door, done, raises):
     plane = door.plane_wrap(cells)
     door.plane_free(plane)
     made = door.plane_new([3], 1, 64, flags=o.EG_PLANE_ZERO)
-    view = np.from_dlpack(Export(door.plane_dlpack(made)))
+    view = np.from_dlpack(Export(door.plane_dlpack(made, (1, 0))))
     assert view.dtype == np.uint64
     view[:] = cells
     assert door.banded_unpack(view.tolist()) == (0.5, -2.0, 3.25)
@@ -1922,6 +1989,7 @@ def run(done, raises, not_run, backends):
     assert door.error() == "", door.error()
     done.append("error: no reason stored after OK calls")
     check_legacy_dlpack(door, done, raises)
+    check_legacy_export(door, cpu, done, raises)
     door.host_threads(2)
     assert door.ctx_info()["host_threads"] == 2
     e = raises(o.BadRequest, lambda: door.host_threads(-1), "host_threads: a negative count")
@@ -2411,12 +2479,12 @@ def run(done, raises, not_run, backends):
 
     # ---- planes the door makes, exported through DLPack ----
     made = door.plane_new([3, 4], 2, 64, flags=o.EG_PLANE_ZERO)
-    export = Export(door.plane_dlpack(made))
+    export = Export(door.plane_dlpack(made, (1, 0)))
     door.plane_free(made)
     view = np.from_dlpack(export)
     assert view.shape == (3, 4) and view.dtype == np.float64 and not view.any()
     mine = door.plane_new([N], 2, 64, flags=o.EG_PLANE_ZERO)
-    mine_view = np.from_dlpack(Export(door.plane_dlpack(mine)))
+    mine_view = np.from_dlpack(Export(door.plane_dlpack(mine, (1, 0))))
     plan = door.plan_new(axpb, o.EG_STRUCTURE_HOST_SERIAL, o.EG_REDUCE_COMPENSATED, N)
     door.bind(plan, [0, 1], [mine, px], [2, 3], [uniform(4.0), uniform(1.0)])
     door.launch(plan)
@@ -2583,7 +2651,7 @@ def run(done, raises, not_run, backends):
     for _ in range(50):
         owner = o.Door(cpu)
         plane = owner.plane_new([4], 2, 64, flags=o.EG_PLANE_ZERO)
-        outstanding = np.from_dlpack(Export(owner.plane_dlpack(plane)))
+        outstanding = np.from_dlpack(Export(owner.plane_dlpack(plane, (1, 0))))
         owner.plane_free(plane)
         owner.ctx_free()
         raises(ValueError, owner.ctx_info, "a call on a closed context")
@@ -2593,7 +2661,8 @@ def run(done, raises, not_run, backends):
         outstanding = None
     kept = o.Door(cpu).plane_new([2], 2, 64)  # the Handle keeps its Door alive
     dropped = o.Door(cpu)
-    held = np.from_dlpack(Export(dropped.plane_dlpack(dropped.plane_new([3], 2, 64, flags=1))))
+    zeroed = dropped.plane_new([3], 2, 64, flags=o.EG_PLANE_ZERO)
+    held = np.from_dlpack(Export(dropped.plane_dlpack(zeroed, (1, 0))))
     del dropped
     gc.collect()
     assert held.shape == (3,) and not held.any()

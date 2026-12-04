@@ -1954,20 +1954,89 @@ static void dlpack_capsule_destructor(PyObject* capsule)
     tensor->deleter(tensor);
 }
 
-/* plane_dlpack(plane): a `dltensor_versioned` capsule over the plane's memory. The tensor holds
- * its own reference, so the plane handle may be freed at once; its deleter runs once, from the
- * consumer or from the capsule if it is dropped unconsumed. */
-static PyObject* m_plane_dlpack(PyObject* self, PyObject* args)
+/* A versioned export presented in the form from before DLPack 1.0: `form` views the same memory,
+ * shape and strides, and its deleter releases the export. */
+typedef struct {
+    DLManagedTensor form; /* first: the deleter's argument is the record */
+    struct DLManagedTensorVersioned* tensor;
+} LegacyExport;
+
+static void legacy_export_release(DLManagedTensor* form)
 {
-    Door* d = (Door*)self;
-    PyObject* oplane;
+    LegacyExport* record = (LegacyExport*)form;
+    record->tensor->deleter(record->tensor);
+    free(record);
+}
+
+static void legacy_capsule_destructor(PyObject* capsule)
+{
+    if (!PyCapsule_IsValid(capsule, DLPACK_LEGACY))
+        return;
+    DLManagedTensor* form = PyCapsule_GetPointer(capsule, DLPACK_LEGACY);
+    form->deleter(form);
+}
+
+/* The `dltensor` capsule over `tensor`, which it takes: released here when no capsule is made.
+ * The legacy form states no flags, so a read-only tensor is refused rather than shown writable. */
+static PyObject* legacy_capsule(struct DLManagedTensorVersioned* tensor)
+{
+    LegacyExport* record = NULL;
+    if (tensor->flags & DLPACK_FLAG_BITMASK_READ_ONLY) {
+        PyErr_SetString(PyExc_BufferError,
+            "plane_dlpack: the plane is read-only and a DLPack capsule from before 1.0 cannot say "
+            "so; ask with max_version=(1, 0) or above");
+    } else if (!(record = malloc(sizeof *record))) {
+        PyErr_NoMemory();
+    } else {
+        *record           = (LegacyExport){ .form
+            = { .dl_tensor = tensor->dl_tensor, .deleter = legacy_export_release },
+            .tensor = tensor };
+        PyObject* capsule = PyCapsule_New(&record->form, DLPACK_LEGACY, legacy_capsule_destructor);
+        if (capsule)
+            return capsule;
+        free(record);
+    }
+    tensor->deleter(tensor);
+    return NULL;
+}
+
+/* Whether a consumer that states `max_version` (None: none) reads the versioned capsule:
+ * 1 or 0, or -1 with a Python error set. */
+static int reads_versioned(PyObject* max_version)
+{
+    int major = 0, minor = 0;
+    if (max_version == Py_None)
+        return 0;
+    if (!PyTuple_Check(max_version)) {
+        PyErr_SetString(PyExc_TypeError, "max_version is a (major, minor) tuple or None");
+        return -1;
+    }
+    if (!PyArg_ParseTuple(max_version, "ii", &major, &minor))
+        return -1;
+    return major >= 1;
+}
+
+/* plane_dlpack(plane, max_version=None): a capsule over the plane's memory in the form the
+ * consumer asked for: `dltensor_versioned` for a max_version of (1, 0) or above, else `dltensor`.
+ * The tensor holds its own reference, so the plane handle may be freed at once; its deleter runs
+ * once, from the consumer or from the capsule if it is dropped unconsumed. */
+static PyObject* m_plane_dlpack(PyObject* self, PyObject* args, PyObject* kw)
+{
+    static char* names[] = { "plane", "max_version", NULL };
+    Door* d              = (Door*)self;
+    PyObject *oplane, *max_version = Py_None;
     void* plane;
-    if (!PyArg_ParseTuple(args, "O", &oplane) || !door_ready(d)
-        || handle_ptr(d, oplane, KIND_PLANE, &plane) < 0)
+    if (!PyArg_ParseTupleAndKeywords(args, kw, "O|O", names, &oplane, &max_version)
+        || !door_ready(d) || handle_ptr(d, oplane, KIND_PLANE, &plane) < 0)
+        return NULL;
+    int versioned = reads_versioned(max_version);
+    if (versioned < 0)
         return NULL;
     struct DLManagedTensorVersioned* tensor = NULL;
     if (door_check(d, d->fn.eg_plane_dlpack(d->ctx, plane, &tensor)) < 0)
         return NULL;
+    if (!versioned)
+        return legacy_capsule(tensor);
     PyObject* capsule = PyCapsule_New(tensor, DLPACK_NAME, dlpack_capsule_destructor);
     if (!capsule)
         tensor->deleter(tensor);
@@ -2019,13 +2088,11 @@ static PyObject* HostView_dlpack(PyObject* self, PyObject* args, PyObject* kw)
             v->node_name);
         return NULL;
     }
-    int major = 0, minor = 0;
-    if (max_version == Py_None || !PyArg_ParseTuple(max_version, "ii", &major, &minor)
-        || major < 1) {
-        if (!PyErr_Occurred())
-            PyErr_SetString(PyExc_BufferError, "a host node view is exported as DLPack 1.0 only");
+    int versioned = reads_versioned(max_version);
+    if (versioned == 0)
+        PyErr_SetString(PyExc_BufferError, "a host node view is exported as DLPack 1.0 only");
+    if (versioned < 1)
         return NULL;
-    }
     const DLTensor* t = &v->tensor->dl_tensor;
     if (dl_device != Py_None) {
         int type, id;
@@ -3284,7 +3351,7 @@ static PyMethodDef door_methods[] = {
     { "event_elapsed", m_event_elapsed, METH_VARARGS, NULL },
     { "sync", m_sync, METH_VARARGS, NULL },
     { "plane_new", KEYWORD_CALL(m_plane_new), METH_VARARGS | METH_KEYWORDS, NULL },
-    { "plane_dlpack", m_plane_dlpack, METH_VARARGS, NULL },
+    { "plane_dlpack", KEYWORD_CALL(m_plane_dlpack), METH_VARARGS | METH_KEYWORDS, NULL },
     { "banded_pack", m_banded_pack, METH_VARARGS, NULL },
     { "banded_unpack", m_banded_unpack, METH_VARARGS, NULL },
     { "banded_pack_scalar", m_banded_pack_scalar, METH_VARARGS, NULL },
@@ -3554,6 +3621,7 @@ static PyMethodDef module_functions[] = { { "launch_target", m_launch_target, ME
     X(EG_SCAN_MAX)                                                                                 \
     X(EG_SCAN_EXCLUSIVE)                                                                           \
     X(EG_REDUCE_PAIR)                                                                              \
+    X(EG_STREAM_DRIVER_DEFAULT)                                                                    \
     X(EG_STEPS_REVERSE_PER_STEP)                                                                   \
     X(EG_STEPS_REVERSE_FUSED)                                                                      \
     X(EG_STEPS_REVERSE_AUTO)                                                                       \

@@ -83,7 +83,7 @@ def run_through_runtime(o, lib, library, unit):
     loaded = door.unit_load(library, unit["meta"]["name"], bytes.fromhex(unit["meta"]["digest"]))
     # the unit's slots in its meta order: y (written), a, b
     planes = [door.plane_new([count], 2, 64, flags=o.EG_PLANE_ZERO) for _ in range(3)]
-    capsules = [door.plane_dlpack(plane) for plane in planes]
+    capsules = [door.plane_dlpack(plane, (1, 0)) for plane in planes]
     y_lanes, a_lanes, b_lanes = (lanes(capsule, count) for capsule in capsules)
     for i in range(count):
         a_lanes[i], b_lanes[i] = a_values[i], b_values[i]
@@ -97,7 +97,7 @@ def run_through_runtime(o, lib, library, unit):
         """An array that exports DLPack and nothing else: the tensor of the first plane."""
 
         def __dlpack__(self, *, max_version=None, stream=None):
-            return door.plane_dlpack(planes[0])
+            return door.plane_dlpack(planes[0], max_version)
 
     layout = door.array_layout(Exporter())
     assert (layout["shape"], layout["strides"], layout["dtype"]) == ((count,), None, (2, 64, 1))
