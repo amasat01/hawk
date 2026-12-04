@@ -38,17 +38,6 @@ static void Node_dealloc(PyObject* o)
     Py_DECREF((PyObject*)t);
 }
 
-/* A Node is made by the door only: before Python 3.10 the flag that forbids instantiation does not
- * exist, and the type would inherit object's constructor. */
-static PyObject* Node_new(PyTypeObject* t, PyObject* a, PyObject* k)
-{
-    (void)t;
-    (void)a;
-    (void)k;
-    PyErr_SetString(PyExc_TypeError, "cannot create '_osprey.Node' instances");
-    return NULL;
-}
-
 /* Two nodes are equal when they are the same node of the same context: a front end keys its tables
  * by node. */
 static PyObject* Node_richcompare(PyObject* a, PyObject* b, int op)
@@ -80,11 +69,11 @@ static PyType_Slot ctx_slots[] = { { Py_tp_new, (void*)Ctx_new },
     { Py_tp_dealloc, (void*)Ctx_dealloc }, { Py_tp_methods, osprey_ctx_methods }, { 0, 0 } };
 static PyType_Spec ctx_spec
     = { "_osprey.Ctx", sizeof(Ctx), 0, Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE, ctx_slots };
-static PyType_Slot node_slots[] = { { Py_tp_new, (void*)Node_new },
-    { Py_tp_dealloc, (void*)Node_dealloc }, { Py_tp_richcompare, (void*)Node_richcompare },
-    { Py_tp_hash, (void*)Node_hash }, { Py_tp_methods, osprey_node_methods },
-    { Py_tp_getset, osprey_node_getset }, { Py_tp_members, node_members }, { 0, 0 } };
-static PyType_Spec node_spec    = { "_osprey.Node", sizeof(Node), 0,
+static PyType_Slot node_slots[]
+    = { { Py_tp_dealloc, (void*)Node_dealloc }, { Py_tp_richcompare, (void*)Node_richcompare },
+          { Py_tp_hash, (void*)Node_hash }, { Py_tp_methods, osprey_node_methods },
+          { Py_tp_getset, osprey_node_getset }, { Py_tp_members, node_members }, { 0, 0 } };
+static PyType_Spec node_spec = { "_osprey.Node", sizeof(Node), 0,
     Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE | Py_TPFLAGS_DISALLOW_INSTANTIATION, node_slots };
 static struct PyModuleDef osprey_module
     = { PyModuleDef_HEAD_INIT, "_osprey", NULL, -1, NULL, NULL, NULL, NULL, NULL };

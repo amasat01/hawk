@@ -1,8 +1,8 @@
 #!/bin/sh
 # The gate of the OSPREY libraries (components/lowering, osprey_cpu, osprey_cuda) and the tools that prove them. Usage: sh ci/gate.sh [leg ...]   (no argument: every leg, in this order)
-#   fmt clippy test exports binding py39 abi wheels ruff cformat tidy replay words
+#   fmt clippy test exports binding floor abi wheels ruff cformat tidy replay words
 # Environment: PYTHON (the interpreter the binding is built for; the binding leg is red without it), OSPREY_EAGLE_SRC (the eagle source root; every leg that builds is red without it), CXX (the C++ compiler of the cpu library's runtime), CLANG_TIDY (the clang-tidy
-# program; the tidy leg is RED without it), the cformat leg skips, saying so, unless clang-format is major version 23, PYTHON39 and PY39_INCLUDE (a Python 3.9 interpreter and its headers; the py39 leg
+# program; the tidy leg is RED without it), the cformat leg skips, saying so, unless clang-format is major version 23, PYTHON_FLOOR and FLOOR_INCLUDE (a Python 3.12 interpreter with NumPy and its headers; the floor leg
 # skips, saying so, when the interpreter is absent; the default is the macOS command line tools' one). The siblings ../raptor and ../aether are inputs (RAPTOR names the first);
 # the binding legs build the contract's static libraries in it (raptor_ir, raptor_wings, raptor_support; a no-op when current), so they need no prior build.
 # Eagle source root (OSPREY_EAGLE_SRC), the one input of the runtime: a checkout of eagle that holds eagle/door/ (the door's header, its source
@@ -130,13 +130,16 @@ leg_binding() {
   build_and_test_binding "$PYTHON" ""
 }
 
-# the same for Python 3.9, the floor of the binding's stable ABI; skipped, with a line saying so, when no such interpreter exists
-leg_py39() {
+# the same for Python 3.12, the floor of the binding's stable ABI, with NumPy 2.1 or newer so that the rows that wrap an array run;
+# skipped, with a line saying so, when no such interpreter exists
+leg_floor() {
   build_env || return 1
-  py39=${PYTHON39:-/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/bin/python3.9}
-  if [ ! -x "$py39" ]; then echo "skipped: no Python 3.9 interpreter at $py39 (set PYTHON39 and PY39_INCLUDE)"; leg_skips=$((leg_skips + 1)); return 0; fi
-  "$py39" -c 'import sys; sys.exit(sys.version_info[:2] != (3, 9))' || { echo "RED: $py39 is not Python 3.9"; return 1; }
-  build_and_test_binding "$py39" "${PY39_INCLUDE:-$(dirname "$(dirname "$py39")")/Headers}"
+  floor=${PYTHON_FLOOR:-$(command -v python3.12)}
+  if [ -z "$floor" ] || [ ! -x "$floor" ]; then echo "skipped: no Python 3.12 interpreter (set PYTHON_FLOOR, and FLOOR_INCLUDE for its headers)"; leg_skips=$((leg_skips + 1)); return 0; fi
+  "$floor" -c 'import sys; sys.exit(sys.version_info[:2] != (3, 12))' || { echo "RED: $floor is not Python 3.12"; return 1; }
+  "$floor" -c 'import numpy, sys; sys.exit(tuple(int(x) for x in numpy.__version__.split(".")[:2]) < (2, 1))' \
+    || { echo "RED: $floor has no NumPy 2.1 or newer, which the rows that wrap an array need"; return 1; }
+  build_and_test_binding "$floor" "${FLOOR_INCLUDE:-}"
 }
 
 # the abi number has one source: the header's define. The loader and the table test read it from there.
@@ -259,7 +262,7 @@ leg_words() {
   [ "$hits" -eq 0 ] || { head -8 "$out.hits"; echo "RED: the base names a backend"; return 1; }
 }
 
-legs=${*:-fmt clippy test exports binding py39 abi wheels ruff cformat tidy replay words}
+legs=${*:-fmt clippy test exports binding floor abi wheels ruff cformat tidy replay words}
 # a leg that skipped has proven nothing: it is listed as SKIPPED, never as green
 green=; red=; skipped=
 for l in $legs; do
@@ -269,6 +272,6 @@ for l in $legs; do
     if [ "$leg_skips" -gt "$before" ]; then skipped="$skipped $l"; else green="$green $l"; fi
   else red="$red $l"; fi
 done
-echo "skipped in total: $test_skips test(s), $leg_skips leg(s) (python3.9 / clang-format)"
+echo "skipped in total: $test_skips test(s), $leg_skips leg(s) (python3.12 / clang-format)"
 echo "GREEN:$green"; [ -z "$skipped" ] || echo "SKIPPED:$skipped"; [ -z "$red" ] || echo "RED:$red"
 [ -z "$red" ]

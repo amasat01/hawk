@@ -3269,24 +3269,13 @@ static void Handle_dealloc(PyObject* o)
     Py_DECREF((PyObject*)t);
 }
 
-/* A handle is made by the door only (the flag that forbids instantiation is missing before 3.10).
- */
-static PyObject* Handle_new(PyTypeObject* t, PyObject* a, PyObject* k)
-{
-    (void)t;
-    (void)a;
-    (void)k;
-    PyErr_SetString(PyExc_TypeError, "cannot create '_osprey.Handle' instances");
-    return NULL;
-}
-
-static PyType_Slot door_slots[]   = { { Py_tp_new, (void*)Door_new },
+static PyType_Slot door_slots[] = { { Py_tp_new, (void*)Door_new },
     { Py_tp_dealloc, (void*)Door_dealloc }, { Py_tp_methods, door_methods }, { 0, 0 } };
-static PyType_Spec door_spec      = { "_osprey.Door", sizeof(Door), 0,
+static PyType_Spec door_spec    = { "_osprey.Door", sizeof(Door), 0,
     Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE, door_slots };
-static PyType_Slot handle_slots[] = { { Py_tp_new, (void*)Handle_new },
-    { Py_tp_dealloc, (void*)Handle_dealloc }, { Py_tp_getset, handle_getset }, { 0, 0 } };
-static PyType_Spec handle_spec    = { "_osprey.Handle", sizeof(Handle), 0,
+static PyType_Slot handle_slots[]
+    = { { Py_tp_dealloc, (void*)Handle_dealloc }, { Py_tp_getset, handle_getset }, { 0, 0 } };
+static PyType_Spec handle_spec = { "_osprey.Handle", sizeof(Handle), 0,
     Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE | Py_TPFLAGS_DISALLOW_INSTANTIATION,
     handle_slots };
 

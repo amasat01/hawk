@@ -136,7 +136,7 @@ def build(out_dir: Path) -> None:
             out_dir,
             "raptor-osprey",
             version,
-            f"cp39-abi3-{platform}",
+            f"cp312-abi3-{platform}",
             {"_osprey.abi3.so": binding},
         )
     ]
