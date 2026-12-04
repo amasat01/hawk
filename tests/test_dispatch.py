@@ -384,22 +384,9 @@ def _sorted_kind_with_empty_run(K: int, n: int) -> tuple:
     return kinds, counts
 
 
-def _seg_offsets(counts) -> np.ndarray:
-    """The exclusive-prefix ``offsets`` plane (K+1 entries), built on the
-    host in this test."""
-    offsets = np.zeros(len(counts) + 1, dtype=np.int64)
-    offsets[1:] = np.cumsum(counts)
-    return offsets
-
-
 def _seg_bs(K: int, n: int = N) -> np.ndarray:
     return (np.arange(K * n, dtype=np.float64).reshape(K, n) * 0.1
             + np.arange(K)[:, None] * 10.0)
-
-
-def _seg_offsets_name(bundle, base_name: str) -> str:
-    sidecar = sidecar_of(bundle, f"{base_name}__k0")
-    return next(nm for role, nm in sidecar["arg_spec"] if role == "lookup")
 
 
 @pytest.mark.parametrize("K", [2, 5, 16])
@@ -635,54 +622,36 @@ def test_training_switch_rewrites_the_kind_plane_without_rebuild_or_retrace(
 
 
 @pytest.mark.gpu
-def test_segmented_training_switch_rewrites_offsets_without_rebuild_or_retrace(
+def test_segmented_training_switch_rewrites_the_kind_plane_without_rebuild_or_retrace(
         segmented_bundle):
-    """For `segmented`: ONE captured graph over ALL K units' launches,
-    launched twice — between the launches the SORTED kind plane AND the
-    offsets plane it implies are rewritten ON THE DEVICE, and the graph is
-    replayed unchanged (no rebuild, no re-trace, no re-bind). Every unit's
-    launch cap is fixed at N (a bind-time upper bound) so
-    the SAME graph stays valid however the buckets' true run lengths move
-    between the two arrangements — only each unit's OWN offsets-bounded early
-    exit sees a different run."""
+    """For `segmented`: ONE plan of the group, bound once and launched twice — between the launches the selector plane ``k``
+    is rewritten ON THE DEVICE to an arrangement with other run lengths, and the same bound plan is launched again (no
+    rebuild, no re-trace, no re-bind): the group classifies the samples anew at each launch."""
     import sys
 
     import cupy as cp
     K = 5
     base_name = _SEG_BASE[K]
     n = 32
-    offs_name = _seg_offsets_name(segmented_bundle, base_name)
     bs_host = (np.arange(K * n, dtype=np.float64).reshape(K, n) * 0.1
               + np.arange(K)[:, None] * 10.0)
 
-    # A deliberately ASYMMETRIC histogram (not its own reverse) — the 
+    # A deliberately ASYMMETRIC histogram (not its own reverse) — the
     # rows above already cover the empty-run case; this row's own point is
-    # that the SAME graph survives a genuinely DIFFERENT arrangement.
+    # that the SAME bound plan serves a genuinely DIFFERENT arrangement.
     counts_first = [10, 8, 6, 4, 4]
     assert sum(counts_first) == n
     kind_first = np.concatenate(
-        [np.full(counts_first[j], j, dtype=np.int64) for j in range(K)])
-    offsets_first = _seg_offsets(counts_first)
+        [np.full(counts_first[j], j, dtype=np.int32) for j in range(K)])
 
     _build = sys.modules["hawk.artifact.bundle"]
 
     bs_dev = cp.asarray(bs_host)
     y_dev = cp.zeros(n, dtype=np.float64)
-    off_dev = cp.asarray(offsets_first)
+    kind_dev = cp.asarray(kind_first)
 
-    bounds = []
-    for j in range(K):
-        uname = f"{base_name}__k{j}"
-        p = hawk.plan(hawk.load(segmented_bundle.directory, uname), hawk.DeviceKernel, npartitions=1)
-        bounds.append(p.bind(bs=bs_dev, y=y_dev, **{offs_name: off_dev}))
-
-    stream = cp.cuda.Stream(non_blocking=True)
-    with stream, hawk.Stream(stream.ptr):
-        stream.begin_capture()
-        for bound in bounds:
-            bound.launch()
-        graph = stream.end_capture()
-    graph_id = id(graph)
+    loaded = hawk.load(segmented_bundle.directory, f"{base_name}__k0")
+    bound = hawk.plan(loaded, hawk.DeviceKernel).bind(k=kind_dev, bs=bs_dev, y=y_dev)
 
     digest_before = segmented_bundle.digest
     files_before = sorted(
@@ -698,23 +667,19 @@ def test_segmented_training_switch_rewrites_offsets_without_rebuild_or_retrace(
 
     _build.build_bundle = _spy
     try:
-        graph.launch(stream=stream)
-        stream.synchronize()
+        bound.launch()
+        hawk.synchronize()
         out1 = cp.asnumpy(y_dev)
 
-        # A DIFFERENT sorted arrangement — reversed bucket order, still SORTED
-        # and still an exclusive-prefix histogram over the same n=32 — written
-        # on the device: the offsets move (a static selector's unit reads no
-        # kind plane; its run bounds alone place it).
+        # A DIFFERENT sorted arrangement — reversed bucket order, still SORTED — written into the selector plane on the
+        # device, so every run of the group starts and ends elsewhere.
         counts_second = list(reversed(counts_first))
         kind_second = np.concatenate(
-            [np.full(counts_second[j], j, dtype=np.int64) for j in range(K)])
-        offsets_second = _seg_offsets(counts_second)
-        off_dev[...] = cp.asarray(offsets_second)
-        assert id(graph) == graph_id
+            [np.full(counts_second[j], j, dtype=np.int32) for j in range(K)])
+        kind_dev[...] = cp.asarray(kind_second)
 
-        graph.launch(stream=stream)
-        stream.synchronize()
+        bound.launch()
+        hawk.synchronize()
         out2 = cp.asnumpy(y_dev)
     finally:
         _build.build_bundle = real_build_bundle
@@ -736,8 +701,8 @@ def test_segmented_training_switch_rewrites_offsets_without_rebuild_or_retrace(
     np.testing.assert_array_equal(out1, want1)
     np.testing.assert_array_equal(out2, want2)
     assert not np.allclose(out1, out2), (
-        "the rewritten offsets plane must change the segmented run's own "
-        "output — identical out1/out2 would mean the replay never re-read it")
+        "the rewritten selector plane must change the segmented run's own "
+        "output — identical out1/out2 would mean the second launch never re-read it")
 
 
 # --------------------------------------------------------------------------- #
