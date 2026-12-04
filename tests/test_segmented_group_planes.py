@@ -6,12 +6,30 @@
 The planes a member makes for itself (the scratch of a sweep that keeps a wide value) are not slots of the group, so a run
 passes none of them; every other plane of the group is bound as before. Oracle: the corpus's own NumPy value."""
 
+from pathlib import Path
+
 import _wide_kernels as W
 import numpy as np
 import pytest
 
 import hawk
+from hawk import runtime
 from hawk.artifact import build_bundle
+
+
+def test_the_source_unit_of_a_staged_group_branch_names_the_other_branches_in_its_deps(monkeypatch):
+    loads = []
+
+    def load_unit(door, path, sidecar, deps=()):
+        loads.append((sidecar["kernel"], list(deps)))
+        return sidecar["kernel"]
+
+    monkeypatch.setattr(runtime, "_load_unit", load_unit)
+    branch = object.__new__(runtime.LoadedKernel)     # the loader's own state, with no built artifact behind it
+    branch.path, branch.sidecar, branch._units = Path("branch.so"), {"kernel": "branch"}, {}
+    branch._members, branch._stages, branch._source = [{"kernel": "other"}], [], {"name": "source", "digest": ""}
+    branch.unit_on("door")
+    assert loads[-1] == ("source", ["branch", "other"])
 
 
 @pytest.mark.parametrize("name", ["fill_mask_seg", "matvec_in_seg"])

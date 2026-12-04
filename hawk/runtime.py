@@ -147,18 +147,13 @@ class LoadedKernel:
         self._door = _load_door(self.path, sidecar)
         self._units: dict = {}
         self._source = source = sidecar.get("source")
-        if source is None:
-            #: the other units of the segmented dispatch group this unit is a branch of; none for any other kernel
-            members = self._members = self._group_members(sidecar)
-            self._stages = []
-            sidecars = [sidecar, *members]
-            self.declared = _declared_over(sidecars) if members else sidecar
-        else:
-            # a split kernel runs as the unit that lists its stages: the stage units are loaded first and named as its deps
-            later = self._stages = [load(self.path.parent, record["kernel"]) for record in sidecar["stages"][1:]]
-            self._members = []
-            sidecars = [sidecar, *(stage.sidecar for stage in later)]
-            self.declared = _declared_over(sidecars)
+        #: the other units of the segmented dispatch group this unit is a branch of; none for any other kernel
+        members = self._members = self._group_members(sidecar)
+        #: the later stages of a split kernel, which runs as the unit that lists its stages; none for any other kernel
+        later = self._stages = [] if source is None else [
+            load(self.path.parent, record["kernel"]) for record in sidecar["stages"][1:]]
+        sidecars = [sidecar, *members, *(stage.sidecar for stage in later)]
+        self.declared = sidecar if source is None and not members else _declared_over(sidecars)
         #: the unit on the door of the load, which checks it
         self.unit = self.unit_on(self._door)
         #: the slot table of the loaded unit, in the library's own order: the one place that says which planes a unit has
@@ -199,14 +194,13 @@ class LoadedKernel:
         the library built for the other kind of memory is refused by the door, by name."""
         held = self._units.get(door)
         if held is None:
-            if self._source is None:
-                deps = [_load_unit(door, self.path, member) for member in self._members]
-                held = _load_unit(door, self.path, self.sidecar, deps=deps)
-            else:
+            deps = [_load_unit(door, self.path, member) for member in self._members]
+            held = _load_unit(door, self.path, self.sidecar, deps=deps)
+            if self._source is not None:
                 # a split kernel runs as the unit that lists its stages: the stage units are loaded first and named as its deps
-                stages = [_load_unit(door, self.path, self.sidecar), *(stage.unit_on(door) for stage in self._stages)]
+                stages = [held, *(stage.unit_on(door) for stage in self._stages)]
                 held = _load_unit(door, self.path, {"kernel": self._source["name"], "digest": self._source["digest"]},
-                                  deps=stages)
+                                  deps=[*stages, *deps])
             self._units[door] = held
         return held
 
