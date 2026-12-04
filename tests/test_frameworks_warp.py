@@ -31,6 +31,7 @@ wp = pytest.importorskip(
 import hawk  # noqa: E402
 from hawk import Mutable, Param, Scalar, Terminated, Vector  # noqa: E402
 from hawk.errors import HawkError  # noqa: E402
+from hawk.ext import Guard, Kind  # noqa: E402
 from hawk.frameworks import LayoutWarning  # noqa: E402
 from hawk.frameworks import warp as hawk_warp  # noqa: E402
 from hawk.math import dot, sqrt  # noqa: E402
@@ -73,6 +74,11 @@ def totals(
 @hawk.kernel
 def twice(x: Scalar, y: Mutable[Scalar]):
     y = x + x
+
+
+@hawk.kernel(kind=Kind("warp_active_square", guard=Guard(active_set=True)))
+def active_square(x: Scalar, terminated: Terminated, y: Mutable[Scalar]):
+    y = x * x
 
 
 @hawk.kernel(steps=1)
@@ -268,6 +274,18 @@ def test_a_sum_over_samples_is_the_fsum_of_its_terms(totals_fn, dev, mode):
     exact = math.fsum(terms.astype(np.float64))
     bound = 2 * _eps(mode) * abs(exact) + n * _eps(mode) ** 2 * np.abs(terms).sum()
     assert abs(float(s.numpy()[0]) - exact) <= bound
+
+
+@pytest.mark.parametrize("dev", DEVICES)
+def test_a_kernel_that_reads_an_active_set_runs_every_sample(cache, dev):
+    fn = hawk_warp.function(active_square, cache_dir=cache)
+    x = np.arange(70.0)
+    term = x % 9 == 4
+    y = fn(
+        wp.array(x, dtype=wp.float64, device=_device(dev)),
+        wp.array(term, dtype=wp.bool, device=dev),
+    )
+    np.testing.assert_array_equal(y.numpy(), np.where(term, 0.0, x * x))
 
 
 @pytest.mark.parametrize("kernel", [step_and_finish, finish_plain], ids=str)
