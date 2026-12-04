@@ -10,7 +10,6 @@ touched (their outputs keep their values); a ``hawk.sum`` and a keyed sum add th
 
 from __future__ import annotations
 
-import math
 import numpy as np
 import pytest
 from conftest import sidecar_of
@@ -61,14 +60,6 @@ def built(tmp_path_factory, cache_dir):
     return out
 
 
-def _finish(rows, comp, op):
-    """The cell of rows and their compensation: an exactly rounded sum (``math.fsum``, the oracle) for a sum or
-    a mean, the extreme row for a max or a min."""
-    if op in ("sum", "mean"):
-        return math.fsum(rows) + math.fsum(comp)
-    return rows.max() if op == "max" else rows.min()
-
-
 def _go(bundle, name, target, planes, outs):
     """One launch; returns the planes named ``outs`` afterwards."""
     planes = {k: (v.copy() if k in outs else v) for k, v in planes.items()}
@@ -76,18 +67,10 @@ def _go(bundle, name, target, planes, outs):
         rt.run(rt.load(bundle.directory, name, sidecar_of(bundle, name)), **planes)
         return {k: planes[k] for k in outs}
     import cupy as cp
-    cells = sidecar_of(bundle, name).get("cells") or {}
-    rows = -(-N // 32)
-    rows = -(-N // 32)
-    dev = {k: cp.asarray(v) for k, v in planes.items() if k not in cells}
-    for c in cells:                     # a cell is rows on the device (stale: 9.0 in every row), the finish is the caller's
-        dev[c], dev[c + "_comp"] = cp.full(rows, 9.0), cp.zeros(rows)
+    dev = {k: cp.asarray(v) for k, v in planes.items()}
     hawk.plan(hawk.load(bundle.directory, name), hawk.DeviceKernel).bind(**dev).launch()
-    cp.cuda.get_current_stream().synchronize()
-    out = {k: cp.asnumpy(dev[k]) for k in outs if k not in cells}
-    for c in cells:                     # the plain finish over every row: a row past the count holds the identity
-        out[c] = np.asarray(_finish(cp.asnumpy(dev[c]), cp.asnumpy(dev[c + "_comp"]), cells[c]["op"])).reshape(1)
-    return out
+    hawk.synchronize()
+    return {k: cp.asnumpy(dev[k]) for k in outs}
 
 
 def _count(m):
