@@ -447,6 +447,19 @@ def test_a_device_array_hawk_made_is_described_wrapped_and_read_any_number_of_ti
     np.testing.assert_array_equal(hawk.to_numpy(x), values)
 
 
+@pytest.mark.gpu
+def test_a_run_over_device_arrays_hawk_made_makes_its_omitted_output_in_that_memory(cache_dir):
+    """With no array library of the caller's own, the output a run makes is the object that exports it, on the device of the
+    inputs; the independent consumer reads the exact value."""
+    refuse_device_row()
+    xp = _xp("cuda")
+    values = np.linspace(-3.0, 5.0, N)
+    x = hawk.asarray(values, device="cuda:0")
+    out = hawk.deploy(axpb, cache_dir=cache_dir, targets=("cuda", "host")).run(x=x, a=2.0, b=0.0)
+    assert out.__dlpack_device__() == x.__dlpack_device__()
+    np.testing.assert_array_equal(xp.from_dlpack(out).get(), 2.0 * values)
+
+
 def test_asarray_shares_the_memory_of_an_array_and_copies_a_sequence():
     base = np.arange(4.0)
     assert hawk.asarray(base) is base

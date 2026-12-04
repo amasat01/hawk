@@ -211,14 +211,15 @@ class Maker:
 
 
 def read(door, plane, device: tuple, like=None):
-    """The memory of ``plane`` as an array: NumPy's on the host, else of the library ``like`` comes from; with no ``like`` on a
-    device, the object that exports it. The caller's reference of ``plane`` passes to what is returned, which keeps the memory."""
+    """The memory of ``plane`` as an array: NumPy's on the host, else of the library ``like`` comes from; on a device with no
+    ``like``, or one hawk made, the object that exports it. The caller's reference of ``plane`` passes to what is returned, which
+    keeps the memory."""
     exported = _Exported(door, plane, device)
     if device == HOST:
         import numpy
 
         return numpy.from_dlpack(exported)
-    return exported if like is None else reader(like)(exported)
+    return exported if like is None or isinstance(like, _Exported) else reader(like)(exported)
 
 
 def to_host(array):
