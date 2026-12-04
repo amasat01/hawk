@@ -352,6 +352,14 @@ jobs:
           python -m pytest tests -q -m "not gpu and not repo_local" -n auto --dist loadfile
         if: steps.memo.outputs.run == 'true'
 
+      # The installed wheels alone, as pip leaves them: no header root is named, so every include comes from the sealed payload.
+      - name: Wheel-only device builds (no include variable)
+        run: |
+          . venv/bin/activate
+          cd suite
+          python -m pytest tests/test_include_roots_wheel_only.py -q -p no:cacheprovider
+        if: steps.memo.outputs.run == 'true'
+
       # Free-threaded legs only (3.14t / 3.15t): the ft rows against the INSTALLED
       # wheel, then the whole suite with RuntimeWarning as an error (a re-enabled
       # GIL is that warning). Zero collected ft rows fails the leg, and the

@@ -2,6 +2,12 @@
 
 Releases after 0.6.5 are on [GitHub](https://github.com/amasat01/hawk/releases): the notes are the pull request body.
 
+## 0.7.11 (2026-12-04)
+
+### Fixed
+
+- With the published wheels and no source checkout, a banded `hawk.sum`, `hawk.max` or `hawk.min` over the samples failed to compile for the device (`eagle/cuda/WarpShuffle.h: No such file or directory`). `aether-dsc` 0.7.6 ships the header; hawk now requires it.
+
 ## 0.7.10 (2026-12-01)
 
 ### Fixed
