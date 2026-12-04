@@ -39,6 +39,7 @@ OPTIONAL = {
     "cuda": "pytest.mark.gpu / needs_toolchain: the NVRTC python bindings",
     "torch": "importorskip: the autodiff example compares against torch",
     "jax": "importorskip",
+    "warp": "importorskip",
     "scipy": "importorskip",
     "numba": "importorskip",
 }
