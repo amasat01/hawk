@@ -287,8 +287,8 @@ def test_an_inherited_kind_kernel_runs_end_to_end_on_host(_e2e_bundle):
 def test_an_inherited_kind_kernel_runs_end_to_end_on_device(_e2e_bundle):
     plan = hawk.plan(hawk.load(_e2e_bundle.directory, "inherited_kernel"), hawk.DeviceKernel)
     x, scale, bias, terminated = _e2e_inputs()
-    got = plan.run(x=x, terminated=terminated, scale=scale, bias=bias)
-    y = np.asarray(got.get() if hasattr(got, "get") else got)
+    given = {"x": x, "terminated": terminated, "scale": scale, "bias": bias}
+    y = hawk.to_numpy(plan.run(**{k: hawk.asarray(v, device="cuda:0") for k, v in given.items()}))
     want = x * scale + bias
     half = _E2E_N // 2
     np.testing.assert_array_equal(y[:half], want[:half])

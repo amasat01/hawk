@@ -136,11 +136,12 @@ def _host(bundle, name, **kw):
 
 
 def _device(bundle, name, **kw):
-    return hawk.plan(hawk.load(bundle.directory, name), hawk.DeviceKernel).run(**kw)
+    placed = {k: hawk.asarray(v, device="cuda:0") for k, v in kw.items()}
+    return hawk.plan(hawk.load(bundle.directory, name), hawk.DeviceKernel).run(**placed)
 
 
 def _np(a):
-    return np.asarray(a.get() if hasattr(a, "get") else a)
+    return hawk.to_numpy(a)
 
 
 def _outputs(got):
