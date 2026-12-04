@@ -927,3 +927,24 @@ def test_twenty_calls_each_from_eight_threads(drag_fn, dev):
         for c, a in runs:
             want = _law(c["v_np"], c["cd_np"], c["term_np"])
             np.testing.assert_allclose(a.numpy(), want, rtol=1e-15, atol=0)
+
+
+# -- a kernel built in stages -------------------------------------------------------
+
+
+@hawk.kernel
+def over_total(x: Scalar, z: Mutable[Scalar]):
+    z = x / hawk.sum(x)
+
+
+@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize("n", (33, 1000))
+def test_a_kernel_whose_later_part_reads_a_sum_over_samples_runs(cache, device, n):
+    dev = _device(device)
+    x = np.random.default_rng(31).uniform(0.5, 1.5, n)
+    fn = hawk_warp.function(over_total, cache_dir=cache)
+    got = fn(wp.array(x, dtype=wp.float64, device=dev)).numpy()
+    # n positive terms: the sum and the quotient are within n ulp of the exact ones on either side
+    np.testing.assert_allclose(
+        got, x / math.fsum(x), rtol=2 * n * np.finfo(np.float64).eps
+    )
