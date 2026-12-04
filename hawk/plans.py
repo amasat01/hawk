@@ -28,12 +28,12 @@ from pathlib import Path
 
 import _osprey
 
-from . import _broadcast, _place, graph_builder, ospreys
+from . import _broadcast, _ir, _place, graph_builder, ospreys
 from ._bind_checks import expand_records
 from .errors import HawkError
 from .runtime import BoundPlan, LoadedKernel, load, through_door
 from .targets import TARGETS, host_target, runs_here
-from .trace.kernel import Kernel
+from .trace.kernel import Kernel, resolve_dispatch
 
 __all__ = ["DeviceKernel", "DeviceProps", "HostSerial", "HostTeam", "Partition", "Plan", "asarray", "banded_pack", "banded_unpack", "deploy", "device_props", "host_threads", "plan",
            "set_host_threads", "synchronize", "to_numpy"]
@@ -339,7 +339,7 @@ def plan(loaded: LoadedKernel, structure: Structure = HostTeam, *, npartitions: 
 
 
 def deploy(kernels, *, targets=None, scalar_type: str = "float64", cache_dir=None, contraction=None, record: bool = False,
-           window: int | None = None, reverse: bool = False):
+           window: int | None = None, reverse: bool = False, dispatch: str | None = None):
     """Build one kernel, or a list of them as one bundle, and return its :class:`Plan`, or a tuple of plans in order.
 
     A repeat deploy of an unchanged kernel compiles nothing (the build is cached under ``cache_dir``, default
@@ -357,12 +357,24 @@ def deploy(kernels, *, targets=None, scalar_type: str = "float64", cache_dir=Non
     ``reverse=True`` builds every kernel with its vjp in the same library, which :func:`hawk.reverse` needs for a launch of the
     kernel in a graph kept with ``record=True``; a kernel called inside a builder of such a graph is deployed so on its own.
     It is not combined with ``record``.
+
+    ``dispatch`` (``"switch"``, ``"segmented"`` or ``"predicated"``) is the strategy of every dispatch group a kernel left
+    ``"auto"``; a group whose author stated a strategy keeps it, and a kernel with no automatic group is refused. ``None``
+    leaves the kernels as they are. A kernel whose group is segmented builds as one unit per branch and one for the sweep; its
+    plan is that of the group, loaded through the branch unit the build's own records name first.
     """
     from .artifact import build_bundle, build_key, default_cache_dir
     from .build_settings import BuildSettings
 
     single = not isinstance(kernels, (list, tuple))
     kernels = [kernels] if single else list(kernels)
+    if dispatch is not None:
+        kernels = [_with_dispatch(kernel, dispatch) for kernel in kernels]
+    if len(kernels) > 1 and any(_has_segmented_group(kernel) for kernel in kernels):
+        # the units of a segmented group are told apart by their own records, which is a bundle of one kernel
+        settings = {"targets": targets, "scalar_type": scalar_type, "cache_dir": cache_dir, "contraction": contraction,
+                    "record": record, "window": window, "reverse": reverse}
+        return tuple(deploy(kernel, **settings) for kernel in kernels)
     ids = _targets_here(targets)
     root = Path(cache_dir) if cache_dir else default_cache_dir()
     if window is not None and not record:
@@ -378,12 +390,45 @@ def deploy(kernels, *, targets=None, scalar_type: str = "float64", cache_dir=Non
     built = {artifact.name for artifact in bundle.artifacts}
     plans = []
     for kernel in kernels:
-        if kernel.name not in built:
-            raise HawkError(f"{kernel.name!r} builds as several units ({sorted(built)}); build it with hawk.build and "
-                            "plan each unit of the bundle after hawk.load")
-        plans.append(Plan(load(bundle.directory, kernel.name), HostTeam, None, None,
+        unit = kernel.name if kernel.name in built else _group_unit(kernel, bundle)
+        plans.append(Plan(load(bundle.directory, unit), HostTeam, None, None,
                           deployed=_Deployed(kernel, settings, bundle.digest)))
     return plans[0] if single else tuple(plans)
+
+
+def _with_dispatch(kernel: Kernel, strategy: str) -> Kernel:
+    """``kernel`` with every dispatch group its author left ``"auto"`` lowered as ``strategy``. The checks of the strategy word
+    and of the groups are those of :func:`hawk.resolve_dispatch`; a kernel with no automatic group is refused by name."""
+    step = kernel.step if kernel.step is not None else kernel
+    groups = _ir.dispatch_groups(step.walk)
+    automatic = [group.name for group in groups if group.strategy == "auto"]
+    if not automatic:
+        stated = ", ".join(f"{group.name}={group.strategy!r}" for group in groups) or "no dispatch group"
+        raise HawkError(f"deploy: dispatch={strategy!r} needs a dispatch group the author left automatic, and {kernel.name!r} "
+                        f"has {stated}; drop dispatch= or declare the group strategy='auto'")
+    return resolve_dispatch(kernel, dict.fromkeys(automatic, strategy))
+
+
+def _has_segmented_group(kernel: Kernel) -> bool:
+    """Whether a dispatch group of ``kernel`` is lowered as ``"segmented"``, which builds the kernel as several units."""
+    step = kernel.step if kernel.step is not None else kernel
+    return any(group.strategy == "segmented" for group in _ir.dispatch_groups(step.walk))
+
+
+def _group_unit(kernel: Kernel, bundle) -> str:
+    """The unit to load for ``kernel``, which the bundle holds as the units of one segmented dispatch group: the first branch
+    unit its records list, the one that names the group's other units. Any other kernel that builds as several units is
+    refused."""
+    groups = {}
+    for artifact in bundle.artifacts:
+        for record in artifact.sidecar.get("dispatch") or ():
+            if record["strategy"] == "segmented" and record.get("units"):
+                groups[record["name"]] = record["units"]
+    if len(groups) != 1:
+        raise HawkError(f"{kernel.name!r} builds as several units ({sorted(a.name for a in bundle.artifacts)}); build it with "
+                        "hawk.build and plan each unit of the bundle after hawk.load")
+    (units,) = groups.values()
+    return units[0]
 
 
 def _primal_units(kernels: list, settings: dict) -> dict:

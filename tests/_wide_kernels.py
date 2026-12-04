@@ -742,22 +742,19 @@ def resources(bundle, name: str) -> dict:
 
 
 def _run_segmented(entry, dtype, planes, n, cache_dir, repeats, up) -> tuple:
-    """The steps of a segmented row through ``eagle.simulate``: ``(output plane, median ns per lane)`` of ``repeats`` runs
+    """The steps of a segmented row through ``hawk.simulate``: ``(output plane, median ns per lane)`` of ``repeats`` runs
     (each starts from fresh planes; the run sorts the lanes by branch, launches the units and sorts them back)."""
     import statistics
 
-    import eagle
-    from eagle._alloc import synchronize
-
-    os.environ["HAWK_CACHE_DIR"] = str(cache_dir)
     real = np.float32 if dtype == "float32" else np.float64
+    plan = hawk.deploy(entry.kernel, dispatch="segmented", targets=("host", "cuda"), scalar_type=dtype, cache_dir=str(cache_dir))
     times, out = [], None
     for _ in range(repeats + 1):
         kw = {k: up(v) for k, v in planes.items()}
         kw[entry.out] = up(np.zeros(entry.shape(n), real))
-        synchronize()
-        res = eagle.simulate(entry.kernel, max_steps=int(SEG_STEPS), dispatch="segmented", scalar_type=dtype, **kw)
-        synchronize()
+        hawk.synchronize()
+        res = hawk.simulate(plan, max_steps=int(SEG_STEPS), **kw)
+        hawk.synchronize()
         times.append(res.wall_s)        # the run itself: the build and the binding are not the kernels' time
         out = np.asarray(res.state[entry.out].get())
     return out, statistics.median(times[1:]) * 1e9 / n

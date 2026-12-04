@@ -235,15 +235,61 @@ def test_the_written_table_read_keeps_the_edge_rule_of_the_read_it_came_from(
     _agree(native, run, rounding_bound(4, 3.0), "native against hawk")
 
 
-def test_the_reverse_derivative_of_a_table_read_is_refused_naming_the_kernel_and_the_construct():
+def test_the_reverse_derivative_of_a_table_read_is_written_with_the_edge_rule_of_the_read(
+    tmp_path,
+):
+    table_read = _raised("derivative_entry.cpp", "tableClamped")
+    derived = vjp(table_read, wrt=("x", "table"))
+    text = hawk.write_kernel(derived, name="table_reverse")
+    assert "aether::scatter(bar_table, aether::contract::automatic).at(" in text
+    assert "aether::edge::clamp" in text
+    # Every sample adds its term into the bin of its row: the adjoint of a direction d of the table is the sum over
+    # samples of the cotangent times the change of the output along d, which the central difference gives; x is
+    # linear in the output, so its adjoint is the cotangent times the central difference along a unit step.
+    inputs = {**TABLE_PRIMAL, "bar_y": RNG.uniform(-1.0, 1.0, N)}
+    run = Kernel("table_reverse", derived)(**inputs)
+    direction = RNG.uniform(-1.0, 1.0, TABLE_LENGTH)
+    adjoint = float(np.dot(run["bar_table"], direction))
+    difference = float(
+        np.dot(
+            inputs["bar_y"], _central(table_read, TABLE_PRIMAL, {"table": direction})
+        )
+    )
+    # N products of terms under 1 summed in a bin: rounding of N * 2**-53 each, and the difference is bilinear.
+    assert abs(adjoint - difference) <= 1e-8, (adjoint, difference)
+    _agree(
+        run["bar_x"],
+        inputs["bar_y"] * _central(table_read, TABLE_PRIMAL, {"x": np.ones(N)}),
+        1e-9,
+        "bar_x against central differences",
+    )
+
+
+@pytest.mark.parametrize(
+    "wrt",
+    [
+        ("table",),
+        ("x", "table"),
+    ],
+)
+def test_the_reverse_derivative_of_a_table_read_is_written_and_raises_to_its_own_digest(
+    wrt, tmp_path
+):
+    table_read = _raised("derivative_entry.cpp", "tableClamped")
+    _written(table_read, vjp, wrt, "table_reverse", tmp_path)
+
+
+@hawk.kernel
+def anyLaneStores(key: hawk.Index, value: hawk.Scalar, bins: hawk.WideOut[hawk.Scalar]):
+    hawk.scatter(bins, conflict="any")[key] = value
+
+
+def test_a_store_under_a_conflict_rule_is_refused_naming_the_kernel_and_the_construct():
     with pytest.raises(
         hawk.HawkError,
-        match="kernel table_reverse: the update of bar_table with a conflict, edge or reduction rule has no author spelling",
+        match="kernel any_lane: the update of bins with a conflict, edge or reduction rule has no author spelling",
     ):
-        hawk.write_kernel(
-            vjp(_raised("derivative_entry.cpp", "tableClamped"), wrt=("x", "table")),
-            name="table_reverse",
-        )
+        hawk.write_kernel(anyLaneStores, name="any_lane")
 
 
 A_VECTORS = RNG.uniform(1.0, 2.0, (3, N))

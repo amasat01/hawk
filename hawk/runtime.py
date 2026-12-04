@@ -152,29 +152,28 @@ class LoadedKernel:
         self._units: dict = {}
         self._source = source = sidecar.get("source")
         if source is None:
-            #: the unit a run loads and binds, and the specification of the planes it takes
+            #: the other units of the segmented dispatch group this unit is a branch of; none for any other kernel
             members = self._members = self._group_members(sidecar)
             self._stages = []
-            slots = list(sidecar["slots"])
-            for member in members:      # the planes of the group's other units follow the branch's own in the slot table
-                slots += [name for name in member["slots"] if name not in slots]
-            role_of = {}
-            for pair in (*self.arg_spec, *(tuple(p) for member in members for p in member["arg_spec"])):
-                role_of.setdefault(pair[1], pair[0])
-            self._slots = slots
-            self.bind_spec = tuple((role_of[name], name) for name in slots if name in role_of)
-            self.declared = _declared_over([sidecar, *members]) if members else sidecar
+            sidecars = [sidecar, *members]
+            self.declared = _declared_over(sidecars) if members else sidecar
         else:
             # a split kernel runs as the unit that lists its stages: the stage units are loaded first and named as its deps
-            later = [load(self.path.parent, record["kernel"]) for record in sidecar["stages"][1:]]
-            self._stages = later
+            later = self._stages = [load(self.path.parent, record["kernel"]) for record in sidecar["stages"][1:]]
             self._members = []
-            role_of = {}
-            for pair in (*self.arg_spec, *(p for stage in later for p in stage.arg_spec)):
+            sidecars = [sidecar, *(stage.sidecar for stage in later)]
+            self.declared = _declared_over(sidecars)
+        #: the unit on the host door, which the load checks
+        self.unit = self.unit_on(self._door)
+        #: the slot table of the loaded unit, in the library's own order: the one place that says which planes a unit has
+        #: (a group's table holds the planes its members share, not the scratch each member makes for itself)
+        self._slots = list(through_door(self._door.unit_slot_names, self.unit))
+        role_of = {}
+        for record in sidecars:
+            for pair in record["arg_spec"]:
                 role_of.setdefault(pair[1], pair[0])
-            self._slots = list(source["slots"])
-            self.bind_spec = tuple((role_of[name], name) for name in source["slots"] if name in role_of)
-            self.declared = _declared_over([sidecar, *(stage.sidecar for stage in later)])
+        #: the specification of the planes the unit takes: ``(role, name)`` per slot that has a role
+        self.bind_spec = tuple((role_of[name], name) for name in self._slots if name in role_of)
         self._slot_named = {name: i for i, name in enumerate(self._slots)}
         #: ``{(role, name): slot}``: a slot is the index of the plane in the unit's slot table.
         self.slot_of = {pair: self._slot_named[pair[1]] for pair in self.bind_spec}
@@ -183,8 +182,6 @@ class LoadedKernel:
                            else tuple(name for name in _ACTIVE_SET_PLANES if name in self._slot_named))
         self._one_step_words: dict = {}
         self._vjps: dict = {}
-        #: the unit on the host door, which the load checks
-        self.unit = self.unit_on(self._door)
         #: the names of the slots the loaded unit says its library makes; the caller need not bind them
         self._made = {
             self._slots[slot]

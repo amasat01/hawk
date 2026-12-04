@@ -22,11 +22,9 @@ from hawk.artifact import describe
 ROWS, N_OUT, BATCH = 4, 3, 5
 COLS = 6
 
-#: The field NAMES ``eagle.gemm.plan`` reads off a record, transcribed from
-#: ``eagle/python/eagle/gemm/contraction.py``'s two frozen dataclasses. A
-#: verbatim twin in the sense ``hawk/_contracts.py`` uses the word: HAWK cannot
-#: import eagle to compare, so the shape is pinned here and the executable
-#: compatibility row lives on the consumer's side (a downstream package).
+#: The field NAMES a consumer of the contraction record reads off it, pinned here as a literal table of the record's two
+#: frozen dataclasses. A verbatim twin in the sense ``hawk/_contracts.py`` uses the word: the shape is stated here and the
+#: executable compatibility row lives on the consumer's side.
 _RECORD_FIELDS = (
     "carry", "reduce_var", "reduce_extent", "reduce_start", "reduce_step",
     "operands", "operand_class", "term_form", "outputs", "dense", "refusals",

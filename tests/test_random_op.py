@@ -36,6 +36,7 @@ from _eval import evaluate
 from conftest import sidecar_of
 
 import hawk
+import hawk.graph as _graph
 import hawk.math as m
 import hawk.trace.decl as _decl
 from hawk.artifact import build, build_bundle
@@ -493,6 +494,62 @@ def test_capture_replay_write_wire_no_recapture(tmp_path, cache_dir):
         "R6: lane-varying counter 0 must reproduce the literal-counter-0 lanes")
     assert np.array_equal(third[1::2], ref1[1::2]), (
         "R6: lane-varying counter 1 must reproduce the literal-counter-1 lanes")
+
+
+def test_a_replay_after_writing_the_wire_records_nothing_again(tmp_path, cache_dir, monkeypatch):
+    """A graph is recorded ONCE: writing the seed or counter plane in place changes the draws of the next replay and starts
+    no new recording. Watched at the binding (the door calls ``record_begin`` and ``record_end``, counted while the graph is
+    built and replayed); each replay is held against an eager run of the same planes."""
+    n = 4096
+    build(draw_uniform, tmp_path / "r6_replay", targets=("host",), cache_dir=cache_dir)
+    loaded = hawk.load(tmp_path / "r6_replay", "draw_uniform")
+    seed, counter, y = _plane(n, 7), _plane(n, 0), np.zeros(n)
+
+    calls = []
+    real = _graph.through_door
+
+    def counting(call, *args, **kwargs):
+        calls.append(call.__name__)
+        return real(call, *args, **kwargs)
+
+    monkeypatch.setattr(_graph, "through_door", counting)
+    pipe = hawk.GraphPipeline().add(hawk.plan(loaded).bind(seed=seed, counter=counter, y=y)).build()
+    recorded = [c for c in calls if c.startswith("record_")]
+    assert recorded.count("record_begin") == 1 and recorded.count("record_end") == 1, recorded
+
+    pipe.launch()
+    first = y.copy()
+    assert np.array_equal(first, _host_run(loaded, n, 7, 0))
+
+    seed.fill(8)
+    pipe.launch()
+    second = y.copy()
+    assert not np.array_equal(first, second), "R6: draws must change after the write"
+    assert np.array_equal(second, _host_run(loaded, n, 8, 0))
+
+    counter[:] = np.array([0, 1] * (n // 2), dtype=np.int64)
+    pipe.launch()
+    third = y.copy()
+    assert np.array_equal(third[0::2], _host_run(loaded, n, 8, 0)[0::2]), (
+        "R6: lane-varying counter 0 must reproduce the literal-counter-0 lanes")
+    assert np.array_equal(third[1::2], _host_run(loaded, n, 8, 1)[1::2]), (
+        "R6: lane-varying counter 1 must reproduce the literal-counter-1 lanes")
+
+    after = [c for c in calls if c.startswith("record_")]
+    assert after == recorded, f"R6: a replay after writing a wire must not record again: {after}"
+    assert calls.count("graph_launch") == 3
+    pipe.close()
+
+
+def test_a_by_value_integer_seed_reaches_the_kernel_as_that_integer(tmp_path, cache_dir):
+    """The by-value ``uniform`` INTEGER wire reaches the kernel as the integer itself, not as the bit pattern of the double
+    of the same value (``seed=7`` would read back as ``4619567317775286272``). The reference is the definition of the
+    kernel: ``seed * 1.0``, exact for an integer this small."""
+    build(readback, tmp_path / "r6_uniform_int", targets=("host",), cache_dir=cache_dir)
+    loaded = hawk.load(tmp_path / "r6_uniform_int", "readback")
+    for seed in (7, 123456789, 2**31 - 1):
+        got = hawk.plan(loaded).run(seed=seed, y=np.zeros(4))
+        assert np.all(np.asarray(got) == float(seed)), f"integer uniform {seed} corrupted across the launch: {got}"
 
 
 @pytest.mark.gpu
