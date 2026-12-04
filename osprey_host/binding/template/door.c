@@ -17,6 +17,13 @@
 #include "eagle/door/eg_door.h"
 #include "eagle/door/eg_unit_meta.h"
 #include "plugin/dlpack.h"
+/* the vendored C header of XLA's foreign-function handlers, found by its place beside the template:
+ * no build step has to name its folder */
+#include "../vendor/xla_ffi/xla/ffi/api/c_api.h"
+#include <pthread.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 /* A function taking keywords, as the method table wants it. */
@@ -107,6 +114,12 @@ typedef struct {
 typedef struct {
     PyObject_HEAD DoorFunctions fn;
     eg_ctx* ctx; /* NULL once the context is freed */
+    /* Held by the foreign-function handler from adopting a stream to putting the door's own back:
+     * the stream scope and a plan's bindings belong to the context, so two calls must not
+     * interleave on it. */
+    pthread_mutex_t launch_lock;
+    Py_ssize_t
+        recipes; /* launch recipes registered on this Door; the context is not freed under them */
     /* The exception a host node's Python callable raised (type, value, traceback), kept for the
      * FAULT the door answers for it; all NULL when none is kept. */
     PyObject *kept_type, *kept_value, *kept_traceback;
@@ -131,6 +144,7 @@ typedef struct {
     PyObject_HEAD Door* door;
     void* ptr;
     Kind kind;
+    Py_ssize_t recipes; /* launch recipes that run this plan; it is not freed under them */
 } Handle;
 
 static PyTypeObject* handle_type = NULL;
@@ -142,6 +156,22 @@ static const char DLPACK_USED[] = "used_dltensor_versioned";
 static const char DLPACK_NAME[] = "dltensor_versioned";
 
 /* ---- statuses ------------------------------------------------------------------------------ */
+
+/* The reason the door stored for this thread's last refusal, as NUL-terminated memory the caller
+ * frees with free; NULL when none is stored. The memory is raw because the
+ * foreign-function handler asks without the interpreter lock. */
+static char* door_reason(Door* d)
+{
+    size_t len = 0;
+    if (d->fn.eg_error(d->ctx, NULL, 0, &len) != EG_OK || len == 0)
+        return NULL;
+    char* text = malloc(len + 1);
+    if (text && d->fn.eg_error(d->ctx, text, len + 1, &len) != EG_OK) {
+        free(text);
+        text = NULL;
+    }
+    return text;
+}
 
 /* Raises the exception of a non-OK status, carrying the reason the door stored in the context
  * (or, for the FAULT of a failed host node, the exception its callable raised). */
@@ -157,18 +187,12 @@ static void door_raise(Door* d, eg_status st)
     Py_CLEAR(d->kept_type);
     Py_CLEAR(d->kept_value);
     Py_CLEAR(d->kept_traceback);
-    size_t len = 0;
-    char* text = NULL;
-    if (d->fn.eg_error(d->ctx, NULL, 0, &len) == EG_OK && len > 0) {
-        text = PyMem_Malloc(len + 1);
-        if (text && d->fn.eg_error(d->ctx, text, len + 1, &len) != EG_OK)
-            len = 0;
-    }
+    char* text = door_reason(d);
     if (st >= EG_NOT_WRITTEN && st <= EG_FAULT)
-        PyErr_SetString(door_errors[st - 1], text && len > 0 ? text : "the door stored no reason");
+        PyErr_SetString(door_errors[st - 1], text ? text : "the door stored no reason");
     else
         PyErr_Format(PyExc_RuntimeError, "door status %d: %s", (int)st, text ? text : "");
-    PyMem_Free(text);
+    free(text);
 }
 
 /* 0 when the status is OK; else -1 with the exception set. */
@@ -266,6 +290,10 @@ static PyObject* handle_free(PyObject* self, PyObject* args, Kind kind)
     void* ptr;
     if (!PyArg_ParseTuple(args, "O", &o) || !door_ready(d) || handle_ptr(d, o, kind, &ptr) < 0)
         return NULL;
+    if (((Handle*)o)->recipes) {
+        PyErr_SetString(PyExc_ValueError, "the plan serves a launch recipe; free the recipe first");
+        return NULL;
+    }
     if (door_check(d, handle_release(d, kind, ptr)) < 0)
         return NULL;
     ((Handle*)o)->ptr = NULL;
@@ -492,6 +520,8 @@ static PyObject* Door_new(PyTypeObject* type, PyObject* args, PyObject* kw)
     Door* d = (Door*)PyType_GenericAlloc(type, 0);
     if (!d)
         return NULL;
+    /* before any refusal: Door_dealloc destroys it */
+    pthread_mutex_init(&d->launch_lock, NULL);
 #define X(name)                                                                                    \
     d->fn.name = (__typeof__(&name))ob_runtime_symbol(lib, #name);                                 \
     if (!d->fn.name) {                                                                             \
@@ -533,6 +563,7 @@ static void Door_dealloc(PyObject* o)
     Door* d         = (Door*)o;
     if (d->ctx)
         d->fn.eg_ctx_free(d->ctx);
+    pthread_mutex_destroy(&d->launch_lock);
     Py_XDECREF(d->kept_type);
     Py_XDECREF(d->kept_value);
     Py_XDECREF(d->kept_traceback);
@@ -545,6 +576,10 @@ static PyObject* m_ctx_free(PyObject* self, PyObject* args)
     Door* d = (Door*)self;
     if (!PyArg_ParseTuple(args, ""))
         return NULL;
+    if (d->recipes) {
+        PyErr_SetString(PyExc_ValueError, "the context serves launch recipes; free them first");
+        return NULL;
+    }
     if (d->ctx) {
         /* with a DLPack export outstanding the door only closes the context; the pointer is not
          * used again either way */
@@ -677,15 +712,12 @@ static PyObject* m_unit_slot_names(PyObject* self, PyObject* args)
     int32_t n = 0;
     if (!PyArg_ParseTuple(args, "O", &ounit) || !door_ready(d)
         || handle_ptr(d, ounit, KIND_UNIT, &unit) < 0
-        || door_check(d, d->fn.eg_unit_slot_names(d->ctx, unit, 0, NULL, &n))
-            < 0)
+        || door_check(d, d->fn.eg_unit_slot_names(d->ctx, unit, 0, NULL, &n)) < 0)
         return NULL;
     const char** names = n > 0 ? PyMem_Malloc((size_t)n * sizeof *names) : NULL;
     if (n > 0 && !names)
         return PyErr_NoMemory();
-    if (n > 0
-        && door_check(d, d->fn.eg_unit_slot_names(d->ctx, unit, n, names, &n))
-            < 0) {
+    if (n > 0 && door_check(d, d->fn.eg_unit_slot_names(d->ctx, unit, n, names, &n)) < 0) {
         PyMem_Free(names);
         return NULL;
     }
@@ -1088,7 +1120,8 @@ static PyObject* m_reverse(PyObject* self, PyObject* args)
 
 /* ---- graph operations and recording -------------------------------------------------------- */
 
-/* reduce(source, out, op, policy, comp=None, flags=0, index=None): index receives the lane of a min or max. */
+/* reduce(source, out, op, policy, comp=None, flags=0, index=None): index receives the lane of a min
+ * or max. */
 static PyObject* m_reduce(PyObject* self, PyObject* args, PyObject* kw)
 {
     static char* names[] = { "source", "out", "op", "policy", "comp", "flags", "index", NULL };
@@ -1118,8 +1151,8 @@ static PyObject* m_reduce(PyObject* self, PyObject* args, PyObject* kw)
     Py_RETURN_NONE;
 }
 
-/* scan(source, out, op, flags=0, index=None): the running sum, minimum or maximum of source into out;
- * index receives the running winner's lane of a min or max. */
+/* scan(source, out, op, flags=0, index=None): the running sum, minimum or maximum of source into
+ * out; index receives the running winner's lane of a min or max. */
 static PyObject* m_scan(PyObject* self, PyObject* args, PyObject* kw)
 {
     static char* names[] = { "source", "out", "op", "flags", "index", NULL };
@@ -1132,8 +1165,7 @@ static PyObject* m_scan(PyObject* self, PyObject* args, PyObject* kw)
         || !door_ready(d))
         return NULL;
     void *source, *out, *index;
-    if (handle_ptr(d, osource, KIND_PLANE, &source) < 0
-        || handle_ptr(d, oout, KIND_PLANE, &out) < 0
+    if (handle_ptr(d, osource, KIND_PLANE, &source) < 0 || handle_ptr(d, oout, KIND_PLANE, &out) < 0
         || handle_ptr_or_none(d, oindex, KIND_PLANE, &index) < 0)
         return NULL;
     struct eg_scan_desc desc = { .struct_size = sizeof desc,
@@ -1147,7 +1179,8 @@ static PyObject* m_scan(PyObject* self, PyObject* args, PyObject* kw)
     Py_RETURN_NONE;
 }
 
-/* compact(keep, kept, count): the ascending lanes a bool plane keeps into kept, and their number into count. */
+/* compact(keep, kept, count): the ascending lanes a bool plane keeps into kept, and their number
+ * into count. */
 static PyObject* m_compact(PyObject* self, PyObject* args)
 {
     Door* d = (Door*)self;
@@ -1165,8 +1198,8 @@ static PyObject* m_compact(PyObject* self, PyObject* args)
     Py_RETURN_NONE;
 }
 
-/* order_by_key(keys, order, starts, bound): the stable permutation of the lanes by integer key into order, and the first place of
- * each key into starts. */
+/* order_by_key(keys, order, starts, bound): the stable permutation of the lanes by integer key into
+ * order, and the first place of each key into starts. */
 static PyObject* m_order_by_key(PyObject* self, PyObject* args)
 {
     Door* d = (Door*)self;
@@ -1178,17 +1211,16 @@ static PyObject* m_order_by_key(PyObject* self, PyObject* args)
     if (handle_ptr(d, okeys, KIND_PLANE, &keys) < 0 || handle_ptr(d, oorder, KIND_PLANE, &order) < 0
         || handle_ptr(d, ostarts, KIND_PLANE, &starts) < 0)
         return NULL;
-    struct eg_order_desc desc = { .struct_size = sizeof desc,
-        .keys = keys,
-        .order = order,
-        .starts = starts,
-        .bound = bound };
+    struct eg_order_desc desc = {
+        .struct_size = sizeof desc, .keys = keys, .order = order, .starts = starts, .bound = bound
+    };
     if (door_check(d, d->fn.eg_order_by_key(d->ctx, &desc)) < 0)
         return NULL;
     Py_RETURN_NONE;
 }
 
-/* reorder(planes, order): every plane of the sequence permuted in place so that p[j] holds what p[order[j]] held. */
+/* reorder(planes, order): every plane of the sequence permuted in place so that p[j] holds what
+ * p[order[j]] held. */
 static PyObject* m_reorder(PyObject* self, PyObject* args)
 {
     Door* d = (Door*)self;
@@ -1201,14 +1233,16 @@ static PyObject* m_reorder(PyObject* self, PyObject* args)
     Py_ssize_t count = PySequence_Size(oplanes);
     if (count < 0)
         return NULL;
-    eg_plane** planes = PyMem_Calloc(count > 0 ? (size_t)count : 1, sizeof *planes);
+    // every element below `count` is written before the call reads the array, so the block needs no
+    // zero fill
+    eg_plane** planes = PyMem_Malloc((count > 0 ? (size_t)count : 1) * sizeof *planes);
     if (planes == NULL)
         return PyErr_NoMemory();
     Py_ssize_t i = 0;
     for (; i < count; ++i) {
         PyObject* item = PySequence_GetItem(oplanes, i);
-        void* plane = NULL;
-        int bad = item == NULL || handle_ptr(d, item, KIND_PLANE, &plane) < 0;
+        void* plane    = NULL;
+        int bad        = item == NULL || handle_ptr(d, item, KIND_PLANE, &plane) < 0;
         Py_XDECREF(item);
         if (bad)
             break;
@@ -1217,9 +1251,9 @@ static PyObject* m_reorder(PyObject* self, PyObject* args)
     PyObject* result = NULL;
     if (i == count) {
         struct eg_reorder_desc desc = { .struct_size = sizeof desc,
-            .n_planes = (uint32_t)count,
-            .planes = planes,
-            .order = order };
+            .n_planes                                = (uint32_t)count,
+            .planes                                  = planes,
+            .order                                   = order };
         if (door_check(d, d->fn.eg_reorder(d->ctx, &desc)) == 0) {
             Py_INCREF(Py_None);
             result = Py_None;
@@ -1713,9 +1747,9 @@ static PyObject* m_stream_use(PyObject* self, PyObject* args)
 /* stream_new(device=None): the handle of a queue the library owns, on the device the text names. */
 static PyObject* m_stream_new(PyObject* self, PyObject* args)
 {
-    Door* d = (Door*)self;
+    Door* d            = (Door*)self;
     const char* device = NULL;
-    uint64_t stream = 0;
+    uint64_t stream    = 0;
     if (!PyArg_ParseTuple(args, "|z", &device) || !door_ready(d))
         return NULL;
     if (door_check(d, d->fn.eg_stream_new(d->ctx, device, &stream)) < 0)
@@ -1758,7 +1792,7 @@ static PyObject* m_sync(PyObject* self, PyObject* args)
 /* event_new(): a handle of an event that is not yet recorded. */
 static PyObject* m_event_new(PyObject* self, PyObject* args)
 {
-    Door* d = (Door*)self;
+    Door* d         = (Door*)self;
     eg_event* event = NULL;
     if (!PyArg_ParseTuple(args, "") || !door_ready(d))
         return NULL;
@@ -1772,15 +1806,18 @@ static PyObject* m_event_free(PyObject* self, PyObject* args)
     return handle_free(self, args, KIND_EVENT);
 }
 
-/* event_record(event) and event_wait(event): mark the stream in scope, or make it wait for the mark. */
+/* event_record(event) and event_wait(event): mark the stream in scope, or make it wait for the
+ * mark. */
 static PyObject* event_call(PyObject* self, PyObject* args, int record)
 {
     Door* d = (Door*)self;
     PyObject* o;
     void* event;
-    if (!PyArg_ParseTuple(args, "O", &o) || !door_ready(d) || handle_ptr(d, o, KIND_EVENT, &event) < 0)
+    if (!PyArg_ParseTuple(args, "O", &o) || !door_ready(d)
+        || handle_ptr(d, o, KIND_EVENT, &event) < 0)
         return NULL;
-    eg_status st = record ? d->fn.eg_event_record(d->ctx, event) : d->fn.eg_event_wait(d->ctx, event);
+    eg_status st
+        = record ? d->fn.eg_event_record(d->ctx, event) : d->fn.eg_event_wait(d->ctx, event);
     if (door_check(d, st) < 0)
         return NULL;
     Py_RETURN_NONE;
@@ -1804,7 +1841,8 @@ static PyObject* m_event_elapsed(PyObject* self, PyObject* args)
     void *start, *stop;
     double ms = 0.0;
     if (!PyArg_ParseTuple(args, "OO", &ostart, &ostop) || !door_ready(d)
-        || handle_ptr(d, ostart, KIND_EVENT, &start) < 0 || handle_ptr(d, ostop, KIND_EVENT, &stop) < 0)
+        || handle_ptr(d, ostart, KIND_EVENT, &start) < 0
+        || handle_ptr(d, ostop, KIND_EVENT, &stop) < 0)
         return NULL;
     if (door_check(d, d->fn.eg_event_elapsed(d->ctx, start, stop, &ms)) < 0)
         return NULL;
@@ -1813,9 +1851,9 @@ static PyObject* m_event_elapsed(PyObject* self, PyObject* args)
 
 /* ---- planes the door makes, banded cells, figures and reset -------------------------------- */
 
-/* plane_new(shape, dtype_code, dtype_bits, kind=EG_MEM_HOST, flags=0, device=EG_DEVICE_DEFAULT): a plane
- * the door owns on the member `device` names; the dtype is the DLPack code (kDLInt 0, kDLUInt 1,
- * kDLFloat 2, kDLBool 6) and bit width. */
+/* plane_new(shape, dtype_code, dtype_bits, kind=EG_MEM_HOST, flags=0, device=EG_DEVICE_DEFAULT): a
+ * plane the door owns on the member `device` names; the dtype is the DLPack code (kDLInt 0, kDLUInt
+ * 1, kDLFloat 2, kDLBool 6) and bit width. */
 static PyObject* m_plane_new(PyObject* self, PyObject* args, PyObject* kw)
 {
     static char* names[] = { "shape", "dtype_code", "dtype_bits", "kind", "flags", "device", NULL };
@@ -2492,6 +2530,614 @@ static PyObject* m_gemm_free(PyObject* self, PyObject* args)
     return handle_free(self, args, KIND_GEMM);
 }
 
+/* ---- launch recipes: the foreign-function handler ------------------------------------------- */
+
+/* A framework that runs compiled programs (XLA, through jax) calls one handler of this module for
+ * every kernel. A recipe states what one call runs: the plan of the kernel and which slot each of
+ * the call's buffers binds. The call names its recipe by number, so a lowered program holds no
+ * address. The handler runs on the framework's thread without the interpreter lock: it calls no
+ * Python API, and it uses the Door, the plan and the arrays below only while the recipe stands,
+ * which the references taken at registration and the locks below guarantee. */
+
+typedef struct {
+    Door* door;        /* strong reference */
+    Handle* plan;      /* strong reference; the door's plan is not freed under the recipe */
+    eg_plan* plan_ptr; /* the door pointer of the plan, read once under the interpreter lock */
+    int32_t n_args;    /* operands come first among the buffers, then the results */
+    int32_t n_buffers; /* operands and results */
+    int32_t n_clear;
+    int32_t n_alias;
+    int32_t device_type; /* DLPack device type of the planes: the context's, kDLCPU on a host */
+    /* One block of integers holds slots, bind_slots, clear, alias_from and alias_to in turn. */
+    int32_t* slots;      /* per buffer: the plan slot it binds, -1: none (an aliased operand, or one
+                            unread) */
+    int32_t* clear;      /* slots of the results cleared before each launch */
+    int32_t* alias_from; /* per alias: the operand's buffer index */
+    int32_t* alias_to;   /* per alias: the result's buffer index */
+    /* The working arrays of one call, used only while the door's launch lock is held. */
+    const XLA_FFI_Buffer** buffers;
+    eg_plane** planes;
+    int32_t* bind_slots;
+    eg_plane** bind_planes;
+} Recipe;
+
+/* The table: a recipe's number is its index and is never given twice, so a freed number is
+ * refused, never answered by another recipe. A call holds the read lock for its whole run, so a
+ * recipe is freed only when no call is running it. */
+static pthread_rwlock_t recipe_lock = PTHREAD_RWLOCK_INITIALIZER;
+static Recipe** recipe_table        = NULL;
+static size_t recipe_count          = 0;
+static size_t recipe_capacity       = 0;
+
+/* Takes the table for writing, without the interpreter lock: the calls that hold the read lock
+ * never need it, but waiting for them with it would stop every other Python thread. */
+static void recipe_write_lock(void)
+{
+    Py_BEGIN_ALLOW_THREADS pthread_rwlock_wrlock(&recipe_lock);
+    Py_END_ALLOW_THREADS
+}
+
+/* The framework's error for a refusal; the framework copies the text. */
+static XLA_FFI_Error* call_error(const XLA_FFI_Api* api, XLA_FFI_Error_Code code, const char* text)
+{
+    XLA_FFI_Error_Create_Args args
+        = { .struct_size = XLA_FFI_Error_Create_Args_STRUCT_SIZE, .message = text, .errc = code };
+    return api->XLA_FFI_Error_Create(&args);
+}
+
+__attribute__((format(printf, 3, 4))) static XLA_FFI_Error* call_refused(
+    const XLA_FFI_Api* api, XLA_FFI_Error_Code code, const char* format, ...)
+{
+    char text[256];
+    va_list ap;
+    va_start(ap, format);
+    vsnprintf(text, sizeof text, format, ap);
+    va_end(ap);
+    return call_error(api, code, text);
+}
+
+/* The framework's error carrying the reason the door stored for the failed call. */
+static XLA_FFI_Error* door_failure(const XLA_FFI_Api* api, Door* d, eg_status st)
+{
+    char* text              = door_reason(d);
+    XLA_FFI_Error_Code code = st == EG_NOT_WRITTEN ? XLA_FFI_Error_Code_UNIMPLEMENTED
+        : st == EG_BAD_REQUEST                     ? XLA_FFI_Error_Code_INVALID_ARGUMENT
+                                                   : XLA_FFI_Error_Code_INTERNAL;
+    XLA_FFI_Error* error    = call_error(api, code, text ? text : "the door stored no reason");
+    free(text);
+    return error;
+}
+
+/* The DLPack element type of an XLA one; 0 when DLPack has none. XLA numbers its signed and its
+ * unsigned integers of 8, 16, 32 and 64 bits consecutively, so the width follows the number. */
+static int dlpack_element(XLA_FFI_DataType type, DLDataType* out)
+{
+    out->lanes = 1;
+    switch (type) {
+    case XLA_FFI_DataType_PRED:
+        out->code = kDLBool, out->bits = 8;
+        return 1;
+    case XLA_FFI_DataType_S8:
+    case XLA_FFI_DataType_S16:
+    case XLA_FFI_DataType_S32:
+    case XLA_FFI_DataType_S64:
+        out->code = kDLInt;
+        out->bits = (uint8_t)(8U << (unsigned)(type - XLA_FFI_DataType_S8));
+        return 1;
+    case XLA_FFI_DataType_U8:
+    case XLA_FFI_DataType_U16:
+    case XLA_FFI_DataType_U32:
+    case XLA_FFI_DataType_U64:
+        out->code = kDLUInt;
+        out->bits = (uint8_t)(8U << (unsigned)(type - XLA_FFI_DataType_U8));
+        return 1;
+    case XLA_FFI_DataType_F16:
+        out->code = kDLFloat, out->bits = 16;
+        return 1;
+    case XLA_FFI_DataType_F32:
+        out->code = kDLFloat, out->bits = 32;
+        return 1;
+    case XLA_FFI_DataType_F64:
+        out->code = kDLFloat, out->bits = 64;
+        return 1;
+    case XLA_FFI_DataType_BF16:
+        out->code = kDLBfloat, out->bits = 16;
+        return 1;
+    case XLA_FFI_DataType_C64:
+        out->code = kDLComplex, out->bits = 64;
+        return 1;
+    case XLA_FFI_DataType_C128:
+        out->code = kDLComplex, out->bits = 128;
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+/* The tensor record of one buffer and its extents in one block. The plan keeps its planes after
+ * the call (until the slot is bound again or the plan is freed), so the record outlives the call
+ * and its deleter frees the block, and only the block: the framework's memory is its own. */
+typedef struct {
+    struct DLManagedTensorVersioned tensor; /* first: the deleter's argument is the block */
+    int64_t shape[];
+} BufferRecord;
+
+static void buffer_record_release(struct DLManagedTensorVersioned* tensor)
+{
+    free(tensor);
+}
+
+/* Wraps buffer i of the call as a plane in recipe->planes[i]. */
+static XLA_FFI_Error* wrap_buffer(const XLA_FFI_Api* api, Recipe* r, int32_t i, int32_t device_id)
+{
+    const XLA_FFI_Buffer* buffer = r->buffers[i];
+    DLDataType element;
+    if (!dlpack_element(buffer->dtype, &element))
+        return call_refused(api, XLA_FFI_Error_Code_INVALID_ARGUMENT,
+            "buffer %d has XLA element type %d, which the door has no plane of", (int)i,
+            (int)buffer->dtype);
+    BufferRecord* record = malloc(sizeof *record + (size_t)buffer->rank * sizeof(int64_t));
+    if (!record)
+        return call_error(api, XLA_FFI_Error_Code_RESOURCE_EXHAUSTED,
+            "the launch recipe could not allocate a tensor record");
+    memcpy(record->shape, buffer->dims, (size_t)buffer->rank * sizeof(int64_t));
+    record->tensor = (struct DLManagedTensorVersioned){
+        .version   = { DLPACK_MAJOR_VERSION, DLPACK_MINOR_VERSION },
+        .deleter   = buffer_record_release,
+        .dl_tensor = { .data = buffer->data,
+            .device          = { (DLDeviceType)r->device_type, device_id },
+            .ndim            = (int32_t)buffer->rank,
+            .dtype           = element,
+            .shape           = record->shape },
+    };
+    Door* d      = r->door;
+    eg_status st = d->fn.eg_plane_wrap(d->ctx, &record->tensor, &r->planes[i]);
+    if (st != EG_OK) {
+        free(record); /* a refused wrap leaves the tensor with its caller */
+        return door_failure(api, d, st);
+    }
+    return NULL;
+}
+
+/* Gives the door the framework's stream on a device (the call must not wait for it: the framework
+ * orders what follows on that stream), and nothing on a host. */
+static XLA_FFI_Error* adopt_stream(const XLA_FFI_CallFrame* frame, Recipe* r, int32_t* device_id)
+{
+    *device_id = 0;
+    if (r->device_type == kDLCPU)
+        return NULL;
+    const XLA_FFI_Api* api = frame->api;
+    XLA_FFI_DeviceOrdinal_Get_Args ords
+        = { .struct_size = XLA_FFI_DeviceOrdinal_Get_Args_STRUCT_SIZE, .ctx = frame->ctx };
+    XLA_FFI_Error* error = api->XLA_FFI_DeviceOrdinal_Get(&ords);
+    if (error)
+        return error;
+    XLA_FFI_Stream_Get_Args stream
+        = { .struct_size = XLA_FFI_Stream_Get_Args_STRUCT_SIZE, .ctx = frame->ctx };
+    error = api->XLA_FFI_Stream_Get(&stream);
+    if (error)
+        return error;
+    *device_id   = ords.device_ordinal;
+    Door* d      = r->door;
+    eg_status st = d->fn.eg_stream_use(d->ctx, (uint64_t)(uintptr_t)stream.stream);
+    return st == EG_OK ? NULL : door_failure(api, d, st);
+}
+
+/* Moves each aliased operand into the buffer the framework gave for its result, when that is
+ * another buffer: the kernel reads and updates the carried state in the result's memory. */
+static XLA_FFI_Error* move_aliased(const XLA_FFI_Api* api, Recipe* r, int32_t device_id)
+{
+    Door* d = r->door;
+    for (int32_t k = 0; k < r->n_alias; ++k) {
+        int32_t from = r->alias_from[k], to = r->alias_to[k];
+        if (r->buffers[from]->data == r->buffers[to]->data)
+            continue;
+        XLA_FFI_Error* error = wrap_buffer(api, r, from, device_id);
+        if (error)
+            return error;
+        eg_status st = d->fn.eg_copy(d->ctx, r->planes[from], r->planes[to]);
+        if (st != EG_OK)
+            return door_failure(api, d, st);
+    }
+    return NULL;
+}
+
+/* Binds the call's planes, clears the flagged results and launches. */
+static XLA_FFI_Error* bind_and_launch(const XLA_FFI_Api* api, Recipe* r)
+{
+    Door* d        = r->door;
+    int32_t n_bind = 0;
+    for (int32_t i = 0; i < r->n_buffers; ++i) {
+        if (r->slots[i] < 0)
+            continue;
+        r->bind_slots[n_bind]  = r->slots[i];
+        r->bind_planes[n_bind] = r->planes[i];
+        ++n_bind;
+    }
+    struct eg_bind_desc desc = { .struct_size = sizeof desc,
+        .n_planes                             = n_bind,
+        .plane_slots                          = r->bind_slots,
+        .planes                               = r->bind_planes };
+    uint64_t tiles           = 0;
+    eg_status st             = d->fn.eg_bind(d->ctx, r->plan_ptr, &desc);
+    if (st == EG_OK && r->n_clear > 0)
+        st = d->fn.eg_clear(d->ctx, r->plan_ptr, r->n_clear, r->clear);
+    if (st == EG_OK)
+        st = d->fn.eg_launch(d->ctx, r->plan_ptr, &tiles);
+    return st == EG_OK ? NULL : door_failure(api, d, st);
+}
+
+/* Drops the call's references to its planes (the plan keeps the bound ones until the next bind)
+ * and puts the door's own stream back when the call adopted the framework's. Returns the first
+ * failure. */
+static XLA_FFI_Error* end_call(const XLA_FFI_Api* api, Recipe* r, int adopted)
+{
+    Door* d              = r->door;
+    XLA_FFI_Error* error = NULL;
+    for (int32_t i = 0; i < r->n_buffers; ++i) {
+        eg_status st = d->fn.eg_plane_free(d->ctx, r->planes[i]);
+        r->planes[i] = NULL;
+        if (st != EG_OK && !error)
+            error = door_failure(api, d, st);
+    }
+    if (adopted) {
+        eg_status st = d->fn.eg_stream_use(d->ctx, 0);
+        if (st != EG_OK && !error)
+            error = door_failure(api, d, st);
+    }
+    return error;
+}
+
+/* The call's buffers in recipe->buffers, each checked to be a buffer. */
+static XLA_FFI_Error* gather_buffers(const XLA_FFI_CallFrame* frame, Recipe* r)
+{
+    const XLA_FFI_Api* api = frame->api;
+    if (frame->args.size != r->n_args || frame->rets.size != r->n_buffers - r->n_args)
+        return call_refused(api, XLA_FFI_Error_Code_INVALID_ARGUMENT,
+            "the launch recipe takes %d operands and %d results, this call has %d and %d",
+            (int)r->n_args, (int)(r->n_buffers - r->n_args), (int)frame->args.size,
+            (int)frame->rets.size);
+    for (int32_t i = 0; i < r->n_buffers; ++i) {
+        int is_arg    = i < r->n_args;
+        int32_t at    = is_arg ? i : i - r->n_args;
+        int is_buffer = is_arg ? frame->args.types[at] == XLA_FFI_ArgType_BUFFER
+                               : frame->rets.types[at] == XLA_FFI_RetType_BUFFER;
+        if (!is_buffer)
+            return call_refused(api, XLA_FFI_Error_Code_INVALID_ARGUMENT,
+                "the launch recipe takes buffers; %s %d is not one", is_arg ? "operand" : "result",
+                (int)at);
+        r->buffers[i] = is_arg ? frame->args.args[at] : frame->rets.rets[at];
+    }
+    return NULL;
+}
+
+/* One call of a recipe, from adopting the stream to putting it back. */
+static XLA_FFI_Error* run_recipe(XLA_FFI_CallFrame* frame, Recipe* r)
+{
+    const XLA_FFI_Api* api = frame->api;
+    Door* d                = r->door;
+    pthread_mutex_lock(&d->launch_lock);
+    int32_t device_id    = 0;
+    XLA_FFI_Error* error = gather_buffers(frame, r);
+    if (!error)
+        error = adopt_stream(frame, r, &device_id);
+    int adopted = !error && r->device_type != kDLCPU;
+    for (int32_t i = 0; !error && i < r->n_buffers; ++i)
+        if (r->slots[i] >= 0)
+            error = wrap_buffer(api, r, i, device_id);
+    if (!error)
+        error = move_aliased(api, r, device_id);
+    if (!error)
+        error = bind_and_launch(api, r);
+    XLA_FFI_Error* ended = end_call(api, r, adopted);
+    pthread_mutex_unlock(&d->launch_lock);
+    if (error && ended) {
+        XLA_FFI_Error_Destroy_Args args
+            = { .struct_size = XLA_FFI_Error_Destroy_Args_STRUCT_SIZE, .error = ended };
+        api->XLA_FFI_Error_Destroy(&args);
+    }
+    return error ? error : ended;
+}
+
+/* The recipe number the call carries as its attribute "recipe" (an int64). */
+static XLA_FFI_Error* call_recipe_number(const XLA_FFI_CallFrame* frame, int64_t* number)
+{
+    static const char name[]   = "recipe";
+    const XLA_FFI_Attrs* attrs = &frame->attrs;
+    for (int64_t i = 0; i < attrs->size; ++i) {
+        const XLA_FFI_ByteSpan* span = attrs->names[i];
+        if (span->len != sizeof name - 1 || memcmp(span->ptr, name, span->len) != 0)
+            continue;
+        const XLA_FFI_Scalar* scalar = attrs->attrs[i];
+        if (attrs->types[i] != XLA_FFI_AttrType_SCALAR || scalar->dtype != XLA_FFI_DataType_S64)
+            break;
+        memcpy(number, scalar->value, sizeof *number);
+        return NULL;
+    }
+    return call_error(frame->api, XLA_FFI_Error_Code_INVALID_ARGUMENT,
+        "the call has no int64 attribute 'recipe' naming a launch recipe");
+}
+
+/* The framework calls a handler once at registration to ask which version of its interface it was
+ * built for; the call carries the metadata extension and runs nothing. */
+static XLA_FFI_Error* answer_metadata(const XLA_FFI_Api* api, XLA_FFI_Metadata_Extension* ask)
+{
+    if (ask->extension_base.struct_size < XLA_FFI_Metadata_Extension_STRUCT_SIZE
+        || ask->metadata->struct_size < XLA_FFI_Metadata_STRUCT_SIZE)
+        return call_error(api, XLA_FFI_Error_Code_INVALID_ARGUMENT,
+            "the framework's metadata request is older than the launch handler");
+    ask->metadata->api_version
+        = (XLA_FFI_Api_Version){ .struct_size = XLA_FFI_Api_Version_STRUCT_SIZE,
+              .major_version                  = XLA_FFI_API_MAJOR,
+              .minor_version                  = XLA_FFI_API_MINOR };
+    ask->metadata->traits = 0;
+    return NULL;
+}
+
+/* The handler the framework registers as a call target: looks the recipe up and runs it. */
+static XLA_FFI_Error* launch_target_handler(XLA_FFI_CallFrame* frame)
+{
+    if (frame->extension_start && frame->extension_start->type == XLA_FFI_Extension_Metadata)
+        return answer_metadata(frame->api, (XLA_FFI_Metadata_Extension*)frame->extension_start);
+    int64_t number;
+    XLA_FFI_Error* error = call_recipe_number(frame, &number);
+    if (error)
+        return error;
+    pthread_rwlock_rdlock(&recipe_lock);
+    Recipe* r = number >= 0 && (uint64_t)number < recipe_count ? recipe_table[number] : NULL;
+    error     = r ? run_recipe(frame, r)
+                  : call_refused(frame->api, XLA_FFI_Error_Code_NOT_FOUND,
+                        "launch recipe %lld is not registered (it was freed, or never made)",
+                        (long long)number);
+    pthread_rwlock_unlock(&recipe_lock);
+    return error;
+}
+
+/* launch_target(): the handler as the capsule a framework registers as a foreign-function
+ * target (the name is the one XLA reads). */
+static PyObject* m_launch_target(PyObject* self, PyObject* args)
+{
+    (void)self;
+    (void)args;
+    return PyCapsule_New((void*)launch_target_handler, "xla._CUSTOM_CALL_TARGET", NULL);
+}
+
+/* The slot a Python value names: an int, or None (-1) where `allow_none`. */
+static int slot_index(PyObject* item, int allow_none, int32_t* out)
+{
+    if (item == Py_None && allow_none) {
+        *out = -1;
+        return 0;
+    }
+    long value = PyLong_AsLong(item);
+    if (value == -1 && PyErr_Occurred())
+        return -1;
+    if (value < 0 || value > INT32_MAX) {
+        PyErr_SetString(PyExc_ValueError, "a slot index is a non-negative 32-bit integer");
+        return -1;
+    }
+    *out = (int32_t)value;
+    return 0;
+}
+
+/* The items of an optional sequence as a tuple; None and NULL are the empty tuple. */
+static PyObject* tuple_or_empty(PyObject* seq)
+{
+    return seq == NULL || seq == Py_None ? PyTuple_New(0) : PySequence_Tuple(seq);
+}
+
+static void recipe_release_memory(Recipe* r)
+{
+    free(r->slots);
+    free(r->buffers);
+    free(r->planes);
+    free(r->bind_planes);
+    free(r);
+}
+
+/* A recipe for a plan of the Door, with room for the buffers of one call; the references and the
+ * counts that keep the Door and the plan alive are taken here and dropped by recipe_destroy. */
+static Recipe* recipe_new(Door* d, Handle* plan, int32_t n_args, int32_t n_rets, int32_t n_alias)
+{
+    Recipe* r         = calloc(1, sizeof *r);
+    int32_t n_buffers = n_args + n_rets;
+    if (!r)
+        return (Recipe*)PyErr_NoMemory();
+    r->n_args      = n_args;
+    r->n_buffers   = n_buffers;
+    r->n_alias     = n_alias;
+    r->slots       = calloc((size_t)(2 * n_buffers + n_rets + 2 * n_alias) + 1, sizeof(int32_t));
+    r->buffers     = (const XLA_FFI_Buffer**)calloc((size_t)n_buffers + 1, sizeof *r->buffers);
+    r->planes      = (eg_plane**)calloc((size_t)n_buffers + 1, sizeof *r->planes);
+    r->bind_planes = (eg_plane**)calloc((size_t)n_buffers + 1, sizeof *r->bind_planes);
+    if (!r->slots || !r->buffers || !r->planes || !r->bind_planes) {
+        recipe_release_memory(r);
+        return (Recipe*)PyErr_NoMemory();
+    }
+    r->bind_slots = r->slots + n_buffers;
+    r->clear      = r->bind_slots + n_buffers;
+    r->alias_from = r->clear + n_rets;
+    r->alias_to   = r->alias_from + n_alias;
+    r->door       = d;
+    r->plan       = plan;
+    Py_INCREF((PyObject*)d);
+    Py_INCREF((PyObject*)plan);
+    d->recipes++;
+    plan->recipes++;
+    return r;
+}
+
+static void recipe_destroy(Recipe* r)
+{
+    r->plan->recipes--;
+    r->door->recipes--;
+    Py_DECREF((PyObject*)r->plan);
+    Py_DECREF((PyObject*)r->door);
+    recipe_release_memory(r);
+}
+
+/* Reads the aliases, a tuple of (operand index, result index) pairs, into the recipe. An aliased
+ * operand takes no slot of its own: its value moves into the result's buffer, which binds. An
+ * operand with no slot and no alias is only memory the framework may reuse for a result. */
+static int recipe_aliases(Recipe* r, PyObject* aliases)
+{
+    for (int32_t k = 0; k < r->n_alias; ++k) {
+        int from, to;
+        if (!PyArg_ParseTuple(PyTuple_GetItem(aliases, k), "ii", &from, &to))
+            return -1;
+        if (from < 0 || from >= r->n_args || to < 0 || to >= r->n_buffers - r->n_args) {
+            PyErr_SetString(
+                PyExc_ValueError, "an alias names an operand or a result that is not there");
+            return -1;
+        }
+        if (r->slots[from] >= 0) {
+            PyErr_SetString(PyExc_ValueError, "an aliased operand takes no slot: give None");
+            return -1;
+        }
+        for (int32_t z = 0; z < r->n_clear; ++z) {
+            if (r->clear[z] == r->slots[r->n_args + to]) {
+                PyErr_SetString(
+                    PyExc_ValueError, "a result that carries an aliased operand is not cleared");
+                return -1;
+            }
+        }
+        r->alias_from[k] = from;
+        r->alias_to[k]   = r->n_args + to;
+    }
+    return 0;
+}
+
+/* Reads the slots of the operands and results and the results to clear into the recipe. */
+static int recipe_slots(Recipe* r, PyObject* operands, PyObject* results, PyObject* zero)
+{
+    for (int32_t i = 0; i < r->n_buffers; ++i) {
+        int is_arg = i < r->n_args;
+        PyObject* item
+            = is_arg ? PyTuple_GetItem(operands, i) : PyTuple_GetItem(results, i - r->n_args);
+        if (slot_index(item, is_arg, &r->slots[i]) < 0)
+            return -1;
+    }
+    Py_ssize_t n_zero = PyTuple_Size(zero);
+    for (Py_ssize_t z = 0; z < n_zero; ++z) {
+        int32_t index;
+        if (slot_index(PyTuple_GetItem(zero, z), 0, &index) < 0)
+            return -1;
+        if (index >= r->n_buffers - r->n_args) {
+            PyErr_SetString(PyExc_ValueError, "zero names a result that is not there");
+            return -1;
+        }
+        r->clear[r->n_clear++] = r->slots[r->n_args + index];
+    }
+    return 0;
+}
+
+/* The recipe of a plan from the Python arguments; NULL with an exception set. */
+static Recipe* recipe_parse(
+    Door* d, Handle* plan, PyObject* operands, PyObject* results, PyObject* zero, PyObject* aliases)
+{
+    PyObject* tuples[4] = { PySequence_Tuple(operands), PySequence_Tuple(results),
+        tuple_or_empty(zero), tuple_or_empty(aliases) };
+    Recipe* r           = NULL;
+    if (tuples[0] && tuples[1] && tuples[2] && tuples[3]) {
+        r = recipe_new(d, plan, (int32_t)PyTuple_Size(tuples[0]), (int32_t)PyTuple_Size(tuples[1]),
+            (int32_t)PyTuple_Size(tuples[3]));
+    }
+    if (r
+        && (recipe_slots(r, tuples[0], tuples[1], tuples[2]) < 0
+            || recipe_aliases(r, tuples[3]) < 0)) {
+        recipe_destroy(r);
+        r = NULL;
+    }
+    for (int i = 0; i < 4; ++i)
+        Py_XDECREF(tuples[i]);
+    return r;
+}
+
+/* Puts the recipe in the table and gives its number; 0 with an exception set when out of memory. */
+static int recipe_register(Recipe* r, long long* number)
+{
+    recipe_write_lock();
+    int stored = 1;
+    if (recipe_count == recipe_capacity) {
+        size_t capacity = recipe_capacity ? 2 * recipe_capacity : 16;
+        Recipe** grown  = (Recipe**)realloc((void*)recipe_table, capacity * sizeof *grown);
+        stored          = grown != NULL;
+        if (stored) {
+            recipe_table    = grown;
+            recipe_capacity = capacity;
+        }
+    }
+    if (stored) {
+        recipe_table[recipe_count] = r;
+        *number                    = (long long)recipe_count++;
+    }
+    pthread_rwlock_unlock(&recipe_lock);
+    if (!stored)
+        PyErr_NoMemory();
+    return stored;
+}
+
+/* launch_recipe(plan, operands, results, zero=(), aliases=()): registers what one foreign call
+ * runs and answers its number, the call's one attribute (an int64 named "recipe").
+ * operands and results are the plan slots the call's buffers bind, in the order the framework
+ * passes them; zero lists the indices of the results cleared before each launch (an accumulating
+ * sink starts from zero); aliases are (operand index, result index) pairs for state the framework
+ * may hand back in a result buffer, whose operand slot is None (so is that of an operand the
+ * kernel never reads). Uniforms and any plane the call
+ * does not carry are bound on the plan beforehand and stay bound. The plan is the recipe's own
+ * while it stands: each call rebinds its slots to the framework's buffers. */
+static PyObject* m_launch_recipe(PyObject* self, PyObject* args, PyObject* kw)
+{
+    static char* names[] = { "plan", "operands", "results", "zero", "aliases", NULL };
+    Door* d              = (Door*)self;
+    PyObject *oplan, *operands, *results, *zero = NULL, *aliases = NULL;
+    void* plan;
+    if (!PyArg_ParseTupleAndKeywords(
+            args, kw, "OOO|OO", names, &oplan, &operands, &results, &zero, &aliases)
+        || !door_ready(d) || handle_ptr(d, oplan, KIND_PLAN, &plan) < 0)
+        return NULL;
+    struct eg_ctx_info info = { .struct_size = sizeof info };
+    if (door_check(d, d->fn.eg_ctx_info(d->ctx, &info)) < 0)
+        return NULL;
+    Recipe* r = recipe_parse(d, (Handle*)oplan, operands, results, zero, aliases);
+    if (!r)
+        return NULL;
+    r->plan_ptr    = plan;
+    r->device_type = info.device_type != 0 ? info.device_type : kDLCPU;
+    long long number;
+    if (!recipe_register(r, &number)) {
+        recipe_destroy(r);
+        return NULL;
+    }
+    return PyLong_FromLongLong(number);
+}
+
+/* launch_recipe_free(number): drops a recipe of this Door, after the calls running it; its plan
+ * may be freed again. A number is never reused. */
+static PyObject* m_launch_recipe_free(PyObject* self, PyObject* args)
+{
+    Door* d = (Door*)self;
+    long long number;
+    if (!PyArg_ParseTuple(args, "L", &number))
+        return NULL;
+    recipe_write_lock();
+    Recipe* r
+        = number >= 0 && (unsigned long long)number < recipe_count ? recipe_table[number] : NULL;
+    if (r && r->door == d)
+        recipe_table[number] = NULL;
+    pthread_rwlock_unlock(&recipe_lock);
+    if (!r) {
+        PyErr_Format(PyExc_ValueError, "launch recipe %lld is not registered", number);
+        return NULL;
+    }
+    if (r->door != d) {
+        PyErr_Format(PyExc_ValueError, "launch recipe %lld belongs to another Door", number);
+        return NULL;
+    }
+    recipe_destroy(r);
+    Py_RETURN_NONE;
+}
+
 /* ---- the types and the module -------------------------------------------------------------- */
 
 
@@ -2513,6 +3159,8 @@ static PyMethodDef door_methods[] = {
     { "clear", m_clear, METH_VARARGS, NULL },
     { "set_count", m_set_count, METH_VARARGS, NULL },
     { "launch", m_launch, METH_VARARGS, NULL },
+    { "launch_recipe", KEYWORD_CALL(m_launch_recipe), METH_VARARGS | METH_KEYWORDS, NULL },
+    { "launch_recipe_free", m_launch_recipe_free, METH_VARARGS, NULL },
     { "runner_new", KEYWORD_CALL(m_runner_new), METH_VARARGS | METH_KEYWORDS, NULL },
     { "runner_free", m_runner_free, METH_VARARGS, NULL },
     { "run", m_run, METH_VARARGS, NULL },
@@ -2619,6 +3267,9 @@ static PyType_Slot handle_slots[] = { { Py_tp_new, (void*)Handle_new },
 static PyType_Spec handle_spec    = { "_osprey.Handle", sizeof(Handle), 0,
     Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE | Py_TPFLAGS_DISALLOW_INSTANTIATION,
     handle_slots };
+
+static PyMethodDef module_functions[]
+    = { { "launch_target", m_launch_target, METH_NOARGS, NULL }, { NULL, NULL, 0, NULL } };
 
 /* The door's enums and flag bits, under the header's own names. */
 #define DOOR_CONSTANTS(X)                                                                          \
@@ -2737,6 +3388,8 @@ int osprey_add_door(PyObject* module)
         if (!door_errors[i])
             return -1;
     }
+    if (PyModule_AddFunctions(module, module_functions) < 0)
+        return -1;
     PyObject* door   = PyType_FromSpec(&door_spec);
     PyObject* handle = PyType_FromSpec(&handle_spec);
     if (!door || !handle) {

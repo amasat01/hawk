@@ -132,6 +132,7 @@ assert pub == [
     "Fault",
     "Node",
     "NotWritten",
+    "launch_target",
 ], pub
 assert issubclass(o.NotWritten, ValueError) and issubclass(o.BadRequest, ValueError)
 assert issubclass(o.Fault, RuntimeError) and not issubclass(o.Fault, ValueError)
@@ -1071,6 +1072,14 @@ else:
     if os.environ.get("CUDA_LIB"):
         backends["cuda"] = c.backend_open(os.environ["CUDA_LIB"])
     test_door.run(done, raises, not_run, backends)
+    try:
+        import jax  # noqa: F401
+    except ImportError:
+        not_run.append("the launch-recipe rows: jax is not installed for this interpreter")
+    else:
+        import test_launch_recipe
+
+        test_launch_recipe.run(done, raises, backends)
     for opened in backends.values():
         c.backend_close(opened)
 print("\n".join("ok: " + d for d in done))

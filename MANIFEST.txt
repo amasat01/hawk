@@ -13,14 +13,17 @@ Every file with its line count (this file excluded):
       8  osprey_host/binding/fixture/contract0.c
      11  osprey_host/binding/gen/Cargo.toml
    1428  osprey_host/binding/gen/src/main.rs
-   2761  osprey_host/binding/template/door.c
+   3414  osprey_host/binding/template/door.c
      45  osprey_host/binding/template/module.h
     116  osprey_host/binding/template/types.c
-   1080  osprey_host/binding/test_binding.py
+   1089  osprey_host/binding/test_binding.py
    2438  osprey_host/binding/test_door.py
     349  osprey_host/binding/test_end_to_end.py
+    285  osprey_host/binding/test_launch_recipe.py
     311  osprey_host/binding/test_plane_axes.py
      96  osprey_host/binding/test_sideways.py
+      2  osprey_host/binding/vendor/xla_ffi/README
+    859  osprey_host/binding/vendor/xla_ffi/xla/ffi/api/c_api.h
      46  osprey_host/check_exports.sh
      37  osprey_host/ci/base_words.txt
      26  osprey_host/ci/dist.sh
@@ -60,12 +63,12 @@ Every file with its line count (this file excluded):
    2030  osprey_host/components/lowering/src/lower/request.rs
     377  osprey_host/components/lowering/src/lower/segment.rs
     116  osprey_host/components/lowering/src/lower/stage_block.rs
-    695  osprey_host/components/lowering/src/lower/stages.rs
+    823  osprey_host/components/lowering/src/lower/stages.rs
    1094  osprey_host/components/lowering/src/lower/unit_meta.rs
     246  osprey_host/components/lowering/src/lower/warp.rs
     203  osprey_host/components/lowering/src/raise.rs
     511  osprey_host/components/lowering/src/testing.rs
-    496  osprey_host/components/lowering/src/tool.rs
+    509  osprey_host/components/lowering/src/tool.rs
       1  osprey_host/components/lowering/tests/data/device_machine.json
       1  osprey_host/components/lowering/tests/data/facts/fusion.json
       1  osprey_host/components/lowering/tests/data/facts/numbers.json
@@ -150,20 +153,20 @@ Every file with its line count (this file excluded):
      15  osprey_host/osprey_cuda/door/src/lib.rs
       9  osprey_host/osprey_cuda/facts/cuda.json
      50  osprey_host/osprey_cuda/facts/cuda_build.json
-     66  osprey_host/osprey_cuda/facts/cuda_image.json
+     73  osprey_host/osprey_cuda/facts/cuda_image.json
      88  osprey_host/osprey_cuda/facts/tools.json
      16  osprey_host/osprey_cuda/osprey.json
    1139  osprey_host/osprey_cuda/src/card.rs
     396  osprey_host/osprey_cuda/src/device.rs
     157  osprey_host/osprey_cuda/src/device_build.rs
-    422  osprey_host/osprey_cuda/src/device_facts.rs
+    442  osprey_host/osprey_cuda/src/device_facts.rs
      50  osprey_host/osprey_cuda/src/device_state.rs
     238  osprey_host/osprey_cuda/src/figures.rs
     100  osprey_host/osprey_cuda/src/fusion.rs
     159  osprey_host/osprey_cuda/src/image.rs
     302  osprey_host/osprey_cuda/src/lib.rs
     146  osprey_host/osprey_cuda/src/local_memory.rs
-    437  osprey_host/osprey_cuda/src/unit_build.rs
+    441  osprey_host/osprey_cuda/src/unit_build.rs
     314  osprey_host/osprey_cuda/tests/build_paths.rs
     172  osprey_host/osprey_cuda/tests/common/mod.rs
     222  osprey_host/osprey_cuda/tests/device_policy.rs
@@ -196,7 +199,7 @@ Every file with its line count (this file excluded):
       8  osprey_host/replay/tests/data/units_small.jsonl
     248  osprey_host/replay/tests/derived.rs
     118  osprey_host/replay/tests/device_build.rs
-    148  osprey_host/replay/tests/device_link.rs
+    182  osprey_host/replay/tests/device_link.rs
     193  osprey_host/replay/tests/dispatch_k.rs
      76  osprey_host/replay/tests/events.rs
     616  osprey_host/replay/tests/facts.rs

@@ -1,0 +1,2 @@
+xla/ffi/api/c_api.h: the C interface of the XLA foreign-function handlers, version 0.4, included by the handler in template/ffi.c.
+Licence Apache-2.0 (its own header stays in the file); origin: the OpenXLA project, as shipped with jaxlib.
