@@ -1814,6 +1814,7 @@ def run(done, raises, not_run, backends):
     # row for a host); the key is what the machine reads, a CPUID vendor and family on x86 and
     # vendor 0 ("other") where there is no CPUID
     assert info["weight_row"] == -1, info
+    assert info["member"] == 0, info  # a host-only context: its one member, the host
     if platform.machine() in ("x86_64", "AMD64"):
         assert info["weight_vendor"] != 0 and info["weight_family"] > 0, info
     else:
