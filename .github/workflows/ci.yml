@@ -178,8 +178,8 @@ jobs:
           GATE_JOBS: "4"
         run: |
           make -C hawk gate-test gate-names \
-            AERIE_WHEELS="$GITHUB_WORKSPACE/aerie-wheels" RAPTOR_SRC="$GITHUB_WORKSPACE/raptor" \
-            AETHER_SRC="$GITHUB_WORKSPACE/aether" EAGLE_SRC="$GITHUB_WORKSPACE/eagle"
+            AERIE_WHEELS="$GITHUB_WORKSPACE/aerie-wheels" AERIE_FIXTURES="$GITHUB_WORKSPACE/aerie-src/osprey_host/binding/build" \
+            RAPTOR_SRC="$GITHUB_WORKSPACE/raptor" AETHER_SRC="$GITHUB_WORKSPACE/aether" EAGLE_SRC="$GITHUB_WORKSPACE/eagle"
         if: steps.memo.outputs.run == 'true'
       - if: always() && steps.memo.outputs.run == 'true'
         run: ccache -s

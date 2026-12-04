@@ -17,6 +17,8 @@
 #   (the inner loop: GATE_REUSE=1 make gate-test PYTEST_ARGS="tests/test_foo.py").
 #   AERIE_WHEELS is the folder holding the three wheels of the AERIE libraries (raptor-aerie, raptor-aerie-cpu,
 #   raptor-aerie-cuda; the library repository's `ci/wheels.py build` writes them to dist/wheels): they are installed first, then hawk.
+#   AERIE_FIXTURES is the folder holding the loader's fixture libraries (the library repository's binding/build, which its
+#   wheels leg builds): gate-test needs it, so that no row of the loader is skipped.
 #   Siblings come from PyPI (the declared dependencies) unless a source directory is given:
 #   AETHER_SRC (the headers hawk._core and eagle build against), EAGLE_SRC (built against the headers of AETHER_SRC and its own),
 #   RAPTOR_SRC (the checkout whose public-name checker gate-names runs; its Python package is installed before eagle's, which declares it).
@@ -33,6 +35,7 @@ PYTEST_JOBS ?= $(GATE_JOBS)
 GPU_PYTEST_JOBS ?= 3
 PYTEST_ARGS ?= tests
 AERIE_WHEELS ?=
+AERIE_FIXTURES ?=
 RAPTOR_SRC ?=
 AETHER_SRC ?=
 EAGLE_SRC ?=
@@ -74,7 +77,7 @@ export HAWK_EAGLE_INCLUDE = $(abspath $(EAGLE_SRC))
 export RAPTOR_EAGLE_ROOT = $(abspath $(EAGLE_SRC))
 endif
 
-.PHONY: gate-gpu-notebooks gate gate-names gate-lint gate-test gate-docs gate-gpu gate-all compare-0.7.2 gate-tools gate-venv
+.PHONY: gate-gpu-notebooks gate gate-names gate-lint gate-test gate-docs gate-gpu gate-all compare-0.7.2 gate-tools gate-venv gate-fixtures
 
 gate: gate-lint gate-test gate-names gate-docs
 gate-all: gate gate-gpu
@@ -131,7 +134,11 @@ gate-lint:
 	$(LINT)/bin/python -m raptor_docs.fresh --check --site "$(abspath $(SITE_SRC))"
 
 # test: everything not marked gpu (the GPU-less runner's selection); the cppcheck rows fail, never skip, without a cppcheck
-gate-test: gate-venv
+gate-fixtures:
+	@test -d "$(AERIE_FIXTURES)" || { echo "gate-test: AERIE_FIXTURES (the folder holding the loader's fixture libraries) is unset or not a folder" >&2; exit 2; }
+
+gate-test: export AERIE_FIXTURES := $(abspath $(AERIE_FIXTURES))
+gate-test: gate-fixtures gate-venv
 	$(VPY) -m pytest -q -m "not gpu" -p no:cacheprovider -n $(PYTEST_JOBS) --dist loadfile $(PYTEST_ARGS)
 
 # coverage: every public name has a test that mentions it (static, seconds); the untested ones are in the allowlist, which only shrinks

@@ -56,6 +56,21 @@ def real_folders() -> dict:
     return REAL_FOLDERS
 
 
+#: Names the folder that holds the loader's fixture libraries: the binding build of the library repository (``binding/build``).
+FIXTURES_ENV = "AERIE_FIXTURES"
+
+
+def fixture_library(name: str) -> Path:
+    """``lib<name>`` of the folder :data:`FIXTURES_ENV` states. A row is skipped where no folder is stated; a stated folder
+    that lacks the library fails it."""
+    stated = os.environ.get(FIXTURES_ENV, "")
+    if not stated:
+        pytest.skip(f"{FIXTURES_ENV} states no folder of fixture libraries")
+    library = Path(stated) / f"lib{name}.{SUFFIX}"
+    assert library.is_file(), f"{FIXTURES_ENV}={stated} holds no {library.name}"
+    return library
+
+
 @pytest.fixture
 def searched(monkeypatch):
     """Point the search list at the folders a test names; nothing installed is read."""
@@ -160,11 +175,7 @@ def test_a_third_party_folder_is_loaded_and_answers_as_the_library_it_copies(
 def test_a_library_of_another_door_version_is_refused_by_name_with_its_folder(
     tmp_path, searched
 ):
-    import _aerie
-
-    other = Path(_aerie.__file__).parent / f"libabi1.{SUFFIX}"
-    if not other.is_file():
-        pytest.skip("the binding build holds no library of another door version")
+    other = fixture_library("abi1")
     searched(copied(tmp_path, "oldabi", library=other))
     with pytest.raises(HawkError, match=r"oldabi.*abi number 1"):
         ask(backends.serving("host"), tmp_path)
@@ -173,11 +184,7 @@ def test_a_library_of_another_door_version_is_refused_by_name_with_its_folder(
 def test_a_library_of_another_contract_version_is_refused_by_name_with_its_folder(
     tmp_path, searched
 ):
-    import _aerie
-
-    other = Path(_aerie.__file__).parent / f"libcontract0.{SUFFIX}"
-    if not other.is_file():
-        pytest.skip("the binding build holds no library of another contract version")
+    other = fixture_library("contract0")
     searched(copied(tmp_path, "oldcontract", library=other))
     with pytest.raises(HawkError, match=r"oldcontract.*contract version"):
         ask(backends.serving("host"), tmp_path)
@@ -186,11 +193,7 @@ def test_a_library_of_another_contract_version_is_refused_by_name_with_its_folde
 def test_a_library_without_the_entry_symbol_is_refused_by_name_with_its_folder_and_the_symbol(
     tmp_path, searched
 ):
-    import _aerie
-
-    other = Path(_aerie.__file__).parent / f"libfixture_unit.{SUFFIX}"
-    if not other.is_file():
-        pytest.skip("the binding build holds no library without the entry symbol")
+    other = fixture_library("fixture_unit")
     searched(copied(tmp_path, "nosymbol", library=other))
     with pytest.raises(HawkError, match=r"nosymbol.*aerie_v1"):
         ask(backends.serving("host"), tmp_path)

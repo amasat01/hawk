@@ -29,6 +29,8 @@ python -m pytest tests -q -m "not gpu"  # the gate (.github/workflows/ci.yml)
 python -m pytest tests -q -m "not gpu" --host-only  # the same on a machine with no device toolchain: see below
 ```
 
+The three rows that load a deliberately wrong library need `AERIE_FIXTURES`, the library repository's `binding/build` folder; without it they are skipped, and `make gate-test` refuses to start.
+
 Most tests also need `eagle` installed as a Python package to run traced kernels. Without it, host artifacts still run through
 `hawk.load` and `hawk.run`. The free-threading rows run with `python -m pytest tests -m ft -W error::RuntimeWarning`.
 
