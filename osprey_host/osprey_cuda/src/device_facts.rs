@@ -194,6 +194,18 @@ fn embed_recipe(card: &Json, file: &str) -> Result<Json, Failed> {
     ]))
 }
 
+/// The argv that links a unit library on each operating system (`link`), as `cuda_image.json` states it: the link a set that holds
+/// device images alone is made by.
+fn link_templates(card: &Json, file: &str) -> Result<Json, Failed> {
+    let link = member(card, file, "link")?;
+    closed(link, file, &SYSTEMS)?;
+    let mut by_system = vec![];
+    for system in SYSTEMS {
+        by_system.push((system.to_string(), flags_of_names(link, file, system)?));
+    }
+    Ok(Json::Obj(by_system))
+}
+
 /// A key of a card that is a list of texts, as a JSON list.
 fn flags_of_names(card: &Json, file: &str, key: &str) -> Result<Json, String> {
     Ok(Json::Arr(
@@ -230,9 +242,10 @@ pub fn device_runtime_compiler(cards: &CardSet) -> Result<String, Failed> {
 
 /// The compile command of a device build as data: the compiler's short name (the tool and its release), the PTX version its
 /// release writes, the form of image the build makes and the argv template of the compile that makes it (`device_build.rs`), the
-/// flags of an image of each format for the architecture and the recipe that embeds an image file in the unit library
-/// (`embed`), all from `cuda_image.json`. The device compiler's host compiler is the caller's (its environment), not a place
-/// of the argv. A release with no row is refused by name.
+/// flags of an image of each format for the architecture, the recipe that embeds an image file in the unit library (`embed`) and
+/// the commands that make a library of embedded images alone (`compile_set`, the compile of the text of the set, and `link`), all
+/// from `cuda_image.json`. The device compiler's host compiler is the caller's (its environment), not a place of the argv. A
+/// release with no row is refused by name.
 fn device_build(
     cards: &CardSet,
     compiler: &str,
@@ -256,6 +269,8 @@ fn device_build(
             "figures_read",
             "runtime",
             "image_format",
+            "compile_set",
+            "link",
             "embed",
             "local_limit_B",
         ],
@@ -307,6 +322,11 @@ fn device_build(
         ),
         ("flags".into(), flags),
         ("embed".into(), embed_recipe(&card, file)?),
+        (
+            "compile_set".into(),
+            flags_of_names(&card, file, "compile_set")?,
+        ),
+        ("link".into(), link_templates(&card, file)?),
     ];
     if stated.device_runtime {
         let record = device_build::runtime_record(&card, file)?;

@@ -194,5 +194,5 @@ pub(crate) fn link(
     name: &str,
     root: &Path,
 ) -> Result<String, toolkit::Refusal> {
-    tool::link_parts(Cpu.toolkit()?, parts, set_text, name, root)
+    tool::link_parts(&Cpu, parts, set_text, name, root)
 }

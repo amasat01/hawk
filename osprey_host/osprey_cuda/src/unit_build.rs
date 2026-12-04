@@ -84,7 +84,7 @@ pub(crate) fn link(
     name: &str,
     root: &Path,
 ) -> Result<String, toolkit::Refusal> {
-    tool::link_parts(Cuda.toolkit()?, parts, set_text, name, root)
+    tool::link_parts(&Cuda, parts, set_text, name, root)
 }
 
 /// The build of a device unit (see [`device_unit`]).
@@ -100,7 +100,7 @@ pub(crate) fn build_unit(
 /// answered if it names one. The machine's facts state which tool makes the image (`compile_with`): the offline compiler gets the
 /// argv template, the runtime compile library the options and the header trees it serves from memory. The answer is the host's
 /// (`artifact`, `source`, `format`, `key`, `hit`, `seconds`, `files`, `figures`, `report`) with a `link_recipe` that carries the
-/// recipe that embeds the image: [`link`] defines the image's symbols from it.
+/// recipe that embeds the image, from which [`link`] defines the image's symbols, and the commands of a library of images alone.
 fn device_unit(
     req: &Json,
     machine: &Json,
@@ -225,14 +225,18 @@ fn build_device(
     let file = |member: &str| answer.get("files").and_then(|f| f.get(member)).cloned();
     let null = || J::Null;
     let launch = launch_record(&facts, &name, &answer)?;
-    let recipe = facts
-        .get("device_build")
-        .and_then(|b| b.get("embed"))
-        .cloned()
-        .unwrap_or(Json::Null);
+    let recipe = |member: &str| {
+        facts
+            .get("device_build")
+            .and_then(|b| b.get(member))
+            .cloned()
+            .unwrap_or(Json::Null)
+    };
     let link_recipe = Json::Obj(vec![
         ("unit".into(), Json::Str(name.clone())),
-        ("embed".into(), recipe),
+        ("embed".into(), recipe("embed")),
+        ("compile_set".into(), recipe("compile_set")),
+        ("link".into(), recipe("link")),
         (
             "machine".into(),
             Json::Str(text(machine, "key").unwrap_or("").into()),

@@ -5,6 +5,7 @@
 use crate::backend::{unserved, Backend};
 use crate::facts::{self, CardSet, Failed};
 use crate::lower::unit_meta::image_symbols;
+use aether_writers::contract::types::Target;
 use aether_writers::contract::{Contract, Json};
 use aether_writers::refuse::{bad, Refusal};
 use std::path::Path;
@@ -314,14 +315,16 @@ pub fn link<B: Backend>(
     backend.link(parts, set_text, name, root)
 }
 
-/// Links the library `name` of a set: `parts` are the build answers as given, `set_text` the text of the set. A part that holds a
-/// device image (its `link_recipe` names the `unit` it belongs to) is not linked as an object: the link defines the image under
-/// the symbols the unit's meta names, from the embed recipe the part carries. The answer is the toolkit's `{"library": path, ...}`.
+/// Links the library `name` of a set with the tools of `backend`: `parts` are the build answers as given, `set_text` the text of
+/// the set. A part that holds a device image (its `link_recipe` names the `unit` it belongs to) is not linked as an object: the
+/// link defines the image under the symbols the unit's meta names, from the embed recipe the part carries. The set is compiled and
+/// linked as the first host object's recipe states; a device library links a set with no host object as its first image's recipe
+/// states. The answer is the toolkit's `{"library": path, ...}`.
 ///
 /// # Errors
-/// Refuses no parts, no host part, a part without its recipe, and what the tool side refuses.
-pub fn link_parts(
-    toolkit: &Toolkit,
+/// Refuses no parts, for a host library no host part, a part without its recipe, and what the tool side refuses.
+pub fn link_parts<B: Backend>(
+    backend: &B,
     parts: &str,
     set_text: &str,
     name: &str,
@@ -329,7 +332,7 @@ pub fn link_parts(
 ) -> Result<String, toolkit::Refusal> {
     let parts = parse("the parts", parts)?;
     let (mut listed, mut images, mut embed) = (vec![], vec![], None);
-    let mut host_recipe = None;
+    let (mut host_recipe, mut image_recipe) = (None, None);
     for part in parts.arr() {
         let recipe = part
             .get("link_recipe")
@@ -347,6 +350,7 @@ pub fn link_parts(
                 ("size_symbol".into(), Json::Str(size_symbol)),
             ]));
             embed = recipe.get("embed").cloned();
+            image_recipe.get_or_insert(recipe);
             continue;
         }
         host_recipe.get_or_insert(recipe);
@@ -356,7 +360,13 @@ pub fn link_parts(
             ("key".into(), key),
         ]));
     }
-    let recipe = host_recipe.ok_or_else(|| refuse("link: no part holds a host object"))?;
+    let images_alone = image_recipe.filter(|_| backend.target() == Target::Device);
+    let recipe = host_recipe
+        .or(images_alone)
+        .ok_or_else(|| refuse("link: no part holds a host object"))?;
+    let host_compiler = backend
+        .host_compiler()
+        .ok_or_else(|| refuse("link: this library states no host compiler"))?;
     let machine = text(recipe, "machine").unwrap_or("");
     let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
     let set = Json::Obj(vec![
@@ -383,10 +393,13 @@ pub fn link_parts(
         ("parts".into(), Json::Arr(listed)),
         ("images".into(), Json::Arr(images)),
         ("embed".into(), embed.unwrap_or(Json::Null)),
-        // the embed recipe assembles with the host compiler of the machine; this library's compiler is the host's
+        // a recipe's `{host_compiler}` is the tool this library knows as the machine's host compiler
         (
             "as".into(),
-            Json::Obj(vec![("host_compiler".into(), Json::Str("compiler".into()))]),
+            Json::Obj(vec![(
+                "host_compiler".into(),
+                Json::Str(host_compiler.into()),
+            )]),
         ),
         ("set".into(), set),
         (
@@ -398,7 +411,7 @@ pub fn link_parts(
             Json::Arr(vec![Json::Str(machine.into())]),
         ),
     ]);
-    toolkit.link(&request.to_text(), root)
+    backend.toolkit()?.link(&request.to_text(), root)
 }
 
 #[cfg(test)]

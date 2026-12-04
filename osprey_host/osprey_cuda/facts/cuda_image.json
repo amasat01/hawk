@@ -29,6 +29,13 @@
     "headers": ["aether", "eagle", "facts", "rtc"]
   },
   "image_format": {"virtual_arch": "ptx", "driver_unknown": "cubin", "compiler_newer": "cubin", "otherwise": "ptx"},
+  "compile_set": [
+    "{host_compiler}", "-std=c++20", "-fPIC", "-I", "{include:eagle}", "{defines}", "-MD", "-MF", "{depfile}", "-c", "{source}", "-o", "{object}"
+  ],
+  "link": {
+    "linux": ["{host_compiler}", "-shared", "-o", "{output}", "{objects}"],
+    "macos": ["{host_compiler}", "-shared", "-o", "{output}", "{objects}"]
+  },
   "embed": {
     "compile": ["{host_compiler}", "-x", "assembler", "-c", "{source}", "-o", "{object}"],
     "source": {

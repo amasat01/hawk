@@ -1,6 +1,6 @@
 //! A unit built for the device and the host links with its device image defined in the library, under the symbols the unit's meta
-//! names, and a host-only unit links with none. The device compiler is a script that writes a fixed image; the host compiler and
-//! the symbol tool are the machine's.
+//! names, a host-only unit links with none, and a unit built for the device alone is linked by the device library. The device
+//! compiler is a script that writes a fixed image; the host compiler and the symbol tool are the machine's.
 mod common;
 mod fakes;
 use fakes::{script, store};
@@ -50,10 +50,9 @@ fn device_machine(root: &Path) -> String {
          out=\"\"; prev=\"\"; for a in \"$@\"; do [ \"$prev\" = \"-o\" ] && out=\"$a\"; prev=\"$a\"; done\n\
          printf '\\177ELFimage' > \"$out\"\n",
     );
-    script(&tools.join("host/g++"), "#!/bin/sh\necho 'g++ fake'\n");
-    // the library reads the process environment once, when its tool side is first used
-    std::env::set_var("HAWK_NVCC", tools.join("nvcc"));
-    std::env::set_var("HAWK_NVCC_CCBIN", tools.join("host"));
+    // the library reads the process environment once, when its tool side is first used: the first test to get here names the fake
+    static NAMED: std::sync::Once = std::sync::Once::new();
+    NAMED.call_once(|| std::env::set_var("HAWK_NVCC", tools.join("nvcc")));
     let ask = r#"{"target": "cuda", "options": {"arch": "sm_61"}, "opt_level": ""}"#;
     tool::machine(&osprey_cuda_lib::Cuda, ask).unwrap()
 }
@@ -144,5 +143,40 @@ fn a_host_only_unit_defines_no_device_image() {
     assert!(
         !defined.contains(&image) && !defined.contains(&size),
         "{defined:?}"
+    );
+}
+
+/// Oracle: `nm` lists the image symbols and the set's own function as defined. The set text includes the layout header and reads
+/// the define the unit was built with, so it compiles only under the include root and the define of the device library's recipe.
+/// The host library, which links the parts of a build that has a host target, refuses the same parts.
+#[test]
+fn a_set_of_device_units_alone_is_linked_by_the_device_library() {
+    let root = store("device_alone");
+    if host_machine(&root).is_none() {
+        return common::skipped(None, "the machine has no host compiler");
+    }
+    let machine = device_machine(&root);
+    let request = format!(
+        r#"{{"name": "k", "text": "__global__ void k() {{}}", "machine": {machine}, "defines": ["WIDTH=4"]}}"#
+    );
+    let parts = format!(
+        "[{}]",
+        tool::build(&osprey_cuda_lib::Cuda, &request, &root).unwrap()
+    );
+    let set = "#include \"plugin/gref_layout.h\"\nextern \"C\" int s() { return WIDTH; }\n";
+    let linked = tool::link(&osprey_cuda_lib::Cuda, &parts, set, "alone.so", &root).unwrap();
+    let defined = defined_symbols(&member_text(&linked, "library").unwrap());
+    let (image, size) = image_symbols("k");
+    assert!(
+        [image.as_str(), size.as_str(), "s"]
+            .iter()
+            .all(|name| defined.iter().any(|d| d == name)),
+        "{defined:?}"
+    );
+    let why = tool::link(&osprey_cpu_lib::Cpu, &parts, set, "refused.so", &root).unwrap_err();
+    assert!(
+        why.message.contains("no part holds a host object"),
+        "{}",
+        why.message
     );
 }
