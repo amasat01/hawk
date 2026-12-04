@@ -8,6 +8,10 @@ Releases after 0.6.5 are on [GitHub](https://github.com/amasat01/hawk/releases):
 
 - With the published wheels and no source checkout, a banded `hawk.sum`, `hawk.max` or `hawk.min` over the samples failed to compile for the device (`eagle/cuda/WarpShuffle.h: No such file or directory`). `aether-dsc` 0.7.6 ships the header; hawk now requires it.
 
+### Known issues
+
+- A program compiled against the host table header of eagle 0.7.11 that calls its range entries must run with eagle 0.7.11 or newer; an older eagle crashes instead of refusing. 0.8.0 removes this by design.
+
 ## 0.7.10 (2026-12-01)
 
 ### Fixed
