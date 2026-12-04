@@ -766,18 +766,47 @@ def check_unit_made_slots(door, done, raises):
 
 
 def check_unit_slot_names(door, done, raises):
-    """The slot table a unit states: a plain unit's slots, and a segmented group whose sweep makes a scratch plane for
-    itself, which the group's table does not hold (the sweep's own does)."""
+    """The slot table a unit states: a plain unit's slots, and a segmented group whose sweep makes
+    a scratch plane for
+    itself, which the group's table does not hold (the sweep's own does).
+    """
     count1 = door.unit_load(FIXTURE, "count1", digest(0xD1))
     assert door.unit_slot_names(count1) == ("k", "limit", "mask", "finished")
-    members = [door.unit_load(FIXTURE, name, digest(byte)) for name, byte in (("dgs__k1", 0x78), ("dgs__sweep", 0x79))]
+    members = [
+        door.unit_load(FIXTURE, name, digest(byte))
+        for name, byte in (("dgs__k1", 0x78), ("dgs__sweep", 0x79))
+    ]
     group = door.unit_load(FIXTURE, "dgs__k0", digest(0x77), deps=members)
-    assert door.unit_slot_names(members[1]) == ("k", "limit", "mask", "finished", "active_map", "active_count", "scr")
-    assert door.unit_slot_names(group) == ("k", "limit", "mask", "finished", "dg_offsets", "dg_class", "dg_stale", "pos")
-    raises(TypeError, lambda: door.unit_slot_names(door.plane_new([2], 2, 64)), "a plane in place of a unit")
+    assert door.unit_slot_names(members[1]) == (
+        "k",
+        "limit",
+        "mask",
+        "finished",
+        "active_map",
+        "active_count",
+        "scr",
+    )
+    assert door.unit_slot_names(group) == (
+        "k",
+        "limit",
+        "mask",
+        "finished",
+        "dg_offsets",
+        "dg_class",
+        "dg_stale",
+        "pos",
+    )
+    raises(
+        TypeError,
+        lambda: door.unit_slot_names(door.plane_new([2], 2, 64)),
+        "a plane in place of a unit",
+    )
     for unit in (group, *members, count1):
         door.unit_free(unit)
-    done.append("unit_slot_names: a plain unit's slots by name, a segmented group's table without its sweep's scratch plane")
+    done.append(
+        "unit_slot_names: a plain unit's slots by name, a segmented group's table without its "
+        "sweep's scratch plane"
+    )
 
 
 def check_fork_and_cond(door, done, raises):
@@ -1994,7 +2023,9 @@ def run(done, raises, not_run, backends):
     pflags, pflag = door.plane_wrap(flags_in), door.plane_wrap(flag_out)
     door.reduce(pflags, pflag, o.EG_REDUCE_ANY, o.EG_REDUCE_COMPENSATED)
     assert flag_out[0]
-    done.append("reduce with index and any: the lowest lane of a tie, a refusal by name, the or of a mask")
+    done.append(
+        "reduce with index and any: the lowest lane of a tie, a refusal by name, the or of a mask"
+    )
     e = raises(o.BadRequest, lambda: door.record_end(), "record_end: not recording")
     refusal_text(door, e)
     e = raises(o.BadRequest, lambda: door.record_cond_end(), "record_cond_end: no conditional open")
@@ -2061,9 +2092,12 @@ def run(done, raises, not_run, backends):
         assert "host-only context: it has one queue" in refusal_text(door, e)
     done.append("stream_new, stream_free, stream_sync: a host context refuses them by name")
 
-    # ---- events: a host context stamps a steady clock; an event never recorded is refused by name ----
+    # ---- events: a host context stamps a steady clock; an event never recorded is refused by name
+    # ----
     first, second = door.event_new(), door.event_new()
-    e = raises(o.BadRequest, lambda: door.event_elapsed(first, second), "event_elapsed: never recorded")
+    e = raises(
+        o.BadRequest, lambda: door.event_elapsed(first, second), "event_elapsed: never recorded"
+    )
     assert "start event was never recorded" in refusal_text(door, e)
     door.event_record(first)
     door.event_record(second)
@@ -2092,43 +2126,76 @@ def run(done, raises, not_run, backends):
         expected.append(best)
     assert (winners == expected).all() and (result == np.minimum.accumulate(values)).all()
     e = raises(
-        o.BadRequest, lambda: door.scan(source, scanned, o.EG_SCAN_SUM, index=won), "scan: sum with index"
+        o.BadRequest,
+        lambda: door.scan(source, scanned, o.EG_SCAN_SUM, index=won),
+        "scan: sum with index",
     )
     assert "takes op MIN or MAX only" in refusal_text(door, e)
     door.plane_free(won)
     door.plane_free(source)
     door.plane_free(scanned)
-    done.append("scan: an inclusive sum equals numpy cumsum, an exclusive maximum runs, out = in is refused by name")
-    done.append("scan: the running minimum with index equals a loop over lanes, a sum with index is refused by name")
+    done.append(
+        "scan: an inclusive sum equals numpy cumsum, an exclusive maximum runs, out = in is "
+        "refused by name"
+    )
+    done.append(
+        "scan: the running minimum with index equals a loop over lanes, a sum with index is "
+        "refused by name"
+    )
 
     # ---- compact: the ascending lanes a bool plane keeps, numpy as the oracle ----
     wanted_mask = np.arange(3000) % 7 == 0
     compacted = np.full(3000, -1, dtype=np.int32)
     compact_total = np.zeros(1, dtype=np.uint32)
-    keep_p, kept_p, compact_total_p = door.plane_wrap(wanted_mask), door.plane_wrap(compacted), door.plane_wrap(compact_total)
+    keep_p, kept_p, compact_total_p = (
+        door.plane_wrap(wanted_mask),
+        door.plane_wrap(compacted),
+        door.plane_wrap(compact_total),
+    )
     door.compact(keep_p, kept_p, compact_total_p)
     wanted_ids = np.flatnonzero(wanted_mask)
-    assert compact_total[0] == len(wanted_ids) and (compacted[: compact_total[0]] == wanted_ids).all() and (compacted[compact_total[0] :] == -1).all()
-    e = raises(o.BadRequest, lambda: door.compact(keep_p, keep_p, compact_total_p), "compact: kept is keep")
+    assert (
+        compact_total[0] == len(wanted_ids)
+        and (compacted[: compact_total[0]] == wanted_ids).all()
+        and (compacted[compact_total[0] :] == -1).all()
+    )
+    e = raises(
+        o.BadRequest, lambda: door.compact(keep_p, keep_p, compact_total_p), "compact: kept is keep"
+    )
     refusal_text(door, e)
     for handle in (keep_p, kept_p, compact_total_p):
         door.plane_free(handle)
-    done.append("compact: kept[:count] equals flatnonzero, the tail is untouched, a wrong kept is refused by name")
+    done.append(
+        "compact: kept[:count] equals flatnonzero, the tail is untouched, a wrong kept is "
+        "refused by name"
+    )
 
-    # ---- order_by_key: the stable permutation by key and the first place of each key, numpy as the oracle ----
+    # ---- order_by_key: the stable permutation by key and the first place of each key, numpy as
+    # the oracle ----
     sort_keys = (np.arange(3000, dtype=np.int32) * 7919) % 13
     sorted_order = np.zeros(3000, dtype=np.int32)
     sorted_starts = np.zeros(14, dtype=np.int32)
-    keys_p, order_p, starts_p = door.plane_wrap(sort_keys), door.plane_wrap(sorted_order), door.plane_wrap(sorted_starts)
+    keys_p, order_p, starts_p = (
+        door.plane_wrap(sort_keys),
+        door.plane_wrap(sorted_order),
+        door.plane_wrap(sorted_starts),
+    )
     door.order_by_key(keys_p, order_p, starts_p, 13)
     assert (sorted_order == np.argsort(sort_keys, kind="stable")).all()
     assert (sorted_starts == np.searchsorted(sort_keys[sorted_order], np.arange(14))).all()
     short_starts_p = door.plane_wrap(np.zeros(13, dtype=np.int32))
-    e = raises(o.BadRequest, lambda: door.order_by_key(keys_p, order_p, short_starts_p, 12), "order_by_key: a key outside the bound")
+    e = raises(
+        o.BadRequest,
+        lambda: door.order_by_key(keys_p, order_p, short_starts_p, 12),
+        "order_by_key: a key outside the bound",
+    )
     assert "keys are outside [0, 12)" in refusal_text(door, e)
     for handle in (keys_p, order_p, starts_p, short_starts_p):
         door.plane_free(handle)
-    done.append("order_by_key: order and starts equal numpy argsort and searchsorted, a key outside the bound is refused with the count")
+    done.append(
+        "order_by_key: order and starts equal numpy argsort and searchsorted, a key outside the "
+        "bound is refused with the count"
+    )
 
     # ---- reorder: planes permuted in place by an order, numpy fancy indexing as the oracle ----
     reorder_order = np.argsort(sort_keys, kind="stable").astype(np.int32)
@@ -2139,18 +2206,27 @@ def run(done, raises, not_run, backends):
     reorder_ps = [door.plane_wrap(b) for b in reorder_bufs]
     reorder_order_p = door.plane_wrap(reorder_order)
     door.reorder(reorder_ps, reorder_order_p)
-    assert (reorder_bufs[0] == reorder_ints[reorder_order]).all() and (reorder_bufs[1] == reorder_reals[reorder_order]).all()
+    assert (reorder_bufs[0] == reorder_ints[reorder_order]).all() and (
+        reorder_bufs[1] == reorder_reals[reorder_order]
+    ).all()
     assert (reorder_bufs[2] == reorder_rows[:, reorder_order]).all()
     reorder_order[7] = 3000
     before = [b.copy() for b in reorder_bufs]
-    e = raises(o.BadRequest, lambda: door.reorder(reorder_ps, reorder_order_p), "reorder: an entry outside the extent")
+    e = raises(
+        o.BadRequest,
+        lambda: door.reorder(reorder_ps, reorder_order_p),
+        "reorder: an entry outside the extent",
+    )
     assert "1 entries of order are outside [0, 3000)" in refusal_text(door, e)
     assert all((b == c).all() for b, c in zip(reorder_bufs, before))
     e = raises(o.BadRequest, lambda: door.reorder([], reorder_order_p), "reorder: no planes")
     assert "n_planes is 0" in refusal_text(door, e)
     for handle in (*reorder_ps, reorder_order_p):
         door.plane_free(handle)
-    done.append("reorder: planes of three dtypes and a vector value equal numpy p[order], an entry outside the extent is refused with the count and moves nothing")
+    done.append(
+        "reorder: planes of three dtypes and a vector value equal numpy p[order], an entry "
+        "outside the extent is refused with the count and moves nothing"
+    )
 
     # ---- the arms of a conditional, by kind ----
     cell = door.plane_wrap(np.zeros(1, dtype=np.int32))

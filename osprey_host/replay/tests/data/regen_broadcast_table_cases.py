@@ -1,14 +1,19 @@
-"""Writes `broadcast_table_cases.json`: the dumps of three kernels over the lane axes a (3) and b (4), as the current front end
-builds them, beside their requests' lane space and broadcast rows.
+"""Writes `broadcast_table_cases.json`: the dumps of four kernels as the front end builds them.
 
-Run from a folder that holds no Python module named like the standard library, with the front end on the path:
-`python regen_broadcast_table_cases.py`. The lane space and the broadcast rows are the expectations of the test that reads the
-file (`build_over_libraries.rs`); this script keeps them as they are in the file and replaces only the dumps.
+Three of them run over the lane axes a (3) and b (4). The file also holds, per kernel, the lane
+space and the broadcast rows of its request: those are the expectations of the test that reads the
+file (`build_over_libraries.rs`), and this script keeps them as they are and replaces only the
+dumps.
 
-- `bcast_two`: `out = 2 * x + 1`, `x` a table of scalars the caller gives along `a` only (pattern [true, false]).
+Run from a folder that holds no Python module named like the standard library, with the front end
+on the path: `python regen_broadcast_table_cases.py`.
+
+- `bcast_two`: `out = 2 * x + 1`, `x` a table of scalars the caller gives along `a` only
+  (pattern [true, false]).
 - `vec_two`: `out = v[0] * v[1] + 2 * v[2]`, `v` a table of three components given the same way.
 - `shared_two`: `out = x + table[1]`, one table for every lane (no pattern).
-- `own_axis_two`: `out = t[1]`, `t` a table with an axis of its own (`elem`), which is no lane axis: a row for it gathers nothing.
+- `own_axis_two`: `out = t[1]`, `t` a table with an axis of its own (`elem`), which is no lane
+  axis: a row for it gathers nothing.
 """
 
 import json
@@ -42,7 +47,10 @@ def own_axis_two(lane: Grid["a":3, "b":4], t: Table["elem":3], out: Mutable[Scal
 
 def dumps() -> dict:
     """The dump of each kernel, the table kernels as the twin that reads their compact plane."""
-    twin = lambda k, name: _broadcast.twin(k, {name: GIVEN_ALONG_A}).sinks
+
+    def twin(k, name):
+        return _broadcast.twin(k, {name: GIVEN_ALONG_A}).sinks
+
     return {
         "bcast_two": _ir.dump_text(twin(bcast_two, "x")),
         "vec_two": _ir.dump_text(twin(vec_two, "v")),

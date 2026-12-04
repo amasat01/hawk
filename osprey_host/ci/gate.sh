@@ -260,11 +260,15 @@ leg_words() {
 }
 
 legs=${*:-fmt clippy test exports binding py39 abi wheels ruff cformat tidy replay words}
-green=; red=
+# a leg that skipped has proven nothing: it is listed as SKIPPED, never as green
+green=; red=; skipped=
 for l in $legs; do
   echo "== $l"
-  if "leg_$l"; then green="$green $l"; else red="$red $l"; fi
+  before=$leg_skips
+  if "leg_$l"; then
+    if [ "$leg_skips" -gt "$before" ]; then skipped="$skipped $l"; else green="$green $l"; fi
+  else red="$red $l"; fi
 done
 echo "skipped in total: $test_skips test(s), $leg_skips leg(s) (python3.9 / clang-format)"
-echo "GREEN:$green"; [ -z "$red" ] || echo "RED:$red"
+echo "GREEN:$green"; [ -z "$skipped" ] || echo "SKIPPED:$skipped"; [ -z "$red" ] || echo "RED:$red"
 [ -z "$red" ]

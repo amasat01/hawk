@@ -196,11 +196,14 @@ done.append("new_loop: several lists, optional nodes, integers; its operands and
 param = c.make("Param", "f64", [], None, [], "(('name', 'v'), ('access', 'read'))")
 fn = c.new(
     "Function",
-    "(('name', 'ident'), ('scope', 'lane'), ('params', (#0, )), ('body', #1), ('natives', ()), ('jvp', None), ('vjp', ()), "
+    "(('name', 'ident'), ('scope', 'lane'), ('params', (#0, )), ('body', #1), ('natives', ()), "
+    "('jvp', None), ('vjp', ()), "
     "('returns', TensorType(shape=(), dtype='f64', tag=None)))",
     [param, param],
 )
-call = c.make("Call", "f64", [], None, [x], "(('function', ('ident', '%s')), )" % fn.field_text("digest"))
+call = c.make(
+    "Call", "f64", [], None, [x], "(('function', ('ident', '%s')), )" % fn.field_text("digest")
+)
 assert call.field_nodes("callee") == (fn,), call.field_nodes("callee")
 raises(ValueError, lambda: x.field_nodes("callee"), "a node that is no call has no callee")
 done.append("a call answers the function it names")
@@ -238,9 +241,15 @@ done.append("const_names of the constants the manifest gained")
 
 
 def update_of(**fields):
-    """An update node of the plane `u` whose fields are `fields`: a float plane, an integer one for an or (a bit operation)."""
+    """An update node of the plane `u` whose fields are `fields`: a float plane, an integer one for
+    an or (a bit operation).
+    """
     text = "".join(f", ('{k}', '{v}')" for k, v in fields.items())
-    dtype, value = ("i32", c.make("Leaf", "i32", [], None, [], LEAF % "bits")) if fields.get("op") == "or" else ("f64", x)
+    dtype, value = (
+        ("i32", c.make("Leaf", "i32", [], None, [], LEAF % "bits"))
+        if fields.get("op") == "or"
+        else ("f64", x)
+    )
     return c.make("Update", dtype, [], None, [value], f"(('name', 'u'){text}, ('reduced', None))")
 
 
@@ -476,7 +485,9 @@ fresh = o.Ctx()
 
 
 def block_sum():
-    """Make a block sum with no operands: refused, and the refusal says whether the kind is declared."""
+    """Make a block sum with no operands: refused, and the refusal says whether the kind is
+    declared.
+    """
     fields = "(('contract', 'auto'), ('kept', ()))"
     return fresh.make("BlockSum", "f64", [3], None, [], fields)
 
@@ -685,7 +696,8 @@ assert not any(n.cls == "SamplePosition" for n in c.walk_order(unread))
 done.append("walk_order holds a sample_position read inside a loop body, as the old order did")
 
 # a refusal may carry a code, a promise callers can match on; the text is not one. Substituting
-# into a loop that commits once per iteration and a node of another document are the refusals with a code; every other
+# into a loop that commits once per iteration and a node of another document are the refusals with
+# a code; every other
 # refusal has code None
 one_i = c.make("Const", "i32", [], None, [], "(('literal', 1),)")
 refused = raises(
@@ -938,7 +950,14 @@ assert c.wide_element_kind(resident) == RW_ELEMENT["proxy"]
 for edge, clamps in (("(('edge', 'unchecked'),)", False), ("()", True)):
     reads = [c.make("At", "f64", [], None, [wide_in[0], ints(k)], edge) for k in (2, 4, 6)]
     run3 = c.make("Op", "f64", [3], None, reads, "(('kind', 'vec'), ('literal', None))")
-    assert c.wide_gather(run3) == (wide_in[0], None, 2, 2, clamps, ())  # indices 2, 4, 6, no lead index
+    assert c.wide_gather(run3) == (
+        wide_in[0],
+        None,
+        2,
+        2,
+        clamps,
+        (),
+    )  # indices 2, 4, 6, no lead index
 assert c.wide_gather(wide_sum) is None
 done.append(
     "wide_place, wide_is_resident, wide_is_scratch, wide_is_tiled, wide_is_prior, wide_record, "

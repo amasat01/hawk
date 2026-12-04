@@ -16,8 +16,8 @@ Every file with its line count (this file excluded):
    3414  osprey_host/binding/template/door.c
      45  osprey_host/binding/template/module.h
     116  osprey_host/binding/template/types.c
-   1089  osprey_host/binding/test_binding.py
-   2438  osprey_host/binding/test_door.py
+   1108  osprey_host/binding/test_binding.py
+   2514  osprey_host/binding/test_door.py
     349  osprey_host/binding/test_end_to_end.py
     285  osprey_host/binding/test_launch_recipe.py
     311  osprey_host/binding/test_plane_axes.py
@@ -29,7 +29,7 @@ Every file with its line count (this file excluded):
      26  osprey_host/ci/dist.sh
      42  osprey_host/ci/export_rules.sh
      53  osprey_host/ci/export_rules_test.sh
-    270  osprey_host/ci/gate.sh
+    274  osprey_host/ci/gate.sh
      43  osprey_host/ci/headers.sh
      34  osprey_host/ci/prepare_headers.sh
      25  osprey_host/ci/version.sh
@@ -194,7 +194,7 @@ Every file with its line count (this file excluded):
       7  osprey_host/replay/tests/data/meta_calls.jsonl
     474  osprey_host/replay/tests/data/param_cells.json
       1  osprey_host/replay/tests/data/quantity.json
-     58  osprey_host/replay/tests/data/regen_broadcast_table_cases.py
+     66  osprey_host/replay/tests/data/regen_broadcast_table_cases.py
       1  osprey_host/replay/tests/data/structural_keys.json
       8  osprey_host/replay/tests/data/units_small.jsonl
     248  osprey_host/replay/tests/derived.rs
@@ -226,7 +226,7 @@ Every file with its line count (this file excluded):
      30  osprey_host/replay/tests/the_defaults_of_an_unset_ask.rs
     309  osprey_host/replay/tests/tool_side.rs
      47  osprey_host/replay/tests/treplay.rs
-     14  osprey_host/ruff.toml
+     19  osprey_host/ruff.toml
       2  osprey_host/rustfmt.toml
      17  osprey_host/tools/cc
     134  osprey_host/tools/cost_host.py
