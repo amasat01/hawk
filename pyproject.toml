@@ -9,9 +9,7 @@
 requires = [
     "scikit-build-core>=0.10",
     "setuptools-scm>=8",
-    # nanobind 3 needs Python 3.10+; 3.9 (no free-threaded build) uses nanobind 2
-    "nanobind>=3.1,<4; python_version>='3.10'",
-    "nanobind>=2.2,<3; python_version<'3.10'",
+    "nanobind>=3.1,<4",
 ]
 build-backend = "_build_backend"
 backend-path = ["."]
@@ -24,19 +22,16 @@ name = "raptor-hawk"
 dynamic = ["version"]
 description = "HAWK — Hardware Agnostic Writing of Kernels: a Python DSL that writes GPU/CPU kernels and deploys them through eagle"
 readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.12"
 license = { text = "Apache-2.0" }
 # Python versions match the cibuildwheel matrix release.yml actually builds
-# and the test-wheel job actually runs (cp39-cp315 plus free-threaded cp314t/cp315t; manylinux_2_28 x86_64 and aarch64, macOS arm64) —
+# and the test-wheel job actually runs (cp312-cp315 plus free-threaded cp314t/cp315t; manylinux_2_28 x86_64 and aarch64, macOS arm64) —
 # never wider than what a real wheel ships. GPU/CUDA: hawk's own compiled
 # core is host-only (see wheel.packages below), but its purpose is writing
 # and deploying GPU kernels through eagle, the reason this classifier exists.
 classifiers = [
     "License :: OSI Approved :: Apache Software License",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.9",
-    "Programming Language :: Python :: 3.10",
-    "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
@@ -50,7 +45,7 @@ classifiers = [
 # Runtime dependencies: numpy (hawk never imports it, but the host route and every example pass NumPy arrays), the compiled binding
 # `_osprey` with the base OSPREY inside, and the cpu OSPREY. Every OSPREY is a distribution of its own that declares its folder
 # under the entry-point group `hawk.ospreys`, which hawk finds at run time.
-dependencies = ["numpy>=1.26", "raptor-osprey", "raptor-osprey-cpu"]
+dependencies = ["numpy>=2.1", "raptor-osprey", "raptor-osprey-cpu"]
 
 [project.optional-dependencies]
 # the OSPREY of the cuda backend
@@ -124,7 +119,7 @@ markers = [
 ]
 
 [tool.ruff]
-target-version = "py39"
+target-version = "py312"
 # notebooks are executed by nbcheck, not linted
 extend-exclude = ["*.ipynb"]
 
@@ -151,6 +146,7 @@ ignore = ["F841"]
 "tests/test_lane_reads.py" = ["F821"]
 "tests/_block_kernels.py" = ["F821"]
 "tests/_net_axis_kernels.py" = ["F821"]
+"tests/test_net_axis.py" = ["F821"]
 "tests/test_across_lanes.py" = ["F821"]
 "tests/test_ordered_trailing_axes.py" = ["F821"]
 "tests/test_broadcast_bind.py" = ["F821"]

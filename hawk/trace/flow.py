@@ -50,15 +50,15 @@ def exec_source(text: str, ns: dict | None = None, name: str | None = None) -> d
 
 def lift_dash_c(*fns) -> bool:
     """Under ``python -c "<source>"`` code is labelled ``<string>`` and has no text; the text is the
-    argument after ``-c`` in ``sys.orig_argv`` (which exists from 3.10: on 3.9 this returns False).
+    argument after ``-c`` in ``sys.orig_argv``.
 
     Every ``<string>`` code object shares that label, so the text is registered only when each
     ``fns`` entry is verified to live in it (its ``def`` line matches at ``co_firstlineno``).
     Returns False for a non-``-c`` run or a function that is not from the ``-c`` text.
     Call it after the kernels are defined: ``python -c "import hawk.trace.flow as f; ...; f.lift_dash_c(k)"``.
     """
-    argv = getattr(sys, "orig_argv", None)
-    if not argv or "-c" not in argv:
+    argv = sys.orig_argv
+    if "-c" not in argv:
         return False
     i = argv.index("-c")
     if i + 1 >= len(argv):

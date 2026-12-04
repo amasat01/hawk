@@ -85,9 +85,6 @@ def cell(value: int, dtype=np.uint32) -> np.ndarray:
     return np.array([value], dtype=dtype)
 
 
-@pytest.mark.skipif(
-    sys.version_info < (3, 10), reason="the match statement is Python 3.10"
-)
 def test_a_match_on_a_cell_with_a_default_arm_takes_the_arm_of_the_value_and_the_default_otherwise(
     built,
 ):
@@ -99,9 +96,6 @@ def test_a_match_on_a_cell_with_a_default_arm_takes_the_arm_of_the_value_and_the
         np.testing.assert_allclose(y, factor * X, rtol=1e-14)
 
 
-@pytest.mark.skipif(
-    sys.version_info < (3, 10), reason="the match statement is Python 3.10"
-)
 def test_a_match_on_a_cell_with_labels_out_of_order_runs_no_arm_for_an_unlisted_value(
     built,
 ):
@@ -117,9 +111,6 @@ def test_a_match_on_a_cell_with_labels_out_of_order_runs_no_arm_for_an_unlisted_
     np.testing.assert_allclose(y, 4.0 * X, rtol=1e-14)
 
 
-@pytest.mark.skipif(
-    sys.version_info < (3, 10), reason="the match statement is Python 3.10"
-)
 def test_a_case_that_does_not_fit_the_cell_dtype_is_refused_by_name(built):
     with pytest.raises(
         HawkError, match="the case 5000000000 does not fit the uint32 cell"

@@ -7,7 +7,6 @@
 from __future__ import annotations
 
 import importlib.util
-import sys
 
 import numpy as np
 import pytest
@@ -493,7 +492,6 @@ def python_match(x, mode) -> hawk.Graph:
 """
 
 
-@pytest.mark.skipif(sys.version_info < (3, 10), reason="the match statement is Python 3.10")
 def test_a_match_on_a_cell_is_one_switch_and_takes_the_arm_of_its_value(tmp_path):
     path = tmp_path / "match_builders.py"
     path.write_text(MATCH_SOURCE)

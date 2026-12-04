@@ -48,7 +48,7 @@ import jax.numpy as jnp  # noqa: E402
 
 import hawk  # noqa: E402
 from hawk import Mutable, Param, Scalar, Terminated, Vector  # noqa: E402
-from hawk.frameworks._layout import LayoutWarning  # noqa: E402
+from hawk.frameworks import LayoutWarning  # noqa: E402
 from hawk.frameworks import jax as hawk_jax  # noqa: E402
 from hawk.math import dot, sqrt  # noqa: E402
 
