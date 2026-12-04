@@ -54,12 +54,51 @@ class _Exported:
         weakref.finalize(self, door.plane_free, plane)
 
     def __dlpack__(self, *, stream=None, max_version=None, dl_device=None, copy=None):
-        """A fresh export of the plane in the capsule form ``max_version`` asks for."""
+        """A fresh export of the plane in the capsule form ``max_version`` asks for. The export orders nothing, so device memory
+        is waited for first (:func:`to_host` states what that wait covers); a consumer that asks ``stream=-1`` orders its read
+        itself. Inside a recording the wait, and so the export, is refused."""
+        if self._device != HOST and stream != -1:
+            try:
+                self._door.sync()
+            except _aerie.BadRequest as refusal:
+                raise HawkError(f"{refusal}; export this array before the capture, or ask for it with stream=-1 and order "
+                                "the read yourself") from refusal
+        return self.export(max_version)
+
+    def export(self, max_version):
+        """The door's capsule of the plane, with no wait."""
         return self._door.plane_dlpack(self._plane, max_version)
 
     def __dlpack_device__(self) -> tuple:
         """The DLPack ``(type, id)`` of the memory."""
         return self._device
+
+
+class _Unwaited:
+    """A plane hawk's door made, as hawk's own door calls take it: exported with no wait, since a bind or a copy keeps the order
+    of the streams it runs on and the wait of :class:`_Exported` is for a consumer outside hawk."""
+
+    def __init__(self, exported: _Exported) -> None:
+        """Stand for ``exported``."""
+        self._exported = exported
+
+    def __dlpack__(self, *, stream=None, max_version=None, dl_device=None, copy=None):
+        """The plane's capsule in the form ``max_version`` asks for."""
+        return self._exported.export(max_version)
+
+    def __dlpack_device__(self) -> tuple:
+        """The DLPack ``(type, id)`` of the memory."""
+        return self._exported.__dlpack_device__()
+
+
+def _own(array):
+    """``array`` as a door call of hawk's takes it (:class:`_Unwaited` for a plane hawk exports)."""
+    return _Unwaited(array) if isinstance(array, _Exported) else array
+
+
+def layout(door, array) -> dict:
+    """What the DLPack tensor of ``array`` states, as ``door`` reads it; no value is read, so nothing is waited for."""
+    return door.array_layout(_own(array))
 
 
 def _unmarked(value):
@@ -148,7 +187,8 @@ def wrap(door, array):
     Only an array in device memory has pending work on a stream: the DLPack protocol takes no stream for host memory.
     """
     stream = None if device_of(array) == HOST else stream_of(door)
-    return door.plane_wrap(array) if stream is None else door.plane_wrap(array, stream=stream)
+    theirs = _own(array)
+    return door.plane_wrap(theirs) if stream is None else door.plane_wrap(theirs, stream=stream)
 
 
 def reader(like):
@@ -183,10 +223,10 @@ class Maker:
         """The NumPy array ``array`` in this place's memory, copied through the door; on the host the array itself."""
         if self.device == HOST:
             return array
-        layout = self.door.array_layout(array)
+        stated = layout(self.door, array)
         source = wrap(self.door, array)
         try:
-            made = self.door.plane_new(list(layout["shape"]), *layout["dtype"][:2], kind=_aerie.EG_MEM_DEVICE,
+            made = self.door.plane_new(list(stated["shape"]), *stated["dtype"][:2], kind=_aerie.EG_MEM_DEVICE,
                                        device=self.device[1])
             try:
                 self.door.copy(source, made)
@@ -204,8 +244,8 @@ class Maker:
 
     def like(self, array):
         """A zeroed array of the shape and dtype of ``array``, read from the layout its DLPack states."""
-        layout = self.door.array_layout(array)
-        return self._made(layout["shape"], layout["dtype"][:2])
+        stated = layout(self.door, array)
+        return self._made(stated["shape"], stated["dtype"][:2])
 
     def _made(self, shape, dtype: tuple):
         """The zeroed plane of ``shape`` and DLPack ``dtype`` the door makes, as an array of this place (:func:`read`)."""
@@ -230,15 +270,19 @@ def read(door, plane, device: tuple, like=None):
 
 
 def to_host(array):
-    """``array``, device memory, as a NumPy array: copied by the door of its place into host memory it makes."""
+    """``array``, device memory, as a NumPy array: copied by the door of its place into host memory it makes, after the door's
+    wait. That wait covers every launch on the library's own streams and on a caller's stream while its scope is open
+    (:class:`hawk.Stream`)."""
     device = device_of(array)
     door = door_of(device)
-    layout = door.array_layout(array)
-    code, bits, _lanes = layout["dtype"]
+    stated = layout(door, array)
+    code, bits, _lanes = stated["dtype"]
     source = wrap(door, array)
     try:
-        target = door.plane_new(list(layout["shape"]), code, bits, kind=_aerie.EG_MEM_HOST)
+        target = door.plane_new(list(stated["shape"]), code, bits, kind=_aerie.EG_MEM_HOST)
         try:
+            # the copy is ordered behind its own stream only: a writer on another of the library's streams is waited for first
+            door.sync()
             door.copy(source, target)
             door.sync()
         except BaseException:

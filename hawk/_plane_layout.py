@@ -145,10 +145,10 @@ def describe(value):
             return memoryview(value)
         except TypeError:
             raise TypeError(f"{type(value).__name__} exports neither the buffer protocol nor DLPack") from None
-    from . import backends
+    from . import _place, backends  # _place reads this module's layout marker
     from .targets import host_target
 
-    return _Described(backends.serving(host_target().id).runtime_door().array_layout(value))
+    return _Described(_place.layout(backends.serving(host_target().id).runtime_door(), value))
 
 
 def _is_single(shape: tuple, width: int) -> bool:

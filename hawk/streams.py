@@ -109,7 +109,11 @@ class Stream:
     object is collected; ``Stream(theirs)`` adopts a raw handle or an object with ``__cuda_stream__``, which the caller keeps
     alive and frees. ``with stream:`` puts every launch made inside on it; scopes nest per thread and the outer one is back on
     exit, an exception included. A scope cannot be opened inside a graph builder or block: there, order is ``parallel()`` and
-    ``wait(planes)``."""
+    ``wait(planes)``.
+
+    Reading a result (:func:`hawk.to_numpy`, or an import by another array library) waits for the library's own streams and,
+    inside its scope, for an adopted one. Once the scope of an adopted stream has ended, work queued on it is the caller's to
+    wait for before reading (:meth:`synchronize`, or the stream's own library)."""
 
     def __init__(self, theirs: Any = None, *, device: str | None = None) -> None:
         """Adopt ``theirs``, or make a stream the library owns on ``device``; exactly one is given. The library's reason for a

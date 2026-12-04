@@ -137,7 +137,7 @@ def _made(like: Any, shape: tuple, dtype: tuple) -> Any:
 
 def _layout(door: Any, array: Any) -> dict:
     """The door's reading of ``array``: ``shape``, ``dtype`` and ``device``."""
-    return door.array_layout(array)
+    return _place.layout(door, array)
 
 
 def _result(out: Any, like: Any, shape: tuple, dtype: tuple) -> Any:

@@ -26,6 +26,7 @@ from typing import NamedTuple
 
 import _aerie
 
+from . import _place
 from .errors import HawkError
 from .host_steps import BoundHostStep
 from ._plane_layout import describe
@@ -357,7 +358,7 @@ class Runner:
         try:
             sides = []
             for views in (seeds, grad_views):
-                planes = [through_door(door.plane_wrap, view) for view in views.values()]
+                planes = [through_door(_place.wrap, door, view) for view in views.values()]
                 wrapped += planes
                 sides.append(([kernel.slot(name) for name in views], planes))
             through_door(door.reverse, self._handle, *sides)

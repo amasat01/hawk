@@ -1025,11 +1025,11 @@ def _reverse_graph(graph: Graph, cotangents: dict, wrt, strict: bool, loose: tup
         seeds = []
         for key, array in cotangents.items():
             plane = _resolve(key, planes, values, "cotangent")
-            seed = door.plane_wrap(_in_shape(array, plane, key))
+            seed = _place.wrap(door, _in_shape(array, plane, key))
             temporary.append(seed)
             seeds.append((store.plane(plane.view), seed))
         for array, cotangent in loose:
-            seed = door.plane_wrap(np.ascontiguousarray(cotangent, dtype=array.dtype).reshape(array.shape))
+            seed = _place.wrap(door, np.ascontiguousarray(cotangent, dtype=array.dtype).reshape(array.shape))
             temporary.append(seed)
             seeds.append((store.plane(array), seed))
         gradients, pairs = {}, []
