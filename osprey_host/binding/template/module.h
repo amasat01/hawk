@@ -4,9 +4,10 @@
 #define PY_SSIZE_T_CLEAN
 /* The floor is Python 3.9: the stable ABI of that version, nothing newer. */
 #define Py_LIMITED_API 0x03090000
+/* first: Python.h states the system feature level, which the first standard header fixes */
+#include <Python.h>
 #include "osprey.h"
 #include "raptor_ir.h"
-#include <Python.h>
 /* A read-only object attribute: Python 3.12 names its member kinds in Python.h; before, they come
  * from structmember.h under the old names. */
 #if PY_VERSION_HEX < 0x030C0000
