@@ -54,6 +54,9 @@ def test_a_bad_option_is_refused_by_name_on_every_entry_and_nothing_is_written(
             cache_dir=cache,
         ),
         lambda: emit_source(op_affine, targets=("host",), options=options),
+        lambda: hawk.deploy(
+            op_affine, targets=("host",), options=options, cache_dir=cache
+        ),
     )
     for entry in entries:
         with pytest.raises(HawkError, match=why):
@@ -99,3 +102,24 @@ def test_an_option_given_both_by_keyword_and_in_options_is_refused_naming_the_op
             device_arch="sm_90",
             options={"cuda.arch": "sm_80"},
         )
+
+
+def test_a_deploy_with_options_is_another_build_and_runs_to_the_same_values(tmp_path):
+    """Options given to a deploy reach the build: the build made with a stated profile is not the one made with none, a
+    repeat with the same options is the same build, and both run to the NumPy value of the kernel."""
+    import numpy as np
+
+    cache = tmp_path / "cache"
+    plain = hawk.deploy(op_affine, targets=("host",), cache_dir=cache)
+    stated = hawk.deploy(
+        op_affine, targets=("host",), cache_dir=cache, options={"host.profile": "native"}
+    )
+    again = hawk.deploy(
+        op_affine, targets=("host",), cache_dir=cache, options={"host.profile": "native"}
+    )
+    assert stated.kernel.path != plain.kernel.path
+    assert again.kernel.path == stated.kernel.path
+
+    x = np.linspace(-1.0, 1.0, 8)
+    for plan in (plain, stated):
+        np.testing.assert_allclose(np.asarray(plan(x=x, a=2.0, b=0.5)), 2.0 * x + 0.5, rtol=4e-16)

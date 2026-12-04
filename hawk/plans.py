@@ -339,7 +339,7 @@ def plan(loaded: LoadedKernel, structure: Structure = HostTeam, *, npartitions: 
 
 
 def deploy(kernels, *, targets=None, scalar_type: str = "float64", cache_dir=None, contraction=None, record: bool = False,
-           window: int | None = None, reverse: bool = False, dispatch: str | None = None):
+           window: int | None = None, reverse: bool = False, dispatch: str | None = None, options=None):
     """Build one kernel, or a list of them as one bundle, and return its :class:`Plan`, or a tuple of plans in order.
 
     A repeat deploy of an unchanged kernel compiles nothing (the build is cached under ``cache_dir``, default
@@ -362,6 +362,10 @@ def deploy(kernels, *, targets=None, scalar_type: str = "float64", cache_dir=Non
     ``"auto"``; a group whose author stated a strategy keeps it, and a kernel with no automatic group is refused. ``None``
     leaves the kernels as they are. A kernel whose group is segmented builds as one unit per branch and one for the sweep; its
     plan is that of the group, loaded through the branch unit the build's own records name first.
+
+    ``options`` are the target options of the build entries (``{"<target id>.<key>": value}``, :mod:`hawk.options`), handed as
+    given to the OSPREY that serves each target: the place to state what a build is made for when that is not this machine
+    (the architecture of the device the published library will run on, say). They are part of what names the build.
     """
     from .artifact import build_bundle, build_key, default_cache_dir
     from .build_settings import BuildSettings
@@ -373,7 +377,7 @@ def deploy(kernels, *, targets=None, scalar_type: str = "float64", cache_dir=Non
     if len(kernels) > 1 and any(_has_segmented_group(kernel) for kernel in kernels):
         # the units of a segmented group are told apart by their own records, which is a bundle of one kernel
         settings = {"targets": targets, "scalar_type": scalar_type, "cache_dir": cache_dir, "contraction": contraction,
-                    "record": record, "window": window, "reverse": reverse}
+                    "record": record, "window": window, "reverse": reverse, "options": options}
         return tuple(deploy(kernel, **settings) for kernel in kernels)
     ids = _targets_here(targets)
     root = Path(cache_dir) if cache_dir else default_cache_dir()
@@ -381,12 +385,14 @@ def deploy(kernels, *, targets=None, scalar_type: str = "float64", cache_dir=Non
         raise HawkError("deploy: window= is the steps a recorded run keeps, so it goes with record=True")
     asked = (16 if window is None else window) if record else None
     settings = {"targets": ids, "scalar_type": scalar_type, "cache_dir": cache_dir, "contraction": contraction,
-                "record": record, "window": window, "reverse": reverse}
+                "record": record, "window": window, "reverse": reverse, "options": options}
     primals = _primal_units(kernels, settings) or None
-    key = build_key(kernels, targets=ids, mode=scalar_type, record=asked, derivative=primals, reverse=reverse)
+    key = build_key(kernels, targets=ids, mode=scalar_type, options=options, record=asked, derivative=primals,
+                    reverse=reverse)
     directory = root / "deploy" / hashlib.sha256(key.encode()).hexdigest()
     bundle = build_bundle(kernels, directory, mode=scalar_type, targets=ids, cache_dir=cache_dir,
-                          settings=BuildSettings(contraction=contraction), record=asked, derivative=primals, reverse=reverse)
+                          settings=BuildSettings(contraction=contraction), record=asked, derivative=primals, reverse=reverse,
+                          options=options)
     built = {artifact.name for artifact in bundle.artifacts}
     plans = []
     for kernel in kernels:
