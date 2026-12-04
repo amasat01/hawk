@@ -3279,8 +3279,203 @@ static PyType_Spec handle_spec = { "_osprey.Handle", sizeof(Handle), 0,
     Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE | Py_TPFLAGS_DISALLOW_INSTANTIATION,
     handle_slots };
 
+/* ---- the doors of a library ---------------------------------------------------------------- */
+
+static PyTypeObject* door_type = NULL;
+
+/* The doors made so far, {(library handle, device ordinal or None): Door}, in the order made. A
+ * door is kept for as long as the module lives, which is as long as the library it was made from
+ * stays open: a caller that closes a library has no further use for its doors. The interpreter lock
+ * guards the table: nothing between a lookup and the store that follows it releases it. */
+static PyObject* doors_by_place = NULL;
+
+/* The door of `library` (the handle backend_open answered) for device ordinal `device`, or for the
+ * host when it is None; made on the first ask and the same object after. New reference. */
+static PyObject* door_at(PyObject* library, PyObject* device)
+{
+    if (!doors_by_place && !(doors_by_place = PyDict_New()))
+        return NULL;
+    PyObject* key = PyTuple_Pack(2, library, device);
+    if (!key)
+        return NULL;
+    PyObject* door = PyDict_GetItemWithError(doors_by_place, key);
+    if (door || PyErr_Occurred()) {
+        Py_XINCREF(door);
+        Py_DECREF(key);
+        return door;
+    }
+    PyObject* args = PyTuple_Pack(1, library);
+    PyObject* kw   = device == Py_None ? NULL : Py_BuildValue("{s:O}", "device", device);
+    if (args && (device == Py_None || kw))
+        door = Door_new(door_type, args, kw);
+    Py_XDECREF(args);
+    Py_XDECREF(kw);
+    if (door && PyDict_SetItem(doors_by_place, key, door) < 0)
+        Py_CLEAR(door);
+    Py_DECREF(key);
+    return door;
+}
+
+/* door_at(library, device=None) -> Door: the one door of the library for that place. */
+static PyObject* m_door_at(PyObject* self, PyObject* args)
+{
+    (void)self;
+    PyObject *library, *device = Py_None;
+    if (!PyArg_ParseTuple(args, "O|O", &library, &device))
+        return NULL;
+    return door_at(library, device);
+}
+
+/* 1 when the raised exception is one of the door's three refusals, which a failed door of one
+ * library turns into its reason; 0 for any other exception, which goes on to the caller. */
+static int raised_is_refusal(void)
+{
+    for (int i = 0; i < 3; i++)
+        if (PyErr_ExceptionMatches(door_errors[i]))
+            return 1;
+    return 0;
+}
+
+/* The text of the raised exception, which is cleared; NULL (with the error of the failed str) when
+ * the text cannot be made. */
+static PyObject* take_refusal_text(void)
+{
+    PyObject* raised = PyErr_GetRaisedException();
+    PyObject* text   = PyObject_Str(raised);
+    Py_DECREF(raised);
+    return text;
+}
+
+/* Appends "library <i>: <reason>" to `reasons`; the reason is a new reference this call takes. */
+static int add_reason(PyObject* reasons, Py_ssize_t i, PyObject* reason)
+{
+    if (!reason)
+        return -1;
+    PyObject* line = PyUnicode_FromFormat("library %zd: %U", i, reason);
+    Py_DECREF(reason);
+    if (!line)
+        return -1;
+    int rc = PyList_Append(reasons, line);
+    Py_DECREF(line);
+    return rc;
+}
+
+/* The door of `door_obj` when its device is of DLPack type `type`; else NULL with no error and the
+ * reason in `*why`. */
+static int door_has_type(PyObject* door_obj, int type, long ordinal, PyObject** why)
+{
+    Door* d                 = (Door*)door_obj;
+    struct eg_ctx_info info = { .struct_size = sizeof info };
+    if (!door_ready(d) || door_check(d, d->fn.eg_ctx_info(d->ctx, &info)) < 0)
+        return -1;
+    if (info.device_type == type)
+        return 1;
+    *why = PyUnicode_FromFormat("its device %ld is of another type", ordinal);
+    return *why ? 0 : -1;
+}
+
+/* Raises the refusal of door_serving: the memory asked for (host memory when `type` is NULL) and
+ * each library's reason. */
+static void refuse_serving(const int* type, long ordinal, PyObject* reasons)
+{
+    PyObject* separator = PyUnicode_FromString("; ");
+    PyObject* joined    = separator ? PyUnicode_Join(separator, reasons) : NULL;
+    Py_XDECREF(separator);
+    if (!joined)
+        return;
+    if (!PyUnicode_GetLength(joined)) {
+        Py_DECREF(joined);
+        joined = PyUnicode_FromString("no library was given");
+        if (!joined)
+            return;
+    }
+    if (type)
+        PyErr_Format(door_errors[EG_BAD_REQUEST - 1],
+            "no library serves the DLPack device (%d, %ld): %U", *type, ordinal, joined);
+    else
+        PyErr_Format(door_errors[EG_BAD_REQUEST - 1], "no library serves host memory: %U", joined);
+    Py_DECREF(joined);
+}
+
+/* Asks one library for the door of `device` (None: host memory). Sets `*door` when it serves the
+ * memory (of DLPack type `type` unless the memory is the host's), else `*why` to its reason;
+ * -1 with an exception set for anything but a refusal of the library. */
+static int ask_library(
+    PyObject* library, PyObject* device, int type, long ordinal, PyObject** door, PyObject** why)
+{
+    *door = door_at(library, device);
+    if (!*door)
+        return raised_is_refusal() && (*why = take_refusal_text()) ? 0 : -1;
+    if (device == Py_None) /* a door made without a device is host-only by construction */
+        return 0;
+    int has = door_has_type(*door, type, ordinal, why);
+    if (has != 1)
+        Py_CLEAR(*door);
+    return has < 0 ? -1 : 0;
+}
+
+/* door_serving(libraries, device) -> Door: the door whose context has a member for the memory
+ * `device`, a DLPack (type, id) pair or None for host memory. Host memory is served by the
+ * first library that makes a host-only door; a device by the first library whose door for
+ * driver ordinal id states that device type. A refusal names the memory and each library's reason.
+ */
+static PyObject* m_door_serving(PyObject* self, PyObject* args)
+{
+    (void)self;
+    PyObject *libraries, *place;
+    if (!PyArg_ParseTuple(args, "OO", &libraries, &place))
+        return NULL;
+    int type     = 0;
+    long ordinal = 0;
+    if (place != Py_None && !PyArg_ParseTuple(place, "il", &type, &ordinal))
+        return NULL;
+    Py_ssize_t count  = PySequence_Size(libraries);
+    PyObject* device  = place == Py_None ? Py_NewRef(Py_None) : PyLong_FromLong(ordinal);
+    PyObject* reasons = PyList_New(0);
+    PyObject* found   = NULL;
+    for (Py_ssize_t i = 0; device && reasons && count >= 0 && i < count && !found; i++) {
+        PyObject* library = PySequence_GetItem(libraries, i);
+        PyObject* why     = NULL;
+        int rc = library ? ask_library(library, device, type, ordinal, &found, &why) : -1;
+        Py_XDECREF(library);
+        if (rc < 0 || (!found && add_reason(reasons, i, why) < 0)) {
+            Py_CLEAR(found);
+            Py_CLEAR(reasons);
+        }
+    }
+    if (!found && reasons && device && count >= 0)
+        refuse_serving(place == Py_None ? NULL : &type, ordinal, reasons);
+    Py_XDECREF(reasons);
+    Py_XDECREF(device);
+    return found;
+}
+
+/* doors_made(library) -> tuple of Door: the doors made from the library so far, in the order made;
+ * none is made by asking. */
+static PyObject* m_doors_made(PyObject* self, PyObject* args)
+{
+    (void)self;
+    PyObject* library;
+    if (!PyArg_ParseTuple(args, "O", &library))
+        return NULL;
+    PyObject* made = PyList_New(0);
+    PyObject *key, *door;
+    Py_ssize_t at = 0;
+    while (made && doors_by_place && PyDict_Next(doors_by_place, &at, &key, &door)) {
+        int same = PyObject_RichCompareBool(PyTuple_GetItem(key, 0), library, Py_EQ);
+        if (same < 0 || (same && PyList_Append(made, door) < 0))
+            Py_CLEAR(made);
+    }
+    PyObject* result = made ? PyList_AsTuple(made) : NULL;
+    Py_XDECREF(made);
+    return result;
+}
+
 static PyMethodDef module_functions[] = { { "launch_target", m_launch_target, METH_NOARGS, NULL },
-    { "launch_platform", m_launch_platform, METH_VARARGS, NULL }, { NULL, NULL, 0, NULL } };
+    { "launch_platform", m_launch_platform, METH_VARARGS, NULL },
+    { "door_at", m_door_at, METH_VARARGS, NULL },
+    { "door_serving", m_door_serving, METH_VARARGS, NULL },
+    { "doors_made", m_doors_made, METH_VARARGS, NULL }, { NULL, NULL, 0, NULL } };
 
 /* The door's enums and flag bits, under the header's own names. */
 #define DOOR_CONSTANTS(X)                                                                          \
@@ -3411,7 +3606,9 @@ int osprey_add_door(PyObject* module)
     host_view_type = (PyTypeObject*)PyType_FromSpec(&host_view_spec);
     if (!host_view_type)
         return -1;
+    door_type   = (PyTypeObject*)door;
     handle_type = (PyTypeObject*)handle;
+    Py_INCREF(door);
     Py_INCREF(handle);
     if (PyModule_AddObject(module, "Door", door) < 0
         || PyModule_AddObject(module, "Handle", handle) < 0)

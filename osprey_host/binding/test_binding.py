@@ -132,6 +132,9 @@ assert pub == [
     "Fault",
     "Node",
     "NotWritten",
+    "door_at",
+    "door_serving",
+    "doors_made",
     "launch_platform",
     "launch_target",
 ], pub
@@ -1092,6 +1095,9 @@ else:
     if os.environ.get("CUDA_LIB"):
         backends["cuda"] = c.backend_open(os.environ["CUDA_LIB"])
     test_door.run(done, raises, not_run, backends)
+    import test_door_serving
+
+    test_door_serving.run(done, raises, not_run, backends)
     try:
         import jax  # noqa: F401
     except ImportError:

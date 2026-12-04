@@ -13,11 +13,12 @@ Every file with its line count (this file excluded):
       8  osprey_host/binding/fixture/contract0.c
      11  osprey_host/binding/gen/Cargo.toml
    1428  osprey_host/binding/gen/src/main.rs
-   3425  osprey_host/binding/template/door.c
+   3622  osprey_host/binding/template/door.c
      31  osprey_host/binding/template/module.h
     105  osprey_host/binding/template/types.c
-   1109  osprey_host/binding/test_binding.py
+   1115  osprey_host/binding/test_binding.py
    2515  osprey_host/binding/test_door.py
+     47  osprey_host/binding/test_door_serving.py
     349  osprey_host/binding/test_end_to_end.py
     291  osprey_host/binding/test_launch_recipe.py
     311  osprey_host/binding/test_plane_axes.py
