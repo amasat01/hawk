@@ -135,6 +135,7 @@ def _run(built, kernel, target, values, dtype):
     else:
         bound_plan = hawk.plan(hawk.load(built.directory, kernel.name), hawk.DeviceKernel).bind(**bound)
     bound_plan.launch()
+    bound_plan.wait()    # a device launch is queued: the planes are read after it has run
 
     def host(a):
         return np.asarray(a.get() if target == "cuda" else a, dtype=np.float64)
