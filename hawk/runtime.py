@@ -153,7 +153,7 @@ class LoadedKernel:
         later = self._stages = [] if source is None else [
             load(self.path.parent, record["kernel"]) for record in sidecar["stages"][1:]]
         sidecars = [sidecar, *members, *(stage.sidecar for stage in later)]
-        self.declared = sidecar if source is None and not members else _declared_over(sidecars)
+        self.declared = sidecar if source is None and not members else declared_over(sidecars)
         #: the unit on the door of the load, which checks it
         self.unit = self.unit_on(self._door)
         #: the slot table of the loaded unit, in the library's own order: the one place that says which planes a unit has
@@ -945,7 +945,7 @@ _RECORD_DECLARATIONS = ("mutables", "params")
 _NAME_DECLARATIONS = ("index_planes", "sorted_inputs", "unused_planes")
 
 
-def _declared_over(sidecars: list) -> dict:
+def declared_over(sidecars: list) -> dict:
     """The first sidecar with the plane declarations of every stage merged in: a split kernel is bound as one, by the
     planes of all its stages. Where stages state the same plane, the first stage's word stands."""
     merged = dict(sidecars[0])

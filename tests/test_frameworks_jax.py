@@ -72,6 +72,23 @@ def drag(v: Vector[3], cd: Param, terminated: Terminated, a: Mutable[Vector[3]])
 
 
 @hawk.kernel
+def share(x: Scalar, y: Mutable[Scalar]):
+    y = x / hawk.sum(x)
+
+
+@hawk.kernel
+def sum_pair(x: Scalar, y: Mutable[Scalar], z: Mutable[Scalar]):
+    total = hawk.sum(x)
+    y = x / total
+    z = x * total
+
+
+@hawk.kernel
+def over_max(x: Scalar, y: Mutable[Scalar]):
+    y = x / hawk.max(x)
+
+
+@hawk.kernel
 def cell_min(x: Scalar, t: Mutable[Scalar]):
     t = hawk.min(x)
 
@@ -409,6 +426,82 @@ def test_an_active_set_kernel_matches_numpy_in_value_jvp_and_vjp(tmp_path, n):
         np.testing.assert_allclose(grad_w, 2 * a * w + 0.5 / np.sqrt(w), rtol=1e-11)
         grad_a = jax.grad(lambda c: K(jnp.asarray(w), c, off).sum())(a)
         np.testing.assert_allclose(grad_a, np.sum(w * w), rtol=1e-11)
+
+
+@pytest.mark.parametrize("n", [5, 33])
+def test_a_kernel_in_stages_matches_numpy_in_value_jvp_and_vjp(tmp_path, n):
+    """``share`` is two stages (the sum over samples, then the division that reads it);
+    its signature is the whole kernel's: one input ``x``, one output ``y``. Oracle: NumPy's
+    ``x / sum(x)``, whose derivative along ``t`` is ``t / s - x sum(t) / s^2`` and whose
+    gradient of ``c . y`` is ``c / s - (c . x) / s^2``; central differences check the
+    jvp. Tolerances are a few ulp of float64."""
+    rng = np.random.default_rng(n)
+    x, tangent, cotangent = rng.uniform(0.5, 3.0, (3, n))
+    s = x.sum()
+    with jax.default_device(_device("cpu")):
+        K = hawk_jax.function(share, cache_dir=tmp_path)
+        assert K.inputs == ("x",) and K.outputs == ("y",)
+        np.testing.assert_allclose(K(jnp.asarray(x)), x / s, rtol=1e-14)
+        _, ty = jax.jvp(K, (jnp.asarray(x),), (jnp.asarray(tangent),))
+        np.testing.assert_allclose(
+            ty, tangent / s - x * tangent.sum() / s**2, rtol=1e-11, atol=1e-15
+        )
+        h = 1e-6
+        central = (
+            np.asarray(K(jnp.asarray(x + h * tangent)))
+            - np.asarray(K(jnp.asarray(x - h * tangent)))
+        ) / (2 * h)
+        np.testing.assert_allclose(ty, central, rtol=1e-7, atol=1e-9)
+        grad = jax.grad(lambda v: (K(v) * jnp.asarray(cotangent)).sum())(jnp.asarray(x))
+        np.testing.assert_allclose(
+            grad, cotangent / s - (cotangent @ x) / s**2, rtol=1e-11, atol=1e-15
+        )
+
+
+@pytest.mark.parametrize("n", [5, 33])
+def test_a_kernel_in_stages_with_two_outputs_matches_numpy(tmp_path, n):
+    """``y = x / s`` and ``z = x s`` with ``s = sum(x)``: both outputs come back, in slot
+    order. Oracle: NumPy; the jvp of ``z`` is ``t s + x sum(t)``."""
+    rng = np.random.default_rng(n)
+    x, tangent = rng.uniform(0.5, 3.0, (2, n))
+    s = x.sum()
+    with jax.default_device(_device("cpu")):
+        K = hawk_jax.function(sum_pair, cache_dir=tmp_path)
+        assert K.inputs == ("x",) and K.outputs == ("y", "z")
+        y, z = K(jnp.asarray(x))
+        np.testing.assert_allclose(y, x / s, rtol=1e-14)
+        np.testing.assert_allclose(z, x * s, rtol=1e-14)
+        _, (ty, tz) = jax.jvp(K, (jnp.asarray(x),), (jnp.asarray(tangent),))
+        np.testing.assert_allclose(
+            ty, tangent / s - x * tangent.sum() / s**2, rtol=1e-11, atol=1e-15
+        )
+        np.testing.assert_allclose(tz, tangent * s + x * tangent.sum(), rtol=1e-11)
+
+
+def test_a_kernel_in_stages_over_a_maximum_runs_forward_and_refuses_a_derivative(
+    tmp_path,
+):
+    """Oracle: NumPy's ``x / max(x)``. The maximum has no derivative in hawk, which
+    refuses it by name where the derivative is derived."""
+    x = np.random.default_rng(3).uniform(0.5, 3.0, 9)
+    with jax.default_device(_device("cpu")):
+        K = hawk_jax.function(over_max, wrt=(), cache_dir=tmp_path)
+        assert K.inputs == ("x",) and K.outputs == ("y",)
+        np.testing.assert_allclose(K(jnp.asarray(x)), x / x.max(), rtol=1e-14)
+        with pytest.raises(hawk.errors.HawkError, match="max over samples"):
+            hawk_jax.function(over_max, cache_dir=tmp_path)
+
+
+@pytest.mark.gpu
+def test_a_kernel_in_stages_matches_numpy_on_a_device(tmp_path):
+    """NOT RUN here (no device): the rows above on the device, same oracle."""
+    x = np.random.default_rng(5).uniform(0.5, 3.0, 33)
+    with jax.default_device(_device("cuda")):
+        K = hawk_jax.function(share, cache_dir=tmp_path)
+        np.testing.assert_allclose(K(jnp.asarray(x)), x / x.sum(), rtol=1e-12)
+        _, ty = jax.jvp(K, (jnp.asarray(x),), (jnp.asarray(x),))
+        s = x.sum()
+        np.testing.assert_allclose(ty, x / s - x * s / s**2, rtol=1e-10, atol=1e-14)
 
 
 def test_an_active_set_kernel_reuses_its_planes_for_one_shape(tmp_path):

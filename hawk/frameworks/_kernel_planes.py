@@ -30,7 +30,7 @@ from types import MappingProxyType
 
 import numpy as np
 
-from hawk.runtime import ACTIVE_SET_PLANES
+from hawk.runtime import ACTIVE_SET_PLANES, declared_over
 
 __all__ = [
     "FLOAT_MODES",
@@ -87,7 +87,28 @@ def describe_kernel(kernel, *, primals=()) -> dict:
     hawk describes a derivative only together with its primal."""
     from hawk.artifact import describe
 
-    return describe([*primals, kernel])[kernel.name]
+    return _whole(describe([*primals, kernel])[kernel.name])
+
+
+def _whole(description: dict) -> dict:
+    """``description`` as one kernel, the way a run binds it. A kernel built in stages is described by its first stage, which lists
+    the others; the kernel a caller sees takes the planes of every stage that its unit's slot table (``source``) lists, so a plane
+    written by one stage and read by a later one (the planes between the stages) is no slot of the caller's. Any other kernel is
+    answered as it is."""
+    if "source" not in description:
+        return description
+    later = [stage["sidecar"] for stage in description["stages"][1:]]
+    merged = declared_over([description, *later])
+    role_of = {}
+    for record in (description, *later):
+        for role, name in record["arg_spec"]:
+            role_of.setdefault(name, role)
+    merged["arg_spec"] = [
+        [role_of[name], name]
+        for name in description["source"]["slots"]
+        if name in role_of
+    ]
+    return merged
 
 
 def _carried(kernel, primals) -> frozenset:

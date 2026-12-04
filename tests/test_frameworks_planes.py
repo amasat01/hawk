@@ -68,6 +68,21 @@ def test_a_finishing_kernel_returns_its_mask_last_and_the_door_words_are_not_inp
     assert str(sig.dtype("terminated", "float64")) == "bool"
 
 
+@hawk.kernel
+def _shares(x: hawk.Scalar, y: hawk.Mutable[hawk.Scalar]):
+    y = x / hawk.sum(x)
+
+
+def test_a_kernel_in_stages_has_the_signature_of_the_whole_kernel():
+    """Two stages, the sum and then the division that reads it: the summed cell is
+    written by the first and read by the second, so it is no input of the caller's, and
+    the output is the plane the last stage writes. The single-stage signatures are
+    pinned by ``SIGNATURES`` above."""
+    sig = Signature(promote(_shares))
+    assert (sig.inputs, sig.outputs, sig.cells) == (("x",), ("y",), {})
+    assert sig.shape("y", 5) == (5,)
+
+
 def test_a_mask_nothing_finishes_is_an_input_only():
     sig = Signature(promote(dep.diagnostic))
     assert (sig.terminated, sig.finishes, sig.outputs) == ("terminated", False, ("y",))
