@@ -477,7 +477,7 @@ def test_to_numpy_reads_an_array_that_exports_only_dlpack_without_a_copy():
 def test_to_numpy_refuses_an_array_on_a_device_no_library_runs_on_and_a_non_array_by_name():
     if runs_here("cuda")[0]:
         pytest.skip("a device runs here")
-    with pytest.raises(HawkError, match=r"no installed OSPREY runs on the DLPack device \(2, 0\)"):
+    with pytest.raises(HawkError, match=r"no library serves the DLPack device \(2, 0\)"):
         hawk.to_numpy(_OnADevice(np.arange(2.0)))
     with pytest.raises(HawkError, match="exports no DLPack"):
         hawk.to_numpy([1, 2])

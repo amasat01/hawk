@@ -22,7 +22,7 @@ import _osprey
 from . import ospreys
 from ._plane_layout import MARK_ATTR
 from .errors import HawkError
-from .targets import TARGETS, host_target, runs_here
+from .targets import host_target, runs_here
 
 #: The DLPack device tuple of ordinary host memory, and the types whose memory the host reads: host and pinned host memory.
 HOST = (1, 0)
@@ -96,36 +96,43 @@ def place_of(arrays: dict, where: str) -> tuple | None:
 
 
 def open_door(target: str, ordinal: int):
-    """The door of ``target``'s OSPREY for device ``ordinal``, or the library's reason why it does not run here."""
+    """The door of ``target``'s OSPREY for device ``ordinal``; a library that cannot make it is refused with the machine's
+    reason why it does not run here."""
     osprey = ospreys.serving(target)
-    if ordinal in osprey.open_doors():      # a door made before needs no second machine answer
+    try:
         return osprey.runtime_door(ordinal)
-    runs, why = runs_here(target)
-    if not runs:
-        raise HawkError(f"the {osprey.name} library does not run here: {why}")
-    return osprey.runtime_door(ordinal)
+    except HawkError as refusal:
+        runs, why = runs_here(target)
+        if not runs:
+            raise HawkError(f"the {osprey.name} library does not run here: {why}") from refusal
+        raise
 
 
 def door_of(device: tuple):
-    """The runtime door of the place ``device`` (a DLPack ``(type, id)``): the host OSPREY's for host memory, else the door of
-    the device OSPREY that runs here and whose device ``id`` is of that type, made on first use and kept. No such OSPREY is
-    refused by name, each one asked with its reason."""
+    """The runtime door of the place ``device`` (a DLPack ``(type, id)``), as the binding answers which library serves it: the
+    host OSPREY's for host memory, else the door of the installed device OSPREY whose device ``id`` is of that type, made on
+    first use and kept. A place no library serves is refused by name with each library's reason."""
     if device == HOST:
-        return ospreys.serving(host_target().id).runtime_door()
-    kind, ordinal = device
-    asked = []
-    for target in TARGETS.values():
-        if not target.device:
-            continue
-        try:
-            door = open_door(target.id, ordinal)
-        except HawkError as refusal:
-            asked.append(f"{target.osprey}: {refusal}")
-            continue
-        if door.ctx_info()["device_type"] == kind:
-            return door
-        asked.append(f"{target.osprey}: its device {ordinal} is of another type")
-    raise HawkError(f"no installed OSPREY runs on the DLPack device {device}: " + ("; ".join(asked) or "none serves a device"))
+        serving, place = [ospreys.serving(host_target().id)], None
+    else:
+        serving, place = [o for o in ospreys.found().values() if o.serves_a_device()], device
+    try:
+        return _osprey.door_serving([o.library() for o in serving], place)
+    except (_osprey.NotWritten, _osprey.BadRequest, _osprey.Fault) as refusal:
+        raise HawkError("; ".join([str(refusal), *_absent(serving)])) from refusal
+
+
+def _absent(serving) -> list:
+    """What each of the ``serving`` libraries that does not run on this machine says about it, in its own words: the reason
+    a user needs when no door could be made for a place."""
+    said = []
+    for osprey in serving:
+        for target, row in osprey.targets.items():
+            runs, why = runs_here(target) if row["device"] else (True, "")
+            if not runs:
+                said.append(f"the {osprey.name} library does not run here: {why}")
+                break
+    return said
 
 
 def stream_of(door) -> int | None:

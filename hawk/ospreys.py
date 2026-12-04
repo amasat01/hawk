@@ -87,7 +87,6 @@ class Osprey:
         self.targets = {row["request"]: row for row in manifest["targets"]}
         self._lock = threading.Lock()
         self._open = None
-        self._doors: dict = {}
 
     def _opened(self) -> tuple:
         """``(binding module, context, library)``, opened on the first call."""
@@ -110,29 +109,38 @@ class Osprey:
                     ) from refusal
             return self._open
 
+    def library(self) -> int:
+        """The handle of this OSPREY's opened library, as the binding's door calls take it; opened on the first call."""
+        return self._opened()[2]
+
+    def serves_a_device(self) -> bool:
+        """Whether the manifest states a target built for a device."""
+        return any(row["device"] for row in self.targets.values())
+
     def runtime_door(self, device: int | None = None):
         """Return the runtime door of this library: one :class:`_osprey.Door` for the host (``device=None``) or one for each
-        device ordinal, each made on first use and kept with the opened library, which stays open as long as a door lives.
+        device ordinal, each made by the binding on first use and kept with the opened library.
 
         Units, planes and plans are made through it; its context admits one calling thread at a time, and a device door has
         one stream. A library that cannot make the door refuses by its reason.
         """
         module, _context, library = self._opened()
-        with self._lock:
-            if device not in self._doors:
-                try:
-                    self._doors[device] = module.Door(library) if device is None else module.Door(library, device=device)
-                except (module.NotWritten, module.BadRequest, module.Fault) as refusal:
-                    place = "" if device is None else f" for device {device}"
-                    raise HawkError(
-                        f"the OSPREY {self.name!r} at {self.folder} has no runtime door{place}: {refusal}"
-                    ) from refusal
-            return self._doors[device]
+        try:
+            return module.door_at(library, device)
+        except (module.NotWritten, module.BadRequest, module.Fault) as refusal:
+            place = "" if device is None else f" for device {device}"
+            raise HawkError(
+                f"the OSPREY {self.name!r} at {self.folder} has no runtime door{place}: {refusal}"
+            ) from refusal
 
-    def open_doors(self) -> dict:
-        """Return the runtime doors made so far, ``{device ordinal or None for the host: door}``; none is made by asking."""
+    def open_doors(self) -> tuple:
+        """Return the runtime doors the binding has made from this library so far; none is made, and the library is not
+        opened, by asking."""
         with self._lock:
-            return dict(self._doors)
+            opened = self._open
+        if opened is None:
+            return ()
+        return opened[0].doors_made(opened[2])
 
     def _refused(self, what: str, refusal: Exception) -> HawkError:
         """Return the ``HawkError`` for the library's ``refusal`` of ``what``, keeping its code."""

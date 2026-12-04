@@ -111,7 +111,7 @@ def test_only_an_array_in_device_memory_is_wrapped_behind_the_doors_stream():
 
 
 def test_an_array_on_a_device_no_library_runs_on_is_refused_with_each_librarys_reason(plan):
-    with pytest.raises(HawkError, match=r"no installed OSPREY runs on the DLPack device \(2, 0\): .*does not run here"):
+    with pytest.raises(HawkError, match=r"no library serves the DLPack device \(2, 0\): library \d+: ."):
         plan.run(x=_Elsewhere(np.arange(N, dtype=np.float64)), a=1.0, b=0.0)
 
 

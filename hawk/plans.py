@@ -574,7 +574,7 @@ def synchronize() -> None:
     launch over device memory that was queued (:meth:`~hawk.runtime.BoundPlan.launch`, :meth:`hawk.Graph.launch`) has when this
     returns."""
     for osprey in ospreys.found().values():
-        for door in osprey.open_doors().values():
+        for door in osprey.open_doors():
             through_door(door.sync)
 
 
