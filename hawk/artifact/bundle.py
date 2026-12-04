@@ -3,15 +3,16 @@
 
 """From a traced kernel to a deployment unit on disk.
 
-One HAWK artifact directory is: one compiled object per declared device target, ONE shared library holding every host unit of
-the build call (with a link ``<unit>.so`` to it for each unit, which the runtime still reads), the emitted SOURCE of each, one
-JSON sidecar per kernel and one ``manifest.json`` per bundle. Nothing here launches anything: eagle loads and runs the device
-object and the host object; HAWK's job ends at the bytes on disk.
+One HAWK artifact directory is: one compiled object per declared device target, ONE shared library holding every unit of the
+build call, its host code and its device images (with a link ``<unit>.so`` to it for each unit, which the runtime reads), the
+emitted SOURCE of each, one JSON sidecar per kernel and one ``manifest.json`` per bundle. Nothing here launches anything: eagle
+loads and runs the device object and the host object; HAWK's job ends at the bytes on disk.
 
 hawk does not compile. A build asks each OSPREY that serves a target for its machine, sends the kernel-side request to the
-OSPREYs' lowering, asks each for the build of every unit, asks the host OSPREY to link the set, and publishes what came back with
-a sidecar. The OSPREYs keep the compilers, the flags, the headers and the store of built units under the one folder hawk names
-(:func:`default_cache_dir`), so a second build of an unchanged unit runs no compiler there.
+OSPREYs' lowering, asks each for the build of every unit, asks the host OSPREY (a device OSPREY for a build of no host target)
+to link the set, and publishes what came back with a sidecar. The OSPREYs keep the compilers, the flags, the headers and the
+store of built units under the one folder hawk names (:func:`default_cache_dir`), so a second build of an unchanged unit runs
+no compiler there.
 """
 
 from __future__ import annotations
@@ -34,7 +35,7 @@ from .. import ospreys
 from ..build_settings import BuildSettings, check as _check_settings, default_settings, refuse_choice, settings_of as _settings_of
 from ..errors import EMBEDDED_C, HawkError
 from ..ext import DEFAULT_KIND
-from ..targets import DEFAULT_TARGETS, TARGETS, host_target
+from ..targets import DEFAULT_TARGETS, TARGETS
 from . import manifest as _manifest
 from . import request as _request
 from .derivative import _per_kernel_derivative
@@ -57,10 +58,10 @@ class Entry:
 @dataclass(frozen=True)
 class Artifact:
     """One kernel's published files + the sidecar it was described by. ``library`` is the shared
-    library of the build call (every unit of the call is in it; ``None`` when the call made none);
-    the ``entries`` of the host target name it, and those of a device target name the unit's image
-    file, which the library also holds. ``links`` are the files named for this unit that resolve to
-    the library (none when it is itself named for the unit, and none for a device-only unit)."""
+    library of the build call (every unit of the call is in it); the ``entries`` of the host target
+    name it, and those of a device target name the unit's image file, which the library also holds.
+    ``links`` are the files named for this unit that resolve to the library (none when it is itself
+    named for the unit)."""
 
     name: str
     directory: Path
@@ -335,9 +336,9 @@ def _restricted(request: dict, names) -> dict:
 
 
 def _linker(targets):
-    """The OSPREY that links the build: the one serving the first host-entry target, else any host OSPREY."""
-    host = next((t for t in targets if TARGETS[t].host_entry), None)
-    return ospreys.serving((host_target() if host is None else TARGETS[host]).id)
+    """The OSPREY that merges and links the build: the one serving the first host-entry target, else, for a build of devices
+    alone, the one serving the first target."""
+    return ospreys.serving(next((t for t in targets if TARGETS[t].host_entry), targets[0]))
 
 
 def _lower(plan, targets) -> dict:
@@ -454,23 +455,24 @@ def _sidecar(kernel, unit, family, *, mode, targets, machines, derivative, block
 
 @dataclass(frozen=True)
 class _Library:
-    """The shared library of one build call: its file name, the host target whose units it holds
-    and the files it publishes (the library, then one link to it for each host unit not named like it)."""
+    """The shared library of one build call: its file name, the host target whose code it holds (``None`` for a build of devices
+    alone) and the files it publishes (the library, then one link to it for each unit not named like it)."""
 
     name: str
     target: str | None
     files: tuple
 
 
-def _link_set(drafts, answers, built, *, targets, stem: str, exports, root: Path) -> "_Library | None":
-    """Link the units of ``drafts`` into one library with the OSPREY that serves the host: each unit's part for every target,
-    the host's first, with the text of the set. The set lists every unit of every answer in the answers' order: a unit with no text (the source unit of a split
-    kernel, which names its stages) has a record in the library and no part. Each host unit also gets a link ``<unit>.<ext>`` to the
-    library, which the runtime still opens by the unit's name. ``None`` for a build of no host target: its units are the device
-    artifacts themselves, and a library links host objects only."""
+def _link_set(drafts, answers, built, *, targets, stem: str, exports, root: Path) -> _Library:
+    """Link the units of ``drafts`` into one library with the OSPREY :func:`_linker` names: each unit's part for every target,
+    the host's first, with the text of the set. A build of no host target links the same way: its library holds the units'
+    records and device images and no host code. The set lists every unit of every answer in the answers' order: a unit with no
+    text (the source unit of a split kernel, which names its stages) has a record in the library and no part. Each unit also gets
+    a link ``<unit>.so`` to the library, which the runtime opens by the unit's name."""
     host = next((t for t in targets if TARGETS[t].host_entry), None)
-    if host is None:
-        return None
+    # the host part first, then the unit's part for every other target, as given: the linking library tells an object from an
+    # image it embeds in the unit
+    order = sorted(targets, key=lambda t: t != host)
     linker = _linker(targets)
     written = iter(built)
     parts, metas = [], []
@@ -478,16 +480,13 @@ def _link_set(drafts, answers, built, *, targets, stem: str, exports, root: Path
         metas.append(unit["meta"])
         if unit["texts"]:
             row = next(written)
-            # the host part first, then the unit's part for every other target, as given: the linking library tells an
-            # object from an image it embeds in the unit
-            parts.append(row[host])
-            parts.extend(row[target] for target in targets if target != host)
+            parts.extend(row[target] for target in order)
     name = f"{stem}.so"
     # The store keys a link by what it links, never by the name asked: another build's name may be the one its file carries, so the
     # published file is named here, from the name this call asked for.
     path = Path(linker.link(parts, linker.set_text(metas, exports), name, root)["library"])
     digest = _digest_file(path)
-    links = tuple(UnitFile(d.entries[host][1], digest, link_to=name) for d in drafts if d.entries[host][1] != name)
+    links = tuple(UnitFile(f"{d.name}.so", digest, link_to=name) for d in drafts if f"{d.name}.so" != name)
     return _Library(name, host, (UnitFile(name, digest, source_path=path), *links))
 
 
@@ -502,18 +501,17 @@ def _refuse_repeated_units(drafts_names) -> None:
         seen[unit] = kernel
 
 
-def _artifact_of(draft: _Draft, directory: Path, library: "_Library | None") -> Artifact:
+def _artifact_of(draft: _Draft, directory: Path, library: _Library) -> Artifact:
     """The public :class:`Artifact` view of a drafted kernel published at ``directory``. A host entry names the build's shared
     library (``library``), and the unit's link to it is listed in ``links``."""
     entries = {
-        target: Entry(target, directory / (library.name if library is not None and target == library.target else art_name),
+        target: Entry(target, directory / (library.name if target == library.target else art_name),
                       directory / src_name, result.key, result.hit, result.seconds)
         for target, (result, art_name, src_name, _fmt) in draft.entries.items()
     }
-    link = None if library is None or library.target is None else draft.entries[library.target][1]
-    links = () if link is None or link == library.name else (directory / link,)
-    return Artifact(draft.name, directory, directory / draft.sidecar_name, draft.sidecar, entries, links,
-                    None if library is None else directory / library.name)
+    link = f"{draft.name}.so"
+    links = () if link == library.name else (directory / link,)
+    return Artifact(draft.name, directory, directory / draft.sidecar_name, draft.sidecar, entries, links, directory / library.name)
 
 
 def _holds_unit(directory: Path, digest: str, files) -> bool:
@@ -817,7 +815,7 @@ def build(kernel, directory, *, mode: str = "float64", targets=DEFAULT_TARGETS,
                    block=None if cfg.launch_bounds is None else cfg.launch_bounds[0], records=answer)
     # one kernel is a set of one: its library is named for its unit
     library = _link_set([draft], [answer], [built], targets=targets, stem=name, exports=layout_sizes_override, root=root)
-    _publish((*draft.files, *(library.files if library else ())), Path(directory))
+    _publish((*draft.files, *library.files), Path(directory))
     return _artifact_of(draft, Path(directory), library)
 
 
@@ -960,7 +958,7 @@ def build_bundle(kernels, directory, *, mode: str = "float64",
     drafts = [d for family in families for d in family]
     library = _link_set(drafts, answers, [got for family in built for got in family], targets=targets, stem=name or "units",
                         exports=layout_sizes_override, root=root)
-    files = tuple(f for d in drafts for f in d.files) + (library.files if library else ())
+    files = tuple(f for d in drafts for f in d.files) + library.files
     doc = _manifest_of(families, library)
     manifest_blob = text_blob(json.dumps(doc, indent=2) + "\n")
     files += (UnitFile("manifest.json", digest_bytes(manifest_blob), blob=manifest_blob),)

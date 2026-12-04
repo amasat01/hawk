@@ -72,7 +72,7 @@ from ._bind_checks import _PER_SAMPLE_ROLES, _check_bind, _n_from, narrow_index,
 from ._place import Maker
 from ._plane_layout import LayoutChoice, describe, is_ndarray, samples_last, split_marks
 from .errors import HawkError
-from .targets import ENTRY_KINDS, host_target
+from .targets import ENTRY_KINDS, TARGETS, host_target
 
 __all__ = ["BoundPlan", "LoadedKernel", "PlaneStore", "check_scatter_status", "dispatch_costs", "load", "run", "steps_reverse_table"]
 
@@ -129,7 +129,8 @@ class _Arguments(NamedTuple):
 
 
 class LoadedKernel:
-    """One built host kernel: its sidecar and its unit, loaded through the host OSPREY's door.
+    """One built kernel: its sidecar and its unit, loaded through the host OSPREY's door, or through a device's door when the
+    kernel was built with no host target.
 
     Construction is per kernel; it holds no bound planes. :func:`hawk.plan` makes a plan over it, :func:`run` runs it once.
     """
@@ -142,13 +143,8 @@ class LoadedKernel:
         self.sidecar = sidecar
         self.arg_spec = tuple(tuple(pair) for pair in sidecar["arg_spec"])
         self.scalar_type = sidecar.get("scalar_type", "float64")
-        if not sidecar.get("host_entry"):
-            raise HawkError(
-                f"{self.path}: its sidecar declares no 'host_entry', so it carries "
-                "no host target to run"
-            )
-        #: the host door the kernel was loaded through; a plan over device memory loads the unit through its own door
-        self._door = ospreys.serving(host_target().id).runtime_door()
+        #: the door the kernel was loaded through; a plan over memory of another place loads the unit through that place's door
+        self._door = _load_door(self.path, sidecar)
         self._units: dict = {}
         self._source = source = sidecar.get("source")
         if source is None:
@@ -163,7 +159,7 @@ class LoadedKernel:
             self._members = []
             sidecars = [sidecar, *(stage.sidecar for stage in later)]
             self.declared = _declared_over(sidecars)
-        #: the unit on the host door, which the load checks
+        #: the unit on the door of the load, which checks it
         self.unit = self.unit_on(self._door)
         #: the slot table of the loaded unit, in the library's own order: the one place that says which planes a unit has
         #: (a group's table holds the planes its members share, not the scratch each member makes for itself)
@@ -233,7 +229,7 @@ class LoadedKernel:
 
     def derived_units(self, roles, door=None) -> list:
         """The units of ``roles`` (words of :meth:`derived_roles`) as ``(door role code, unit loaded through door)`` pairs, in order;
-        ``door`` defaults to the host door.
+        ``door`` defaults to the door of the load.
 
         The units are the ones the sidecar's ``derived`` list names, ``{"role", "kernel", "digest"}`` each, loaded from this
         kernel's own library: the door takes a derived unit only from the library of its primal.
@@ -245,7 +241,7 @@ class LoadedKernel:
     def graph_vjp(self, door=None):
         """The unit, loaded through ``door``, that reverses one launch of this kernel in a recorded graph, from this kernel's own
         library, or ``None`` when the build holds none (:func:`hawk.deploy` with ``reverse=True`` makes it). The library takes a
-        vjp only from the library of its launch. ``door`` defaults to the host door."""
+        vjp only from the library of its launch. ``door`` defaults to the door of the load."""
         door = self._door if door is None else door
         if door not in self._vjps:
             records = [record for record in self.sidecar.get("derived") or () if record["role"] == "step_vjp"]
@@ -917,6 +913,22 @@ class BoundPlan:
     def close(self) -> None:
         """Free the library's plan and planes at once; a closed plan cannot launch. Closing twice is harmless."""
         self._finalizer()
+
+
+def _load_door(path: Path, sidecar: dict):
+    """The door a load of ``sidecar``'s unit is checked on: the host OSPREY's when the unit has a host entry, else that of device 0
+    of a device OSPREY the sidecar says built it. Refused by name when none of those runs here."""
+    if sidecar.get("host_entry"):
+        return ospreys.serving(host_target().id).runtime_door()
+    asked = []
+    for target in TARGETS.values():
+        if target.device and target.osprey in sidecar["stated"]:
+            try:
+                return _place.open_door(target.id, 0)
+            except HawkError as refusal:
+                asked.append(f"{target.osprey}: {refusal}")
+    raise HawkError(f"{path}: the kernel was built with no host target, and no device OSPREY that built it runs here: "
+                    + ("; ".join(asked) or "none of them is installed"))
 
 
 def _load_unit(door, path: Path, sidecar: dict, deps=()):
