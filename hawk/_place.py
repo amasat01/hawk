@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import re
 import sys
+import weakref
 from types import MappingProxyType
 
 import _osprey
@@ -41,19 +42,20 @@ def dlpack_dtype(name: str) -> tuple:
 
 
 class _Exported:
-    """A plane the door made, as an object that exports DLPack: an array library reads it with its ``from_dlpack``, once."""
+    """A plane the door made, as an object that exports DLPack: every ask gets an export of its own from the door, so the array
+    can be described, wrapped and read any number of times. It holds the caller's reference of the plane and gives it back when
+    collected; the memory stays while an export of it is held."""
 
-    def __init__(self, capsule, device: tuple) -> None:
-        """Hold the door's ``capsule`` over the plane's memory, which lives on ``device`` (a DLPack ``(type, id)``)."""
-        self._capsule = capsule
+    def __init__(self, door, plane, device: tuple) -> None:
+        """Take over the caller's reference of ``door``'s ``plane``, whose memory is on ``device`` (a DLPack ``(type, id)``)."""
+        self._door = door
+        self._plane = plane
         self._device = device
+        weakref.finalize(self, door.plane_free, plane)
 
     def __dlpack__(self, *, stream=None, max_version=None, dl_device=None, copy=None):
-        """The capsule, handed over once; the consumer's stream is the door's to order against, not this object's."""
-        if self._capsule is None:
-            raise BufferError("this DLPack export was already consumed; ask for the array again")
-        capsule, self._capsule = self._capsule, None
-        return capsule
+        """A fresh export of the plane; the consumer's stream is the door's to order against, not this object's."""
+        return self._door.plane_dlpack(self._plane)
 
     def __dlpack_device__(self) -> tuple:
         """The DLPack ``(type, id)`` of the memory."""
@@ -182,9 +184,10 @@ class Maker:
             try:
                 self.door.copy(source, made)
                 self.door.sync()
-                return read(self.door, made, self.device, self._like)
-            finally:
+            except BaseException:
                 self.door.plane_free(made)
+                raise
+            return read(self.door, made, self.device, self._like)
         finally:
             self.door.plane_free(source)
 
@@ -198,23 +201,19 @@ class Maker:
         return self._made(layout["shape"], layout["dtype"][:2])
 
     def _made(self, shape, dtype: tuple):
-        """The zeroed plane of ``shape`` and DLPack ``dtype`` the door makes, read by the array library of this place and freed
-        as a handle at once: the array keeps the memory."""
+        """The zeroed plane of ``shape`` and DLPack ``dtype`` the door makes, as an array of this place (:func:`read`)."""
         if self.device == HOST:
             kind, member = _osprey.EG_MEM_HOST, _osprey.EG_DEVICE_DEFAULT
         else:
             kind, member = _osprey.EG_MEM_DEVICE, self.device[1]
         plane = self.door.plane_new([int(n) for n in shape], *dtype, kind=kind, flags=_osprey.EG_PLANE_ZERO, device=member)
-        try:
-            return read(self.door, plane, self.device, self._like)
-        finally:
-            self.door.plane_free(plane)
+        return read(self.door, plane, self.device, self._like)
 
 
 def read(door, plane, device: tuple, like=None):
     """The memory of ``plane`` as an array: NumPy's on the host, else of the library ``like`` comes from; with no ``like`` on a
-    device, the object that exports it."""
-    exported = _Exported(door.plane_dlpack(plane), device)
+    device, the object that exports it. The caller's reference of ``plane`` passes to what is returned, which keeps the memory."""
+    exported = _Exported(door, plane, device)
     if device == HOST:
         import numpy
 
@@ -234,9 +233,10 @@ def to_host(array):
         try:
             door.copy(source, target)
             door.sync()
-            return read(door, target, HOST)
-        finally:
+        except BaseException:
             door.plane_free(target)
+            raise
+        return read(door, target, HOST)
     finally:
         door.plane_free(source)
 

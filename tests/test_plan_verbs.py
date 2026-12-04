@@ -11,6 +11,7 @@ import re
 
 import numpy as np
 import pytest
+from conftest import _xp, refuse_device_row
 from test_chain import _fan_in_oracle, fan_in
 
 import hawk
@@ -422,6 +423,28 @@ def test_a_plain_buffer_is_refused_by_name(loaded):
 
     with pytest.raises(HawkError, match=r"a plain buffer — wrap it in numpy.asarray\(x"):
         hawk.run(loaded["axpb"], x=array.array("d", [1.0, 2.0]), a=1.0, b=0.0, y=np.zeros(2))
+
+
+@pytest.mark.gpu
+def test_a_device_array_hawk_made_is_described_wrapped_and_read_any_number_of_times(cache_dir):
+    """One array ``hawk.asarray`` made on the device is bound twice as an input and as the output of a launch, then read by an
+    independent consumer, the device array library, twice: every read is the exact value."""
+    refuse_device_row()
+    xp = _xp("cuda")
+    values = np.linspace(-3.0, 5.0, N)
+    x = hawk.asarray(values, device="cuda:0")
+    y = hawk.asarray(np.zeros(N), device="cuda:0")
+    doubled = hawk.deploy(axpb, cache_dir=cache_dir, targets=("cuda", "host"))
+    for scale in (2.0, 4.0):
+        bound = doubled.bind(x=x, a=scale, b=0.0, y=y)
+        bound.launch()
+        bound.wait()
+        first, second = xp.from_dlpack(y), xp.from_dlpack(y)
+        del bound
+        np.testing.assert_array_equal(first.get(), scale * values)
+        np.testing.assert_array_equal(second.get(), scale * values)
+    np.testing.assert_array_equal(xp.from_dlpack(x).get(), values)
+    np.testing.assert_array_equal(hawk.to_numpy(x), values)
 
 
 def test_asarray_shares_the_memory_of_an_array_and_copies_a_sequence():
