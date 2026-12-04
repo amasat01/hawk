@@ -1,0 +1,1155 @@
+# Copyright 2026 Alessandro Masat
+# SPDX-License-Identifier: Apache-2.0
+
+"""``hawk.frameworks.jax``: a hawk kernel as a JAX function.
+
+Three subjects, each a per-sample kernel deployed once per (level, mode) for the whole
+module: ``drag`` (a vector plane, a ``Param``, a ``Terminated`` mask, a vector output),
+``vec_sum`` (two vector planes, no ``Param``) and ``step_and_finish`` (a kernel that
+finishes its own mask, which comes back as an extra output).
+
+The core rows run eighteen transformations (forward, jit, grad, jvp, linearize, jacfwd,
+jacrev, hessian, nested and third-order derivatives, vmap over planes and over Params)
+against the same law written in ``jax.numpy``, whose own autodiff is the oracle of every
+derivative, for each subject in float64 and float32. The rest pin what the bridge
+decides: the signature read off the kernel, named refusals, results zero where the kernel
+does not write, the finished mask handed back in place, carried state in loops and under
+vmap, one launch for a batch of Params, sums over samples against ``math.fsum``, a lowering
+that carries a recipe number and no address, and threads.
+
+The four properties of arrays crossing from JAX into a plan (an input is aliased, a write
+to a read-only array is refused, a result is the plan's own memory, a producer's pending
+work is waited for) are pinned at the end on hawk's own surface.
+
+Rows that need a CUDA device carry the ``gpu`` marker; they are written to run where
+JAX has one and are not run elsewhere.
+"""
+
+from __future__ import annotations
+
+import math
+import os
+import subprocess
+import sys
+import textwrap
+import threading
+import warnings
+
+os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
+
+import numpy as np  # noqa: E402
+import pytest  # noqa: E402
+
+jax = pytest.importorskip(
+    "jax", reason="jax is not installed here; the rows of the JAX bridge need it"
+)
+
+import jax.numpy as jnp  # noqa: E402
+
+import hawk  # noqa: E402
+from hawk import Mutable, Param, Scalar, Terminated, Vector  # noqa: E402
+from hawk.frameworks._layout import LayoutWarning  # noqa: E402
+from hawk.frameworks import jax as hawk_jax  # noqa: E402
+from hawk.math import dot, sqrt  # noqa: E402
+
+PLATFORMS = ["cpu", pytest.param("cuda", marks=pytest.mark.gpu)]
+MODES = ["float64", "float32"]
+
+
+@pytest.fixture(autouse=True)
+def _x64():
+    """float64 arrays exist only with x64 on; restored after each test."""
+    before = jax.config.jax_enable_x64
+    jax.config.update("jax_enable_x64", True)
+    yield
+    jax.config.update("jax_enable_x64", before)
+
+
+@hawk.kernel
+def drag(v: Vector[3], cd: Param, terminated: Terminated, a: Mutable[Vector[3]]):
+    a = -cd * sqrt(dot(v, v)) * v
+
+
+@hawk.kernel
+def cell_min(x: Scalar, t: Mutable[Scalar]):
+    t = hawk.min(x)
+
+
+@hawk.kernel
+def cell_sum(x: Scalar, t: Mutable[Scalar]):
+    t = hawk.sum(x)
+
+
+@hawk.kernel
+def vec_sum(v: Vector[3], w: Vector[3], a: Mutable[Vector[3]]):
+    a = v + w
+
+
+@hawk.kernel(steps=1)
+def step_and_finish(
+    k: Scalar, nstop: Param, terminated: Terminated, k_next: Mutable[Scalar]
+):
+    k1 = k + 1.0
+    k_next = k1
+    terminated = k1 >= nstop
+
+
+def _device(platform):
+    try:
+        devices = jax.devices(platform)
+    except RuntimeError:
+        devices = []
+    if not devices:
+        pytest.skip(f"JAX has no {platform} device in this process")
+    return devices[0]
+
+
+# -- the three subjects: inputs, the bridge call and the jnp law ---------------------
+
+
+def _mask(n):
+    return jnp.asarray(np.arange(n) % 3 == 1)
+
+
+class _Case:
+    """One subject: its kernel, a maker of inputs, the bridge call and the jnp law."""
+
+    def __init__(self, kernel, make, call, ref):
+        self.kernel, self.make, self.call, self.ref = kernel, make, call, ref
+
+
+def _drag_make(n, dt, rng):
+    return (
+        jnp.asarray(rng.normal(size=(3, n)), dt),
+        jnp.asarray([0.3], dt),
+        {"t": _mask(n)},
+    )
+
+
+def _drag_ref(x, p, e):
+    return jnp.where(e["t"][None, :], 0.0, -p[0] * jnp.sqrt(jnp.sum(x * x, axis=0)) * x)
+
+
+def _sum_make(n, dt, rng):
+    return (
+        jnp.asarray(rng.normal(size=(3, n)), dt),
+        jnp.asarray(rng.normal(size=(3, n)), dt),
+        {},
+    )
+
+
+def _step_make(n, dt, rng):
+    return (
+        jnp.asarray(rng.uniform(0.0, 4.0, size=n), dt),
+        jnp.asarray([2.5], dt),
+        {"t": _mask(n)},
+    )
+
+
+CASES = {
+    "drag": _Case(drag, _drag_make, lambda K, x, p, e: K(x, p, e["t"]), _drag_ref),
+    "vec_sum": _Case(
+        vec_sum, _sum_make, lambda K, x, p, e: K(x, p), lambda x, p, e: x + p
+    ),
+    "step_and_finish": _Case(
+        step_and_finish,
+        _step_make,
+        lambda K, x, p, e: K(x, p, e["t"])[0],
+        lambda x, p, e: jnp.where(e["t"], 0.0, x + 1.0),
+    ),
+}
+
+
+@pytest.fixture(scope="module")
+def ops(tmp_path_factory):
+    root = tmp_path_factory.mktemp("jax_fn")
+    return {
+        name: hawk_jax.function(case.kernel, cache_dir=root / name)
+        for name, case in CASES.items()
+    }
+
+
+def _checks(f, ref, x, p, vb, pb):
+    loss = lambda x, p: jnp.sum(f(x, p) ** 2)  # noqa: E731
+    rloss = lambda x, p: jnp.sum(ref(x, p) ** 2)  # noqa: E731
+    one = jnp.ones_like(p)
+
+    def g3(L):
+        return lambda x, p: jnp.sum(jax.grad(L, 1)(x, p))
+
+    return {
+        "forward": (f(x, p), ref(x, p)),
+        "jit": (jax.jit(f)(x, p), ref(x, p)),
+        "grad_plane": (jax.grad(loss, 0)(x, p), jax.grad(rloss, 0)(x, p)),
+        "grad_param": (jax.grad(loss, 1)(x, p), jax.grad(rloss, 1)(x, p)),
+        "jit_grad": (
+            jax.jit(jax.grad(loss, (0, 1)))(x, p)[1],
+            jax.grad(rloss, (0, 1))(x, p)[1],
+        ),
+        "jvp_param": (
+            jax.jvp(lambda c: f(x, c), (p,), (one,))[1],
+            jax.jvp(lambda c: ref(x, c), (p,), (one,))[1],
+        ),
+        "linearize": (
+            jax.linearize(lambda y: f(y, p), x)[1](x),
+            jax.linearize(lambda y: ref(y, p), x)[1](x),
+        ),
+        "jacfwd": (
+            jax.jacfwd(lambda y: f(y, p))(x),
+            jax.jacfwd(lambda y: ref(y, p))(x),
+        ),
+        "jacrev": (
+            jax.jacrev(lambda y: f(y, p))(x),
+            jax.jacrev(lambda y: ref(y, p))(x),
+        ),
+        "hessian_plane": (jax.hessian(loss, 0)(x, p), jax.hessian(rloss, 0)(x, p)),
+        "hessian_param": (jax.hessian(loss, 1)(x, p), jax.hessian(rloss, 1)(x, p)),
+        "jacrev_jacrev": (
+            jax.jacrev(jax.jacrev(loss, 0), 0)(x, p),
+            jax.jacrev(jax.jacrev(rloss, 0), 0)(x, p),
+        ),
+        "jacfwd_jacfwd": (
+            jax.jacfwd(jax.jacfwd(loss, 1), 1)(x, p),
+            jax.jacfwd(jax.jacfwd(rloss, 1), 1)(x, p),
+        ),
+        "grad3_param": (
+            jax.grad(g3(g3(loss)), 1)(x, p),
+            jax.grad(g3(g3(rloss)), 1)(x, p),
+        ),
+        "vmap_plane": (
+            jax.vmap(lambda y: f(y, p))(vb),
+            jax.vmap(lambda y: ref(y, p))(vb),
+        ),
+        "vmap_param": (
+            jax.vmap(lambda c: f(x, c))(pb),
+            jax.vmap(lambda c: ref(x, c))(pb),
+        ),
+        "vmap_grad": (
+            jax.vmap(jax.grad(loss, 0), in_axes=(0, None))(vb, p),
+            jax.vmap(jax.grad(rloss, 0), in_axes=(0, None))(vb, p),
+        ),
+        "jit_vmap_jacfwd": (
+            jax.jit(jax.vmap(jax.jacfwd(lambda y: f(y, p))))(vb),
+            jax.vmap(jax.jacfwd(lambda y: ref(y, p)))(vb),
+        ),
+    }
+
+
+CHECKS = [
+    "forward",
+    "jit",
+    "grad_plane",
+    "grad_param",
+    "jit_grad",
+    "jvp_param",
+    "linearize",
+    "jacfwd",
+    "jacrev",
+    "hessian_plane",
+    "hessian_param",
+    "jacrev_jacrev",
+    "jacfwd_jacfwd",
+    "grad3_param",
+    "vmap_plane",
+    "vmap_param",
+    "vmap_grad",
+    "jit_vmap_jacfwd",
+]
+
+_RESULTS = {}
+
+
+def _close(got, want, mode):
+    """``got`` equals ``want`` within 1e-10 (float64) or 2e-4 (float32) of 1 plus the
+    largest magnitude of ``want``: the rounding of a few chained operations of the build
+    and of the reference."""
+    got, want = np.asarray(got, np.float64), np.asarray(want, np.float64)
+    assert got.shape == want.shape
+    tol = 1e-10 if mode == "float64" else 2e-4
+    scale = 1.0 + float(np.max(np.abs(want))) if want.size else 1.0
+    err = float(np.max(np.abs(got - want))) if want.size else 0.0
+    assert err <= tol * scale, f"max abs error {err:.3e} > {tol:.0e} x {scale:.3g}"
+
+
+@pytest.mark.parametrize("check", CHECKS)
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("case", list(CASES))
+@pytest.mark.parametrize("platform", PLATFORMS)
+def test_core_transformations_match_jnp(ops, platform, case, mode, check):
+    """Oracle: the same law written in ``jax.numpy``, and jax's own autodiff of it."""
+    device = _device(platform)
+    key = (platform, case, mode)
+    if key not in _RESULTS:
+        c = CASES[case]
+        K = ops[case]
+        dt = np.float64 if mode == "float64" else np.float32
+        rng = np.random.default_rng(0)
+        with jax.default_device(device):
+            x, p, e = c.make(6, dt, rng)
+            vb = jnp.stack([x * 0.5, x, x * 1.5])
+            pb = jnp.stack([p * 0.5, p * 2.0])
+            f = lambda x, p: c.call(K, x, p, e)  # noqa: E731
+            ref = lambda x, p: c.ref(x, p, e)  # noqa: E731
+            _RESULTS[key] = {
+                name: (np.asarray(a), np.asarray(b))
+                for name, (a, b) in _checks(f, ref, x, p, vb, pb).items()
+            }
+    got, want = _RESULTS[key][check]
+    _close(got, want, mode)
+
+
+@pytest.mark.parametrize("platform", PLATFORMS)
+def test_check_grads_orders_one_and_two(ops, platform):
+    """Oracle: jax's own finite-difference check of the function's derivatives."""
+    from jax.test_util import check_grads
+
+    with jax.default_device(_device(platform)):
+        x, p, e = _drag_make(5, np.float64, np.random.default_rng(1))
+        f = lambda x, p: ops["drag"](x, p, e["t"])  # noqa: E731
+        check_grads(f, (x, p), order=2, modes=("fwd", "rev"))
+
+
+def test_import_hawk_stays_jax_free():
+    code = (
+        "import sys, hawk, hawk.frameworks; "
+        "bad = sorted(m for m in ('jax', 'jaxlib') if m in sys.modules); "
+        "assert not bad, bad"
+    )
+    subprocess.run([sys.executable, "-c", code], check=True)
+
+
+def test_signature_is_read_off_the_kernel(ops):
+    K = ops["drag"]
+    assert K.inputs == ("v", "cd", "terminated")
+    assert K.outputs == ("a",)
+    assert set(K.wrt) == {"v", "cd"}
+    assert not K.finishes_terminated
+    S = ops["step_and_finish"]
+    assert S.outputs == ("k_next", "terminated") and S.finishes_terminated
+
+
+# -- refusals ------------------------------------------------------------------------
+
+
+def test_mixed_float_dtypes_promote_and_others_are_refused(ops):
+    with jax.default_device(_device("cpu")):
+        x, _, e = _drag_make(4, np.float32, np.random.default_rng(0))
+        # a Param follows the sample planes' float mode: cd is copied to float32
+        with pytest.warns(LayoutWarning, match="'cd' is float64; promoted to float32"):
+            ops["drag"](x, jnp.asarray([0.3], jnp.float64), e["t"])
+        # two sample planes: the wider float wins
+        with pytest.warns(LayoutWarning, match="'v' is float32; promoted to float64"):
+            ops["vec_sum"](x, x.astype(jnp.float64))
+        with pytest.raises(TypeError, match="float32 or float64"):
+            ops["vec_sum"](x.astype(jnp.int32), x.astype(jnp.int32))
+
+
+def test_refusals_name_the_users_kernel(ops):
+    x = jnp.ones((3, 4), jnp.float64)
+    with pytest.raises(ValueError) as err:
+        ops["drag"](x[:, :3], 0.3, jnp.zeros(4, bool))
+    assert "'drag'" in str(err.value) or "drag:" in str(err.value)
+    assert "_params" not in str(err.value)
+
+
+def test_a_call_with_a_wrong_argument_is_refused_by_name(ops):
+    x, p, e = _drag_make(4, np.float64, np.random.default_rng(0))
+    with pytest.raises(TypeError, match="takes 3 inputs"):
+        ops["drag"](x, p, e["t"], x)
+    with pytest.raises(TypeError, match="'nope' is not an input"):
+        ops["drag"](x, p, e["t"], nope=x)
+    with pytest.raises(TypeError, match="input 'v' given twice"):
+        ops["drag"](x, p, e["t"], v=x)
+    with pytest.raises(TypeError, match=r"missing input\(s\) \['terminated'\]"):
+        ops["drag"](x, p)
+
+
+def test_a_kernel_reading_an_active_set_is_refused_by_name(tmp_path):
+    """A plain launch binds no index map for an active-set kernel, so the bridge refuses
+    it by what hawk states of the kernel, not by guessing."""
+    from hawk.errors import HawkError
+    from hawk.ext import Guard, Kind
+
+    @hawk.kernel(kind=Kind("jax_refused_active", guard=Guard(active_set=True)))
+    def spring(w: Scalar, a: Param, terminated: Terminated, y: Mutable[Scalar]):
+        y = a * w * w + sqrt(w)
+
+    plain = hawk.deploy(spring, cache_dir=tmp_path)
+    with pytest.raises(HawkError, match="'active_map'.*no value was bound"):
+        plain.bind(w=np.ones(4), a=0.7, terminated=np.zeros(4, bool), y=np.zeros(4))
+    with pytest.raises(HawkError, match="'spring' reads an active set"):
+        hawk_jax.function(spring, cache_dir=tmp_path)
+
+
+# -- the lowering --------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("platform", PLATFORMS)
+def test_lowering_carries_the_recipe_number_and_no_address(ops, tmp_path, platform):
+    """The lowered module names the one handler target and an integer recipe, nothing of
+    where a library or a plan lives."""
+    with jax.default_device(_device(platform)):
+        x, p, e = _drag_make(4, np.float64, np.random.default_rng(0))
+        text = jax.jit(lambda x, p: ops["drag"](x, p, e["t"])).lower(x, p).as_text()
+    assert hawk_jax.TARGET in text and "recipe = " in text
+    assert "0x" not in text and str(tmp_path) not in text and ".so" not in text
+
+
+# -- outputs -------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("platform", PLATFORMS)
+def test_unwritten_outputs_are_zero_on_a_dirtied_allocator(ops, platform):
+    """Oracle: NumPy's formula; a sample the kernel does not write is exactly zero."""
+    n = 1 << 18
+    with jax.default_device(_device(platform)):
+        junk = [jnp.full((3, n), 7.0 + i) for i in range(4)]
+        jax.block_until_ready(junk)
+        del junk
+        x = jnp.ones((3, n))
+        t = jnp.asarray(np.arange(n) % 2 == 1)
+        a = np.asarray(jax.jit(lambda x, t: ops["drag"](x, 0.5, t))(x, t))
+    assert np.all(a[:, 1::2] == 0.0)
+    np.testing.assert_allclose(a[:, 0::2], -0.5 * np.sqrt(3.0))
+
+
+@pytest.mark.parametrize("platform", PLATFORMS)
+def test_a_donated_finished_mask_comes_back_in_place(ops, platform):
+    with jax.default_device(_device(platform)):
+        k = jnp.arange(6.0)
+        t = jnp.asarray([False, True, False, False, False, False])
+        before = t.unsafe_buffer_pointer()
+        f = jax.jit(lambda k, t: ops["step_and_finish"](k, 3.0, t), donate_argnums=1)
+        k_next, done = f(k, t)
+        assert done.unsafe_buffer_pointer() == before
+        np.testing.assert_array_equal(
+            np.asarray(done), [False, True, True, True, True, True]
+        )
+        np.testing.assert_array_equal(
+            np.asarray(k_next), [1.0, 0.0, 3.0, 4.0, 5.0, 6.0]
+        )
+        kept = jnp.asarray([False, True, False, False, False, False])
+        jax.jit(lambda k, t: ops["step_and_finish"](k, 3.0, t))(k, kept)
+        np.testing.assert_array_equal(
+            np.asarray(kept), [False, True, False, False, False, False]
+        )
+
+
+@pytest.mark.gpu
+def test_one_function_per_gpu_coexists(ops):
+    gpus = [d for d in jax.devices() if d.platform in ("gpu", "cuda")]
+    if len(gpus) < 2:
+        pytest.skip("needs two CUDA devices under JAX")
+    results = []
+    for device in (gpus[0], gpus[1], gpus[0]):
+        with jax.default_device(device):
+            x, p, e = _drag_make(4, np.float64, np.random.default_rng(0))
+            results.append(np.asarray(ops["drag"](x, p, e["t"])))
+    np.testing.assert_array_equal(results[0], results[1])
+    np.testing.assert_array_equal(results[0], results[2])
+
+
+# -- carried state, finishing kernels, the user's kernel name -------------------------
+
+
+@hawk.kernel(steps=1)
+def count_up(nstop: Param, terminated: Terminated, k: Mutable[Scalar]):
+    k = k + 1.0
+    terminated = k >= nstop
+
+
+@hawk.kernel
+def finish_plain(
+    k: Scalar, nstop: Param, terminated: Terminated, k_next: Mutable[Scalar]
+):
+    k1 = k + 1.0
+    k_next = k1
+    terminated = k1 >= nstop
+
+
+@pytest.mark.parametrize("platform", PLATFORMS)
+def test_a_carried_state_plane_keeps_its_value_in_a_loop_with_no_where(
+    tmp_path, platform
+):
+    """Oracle: ``k + ceil(stop - k)`` for a counter that adds one a step until it
+    reaches ``stop``, which a loop of 500 steps (or 600, scanned) must reproduce."""
+    from jax import lax
+
+    stop, n = 500.0, 1 << 12
+    k0 = np.random.default_rng(0).uniform(0, 50, n)
+    want = k0 + np.ceil(stop - k0)
+    with jax.default_device(_device(platform)):
+        K = hawk_jax.function(count_up, wrt=(), cache_dir=tmp_path)
+        m0 = jnp.zeros(n, bool)
+
+        def body(c):
+            k, m, i = c
+            k, m = K(stop, m, k)
+            return k, m, i + 1
+
+        loop = jax.jit(
+            lambda k, m: lax.while_loop(lambda c: ~c[1].all(), body, (k, m, 0))
+        )
+        k, m, steps = loop(jnp.asarray(k0), m0)
+        assert bool(m.all()) and int(steps) == 500
+        np.testing.assert_allclose(np.asarray(k), want, atol=1e-9)
+
+        def step(c, _):
+            k, m = c
+            k, m = K(stop, m, k)
+            return (k, m), None
+
+        scanned = jax.jit(lambda k: lax.scan(step, (k, m0), None, length=600)[0])
+        np.testing.assert_array_equal(
+            np.asarray(scanned(jnp.asarray(k0))[0]), np.asarray(k)
+        )
+
+
+@pytest.mark.parametrize("platform", PLATFORMS)
+def test_wrt_empty_wraps_a_state_kernel_forward_only(tmp_path, platform):
+    with jax.default_device(_device(platform)):
+        K = hawk_jax.function(count_up, wrt=(), cache_dir=tmp_path)
+        k, m = jnp.arange(4.0), jnp.zeros(4, bool)
+        np.testing.assert_array_equal(
+            np.asarray(jax.jit(lambda k, m: K(2.5, m, k)[0])(k, m)),
+            [1.0, 2.0, 3.0, 4.0],
+        )
+        batched = jax.vmap(lambda k: K(2.5, m, k)[0])(jnp.stack([k, k + 1]))
+        assert batched.shape == (2, 4)
+        with pytest.raises(NotImplementedError, match="count_up.*forward-only"):
+            jax.grad(lambda k: K(2.5, m, k)[0].sum())(k)
+
+
+@pytest.mark.parametrize("platform", PLATFORMS)
+@pytest.mark.parametrize("jit", [False, True])
+def test_min_cell_is_the_exact_minimum(tmp_path, platform, jit):
+    """Oracle: NumPy's minimum, which has no rounding to bound."""
+    for n in (1, 33, 1000):
+        x = np.random.default_rng(n).uniform(-5, 5, n)
+        with jax.default_device(_device(platform)):
+            K = hawk_jax.function(cell_min, wrt=(), cache_dir=tmp_path)
+            f = jax.jit(K) if jit else K
+            got = np.asarray(f(jnp.asarray(x)))
+            assert got.shape == (1,) and got[0] == x.min()
+            x[n // 2] = -np.inf
+            assert np.asarray(f(jnp.asarray(x)))[0] == -np.inf
+
+
+def test_float64_sum_cell_is_the_finished_sum_of_its_samples(tmp_path):
+    """Oracle: ``math.fsum``. The sum is the door's finished cell; a compensated sum
+    differs from the exact one by at most 2 eps |s| + n eps^2 sum |x|, to which one
+    plain addition per sample (eps sum |x|) is added for the kernel's own arithmetic."""
+    rng = np.random.default_rng(0)
+    big = rng.uniform(1, 2, 500) * 2.0 ** rng.integers(-80, 80, 500)
+    x = np.concatenate([big, -big[::-1]])
+    x[::3] *= 1 + 2.0**-30  # a wide spread, where a plain sum loses most of its digits
+    eps = np.finfo(np.float64).eps
+    exact = math.fsum(x)
+    bound = (
+        eps * np.abs(x).sum() + 2 * eps * abs(exact) + x.size * eps**2 * np.abs(x).sum()
+    )
+    with jax.default_device(_device("cpu")):
+        K = hawk_jax.function(cell_sum, wrt=(), cache_dir=tmp_path)
+        got = np.asarray(K(jnp.asarray(x)))
+    assert got.shape == (1,) and abs(got[0] - exact) <= bound
+
+
+@pytest.mark.parametrize("platform", PLATFORMS)
+def test_grad_through_scan_of_a_finishing_kernel_is_exact(tmp_path, platform):
+    """Oracle: every sample takes one step of ``k + 1`` then holds, so the gradient of
+    the sum of the final values by the start values is one for every sample."""
+    from jax import lax
+
+    stop, n = 500.0, 1 << 10
+    k0 = jnp.asarray(np.random.default_rng(0).uniform(0, 50, n))
+    with jax.default_device(_device(platform)):
+        K = hawk_jax.function(step_and_finish, cache_dir=tmp_path)
+        m0 = jnp.zeros(n, bool)
+
+        def run(k):
+            def step(c, _):
+                k, m = c
+                k_next, m = K(k, stop, m)
+                return (jnp.where(m & (k_next == 0.0), k, k_next), m), None
+
+            return lax.scan(step, (k, m0), None, length=600)[0][0].sum()
+
+        assert float(jax.grad(run)(k0).sum()) == n
+
+
+@pytest.mark.parametrize("platform", PLATFORMS)
+def test_a_finishing_kernel_without_steps_one_runs_and_differentiates(
+    tmp_path, platform
+):
+    with jax.default_device(_device(platform)):
+        K = hawk_jax.function(finish_plain, cache_dir=tmp_path)
+        k, m = jnp.arange(4.0) + 0.5, jnp.zeros(4, bool)
+        k_next, done = K(k, 3.0, m)
+        np.testing.assert_array_equal(np.asarray(k_next), [1.5, 2.5, 3.5, 4.5])
+        np.testing.assert_array_equal(np.asarray(done), [False, False, True, True])
+        np.testing.assert_array_equal(
+            np.asarray(jax.grad(lambda k: K(k, 3.0, m)[0].sum())(k)), np.ones(4)
+        )
+
+
+# -- threads -------------------------------------------------------------------------
+
+
+@pytest.mark.ft
+@pytest.mark.parametrize("platform", PLATFORMS)
+def test_threads_calling_one_function_on_distinct_inputs(ops, platform):
+    device = _device(platform)
+    K = ops["drag"]
+    f = jax.jit(lambda x, p, t: K(x, p, t))
+    errors = []
+
+    def work(i):
+        try:
+            with jax.default_device(device):
+                for j in range(50):
+                    x, p, e = _drag_make(
+                        8, np.float64, np.random.default_rng(100 * i + j)
+                    )
+                    _close(f(x, p, e["t"]), _drag_ref(x, p, e), "float64")
+        except Exception as err:  # noqa: BLE001 - collected and re-raised below
+            errors.append(err)
+
+    threads = [threading.Thread(target=work, args=(i,)) for i in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert not errors, errors[0]
+
+
+@pytest.mark.ft
+@pytest.mark.parametrize("platform", PLATFORMS)
+def test_threads_tracing_a_fresh_kernel_at_a_barrier(tmp_path, platform):
+    device = _device(platform)
+    K = hawk_jax.function(drag, cache_dir=tmp_path)
+    barrier = threading.Barrier(8)
+    errors, prims = [], []
+
+    def work(i):
+        try:
+            with jax.default_device(device):
+                x, p, e = _drag_make(6, np.float64, np.random.default_rng(i))
+                loss = lambda x, p: jnp.sum(K(x, p, e["t"]) ** 2)  # noqa: E731
+                rloss = lambda x, p: jnp.sum(_drag_ref(x, p, e) ** 2)  # noqa: E731
+                barrier.wait()
+                _close(jax.grad(loss, 1)(x, p), jax.grad(rloss, 1)(x, p), "float64")
+                prims.append(
+                    (
+                        id(K.level.slots["jax"]),
+                        id(K.level.derived("jvp")),
+                        id(K.level.derived("vjp")),
+                    )
+                )
+        except Exception as err:  # noqa: BLE001 - collected and re-raised below
+            errors.append(err)
+
+    threads = [threading.Thread(target=work, args=(i,)) for i in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert not errors, errors[0]
+    assert len(set(prims)) == 1
+
+
+# -- carried state under vmap and in reverse -----------------------------------------
+
+N_OSC, DT = 512, 0.01
+
+
+@hawk.kernel(steps=1)
+def osc(
+    dt: Param,
+    c: Param,
+    t_final: Scalar,
+    terminated: Terminated,
+    x: Mutable[Scalar],
+    v: Mutable[Scalar],
+    t: Mutable[Scalar],
+):
+    vn = v - dt * (x + c * v)
+    x = x + dt * v
+    v = vn
+    tn = t + dt
+    t = tn
+    terminated = tn >= t_final
+
+
+def _osc_start():
+    n = N_OSC
+    return (
+        jnp.linspace(0.5, 1.5, n),
+        jnp.linspace(-0.2, 0.3, n),
+        jnp.zeros(n),
+        jnp.zeros(n, bool),
+        jnp.linspace(0.5, 2.0, n),
+    )
+
+
+def _osc_advance(K, c, s, tf):
+    x, v, t, done = s
+    t, v, x, done = K(DT, c, tf, done, x, v, t)  # outputs are t, v, x, terminated
+    return x, v, t, done
+
+
+@pytest.mark.parametrize("platform", PLATFORMS)
+def test_vmap_of_two_steps_carries_the_state(tmp_path, platform):
+    """Oracle: two steps of ``dt`` advance every unfinished sample's time to ``2 dt``."""
+    drags = jnp.linspace(0.0, 1.5, 4)
+    with jax.default_device(_device(platform)):
+        K = hawk_jax.function(osc, cache_dir=tmp_path)
+        x, v, t, done, tf = _osc_start()
+
+        def two(c):
+            s = (x, v, t, done)
+            for _ in range(2):
+                s = _osc_advance(K, c, s, tf)
+            return s[2]
+
+        got = np.asarray(jax.jit(jax.vmap(two))(drags))
+        assert got.shape == (4, N_OSC)
+        np.testing.assert_array_equal(got, np.full((4, N_OSC), 2 * DT))
+
+
+@pytest.mark.parametrize("platform", PLATFORMS)
+def test_vmap_of_a_capped_while_finishes(tmp_path, platform):
+    """Oracle: ``t_final / dt`` steps finish a sample; the slowest ends at 2.0 / 0.01."""
+    drags = jnp.linspace(0.0, 1.5, 4)
+    with jax.default_device(_device(platform)):
+        K = hawk_jax.function(osc, cache_dir=tmp_path)
+        x, v, t, done, tf = _osc_start()
+
+        def one(c):
+            def cond(s):
+                return ~jnp.all(s[0][3]) & (s[1] < 400)
+
+            s, k = jax.lax.while_loop(
+                cond,
+                lambda s: (_osc_advance(K, c, s[0], tf), s[1] + 1),
+                ((x, v, t, done), 0),
+            )
+            return s[3].sum(), k
+
+        finished, steps = jax.jit(jax.vmap(one))(drags)
+        np.testing.assert_array_equal(np.asarray(finished), np.full(4, N_OSC))
+        assert np.all(np.abs(np.asarray(steps) - 200) <= 1)
+
+
+def _osc_rollout(K, steps, tf):
+    """``x`` after ``steps`` steps of ``osc`` as a function of ``(c, x0, v0)``."""
+    n = tf.shape[0]
+    t0, done0 = jnp.zeros(n), jnp.zeros(n, bool)
+
+    def run(c, x0, v0):
+        x, v, t, done = x0, v0, t0, done0
+        for _ in range(steps):
+            t, v, x, done = K(DT, c, tf, done, x, v, t)
+        return x
+
+    return run
+
+
+@pytest.mark.parametrize("platform", PLATFORMS)
+@pytest.mark.parametrize("finishing", [False, True], ids=["live", "terminated"])
+def test_forward_mode_of_a_carried_state_kernel_matches_differences_and_reverse(
+    tmp_path, platform, finishing
+):
+    """Oracle: a central finite difference (step 1e-6) of the rollout for the tangent;
+    reverse mode against forward mode for the Jacobians, to the rounding of a few
+    chained steps."""
+    n = 6
+    # finishing: samples 0-1 finish after step 1, 2-3 after step 2, the rest never
+    tf = (
+        jnp.asarray([0.005, 0.005, 0.015, 0.015, 5.0, 5.0])
+        if finishing
+        else jnp.full(n, 5.0)
+    )
+    x0, v0 = jnp.linspace(0.5, 1.5, n), jnp.linspace(-0.2, 0.3, n)
+    c = jnp.asarray([0.3])
+    with jax.default_device(_device(platform)):
+        K = hawk_jax.function(osc, cache_dir=tmp_path)
+        run = _osc_rollout(K, 4, tf)
+        f = lambda x: run(c, x, v0)  # noqa: E731
+        tx = jnp.linspace(1.0, 2.0, n)
+        out, tan = jax.jvp(f, (x0,), (tx,))
+        eps = 1e-6
+        diff = (f(x0 + eps * tx) - f(x0 - eps * tx)) / (2 * eps)
+        np.testing.assert_allclose(np.asarray(tan), np.asarray(diff), atol=1e-8)
+        fwd, rev = jax.jacfwd(f)(x0), jax.jacrev(f)(x0)
+        np.testing.assert_allclose(np.asarray(fwd), np.asarray(rev), atol=1e-12)
+        g = lambda cc: run(cc, x0, v0)  # noqa: E731
+        np.testing.assert_allclose(
+            np.asarray(jax.jit(jax.jacfwd(g))(c)),
+            np.asarray(jax.jacrev(g)(c)),
+            atol=1e-12,
+        )
+        if finishing:
+            # a sample finished after step 1 ran ONE step: dx/dx0 = 1 + dt * (dv/dx0 = 0)
+            np.testing.assert_allclose(np.asarray(jnp.diag(fwd))[:2], 1.0, atol=1e-14)
+            assert np.asarray(jnp.diag(fwd))[4] != 1.0
+
+
+# the plane gradients of the loss below, from an earlier reverse pass of the same kernel
+_OSC_GRAD_X0 = [
+    0.986,
+    1.3880000000000001,
+    1.7796700180000002,
+    2.1835836226000005,
+    2.572987863442422,
+    2.9804674789531442,
+]
+_OSC_GRAD_V0 = [
+    1.00696,
+    1.01098,
+    1.0298514054,
+    1.03791836678,
+    1.0915509991095553,
+    1.1077850773265565,
+]
+
+
+@pytest.mark.parametrize("platform", PLATFORMS)
+def test_reverse_of_a_carried_state_kernel_with_samples_finishing_at_different_steps(
+    tmp_path, platform
+):
+    """Oracle: the plane gradients are the values the loss's closed form gives (a
+    sample finished after step ``s`` ran ``s`` steps), within a few ulp; the ``Param``
+    gradient is the central difference of the loss (step 1e-6)."""
+    tf = jnp.asarray([0.005, 0.005, 0.015, 0.015, 5.0, 5.0])
+    x0, v0, c = (
+        jnp.linspace(0.5, 1.5, 6),
+        jnp.linspace(-0.2, 0.3, 6),
+        jnp.asarray([0.3]),
+    )
+    with jax.default_device(_device(platform)):
+        K = hawk_jax.function(osc, cache_dir=tmp_path)
+
+        def loss(c, x, v):
+            n = 6
+            t, d = jnp.zeros(n), jnp.zeros(n, bool)
+            for _ in range(4):
+                t, v, x, d = K(DT, c, tf, d, x, v, t)
+            return (x * x + v).sum()
+
+        gc, gx, gv = jax.grad(loss, (0, 1, 2))(c, x0, v0)
+        np.testing.assert_allclose(np.asarray(gx), _OSC_GRAD_X0, rtol=1e-14)
+        np.testing.assert_allclose(np.asarray(gv), _OSC_GRAD_V0, rtol=1e-14)
+        eps = 1e-6
+        fd = (loss(c + eps, x0, v0) - loss(c - eps, x0, v0)) / (2 * eps)
+        np.testing.assert_allclose(np.asarray(gc), [float(fd)], rtol=1e-6)
+
+
+# -- a batch of Param values under vmap: one launch over n * B samples ----------------
+
+
+def _hawk_primitives(f, *args):
+    """The names of the bridge's primitives and whether a ``scan``/``while`` loop is in
+    ``f``'s jaxpr."""
+    import re
+
+    text = str(jax.make_jaxpr(f)(*args))
+    return re.findall(r"hawk_\w+", text), ("scan" in text or "while" in text)
+
+
+@pytest.mark.parametrize("platform", PLATFORMS)
+def test_vmap_over_a_param_is_one_launch_equal_to_the_loop(tmp_path, platform):
+    """Oracle: the same function called once per entry; the gradient also against a
+    central difference (step 1e-6)."""
+    x, gs = jnp.linspace(0.1, 1.0, 7), jnp.asarray([0.5, 1.5, -0.8])
+    with jax.default_device(_device(platform)):
+        K = hawk_jax.function(drag, cache_dir=tmp_path)
+        m = jnp.zeros(7, bool)
+        f = lambda c: K(jnp.stack([x, x * 2, x * 3]), c.reshape(1), m)  # noqa: E731
+        got = jax.vmap(f)(gs)
+        loop = jnp.stack([f(c) for c in gs])
+        assert got.shape == (3, 3, 7)
+        np.testing.assert_array_equal(np.asarray(got), np.asarray(loop))
+        names, looped = _hawk_primitives(jax.vmap(f), gs)
+        assert names == ["hawk_drag_params_cells"] and not looped
+        loss = lambda c: (f(c) ** 2).sum()  # noqa: E731
+        # the entry's gradient sums its samples in the kernel's scatter, the loop's in the
+        # finished cell: the same terms, a different order
+        np.testing.assert_allclose(
+            np.asarray(jax.vmap(jax.grad(loss))(gs)),
+            np.asarray(jnp.stack([jax.grad(loss)(c) for c in gs])),
+            rtol=1e-13,
+        )
+        eps = 1e-6
+        fd = (jax.vmap(loss)(gs + eps) - jax.vmap(loss)(gs - eps)) / (2 * eps)
+        np.testing.assert_allclose(
+            np.asarray(jax.vmap(jax.grad(loss))(gs)), np.asarray(fd), rtol=1e-6
+        )
+        np.testing.assert_allclose(
+            np.asarray(jax.vmap(jax.jacfwd(loss))(gs)),
+            np.asarray(jax.vmap(jax.grad(loss))(gs)),
+            rtol=1e-13,
+        )
+
+
+@pytest.mark.parametrize("platform", PLATFORMS)
+def test_jacrev_over_planes_of_a_kernel_with_a_param_is_one_launch(tmp_path, platform):
+    """The reverse Jacobian maps the vjp over cotangents; the ``Param``'s gradient is one
+    entry per cotangent, not a loop. Oracle: the forward Jacobian."""
+    x = jnp.asarray(np.random.default_rng(0).uniform(0.5, 1.5, (3, 6)))
+    with jax.default_device(_device(platform)):
+        K = hawk_jax.function(drag, cache_dir=tmp_path)
+        m = jnp.zeros(6, bool)
+        f = lambda v: K(v, jnp.asarray([0.05]), m)  # noqa: E731
+        _, looped = _hawk_primitives(jax.jacrev(f), x)
+        assert not looped
+        np.testing.assert_allclose(
+            np.asarray(jax.jacrev(f)(x)),
+            np.asarray(jax.jacfwd(f)(x)),
+            rtol=1e-12,
+            atol=1e-14,
+        )
+
+
+@pytest.mark.parametrize("platform", PLATFORMS)
+def test_vmap_over_a_param_of_a_carried_state_kernel_with_finished_samples(
+    tmp_path, platform
+):
+    """Oracle: the loop of one call per entry, and a central difference (step 1e-6)."""
+    tf = jnp.asarray([0.005, 0.005, 0.015, 0.015, 5.0, 5.0])
+    x0, v0 = jnp.linspace(0.5, 1.5, 6), jnp.linspace(-0.2, 0.3, 6)
+    cs = jnp.asarray([0.3, 0.0, 1.2])
+    with jax.default_device(_device(platform)):
+        K = hawk_jax.function(osc, cache_dir=tmp_path)
+
+        def loss(c):
+            x, v, t, done = x0, v0, jnp.zeros(6), jnp.zeros(6, bool)
+            for _ in range(4):
+                t, v, x, done = K(DT, c.reshape(1), tf, done, x, v, t)
+            return (x * x + v).sum()
+
+        np.testing.assert_array_equal(
+            np.asarray(jax.vmap(loss)(cs)), np.asarray(jnp.stack([loss(c) for c in cs]))
+        )
+        grads = np.asarray(jax.vmap(jax.grad(loss))(cs))
+        np.testing.assert_allclose(
+            grads, np.asarray(jnp.stack([jax.grad(loss)(c) for c in cs])), rtol=1e-13
+        )
+        eps = 1e-6
+        np.testing.assert_allclose(
+            grads,
+            np.asarray(
+                (jax.vmap(loss)(cs + eps) - jax.vmap(loss)(cs - eps)) / (2 * eps)
+            ),
+            rtol=1e-6,
+        )
+        np.testing.assert_allclose(
+            np.asarray(jax.vmap(jax.jacfwd(loss))(cs)), grads, rtol=1e-13
+        )
+        names, looped = _hawk_primitives(jax.vmap(loss), cs)
+        assert set(names) == {"hawk_osc_params_cells"} and not looped
+
+
+def test_vmap_over_a_param_of_a_kernel_with_cells_keeps_the_loop(tmp_path):
+    """Oracle: the loop of one call per entry."""
+
+    @hawk.kernel
+    def scaled_sum(x: Scalar, k: Param, t: Mutable[Scalar]):
+        t = hawk.sum(k * x)
+
+    x, ks = jnp.linspace(0.1, 1.0, 9), jnp.asarray([0.5, 1.5, -0.8])
+    with jax.default_device(_device("cpu")):
+        K = hawk_jax.function(scaled_sum, cache_dir=tmp_path)
+        f = lambda k: K(x, k.reshape(1))  # noqa: E731
+        np.testing.assert_array_equal(
+            np.asarray(jax.vmap(f)(ks)), np.asarray(jnp.stack([f(k) for k in ks]))
+        )
+        names, looped = _hawk_primitives(jax.vmap(f), ks)
+        assert names == ["hawk_scaled_sum_params"] and looped
+
+
+@pytest.mark.parametrize("platform", PLATFORMS)
+def test_outputs_follow_the_kernels_slot_order_not_the_declaration(tmp_path, platform):
+    with jax.default_device(_device(platform)):
+        K = hawk_jax.function(osc, cache_dir=tmp_path)
+        assert K.outputs == ("t", "v", "x", "terminated")
+
+
+def test_a_second_process_with_the_same_build_folder_runs_the_same_function(tmp_path):
+    """Recipe numbers are per process, so a compilation cache shared by processes stays
+    right: each process lowers the function itself and registers its own recipe. Oracle:
+    the closed form of the kernel, in both processes."""
+    script = tmp_path / "child.py"
+    script.write_text(
+        textwrap.dedent(
+            """
+            import sys
+            import jax
+            jax.config.update("jax_enable_x64", True)
+            import jax.numpy as jnp
+            import numpy as np
+            import hawk
+            from hawk import Mutable, Param, Terminated, Vector
+            from hawk.math import dot, sqrt
+            from hawk.frameworks import jax as hj
+
+            @hawk.kernel
+            def drag(v: Vector[3], cd: Param, terminated: Terminated, a: Mutable[Vector[3]]):
+                a = -cd * sqrt(dot(v, v)) * v
+
+            jax.config.update("jax_compilation_cache_dir", sys.argv[2])
+            jax.config.update("jax_persistent_cache_min_compile_time_secs", 0)
+            jax.config.update("jax_persistent_cache_min_entry_size_bytes", 0)
+            K = hj.function(drag, cache_dir=sys.argv[1])
+            got = jax.jit(lambda v, cd, t: K(v, cd, t))(
+                jnp.ones((3, 4)), jnp.asarray([0.5]), jnp.zeros(4, bool)
+            )
+            assert np.allclose(got, -0.5 * np.sqrt(3.0)), got
+            print("OK")
+            """
+        )
+    )
+    builds, xla = tmp_path / "build", tmp_path / "xla"
+    env = dict(os.environ, JAX_PLATFORMS="cpu")
+    for _ in range(2):
+        run = subprocess.run(
+            [sys.executable, str(script), str(builds), str(xla)],
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=600,
+        )
+        assert run.returncode == 0 and "OK" in run.stdout, run.stdout + run.stderr
+        assert run.stderr == "", (
+            run.stderr
+        )  # a clean exit: every recipe freed before its plan
+    assert sorted(os.listdir(xla))  # the compilation cache was written and read
+
+
+# -- rows left, each with its reason --------------------------------------------------
+
+GAP_8 = (
+    "a plain launch of an active-set kernel does not bind its index map (hawk refuses it "
+    "with 'argument active_map ... no value was bound'), so the bridge refuses such a "
+    "kernel by name; the rows that ran an active-set kernel through the bridge wait for "
+    "hawk to bind it"
+)
+
+
+@pytest.mark.skip(reason=GAP_8)
+def test_an_active_set_kernel_runs_every_sample_and_differentiates():
+    """Left: the old row; oracle would be NumPy's ``a * w * w + sqrt(w)`` and its
+    derivatives ``2 a w + 0.5 / sqrt(w)`` and ``sum(w * w)``."""
+
+
+@pytest.mark.skip(
+    reason="the old row ran hawk.until_done over jax arrays through a runner's compaction; "
+    "a runner writes its planes in place and jax arrays are read-only (see the refusal "
+    "pinned below), so a jax caller gives it numpy arrays or runs the loop in jax"
+)
+def test_until_done_compacts_on_jax_arrays_outside_jit():
+    """Left: the property that a runner writes jax's buffers cannot hold."""
+
+
+# -- the four properties of a jax array crossing into a plan ---------------------------
+#
+# These are hawk's own: an array crosses by DLPack and nothing else. They stand here
+# because they are what a jax caller relies on when a plan, not the bridge, takes its
+# arrays.
+
+
+def _vec_plan(tmp_path):
+    return hawk.deploy(vec_sum, cache_dir=tmp_path)
+
+
+def test_a_jax_input_is_bound_in_place_and_not_copied(tmp_path):
+    """The plan's plane over a host jax array is that array's own memory (oracle: the
+    buffer address jax states), and the launch reads it."""
+    from hawk import _place
+
+    with jax.default_device(_device("cpu")):
+        v = jnp.arange(15.0).reshape(3, 5)
+        w = v * 2.0
+        bound = _vec_plan(tmp_path).bind(v=v, w=w, a=np.zeros((3, 5)))
+        assert bound.views["v"] is v
+        plane = _place.wrap(bound.door, v)
+        seen = _place.read(bound.door, plane, _place.HOST)
+        assert seen.__array_interface__["data"][0] == v.unsafe_buffer_pointer()
+        bound.launch()
+        np.testing.assert_array_equal(bound.planes["a"], np.asarray(v) * 3.0)
+        bound.close()
+
+
+def test_a_write_to_a_read_only_jax_array_is_refused_by_name(tmp_path):
+    """Oracle: the array is unchanged and the refusal names the plane and the cause."""
+    from hawk.errors import HawkError
+
+    with jax.default_device(_device("cpu")):
+        v = jnp.arange(15.0).reshape(3, 5)
+        out = jnp.full((3, 5), 5.0)
+        with pytest.raises(HawkError, match=r"argument 'a'.*writable.*read-only"):
+            _vec_plan(tmp_path).bind(v=v, w=v, a=out)
+        assert np.all(np.asarray(out) == 5.0)
+
+
+def test_a_result_the_plan_makes_is_its_own_memory_and_a_second_call_makes_another(
+    tmp_path,
+):
+    """A plane left out is made by the plan: not the input's memory, and distinct per call."""
+    with jax.default_device(_device("cpu")):
+        v = jnp.arange(15.0).reshape(3, 5)
+        plan = _vec_plan(tmp_path)
+        first, second = plan(v, v), plan(v, v)
+        address = lambda a: a.__array_interface__["data"][0]  # noqa: E731
+        assert address(first) not in (v.unsafe_buffer_pointer(), address(second))
+        np.testing.assert_array_equal(first, np.asarray(v) * 2.0)
+        np.testing.assert_array_equal(np.asarray(v), np.arange(15.0).reshape(3, 5))
+
+
+@pytest.mark.gpu
+def test_a_device_jax_input_is_bound_in_place_and_the_result_is_the_callers_library(
+    tmp_path,
+):
+    """Oracle: the buffer address jax states for the input; the result is read by the
+    library the input comes from, and holds ``2 v``."""
+    from hawk import _place
+
+    device = _device("cuda")
+    v = jax.device_put(np.arange(15.0).reshape(3, 5), device)
+    plan = _vec_plan(tmp_path)
+    bound = plan.bind(v=v, w=v, a=hawk.asarray(np.zeros((3, 5)), device="cuda:0"))
+    assert _place.device_of(v) == _place.device_of(bound.views["a"])
+    bound.close()
+    result = plan(v, v)
+    assert (
+        isinstance(result, jax.Array)
+        and result.unsafe_buffer_pointer() != v.unsafe_buffer_pointer()
+    )
+    np.testing.assert_array_equal(np.asarray(result), np.asarray(v) * 2.0)
+
+
+@pytest.mark.gpu
+def test_a_launch_waits_for_the_producers_pending_work_on_the_device(tmp_path):
+    """A jax computation still running on the device is waited for by the stream the plan
+    adopts, not by the host: the values read are the finished ones. Oracle: the same
+    computation read back after a host wait."""
+    device = _device("cuda")
+    with jax.default_device(device):
+        m = jnp.asarray(np.random.default_rng(0).normal(size=(2048, 2048)), jnp.float32)
+        busy = (m @ m @ m @ m)[:3, :5].astype(
+            jnp.float64
+        )  # asynchronous: not yet waited for
+        plan = _vec_plan(tmp_path)
+        result = plan(busy, busy)
+        want = np.asarray(busy) * 2.0
+        np.testing.assert_array_equal(np.asarray(result), want)
+
+
+def test_a_promotion_copy_can_be_made_an_error_by_a_filter(ops):
+    """A promotion warning is a filterable warning of its own class: an error filter makes
+    the copy an error before anything runs."""
+    with jax.default_device(_device("cpu")):
+        x, _, e = _drag_make(4, np.float32, np.random.default_rng(0))
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", LayoutWarning)
+            with pytest.raises(LayoutWarning, match="promoted to float32"):
+                ops["drag"](x, jnp.asarray([0.3], jnp.float64), e["t"])

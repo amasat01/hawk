@@ -157,6 +157,15 @@ def test_the_tower_deploys_every_level_with_its_options():
     )
 
 
+def test_the_tower_builds_every_level_under_its_cache_folder(tmp_path):
+    # the folder reaches the root and each derived level: every library the tower loads
+    # sits under it
+    root = Level(promote(dep.axpb), cache_dir=tmp_path)
+    for level in (root, root.derived("vjp"), root.derived("jvp")):
+        assert level.cache_dir == tmp_path
+        assert tmp_path in level.plan("float64").kernel.path.parents
+
+
 def test_a_finished_sample_passes_its_adjoint_and_a_live_one_takes_the_step():
     mask = np.array([True, False, True])
     bar_next, jt = np.array([1.0, 2.0, 3.0]), np.array([10.0, 20.0, 30.0])

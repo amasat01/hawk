@@ -56,6 +56,8 @@ class Level:
     :ivar options: the target options of the build (``{"<target id>.<key>": value}``,
         as :func:`hawk.deploy` takes them), one value for the whole tower: every
         derived level inherits it.
+    :ivar cache_dir: where the build of every level of the tower is kept (``None``: hawk's
+        default folder), one value for the whole tower like :attr:`options`.
     :ivar slots: framework-owned per-level state (a primitive, an autograd function).
     :ivar derivative: the hawk derivative this level was built from (``None`` for the
         primal): its gradient, cotangent and next-value relations.
@@ -71,6 +73,7 @@ class Level:
         who="hawk.frameworks",
         label=None,
         options=None,
+        cache_dir=None,
     ):
         """``kernel`` is read as it stands: promote its ``Param`` first
         (:func:`~hawk.frameworks._kernel_planes.promote`) for a bridge to bind it."""
@@ -81,6 +84,7 @@ class Level:
         self.base = base
         self.who = who
         self.options = options
+        self.cache_dir = cache_dir
         self.chain = (base.chain if base is not None else ()) + (kernel,)
         self.sig = Signature(kernel, primals=self.chain[:-1], who=who, label=self.label)
         self._wrt = None if wrt is None else tuple(wrt)
@@ -151,6 +155,7 @@ class Level:
                     base=self,
                     who=self.who,
                     options=self.options,
+                    cache_dir=self.cache_dir,
                     label=f"{self.label}_{which}",
                 )
                 if alone:
@@ -178,6 +183,7 @@ class Level:
                     base=self,
                     who=self.who,
                     options=self.options,
+                    cache_dir=self.cache_dir,
                     label=f"{self.label}_step_vjp",
                 )
                 level.derivative = derived
@@ -222,6 +228,7 @@ class Level:
                     who=self.who,
                     label=self.label,
                     options=self.options,
+                    cache_dir=self.cache_dir,
                 )
                 level._wrt = tuple(n for n in self.wrt if n in level.wrt)
                 level.cell_source = lambda _me, root=self: _twin_step(root)
@@ -277,7 +284,11 @@ class Level:
                 import hawk
 
                 plan = hawk.deploy(
-                    self.kernel, targets=targets, scalar_type=mode, options=self.options
+                    self.kernel,
+                    targets=targets,
+                    scalar_type=mode,
+                    options=self.options,
+                    cache_dir=self.cache_dir,
                 )
                 made = set(plan.kernel.output_names())
                 stated = set(self.sig.outputs) - {self.sig.terminated}
@@ -307,6 +318,7 @@ def per_cell_source(declared):
             who=level.who,
             label=level.label,
             options=level.options,
+            cache_dir=level.cache_dir,
         )
         twin._wrt = tuple(n for n in level.wrt if n in twin.sig.inputs)
         return twin
