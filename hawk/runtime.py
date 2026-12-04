@@ -186,6 +186,14 @@ class LoadedKernel:
         #: the cell planes of a kernel in stages that hawk makes zeroed when the caller binds none
         self._filled = _cells_hawk_fills(self.declared)
 
+    @property
+    def derivative(self) -> MappingProxyType | None:
+        """The derivative record of a kernel built as a derivative, read-only: its ``kind`` (``"vjp"`` or ``"jvp"``), the
+        inputs ``wrt``, the ``primal`` kernel it is the derivative of and the ``primal_unit`` when that kernel lives in
+        another bundle. ``None`` for a kernel that is no derivative."""
+        record = self.sidecar.get("derivative")
+        return None if record is None else MappingProxyType(dict(record))
+
     def unit_on(self, door):
         """The unit loaded through ``door``, once for each door: a plan runs on the door of the place its planes live in. A unit
         the library built for the other kind of memory is refused by the door, by name."""

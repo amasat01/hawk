@@ -19,6 +19,7 @@ import numpy as np
 import pytest
 from conftest import sidecar_of
 
+import hawk
 from hawk import Kernel
 from hawk.artifact import build_bundle
 from hawk.diff import vjp
@@ -98,41 +99,30 @@ def test_a_wrong_primal_unit_digest_is_refused_by_the_consumer_naming_it(
                          other_bundles={primal_bundle.digest: primal_bundle})
 
 
-@pytest.mark.gpu
-def test_eagle_loads_both_units_and_the_consumer_resolves_the_reference(
+def test_both_units_load_and_the_consumer_resolves_the_reference(
     tmp_path, cache_dir
 ):
-    """The end-to-end proof (this file's GPU-touching row, CUDA_VISIBLE_
-    DEVICES=0): TWO independent manifests, each self-sufficient (``eagle.
-    registry.load_manifest`` reads a sidecar's ``derivative`` in isolation —
-    ``eagle.roles.parse_derivative`` never asks whether a bundle's members
-    agree on anything about it, this file's docstring's point made
-    concrete), and a consumer holding both loaded units can walk the
-    back-reference straight to the primal's own sidecar. The primal still
-    PLANS and RUNS through ``eagle.plan`` exactly as it would with no
-    derivative sibling at all -- the reference is metadata a consumer may
-    resolve, never a load-time coupling between the two units."""
-    import eagle.exec as eexec
-    from eagle import plan as eplan
-
-    primal_bundle = _primal_bundle(tmp_path, cache_dir, targets=("cuda", "host"))
+    """Two bundles, each loaded on its own: the derivative states the digest
+    of the unit its primal lives in, a consumer holding both walks that
+    reference to the primal's own sidecar, and the primal plans and runs as
+    it does with no derivative anywhere; the reference is the NumPy value of
+    the kernel. The record is what a consumer may resolve, never a coupling
+    between the two units at load."""
+    primal_bundle = _primal_bundle(tmp_path, cache_dir)
     vjp_kernel = _vjp_kernel(primal_unit=primal_bundle.digest)
-    vjp_bundle = build_bundle([vjp_kernel], tmp_path / "vjp",
-                              targets=("cuda", "host"), cache_dir=cache_dir)
+    vjp_bundle = build_bundle([vjp_kernel], tmp_path / "vjp", targets=("host",),
+                              cache_dir=cache_dir)
 
-    reg_primal = L.load_bundle(primal_bundle.directory)
-    reg_vjp = L.load_bundle(vjp_bundle.directory)
-    assert reg_primal["gather"].derivative is None
-    assert reg_vjp["gather_vjp"].derivative["primal_unit"] == primal_bundle.digest
+    primal = hawk.load(primal_bundle.directory, "gather")
+    derived = hawk.load(vjp_bundle.directory, "gather_vjp")
+    assert primal.derivative is None
+    assert derived.derivative["primal_unit"] == primal_bundle.digest
 
-    vjp_sc = sidecar_of(vjp_bundle, "gather_vjp")
-    resolved_sc = L.resolve_primal(vjp_sc, own_bundle=vjp_bundle,
+    resolved_sc = L.resolve_primal(derived.sidecar, own_bundle=vjp_bundle,
                                    other_bundles={primal_bundle.digest: primal_bundle})
     assert resolved_sc["kernel"] == "gather"
 
-    primal_sc = sidecar_of(primal_bundle, "gather")
-    plugin = L.host_plugin(primal_bundle.directory, "gather", primal_sc)
     table = np.arange(8, dtype=float) * 3.0
     where = ((np.arange(8) * 7 + 3) % 8).astype(np.int64)
-    got = eplan.plan(plugin, structure=eexec.HostTeam).run(table=table, where=where)
+    got = hawk.plan(primal).run(table=table, where=where)
     np.testing.assert_allclose(np.asarray(got), D.ref_gather(table, where))
