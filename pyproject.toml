@@ -53,9 +53,10 @@ classifiers = [
 # (`hawk.compile.payload.current_payload()`), added the day the code that
 # uses it landed rather than pre-declared ahead of it.
 # raptor-core, aether-dsc, raptor-hawk and raptor-eagle share one version from 0.7.0; aether-dsc
-# 0.7.2 brings the team linear-algebra headers, keyed block sums and the QR solve hawk emits.
+# 0.7.2 brings the team linear-algebra headers, keyed block sums and the QR solve hawk emits;
+# 0.7.6 the warp-shuffle header a banded reduction over samples includes.
 # numpy: hawk never imports it, but the host route and every example pass NumPy arrays
-dependencies = ["aether-dsc>=0.7.5,<0.8", "raptor-core>=0.7.5,<0.8", "numpy>=1.26"]
+dependencies = ["aether-dsc>=0.7.6,<0.8", "raptor-core>=0.7.5,<0.8", "numpy>=1.26"]
 
 [project.optional-dependencies]
 # numpy is a TEST dependency only: the finite-difference row evaluates a
