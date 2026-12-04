@@ -144,19 +144,19 @@ def test_the_class_predicts_the_placement(built, bundle_name, kernel, kw, _want)
 @pytest.mark.gpu
 def test_the_class_predicts_the_placement_on_the_device_structure(built, bundle_name, kernel, kw, _want):
     """Predicts the placement on the device structure: a split of a body that writes across samples is refused by name, any
-    other class is not refused by the placement rule. Bound as the host row binds it."""
+    other class is not refused by the placement rule. The arrays of the host row are bound in device memory."""
     bundle = built[bundle_name]
     split = hawk.plan(hawk.load(bundle.directory, kernel), hawk.DeviceKernel, npartitions=K)
     if sidecar_of(bundle, kernel)["exec_access"] == "cross_sample_write":
         with pytest.raises(HawkError) as excinfo:
-            split.run(**kw)
+            split.run(**_on_device(kw, sidecar_of(bundle, kernel)))
         message = str(excinfo.value)
         assert "F-e" in message and "cross_sample_write" in message, (
             f"the refusal must name the rule (I3): {message}"
         )
     else:
         try:
-            split.run(**kw)
+            split.run(**_on_device(kw, sidecar_of(bundle, kernel)))
         except HawkError as refusal:
             assert "F-e" not in str(refusal), f"a class that may be split was refused by the placement rule: {refusal}"
 
@@ -224,8 +224,9 @@ def test_a_split_run_agrees_with_the_whole_run_as_the_class_promises(
         return
 
     for structure in (hawk.HostTeam, hawk.DeviceKernel):
-        whole = hawk.plan(loaded, structure, npartitions=1).run(**kw)
-        split = hawk.plan(loaded, structure, npartitions=K).run(**kw)
+        place = (lambda row: _on_device(row, sidecar)) if structure is hawk.DeviceKernel else dict
+        whole = _read(hawk.plan(loaded, structure, npartitions=1).run(**place(kw)))
+        split = _read(hawk.plan(loaded, structure, npartitions=K).run(**place(kw)))
         what = f"{kernel} under {structure.name}: whole vs {K} partitions"
         if access == "mapreduce":
             a = _folded(sidecar["exec_op"], np.asarray(whole).ravel().tolist())
@@ -242,6 +243,25 @@ def test_a_split_run_agrees_with_the_whole_run_as_the_class_promises(
                     f"{what}: a {access!r} body is BIT-invariant under partitioning "
                     "(EC-I2); it is not"
                 )
+
+
+def _on_device(kw, sidecar):
+    """The arguments of a row with every array copied into device memory: hawk's own array, and for a matrix plane, which is
+    bound through the array's reshape, an array of the device array library."""
+    import cupy
+
+    shapes = sidecar.get("slot_shapes") or {}
+    return {k: v if not isinstance(v, np.ndarray)
+            else cupy.asarray(v) if len(shapes.get(k) or ()) > 1
+            else hawk.asarray(v, device="cuda:0")
+            for k, v in kw.items()}
+
+
+def _read(result):
+    """What a run returned, as host arrays."""
+    if isinstance(result, dict):
+        return {k: hawk.to_numpy(v) for k, v in result.items()}
+    return hawk.to_numpy(result)
 
 
 def _tuple(value):
