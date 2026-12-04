@@ -32,6 +32,7 @@
     X(eg_unit_load)                                                                                \
     X(eg_unit_free)                                                                                \
     X(eg_unit_made_slots)                                                                          \
+    X(eg_unit_slot_names)                                                                          \
     X(eg_plane_wrap)                                                                               \
     X(eg_plane_free)                                                                               \
     X(eg_plan_new)                                                                                 \
@@ -664,6 +665,35 @@ static PyObject* m_unit_made_slots(PyObject* self, PyObject* args)
         PyTuple_SetItem(made, i, PyLong_FromLong(slots[i]));
     PyMem_Free(slots);
     return made;
+}
+
+/* unit_slot_names(unit): the names of the unit's slots in slot order (the index
+ * of a slot in bind and in unit_made_slots), as a tuple of str. */
+static PyObject* m_unit_slot_names(PyObject* self, PyObject* args)
+{
+    Door* d = (Door*)self;
+    PyObject* ounit;
+    void* unit;
+    int32_t n = 0;
+    if (!PyArg_ParseTuple(args, "O", &ounit) || !door_ready(d)
+        || handle_ptr(d, ounit, KIND_UNIT, &unit) < 0
+        || door_check(d, d->fn.eg_unit_slot_names(d->ctx, unit, 0, NULL, &n))
+            < 0)
+        return NULL;
+    const char** names = n > 0 ? PyMem_Malloc((size_t)n * sizeof *names) : NULL;
+    if (n > 0 && !names)
+        return PyErr_NoMemory();
+    if (n > 0
+        && door_check(d, d->fn.eg_unit_slot_names(d->ctx, unit, n, names, &n))
+            < 0) {
+        PyMem_Free(names);
+        return NULL;
+    }
+    PyObject* table = PyTuple_New(n);
+    for (int32_t i = 0; table && i < n; ++i)
+        PyTuple_SetItem(table, i, PyUnicode_FromString(names[i]));
+    PyMem_Free(names);
+    return table;
 }
 
 /* The array's DLPack 1.0 capsule (a new reference), asked with max_version (1, 0) and the stream
@@ -2473,6 +2503,7 @@ static PyMethodDef door_methods[] = {
     { "unit_load", KEYWORD_CALL(m_unit_load), METH_VARARGS | METH_KEYWORDS, NULL },
     { "unit_free", m_unit_free, METH_VARARGS, NULL },
     { "unit_made_slots", m_unit_made_slots, METH_VARARGS, NULL },
+    { "unit_slot_names", m_unit_slot_names, METH_VARARGS, NULL },
     { "plane_wrap", KEYWORD_CALL(m_plane_wrap), METH_VARARGS | METH_KEYWORDS, NULL },
     { "plane_free", m_plane_free, METH_VARARGS, NULL },
     { "array_layout", m_array_layout, METH_VARARGS, NULL },

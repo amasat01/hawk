@@ -765,6 +765,21 @@ def check_unit_made_slots(door, done, raises):
     done.append("unit_made_slots: no slot for a plain unit, the scratch slot of a group plane")
 
 
+def check_unit_slot_names(door, done, raises):
+    """The slot table a unit states: a plain unit's slots, and a segmented group whose sweep makes a scratch plane for
+    itself, which the group's table does not hold (the sweep's own does)."""
+    count1 = door.unit_load(FIXTURE, "count1", digest(0xD1))
+    assert door.unit_slot_names(count1) == ("k", "limit", "mask", "finished")
+    members = [door.unit_load(FIXTURE, name, digest(byte)) for name, byte in (("dgs__k1", 0x78), ("dgs__sweep", 0x79))]
+    group = door.unit_load(FIXTURE, "dgs__k0", digest(0x77), deps=members)
+    assert door.unit_slot_names(members[1]) == ("k", "limit", "mask", "finished", "active_map", "active_count", "scr")
+    assert door.unit_slot_names(group) == ("k", "limit", "mask", "finished", "dg_offsets", "dg_class", "dg_stale", "pos")
+    raises(TypeError, lambda: door.unit_slot_names(door.plane_new([2], 2, 64)), "a plane in place of a unit")
+    for unit in (group, *members, count1):
+        door.unit_free(unit)
+    done.append("unit_slot_names: a plain unit's slots by name, a segmented group's table without its sweep's scratch plane")
+
+
 def check_fork_and_cond(door, done, raises):
     """Rows of forks, waits, the conditional's fields and graph_describe; numpy gives the values."""
 
@@ -2330,6 +2345,7 @@ def run(done, raises, not_run, backends):
     check_graph_reverse(door, done, raises)
     check_host_nodes(door, cpu, done, raises)
     check_unit_made_slots(door, done, raises)
+    check_unit_slot_names(door, done, raises)
     check_fork_and_cond(door, done, raises)
     check_reverse_structure(door, done)
     check_step_graphs_and_loops(door, done, raises)
