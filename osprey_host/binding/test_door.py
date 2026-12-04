@@ -107,6 +107,103 @@ def from_device(door, plane, like):
     return out
 
 
+class Legacy:
+    """A producer from before DLPack 1.0: its export takes a stream only and gives NumPy's
+    unversioned capsule.
+    """
+
+    def __init__(self, array):
+        """Export `array`'s memory."""
+        self.array = array
+
+    def __dlpack_device__(self):
+        """The device of the memory, as the array states it."""
+        return self.array.__dlpack_device__()
+
+    def __dlpack__(self, stream=None):
+        """NumPy's capsule from before DLPack 1.0."""
+        return self.array.__dlpack__()
+
+
+class Refusing:
+    """A producer whose export raises `error`; `calls` counts how often it was asked."""
+
+    def __init__(self, error):
+        """Raise `error` from every export."""
+        self.error = error
+        self.calls = 0
+
+    def __dlpack_device__(self):
+        """Host memory."""
+        return (1, 0)
+
+    def __dlpack__(self, *, stream=None, max_version=None):
+        """Count the call and raise."""
+        self.calls += 1
+        raise self.error("no export here")
+
+
+def check_legacy_dlpack(door, done, raises):
+    """A producer from before DLPack 1.0 is wrapped through the same call; numpy is the oracle."""
+    values = np.arange(8.0)
+    out = np.zeros_like(values)
+    source, target = door.plane_wrap(Legacy(values)), door.plane_wrap(Legacy(out))
+    door.copy(source, target)
+    door.sync()
+    assert np.array_equal(out, values), out
+    done.append("plane_wrap: a legacy capsule is read and written in the producer's own memory")
+    door.plane_free(source)
+    door.plane_free(target)
+
+    layout = door.array_layout(Legacy(values))
+    assert layout["device"] == values.__dlpack_device__() and layout["shape"] == (8,), layout
+    assert layout["read_only"] is False, layout
+    done.append("array_layout: a legacy capsule states its device and shape and reads as writable")
+
+    held = np.zeros(8)
+    alive = weakref.ref(held)
+    plane = door.plane_wrap(Legacy(held))
+    del held
+    gc.collect()
+    assert alive() is not None, "the plane holds the producer's tensor"
+    door.plane_free(plane)
+    gc.collect()
+    assert alive() is None, "freeing the plane releases the producer's tensor"
+    looked = np.zeros(8)
+    alive = weakref.ref(looked)
+    door.array_layout(Legacy(looked))
+    del looked
+    gc.collect()
+    assert alive() is None, "a tensor only looked at goes back to its producer"
+    done.append("a legacy tensor is released once, by the plane that took it or by its capsule")
+
+    for error, calls in ((TypeError, 2), (ValueError, 1)):
+        producer = Refusing(error)
+        e = raises(error, lambda: door.plane_wrap(producer), f"plane_wrap: {error.__name__}")
+        assert str(e) == "no export here" and producer.calls == calls, (str(e), producer.calls)
+
+
+def check_device_warp(door, done, not_run):
+    """A real Warp array on the card, whose export predates DLPack 1.0, as a door plane."""
+    try:
+        import warp as wp
+    except ImportError:
+        not_run.append("a real Warp array on the card: warp is not installed for this interpreter")
+        return
+    wp.init()
+    values = np.random.default_rng(13).uniform(-1.0, 1.0, 64)
+    theirs = wp.array(values, dtype=wp.float64, device="cuda:0")
+    plane = door.plane_wrap(theirs, stream=door.ctx_info()["stream"])
+    assert np.array_equal(from_device(door, plane, values), values)
+    other = to_device(door, -values)
+    door.copy(other, plane)
+    door.sync()
+    assert np.array_equal(theirs.numpy(), -values)
+    door.plane_free(plane)
+    door.plane_free(other)
+    done.append("plane_wrap: a Warp array on the card is read and written in Warp's own memory")
+
+
 def check_gemm(door, done, raises):
     """Rows of the matrix-product calls, and of the units that state products, against numpy."""
     rng = np.random.default_rng(11)
@@ -1802,6 +1899,7 @@ def run(done, raises, not_run, backends):
                 )
             else:
                 check_device(on_device, done, raises)
+                check_device_warp(on_device, done, not_run)
     else:
         not_run.append("Door: the cuda library refuses by name: no CUDA_LIB")
     door = o.Door(cpu)
@@ -1823,6 +1921,7 @@ def run(done, raises, not_run, backends):
     done.append("ctx_info: the weight class key of this machine, and the built-in row")
     assert door.error() == "", door.error()
     done.append("error: no reason stored after OK calls")
+    check_legacy_dlpack(door, done, raises)
     door.host_threads(2)
     assert door.ctx_info()["host_threads"] == 2
     e = raises(o.BadRequest, lambda: door.host_threads(-1), "host_threads: a negative count")

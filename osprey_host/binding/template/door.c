@@ -154,6 +154,9 @@ static PyObject* door_errors[3];
 /* The name a consumed capsule takes (the DLPack rule), so its producer does not free the tensor. */
 static const char DLPACK_USED[] = "used_dltensor_versioned";
 static const char DLPACK_NAME[] = "dltensor_versioned";
+static const char DLPACK_LEGACY[]
+    = "dltensor"; /* the capsule of a producer from before DLPack 1.0 */
+static const char DLPACK_LEGACY_USED[] = "used_dltensor";
 
 /* ---- statuses ------------------------------------------------------------------------------ */
 
@@ -728,8 +731,9 @@ static PyObject* m_unit_slot_names(PyObject* self, PyObject* args)
     return table;
 }
 
-/* The array's DLPack 1.0 capsule (a new reference), asked with max_version (1, 0) and the stream
- * when one is given; NULL with a Python error set when the array gives none. */
+/* The array's DLPack capsule (a new reference), asked with max_version (1, 0) and the stream when
+ * one is given. A producer from before DLPack 1.0 answers that call with TypeError and is asked
+ * once more without max_version; every other error passes through. NULL with a Python error set. */
 static PyObject* dlpack_capsule(PyObject* array, PyObject* stream)
 {
     PyObject* producer = PyObject_GetAttrString(array, "__dlpack__");
@@ -739,12 +743,13 @@ static PyObject* dlpack_capsule(PyObject* array, PyObject* stream)
     PyObject* capsule  = NULL;
     if (producer && none && options && version
         && PyDict_SetItemString(options, "max_version", version) == 0
-        && (stream == Py_None || PyDict_SetItemString(options, "stream", stream) == 0))
+        && (stream == Py_None || PyDict_SetItemString(options, "stream", stream) == 0)) {
         capsule = PyObject_Call(producer, none, options);
-    if (capsule && !PyCapsule_IsValid(capsule, DLPACK_NAME)) {
-        PyErr_SetString(
-            PyExc_TypeError, "the array gave no DLPack 1.0 capsule (dltensor_versioned)");
-        Py_CLEAR(capsule);
+        if (!capsule && PyErr_ExceptionMatches(PyExc_TypeError)) {
+            PyErr_Clear();
+            if (PyDict_DelItemString(options, "max_version") == 0)
+                capsule = PyObject_Call(producer, none, options);
+        }
     }
     Py_XDECREF(version);
     Py_XDECREF(options);
@@ -753,9 +758,67 @@ static PyObject* dlpack_capsule(PyObject* array, PyObject* stream)
     return capsule;
 }
 
-/* plane_wrap(array, stream=None): takes the array's DLPack 1.0 tensor as a plane. The door owns
- * the tensor once the wrap succeeded (the capsule is marked used, so its producer does not free
- * it too); on a refusal the capsule keeps it and the producer frees it with the capsule. */
+/* A legacy tensor presented as a versioned one. It states no flags, so it reads as writable. */
+typedef struct {
+    struct DLManagedTensorVersioned tensor; /* first: the deleter's argument is the record */
+    DLManagedTensor* legacy;
+} LegacyRecord;
+
+static void legacy_record_release(struct DLManagedTensorVersioned* tensor)
+{
+    LegacyRecord* record = (LegacyRecord*)tensor;
+    if (record->legacy->deleter)
+        record->legacy->deleter(record->legacy);
+    free(record);
+}
+
+/* One array's tensor as its producer offered it, in either capsule form; `tensor` reads both. */
+typedef struct {
+    PyObject* capsule;
+    struct DLManagedTensorVersioned* tensor;
+    LegacyRecord* record; /* the versioned form of a legacy tensor, else NULL */
+} Offer;
+
+/* 0 with `offer` filled, else -1 with a Python error set. */
+static int offer_open(PyObject* array, PyObject* stream, Offer* offer)
+{
+    *offer         = (Offer){ NULL, NULL, NULL };
+    offer->capsule = dlpack_capsule(array, stream);
+    if (!offer->capsule)
+        return -1;
+    if (PyCapsule_IsValid(offer->capsule, DLPACK_NAME)) {
+        offer->tensor = PyCapsule_GetPointer(offer->capsule, DLPACK_NAME);
+        return 0;
+    }
+    if (!PyCapsule_IsValid(offer->capsule, DLPACK_LEGACY)) {
+        PyErr_SetString(
+            PyExc_TypeError, "the array gave no DLPack capsule (dltensor_versioned or dltensor)");
+    } else if (!(offer->record = malloc(sizeof *offer->record))) {
+        PyErr_NoMemory();
+    } else {
+        offer->record->legacy = PyCapsule_GetPointer(offer->capsule, DLPACK_LEGACY);
+        offer->record->tensor = (struct DLManagedTensorVersioned){ .version = { 1, 0 },
+            .deleter                                                        = legacy_record_release,
+            .dl_tensor = offer->record->legacy->dl_tensor };
+        offer->tensor         = &offer->record->tensor;
+        return 0;
+    }
+    Py_CLEAR(offer->capsule);
+    return -1;
+}
+
+/* Ends an offer. `taken`: the door owns the tensor now, so the capsule is marked used and its
+ * producer does not free it too; else the capsule keeps it and the producer frees it. */
+static void offer_close(Offer* offer, int taken)
+{
+    if (taken)
+        PyCapsule_SetName(offer->capsule, offer->record ? DLPACK_LEGACY_USED : DLPACK_USED);
+    else
+        free(offer->record);
+    Py_DECREF(offer->capsule);
+}
+
+/* plane_wrap(array, stream=None): takes the array's DLPack tensor as a plane. */
 static PyObject* m_plane_wrap(PyObject* self, PyObject* args, PyObject* kw)
 {
     static char* names[] = { "array", "stream", NULL };
@@ -763,17 +826,13 @@ static PyObject* m_plane_wrap(PyObject* self, PyObject* args, PyObject* kw)
     PyObject *array, *stream = Py_None;
     if (!PyArg_ParseTupleAndKeywords(args, kw, "O|O", names, &array, &stream) || !door_ready(d))
         return NULL;
-    PyObject* capsule = dlpack_capsule(array, stream);
-    if (!capsule)
+    Offer offer;
+    if (offer_open(array, stream, &offer) < 0)
         return NULL;
-    struct DLManagedTensorVersioned* tensor = PyCapsule_GetPointer(capsule, DLPACK_NAME);
-    eg_plane* plane                         = NULL;
-    PyObject* res                           = NULL;
-    if (door_check(d, d->fn.eg_plane_wrap(d->ctx, tensor, &plane)) == 0) {
-        PyCapsule_SetName(capsule, DLPACK_USED);
-        res = handle_make(d, KIND_PLANE, plane);
-    }
-    Py_DECREF(capsule);
+    eg_plane* plane = NULL;
+    const int taken = door_check(d, d->fn.eg_plane_wrap(d->ctx, offer.tensor, &plane)) == 0;
+    PyObject* res   = taken ? handle_make(d, KIND_PLANE, plane) : NULL;
+    offer_close(&offer, taken);
     return res;
 }
 
@@ -789,19 +848,20 @@ static PyObject* tuple_of_int64(const int64_t* values, int32_t count)
     return tuple;
 }
 
-/* array_layout(array): what the array's DLPack 1.0 tensor states, without taking it: `shape`,
+/* array_layout(array): what the array's DLPack tensor states, without taking it: `shape`,
  * `strides` in elements (None when the array is compact in C order), `dtype` as (code, bits,
- * lanes), `device` as (type, id) and `read_only`. The tensor goes back to its producer. */
+ * lanes), `device` as (type, id) and `read_only` (False for a tensor from before DLPack 1.0,
+ * which states no flag). The tensor goes back to its producer. */
 static PyObject* m_array_layout(PyObject* self, PyObject* args)
 {
     (void)self;
     PyObject* array;
     if (!PyArg_ParseTuple(args, "O", &array))
         return NULL;
-    PyObject* capsule = dlpack_capsule(array, Py_None);
-    if (!capsule)
+    Offer offer;
+    if (offer_open(array, Py_None, &offer) < 0)
         return NULL;
-    const struct DLManagedTensorVersioned* tensor = PyCapsule_GetPointer(capsule, DLPACK_NAME);
+    const struct DLManagedTensorVersioned* tensor = offer.tensor;
     const DLTensor* t                             = &tensor->dl_tensor;
     PyObject* shape                               = tuple_of_int64(t->shape, t->ndim);
     PyObject* strides = t->strides ? tuple_of_int64(t->strides, t->ndim) : NULL;
@@ -813,7 +873,7 @@ static PyObject* m_array_layout(PyObject* self, PyObject* args)
             "read_only", tensor->flags & DLPACK_FLAG_BITMASK_READ_ONLY ? Py_True : Py_False);
     Py_XDECREF(strides);
     Py_XDECREF(shape);
-    Py_DECREF(capsule);
+    offer_close(&offer, 0);
     return res;
 }
 
