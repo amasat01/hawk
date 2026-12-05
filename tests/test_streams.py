@@ -58,8 +58,12 @@ def test_a_stream_made_on_a_host_context_is_refused_with_the_librarys_reason(
 
 
 def test_a_device_this_machine_does_not_run_is_refused_by_name():
-    with pytest.raises(HawkError, match="library does not run here"):
-        hawk.Stream(device="cuda:0")
+    # No machine has this ordinal: without a card the library does not run here, with one it has no door for the ordinal.
+    with pytest.raises(
+        HawkError,
+        match=r"cuda library does not run here|cuda backend at .* has no runtime door for device 4096",
+    ):
+        hawk.Stream(device="cuda:4096")
 
 
 def test_a_device_text_that_names_no_device_target_is_refused_by_name():
@@ -390,4 +394,3 @@ def test_a_loop_reset_in_a_stream_scope_runs_behind_the_work_queued_on_that_stre
     cupy.cuda.Device().synchronize()
     assert not cupy.asnumpy(done).any()
     runner.close()
-
