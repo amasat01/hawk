@@ -308,11 +308,16 @@ def test_the_reverse_of_a_builder_over_a_lane_set_is_refused_by_name(target, cac
                                cotangents={"y": _array(target, SEED)}, **_set_planes(target, "map"))
 
 
+#: The door's refusal of a recorded run over a lane set: on the host its taping twin, on a device its runner loop.
+RUN_REFUSAL = {"host": r"_decay_until_tape\.derived\.links: twin slot \d+ \('active_count'\) has no link",
+               "cuda": r"an index set inside a device runner loop is not written in this build of the door"}
+
+
 @pytest.mark.parametrize("target", TARGETS)
 @pytest.mark.parametrize("form", FORMS)
 def test_a_recorded_run_over_a_lane_set_is_refused_by_name(form, target, cache_dir):
     decay = hawk.kernel(_decay_until, kind=KINDS[form])
     plan = hawk.deploy(decay, targets=(target,), cache_dir=cache_dir, record=True)
-    with pytest.raises(HawkError, match=r"_decay_until_tape\.derived\.links: twin slot \d+ \('active_count'\) has no link"):
+    with pytest.raises(HawkError, match=RUN_REFUSAL[target]):
         hawk.simulate(plan, max_steps=2, record=True, rate=_array(target, X), y=_array(target, np.ones(4)),
                       **_set_planes(target, form))
