@@ -5,9 +5,14 @@
 //! and a builder that was killed leaves nothing a reader trusts. The first asker of a missing key takes the slot's lock file
 //! (`flock`, held by the open file, so threads and processes exclude each other alike and a dead holder frees it); the others
 //! wait on the lock and then find the record.
+//!
+//! The record also states the sha256 of every file. An asker serves a slot only when each file still hashes to its digest, so a
+//! file that was truncated or overwritten on disk is a damaged slot: it is counted, its record is removed and the asker rebuilds.
+//! A record without digests is no slot either; it is rebuilt once and then carries them.
 use crate::refusal::{Done, Kind, Refusal};
 use crate::wire;
 use rcore::json::J;
+use rcore::sha256;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -16,6 +21,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 static HITS: AtomicU64 = AtomicU64::new(0);
 /// Slots built by an asker.
 static MISSES: AtomicU64 = AtomicU64::new(0);
+/// Slots whose files no longer matched their recorded digests; each was rebuilt.
+static DAMAGED: AtomicU64 = AtomicU64::new(0);
 /// Tool runs made for a build (probes are not counted).
 static RUNS: AtomicU64 = AtomicU64::new(0);
 /// Numbers the scratch folders of this process.
@@ -26,19 +33,21 @@ pub fn note_run() {
     RUNS.fetch_add(1, Ordering::Relaxed);
 }
 
-/// `(hits, misses, tool runs)` of this process since the last reset.
+/// `(hits, misses, tool runs, damaged slots)` of this process since the last reset. A damaged slot that was rebuilt is counted
+/// as damaged and as a miss.
 #[must_use]
-pub fn stats() -> (u64, u64, u64) {
+pub fn stats() -> (u64, u64, u64, u64) {
     (
         HITS.load(Ordering::Relaxed),
         MISSES.load(Ordering::Relaxed),
         RUNS.load(Ordering::Relaxed),
+        DAMAGED.load(Ordering::Relaxed),
     )
 }
 
 /// Zeroes the counters; the slots on disk are untouched.
 pub fn reset_stats() {
-    for counter in [&HITS, &MISSES, &RUNS] {
+    for counter in [&HITS, &MISSES, &RUNS, &DAMAGED] {
         counter.store(0, Ordering::Relaxed);
     }
 }
@@ -97,6 +106,26 @@ impl Entry {
     }
 }
 
+/// Why a slot cannot be served.
+#[derive(Debug, PartialEq, Eq)]
+enum Absence {
+    /// No record, so nothing was built here (or a builder died before publishing).
+    NoRecord,
+    /// A record written without digests; its files cannot be verified.
+    NoDigests,
+    /// The record or the named file is unreadable or no longer matches its digest.
+    Damaged(String),
+}
+
+/// What looking into a slot found.
+#[derive(Debug)]
+enum Lookup {
+    /// Every recorded file is present and matches its digest.
+    Whole(Entry),
+    /// The slot cannot be served, for the stated reason.
+    Absent(Absence),
+}
+
 /// A store under one root folder.
 #[derive(Clone, Debug)]
 pub struct Store {
@@ -133,15 +162,37 @@ impl Store {
         Ok(self.root.join(&key[..2]).join(key))
     }
 
-    /// The whole slot of `key`, if there is one.
+    /// The whole slot at `slot`, if there is one.
     fn find(slot: &Path) -> Option<Entry> {
-        let record = wire::parse(
-            "slot record",
-            &fs::read_to_string(slot.join("record.json")).ok()?,
-        )
-        .ok()?;
-        let files = record.get("files")?.strs();
-        files.iter().all(|f| slot.join(f).is_file()).then(|| Entry {
+        match Self::inspect(slot) {
+            Lookup::Whole(entry) => Some(entry),
+            Lookup::Absent(_) => None,
+        }
+    }
+
+    /// Reads the record of `slot` and verifies each stored file against its digest. The files are read whole on every call: serving
+    /// a corrupt build product costs the caller a failed load, so the check is paid on each hit.
+    fn inspect(slot: &Path) -> Lookup {
+        let Ok(text) = fs::read_to_string(slot.join("record.json")) else {
+            return Lookup::Absent(Absence::NoRecord);
+        };
+        let Ok(record) = wire::parse("slot record", &text) else {
+            return Lookup::Absent(Absence::Damaged("record.json".into()));
+        };
+        let (Some(files), Some(digests)) = (record.get("files"), record.get("digests")) else {
+            return Lookup::Absent(Absence::NoDigests);
+        };
+        let (files, digests) = (files.strs(), digests.strs());
+        if files.len() != digests.len() {
+            return Lookup::Absent(Absence::Damaged("record.json".into()));
+        }
+        for (name, digest) in files.iter().zip(&digests) {
+            match fs::read(slot.join(name)) {
+                Ok(bytes) if sha256::hex(&bytes) == *digest => {}
+                _ => return Lookup::Absent(Absence::Damaged(name.clone())),
+            }
+        }
+        Lookup::Whole(Entry {
             dir: slot.to_path_buf(),
             files,
             meta: record.get("meta").cloned().unwrap_or(J::Null),
@@ -187,9 +238,17 @@ impl Store {
             File::create(&lock_path).map_err(|e| Refusal::io("cannot create", &lock_path, &e))?;
         lock.lock()
             .map_err(|e| Refusal::io("cannot lock", &lock_path, &e))?;
-        if let Some(entry) = Self::find(&slot) {
-            count(&HITS);
-            return Ok(entry);
+        match Self::inspect(&slot) {
+            Lookup::Whole(entry) => {
+                count(&HITS);
+                return Ok(entry);
+            }
+            Lookup::Absent(Absence::Damaged(_)) => {
+                count(&DAMAGED);
+                // No record is trusted while the rebuild is under way, so a builder that dies leaves no damaged slot to serve.
+                let _ = fs::remove_file(slot.join("record.json"));
+            }
+            Lookup::Absent(_) => {}
         }
         count(&MISSES);
         publish(&slot, build)
@@ -212,8 +271,19 @@ fn publish(slot: &Path, build: impl FnOnce(&Path) -> Done<Built>) -> Done<Entry>
             fs::rename(scratch.join(name), &to)
                 .map_err(|e| Refusal::io("cannot publish", &to, &e))?;
         }
+        let digests = built
+            .files
+            .iter()
+            .map(|name| {
+                let path = slot.join(name);
+                fs::read(&path)
+                    .map(|bytes| sha256::hex(&bytes))
+                    .map_err(|e| Refusal::io("cannot read", &path, &e))
+            })
+            .collect::<Done<Vec<_>>>()?;
         let record = wire::obj(vec![
             ("files", wire::strs(&built.files)),
+            ("digests", wire::strs(&digests)),
             ("meta", built.meta.clone()),
         ]);
         let pending = scratch.join("record.json");
@@ -332,5 +402,97 @@ mod tests {
     fn a_key_that_is_not_hex_is_refused() {
         let store = Store::new(&root("key"));
         assert!(store.get_or_build("../x", |s| Ok(write_one(s))).is_err());
+    }
+
+    /// The stored bytes of the one file of a slot, read through the slot's own path.
+    fn served(entry: &Entry) -> Vec<u8> {
+        fs::read(entry.output().unwrap()).unwrap()
+    }
+
+    /// Asks for `KEY` after `damage` has changed the stored file; the oracle is the bytes the build wrote.
+    fn ask_after_damage(name: &str, damage: impl FnOnce(&Path)) {
+        let store = Store::new(&root(name));
+        let first = store.get_or_build(KEY, |s| Ok(write_one(s))).unwrap();
+        damage(&first.output().unwrap());
+        let builds = AtomicUsize::new(0);
+        let again = store
+            .get_or_build(KEY, |s| {
+                builds.fetch_add(1, Ordering::Relaxed);
+                Ok(write_one(s))
+            })
+            .unwrap();
+        assert_eq!(
+            (again.hit, builds.load(Ordering::Relaxed)),
+            (false, 1),
+            "a damaged file must be rebuilt, not served"
+        );
+        assert_eq!(served(&again), b"body");
+    }
+
+    #[test]
+    fn a_truncated_stored_file_is_rebuilt_not_served() {
+        ask_after_damage("truncated", |file| {
+            fs::write(file, "bo").unwrap();
+        });
+    }
+
+    #[test]
+    fn a_stored_file_with_flipped_bytes_of_the_same_length_is_rebuilt_not_served() {
+        ask_after_damage("flipped", |file| {
+            fs::write(file, "boDy").unwrap();
+        });
+    }
+
+    /// Writes `record` as the slot's record, as a store of an earlier layout would have left it.
+    fn write_record(slot: &Path, record: &J) {
+        fs::write(slot.join("record.json"), wire::render(record)).unwrap();
+    }
+
+    #[test]
+    fn a_damaged_file_is_reported_by_name_and_its_record_is_removed_before_the_rebuild() {
+        let store = Store::new(&root("named"));
+        let first = store.get_or_build(KEY, |s| Ok(write_one(s))).unwrap();
+        fs::write(first.output().unwrap(), "xx").unwrap();
+        assert!(matches!(
+            Store::inspect(&first.dir),
+            Lookup::Absent(Absence::Damaged(name)) if name == "out.txt"
+        ));
+        let seen = store
+            .get_or_build(KEY, |s| {
+                assert!(!s.parent().unwrap().join("record.json").exists());
+                Ok(write_one(s))
+            })
+            .unwrap();
+        assert!(matches!(Store::inspect(&seen.dir), Lookup::Whole(_)));
+    }
+
+    #[test]
+    fn a_record_without_digests_is_a_miss_with_that_reason_and_is_rebuilt_with_digests() {
+        let store = Store::new(&root("nodigests"));
+        let first = store.get_or_build(KEY, |s| Ok(write_one(s))).unwrap();
+        let old = wire::obj(vec![
+            ("files", wire::strs(&["out.txt"])),
+            ("meta", wire::s("made")),
+        ]);
+        write_record(&first.dir, &old);
+        assert!(matches!(
+            Store::inspect(&first.dir),
+            Lookup::Absent(Absence::NoDigests)
+        ));
+        let again = store.get_or_build(KEY, |s| Ok(write_one(s))).unwrap();
+        assert!(!again.hit);
+        assert!(matches!(Store::inspect(&again.dir), Lookup::Whole(_)));
+    }
+
+    #[test]
+    fn a_record_that_does_not_parse_is_damaged_and_rebuilt() {
+        let store = Store::new(&root("badrecord"));
+        let first = store.get_or_build(KEY, |s| Ok(write_one(s))).unwrap();
+        fs::write(first.dir.join("record.json"), "{not json").unwrap();
+        assert!(matches!(
+            Store::inspect(&first.dir),
+            Lookup::Absent(Absence::Damaged(_))
+        ));
+        assert!(!store.get_or_build(KEY, |s| Ok(write_one(s))).unwrap().hit);
     }
 }

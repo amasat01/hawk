@@ -170,7 +170,9 @@ int ob_build(rx_ctx* ctx, ob_backend* lib, const char* unit, size_t n_unit, cons
 int ob_link(rx_ctx* ctx, ob_backend* lib, const char* parts, size_t n_parts, const char* set_text,
     const char* name, const char* root, char* buf, size_t cap, size_t* len);
 
-/* op "stats" answers {"hits", "misses", "tool_runs"} of this process; "reset" answers {}. */
+/* op "stats" answers {"hits", "misses", "damaged", "tool_runs"} of this process (a damaged entry is
+ * one whose stored files no longer match the digests its record states: it counts as a miss too and
+ * is rebuilt); "reset" answers {}. */
 int ob_state(rx_ctx* ctx, ob_backend* lib, const char* op, const char* root, char* buf, size_t cap,
     size_t* len);
 

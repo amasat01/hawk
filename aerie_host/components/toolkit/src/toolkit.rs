@@ -295,7 +295,7 @@ impl Toolkit {
         Ok(out)
     }
 
-    /// The counters of this process (`op` `"stats"`: `{"hits", "misses", "tool_runs"}`) or their reset (`op` `"reset"`, which
+    /// The counters of this process (`op` `"stats"`: `{"hits", "misses", "tool_runs", "damaged"}`) or their reset (`op` `"reset"`, which
     /// also forgets the tool probes this toolkit memoised; the slots on disk stay). `root` is the store's root, unused by both ops today and
     /// part of the door's shape for ops that read it.
     ///
@@ -304,11 +304,12 @@ impl Toolkit {
     pub fn state(&self, op: &str, _root: &Path) -> Done<String> {
         match op {
             "stats" => {
-                let (hits, misses, runs) = store::stats();
+                let (hits, misses, runs, damaged) = store::stats();
                 Ok(wire::render(&wire::obj(vec![
                     ("hits", wire::n(hits)),
                     ("misses", wire::n(misses)),
                     ("tool_runs", wire::n(runs)),
+                    ("damaged", wire::n(damaged)),
                 ])))
             }
             "reset" => {
