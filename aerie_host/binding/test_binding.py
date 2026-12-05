@@ -45,7 +45,6 @@ UNIT = {
             }
         ],
     },
-    "body": "Walk",
     "rows": 1,
     "build": {
         "form": {"lazy_leaf_width": 32, "rolled_fold_min": 16, "lean_width": 4, "uniform_run": 32},

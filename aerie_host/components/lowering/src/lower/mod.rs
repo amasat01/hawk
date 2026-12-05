@@ -36,8 +36,8 @@ mod warp;
 pub use merge::merge;
 
 use aether_writers::contract::types::{
-    Access, Active, Axis, BodySource, Build, Dtype, Exports, Form, FusedLane, Kind, Machine,
-    OneStep, Role, Scalar, Segment, SelectWeight, Slot, Target, Unit, Walk, DEFAULT_ROWS,
+    Access, Active, Axis, Build, Dtype, Exports, Form, FusedLane, Kind, Machine, OneStep, Role,
+    Scalar, Segment, SelectWeight, Slot, Target, Unit, Walk, DEFAULT_ROWS,
 };
 use aether_writers::contract::{Contract, Json};
 use aether_writers::refuse::{bad, fault, nib, not_written, Refusal};
@@ -983,7 +983,6 @@ fn unit_of(
         form: Form::Plain,
         sinks: member.sinks.clone(),
         walk: Some(walk),
-        body: BodySource::Walk,
         active: None,
         segment: None,
         thread_box: None,
