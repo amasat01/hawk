@@ -52,7 +52,7 @@ dependencies = ["numpy>=2.2.5", "raptor-aerie", "raptor-aerie-cpu"]
 cuda = ["raptor-aerie-cuda"]
 # numpy is a TEST dependency only: the finite-difference row evaluates a
 # primal and its derivative IR with the scratch interpreter in tests/_eval.py.
-# The tests drive kernels through eagle, so the test environment carries it (the PyPI wheel, or a source build via EAGLE_SRC).
+# The rows that drive a built unit's raw entries through eagle need it in the test environment (the PyPI wheel, or a source build via EAGLE_SRC).
 test = ["pytest", "pytest-xdist", "numpy", "scipy", "raptor-eagle>=0.7.5,<0.8"]
 # `make gate-gpu`: the rows marked gpu run on a card through cupy (CUDA 12 build; CUDA 13 swaps in cupy-cuda13x).
 test-gpu = ["raptor-hawk[test,cuda12]", "cupy-cuda12x>=14"]

@@ -7,7 +7,7 @@ Every trajectory is a planar orbit around a point mass. The real world in this
 demo also has drag, which the textbook two-body formula does not know about, so
 a small tanh network is trained in torch to predict exactly the missing piece of
 the acceleration. hawk then traces ONE kernel that performs a whole RK4 step
-with that network evaluated inline, compiles it, and eagle runs the compiled
+with that network evaluated inline, compiles it, and the runtime runs the compiled
 kernel over the whole batch -- on CPU threads, or as a replayed CUDA graph.
 
 Run it with ``python examples/two_body_hybrid.py --host`` (CPU) or
@@ -17,12 +17,10 @@ Run it with ``python examples/two_body_hybrid.py --host`` (CPU) or
 from __future__ import annotations
 
 import argparse
-import ctypes
 import json
 import pathlib
 import tempfile
 import time
-from types import SimpleNamespace
 
 import numpy as np
 
@@ -154,7 +152,7 @@ def torch_rollout(state: np.ndarray, weights: dict, dt: float,
     """The same hybrid RK4, written straightforwardly in eager float32 torch.
 
     This is the arm acceptance (a) compares against: same weights, same
-    arithmetic, no compilation and no eagle.
+    arithmetic, no compilation and no runtime.
     """
     import torch
 
@@ -252,59 +250,24 @@ def check_manifest(bundle) -> dict:
     """Read the published manifest back and validate its shape through raptor.
 
     raptor is the protocol spine both halves agree on: hawk writes the
-    document, eagle reads it, and this is the schema both are checked against.
+    document, the runtime reads it, and this is the schema both are checked against.
     """
     doc = json.loads(pathlib.Path(bundle.manifest_path).read_text())
     return doc
 
 
 # --------------------------------------------------------------------------- #
-# The consumer side: load the artifact through eagle and run it.
+# The consumer side: load the artifact and run it.
 # --------------------------------------------------------------------------- #
-def _sidecar(bundle, name: str) -> dict:
-    return next(a.sidecar for a in bundle.artifacts if a.name == name)
+def loaded_kernel(bundle, name: str):
+    """The built kernel ``name`` of the bundle, loaded: the unit the plans of both structures run."""
+    import hawk
 
-
-def host_plugin(bundle, name: str):
-    """The plan-able view of the bundle's HOST entry.
-
-    hawk publishes the shared object and names its entry symbol in the
-    sidecar; ``hawk.artifact.plan_view`` projects that sidecar into the
-    declaration ``eagle.plan`` reads, and the symbol address is what the plan
-    is handed. hawk itself never imports eagle.
-    """
-    from hawk.artifact import plan_view
-
-    library = ctypes.CDLL(str(pathlib.Path(bundle.directory) / f"{name}.so"))
-    view = plan_view(_sidecar(bundle, name))
-    entry = getattr(library, view.pop("host_entry"))
-    return SimpleNamespace(
-        host_entry=ctypes.cast(entry, ctypes.c_void_p).value,
-        _keepalive=library, **view)
-
-
-def device_plugin(bundle, name: str):
-    """The plan-able view of the bundle's DEVICE entry.
-
-    ``eagle.registry.load_manifest`` applies the manifest-level gates (schema
-    version, execution axis, ABI tag), validates each sidecar and loads the
-    compiled module; the loaded entry point is then attached to the same
-    projected declaration the host path uses.
-    """
-    from eagle.registry import load_manifest
-    from hawk.artifact import plan_view
-
-    registry = load_manifest(pathlib.Path(bundle.manifest_path))
-    loaded = registry[name]
-    view = plan_view(_sidecar(bundle, name))
-    view.pop("host_entry", None)
-    return SimpleNamespace(
-        device_function=loaded.fn.kernel.ptr,
-        _keepalive=(registry, loaded), **view)
+    return hawk.load(bundle.directory, name)
 
 
 def weight_tables(weights: dict, xp) -> dict:
-    """The four weight arrays as the ``Table`` buffers eagle binds.
+    """The four weight arrays as the ``Table`` buffers a plan binds.
 
     A Table is one buffer shared by every trajectory, so the network's weights
     are stored once however large the batch is.
@@ -315,20 +278,19 @@ def weight_tables(weights: dict, xp) -> dict:
 
 def run_host(bundle, state: np.ndarray, weights: dict, dt: float,
              steps: int) -> tuple:
-    """Run the rollout on CPU threads through ``eagle.exec.HostTeam``.
+    """Run the rollout on CPU threads through ``hawk.HostTeam``.
 
     Two plans are bound once, one per ping-pong direction, and then launched
     alternately: binding packs the argument block, launching does nothing but
     issue the work.
     """
-    import eagle.exec as eexec
-    from eagle import plan as eplan
+    import hawk
 
     batch = state.shape[1]
     buffers = [np.ascontiguousarray(state, dtype=np.float32),
                np.zeros((4, batch), dtype=np.float32)]
     tables = weight_tables(weights, np)
-    plan = eplan.plan(host_plugin(bundle, KERNEL_NAME), structure=eexec.HostTeam)
+    plan = hawk.plan(loaded_kernel(bundle, KERNEL_NAME), hawk.HostTeam)
     bound = [plan.bind(x=buffers[0], x_next=buffers[1], dt=dt, **tables),
              plan.bind(x=buffers[1], x_next=buffers[0], dt=dt, **tables)]
 
@@ -348,9 +310,8 @@ def run_device(bundle, state: np.ndarray, weights: dict, dt: float,
     re-launched from Python between steps: the whole rollout is replays.
     """
     import cupy as cp
-    import eagle.exec as eexec
-    from eagle import plan as eplan
-    from eagle.pipeline import GraphPipeline
+
+    import hawk
 
     if steps % 2:
         raise ValueError(
@@ -361,15 +322,11 @@ def run_device(bundle, state: np.ndarray, weights: dict, dt: float,
     buffers = [cp.asarray(np.ascontiguousarray(state, dtype=np.float32)),
                cp.zeros((4, batch), dtype=cp.float32)]
     tables = weight_tables(weights, cp)
-    plan = eplan.plan(device_plugin(bundle, KERNEL_NAME),
-                      structure=eexec.DeviceKernel)
+    plan = hawk.plan(loaded_kernel(bundle, KERNEL_NAME), hawk.DeviceKernel)
     bound = [plan.bind(x=buffers[0], x_next=buffers[1], dt=dt, **tables),
              plan.bind(x=buffers[1], x_next=buffers[0], dt=dt, **tables)]
 
-    pipeline = GraphPipeline()
-    pipeline.add(lambda: bound[0].launch(), name="step_a")
-    pipeline.add(lambda: bound[1].launch(), name="step_b")
-    pipeline.build()
+    pipeline = hawk.GraphPipeline().add(bound[0]).add(bound[1]).build()
 
     # One replay first, so the timed loop measures a warm graph. ``launch``
     # replays on the pipeline's own stream and waits for it. The seed state is

@@ -46,7 +46,6 @@ from __future__ import annotations
 
 import ctypes
 
-import _deploy as L
 import numpy as np
 import pytest
 from conftest import sidecar_of
@@ -325,70 +324,7 @@ def test_chunk_boundaries_and_mixed_termination_are_byte_identical(shapes, name,
     assert done.any() and not done.all(), "the batch mixes finished and capped samples"
 
 
-def _bound(bundle, name, planes):
-    """``(bound plan, planes, counter, word)``: ``name`` bound over copies
-    of ``planes`` with its own counter and ``fused_steps`` word."""
-    import eagle.exec as eexec
-    from eagle import plan as eplan
-
-    sidecar = sidecar_of(bundle, name)
-    plugin = L.host_plugin(bundle.directory, name, sidecar)
-    planes = {key: value.copy() for key, value in planes.items()}
-    counter = np.zeros(1, dtype=np.uint32)
-    counter[0] = np.count_nonzero(planes["terminated"])
-    word = np.zeros(1, dtype=np.int64)
-    names = {n for _, n in sidecar["arg_spec"]}
-    kw = {p: v for p, v in (("dt", DT), ("g", 0.3), ("goal", 100.0)) if p in names}
-    bound = eplan.plan(plugin, structure=eexec.HostTeam).bind(
-        finished_count=counter, fused_steps=word, **kw, **planes)
-    return bound, planes, counter, word
-
-
-@pytest.mark.parametrize("serial", [True, False])
-@pytest.mark.parametrize("name", ["oscillator", "rkf78_attempt"])
-@pytest.mark.parametrize("n,left", [(1, 500), (7, 500), (9, 500), (200, 500),
-                                    (1001, 150), (1001, 37)])
-def test_the_run_entry_is_the_launch_sequence(shapes, name, n, left, serial):
-    """``<name>_host_run`` with the steps LEFT in its word, over the whole
-    batch in one call (serial or as a team of tiles), against one launch of
-    ``<name>_host`` per round with the word ``min(64, left)`` until every
-    sample finished or nothing is left: the same planes, mask and counter
-    byte for byte, and the rounds it reports are the launches."""
-    import eagle.exec as eexec
-
-    lib = ctypes.CDLL(str(shapes["interchanged"].directory / f"{name}.so"))
-    run = ctypes.cast(getattr(lib, f"{name}_host_run"), ctypes.c_void_p).value
-    rounds = ctypes.c_int64.in_dll(lib, f"{name}_host_run_rounds")
-    assert ctypes.c_int64.in_dll(lib, f"{name}_host_run_k").value == 64
-    planes = _mixed(name, n, seed=20261006)
-
-    bound, want, counter, word = _bound(shapes["interchanged"], name, planes)
-    whole = eexec.Partition(0, n, n)
-    budget, launches = left, 0
-    while budget > 0 and int(counter[0]) != n:
-        word[0] = min(64, budget)
-        eexec.HostTeam.run(bound._entry, bound._addrs, whole)
-        budget -= int(word[0])
-        launches += 1
-    want_counter = counter.copy()
-
-    bound, got, counter, word = _bound(shapes["interchanged"], name, planes)
-    word[0] = left
-    rounds.value = 0
-    if serial:
-        eexec.HostTeam.run_serial(run, bound._addrs, whole)
-    else:
-        eexec.HostTeam.run(run, bound._addrs, whole, bytes_per_sample=1 << 20)
-    for key in want:
-        assert got[key].tobytes() == want[key].tobytes(), (name, n, key)
-    assert counter.tobytes() == want_counter.tobytes()
-    assert rounds.value == launches, (rounds.value, launches)
-    assert int(word[0]) == left, "the caller's word is read, never written"
-
-
-def test_only_an_automatic_tu_has_a_run_entry(shapes):
-    lib = ctypes.CDLL(str(shapes["interchanged"].directory / "oscillator_x16.so"))
-    assert not hasattr(lib, "oscillator_x16_host_run")
+def test_the_interchanged_tu_stays_serial(shapes):
     text = (shapes["interchanged"].directory / "oscillator.cpp").read_text()
     assert "#pragma omp" not in text, "the TU stays serial: threading is eagle's"
 

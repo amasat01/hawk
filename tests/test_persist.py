@@ -36,7 +36,7 @@ from __future__ import annotations
 import ctypes
 import os
 
-import _deploy as L
+import _eagle_plugin as L
 import numpy as np
 import pytest
 from conftest import sidecar_of

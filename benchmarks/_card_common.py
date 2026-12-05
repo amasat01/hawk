@@ -89,13 +89,9 @@ def software(modules=("numpy", "torch", "cupy")):
           **{m: version_of(m) for m in modules},
           "hawk": getattr(hawk, "__version__", None),
           "hawk_commit": git_commit(hawk),
+          "runtime_build_digest": hawk._core.build_info()["build_digest"],
           "platform": platform.platform(), "cpu": cpu_model(),
           "omp_num_threads": os.environ.get("OMP_NUM_THREADS")}
-    try:
-        import eagle
-        out["eagle_commit"] = git_commit(eagle)
-    except Exception:
-        out["eagle_commit"] = None
     return out
 
 

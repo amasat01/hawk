@@ -19,7 +19,7 @@ This test previously failed. Two plants: the ``layout_sizes_override=`` branch
 disabled (``if False and ...``) --
 ``AssertionError: the test-only override must replace the DERIVED sizeof
 expressions, or the row is asserting a refusal that cannot happen`` -- and,
-the detector-deletion arm, the loader's ``eagle.exec.check_layout_sizes`` call
+the detector-deletion arm, the layout comparison
 removed from ``_deploy.py`` --
 ``Failed: DID NOT RAISE ValueError``, i.e. the deliberately-wrong artifact
 loaded cleanly. Both plants were then removed.
@@ -34,9 +34,12 @@ from conftest import refuse_device_row
 from _device_file import device_artifact
 
 import hawk
+from hawk import _core
 from hawk.artifact import build_bundle
 from hawk.errors import HawkError
 
+#: The tag the contract names, written out here so a drift of the constant the build reads shows.
+AETHER_ABI_TAG = "aether-abi/2"
 #: GRefMirror deliberately 41 instead of 40; every other field correct.
 BAD = (41, 32, 32, 4, 24)
 
@@ -83,16 +86,12 @@ def test_the_tag_is_correct_so_only_the_layout_can_have_caught_it(bad_bundle):
     tag, so the tag comparison alone certifies nothing."""
     import ctypes
 
-    import eagle.exec as eexec
-
     lib = ctypes.CDLL(str(bad_bundle.directory / "axpb.so"))
-    raw = (ctypes.c_char * (len(eexec.ABI_TAG_V2) + 1)).in_dll(lib, "eagle_abi_tag")
-    assert bytes(raw).split(b"\0", 1)[0].decode() == eexec.ABI_TAG_V2
+    raw = (ctypes.c_char * (len(AETHER_ABI_TAG) + 1)).in_dll(lib, "eagle_abi_tag")
+    assert bytes(raw).split(b"\0", 1)[0].decode() == AETHER_ABI_TAG
 
 
 def test_a_correct_artifact_passes_the_same_check(built):
     """Non-vacuity: the SAME reader accepts a correctly-built artifact."""
-    import eagle.exec as eexec
-
     _tag, sizes, _lib = L.host_selfcheck(built["axpb"].directory / "axpb.so")
-    assert sizes == eexec.layout_sizes()
+    assert sizes == list(_core.layout_sizes())

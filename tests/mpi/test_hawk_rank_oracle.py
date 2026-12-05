@@ -128,13 +128,13 @@ def _x(n: int) -> np.ndarray:
 
 def _plugin(directory, sidecar):
     """The plan-able view of a unit's HOST entry, self-checked by ``hawk._core`` exactly as any consumer's would be."""
-    import _deploy as L
+    import _eagle_plugin as L
 
     return L.host_plugin(directory, sidecar["kernel"], sidecar)
 
 
 def _device_plugin(directory, sidecar):
-    import _deploy as L
+    import _eagle_plugin as L
 
     return L.device_plugin(directory, sidecar["kernel"], sidecar)
 

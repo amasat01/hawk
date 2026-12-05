@@ -7,7 +7,7 @@ finite difference alone); the device arm (hawk's vjp/jvp checked against
 runs wherever a GPU, cupy and torch are all present and skips cleanly
 otherwise.
 
-The example needs eagle, so this row skips cleanly when eagle is absent.
+The example needs only the build toolchain and hawk.
 """
 
 from __future__ import annotations
@@ -37,7 +37,6 @@ def _load_example():
 def example():
     """The example module, or a clean skip when its toolchain is absent."""
     pytest.importorskip("numpy")
-    pytest.importorskip("eagle")
     pytest.importorskip("hawk")
     if shutil.which("g++") is None and importlib.util.find_spec("ziglang") is None:
         pytest.skip("no host C++ compiler available to build the kernel")
@@ -100,7 +99,7 @@ def test_the_host_arm_torch_cpu_cross_check_when_available(example):
 def test_the_device_arm_matches_torch_and_zero_copy_holds(example):
     """Reverse (vjp) and forward (jvp) hawk derivatives agree with
     ``torch.autograd.grad``/``torch.func.jvp`` and the float64 FD, and every
-    torch<->eagle crossing this arm exercises is a measured alias, not a
+    torch<->cupy crossing this arm exercises is a measured alias, not a
     copy."""
     if not _torch_and_gpu_available():
         pytest.skip("no CUDA-capable torch installation visible to this process")

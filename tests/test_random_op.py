@@ -31,7 +31,6 @@ from __future__ import annotations
 import os
 import numpy as np
 import pytest
-from _deploy import device_plugin
 from _eval import evaluate
 from conftest import sidecar_of
 
@@ -434,66 +433,62 @@ def test_diff_no_adjoint_term_for_seed_or_counter_and_matches_fd():
 
 
 # --------------------------------------------------------------------------- #
-# Capture (eagle, device): a graph built ONCE, replayed after WRITING
+# Capture (device): a graph built ONCE, replayed after WRITING
 # the seed/counter wire in place -- draws change, no re-capture (asserted on
-# the captured-graph handle's identity, GraphPipeline._graph). Counter as a
+# the recording calls the door sees). Counter as a
 # per-lane PLANE reproduces the two literal-counter lanes (already proven
 # at n=65536 above; here it is re-checked inside the SAME captured graph).
 # --------------------------------------------------------------------------- #
 @pytest.mark.gpu
-def test_capture_replay_write_wire_no_recapture(tmp_path, cache_dir):
+def test_capture_replay_write_wire_no_recapture(tmp_path, cache_dir, monkeypatch):
     import cupy as cp
-    import eagle.exec as eexec
-    from eagle import plan as eplan
-    from eagle.pipeline import GraphPipeline
 
     n = 4096
-    bundle = build_bundle([draw_uniform], tmp_path / "r6", targets=("cuda",),
-                          cache_dir=cache_dir)
-    sc = sidecar_of(bundle, "draw_uniform")
-    plugin = device_plugin(bundle.directory, "draw_uniform", sc)
+    build_bundle([draw_uniform], tmp_path / "r6", targets=("cuda",), cache_dir=cache_dir)
+    loaded = hawk.load(tmp_path / "r6", "draw_uniform")
 
     seed_dev = cp.full(n, 7, dtype=cp.int64)
     counter_dev = cp.zeros(n, dtype=cp.int64)
     y_dev = cp.empty(n, dtype=cp.float64)
-    bound = eplan.plan(plugin, structure=eexec.DeviceKernel).bind(
-        seed=seed_dev, counter=counter_dev, y=y_dev)
+    bound = hawk.plan(loaded, hawk.DeviceKernel).bind(seed=seed_dev, counter=counter_dev, y=y_dev)
 
-    pipe = GraphPipeline()
-    pipe.add(lambda: bound.launch())
-    pipe.build()
-    graph_id = id(pipe._graph)
+    calls = []
+    real = _graph.through_door
 
-    pipe.launch()
-    cp.cuda.get_current_stream().synchronize()
-    first = cp.asnumpy(y_dev).copy()
+    def counting(call, *args, **kwargs):
+        calls.append(call.__name__)
+        return real(call, *args, **kwargs)
 
+    monkeypatch.setattr(_graph, "through_door", counting)
+    pipe = hawk.GraphPipeline().add(bound).build()
+    recorded = [c for c in calls if c.startswith("record_")]
+    assert recorded.count("record_begin") == 1 and recorded.count("record_end") == 1, recorded
+
+    def replay():
+        pipe.launch()
+        hawk.synchronize()
+        return cp.asnumpy(y_dev).copy()
+
+    first = replay()
     seed_dev.fill(8)
-    pipe.launch()
-    cp.cuda.get_current_stream().synchronize()
-    second = cp.asnumpy(y_dev).copy()
-    assert id(pipe._graph) == graph_id, "R6: writing the seed wire must not re-capture"
+    second = replay()
+    assert [c for c in calls if c.startswith("record_")] == recorded, "R6: writing the seed wire must not re-capture"
     assert not np.array_equal(first, second), "R6: draws must change after the write"
 
     counter_dev[:] = cp.asarray(np.array([0, 1] * (n // 2), dtype=np.int64))
-    pipe.launch()
-    cp.cuda.get_current_stream().synchronize()
-    third = cp.asnumpy(y_dev).copy()
-    assert id(pipe._graph) == graph_id, "R6: writing the counter wire must not re-capture"
+    third = replay()
+    assert [c for c in calls if c.startswith("record_")] == recorded, "R6: writing the counter wire must not re-capture"
 
     seed_dev.fill(8)
     counter_dev.fill(0)
-    pipe.launch()
-    cp.cuda.get_current_stream().synchronize()
-    ref0 = cp.asnumpy(y_dev).copy()
+    ref0 = replay()
     counter_dev.fill(1)
-    pipe.launch()
-    cp.cuda.get_current_stream().synchronize()
-    ref1 = cp.asnumpy(y_dev).copy()
+    ref1 = replay()
     assert np.array_equal(third[0::2], ref0[0::2]), (
         "R6: lane-varying counter 0 must reproduce the literal-counter-0 lanes")
     assert np.array_equal(third[1::2], ref1[1::2]), (
         "R6: lane-varying counter 1 must reproduce the literal-counter-1 lanes")
+    pipe.close()
 
 
 def test_a_replay_after_writing_the_wire_records_nothing_again(tmp_path, cache_dir, monkeypatch):
@@ -555,25 +550,15 @@ def test_a_by_value_integer_seed_reaches_the_kernel_as_that_integer(tmp_path, ca
 @pytest.mark.gpu
 def test_uniform_by_value_integer_seed_crosses_the_launch_intact(tmp_path, cache_dir):
     """The by-value ``uniform`` INTEGER wire -- the "write the seed
-    wire, replay" form -- reaches the device intact. The previous version
-    of this row found that eagle's ``_uniform_box`` packed every
-    uniform as a C double, so ``seed=7`` read back as ``4619567317775286272``
-    (the double's bit pattern); fixed in ``eagle/plan.py``
-    (``_integer_uniforms`` reads the sidecar's v2 ``params`` ``dtype``, and
-    ``hawk.artifact.plan_view`` now carries that block)."""
+    wire, replay" form -- reaches the device intact: a ``seed=7`` that crossed as the bit pattern of the double of the
+    same value would read back as ``4619567317775286272``. The reference is the definition of the kernel: ``seed * 1.0``."""
     import cupy as cp
-    import eagle.exec as eexec
-    from eagle import plan as eplan
 
-    bundle = build_bundle([readback], tmp_path / "r6_uniform_int", targets=("cuda",),
-                          cache_dir=cache_dir)
-    sc = sidecar_of(bundle, "readback")
-    plugin = device_plugin(bundle.directory, "readback", sc)
-    assert eplan._integer_uniforms(plugin) == {"seed"}
-    y_dev = cp.empty(4, dtype=cp.float64)
-    got = eplan.plan(plugin, structure=eexec.DeviceKernel).run(seed=7, y=y_dev)
-    cp.cuda.get_current_stream().synchronize()
-    acc = cp.asnumpy(got.get() if hasattr(got, "get") else got)
+    build_bundle([readback], tmp_path / "r6_uniform_int", targets=("cuda",), cache_dir=cache_dir)
+    loaded = hawk.load(tmp_path / "r6_uniform_int", "readback")
+    got = hawk.plan(loaded, hawk.DeviceKernel).run(seed=7, y=cp.empty(4, dtype=cp.float64))
+    hawk.synchronize()
+    acc = cp.asnumpy(got)
     assert np.all(acc == 7.0), f"integer uniform corrupted across the launch: {acc}"
 
 

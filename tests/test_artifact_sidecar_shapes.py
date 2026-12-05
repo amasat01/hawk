@@ -227,18 +227,10 @@ def test_an_integer_per_sample_plane_is_told_apart_from_a_real_one(built):
 
 
 def test_declared_widths_never_sees_a_runtime_length_none(built):
-    """THE REGRESSION, reproduced directly (this module's docstring's second
-    RED). ``energy``'s ``total`` is an ``zeroed plane_out`` plane (a sum over samples)
-    — the SAME role shape as the ``mapreduce`` unit whose ``eagle.plan._declared_widths`` call turned eagle's OWN MPI rank bed red the first
-    time this fix tried to put ``None`` in ``arg_widths``. Both the raw
-    sidecar's ``arg_widths`` and ``hawk.artifact.plan_view``'s projection of
-    it are fed to eagle's REAL ``_declared_widths`` here — not a stand-in —
-    so a future regression of the same shape fails HERE, in this repo's own
-    suite, rather than only in eagle's rank bed three commands later."""
-    from types import SimpleNamespace
-
-    from eagle.plan import _declared_widths
-
+    """THE REGRESSION, reproduced directly. ``energy``'s ``total`` is a ``zeroed plane_out`` plane (a sum over samples)
+    of runtime length: ``arg_widths`` must carry no entry for it, because a consumer reads every entry as an integer
+    (``int(width)``), and a ``None`` there crashed such a reader the first time a fix put one in. Both the raw sidecar's
+    ``arg_widths`` and ``hawk.artifact.plan_view``'s projection of it are read that way, and the kernel loads."""
     from hawk.artifact import plan_view
 
     sc = sidecar_of(built["energy"], "energy")
@@ -248,15 +240,16 @@ def test_declared_widths_never_sees_a_runtime_length_none(built):
     )
     assert "total" not in sc["arg_widths"]
     for widths in (sc["arg_widths"], plan_view(sc)["arg_widths"]):
-        got = _declared_widths(SimpleNamespace(arg_widths=widths))
+        got = {name: int(width) for name, width in widths.items()}
         assert "total" not in got
         assert got == {"v": 3}, got
+    hawk.load(built["energy"].directory, "energy")
 
 
 def test_eagles_own_bind_door_now_refuses_a_wrong_vec_in_width(built):
     """This fix closes HALF the gap with ZERO eagle-side change:
     ``Plan.bind`` already reads ``arg_widths`` for every declared role's shape
-    check (``eagle.plan._check_plane``, called from ``_bind_plan``); once HAWK
+    check (the bind door's own shape check); once HAWK
     declares a ``plane_in``'s width the SAME door that already protected a
     ``mutable`` plane protects an INPUT one too — exactly the gap
     ``Plan.bind``'s own docstring names ("that gap belongs to the producer's

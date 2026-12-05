@@ -2,13 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Opaque notes on a plane, ``Annotated[T, Meta(...)]``: HAWK writes them under ``plane_meta`` in the
-sidecar by plane name and never reads them; eagle's reader hands them back from the loaded kernel."""
+sidecar by plane name and never reads them; the loaded kernel hands them back."""
 
 from __future__ import annotations
 
 from typing import Annotated
-
-import pathlib
 
 import pytest
 from conftest import sidecar_of
@@ -35,16 +33,14 @@ def test_the_notes_travel_in_the_sidecar(tmp_path):
     assert "plane_meta" not in sidecar_of(bundle, plain.name)
 
 
-def test_the_notes_come_back_through_eagles_loaded_kernel(tmp_path):
+def test_the_notes_come_back_through_the_loaded_kernel(tmp_path):
     bundle = build_bundle([noted, plain], tmp_path, targets=("host",), host_profile="native")
-    from eagle.host_launch import HostPluginLibrary
 
     def loaded(kernel):
-        return HostPluginLibrary(pathlib.Path(bundle.directory) / f"{kernel.name}.so",
-                                 sidecar_of(bundle, kernel.name))
+        return hawk.load(bundle.directory, kernel.name)
 
-    assert loaded(noted).plane_meta == {"x": {"frame": "J2000", "unit": "km"}}
-    assert loaded(plain).plane_meta == {}
+    assert loaded(noted).sidecar["plane_meta"] == {"x": {"frame": "J2000", "unit": "km"}}
+    assert "plane_meta" not in loaded(plain).sidecar
 
 
 def test_a_note_that_is_not_json_is_refused():

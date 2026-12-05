@@ -141,8 +141,8 @@ def test_a_square_matrix_width_is_ambiguous_too():
 
 
 def test_the_shared_marker_protocol_is_accepted(built):
-    """eagle's markers carry the same two attributes; hawk takes any such
-    object, so each package accepts the other's (it imports neither)."""
+    """A marker is any object carrying the two attributes the protocol names; hawk takes any such object, so a
+    library's markers are accepted without importing it."""
 
     class Foreign:
         def __init__(self, array, axis):
@@ -153,12 +153,3 @@ def test_the_shared_marker_protocol_is_accepted(built):
     y = np.zeros((3, 3))
     rt.run(_vec3(built), x=Foreign(xf, "first"), a=2.0, y=Foreign(y.T, "first"))
     np.testing.assert_array_equal(y, y4[:, :3])
-    try:
-        import eagle
-    except ImportError:
-        return
-    if hasattr(eagle, "samples_first"):
-        y[:] = 0
-        rt.run(_vec3(built), x=eagle.samples_first(xf), a=2.0,
-               y=eagle.samples_first(y.T))
-        np.testing.assert_array_equal(y, y4[:, :3])

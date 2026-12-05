@@ -50,6 +50,7 @@ import pytest
 from conftest import refuse_device_row, sidecar_of
 
 import hawk
+from hawk import _core
 
 N = 16
 
@@ -105,17 +106,15 @@ def test_every_gap_row_of_h51_is_closed(built):
     host entry, the device entry's TRIPLE, the declared access class, and the
     index width (the triple int64, the ``nsamples`` ROLE its own)."""
     refuse_device_row()
-    import eagle.exec as eexec
-
     bundle = built["fraction"]
     sc = sidecar_of(bundle, "fraction")
     cu = (bundle.directory / "fraction.cu").read_text()
     cpp = (bundle.directory / "fraction.cpp").read_text()
 
-    assert sc["aether_abi"] == bundle.manifest["aether_abi"] == eexec.ABI_TAG_V2
+    assert sc["aether_abi"] == bundle.manifest["aether_abi"] == "aether-abi/2"
     assert sc["schema_version"] == bundle.manifest["schema_version"] == 3
     assert {"exec_targets", "exec_access"} <= set(bundle.manifest)
-    assert L.host_selfcheck(bundle.directory / "fraction.so")[1] == eexec.layout_sizes()
+    assert L.host_selfcheck(bundle.directory / "fraction.so")[1] == list(_core.layout_sizes())
     assert ("void fraction_host(void* const* params,\n    std::int64_t base,\n"
             "    std::int64_t count,\n    std::int64_t nSamples)") in cpp
     assert "#pragma omp" not in cpp and "#pragma omp" not in cu

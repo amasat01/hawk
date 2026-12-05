@@ -23,7 +23,7 @@ The device arm (``--device``) checks hawk's vjp/jvp against
 ``torch.autograd.grad``/``torch.func.jvp`` on the same physics written
 idiomatically in torch, PLUS a float64 central-difference Jacobian on a
 handful of samples so the check does not rest on torch alone; it also feeds
-torch CUDA tensors through ``eagle.to_cupy`` (zero-copy, as in
+torch CUDA tensors through ``cupy.from_dlpack`` (zero-copy, as in
 ``zero_copy_interop.py``) for every input and output plane and reads the
 gradients back from torch's own storage, asserting pointer identity the same
 way. The host arm (``--host``) needs no GPU, cupy or torch: its reference is
@@ -37,8 +37,7 @@ own primal alone (so the reader can see the derivative's overhead relative to
 its own primal) -- warm-up excluded, median of ``--reps`` INTERLEAVED reps,
 at the default batch (65536). ``--sweep`` prints the same table over batch
 sizes 1, 32, 4096, 65536 and 1048576 (reps=1 per point, comfortably under two
-minutes). The measured numbers come from the ``vjp_vs_torch`` row of eagle's feature card
-(``benchmarks/perf_card/feature_card.py`` in eagle); this sweep is a demo
+minutes). The measured numbers come from the ``vjp_vs_torch`` row of the runtime's feature card; this sweep is a demo
 measurement, not a benchmark, so run ``--sweep`` for the actual numbers on
 your own card.
 
@@ -50,7 +49,6 @@ batch sizes.
 from __future__ import annotations
 
 import argparse
-import ctypes
 import json
 import pathlib
 import statistics
@@ -175,38 +173,17 @@ def check_manifest(bundle) -> dict:
 
 
 # --------------------------------------------------------------------------- #
-# The consumer side: load the artifact through eagle and run it.
+# The consumer side: load the artifact and run it.
 # --------------------------------------------------------------------------- #
 def _sidecar(bundle, name: str) -> dict:
     return next(a.sidecar for a in bundle.artifacts if a.name == name)
 
 
-def host_plugin(bundle, name: str):
-    """The plan-able view of the bundle's HOST entry (mirrors
-    early_termination.py/zero_copy_interop.py)."""
-    from hawk.artifact import plan_view
+def loaded_kernel(bundle, name: str):
+    """The built kernel ``name`` of the bundle, loaded: the unit the plans of both structures run."""
+    import hawk
 
-    library = ctypes.CDLL(str(pathlib.Path(bundle.directory) / f"{name}.so"))
-    view = plan_view(_sidecar(bundle, name))
-    entry = getattr(library, view.pop("host_entry"))
-    return SimpleNamespace(
-        host_entry=ctypes.cast(entry, ctypes.c_void_p).value,
-        _keepalive=library, **view)
-
-
-def device_plugin(bundle, name: str):
-    """The plan-able view of the bundle's DEVICE entry (mirrors
-    early_termination.py/zero_copy_interop.py)."""
-    from eagle.registry import load_manifest
-    from hawk.artifact import plan_view
-
-    registry = load_manifest(pathlib.Path(bundle.manifest_path))
-    loaded = registry[name]
-    view = plan_view(_sidecar(bundle, name))
-    view.pop("host_entry", None)
-    return SimpleNamespace(
-        device_function=loaded.fn.kernel.ptr,
-        _keepalive=(registry, loaded), **view)
+    return hawk.load(bundle.directory, name)
 
 
 def _plane_names() -> SimpleNamespace:
@@ -227,16 +204,15 @@ def _plane_names() -> SimpleNamespace:
     )
 
 
-def _assert_plane_roles(plugin, expected: dict) -> None:
-    """Read ``plugin.arg_spec`` (projected straight from the sidecar by
-    ``plan_view``) and confirm every expected plane is there with the role
+def _assert_plane_roles(kernel, expected: dict) -> None:
+    """Read ``kernel.arg_spec`` (taken straight from the sidecar) and confirm every expected plane is there with the role
     named -- the "read from sidecars, never guess" check applied to the
     example's OWN bindings, not only to the test."""
-    roles = {name: role for role, name in plugin.arg_spec}
+    roles = {name: role for role, name in kernel.arg_spec}
     for name, role in expected.items():
         assert roles.get(name) == role, (
             f"expected plane {name!r} to carry role {role!r}, got "
-            f"{roles.get(name)!r} (arg_spec={plugin.arg_spec})")
+            f"{roles.get(name)!r} (arg_spec={kernel.arg_spec})")
 
 
 # --------------------------------------------------------------------------- #
@@ -304,11 +280,10 @@ def _max_rel_norm(a: np.ndarray, ref: np.ndarray) -> float:
 # --------------------------------------------------------------------------- #
 def run_host(bundle, state: np.ndarray, dt: float, seed: int = 1) -> dict:
     """Bind and run the primal, vjp and jvp kernels on CPU threads through
-    ``eagle.exec.HostTeam``. The reference is the float64 finite difference
+    ``hawk.HostTeam``. The reference is the float64 finite difference
     alone; if torch happens to be importable, an OPTIONAL torch-CPU
     cross-check is added, but nothing here requires it (or cupy)."""
-    import eagle.exec as eexec
-    from eagle import plan as eplan
+    import hawk
 
     names = _plane_names()
     batch = state.shape[1]
@@ -317,15 +292,15 @@ def run_host(bundle, state: np.ndarray, dt: float, seed: int = 1) -> dict:
     v32 = rng.normal(size=(4, batch)).astype(np.float32)
     t32 = rng.normal(size=(4, batch)).astype(np.float32)
 
-    p_plugin = host_plugin(bundle, KERNEL_NAME)
-    v_plugin = host_plugin(bundle, VJP_NAME)
-    j_plugin = host_plugin(bundle, JVP_NAME)
-    _assert_plane_roles(v_plugin, {names.bar_out: "plane_in", names.bar_wrt: "mutable"})
-    _assert_plane_roles(j_plugin, {names.dot_wrt: "plane_in", names.dot_out: "mutable"})
+    primal = loaded_kernel(bundle, KERNEL_NAME)
+    vjp_kernel = loaded_kernel(bundle, VJP_NAME)
+    jvp_kernel = loaded_kernel(bundle, JVP_NAME)
+    _assert_plane_roles(vjp_kernel, {names.bar_out: "plane_in", names.bar_wrt: "mutable"})
+    _assert_plane_roles(jvp_kernel, {names.dot_wrt: "plane_in", names.dot_out: "mutable"})
 
-    plan_p = eplan.plan(p_plugin, structure=eexec.HostTeam)
-    plan_v = eplan.plan(v_plugin, structure=eexec.HostTeam)
-    plan_j = eplan.plan(j_plugin, structure=eexec.HostTeam)
+    plan_p = hawk.plan(primal, hawk.HostTeam)
+    plan_v = hawk.plan(vjp_kernel, hawk.HostTeam)
+    plan_j = hawk.plan(jvp_kernel, hawk.HostTeam)
 
     x_next = np.zeros_like(x32)
     plan_p.bind(x=x32, dt=dt, x_next=x_next).launch()
@@ -390,16 +365,15 @@ def run_host(bundle, state: np.ndarray, dt: float, seed: int = 1) -> dict:
 def run_device(bundle, state: np.ndarray, dt: float, seed: int = 1) -> dict:
     """Needs cupy and torch (a GPU-capable install). Every plane -- ``x``,
     ``v``, ``t``, and the primal/vjp/jvp OUTPUTS alike -- is a torch CUDA
-    tensor viewed through ``eagle.to_cupy`` with no copy (as in
+    tensor viewed through ``cupy.from_dlpack`` with no copy (as in
     ``zero_copy_interop.py``); the results are read back from torch's own
     storage, and one behavioural check (mutate ``x`` in place, relaunch the
     SAME bound plan with no rebind) proves the kernel reads that memory
     rather than a snapshot taken when the view was built."""
     import cupy as cp
-    import eagle
-    import eagle.exec as eexec
     import torch
-    from eagle import plan as eplan
+
+    import hawk
 
     names = _plane_names()
     batch = state.shape[1]
@@ -408,15 +382,15 @@ def run_device(bundle, state: np.ndarray, dt: float, seed: int = 1) -> dict:
     v32 = rng.normal(size=(4, batch)).astype(np.float32)
     t32 = rng.normal(size=(4, batch)).astype(np.float32)
 
-    p_plugin = device_plugin(bundle, KERNEL_NAME)
-    v_plugin = device_plugin(bundle, VJP_NAME)
-    j_plugin = device_plugin(bundle, JVP_NAME)
-    _assert_plane_roles(v_plugin, {names.bar_out: "plane_in", names.bar_wrt: "mutable"})
-    _assert_plane_roles(j_plugin, {names.dot_wrt: "plane_in", names.dot_out: "mutable"})
+    primal = loaded_kernel(bundle, KERNEL_NAME)
+    vjp_kernel = loaded_kernel(bundle, VJP_NAME)
+    jvp_kernel = loaded_kernel(bundle, JVP_NAME)
+    _assert_plane_roles(vjp_kernel, {names.bar_out: "plane_in", names.bar_wrt: "mutable"})
+    _assert_plane_roles(jvp_kernel, {names.dot_wrt: "plane_in", names.dot_out: "mutable"})
 
-    plan_p = eplan.plan(p_plugin, structure=eexec.DeviceKernel)
-    plan_v = eplan.plan(v_plugin, structure=eexec.DeviceKernel)
-    plan_j = eplan.plan(j_plugin, structure=eexec.DeviceKernel)
+    plan_p = hawk.plan(primal, hawk.DeviceKernel)
+    plan_v = hawk.plan(vjp_kernel, hawk.DeviceKernel)
+    plan_j = hawk.plan(jvp_kernel, hawk.DeviceKernel)
 
     # ---- zero-copy: torch CUDA tensors, viewed as cupy, no copy (as in
     # zero_copy_interop.py's T-IN-CUDA-ALIAS / T-OUT-CUDA-ALIAS). ----
@@ -427,12 +401,12 @@ def run_device(bundle, state: np.ndarray, dt: float, seed: int = 1) -> dict:
     t_bar_x = torch.empty_like(t_x)
     t_dot_next = torch.empty_like(t_x)
 
-    cu_x = eagle.to_cupy(t_x)
-    cu_v = eagle.to_cupy(t_v)
-    cu_t = eagle.to_cupy(t_t)
-    cu_x_next = eagle.to_cupy(t_x_next)
-    cu_bar_x = eagle.to_cupy(t_bar_x)
-    cu_dot_next = eagle.to_cupy(t_dot_next)
+    cu_x = cp.from_dlpack(t_x)
+    cu_v = cp.from_dlpack(t_v)
+    cu_t = cp.from_dlpack(t_t)
+    cu_x_next = cp.from_dlpack(t_x_next)
+    cu_bar_x = cp.from_dlpack(t_bar_x)
+    cu_dot_next = cp.from_dlpack(t_dot_next)
 
     aliases = {
         "in_alias_x": bool(cu_x.data.ptr == t_x.data_ptr()),
@@ -464,7 +438,7 @@ def run_device(bundle, state: np.ndarray, dt: float, seed: int = 1) -> dict:
         cu_dot_next.data.ptr == t_dot_next.data_ptr()
     )
 
-    # read back from TORCH's OWN storage, not eagle's.
+    # read back from TORCH's OWN storage, not cupy's.
     hawk_x_next = t_x_next.cpu().numpy()
     hawk_bar_x = t_bar_x.cpu().numpy()
     hawk_dot_next = t_dot_next.cpu().numpy()
@@ -541,9 +515,9 @@ def _time_derivatives(bundle, batch: int, dt: float, reps: int, seed: int = 0) -
     ``reps`` INTERLEAVED reps and return the per-arm MEDIAN wall time (demo
     measurement, not a benchmark)."""
     import cupy as cp
-    import eagle.exec as eexec
     import torch
-    from eagle import plan as eplan
+
+    import hawk
 
     names = _plane_names()
     state = seed_states(batch, seed)
@@ -552,11 +526,9 @@ def _time_derivatives(bundle, batch: int, dt: float, reps: int, seed: int = 0) -
     v32 = rng.normal(size=(4, batch)).astype(np.float32)
     t32 = rng.normal(size=(4, batch)).astype(np.float32)
 
-    plan_p = eplan.plan(
-        device_plugin(bundle, KERNEL_NAME), structure=eexec.DeviceKernel
-    )
-    plan_v = eplan.plan(device_plugin(bundle, VJP_NAME), structure=eexec.DeviceKernel)
-    plan_j = eplan.plan(device_plugin(bundle, JVP_NAME), structure=eexec.DeviceKernel)
+    plan_p = hawk.plan(loaded_kernel(bundle, KERNEL_NAME), hawk.DeviceKernel)
+    plan_v = hawk.plan(loaded_kernel(bundle, VJP_NAME), hawk.DeviceKernel)
+    plan_j = hawk.plan(loaded_kernel(bundle, JVP_NAME), hawk.DeviceKernel)
 
     cx, cv, ct = cp.asarray(x32), cp.asarray(v32), cp.asarray(t32)
     cx_next, cbar_x, cdot_next = cp.zeros_like(cx), cp.zeros_like(cx), cp.zeros_like(cx)
@@ -756,7 +728,7 @@ def report(results: dict) -> None:
               f"{results['vjp_torch_rel_err']:.3e} (tolerance {REL_TOL:.0e})")
         print(f"jvp vs torch.func.jvp     : max relative error = "
               f"{results['jvp_torch_rel_err']:.3e} (tolerance {REL_TOL:.0e})")
-        print("zero-copy (torch CUDA tensor -> cupy view via eagle.to_cupy, "
+        print("zero-copy (torch CUDA tensor -> cupy view via cupy.from_dlpack, "
               "every plane in and out):")
         for key in ("in_alias_x", "in_alias_v", "in_alias_t", "out_alias_x_next",
                    "out_alias_bar_x", "out_alias_dot_next"):

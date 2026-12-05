@@ -61,7 +61,7 @@ from __future__ import annotations
 import fractions
 import math
 
-import _deploy as L
+import _eagle_plugin as L
 import _deployable as D
 import _oracle as O
 import numpy as np

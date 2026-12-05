@@ -11,7 +11,7 @@ What each row proves:
   name and a keepalive, and no ``device_function``; the device loader is never
   called for a bundle with no ``cuda`` target.
 * EQUALITY: a ``plugins`` plugin runs under eagle's ``HostTeam`` bit-identical
-  to the hand-assembled one (``_deploy.host_plugin``), for every kernel of a
+  to the hand-assembled one (``_eagle_plugin.host_plugin``), for every kernel of a
   two-kernel bundle.
 * DEVICE: with ``eagle.registry.load_manifest`` as the loader, the loader is
   called ONCE with the manifest path and every plugin carries a
@@ -25,7 +25,7 @@ What each row proves:
 
 from __future__ import annotations
 
-import _deploy as L
+import _eagle_plugin as L
 import numpy as np
 import pytest
 

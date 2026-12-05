@@ -3,7 +3,7 @@
 
 """The hybrid orbit example runs end to end on the host arm, at tiny sizes.
 
-The example needs eagle, torch and a C++ compiler, so this row skips cleanly when any is absent.
+The example needs torch and a C++ compiler, so this row skips cleanly when any is absent.
 """
 
 from __future__ import annotations
@@ -34,7 +34,6 @@ def example():
     """The example module, or a clean skip when its toolchain is absent."""
     pytest.importorskip("numpy")
     pytest.importorskip("torch")
-    pytest.importorskip("eagle")
     pytest.importorskip("hawk")
     if shutil.which("g++") is None and importlib.util.find_spec("ziglang") is None:
         pytest.skip("no host C++ compiler available to build the kernel")
