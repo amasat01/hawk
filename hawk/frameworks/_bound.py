@@ -22,6 +22,8 @@ import hawk
 from hawk import _place, streams
 from hawk.runner import ActiveSet
 
+from ._layout import is_vector, sample_shape
+
 #: The bound argument sets kept for a function beside the pinned ones.
 KEPT = 16
 
@@ -49,17 +51,19 @@ def arguments(name, inputs, args, kwargs) -> dict:
     return {n: values[n] for n in inputs}
 
 
-def sample_count(name, sig, values) -> int:
-    """The sample count of a call, read off its per-sample arrays, once every array has
-    the shape ``sig`` declares for it."""
+def sample_count(name, sig, values, layout) -> int:
+    """The sample count of a call read as ``layout``, off its per-sample arrays, once
+    every array has the shape ``sig`` declares for it in that layout."""
     counts = [
-        a.shape[-1] for n, a in values.items() if not sig.is_cell(n) and len(a.shape)
+        a.shape[0] if layout == "sample" and is_vector(sig, n) else a.shape[-1]
+        for n, a in values.items()
+        if not sig.is_cell(n) and len(a.shape)
     ]
     if not counts:
         raise ValueError(f"{name}: needs a per-sample input plane to count the samples")
     n = counts[0]
     for key, array in values.items():
-        want = sig.shape(key, n)
+        want = sample_shape(sig, key, n, layout)
         if tuple(array.shape) != want:
             raise ValueError(
                 f"{name}: {key!r} has shape {tuple(array.shape)}, expected {want} "

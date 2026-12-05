@@ -48,6 +48,7 @@ import jax.numpy as jnp  # noqa: E402
 
 import hawk  # noqa: E402
 from hawk import Mutable, Param, Scalar, Terminated, Vector  # noqa: E402
+from hawk.errors import HawkError  # noqa: E402
 from hawk.frameworks import LayoutWarning  # noqa: E402
 from hawk.frameworks import jax as hawk_jax  # noqa: E402
 from hawk.ext import Guard, Kind  # noqa: E402
@@ -1284,3 +1285,52 @@ def test_a_promotion_copy_can_be_made_an_error_by_a_filter(ops):
             warnings.simplefilter("error", LayoutWarning)
             with pytest.raises(LayoutWarning, match="promoted to float32"):
                 ops["drag"](x, jnp.asarray([0.3], jnp.float64), e["t"])
+
+
+@pytest.mark.parametrize("stated", [False, True], ids=["auto", "stated"])
+@pytest.mark.parametrize("layout", ["component", "sample"])
+def test_values_and_gradients_in_either_layout_match_numpy(tmp_path, layout, stated):
+    rng = np.random.default_rng(0)
+    v, w, g = (rng.normal(size=(3, 7)) for _ in range(3))
+    fn = hawk_jax.function(
+        vec_sum, cache_dir=tmp_path, layout=layout if stated else "auto"
+    )
+    with jax.default_device(_device("cpu")):
+        turn = (lambda a: a.T) if layout == "sample" else (lambda a: a)
+        args = jnp.asarray(turn(v)), jnp.asarray(turn(w))
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", LayoutWarning)
+            value, pull = jax.vjp(fn, *args)
+            grads = pull(jnp.asarray(turn(g)))
+    np.testing.assert_allclose(turn(np.asarray(value)), v + w, rtol=1e-15)
+    for grad in grads:
+        np.testing.assert_allclose(turn(np.asarray(grad)), g, rtol=1e-15)
+
+
+def test_a_layout_is_read_refused_settled_or_stated(tmp_path):
+    fn = hawk_jax.function(vec_sum, cache_dir=tmp_path)
+    square = np.arange(9.0).reshape(3, 3)
+    rows = np.arange(21.0).reshape(7, 3)
+    with jax.default_device(_device("cpu")):
+        with pytest.raises(HawkError, match="reads both"):
+            fn(square, square)
+        with pytest.raises(HawkError, match="share one layout"):
+            fn(rows, rows.T)
+        with warnings.catch_warnings(record=True) as seen:
+            warnings.simplefilter("always")
+            for _ in range(3):
+                np.testing.assert_array_equal(fn(rows, rows), 2 * rows)
+        assert [w.category for w in seen] == [LayoutWarning]
+        stated = hawk_jax.function(vec_sum, cache_dir=tmp_path, layout="sample")
+        np.testing.assert_array_equal(stated(square, square), 2 * square)
+        with pytest.raises(ValueError, match=r"'v' must have shape \(n, 3\)"):
+            stated(rows.T, rows.T)
+
+
+def test_a_noncontiguous_numpy_input_is_copied_with_a_warning(tmp_path):
+    wide = np.arange(42.0).reshape(3, 14)
+    fn = hawk_jax.function(vec_sum, cache_dir=tmp_path)
+    with jax.default_device(_device("cpu")):
+        with pytest.warns(LayoutWarning, match="'v' is not contiguous"):
+            value = fn(wide[:, ::2], wide[:, :7].copy())
+    np.testing.assert_array_equal(value, wide[:, ::2] + wide[:, :7])

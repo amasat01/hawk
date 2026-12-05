@@ -18,6 +18,7 @@ import math
 import threading
 import time
 import traceback
+import warnings
 import weakref
 from typing import Any
 
@@ -561,6 +562,186 @@ def test_a_warp_without_the_tape_attribute_is_refused_by_name(drag_fn, monkeypat
     drag_fn(c["v"], c["cd"], c["t"], tape=wp.Tape())
 
 
+# -- layouts ------------------------------------------------------------------------
+
+
+@hawk.kernel
+def pair(v: Vector[3], u: Vector[2], a: Mutable[Vector[3]]):
+    a = v * u[0] + u[1]
+
+
+@hawk.kernel(steps=1)
+def push(terminated: Terminated, p: Mutable[Vector[2]]):
+    p = p * 2.0
+
+
+def _pair_case(n, seed=0):
+    """``v``, ``u`` and weights ``w``, component-major, with the law's value and the
+    gradients of ``sum(w * a)`` worked by hand."""
+    rng = np.random.default_rng(seed)
+    v, u, w = (rng.normal(size=(width, n)) for width in (3, 2, 3))
+    value = v * u[0] + u[1]
+    g_u = np.stack([(w * v).sum(axis=0), w.sum(axis=0)])
+    return v, u, w, value, (w * u[0], g_u)
+
+
+def _as(layout, array, dev, grad=False):
+    """The component-major NumPy ``array`` as a contiguous Warp array of ``layout``."""
+    rows = np.ascontiguousarray(array.T if layout == "sample" else array)
+    return wp.array(rows, dtype=wp.float64, device=dev, requires_grad=grad)
+
+
+def _from(layout, array):
+    """An array of ``layout`` as a component-major NumPy array."""
+    rows = array.numpy()
+    return rows.T if layout == "sample" else rows
+
+
+def _pair_fn(cache, **kwargs):
+    return hawk_warp.function(pair, cache_dir=cache, **kwargs)
+
+
+@pytest.mark.parametrize("stated", [False, True], ids=["auto", "stated"])
+@pytest.mark.parametrize("layout", ["component", "sample"])
+@pytest.mark.parametrize("dev", DEVICES)
+def test_values_and_tape_gradients_in_either_layout_match_numpy(
+    cache, dev, layout, stated
+):
+    dev = _device(dev)
+    fn = _pair_fn(cache, layout=layout if stated else "auto")
+    v, u, w, value, (g_v, g_u) = _pair_case(7)
+    wv, wu = _as(layout, v, dev, grad=True), _as(layout, u, dev, grad=True)
+    loss = wp.zeros(1, dtype=wp.float64, device=dev, requires_grad=True)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", LayoutWarning)
+        with wp.Tape() as tape:
+            a = fn(wv, wu)
+            wp.launch(
+                weighted_2d,
+                dim=a.shape,
+                inputs=[a, _as(layout, w, dev)],
+                outputs=[loss],
+                device=dev,
+            )
+    tape.backward(loss)
+    assert a.shape == ((7, 3) if layout == "sample" else (3, 7))
+    assert a.is_contiguous
+    np.testing.assert_allclose(_from(layout, a), value, rtol=1e-15, atol=1e-15)
+    np.testing.assert_allclose(_from(layout, wv.grad), g_v, rtol=1e-15, atol=1e-15)
+    np.testing.assert_allclose(_from(layout, wu.grad), g_u, rtol=1e-14, atol=1e-14)
+
+
+@pytest.mark.parametrize("dev", DEVICES)
+def test_a_tape_given_by_name_records_the_copies_of_a_sample_major_call(cache, dev):
+    dev = _device(dev)
+    v, u, w, _, (g_v, _) = _pair_case(7)
+    wv, wu = _as("sample", v, dev, grad=True), _as("sample", u, dev, grad=True)
+    tape = wp.Tape()
+    a = _pair_fn(cache, layout="sample")(wv, wu, tape=tape)
+    tape.backward(grads={a: _as("sample", w, dev)})
+    np.testing.assert_allclose(wv.grad.numpy().T, g_v, rtol=1e-15, atol=1e-15)
+
+
+@pytest.mark.parametrize("dev", DEVICES)
+def test_a_square_plane_is_refused_alone_settled_by_another_or_by_a_statement(
+    cache, dev
+):
+    dev = _device(dev)
+    v, u, _, value, _ = _pair_case(3)
+    cd = wp.array([0.3], dtype=wp.float64, device=dev)
+    mask = wp.zeros(3, dtype=wp.bool, device=dev)
+    with pytest.raises(HawkError, match=r"'v' has shape \(3, 3\), which reads both"):
+        hawk_warp.function(drag, cache_dir=cache)(_as("component", v, dev), cd, mask)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", LayoutWarning)
+        a = _pair_fn(cache)(_as("sample", v, dev), _as("sample", u, dev))
+    np.testing.assert_allclose(a.numpy().T, value, rtol=1e-15, atol=1e-15)
+    for stated, rows in (("component", v), ("sample", v.T)):
+        fn = hawk_warp.function(drag, cache_dir=cache, layout=stated)
+        a = fn(_as("component", rows, dev), cd, mask)
+        want = -0.3 * np.linalg.norm(v, axis=0) * v
+        np.testing.assert_allclose(_from(stated, a), want, rtol=1e-14, atol=0)
+
+
+def test_arrays_that_disagree_on_the_layout_are_refused(cache):
+    v, u, *_ = _pair_case(7)
+    with pytest.raises(HawkError, match="share one layout"):
+        _pair_fn(cache)(_as("sample", v, "cpu"), _as("component", u, "cpu"))
+
+
+def test_a_sample_major_call_warns_once_for_a_function(cache):
+    v, u, *_ = _pair_case(7)
+    fn = _pair_fn(cache)
+    args = _as("sample", v, "cpu"), _as("sample", u, "cpu")
+    with warnings.catch_warnings(record=True) as seen:
+        warnings.simplefilter("always")
+        for _ in range(3):
+            fn(*args)
+    assert [w.category for w in seen] == [LayoutWarning]
+    assert seen[0].filename == __file__
+    assert "'u' has shape (7, 2), sample-major" in str(seen[0].message)
+
+
+@pytest.mark.parametrize("dev", DEVICES)
+def test_a_noncontiguous_input_is_copied_with_a_warning(cache, dev):
+    dev = _device(dev)
+    v, u, w, value, (g_v, _) = _pair_case(7)
+    base = _as("component", np.repeat(v, 2, axis=1), dev, grad=True)
+    loss = wp.zeros(1, dtype=wp.float64, device=dev, requires_grad=True)
+    with wp.Tape() as tape:
+        with pytest.warns(LayoutWarning, match="'v' is not contiguous") as seen:
+            a = _pair_fn(cache)(base[:, ::2], _as("component", u, dev))
+        wp.launch(
+            weighted_2d,
+            dim=a.shape,
+            inputs=[a, _as("component", w, dev)],
+            outputs=[loss],
+            device=dev,
+        )
+    tape.backward(loss)
+    assert seen[0].filename == __file__
+    np.testing.assert_allclose(a.numpy(), value, rtol=1e-15, atol=1e-15)
+    grad = base.grad.numpy()
+    np.testing.assert_allclose(grad[:, ::2], g_v, rtol=1e-15, atol=1e-15)
+    assert not grad[:, 1::2].any()
+
+
+@pytest.mark.parametrize("dev", DEVICES)
+def test_out_is_written_in_the_layout_of_the_call(cache, dev):
+    dev = _device(dev)
+    v, u, _, value, _ = _pair_case(7)
+    args = _as("sample", v, dev), _as("sample", u, dev)
+    out = wp.zeros((7, 3), dtype=wp.float64, device=dev)
+    assert _pair_fn(cache, layout="sample")(*args, out=(out,)) is out
+    np.testing.assert_allclose(out.numpy().T, value, rtol=1e-15, atol=1e-15)
+    for bad, match in (
+        (wp.zeros((3, 7), dtype=wp.float64, device=dev), "component-major"),
+        (wp.zeros((14, 3), dtype=wp.float64, device=dev)[::2], "not contiguous"),
+    ):
+        with pytest.raises((HawkError, ValueError), match=match):
+            _pair_fn(cache)(*args, out=(bad,))
+
+
+@pytest.mark.parametrize("dev", DEVICES)
+def test_a_sample_major_state_plane_steps_in_place(cache, dev):
+    dev = _device(dev)
+    fn = hawk_warp.function(push, cache_dir=cache, layout="sample")
+    start = np.arange(10.0).reshape(5, 2)
+    p = wp.array(start, dtype=wp.float64, device=dev)
+    mask = wp.array(np.arange(5) == 2, dtype=wp.bool, device=dev)
+    assert fn(mask, p, out=(p,)) is p
+    want = start * 2
+    want[2] /= 2
+    np.testing.assert_array_equal(p.numpy(), want)
+
+
+def test_prepare_refuses_a_sample_major_call(cache):
+    v, u, *_ = _pair_case(7)
+    fn = _pair_fn(cache, layout="sample")
+    with pytest.raises(HawkError, match="'a' is returned sample-major"):
+        fn.prepare(_as("sample", v, "cpu"), _as("sample", u, "cpu"))
+
+
 # -- refusals -----------------------------------------------------------------------
 
 
@@ -574,8 +755,6 @@ def test_wrong_arguments_are_refused_by_name(drag_fn, dev):
         drag_fn(wp.zeros((2, 7), dtype=wp.float64, device=dev), cd, t)
     with pytest.raises(TypeError, match="component-major"):
         drag_fn(wp.zeros(7, dtype=wp.vec3d, device=dev), cd, t)
-    with pytest.raises(ValueError, match="'v' must be contiguous"):
-        drag_fn(wp.zeros((3, 14), dtype=wp.float64, device=dev)[:, ::2], cd, t)
     with pytest.raises(TypeError, match="'terminated' is int32, expected bool"):
         drag_fn(v, cd, wp.zeros(7, dtype=wp.int32, device=dev))
     with pytest.raises(TypeError, match="'w' is not an input"):

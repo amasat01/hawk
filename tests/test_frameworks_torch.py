@@ -19,6 +19,7 @@ import subprocess
 import sys
 import threading
 import traceback
+import warnings
 import weakref
 
 import numpy as np
@@ -52,7 +53,8 @@ def _eps(mode):
 
 
 def _tensor(values, dev, mode="float64", **kwargs):
-    return torch.tensor(np.asarray(values), dtype=MODES[mode], device=dev, **kwargs)
+    values = np.asarray(values, order="C")
+    return torch.tensor(values, dtype=MODES[mode], device=dev, **kwargs)
 
 
 def _numpy(tensor):
@@ -348,6 +350,158 @@ def test_a_narrower_plane_is_cast_up_with_a_warning_and_keeps_its_gradient(
     _check_grads(wide, (narrow.grad.double(), c["cd"].grad), "float32")
 
 
+# -- layouts ---------------------------------------------------------------------------
+
+
+@hawk.kernel
+def pair(v: Vector[3], u: Vector[2], a: Mutable[Vector[3]]):
+    a = v * u[0] + u[1]
+
+
+@hawk.kernel(steps=1)
+def push(terminated: Terminated, p: Mutable[Vector[2]]):
+    p = p * 2.0
+
+
+def _pair_case(dev, n, seed=0):
+    """``v``, ``u``, weights ``w`` (component-major, as NumPy), and the law's values and
+    gradients of ``sum(w * a)`` worked by hand."""
+    rng = np.random.default_rng(seed)
+    v, u, w = (rng.normal(size=(width, n)) for width in (3, 2, 3))
+    value = v * u[0] + u[1]
+    g_u = np.stack([(w * v).sum(axis=0), w.sum(axis=0)])
+    return v, u, w, value, (w * u[0], g_u)
+
+
+def _as(layout, array, dev, **kwargs):
+    """The component-major NumPy ``array`` as a contiguous tensor of ``layout``."""
+    return _tensor(array.T if layout == "sample" else array, dev, **kwargs)
+
+
+def _from(layout, tensor):
+    """A tensor of ``layout`` as a component-major NumPy array."""
+    array = _numpy(tensor)
+    return array.T if layout == "sample" else array
+
+
+@pytest.mark.parametrize("stated", ["auto", "component", "sample"])
+@pytest.mark.parametrize("layout", ["component", "sample"])
+@pytest.mark.parametrize("dev", DEVICES)
+def test_values_and_gradients_in_either_layout_match_numpy(cache, dev, layout, stated):
+    if stated not in ("auto", layout):
+        pytest.skip("a stated layout takes the arrays of that layout only")
+    fn = _wrap(pair, cache, layout=stated)
+    v, u, w, value, (g_v, g_u) = _pair_case(_device(dev), 7)
+    tv = _as(layout, v, dev, requires_grad=True)
+    tu = _as(layout, u, dev, requires_grad=True)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", LayoutWarning)
+        a = fn(tv, tu)
+    assert a.shape == ((7, 3) if layout == "sample" else (3, 7))
+    assert a.is_contiguous()
+    (a * _as(layout, w, dev)).sum().backward()
+    np.testing.assert_allclose(_from(layout, a), value, rtol=1e-15, atol=1e-15)
+    np.testing.assert_allclose(_from(layout, tv.grad), g_v, rtol=1e-15, atol=1e-15)
+    np.testing.assert_allclose(_from(layout, tu.grad), g_u, rtol=1e-14, atol=1e-14)
+    assert tv.grad.shape == tv.shape
+
+
+@pytest.mark.parametrize("dev", DEVICES)
+def test_a_square_plane_is_refused_alone_settled_by_another_or_by_a_statement(
+    cache, dev
+):
+    v, u, _, value, _ = _pair_case(_device(dev), 3)
+    auto = _wrap(pair, cache)
+    square = _wrap(drag, cache)
+    cd, mask = _tensor([0.3], dev), torch.zeros(3, dtype=torch.bool, device=dev)
+    with pytest.raises(HawkError, match=r"'v' has shape \(3, 3\), which reads both"):
+        square(_tensor(v, dev), cd, mask)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", LayoutWarning)
+        settled = auto(_as("sample", v, dev), _as("sample", u, dev))
+    np.testing.assert_allclose(_numpy(settled).T, value, rtol=1e-15, atol=1e-15)
+    for stated, rows in (("component", v), ("sample", v.T)):
+        a = _wrap(drag, cache, layout=stated)(_tensor(rows, dev), cd, mask)
+        want = -0.3 * np.linalg.norm(v, axis=0) * v
+        np.testing.assert_allclose(_from(stated, a), want, rtol=1e-14, atol=0)
+
+
+def test_arrays_that_disagree_on_the_layout_are_refused(cache):
+    v, u, *_ = _pair_case("cpu", 7)
+    with pytest.raises(HawkError, match="share one layout"):
+        _wrap(pair, cache)(_as("sample", v, "cpu"), _tensor(u, "cpu"))
+
+
+def test_a_sample_major_call_warns_once_for_a_function(cache):
+    v, u, *_ = _pair_case("cpu", 7)
+    fn = _wrap(pair, cache)
+    args = _as("sample", v, "cpu"), _as("sample", u, "cpu")
+    with warnings.catch_warnings(record=True) as seen:
+        warnings.simplefilter("always")
+        for _ in range(3):
+            fn(*args)
+    assert [w.category for w in seen] == [LayoutWarning]
+    assert seen[0].filename == __file__
+    assert "'u' has shape (7, 2), sample-major" in str(seen[0].message)
+
+
+@pytest.mark.parametrize("dev", DEVICES)
+def test_a_noncontiguous_input_is_copied_with_a_warning(cache, dev):
+    v, u, w, value, (g_v, _) = _pair_case(_device(dev), 7)
+    base = _tensor(np.repeat(v, 2, axis=1), dev, requires_grad=True)
+    with pytest.warns(LayoutWarning, match="'v' is not contiguous") as seen:
+        a = _wrap(pair, cache)(base[:, ::2], _tensor(u, dev))
+    assert seen[0].filename == __file__
+    np.testing.assert_allclose(_numpy(a), value, rtol=1e-15, atol=1e-15)
+    (a * _tensor(w, dev)).sum().backward()
+    np.testing.assert_allclose(_numpy(base.grad[:, ::2]), g_v, rtol=1e-15, atol=1e-15)
+    assert not base.grad[:, 1::2].any()
+
+
+@pytest.mark.parametrize("dev", DEVICES)
+def test_out_is_written_in_the_layout_of_the_call(cache, dev):
+    v, u, _, value, _ = _pair_case(_device(dev), 7)
+    fn = _wrap(pair, cache, layout="sample")
+    args = _as("sample", v, dev), _as("sample", u, dev)
+    out = torch.empty((7, 3), dtype=torch.float64, device=dev)
+    version = out._version
+    assert fn(*args, out=(out,)) is out and out._version > version
+    np.testing.assert_allclose(_numpy(out).T, value, rtol=1e-15, atol=1e-15)
+    for bad, match in (
+        (torch.empty((3, 7), dtype=torch.float64, device=dev), "component-major"),
+        (torch.empty((14, 3), dtype=torch.float64, device=dev)[::2], "not contiguous"),
+    ):
+        with pytest.raises((HawkError, ValueError), match=match):
+            _wrap(pair, cache)(*args, out=(bad,))
+
+
+@pytest.mark.parametrize("dev", DEVICES)
+def test_a_sample_major_state_plane_steps_in_place(cache, dev):
+    fn = _wrap(push, cache, layout="sample")
+    p = _tensor(np.arange(10.0).reshape(5, 2), _device(dev))
+    mask = torch.arange(5, device=dev) == 2
+    assert fn(mask, p, out=(p,)) is p
+    want = np.arange(10.0).reshape(5, 2) * 2
+    want[2] /= 2
+    np.testing.assert_array_equal(_numpy(p), want)
+
+
+def test_a_free_transposed_view_is_bound_without_a_copy(cache):
+    v, u, *_ = _pair_case("cpu", 7)
+    fn = _wrap(pair, cache, layout="sample")
+    held = _tensor(v, "cpu"), _tensor(u, "cpu")
+    with torch.no_grad():
+        a = fn(held[0].T, held[1].T)
+    np.testing.assert_allclose(_numpy(a).T, v * u[0] + u[1], rtol=1e-15, atol=1e-15)
+
+
+def test_prepare_refuses_a_sample_major_call(cache):
+    v, u, *_ = _pair_case("cpu", 7)
+    fn = _wrap(pair, cache, layout="sample")
+    with pytest.raises(HawkError, match="'v' is sample-major"):
+        fn.prepare(_as("sample", v, "cpu"), _as("sample", u, "cpu"))
+
+
 # -- carried state -------------------------------------------------------------------------
 
 _N, _STEPS, _RATE, _NSTOP = 6, 6, 0.1, 4.0
@@ -482,8 +636,6 @@ def test_wrong_arguments_are_refused_by_name(drag_fn):
     v, cd, t = c["v"], c["cd"], c["t"]
     refused = [
         ((v[:2].clone(), cd, t), {}, ValueError, "'v' has shape"),
-        ((v.T.contiguous(), cd, t), {}, ValueError, "'v' has shape"),
-        ((v[:, ::2], cd, t[::2].clone()), {}, ValueError, "'v' must be a contiguous"),
         ((v, "0.3", t), {}, TypeError, "Param 'cd' is a number or"),
         ((v, torch.ones(2, dtype=torch.float64), t), {}, ValueError, "is one number"),
         ((v, cd, t.long()), {}, TypeError, "'terminated' is torch.int64"),

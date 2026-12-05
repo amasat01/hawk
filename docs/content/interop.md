@@ -136,7 +136,14 @@ a = fn(v, cd, terminated)               # v: (3, n); cd: a number or a one-eleme
 (a * weights).sum().backward()          # fills v.grad and cd.grad
 ```
 
-Planes are component-major and contiguous, `(n,)` or `(width, n)`. A call runs in
+A scalar plane is `(n,)`. A vector or matrix plane is `(width, n)`
+(component-major) or `(n, width)` (sample-major), the same for every array of a
+call. `layout="auto"`, the default, reads it from the shapes and refuses a call where
+nothing tells (`n` equal to `width`); `layout="component"` or `layout="sample"`
+states it. Results, gradients and `out=` are in the call's layout. A sample-major or
+non-contiguous input is copied with a `LayoutWarning` (`layout="component"` is the
+form without copies), and `out=` is contiguous. `hawk.frameworks.warp` and
+`hawk.frameworks.jax` read layouts by the same rule. A call runs in
 float32 or float64; a float32 plane in a float64 call is cast up with a
 `LayoutWarning`. A `Param` is a number, which carries no gradient, or a one-element
 tensor. Gradients are reverse mode, first order, for the names in `wrt=` (by default
@@ -146,7 +153,7 @@ inputs keep the values before the step. `out=` writes into your own tensors; pas
 `buffer.detach()` for a buffer you reuse across recorded calls.
 
 To record a call in `torch.cuda.graph`, bind it first on the stream you capture,
-with every `Param` as a tensor and no plane to cast:
+with every `Param` as a tensor and no plane to cast or copy:
 
 ```python
 stream = torch.cuda.Stream()

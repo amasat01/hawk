@@ -22,8 +22,12 @@ Conventions, off the kernel's own declaration (as for every bridge): inputs are 
 planes, ``Param`` cells and ``Terminated`` mask in declared order; outputs are its
 ``Mutable`` planes, its sums over samples (the finished cell, one value per column) and
 the updated mask last when the kernel's body finishes it (pass it with
-``donate_argnums`` to update it in place). A per-sample plane is ``(n,)`` or
-``(width, n)`` (component-major); a ``Param`` is a number or a one-cell array. A result
+``donate_argnums`` to update it in place). A per-sample plane is ``(n,)``, or for a
+vector or matrix ``(width, n)`` (component-major) or ``(n, width)`` (sample-major):
+``layout=`` of :func:`function` reads or states which of the two a call is in, and the
+results are in it (a sample-major call transposes in and out, with a
+``LayoutWarning``; a non-contiguous NumPy input is copied with one). A ``Param`` is a
+number or a one-cell array. A result
 is zero where the kernel does not write (a terminated sample). A ``Mutable`` plane the
 kernel also reads (carried state, the shape ``until_done`` steps) is an input too and
 comes back aliased to it: a sample the kernel does not write keeps its input value, so a
@@ -69,7 +73,13 @@ from hawk.errors import HawkError
 from hawk.runner import ActiveSet
 
 from ._kernel_planes import call_mode, promote
-from ._layout import warn_promoted
+from ._layout import (
+    CallLayout,
+    is_vector,
+    sample_shape,
+    warn_noncontiguous,
+    warn_promoted,
+)
 from ._tower import LOCK, Level, finished_identity, per_cell_source
 
 __all__ = ["KernelFunction", "function"]
@@ -83,7 +93,7 @@ _WHO = "hawk.frameworks.jax"
 _SAMPLE_ROLES = frozenset({"plane_in", "terminated"})
 
 
-def function(kernel, *, wrt=None, cache_dir=None, options=None):
+def function(kernel, *, wrt=None, cache_dir=None, options=None, layout="auto"):
     """Wrap ``kernel`` as a JAX-differentiable, jit-able, vmap-able callable.
 
     :param kernel: a per-sample hawk kernel (``@hawk.kernel``). Its inputs may be
@@ -94,9 +104,13 @@ def function(kernel, *, wrt=None, cache_dir=None, options=None):
         folder to every process that should share builds.
     :param options: the target options of the build (``{"<target id>.<key>": value}``, as
         :func:`hawk.deploy` takes them), one value for the kernel and every derivative.
+    :param layout: how vector and matrix planes lie: ``"auto"`` (read from each call's
+        shapes), ``"component"`` ``(width, n)`` or ``"sample"`` ``(n, width)``.
     :returns: a :class:`KernelFunction`.
     """
-    return KernelFunction(kernel, wrt=wrt, cache_dir=cache_dir, options=options)
+    return KernelFunction(
+        kernel, wrt=wrt, cache_dir=cache_dir, options=options, layout=layout
+    )
 
 
 class KernelFunction:
@@ -111,9 +125,12 @@ class KernelFunction:
     :ivar finishes_terminated: whether the kernel's body finishes its mask.
     """
 
-    def __init__(self, kernel, *, wrt=None, cache_dir=None, options=None):
+    def __init__(
+        self, kernel, *, wrt=None, cache_dir=None, options=None, layout="auto"
+    ):
         """Read ``kernel`` as a bridge binds it; nothing is deployed until the first call.
         A kernel built to read an active set runs every sample: its plans bind the identity map."""
+        self._layout = CallLayout(_WHO, layout)
         promoted = promote(kernel)
         with LOCK:
             self.level = Level(
@@ -158,7 +175,13 @@ class KernelFunction:
             if name in self._params and not hasattr(value, "dtype"):
                 continue  # a Python number: cast to the call's mode below
             traced = isinstance(value, jax.Array) or hasattr(value, "aval")
+            if isinstance(value, np.ndarray) and not value.flags.contiguous:
+                warn_noncontiguous(name, stacklevel=2)
             planes[name] = value if traced else jnp.asarray(value)
+        shapes = {n: v.shape for n, v in planes.items()}
+        layout = self._layout.read(self.name, sig, shapes, {}, stacklevel=2)
+        if layout == "sample":
+            self._transpose_in(planes)
         floats = [(n, v.dtype) for n, v in planes.items() if sig.is_float(n)]
         sample_floats = [(n, d) for n, d in floats if n not in self._params]
         mode = call_mode(f"{_WHO} {self.name}", sample_floats or floats, promote=True)
@@ -174,8 +197,28 @@ class KernelFunction:
                 value = jnp.asarray([value], dtype=sig.dtype(name, mode))
             planes[name] = jnp.reshape(value, (1,)) if jnp.ndim(value) == 0 else value
         call = self._stepped or _primitive(self.level, self)
-        out = call(*(planes[n] for n in sig.inputs))
+        out = list(call(*(planes[n] for n in sig.inputs)))
+        if layout == "sample":
+            out = [
+                value.T if is_vector(sig, name) else value
+                for name, value in zip(sig.outputs, out)
+            ]
         return out[0] if len(out) == 1 else tuple(out)
+
+    def _transpose_in(self, planes) -> None:
+        """Replace each sample-major vector plane of ``planes`` by its component-major
+        transpose; one of another shape is refused by name."""
+        sig = self.level.sig
+        for name, value in planes.items():
+            if not is_vector(sig, name):
+                continue
+            want = sample_shape(sig, name, "n", "sample")
+            if value.ndim != 2 or value.shape[1] != want[1]:
+                raise ValueError(
+                    f"{_WHO}: {self.name}: input {name!r} must have shape "
+                    f"(n, {want[1]}) in a sample-major call, got {tuple(value.shape)}"
+                )
+            planes[name] = value.T
 
     def _named(self, args, kwargs) -> dict:
         """``{input name: value}`` of a call, each input given once; a surplus, an unknown

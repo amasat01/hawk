@@ -11,74 +11,128 @@ import warnings
 
 import pytest
 
+import hawk
+from hawk import Mutable, Param, Scalar, Vector
 from hawk.errors import HawkError
+from hawk.frameworks._kernel_planes import Signature, promote
 from hawk.frameworks._layout import (
+    CallLayout,
     LayoutWarning,
-    one_layout,
-    sample_layout,
-    warn_copied,
+    sample_shape,
+    warn_noncontiguous,
     warn_promoted,
 )
 
-# (declared width, shape, the array's transpose is contiguous, marker, call layout) -> outcome
-DECISIONS = [
-    (3, (3, 5), False, None, None, "native"),  # component-major
-    (3, (5, 3), True, None, None, "view"),  # sample-major with a free transposed view
-    (3, (5, 3), False, None, None, "copy"),  # sample-major, only a copy binds it
-    (1, (5,), False, None, None, "native"),  # a scalar plane has one layout
-    (3, (5,), False, None, None, "native"),  # one axis: nothing to transpose
-    (3, (3,), False, None, None, "single"),  # one sample of a vector plane
-    (3, (3, 3), True, "first", None, "view"),  # square, read by the plane's marker
-    (3, (3, 3), True, "last", None, "native"),
-    (
-        3,
-        (3, 3),
-        True,
-        None,
-        "samples_first",
-        "view",
-    ),  # square, read by the call's layout
-    (3, (3, 3), True, None, "samples_last", "native"),
-    (3, (3, 3), True, "last", "samples_first", "native"),  # the marker beats the call
-    (9, (9, 9), False, None, "samples_first", "copy"),
+
+@hawk.kernel
+def pair(x: Scalar, v: Vector[3], u: Vector[2], c: Param, a: Mutable[Vector[3]]):
+    a = c * x * v + u[0] + u[1]
+
+
+SIG = Signature(promote(pair))
+
+
+def _read(inputs, outs=(), stated="auto", reader=None):
+    reader = reader or CallLayout("bridge", stated)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", LayoutWarning)
+        return reader.read("pair", SIG, inputs, dict(outs))
+
+
+# (input shapes of v and u, out= shape of a, layout the call is read in)
+READINGS = [
+    ({"v": (3, 7), "u": (2, 7)}, {}, "component"),
+    ({"v": (7, 3), "u": (7, 2)}, {}, "sample"),
+    ({"v": (3, 3), "u": (3, 2)}, {}, "sample"),  # u settles the square v
+    ({"v": (3, 2), "u": (2, 2)}, {}, "component"),  # v settles the square u
+    ({"x": (7,), "v": (3, 7)}, {}, "component"),
+    ({"x": (3,)}, {}, "component"),  # no vector plane: nothing to settle
+    ({"x": (7,)}, {"a": (7, 3)}, "sample"),  # no vector input: out= settles it
+    ({"v": (7, 3)}, {"a": (7, 3)}, "sample"),
+    ({"v": (3, 3)}, {"a": (3, 7)}, "component"),  # the out= settles square inputs
 ]
 
 
-@pytest.mark.parametrize(
-    ("width", "shape", "free", "axis", "layout", "outcome"), DECISIONS
-)
-def test_a_plane_shape_is_taken_as_hawks_rule_states(
-    width, shape, free, axis, layout, outcome
-):
-    got = sample_layout("v", shape, width, free_view=free, axis=axis, layout=layout)
-    assert got == outcome
-
-
-def test_a_square_plane_nothing_reads_is_refused_naming_the_plane_and_both_readings():
-    with pytest.raises(
-        HawkError, match=r"argument 'v' has shape \(3, 3\), which reads both"
-    ):
-        sample_layout("v", (3, 3), 3, free_view=True)
-
-
-def test_a_marker_the_shape_contradicts_is_refused_by_name():
-    with pytest.raises(HawkError, match=r"argument 'v' is marked samples_last"):
-        sample_layout("v", (5, 3), 3, free_view=True, axis="last")
-    with pytest.raises(HawkError, match=r"argument 'v' is marked samples_first"):
-        sample_layout("v", (3, 5), 3, free_view=True, axis="first")
-
-
-def test_a_call_that_mixes_the_two_layouts_is_refused_naming_both_sets():
-    with pytest.raises(HawkError, match=r"k: mixed layouts .*\['a'\].*\['b', 'c'\]"):
-        one_layout("k", {"a": "native", "b": "view", "c": "copy"})
+@pytest.mark.parametrize(("inputs", "outs", "layout"), READINGS)
+def test_a_call_is_read_in_one_layout_off_its_shapes(inputs, outs, layout):
+    assert _read(inputs, outs) == layout
 
 
 @pytest.mark.parametrize(
-    "kinds",
-    [{"a": "native", "b": "native"}, {"a": "view", "b": "copy"}, {"a": "single"}, {}],
+    ("inputs", "match"),
+    [
+        ({"v": (3, 3)}, r"'v' has shape \(3, 3\), which reads both.*layout="),
+        ({"v": (3, 3), "u": (2, 2)}, r"reads both"),
+        (
+            {"v": (7, 3), "u": (2, 7)},
+            r"share one layout, but 'u' \(2, 7\) is component-major, "
+            r"'v' \(7, 3\) is sample-major",
+        ),
+    ],
+    ids=["square", "all square", "disagreeing"],
 )
-def test_a_call_in_one_layout_is_accepted(kinds):
-    one_layout("k", kinds)
+def test_a_call_whose_layout_cannot_be_read_is_refused_by_name(inputs, match):
+    with pytest.raises(HawkError, match=match):
+        _read(inputs)
+
+
+@pytest.mark.parametrize("stated", ["component", "sample"])
+def test_a_stated_layout_is_not_read_from_the_shapes(stated):
+    assert _read({"v": (3, 3), "u": (2, 2)}, stated=stated) == stated
+    assert _read({"v": (7, 3), "u": (2, 7)}, stated=stated) == stated
+
+
+@pytest.mark.parametrize(
+    ("inputs", "outs", "stated"),
+    [
+        ({"v": (3, 7)}, {"a": (7, 3)}, "auto"),
+        ({"v": (7, 3)}, {"a": (3, 7)}, "auto"),
+        ({"v": (3, 7)}, {"a": (7, 3)}, "component"),
+    ],
+)
+def test_an_out_in_the_other_layout_is_refused(inputs, outs, stated):
+    with pytest.raises(HawkError, match=r"out\['a'\] has shape .*one layout"):
+        _read(inputs, outs, stated=stated)
+
+
+def test_an_unknown_layout_word_is_refused():
+    with pytest.raises(HawkError, match="layout='samples_last' is not one of"):
+        CallLayout("bridge", "samples_last")
+
+
+def test_the_shape_of_a_slot_follows_the_layout():
+    assert sample_shape(SIG, "v", 7, "sample") == (7, 3)
+    assert sample_shape(SIG, "v", 7, "component") == (3, 7)
+    assert sample_shape(SIG, "x", 7, "sample") == (7,)
+    assert sample_shape(SIG, "c", 7, "sample") == (1,)
+
+
+def test_the_sample_major_warning_is_raised_once_for_a_function():
+    first, second = CallLayout("bridge", "auto"), CallLayout("bridge", "auto")
+    with warnings.catch_warnings(record=True) as seen:
+        warnings.simplefilter("always")
+        for _ in range(3):
+            first.read("pair", SIG, {"v": (7, 3)}, {})
+        second.read("pair", SIG, {"u": (7, 2)}, {})
+        CallLayout("bridge", "sample").read("pair", SIG, {"v": (7, 3)}, {})
+        first.read("pair", SIG, {"v": (3, 7)}, {})
+    assert [w.category for w in seen] == [LayoutWarning, LayoutWarning]
+    assert "'v' has shape (7, 3), sample-major" in str(seen[0].message)
+    assert 'layout="component"' in str(seen[0].message)
+
+
+def test_a_filter_on_the_sample_major_warning_refuses_every_call():
+    reader = CallLayout("bridge", "auto")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", LayoutWarning)
+        for _ in range(2):
+            with pytest.raises(LayoutWarning):
+                reader.read("pair", SIG, {"v": (7, 3)}, {})
+
+
+def test_the_noncontiguous_warning_names_the_plane():
+    with pytest.warns(LayoutWarning, match=r"plane 'v' is not contiguous; copied"):
+        warn_noncontiguous("v")
 
 
 def test_the_promotion_warning_names_the_plane_and_both_dtypes():
@@ -86,11 +140,6 @@ def test_the_promotion_warning_names_the_plane_and_both_dtypes():
         LayoutWarning, match=r"plane 'x' is float32; promoted to float64"
     ):
         warn_promoted("x", "float32", "float64")
-
-
-def test_the_copy_warning_names_the_plane_its_shape_and_the_layout_it_is_copied_to():
-    with pytest.warns(LayoutWarning, match=r"plane 'v' has shape \(5, 3\).*\(3, N\)"):
-        warn_copied("v", (5, 3), 3)
 
 
 def test_a_warning_is_raised_once_for_a_call_site_and_again_from_another():
@@ -118,7 +167,7 @@ def test_a_filter_turns_the_warning_into_an_error():
     with warnings.catch_warnings():
         warnings.simplefilter("error", LayoutWarning)
         with pytest.raises(LayoutWarning):
-            warn_copied("v", (5, 3), 3)
+            warn_noncontiguous("v")
 
 
 def test_the_warning_is_a_user_warning():

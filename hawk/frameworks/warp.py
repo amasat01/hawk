@@ -25,8 +25,13 @@ the step. Under a tape its gradient follows hawk's one-step reverse
 through unchanged, so a multi-step loop needs no ``where``. Passing the input array
 itself as ``out=`` steps in place, which is refused under a tape.
 
-Planes are component-major: ``(n,)`` for a scalar, ``(width, n)`` for a vector,
-``(1,)`` for a ``Param``, one value per column for a sum over samples. The build follows
+Planes are ``(n,)`` for a scalar, ``(width, n)`` (component-major) or ``(n, width)``
+(sample-major) for a vector or matrix, ``(1,)`` for a ``Param``, one value per column
+for a sum over samples. ``layout=`` of :func:`function` reads or states which of the two
+a call is in; results, gradients and ``out=`` are in it. A sample-major or
+non-contiguous input is copied with a :class:`~hawk.frameworks.LayoutWarning` (a tape
+records the copy), ``out=`` is contiguous, and a capture takes no call that copies.
+The build follows
 the call's dtype, float32 or float64; a narrower float plane is cast up on the device
 with a :class:`~hawk.frameworks.LayoutWarning` and the cast is on the tape. Outputs are
 zeroed before the launch (a terminated sample stays zero); a ``Terminated`` mask the
@@ -53,6 +58,7 @@ warp is imported by this submodule only: ``import hawk`` stays warp-free.
 
 from __future__ import annotations
 
+import contextlib
 from typing import Any
 
 import numpy as np
@@ -72,7 +78,13 @@ from ._bound import (
     set_key,
 )
 from ._kernel_planes import call_mode, promote
-from ._layout import warn_promoted
+from ._layout import (
+    CallLayout,
+    is_vector,
+    sample_shape,
+    warn_noncontiguous,
+    warn_promoted,
+)
 from ._tower import LOCK, Level
 
 __all__ = ["WarpFunction", "function"]
@@ -83,7 +95,7 @@ _WHO = "hawk.frameworks.warp"
 _SUPPORTED_WARP = "1.17"
 
 
-def function(kernel, *, wrt=None, cache_dir=None, options=None):
+def function(kernel, *, wrt=None, cache_dir=None, options=None, layout="auto"):
     """Wrap ``kernel`` as a callable over Warp arrays, with gradients on a ``wp.Tape``.
 
     :param kernel: a per-sample hawk kernel (``@hawk.kernel``). Its inputs may be
@@ -95,9 +107,13 @@ def function(kernel, *, wrt=None, cache_dir=None, options=None):
         folder to every process that should share builds.
     :param options: the target options of the build (``{"<target id>.<key>": value}``, as
         :func:`hawk.deploy` takes them), one value for the kernel and its derivative.
+    :param layout: how vector and matrix planes lie: ``"auto"`` (read from each call's
+        shapes), ``"component"`` ``(width, n)`` or ``"sample"`` ``(n, width)``.
     :returns: a :class:`WarpFunction`.
     """
-    return WarpFunction(kernel, wrt=wrt, cache_dir=cache_dir, options=options)
+    return WarpFunction(
+        kernel, wrt=wrt, cache_dir=cache_dir, options=options, layout=layout
+    )
 
 
 @wp.kernel
@@ -162,6 +178,27 @@ def _active_tape():
     return runtime.tape
 
 
+def _recording_on(tape):
+    """The scope in which the copies this bridge makes are recorded on ``tape``: the
+    tape itself where it is not the one recording already."""
+    runtime = getattr(getattr(wp, "_src", None), "context", None)
+    active = getattr(getattr(runtime, "runtime", None), "tape", None)
+    return contextlib.nullcontext() if tape is None or active is tape else tape
+
+
+def _copied(array, tape):
+    """A contiguous copy of ``array``, by a Warp copy recorded on ``tape``."""
+    dense = wp.empty(
+        array.shape,
+        dtype=array.dtype,
+        device=array.device,
+        requires_grad=array.requires_grad,
+    )
+    with _recording_on(tape):
+        wp.copy(dense, array)
+    return dense
+
+
 def _stream_of(device):
     """Warp's current stream of ``device``, or ``None`` on the CPU."""
     return device.stream if device.is_cuda else None
@@ -182,7 +219,9 @@ class WarpFunction:
     :ivar finishes_terminated: whether the kernel's body finishes its mask.
     """
 
-    def __init__(self, kernel, *, wrt=None, cache_dir=None, options=None):
+    def __init__(
+        self, kernel, *, wrt=None, cache_dir=None, options=None, layout="auto"
+    ):
         """Read ``kernel`` as a bridge binds it; nothing is deployed until the first
         call or :meth:`prepare`."""
         with LOCK:
@@ -203,6 +242,7 @@ class WarpFunction:
         self.finishes_terminated = sig.finishes
         differentiable = any(sig.differentiable(n) for n in sig.inputs)
         self.wrt = tuple(self._root.wrt) if differentiable else ()
+        self._layout = CallLayout(_WHO, layout)
         self._plans = BoundSets()
 
     def __repr__(self) -> str:
@@ -219,7 +259,8 @@ class WarpFunction:
             name), zeroed first; the others are made here.
         :param tape: the ``wp.Tape`` to record on (default: the one recording now).
         """
-        values, device, n = self._values(args, kwargs)
+        given = given_out(self.name, self.outputs, out)
+        values, device, n, layout = self._values(args, kwargs, given)
         capturing = device.is_capturing
         if capturing and not device.is_cuda:
             raise HawkError(
@@ -239,21 +280,29 @@ class WarpFunction:
         if asks and not self.wrt:
             self._refuse_forward_only()
         recording = asks and any(values[k].requires_grad for k in self.wrt)
-        values = self._promoted(values, mode, may_copy=not capturing)
-        given = given_out(self.name, self.outputs, out)
         if capturing and set(given) != set(self.outputs):
             raise HawkError(
                 f"{_WHO}: {self.name!r}: a Warp graph capture is open, so pass out= with "
                 "the arrays that fn.prepare(...) returned (or an earlier call used)"
             )
-        outs = self._outputs(values, out, device, n, mode, recording)
+        outs, reordered = self._outputs(
+            values, given, device, n, mode, layout, recording
+        )
+        copies_on = tape if asks else None
+        values = self._dense(values, layout, copies_on, may_copy=not capturing)
+        values = self._promoted(values, mode, copies_on, may_copy=not capturing)
         stream = _stream_of(device)
         entry = self._forward(values, outs, device, mode, stream, pin=capturing)
         self._reset(values, outs)
         launch(entry)
+        made = dict(zip(self.outputs, outs))
         if recording:
-            self._record(tape, values, dict(zip(self.outputs, outs)), device, n, mode)
-        return outs[0] if len(outs) == 1 else tuple(outs)
+            self._record(tape, values, made, device, n, mode)
+        for name, target in reordered.items():
+            with _recording_on(copies_on):
+                wp.copy(target, made[name].transpose())
+        result = tuple(reordered.get(name, array) for name, array in made.items())
+        return result[0] if len(result) == 1 else result
 
     def prepare(self, *args, out=None, backward=False, **kwargs):
         """Deploy the kernel and bind it to these arrays before a graph capture, without
@@ -264,7 +313,8 @@ class WarpFunction:
 
         :returns: the output arrays, as the call returns them: pass them as ``out=``.
         """
-        values, device, n = self._values(args, kwargs)
+        given = given_out(self.name, self.outputs, out)
+        values, device, n, layout = self._values(args, kwargs, given)
         if device.is_capturing:
             raise HawkError(
                 f"{_WHO}: {self.name!r}: prepare() binds a plan, which cannot be done "
@@ -273,8 +323,14 @@ class WarpFunction:
         if backward and not self.wrt:
             self._refuse_forward_only()
         mode = self._mode(values)
-        values = self._promoted(values, mode, may_copy=False)
-        outs = self._outputs(values, out, device, n, mode, backward)
+        outs, reordered = self._outputs(
+            values, given, device, n, mode, layout, backward
+        )
+        if reordered:
+            name = next(iter(reordered))
+            self._refuse_copy(f"{name!r} is returned sample-major", "(width, n)")
+        values = self._dense(values, layout, None, may_copy=False)
+        values = self._promoted(values, mode, None, may_copy=False)
         stream = _stream_of(device)
         self._forward(values, outs, device, mode, stream, pin=True)
         if backward:
@@ -290,12 +346,13 @@ class WarpFunction:
         )
 
     # -- the arguments ---------------------------------------------------------------
-    def _values(self, args, kwargs) -> tuple:
-        """``({input: array}, device, sample count)`` of a call, each input given once
-        and checked against the shape the kernel declares."""
+    def _values(self, args, kwargs, given) -> tuple:
+        """``({input: array}, device, sample count, layout)`` of a call, each input
+        given once and checked against the shape the kernel declares in the call's
+        layout, which the ``out=`` arrays ``given`` help to read."""
         values = arguments(self.name, self.inputs, args, kwargs)
         sig = self._root.sig
-        for name, array in values.items():
+        for name, array in (*values.items(), *given.items()):
             self._check_array(name, array)
         devices = {str(a.device): name for name, a in values.items()}
         if len(devices) > 1:
@@ -303,7 +360,14 @@ class WarpFunction:
                 f"{self.name}: the planes of one call live on one device, got "
                 f"{ {name: device for device, name in devices.items()} }"
             )
-        n = sample_count(self.name, sig, values)
+        layout = self._layout.read(
+            self.name,
+            sig,
+            {k: v.shape for k, v in values.items()},
+            {k: v.shape for k, v in given.items()},
+            stacklevel=3,
+        )
+        n = sample_count(self.name, sig, values, layout)
         for name, array in values.items():
             fixed = None if sig.is_float(name) else sig.dtype(name, "float64")
             if fixed is not None and _np_dtype(array) != fixed:
@@ -311,7 +375,7 @@ class WarpFunction:
                     f"{self.name}: {name!r} is {_np_dtype(array).name}, expected "
                     f"{fixed.name}"
                 )
-        return values, next(iter(values.values())).device, n
+        return values, next(iter(values.values())).device, n, layout
 
     def _check_array(self, name, array) -> None:
         if not isinstance(array, wp.array):
@@ -321,17 +385,41 @@ class WarpFunction:
         if wp.types.type_is_composite(array.dtype):
             raise TypeError(
                 f"{self.name}: {name!r} has the dtype {array.dtype.__name__}; hawk planes "
-                "are component-major arrays of a scalar dtype, shaped (width, n)"
+                "are arrays of a scalar dtype, component-major (width, n) or sample-major"
+                " (n, width)"
             )
-        if not array.is_contiguous:
-            raise ValueError(f"{self.name}: {name!r} must be contiguous")
 
     def _mode(self, values) -> str:
         sig = self._root.sig
         floats = [(k, _np_dtype(v)) for k, v in values.items() if sig.is_float(k)]
         return call_mode(f"{_WHO} {self.name}", floats, promote=True)
 
-    def _promoted(self, values, mode, *, may_copy) -> dict:
+    def _refuse_copy(self, what, wanted, copy="a copy"):
+        raise HawkError(
+            f"{_WHO}: {self.name!r}: {what}, and {copy} makes a new array that a "
+            f"capture cannot have bound; pass it {wanted}"
+        )
+
+    def _dense(self, values, layout, tape, *, may_copy) -> dict:
+        """``values`` component-major and contiguous: a sample-major plane transposed, a
+        copy made where the view is not contiguous."""
+        sig = self._root.sig
+        made = dict(values)
+        for name, array in values.items():
+            reorder = layout == "sample" and is_vector(sig, name)
+            view = array.transpose() if reorder else array
+            if not view.is_contiguous:
+                if not array.is_contiguous:
+                    if not may_copy:
+                        self._refuse_copy(f"{name!r} is not contiguous", "contiguous")
+                    warn_noncontiguous(name, stacklevel=3)
+                elif not may_copy:
+                    self._refuse_copy(f"{name!r} is sample-major", "(width, n)")
+                view = _copied(view, tape)
+            made[name] = view
+        return made
+
+    def _promoted(self, values, mode, tape, *, may_copy) -> dict:
         """``values`` with every narrower float plane cast up to ``mode`` on its device,
         by a Warp launch a tape records."""
         sig = self._root.sig
@@ -341,12 +429,12 @@ class WarpFunction:
                 continue
             want = sig.dtype(name, mode)
             if not may_copy:
-                raise HawkError(
-                    f"{_WHO}: {self.name!r}: plane {name!r} is {_np_dtype(array).name} in "
-                    f"a {mode} call, and a cast makes a new array that a capture cannot "
-                    f"have bound; pass it as {want.name}"
+                self._refuse_copy(
+                    f"plane {name!r} is {_np_dtype(array).name} in a {mode} call",
+                    f"as {want.name}",
+                    "a cast",
                 )
-            warn_promoted(name, _np_dtype(array).name, want.name, stacklevel=2)
+            warn_promoted(name, _np_dtype(array).name, want.name, stacklevel=3)
             wide = wp.empty(
                 array.shape,
                 dtype=wp.dtype_from_numpy(want),
@@ -354,28 +442,37 @@ class WarpFunction:
                 requires_grad=array.requires_grad,
             )
             # Warp casts a plane of one axis; both are contiguous, so flat views do
-            wp.utils.array_cast(array.flatten(), wide.flatten())
+            with _recording_on(tape):
+                wp.utils.array_cast(array.flatten(), wide.flatten())
             made[name] = wide
         return made
 
-    def _outputs(self, values, out, device, n, mode, recording) -> list:
-        """The output arrays of a call, in output order: those of ``out`` checked, the
-        others made (a float one asks for a gradient when the call is recorded)."""
+    def _outputs(self, values, given, device, n, mode, layout, recording) -> tuple:
+        """``(outs, reordered)``: the component-major arrays the kernel writes, in
+        output order (those of ``given`` checked, the others made, a float one asking
+        for a gradient when the call is recorded), and ``{name: the sample-major array
+        returned for it}`` for the outputs a sample-major call copies back."""
         sig = self._root.sig
-        given = given_out(self.name, self.outputs, out)
-        outs = []
+        outs, reordered = [], {}
+
+        def empty(name, shape):
+            return wp.empty(
+                shape,
+                dtype=wp.dtype_from_numpy(sig.dtype(name, mode)),
+                device=device,
+                requires_grad=recording and sig.is_float(name),
+            )
+
         for name in self.outputs:
-            shape, dtype = sig.shape(name, n), sig.dtype(name, mode)
+            shape = sample_shape(sig, name, n, layout)
+            dtype = sig.dtype(name, mode)
             array = given.get(name)
-            if array is None:
-                array = wp.empty(
-                    shape,
-                    dtype=wp.dtype_from_numpy(dtype),
-                    device=device,
-                    requires_grad=recording and sig.is_float(name),
-                )
-            else:
-                self._check_array(name, array)
+            if array is not None:
+                if not array.is_contiguous:
+                    raise ValueError(
+                        f"{self.name}: out[{name!r}] is not contiguous; pass a "
+                        "contiguous array to write into"
+                    )
                 if (tuple(array.shape), array.device, _np_dtype(array)) != (
                     shape,
                     device,
@@ -391,8 +488,11 @@ class WarpFunction:
                         f"{self.name}: out[{name!r}] is the input array, and the step "
                         "overwrites the value its gradient needs; pass a new array"
                     )
-            outs.append(array)
-        return outs
+            if layout == "sample" and is_vector(sig, name):
+                reordered[name] = array if array is not None else empty(name, shape)
+                array = None
+            outs.append(array if array is not None else empty(name, sig.shape(name, n)))
+        return outs, reordered
 
     def _reset(self, values, outs) -> None:
         """Zero the outputs; a carried plane and the finished mask start as a copy of

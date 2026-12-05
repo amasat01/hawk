@@ -26,8 +26,13 @@ before the step. Its gradient follows hawk's one-step reverse
 through unchanged. Passing the input tensor itself as ``out=`` steps in place, which
 is refused when a gradient is recorded.
 
-Planes are component-major and contiguous: ``(n,)`` for a scalar, ``(width, n)`` for a
-vector, one value per column for a sum over samples. The build follows the call's
+Planes are ``(n,)`` for a scalar, ``(width, n)`` (component-major) or ``(n, width)``
+(sample-major) for a vector or matrix, one value per column for a sum over samples.
+``layout=`` of :func:`function` reads or states which of the two a call is in; results,
+gradients and ``out=`` are in it. A sample-major or non-contiguous input is copied with
+a :class:`~hawk.frameworks.LayoutWarning` where no contiguous view of it exists (a
+gradient comes back through the copy), ``out=`` is contiguous, and a capture takes no
+call that copies. The build follows the call's
 dtype, float32 or float64; a narrower float plane is cast up on the device with a
 :class:`~hawk.frameworks.LayoutWarning`, and the gradient comes back through the cast.
 Outputs are zeroed before the launch (a terminated sample stays zero); a ``Terminated``
@@ -73,7 +78,13 @@ from ._bound import (
     set_key,
 )
 from ._kernel_planes import call_mode, promote
-from ._layout import warn_promoted
+from ._layout import (
+    CallLayout,
+    is_vector,
+    sample_shape,
+    warn_noncontiguous,
+    warn_promoted,
+)
 from ._tower import LOCK, Level, finished_identity
 
 __all__ = ["TorchFunction", "function"]
@@ -81,7 +92,7 @@ __all__ = ["TorchFunction", "function"]
 _WHO = "hawk.frameworks.torch"
 
 
-def function(kernel, *, wrt=None, cache_dir=None, options=None):
+def function(kernel, *, wrt=None, cache_dir=None, options=None, layout="auto"):
     """Wrap ``kernel`` as a callable over torch tensors, differentiable by autograd.
 
     :param kernel: a per-sample hawk kernel (``@hawk.kernel``). Its inputs may be
@@ -93,9 +104,13 @@ def function(kernel, *, wrt=None, cache_dir=None, options=None):
         folder to every process that should share builds.
     :param options: the target options of the build (``{"<target id>.<key>": value}``, as
         :func:`hawk.deploy` takes them), one value for the kernel and its derivative.
+    :param layout: how vector and matrix planes lie: ``"auto"`` (read from each call's
+        shapes), ``"component"`` ``(width, n)`` or ``"sample"`` ``(n, width)``.
     :returns: a :class:`TorchFunction`.
     """
-    return TorchFunction(kernel, wrt=wrt, cache_dir=cache_dir, options=options)
+    return TorchFunction(
+        kernel, wrt=wrt, cache_dir=cache_dir, options=options, layout=layout
+    )
 
 
 def _stream_of(device):
@@ -181,7 +196,9 @@ class TorchFunction:
     :ivar finishes_terminated: whether the kernel's body finishes its mask.
     """
 
-    def __init__(self, kernel, *, wrt=None, cache_dir=None, options=None):
+    def __init__(
+        self, kernel, *, wrt=None, cache_dir=None, options=None, layout="auto"
+    ):
         """Read ``kernel`` as a bridge binds it; nothing is deployed until the first
         call or :meth:`prepare`."""
         with LOCK:
@@ -202,6 +219,7 @@ class TorchFunction:
         self.finishes_terminated = sig.finishes
         differentiable = any(sig.differentiable(n) for n in sig.inputs)
         self.wrt = tuple(self._root.wrt) if differentiable else ()
+        self._layout = CallLayout(_WHO, layout)
         self._plans = BoundSets()
 
     def __repr__(self) -> str:
@@ -218,8 +236,9 @@ class TorchFunction:
         :param out: tensors to write the outputs into (a tuple in output order, or a
             dict by name), zeroed first; the others are made here.
         """
-        values, device, n, mode, made = self._values(
-            args, kwargs, may_make=lambda device: not _capturing(device)
+        given = given_out(self.name, self.outputs, out)
+        values, device, n, mode, made, layout = self._values(
+            args, kwargs, given, may_make=lambda device: not _capturing(device)
         )
         asks = torch.is_grad_enabled() and any(
             v.requires_grad
@@ -229,16 +248,23 @@ class TorchFunction:
         if asks and not self.wrt:
             self._refuse_forward_only()
         recording = asks and any(values[k].requires_grad for k in self.wrt)
-        given = self._given(out, values, device, n, mode, recording)
+        self._check_out(given, values, device, n, mode, layout, recording)
+        reordered = self._reordered(given, layout)
         if _capturing(device) and len(given) != len(self.outputs):
             raise HawkError(
                 f"{_WHO}: {self.name!r}: a CUDA graph capture is open, so pass out= with "
                 "the tensors that fn.prepare(...) returned"
             )
-        call = _Call(self, mode, device, n, given, recording, made)
+        direct = {k: v for k, v in given.items() if k not in reordered}
+        call = _Call(self, mode, device, n, direct, recording, made)
         with torch.set_grad_enabled(recording):
-            outputs = _Node.apply(call, *values.values(), *given.values())
-        return outputs[0] if len(outputs) == 1 else outputs
+            outputs = _Node.apply(call, *values.values(), *direct.values())
+        outputs = self._in_layout(dict(zip(self.outputs, outputs)), layout)
+        with torch.set_grad_enabled(recording):
+            for name in reordered:
+                outputs[name] = given[name].copy_(outputs[name])
+        result = tuple(outputs.values())
+        return result[0] if len(result) == 1 else result
 
     def prepare(self, *args, out=None, backward=False, **kwargs):
         """Deploy the kernel and bind it to these tensors before a graph capture, without
@@ -249,8 +275,9 @@ class TorchFunction:
 
         :returns: the output tensors, as the call returns them: pass them as ``out=``.
         """
-        values, device, n, mode, _made = self._values(
-            args, kwargs, may_make=lambda device: False
+        given = given_out(self.name, self.outputs, out)
+        values, device, n, mode, _made, layout = self._values(
+            args, kwargs, given, may_make=lambda device: False
         )
         if _capturing(device):
             raise HawkError(
@@ -259,7 +286,9 @@ class TorchFunction:
             )
         if backward and not self.wrt:
             self._refuse_forward_only()
-        given = self._given(out, values, device, n, mode, backward)
+        self._check_out(given, values, device, n, mode, layout, backward)
+        for name in self._reordered(self.outputs, layout):
+            self._allow(False, name, "is returned sample-major", "(width, n)")
         outputs = self._outputs(given, values, device, n, mode)
         stream = _stream_of(device)
         plain = {k: v.detach() for k, v in values.items()}
@@ -278,15 +307,16 @@ class TorchFunction:
         )
 
     # -- the arguments ---------------------------------------------------------------
-    def _values(self, args, kwargs, *, may_make) -> tuple:
-        """``({input: tensor}, device, sample count, float mode, made)`` of a call, each
-        input given once and checked against what the kernel declares. ``made`` says
-        whether the bridge made a tensor for an input, which ``may_make(device)`` has to
-        allow."""
+    def _values(self, args, kwargs, given, *, may_make) -> tuple:
+        """``({input: tensor}, device, sample count, float mode, made, layout)`` of a
+        call, each input given once, checked against what the kernel declares and made
+        component-major and contiguous. ``given`` are the ``out=`` tensors, which help
+        to read the layout. ``made`` says whether the bridge made a tensor for an input,
+        which ``may_make(device)`` has to allow."""
         values = arguments(self.name, self.inputs, args, kwargs)
         sig = self._root.sig
         planes = {k: v for k, v in values.items() if not sig.is_cell(k)}
-        for name, tensor in planes.items():
+        for name, tensor in (*planes.items(), *given.items()):
             self._check_tensor(name, tensor)
         devices = {str(a.device): name for name, a in planes.items()}
         if len(devices) > 1:
@@ -294,7 +324,14 @@ class TorchFunction:
                 f"{self.name}: the planes of one call live on one device, got "
                 f"{ {name: device for device, name in devices.items()} }"
             )
-        n = sample_count(self.name, sig, planes)
+        layout = self._layout.read(
+            self.name,
+            sig,
+            {k: v.shape for k, v in planes.items()},
+            {k: v.shape for k, v in given.items()},
+            stacklevel=4,
+        )
+        n = sample_count(self.name, sig, planes, layout)
         device = next(iter(planes.values())).device
         for name, value in values.items():
             if sig.is_cell(name) and not isinstance(value, numbers.Real):
@@ -310,6 +347,18 @@ class TorchFunction:
         )
         made = []
         allowed = may_make(device)
+        for name, value in planes.items():
+            reorder = layout == "sample" and is_vector(sig, name)
+            dense = value.T if reorder else value
+            if not dense.is_contiguous():
+                if value.is_contiguous():
+                    self._allow(allowed, name, "is sample-major", "(width, n)")
+                else:
+                    self._allow(allowed, name, "is not contiguous", "a contiguous one")
+                    warn_noncontiguous(name, stacklevel=4)
+                dense = dense.contiguous()
+                made.append(name)
+            values[name] = dense
         for name, value in values.items():
             want = _dtype(sig, name, mode)
             if not isinstance(value, torch.Tensor):
@@ -334,12 +383,12 @@ class TorchFunction:
                     str(d).removeprefix("torch.") for d in (value.dtype, want)
                 )
                 self._allow(allowed, name, f"is {have}", wide)
-                # past __call__ and the two frames torch.compiler.disable puts around it
+                # past __call__ and the frame torch.compiler.disable puts around it
                 warn_promoted(name, have, wide, stacklevel=4)
                 value = value.to(want)
                 made.append(name)
             values[name] = value
-        return values, device, n, mode, bool(made)
+        return values, device, n, mode, bool(made), layout
 
     def _allow(self, allowed, name, found, wanted) -> None:
         """Refuse the tensor the bridge would have to make for input ``name`` where a
@@ -356,10 +405,9 @@ class TorchFunction:
                 f"{self.name}: {name!r} must be a torch.Tensor, got "
                 f"{type(tensor).__name__}"
             )
-        if tensor.layout != torch.strided or not tensor.is_contiguous():
+        if tensor.layout != torch.strided:
             raise ValueError(
-                f"{self.name}: {name!r} must be a contiguous strided tensor; pass "
-                f"{name}.contiguous()"
+                f"{self.name}: {name!r} must be a strided tensor; pass {name}.to_dense()"
             )
 
     def _check_param(self, name, value) -> None:
@@ -375,14 +423,17 @@ class TorchFunction:
                 f"{tuple(value.shape)}"
             )
 
-    def _given(self, out, values, device, n, mode, recording) -> dict:
-        """``out=`` as ``{output name: tensor}``, each checked against its output and
+    def _check_out(self, given, values, device, n, mode, layout, recording) -> None:
+        """Check each ``out=`` tensor against its output, in the call's layout, and
         against the inputs whose memory the launch would overwrite."""
         sig = self._root.sig
-        given = given_out(self.name, self.outputs, out)
         for name, tensor in given.items():
-            self._check_tensor(name, tensor)
-            shape, dtype = sig.shape(name, n), _dtype(sig, name, mode)
+            if not tensor.is_contiguous():
+                raise ValueError(
+                    f"{self.name}: out[{name!r}] is not contiguous; pass a contiguous "
+                    "tensor to write into"
+                )
+            shape, dtype = sample_shape(sig, name, n, layout), _dtype(sig, name, mode)
             if (tuple(tensor.shape), tensor.device, tensor.dtype) != (
                 shape,
                 device,
@@ -405,7 +456,18 @@ class TorchFunction:
                         f"{self.name}: out[{name!r}] is the input tensor, and the step "
                         "overwrites the value its gradient needs; pass a new tensor"
                     )
-        return given
+
+    def _reordered(self, names, layout) -> list:
+        """Those of the outputs ``names`` that a call read as ``layout`` copies to or
+        from component-major."""
+        sig = self._root.sig
+        return [n for n in names if layout == "sample" and is_vector(sig, n)]
+
+    def _in_layout(self, outputs, layout) -> dict:
+        """The component-major ``outputs`` of a launch in the call's layout."""
+        for name in self._reordered(outputs, layout):
+            outputs[name] = outputs[name].T.contiguous()
+        return outputs
 
     def _outputs(self, given, values, device, n, mode) -> dict:
         """``{output name: tensor}`` in output order: the given ones, the others made."""
