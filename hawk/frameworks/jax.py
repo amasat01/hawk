@@ -795,13 +795,15 @@ def node(
                 "the two arrays two names"
             )
     planes = {**reads, **writes}
+    # asked here: the node's callback must not call the door on its context
+    host = _aerie.launch_platform(_place.door_of(_place.HOST).ctx_info()["device_type"])
 
     def run(**arrays) -> None:
         with _on_device_of(arrays):  # the thread's device is put back after the node
             # a written array is handed over as a copy: a result may alias its argument,
             # and would change while the results before it are copied
             given = [
-                _into_jax(where, k, arrays[k].copy() if k in writes else arrays[k])
+                _into_jax(where, k, arrays[k].copy() if k in writes else arrays[k], host)
                 for k in reads
             ]
             results = jax.block_until_ready(fn(*given))
@@ -855,11 +857,11 @@ def _on_device_of(arrays: dict):
         yield cupy
 
 
-def _into_jax(where: str, key: str, array):
-    """The array ``array`` of a node as a JAX array in the same place."""
+def _into_jax(where: str, key: str, array, host: str):
+    """The array ``array`` of a node as a JAX array in the same place; ``host`` is JAX's name of the host platform."""
     if _place.device_of(array) == _place.HOST:
         # not from_dlpack: JAX asks for the old capsule, which cannot say read-only
-        given = jax.device_put(array, jax.devices("cpu")[0])
+        given = jax.device_put(array, jax.devices(host)[0])
     else:
         given = jax.dlpack.from_dlpack(array)
     if given.dtype != array.dtype:
