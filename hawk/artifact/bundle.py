@@ -34,7 +34,7 @@ from .. import options as _options_mod
 from .. import backends
 from ..build_settings import BuildSettings, check as _check_settings, default_settings, refuse_choice, settings_of as _settings_of
 from ..errors import EMBEDDED_C, HawkError
-from ..ext import DEFAULT_KIND
+from ..ext import DEFAULT_KIND, check_lane_set
 from ..targets import DEFAULT_TARGETS, TARGETS
 from . import manifest as _manifest
 from . import request as _request
@@ -540,15 +540,23 @@ def _publish(files, directory: Path) -> None:
     UnitFile(STAMP_NAME, digest_bytes(blob), blob=blob).write(directory)
 
 
+def _only_lanes(kind) -> bool:
+    """Whether ``kind`` declares a lane set and nothing else: the kind of a derivative of a kernel over one."""
+    return kind.lanes is not None and kind == replace(DEFAULT_KIND, lanes=kind.lanes)
+
+
 def resolve_kind(name: str, kernel_kind, explicit_kind):
     """The ``build(kernel, kind=None)`` rule: ``None`` takes ``kernel.kind``;
     an explicit ``kind`` differing from a non-default ``kernel.kind``
     refuses. A bare-``@kernel`` :data:`DEFAULT_KIND` accepts any explicit
-    ``kind``."""
+    ``kind``, and a kind that declares a lane set alone any ``kind`` running
+    lanes of that form."""
     kernel_kind = kernel_kind if kernel_kind is not None else DEFAULT_KIND
     if explicit_kind is None:
         return kernel_kind
-    if kernel_kind is not DEFAULT_KIND and explicit_kind != kernel_kind:
+    if _only_lanes(kernel_kind):
+        check_lane_set(name, kernel_kind.lanes, explicit_kind)
+    elif kernel_kind is not DEFAULT_KIND and explicit_kind != kernel_kind:
         raise HawkError(
             f"{name!r}: build() was given kind={explicit_kind!r} but the "
             f"kernel was traced under kind={kernel_kind!r} (via "
@@ -562,12 +570,17 @@ def _resolve_bundle_kind(names: list, kernels: list, explicit_kind):
     """The same rule as :func:`resolve_kind`, for a whole bundle: every
     member's own (non-default) kind must agree with the resolved one, and
     with no explicit ``kind`` the members may not disagree among
-    themselves either — a bundle renders under one kind."""
+    themselves either — a bundle renders under one kind. A kind that
+    declares a lane set alone agrees with another member's kind that
+    declares the same set."""
     tagged = [(n, getattr(k, "kind", None) or DEFAULT_KIND)
              for n, k in zip(names, kernels)]
     tagged = [(n, k) for n, k in tagged if k is not DEFAULT_KIND]
     if explicit_kind is not None:
-        conflicting = [(n, k) for n, k in tagged if k != explicit_kind]
+        for n, k in tagged:
+            if _only_lanes(k):
+                check_lane_set(n, k.lanes, explicit_kind)
+        conflicting = [(n, k) for n, k in tagged if k != explicit_kind and not _only_lanes(k)]
         if conflicting:
             n, k = conflicting[0]
             raise HawkError(
@@ -576,8 +589,11 @@ def _resolve_bundle_kind(names: list, kernels: list, explicit_kind):
                 "from a member kernel's own is refused — no silent override"
             )
         return explicit_kind
+    whole = [k for _n, k in tagged if not _only_lanes(k)]
     distinct: list = []
     for _n, k in tagged:
+        if _only_lanes(k) and any(w.lanes == k.lanes for w in whole):
+            continue
         if not any(k == d for d in distinct):
             distinct.append(k)
     if len(distinct) > 1:

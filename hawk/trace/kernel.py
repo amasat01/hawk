@@ -85,11 +85,13 @@ class Kernel:
                  steps: int | str = 1,
                  source_digest: str | None = None,
                  returns: Any = None) -> None:
-        from ..ext import DEFAULT_KIND
+        from ..ext import DEFAULT_KIND, check_lane_set
 
+        stated = getattr(sinks, "_kernel_kind", None)
+        if kind is not None and stated is not None and stated.lanes is not None:
+            check_lane_set(name, stated.lanes, kind)
         self.name = name
-        self.kind = (kind if kind is not None
-                     else getattr(sinks, "_kernel_kind", None) or DEFAULT_KIND)
+        self.kind = kind if kind is not None else stated or DEFAULT_KIND
         sinks = _scattered_companion(self.kind, sinks)
         self.sinks = sinks
         self.planes = {} if planes is None else planes

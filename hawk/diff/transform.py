@@ -20,11 +20,13 @@ from __future__ import annotations
 
 import functools
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import replace
 from types import MappingProxyType
 from typing import Any
 
 from .. import _ir
 from ..errors import HawkError
+from ..ext import DEFAULT_KIND
 from ..trace.value import DISPATCH_STRATEGIES, dispatch_node, dispatch_strategy
 from . import rules
 from .altpath import AltPath
@@ -111,7 +113,8 @@ class Derived(tuple):
         self.jump = jump
         #: ``K`` of a fused K-step reverse (``step_vjp(..., steps_reverse="fused")``), else ``None``.
         self._fused_steps = None
-        #: The kind a kernel built from this derivative takes when it names none.
+        #: The kind a kernel built from this derivative takes when it names none: the default kind unless the
+        #: transform states one. It declares the primal's lane set, when the primal has one.
         self._kernel_kind = None
         self.primal = primal
         self.kind = kind
@@ -291,11 +294,18 @@ def _scatter(
 _DIFFERENTIABLE = FLOATS
 
 
+def _lanes_of(primal: Any) -> Any:
+    """The lane set (:class:`~hawk.ext.IndexSet`) a kernel made of ``primal`` runs, else ``None``: the one its kind declares,
+    or, for a derivative not yet made a kernel, the one of the kind it states for it."""
+    kind = getattr(primal, "_kernel_kind", None) or getattr(primal, "kind", None)
+    return getattr(kind, "lanes", None)
+
+
 def _rederivable(derive):
     """``derive`` with its result remembering how to be made again: the primal
     it differentiated, a ``rebuild(primal)`` that differentiates another one the
-    same way (with the resolved ``wrt``), and the primal's launch shape and
-    group, so a kernel built from it launches over the same lanes and the
+    same way (with the resolved ``wrt``), and the primal's launch shape, group
+    and lane set, so a kernel built from it launches over the same lanes and the
     broadcast door can differentiate a broadcast twin of the primal instead
     (:mod:`hawk._broadcast`)."""
 
@@ -306,6 +316,9 @@ def _rederivable(derive):
         out.rebuild = lambda other: wrapped(other, **{**kw, "wrt": out.wrt})
         out.lane_space = getattr(primal, "lane_space", ((None, None),))
         out.group = getattr(primal, "group", 1)
+        lanes = _lanes_of(primal)
+        if lanes is not None:
+            out._kernel_kind = replace(out._kernel_kind or DEFAULT_KIND, lanes=lanes)
         return out
 
     return wrapped
