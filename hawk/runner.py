@@ -26,7 +26,7 @@ from typing import NamedTuple
 
 import _aerie
 
-from . import _place
+from . import _place, streams
 from .errors import HawkError
 from .host_steps import BoundHostStep
 from ._plane_layout import describe
@@ -291,6 +291,7 @@ class Runner:
         """Run until every sample is done or ``max_steps`` is reached and report what the library counted. A second run
         continues from where the first stopped; :meth:`reset` starts the batch over."""
         self._check_open("run")
+        streams.apply(self._door)
         started = time.perf_counter()
         report = through_door(self._door.run, self._handle)
         through_door(self._door.sync)
@@ -308,6 +309,7 @@ class Runner:
         """Put the loop back as the library made it: the done mask and the counters cleared, every sample live. The caller rewrites
         the state planes it wants run again."""
         self._check_open("reset")
+        streams.apply(self._door)
         through_door(self._door.runner_reset, self._handle)
         self._counted = [{"finished": 0, "steps": None, "mix": ()} for _ in self._bounds]
 

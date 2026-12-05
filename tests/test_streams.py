@@ -11,13 +11,15 @@ with a card; their oracle is NumPy and the same call made with no stream.
 from __future__ import annotations
 
 import contextvars
+import ctypes
 import threading
 
+import _aerie
 import numpy as np
 import pytest
 
 import hawk
-from hawk import HawkError, Mutable, Scalar, Vector, _place, streams
+from hawk import HawkError, Mutable, Scalar, Terminated, Vector, _place, streams
 
 RNG = np.random.default_rng(20261126)
 
@@ -30,6 +32,13 @@ def double_v(x: Vector[3], y: Mutable[Vector[3]]):
 @hawk.kernel
 def double(x: Scalar, y: Mutable[Scalar]):
     y = x * 2.0
+
+
+@hawk.kernel(steps=1)
+def count_to(stop: Scalar, terminated: Terminated, k: Mutable[Scalar]):
+    kn = k + 1.0
+    k = kn
+    terminated = kn >= stop
 
 
 # ---- host rows ----
@@ -319,3 +328,66 @@ def test_a_stream_of_the_library_is_freed_when_closed_and_a_second_close_is_harm
     stream.synchronize()
     stream.close()
     stream.close()
+
+
+def _write_late(cupy, stream, plane, values):
+    """Queue on ``stream`` a half-second pause and then the write of ``values`` into ``plane``; the write is still pending on
+    return, with the card idle, so only work ordered behind it on that stream sees it. The pause is the C library's
+    ``usleep`` run as a host function: a Python one would wait for the interpreter lock that a launch may hold."""
+    late = cupy.asarray(values)
+    cupy.cuda.Device().synchronize()
+    pause = ctypes.cast(ctypes.CDLL(None).usleep, ctypes.c_void_p)
+    with stream:
+        queued = ctypes.CDLL("libcuda.so.1").cuLaunchHostFunc(ctypes.c_void_p(stream.ptr), pause, ctypes.c_void_p(500_000))
+        assert queued == 0
+        plane[:] = late
+    assert not stream.done
+
+
+def _counting_loop(cupy):
+    """A loop that counts each sample up to its stop (1 as bound), with the arrays it counts in."""
+    stop, k, done = cupy.ones(64), cupy.zeros(64), cupy.zeros(64, dtype=bool)
+    runner = hawk.until_done(count_to, max_steps=20, stop=stop, k=k, terminated=done)
+    return runner, stop, k, done
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("queue", ["adopted", "driver default"])
+def test_a_loop_in_a_stream_scope_runs_behind_the_work_queued_on_that_stream(queue):
+    """Oracle: every sample counts up to the stop that the work queued ahead of the run writes."""
+    cupy = pytest.importorskip("cupy")
+    stops = RNG.integers(2, 12, size=64).astype(float)
+    runner, stop, k, done = _counting_loop(cupy)
+    runner.run()  # the loop is captured now, so the run below only queues and reads back
+    runner.reset()
+    k[:] = 0.0
+    if queue == "adopted":
+        producer = cupy.cuda.Stream()
+        scope = hawk.Stream(producer)
+    else:
+        producer = cupy.cuda.Stream.null
+        scope = hawk.Stream(_aerie.EG_STREAM_DRIVER_DEFAULT)
+    _write_late(cupy, producer, stop, stops)
+    with scope:
+        report = runner.run()
+    producer.synchronize()
+    assert report.done
+    np.testing.assert_array_equal(cupy.asnumpy(k), stops)
+    runner.close()
+
+
+@pytest.mark.gpu
+def test_a_loop_reset_in_a_stream_scope_runs_behind_the_work_queued_on_that_stream():
+    """Oracle: a reset ordered behind a write that marks every sample done leaves every sample live."""
+    cupy = pytest.importorskip("cupy")
+    runner, _, _, done = _counting_loop(cupy)
+    runner.run()
+    producer = cupy.cuda.Stream()
+    _write_late(cupy, producer, done, np.ones(64, dtype=bool))
+    with hawk.Stream(producer):
+        runner.reset()
+    producer.synchronize()
+    cupy.cuda.Device().synchronize()
+    assert not cupy.asnumpy(done).any()
+    runner.close()
+
