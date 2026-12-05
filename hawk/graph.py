@@ -18,15 +18,16 @@ the way out). Or by :meth:`Graph.builder`, which runs a function once and record
 
 from __future__ import annotations
 
-import sys
 import weakref
 from dataclasses import dataclass, field
+from math import prod
 from types import MappingProxyType
 from typing import NamedTuple
 
 import _aerie
 
 from . import _place, graph_builder, streams
+from ._plane_layout import describe
 from .errors import HawkError
 from .collectives import Collective
 from .runner import GradientReport, Gradients, RunRecord, check_reverse_options
@@ -934,28 +935,39 @@ def _resolve(key: str, planes: list, values: list, what: str) -> _Plane:
     return found[0]
 
 
-def _contiguous(array, dtype, maker: _place.Maker):
-    """``array`` as a C-contiguous array of ``dtype`` in the memory of ``maker``: a device array stays with its own library, a
-    host one is copied there."""
+def _contiguous(array, like, maker: _place.Maker, key: str):
+    """``array`` as a C-contiguous array of the dtype of ``like`` in the memory of ``maker``, the only order the library reads a seed
+    in. A host one is copied there; a device one that is not so already is copied by its own ``astype``, the door copying
+    contiguous planes only."""
     import numpy
 
-    on_host = _place.device_of(array) in (None, _place.HOST)
-    library = numpy if on_host else sys.modules[type(array).__module__.partition(".")[0]]
-    made = library.ascontiguousarray(array, dtype=dtype)
-    return maker.copy_of(made) if on_host else made
+    if _place.device_of(array) in (None, _place.HOST):
+        return maker.copy_of(numpy.ascontiguousarray(array, dtype=like.dtype))
+    stated = _place.layout(maker.door, array)
+    if describe(array).c_contiguous and stated["dtype"] == _place.layout(maker.door, like)["dtype"]:
+        return array
+    own = getattr(array, "astype", None)
+    if own is None:
+        raise HawkError(f"hawk.reverse: the cotangent of {key!r} is not a C-contiguous array of the plane's dtype, and it has no "
+                        "astype to copy it with; pass a contiguous one of that dtype")
+    return own(like.dtype, order="C")
 
 
 def _in_shape(array, plane: _Plane, key: str, maker: _place.Maker):
-    """The cotangent ``array`` of ``key`` as a C-contiguous array in the shape of the view the library reads, in its memory."""
-    seed = _contiguous(array, plane.view.dtype, maker)
+    """The cotangent ``array`` of ``key`` in the shape of the view the library reads, C-contiguous and in its memory."""
+    import numpy
+
+    seed = array if hasattr(array, "shape") else numpy.asarray(array)
     shape = tuple(plane.view.shape)
-    if seed.shape == shape:
-        return seed
-    if seed.T.shape == shape:
-        return seed.T
-    if seed.size == plane.view.size:
-        return seed.reshape(shape)
-    raise HawkError(f"hawk.reverse: the cotangent of {key!r} has shape {seed.shape}; the plane is {tuple(plane.given.shape)}")
+    if tuple(seed.shape) != shape:
+        if tuple(seed.shape[::-1]) == shape:
+            seed = seed.T
+        elif prod(seed.shape) == prod(shape):
+            seed = seed.reshape(shape)
+        else:
+            raise HawkError(f"hawk.reverse: the cotangent of {key!r} has shape {tuple(seed.shape)}; the plane is "
+                            f"{tuple(plane.given.shape)}")
+    return _contiguous(seed, plane.view, maker, key)
 
 
 def _out_shape(grad, plane: _Plane):
@@ -1040,7 +1052,7 @@ def _reverse_graph(graph: Graph, cotangents: dict, wrt, strict: bool, loose: tup
             temporary.append(seed)
             seeds.append((store.plane(plane.view), seed))
         for array, cotangent in loose:
-            seed = _place.wrap(door, _contiguous(cotangent, array.dtype, maker).reshape(array.shape))
+            seed = _place.wrap(door, _contiguous(cotangent, array, maker, "an input of a program").reshape(array.shape))
             temporary.append(seed)
             seeds.append((store.plane(array), seed))
         gradients, pairs = {}, []

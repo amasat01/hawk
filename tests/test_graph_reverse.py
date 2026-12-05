@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 import hawk
-from hawk import HawkError, Index, Mutable, Scalar, Table, UInt32
+from hawk import HawkError, Index, Mutable, Scalar, Table, UInt32, Vector
 from hawk.math import where
 
 N = 9
@@ -507,3 +507,52 @@ def test_a_keyed_add_recorded_on_a_device_gives_every_term_its_slots_cotangent()
         gradients = hawk.reverse(graph.record, {"acc": cupy.asarray(bar)})
         np.testing.assert_array_equal(cupy.asnumpy(gradients["x"]), bar[key])  # J = bar . acc: dJ/dx[i] = bar[key[i]]
     np.testing.assert_allclose(cupy.asnumpy(acc), 2.0 * np.bincount(key, x), rtol=RTOL)
+
+
+# 7. a cotangent given in any memory order: shaped like the caller's array, like the plane, or a strided view
+@hawk.kernel
+def double_vectors(x: Vector[3], y: Mutable[Vector[3]]):
+    for k in range(3):
+        y[k] = 2.0 * x[k]
+
+
+@hawk.Graph.builder
+def doubled(x, y) -> hawk.Graph:
+    g = hawk.Graph(record=True)
+    double_vectors(x, y=y)
+    return g
+
+
+# a launch takes a sample-major output without a copy from NumPy alone, so the card rows have component planes
+@pytest.mark.parametrize("planes,place", (("component", "host"), ("sample", "host"),
+                                          pytest.param("component", "card", marks=pytest.mark.gpu)))
+@pytest.mark.parametrize("seeded", ("component", "sample", "strided"))
+def test_a_cotangent_in_any_memory_order_is_read_element_by_element(place, planes, seeded):
+    library = np if place == "host" else pytest.importorskip("cupy")
+    n = 5
+    x = np.arange(3.0 * n).reshape(3, n)                 # component planes: (3, n)
+    bar = 100.0 + np.arange(3.0 * n).reshape(3, n) ** 2
+    sample = planes == "sample"                          # a sample-major plane is bound without a copy when it is F-ordered
+    xx = library.asarray(np.asfortranarray(x.T.copy()) if sample else x.copy())
+    y = library.zeros((n, 3), order="F") if sample else library.zeros((3, n))
+    graph = doubled(xx, y)
+    graph()
+    if seeded == "strided":
+        wide = library.zeros((3, 2 * n))
+        wide[:, ::2] = library.asarray(bar)
+        seed = wide[:, ::2]
+    else:
+        seed = library.asarray(np.ascontiguousarray(bar.T if seeded == "sample" else bar))
+    got = hawk.reverse(graph.record, {"y": seed})["x"]
+    got = got if place == "host" else library.asnumpy(got)
+    np.testing.assert_array_equal(got, 2.0 * (bar.T if sample else bar))  # J = bar . (2 x): dJ/dx = 2 bar, shaped like x
+
+    def J(at):                                           # the same forward, run afresh at component planes ``at``
+        xx[...] = library.asarray(at.T if sample else at)
+        graph()
+        out = y if place == "host" else library.asnumpy(y)
+        return float(np.sum(bar * (out.T if sample else out)))
+
+    direction = np.cos(np.arange(3.0 * n)).reshape(3, n)
+    central = (J(x + 1e-3 * direction) - J(x - 1e-3 * direction)) / 2e-3
+    np.testing.assert_allclose(np.sum(got * (direction.T if sample else direction)), central, rtol=1e-9)
