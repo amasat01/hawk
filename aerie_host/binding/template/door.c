@@ -859,7 +859,8 @@ static PyObject* tuple_of_int64(const int64_t* values, int32_t count)
     return tuple;
 }
 
-/* array_layout(array): what the array's DLPack tensor states, without taking it: `shape`,
+/* array_layout(array): what the array's DLPack tensor states, without taking it: `data` (the
+ * address of the first element: the tensor's pointer plus its byte offset), `shape`,
  * `strides` in elements (None when the array is compact in C order), `dtype` as (code, bits,
  * lanes), `device` as (type, id) and `read_only` (False for a tensor from before DLPack 1.0,
  * which states no flag). The tensor goes back to its producer. */
@@ -878,7 +879,8 @@ static PyObject* m_array_layout(PyObject* self, PyObject* args)
     PyObject* strides = t->strides ? tuple_of_int64(t->strides, t->ndim) : NULL;
     PyObject* res     = NULL;
     if (shape && (strides || !t->strides))
-        res = Py_BuildValue("{s:O,s:O,s:(iii),s:(ii),s:O}", "shape", shape, "strides",
+        res = Py_BuildValue("{s:K,s:O,s:O,s:(iii),s:(ii),s:O}", "data",
+            (unsigned long long)((uintptr_t)t->data + t->byte_offset), "shape", shape, "strides",
             strides ? strides : Py_None, "dtype", (int)t->dtype.code, (int)t->dtype.bits,
             (int)t->dtype.lanes, "device", (int)t->device.device_type, (int)t->device.device_id,
             "read_only", tensor->flags & DLPACK_FLAG_BITMASK_READ_ONLY ? Py_True : Py_False);

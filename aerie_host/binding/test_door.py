@@ -160,6 +160,12 @@ def check_legacy_dlpack(door, done, raises):
     assert layout["read_only"] is False, layout
     done.append("array_layout: a legacy capsule states its device and shape and reads as writable")
 
+    start = values.__array_interface__["data"][0]
+    views = (values, values.view(), Legacy(values), values[3:])
+    stated = [door.array_layout(a)["data"] for a in views]
+    assert stated == [start, start, start, start + 3 * values.itemsize], (stated, start)
+    done.append("array_layout: one memory states one address, an offset view data plus offset")
+
     held = np.zeros(8)
     alive = weakref.ref(held)
     plane = door.plane_wrap(Legacy(held))
