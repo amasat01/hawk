@@ -72,6 +72,25 @@ def test_a_call_is_read_in_one_layout_off_its_shapes(inputs, outs, layout):
     ids=["square", "all square", "disagreeing"],
 )
 def test_a_call_whose_layout_cannot_be_read_is_refused_by_name(inputs, match):
+    with pytest.raises(HawkError, match=match) as refusal:
+        _read(inputs)
+    assert isinstance(refusal.value, ValueError)
+
+
+@pytest.mark.parametrize(
+    ("inputs", "match"),
+    [
+        ({"x": (4,), "v": (3, 3)}, None),
+        ({"x": (3,), "v": (3, 3)}, r"reads both"),
+    ],
+    ids=["another count", "its width"],
+)
+def test_a_plane_of_one_value_per_sample_states_the_count(inputs, match):
+    """A square plane of the width fits both layouts only for that many samples; with
+    another count it fits neither, which the shape check refuses, not the layout."""
+    if match is None:
+        assert _read(inputs) == "component"
+        return
     with pytest.raises(HawkError, match=match):
         _read(inputs)
 

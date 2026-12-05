@@ -753,6 +753,10 @@ def test_wrong_arguments_are_refused_by_name(drag_fn, dev):
         drag_fn(c["v_np"], cd, t)
     with pytest.raises(ValueError, match=r"'v' has shape \(2, 7\), expected \(3, 7\)"):
         drag_fn(wp.zeros((2, 7), dtype=wp.float64, device=dev), cd, t)
+    four = r"'v' has shape \(3, 3\), expected \(3, 4\) for n=4, the length of 'terminated'"
+    with pytest.raises(ValueError, match=four):
+        square = wp.zeros((3, 3), dtype=wp.float64, device=dev)
+        drag_fn(square, cd, wp.zeros(4, dtype=wp.bool, device=dev))
     with pytest.raises(TypeError, match="component-major"):
         drag_fn(wp.zeros(7, dtype=wp.vec3d, device=dev), cd, t)
     with pytest.raises(TypeError, match="'terminated' is int32, expected bool"):

@@ -10,7 +10,11 @@ the two. Under ``layout="auto"`` it is read from the shapes of the call: an arra
 fits only one of the two settles it, for the arrays that fit both (``N == w``) too;
 arrays that settle it differently, and a call whose vector arrays all fit both, are
 refused. ``"component"`` and ``"sample"`` state it and nothing is read. A plane of
-width 1, shape ``(N,)``, has one layout and settles nothing.
+width 1, shape ``(N,)``, has one layout and settles none, but its length states
+``N``: an array that fits both layouts only for another ``N`` fits neither.
+
+A refusal of the shapes or the layout of a call is a :class:`ShapeRefusal` on every
+bridge: a ``HawkError`` that is also a ``ValueError``.
 
 A warning is raised through the :mod:`warnings` module with the caller's location; a
 filter turns it into an error before anything is copied. ``stacklevel`` counts frames up
@@ -27,8 +31,10 @@ __all__ = [
     "LAYOUTS",
     "CallLayout",
     "LayoutWarning",
+    "ShapeRefusal",
     "is_vector",
     "sample_shape",
+    "scalar_plane",
     "warn_noncontiguous",
     "warn_promoted",
 ]
@@ -43,6 +49,11 @@ class LayoutWarning(UserWarning):
     to the call's mode. Filterable like any warning;
     ``warnings.filterwarnings("error", category=LayoutWarning)`` makes every such copy
     an error."""
+
+
+class ShapeRefusal(HawkError, ValueError):
+    """A call whose arrays' shapes or layout fit no reading: a ``HawkError`` that a
+    caller of a bridge may also catch as the ``ValueError`` a shape check raises."""
 
 
 def warn_promoted(name, have, want, *, stacklevel=1) -> None:
@@ -76,6 +87,16 @@ def sample_shape(sig, name, n, layout, cells=1) -> tuple:
     """The shape of slot ``name`` for ``n`` samples in a call read as ``layout``."""
     shape = sig.shape(name, n, cells)
     return shape[::-1] if layout == "sample" and is_vector(sig, name) else shape
+
+
+def scalar_plane(sig, shapes) -> tuple | None:
+    """``(name, N)`` of the first array of ``shapes`` (``{name: shape}``) whose slot
+    holds one value per sample, which states the call's sample count; ``None`` where
+    the call has none of one dimension."""
+    for name, shape in shapes.items():
+        if len(shape) == 1 and sig.shape(name, -1) == (-1,):
+            return name, shape[0]
+    return None
 
 
 def _fits(shape, width) -> str | None:
@@ -120,11 +141,17 @@ class CallLayout:
         )
         layout = self.stated
         if layout == "auto":
+            counted = scalar_plane(sig, inputs)
+            if counted is not None:
+                for shapes, found in ((inputs, kinds), (outs, given)):
+                    for name, kind in found.items():
+                        if kind == "both" and shapes[name][0] != counted[1]:
+                            found[name] = None
             layout, witness = self._detect(kernel, sig, inputs, kinds, outs, given)
         other = "sample" if layout == "component" else "component"
         wrong = sorted(name for name, kind in given.items() if kind == other)
         if wrong:
-            raise HawkError(
+            raise ShapeRefusal(
                 f"{self.who}: {kernel!r}: out[{wrong[0]!r}] has shape "
                 f"{tuple(outs[wrong[0]])}, {other}-major, in a call read as "
                 f"{layout}-major; pass every array in one layout"
@@ -154,7 +181,7 @@ class CallLayout:
                     f"{n!r} {tuple(shapes[n])} is {k}-major"
                     for n, k in sorted(settled.items())
                 )
-                raise HawkError(
+                raise ShapeRefusal(
                     f"{self.who}: {kernel!r}: the arrays of a call share one layout, "
                     f"but {listed}; reorder them, or state layout="
                 )
@@ -165,7 +192,7 @@ class CallLayout:
             for name, kind in found.items():
                 if kind == "both":
                     shape = tuple(shapes[name])
-                    raise HawkError(
+                    raise ShapeRefusal(
                         f"{self.who}: {kernel!r}: {name!r} has shape {shape}, which "
                         f"reads both as component-major ({sig.width(name)}, N) and as "
                         'sample-major (N, width); state layout="component" or '

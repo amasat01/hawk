@@ -638,6 +638,12 @@ def test_wrong_arguments_are_refused_by_name(drag_fn):
     v, cd, t = c["v"], c["cd"], c["t"]
     refused = [
         ((v[:2].clone(), cd, t), {}, ValueError, "'v' has shape"),
+        (
+            (v[:, :3].clone(), cd, t[:4].clone()),
+            {},
+            ValueError,
+            r"'v' has shape \(3, 3\), expected \(3, 4\) for n=4, the length of 'terminated'",
+        ),
         ((v, "0.3", t), {}, TypeError, "Param 'cd' is a number or"),
         ((v, torch.ones(2, dtype=torch.float64), t), {}, ValueError, "is one number"),
         ((v, cd, t.long()), {}, TypeError, "'terminated' is torch.int64"),

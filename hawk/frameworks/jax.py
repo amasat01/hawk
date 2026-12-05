@@ -75,8 +75,10 @@ from hawk.runner import ActiveSet
 from ._kernel_planes import call_mode, promote
 from ._layout import (
     CallLayout,
+    ShapeRefusal,
     is_vector,
     sample_shape,
+    scalar_plane,
     warn_noncontiguous,
     warn_promoted,
 )
@@ -214,7 +216,7 @@ class KernelFunction:
                 continue
             want = sample_shape(sig, name, "n", "sample")
             if value.ndim != 2 or value.shape[1] != want[1]:
-                raise ValueError(
+                raise ShapeRefusal(
                     f"{_WHO}: {self.name}: input {name!r} must have shape "
                     f"(n, {want[1]}) in a sample-major call, got {tuple(value.shape)}"
                 )
@@ -455,16 +457,21 @@ class _Prim:
             f"{_WHO} {self.level.label}",
             [(nm, a.dtype) for nm, a in zip(sig.inputs, avals) if sig.is_float(nm)],
         )
-        counted = next(
-            (
-                a.shape[-1]
-                for nm, a in zip(sig.inputs, avals)
-                if (sig.role[nm] in _SAMPLE_ROLES or nm in sig.state) and a.ndim
-            ),
-            n,
+        stated = scalar_plane(sig, {nm: a.shape for nm, a in zip(sig.inputs, avals)})
+        counted = (
+            stated[1]
+            if stated is not None
+            else next(
+                (
+                    a.shape[-1]
+                    for nm, a in zip(sig.inputs, avals)
+                    if (sig.role[nm] in _SAMPLE_ROLES or nm in sig.state) and a.ndim
+                ),
+                n,
+            )
         )
         if counted is None:
-            raise ValueError(
+            raise ShapeRefusal(
                 f"{_WHO}: {self.level.label!r} needs a per-sample input plane"
             )
         cells = self._cells(avals)
@@ -472,7 +479,7 @@ class _Prim:
             want = sig.shape(name, counted, cells)
             dtype = sig.dtype(name, mode)
             if tuple(a.shape) != want:
-                raise ValueError(
+                raise ShapeRefusal(
                     f"{_WHO}: {self.level.label}: input {name!r} must have shape "
                     f"{want} for n={counted}, got {tuple(a.shape)}"
                 )

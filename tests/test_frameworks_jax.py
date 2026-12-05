@@ -375,8 +375,9 @@ def test_mixed_float_dtypes_promote_and_others_are_refused(ops):
 
 def test_refusals_name_the_users_kernel(ops):
     x = jnp.ones((3, 4), jnp.float64)
-    with pytest.raises(ValueError) as err:
+    with pytest.raises(ValueError, match=r"'v' must have shape \(3, 4\) for n=4") as err:
         ops["drag"](x[:, :3], 0.3, jnp.zeros(4, bool))
+    assert isinstance(err.value, HawkError)
     assert "'drag'" in str(err.value) or "drag:" in str(err.value)
     assert "_params" not in str(err.value)
 
