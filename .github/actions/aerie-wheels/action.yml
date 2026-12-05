@@ -4,7 +4,7 @@ name: AERIE wheels
 description: Build the three AERIE wheels (raptor-aerie, raptor-aerie-cpu, raptor-aerie-cuda) from the library folder with the library's own gate leg, into one folder.
 inputs:
   aerie:
-    description: The library folder (osprey_host) of a checkout of the library's branch; the siblings aether and raptor of that branch sit beside it.
+    description: The library folder (aerie_host) of a checkout of the library's branch; the siblings aether and raptor of that branch sit beside it.
     required: true
   eagle:
     description: The eagle checkout (its door headers and library are built into the door root the library builds against).
