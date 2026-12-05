@@ -556,3 +556,57 @@ def test_a_cotangent_in_any_memory_order_is_read_element_by_element(place, plane
     direction = np.cos(np.arange(3.0 * n)).reshape(3, n)
     central = (J(x + 1e-3 * direction) - J(x - 1e-3 * direction)) / 2e-3
     np.testing.assert_allclose(np.sum(got * (direction.T if sample else direction)), central, rtol=1e-9)
+
+
+# 8. several launches write one plane: a keyed add leaves the gradient of every earlier writer in place
+@hawk.kernel
+def twice_scaled(z: Scalar, acc: Mutable[Scalar]):
+    acc = 2.0 * z
+
+
+@hawk.kernel
+def thrice(acc: Scalar, out: Mutable[Scalar]):
+    out = 3.0 * acc
+
+
+@hawk.Graph.builder
+def accumulated(first, key, z, x1, x2, acc, out) -> hawk.Graph:
+    g = hawk.Graph(record=True)
+    if first == "store":
+        twice_scaled(z, acc=acc)
+    else:
+        add_by_key(x1, key, acc=acc)
+    add_by_key(x2, key, acc=acc)
+    thrice(acc, out=out)
+    return g
+
+
+@pytest.mark.parametrize("place", ("host", pytest.param("card", marks=pytest.mark.gpu)))
+@pytest.mark.parametrize("first", ("add", "store"))
+def test_an_add_into_a_written_plane_leaves_every_earlier_writer_its_gradient(place, first):
+    library = np if place == "host" else pytest.importorskip("cupy")
+    key = np.array([0, 2, 1, 0, 2, 2, 1], np.int32)
+    inputs = {"z": np.array([0.5, 1.5, -2.0]), "x1": 0.5 + 0.25 * np.arange(key.size), "x2": 2.0 - 0.5 * np.arange(key.size)}
+    bar = np.array([1.25, -0.5, 3.5])
+
+    def run(at):
+        planes = {n: library.asarray(v.copy()) for n, v in at.items()}
+        acc, out = library.zeros(bar.size), library.zeros(bar.size)
+        graph = accumulated(first, library.asarray(key), planes["z"], planes["x1"], planes["x2"], acc, out)
+        graph()
+        value = out if place == "host" else library.asnumpy(out)
+        return graph, planes, float(bar @ value)
+
+    graph, planes, _ = run(inputs)
+    got = hawk.reverse(graph.record, {"out": library.asarray(bar)})
+    got = {n: g if place == "host" else library.asnumpy(g) for n, g in got.items()}
+    # J = bar . 3 acc; a gradient is named after the kernel's argument, with the launch where two share it
+    if first == "store":
+        wanted = (("z", "z", 6.0 * bar), ("x", "x2", 3.0 * bar[key]))
+    else:
+        wanted = (("add_by_key.x", "x1", 3.0 * bar[key]), ("add_by_key#2.x", "x2", 3.0 * bar[key]))
+    for gradient, name, expected in wanted:
+        np.testing.assert_allclose(got[gradient], expected, rtol=RTOL)
+        direction = np.cos(np.arange(inputs[name].size))
+        ends = [run({**inputs, name: inputs[name] + h * direction})[2] for h in (1e-3, -1e-3)]
+        np.testing.assert_allclose(got[gradient] @ direction, (ends[0] - ends[1]) / 2e-3, rtol=1e-9)
