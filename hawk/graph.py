@@ -300,6 +300,29 @@ class GraphPipeline:
         self._append(_Launch(step))
         return self
 
+    def _make_planes(self, items: list) -> None:
+        """Make the plane of every array ``items`` name before the recording opens: an array of device memory hands itself over
+        with a wait on a stream, which an open capture refuses."""
+        for item in items:
+            if isinstance(item, _HostCall):
+                for argument in item.bound.step.arguments:
+                    self._store.plane(item.bound.planes[argument.name])
+            elif isinstance(item, Collective):
+                for array in item.arrays:
+                    self._store.plane(array)
+            elif isinstance(item, _Cond):
+                for array in (item.cell, item.baseline, item.counter, item.limit, item.brk):
+                    if array is not None:
+                        self._plane_of(array)
+                for arm in item.arms:
+                    self._make_planes(arm)
+            elif isinstance(item, _Fork):
+                for branch in item.branches:
+                    self._make_planes(branch)
+            elif isinstance(item, _Wait):
+                for array in item.arrays:
+                    self._plane_of(array)
+
     def _emit(self, items: list, under_condition: bool = False) -> None:
         """Record ``items`` into the open recording, in order; a launch under a conditional does not settle counters."""
         door = self._door
@@ -489,6 +512,7 @@ class GraphPipeline:
         self._check_open("build")
         if not self._items:
             raise HawkError(f"{type(self).__name__}.build: nothing has been added")
+        self._make_planes(self._items)
         through_door(self._door.record_begin)
         try:
             self._emit(self._items)

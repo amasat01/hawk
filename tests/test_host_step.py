@@ -27,6 +27,16 @@ def square(y: Scalar, z: Mutable[Scalar]):
     z = y * y
 
 
+@hawk.kernel
+def grow(x: Scalar, y: Mutable[Scalar]):
+    y = y + x
+
+
+def cell(value: int) -> np.ndarray:
+    """A one-element ``uint32`` cell."""
+    return np.array([value], dtype=np.uint32)
+
+
 @hawk.host_step
 def double(x, y: Mutable):
     np.multiply(x, 2.0, out=y)
@@ -66,6 +76,29 @@ def test_a_step_that_writes_its_mutable_argument_in_place_gives_the_closed_form(
     x += 1.0
     graph()  # a replay reads the arrays as they are then
     np.testing.assert_array_equal(y, 2.0 * (X + 1.0))
+
+
+@pytest.mark.gpu
+def test_a_device_graph_records_over_arrays_no_launch_holds():
+    """A host step's arrays, a guard's cell and a loop's limit are the graph's alone: it builds over them and runs."""
+    cupy = pytest.importorskip("cupy")
+    x, w, y, z = cupy.asarray(X), cupy.asarray(W), cupy.zeros(N), cupy.zeros(N)
+
+    @hawk.host_step
+    def mirrored(x, y: Mutable):
+        y[...] = 2.0 * x
+
+    guard, limit = cupy.asarray(cell(1)), cupy.asarray(cell(2))
+    graph_of(mirrored(x=x, y=y)).launch()
+    cupy.testing.assert_array_equal(y, 2.0 * x)
+    launch = hawk.deploy(scale).bind(x=x, w=w, y=z)
+    graph_of(hawk.skippable(launch, hawk.SkipGuard.nonzero(guard))).launch()
+    cupy.testing.assert_allclose(z, w * x, rtol=1e-14)
+    z[:] = 0.0
+    loop = hawk.repeat_while(hawk.deploy(grow).bind(x=x, y=z), limit=limit)
+    hawk.Graph().add(loop).build().launch()
+    hawk.synchronize()
+    cupy.testing.assert_allclose(z, 2.0 * x, rtol=1e-14)
 
 
 def test_a_step_may_return_the_values_of_its_mutable_arguments_in_order():
