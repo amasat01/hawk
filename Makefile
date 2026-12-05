@@ -7,6 +7,7 @@
 #   make gate-gpu        the legs that need a card: the tests marked gpu, then the wide-value correctness checks
 #                        (A1 zero local memory, C8 registers, A3 against NumPy and finite differences, A5 memory)
 #   make gate-all        both
+#   make gate-bridges    the framework bridge rows (jax, warp, torch) not marked gpu; gate-bridges-gpu: those that are
 #   make compare-0.7.2   "did it change": the wide-value checks against the PUBLISHED 0.7.2 release (A3-twin, SPEED),
 #                        installed from PyPI by hash (ci/compare_0.7.2.txt) into a throwaway venv of its own; needs a card
 #
@@ -23,6 +24,8 @@
 #   AETHER_SRC (the headers hawk._core and eagle build against), EAGLE_SRC (built against the headers of AETHER_SRC and its own),
 #   RAPTOR_SRC (the checkout whose public-name checker gate-names runs; its Python package is installed before eagle's, which declares it).
 #   SITE_SRC is the checkout of amasat01.github.io (the docs skin and the freshness generator): gate-lint and gate-docs need it.
+#   BRIDGE_PYTHON is the interpreter the bridge legs run under (pytest, numpy and the frameworks; nothing is installed into
+#   it; the Python version of PYTHON), BRIDGE_PATH optional extra module directories, BRIDGES the frameworks asked.
 #   Toolchains come from the environment, never guessed: a C++ compiler (CXX), nvcc on PATH (or CUDACXX), cppcheck on PATH
 #   (or HAWK_CPPCHECK). A missing one stops the gate before it starts. GATE_JOBS (default 2) is the build parallelism;
 #   PYTEST_JOBS (default GATE_JOBS) the CPU pytest workers, one test file per worker; GPU_PYTEST_JOBS (default 3) the GPU ones.
@@ -40,6 +43,9 @@ RAPTOR_SRC ?=
 AETHER_SRC ?=
 EAGLE_SRC ?=
 SITE_SRC ?=
+BRIDGE_PYTHON ?=
+export BRIDGE_PATH ?=
+BRIDGES ?= jax warp torch
 # the device class of the eagle build: the card's, else 70 (a build with no card to run on); CUDA_ARCH overrides
 # the device compiler hawk tests by default is nvcc (CUDACXX, else CUDA_PATH/bin/nvcc); unset, hawk falls back to NVRTC
 export HAWK_NVCC ?= $(or $(CUDACXX),$(if $(CUDA_PATH),$(CUDA_PATH)/bin/nvcc))
@@ -77,7 +83,7 @@ export HAWK_EAGLE_INCLUDE = $(abspath $(EAGLE_SRC))
 export RAPTOR_EAGLE_ROOT = $(abspath $(EAGLE_SRC))
 endif
 
-.PHONY: gate-gpu-notebooks gate gate-names gate-lint gate-test gate-docs gate-gpu gate-all compare-0.7.2 gate-tools gate-venv gate-fixtures
+.PHONY: gate-bridges gate-bridges-gpu bridge-check-host bridge-check-gpu gate-gpu-notebooksgate gate-names gate-lint gate-test gate-docs gate-gpu gate-all compare-0.7.2 gate-tools gate-venv gate-fixtures
 
 gate: gate-lint gate-test gate-names gate-docs
 gate-all: gate gate-gpu
@@ -160,6 +166,20 @@ gate-docs: gate-venv
 gate-gpu: gate-venv
 	$(VPY) -m pytest -q -rs -m gpu -p no:cacheprovider -n $(GPU_PYTEST_JOBS) --dist loadfile $(PYTEST_ARGS)
 	$(VPY) tests/test_wide_placement.py gpu
+
+# -- the framework bridges ----------------------------------------------------------------------------------------------------
+# The interpreter is checked first, so a missing framework refuses before anything is built (ci/bridges.py).
+bridge-check-host bridge-check-gpu: bridge-check-%:
+	@test -n "$(BRIDGE_PYTHON)" || { echo "gate-bridges: refused: BRIDGE_PYTHON (the interpreter with pytest, numpy and the frameworks) is unset"; echo "bridges: none RAN; $(BRIDGES) NOT RUN"; exit 2; }
+	@$(BRIDGE_PYTHON) ci/bridges.py $* $(BRIDGES)
+
+BRIDGE_RUN = $(BRIDGE_PYTHON) ci/bridges.py $(1) $(BRIDGES) --site "$$($(VPY) -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')"
+
+gate-bridges: bridge-check-host gate-venv
+	@$(call BRIDGE_RUN,host)
+
+gate-bridges-gpu: bridge-check-gpu gate-venv
+	@$(call BRIDGE_RUN,gpu)
 
 # every notebook, run through raptor_docs.nb run_gate with the card visible: its CPU leg again, then its GPU leg (a notebook
 # that declares gate.gpu_only runs only there). gate-docs hides the card, so the GPU pass has this one named place; it runs

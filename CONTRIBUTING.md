@@ -41,6 +41,8 @@ compiler and cppcheck (`brew install cppcheck`, or `apt-get install cppcheck`). 
 skipped check certifies nothing. `$HAWK_CC` names the C compiler and `$HAWK_CPPCHECK` the cppcheck binary when they are not on
 `PATH`.
 
+The framework bridges (`hawk.frameworks.jax`, `.warp`, `.torch`) have their own legs, run under an interpreter that holds the frameworks: `make gate-bridges BRIDGE_PYTHON=<python>` for the rows without a card and `make gate-bridges-gpu` for those with one, beside the variables of the other legs. `BRIDGES` (default `jax warp torch`) names the frameworks asked and `BRIDGE_PATH` extra module directories. A framework that does not import stops the leg, and its last line says which bridges ran.
+
 Docs (`cd docs`): `pip install -r requirements.txt` (it pulls the shared `raptor-docs` package; offline, `pip install ./site` from a
 checkout of the landing site). `make strict` (zero warnings), `make linkcheck`, and for notebooks `make nbexec` then `make nbcheck`.
 Keep a new notebook under a minute with small committed outputs. `make nbcheck-hosted` runs them as a Colab user would; the comments
