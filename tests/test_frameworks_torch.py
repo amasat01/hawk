@@ -771,6 +771,125 @@ def test_a_tangent_the_function_cannot_carry_is_refused(cache, grow_fn):
         )
 
 
+# -- torch.func --------------------------------------------------------------------------
+
+
+def _same(got, want, rtol=1e-13):
+    """Two tensors, or nests of tensors, agree to ``rtol`` of the largest value."""
+    if isinstance(want, (tuple, list)):
+        for one, other in zip(got, want, strict=True):
+            _same(one, other, rtol)
+        return
+    assert got.shape == want.shape
+    scale = max(float(want.abs().max()), 1.0)
+    np.testing.assert_allclose(_numpy(got), _numpy(want), rtol=0, atol=rtol * scale)
+
+
+def _func_case(dev, n=4):
+    c = _case(_device(dev), n=n, grad=False)
+    loss = lambda law: lambda v, cd: (law(v, cd, c["t"]) * c["w"]).sum()  # noqa: E731
+    return c, loss
+
+
+@pytest.mark.parametrize("dev", DEVICES)
+def test_func_grad_vjp_and_jvp_match_those_of_the_law(drag_fn, dev):
+    c, loss = _func_case(dev)
+    primals = c["v"], c["cd"]
+    along = _tensor(np.ones((3, 4)), dev), _tensor([0.5], dev)
+
+    def run(law):
+        value, pull = torch.func.vjp(lambda v, cd: law(v, cd, c["t"]), *primals)
+        _, tangent = torch.func.jvp(lambda v, cd: law(v, cd, c["t"]), primals, along)
+        grads = torch.func.grad(loss(law), argnums=(0, 1))(*primals)
+        return value, pull(c["w"]), tangent, grads
+
+    _same(run(drag_fn), run(_law))
+
+
+@pytest.mark.parametrize("dev", DEVICES)
+def test_func_jacobians_and_hessian_match_those_of_the_law(drag_fn, dev):
+    c, loss = _func_case(dev)
+
+    def run(law):
+        kernel = lambda v: law(v, c["cd"], c["t"])  # noqa: E731
+        total = lambda v: loss(law)(v, c["cd"])  # noqa: E731
+        return (
+            torch.func.jacrev(kernel)(c["v"]),
+            torch.func.jacfwd(kernel)(c["v"]),
+            torch.func.hessian(total)(c["v"]),
+        )
+
+    _same(run(drag_fn), run(_law))
+
+
+@pytest.mark.parametrize("batched", ["planes", "planes and the Param"])
+@pytest.mark.parametrize("dev", DEVICES)
+def test_vmap_of_a_call_and_of_its_gradient_matches_the_law(drag_fn, dev, batched):
+    c, loss = _func_case(dev)
+    rng = np.random.default_rng(11)
+    vs = _tensor(rng.normal(size=(5, 3, 4)), dev).movedim(0, 1)
+    both = batched == "planes and the Param"
+    cds = _tensor(rng.uniform(0.1, 1.0, (5, 1)), dev) if both else c["cd"]
+    dims = (1, 0 if both else None)
+
+    def run(law):
+        call = lambda v, cd: law(v, cd, c["t"])  # noqa: E731
+        grads = torch.func.grad(loss(law), argnums=(0, 1))
+        return (
+            torch.func.vmap(call, in_dims=dims)(vs, cds),
+            torch.func.vmap(grads, in_dims=dims)(vs, cds),
+        )
+
+    _same(run(drag_fn), run(_law))
+
+
+@pytest.mark.parametrize("dev", DEVICES)
+def test_vmap_keeps_the_sums_of_the_entries_apart(totals_fn, dev):
+    at = np.arange(12.0).reshape(3, 4) / 7
+    x = _tensor(at, _device(dev))
+    c = _tensor([1.3], dev)
+    term = torch.arange(4, device=dev) == 1
+    y, s = torch.func.vmap(lambda x: totals_fn(x, c, term))(x)
+    want = np.where(np.arange(4) == 1, 0.0, 1.3 * at)
+    np.testing.assert_allclose(_numpy(y), want, rtol=1e-15)
+    np.testing.assert_allclose(_numpy(s)[:, 0], want.sum(axis=1), rtol=1e-15)
+
+
+@pytest.mark.parametrize("dev", DEVICES)
+def test_func_grad_through_a_step_of_a_state_kernel(grow_fn, dev):
+    c = _grow_case(_device(dev), "float64", grad=False)
+
+    def total(k):
+        return (grow_fn(c["rate"], c["nstop"], c["m"], k, c["n"])[0] * c["w"]).sum()
+
+    slope = torch.where(c["m"], 1.0, 1.0 + 2 * _RATE * c["k"])
+    _same(torch.func.grad(total)(c["k"]), c["w"] * slope)
+
+
+@pytest.mark.parametrize(
+    ("transform", "shape"), [(torch.func.vmap, (4, 4)), (torch.func.jacfwd, (4,))]
+)
+def test_a_transform_refuses_out_by_name(square_fn, transform, shape):
+    y = torch.zeros(4, dtype=torch.float64)
+    with pytest.raises(HawkError, match="out= is not served under a torch.func"):
+        transform(lambda x: square_fn(x, out=(y,)))(torch.ones(shape).double())
+
+
+@pytest.mark.parametrize("dev", DEVICES)
+def test_a_loss_on_one_output_seeds_the_others_with_zero(totals_fn, dev):
+    """A kept plan holds the cotangent of the backward before: an output the next loss
+    does not read must not be seeded by it."""
+    x = _tensor(np.arange(1.0, 5.0), _device(dev), requires_grad=True)
+    c = _tensor([2.0], dev)
+    term = torch.zeros(4, dtype=torch.bool, device=dev)
+    y = torch.empty(4, dtype=torch.float64, device=dev)
+    s = torch.empty(1, dtype=torch.float64, device=dev)
+    for which, want in ((1, 2.0), (0, 2.0), (1, 2.0)):
+        made = totals_fn(x, c, term, out=(y.detach(), s.detach()))
+        (grad,) = torch.autograd.grad(made[which].sum(), x)
+        np.testing.assert_array_equal(_numpy(grad), np.full(4, want))
+
+
 # -- outputs written in place ------------------------------------------------------------
 
 

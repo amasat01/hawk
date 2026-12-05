@@ -20,7 +20,11 @@ runs the kernel hawk derives from that one. Forward-mode AD
 (:mod:`torch.autograd.forward_ad`) runs the tangent kernel hawk derives
 (:func:`hawk.diff.jvp`; a carried-state kernel's is the tangent of one step, and a
 terminated sample passes its tangent through), and composes with the reverse. A
-tangent on an input outside ``wrt`` is refused. ``torch.compile`` does not trace into a call: it
+tangent on an input outside ``wrt`` is refused. The transforms of ``torch.func``
+(``grad``, ``vjp``, ``jvp``, ``jacrev``, ``jacfwd``, ``hessian``, ``vmap``) run through
+the same kernels. Under ``vmap`` the batch folds into the sample axis, one call over
+``n * batch`` samples; a kernel that sums over samples, or a batched ``Param``, runs
+once for each batch entry. ``out=`` is refused under a transform. ``torch.compile`` does not trace into a call: it
 breaks the graph there and runs the call as eager code (``fullgraph=True`` is refused
 by torch).
 
@@ -67,6 +71,7 @@ torch is imported by this submodule only: ``import hawk`` stays torch-free.
 
 from __future__ import annotations
 
+import copy
 import functools
 import numbers
 
@@ -146,6 +151,16 @@ def _tangents(tensors) -> list:
     ]
 
 
+def _folded(tensor, dim, size):
+    """A per-sample plane batched along ``dim`` (``None``: the same for every entry) as
+    one sample axis, entry ``b`` of sample ``i`` at ``i * size + b``."""
+    if dim is None:
+        tensor = tensor.unsqueeze(-1).expand(*tensor.shape, size)
+    else:
+        tensor = tensor.movedim(dim, -1)
+    return tensor.reshape(*tensor.shape[:-2], -1).contiguous()
+
+
 def _dtype(sig, name, mode):
     """The torch dtype of slot ``name`` in build ``mode``."""
     return getattr(torch, sig.dtype(name, mode).name)
@@ -165,27 +180,41 @@ class _Call:
         #: whether the call's plans are kept (the caller holds every output)
         self.keep = len(given) == len(function.outputs) and not made
 
+    def over(self, n) -> _Call:
+        """This call over ``n`` samples."""
+        other = copy.copy(self)
+        other.n = n
+        return other
+
 
 class _Node(torch.autograd.Function):
     """One call of a :class:`TorchFunction` as an autograd node. Its tensors are the
     inputs, then the ``out=`` tensors, which are marked as written in place."""
 
     @staticmethod
-    def forward(ctx, call, *tensors):
+    def forward(call, *tensors):
         function = call.function
         values = dict(zip(function.inputs, tensors))
         given = dict(zip(call.given, tensors[len(values) :]))
-        ctx.mark_dirty(*given.values())
-        outputs = function._run(call, values, given)
+        return tuple(function._run(call, values, given).values())
+
+    @staticmethod
+    def setup_context(ctx, inputs, output):
+        call, *tensors = inputs
+        function = call.function
+        values = tensors[: len(function.inputs)]
+        ctx.call = call
+        # a missing tangent or cotangent arrives as None, never as a tensor of zeros:
+        # a tangent on an input outside wrt is then told from none
+        ctx.set_materialize_grads(False)
+        ctx.mark_dirty(*tensors[len(values) :])
         sig = function._root.sig
         ctx.mark_non_differentiable(
-            *(a for name, a in outputs.items() if not sig.is_float(name))
+            *(a for name, a in zip(function.outputs, output) if not sig.is_float(name))
         )
-        ctx.call = call
-        ctx.save_for_forward(*values.values())
+        ctx.save_for_forward(*values)
         if call.recording:
-            ctx.save_for_backward(*values.values())
-        return tuple(outputs.values())
+            ctx.save_for_backward(*values)
 
     @staticmethod
     def backward(ctx, *cotangents):
@@ -207,12 +236,18 @@ class _Node(torch.autograd.Function):
     @staticmethod
     def jvp(ctx, _call, *tangents):
         function = ctx.call.function
+        moving = [n for n, t in zip(function.inputs, tangents) if t is not None]
+        function._check_tangents(moving)
         made = function._tangent(
             ctx.call,
             dict(zip(function.inputs, ctx.saved_tensors)),
             dict(zip(function.inputs, tangents)),
         )
         return tuple(made.get(name) for name in function.outputs)
+
+    @staticmethod
+    def vmap(info, in_dims, call, *tensors):
+        return call.function._vmap(call, info.batch_size, in_dims[1:], tensors)
 
 
 class TorchFunction:
@@ -295,10 +330,7 @@ class TorchFunction:
         if asks and not self.wrt:
             self._refuse_forward_only()
         recording = asks and any(values[k].requires_grad for k in self.wrt)
-        moving = _tangents(values)
-        if moving:
-            self._check_tangents(moving)
-        self._check_out(given, values, device, n, mode, layout, recording or moving)
+        self._check_out(given, values, device, n, mode, layout, recording)
         reordered = self._reordered(given, layout)
         if _capturing(device) and len(given) != len(self.outputs):
             raise HawkError(
@@ -506,18 +538,28 @@ class TorchFunction:
                 )
             carried = name in sig.state or name == sig.terminated
             for key, value in values.items():
-                if tensor.data_ptr() != value.data_ptr():
+                if self._address(tensor) != self._address(value):
                     continue
                 if not (carried and key == name):
                     raise ValueError(
                         f"{self.name}: out[{name!r}] is the memory of the input "
                         f"{key!r}, which the call overwrites; pass another tensor"
                     )
-                if recording:
+                if recording or _tangents({key: value}):
                     raise ValueError(
                         f"{self.name}: out[{name!r}] is the input tensor, and the step "
                         "overwrites the value its gradient needs; pass a new tensor"
                     )
+
+    def _address(self, tensor) -> int:
+        """Where ``tensor``'s memory is, for a call that writes ``out=``."""
+        try:
+            return tensor.data_ptr()
+        except RuntimeError as error:
+            raise HawkError(
+                f"{_WHO}: {self.name!r}: out= is not served under a torch.func "
+                "transform, whose tensors have no memory of their own; leave it out"
+            ) from error
 
     def _reordered(self, names, layout) -> list:
         """Those of the outputs ``names`` that a call read as ``layout`` copies to or
@@ -657,6 +699,38 @@ class TorchFunction:
             found[name] = tangent
         return found
 
+    def _vmap(self, call, size, dims, tensors) -> tuple:
+        """``(outputs, the batch axis of each)`` of ``size`` calls that ``torch.func.vmap``
+        batched along ``dims``. The batch folds into the sample axis, one call; where a
+        sum over samples or a batched ``Param`` would mix the entries, each entry is a
+        call of its own."""
+        sig = self._root.sig
+        planes = list(zip(self.inputs, tensors, dims))
+        if (
+            sig.cells
+            or sig.per_cell
+            or any(dim is not None for name, _, dim in planes if sig.is_cell(name))
+        ):
+            rows = [
+                _Node.apply(
+                    call,
+                    *(
+                        tensor if dim is None else tensor.select(dim, i).contiguous()
+                        for _, tensor, dim in planes
+                    ),
+                )
+                for i in range(size)
+            ]
+            outputs = tuple(torch.stack(column) for column in zip(*rows))
+            return outputs, (0,) * len(outputs)
+        folded = [
+            tensor if sig.is_cell(name) else _folded(tensor, dim, size)
+            for name, tensor, dim in planes
+        ]
+        made = _Node.apply(call.over(call.n * size), *folded)
+        outputs = tuple(o.reshape(*o.shape[:-1], call.n, size) for o in made)
+        return outputs, tuple(o.ndim - 1 for o in outputs)
+
     def _backward(self, call, values, cotangents, wanted, *, again) -> dict:
         """``{input: gradient}`` for the ``wanted`` inputs in :attr:`wrt`, from the
         primal ``values`` and the ``cotangents`` of the outputs; ``again`` asks for
@@ -678,7 +752,7 @@ class TorchFunction:
         for name, grad in grads.items():
             if sig.is_cell(name):
                 continue
-            if name in sig.state:
+            if name in sig.state and cotangents[name] is not None:
                 # a finished sample did not step: its incoming gradient passes through
                 grads[name] = finished_identity(
                     torch.where, mask, cotangents[name], grad
@@ -698,6 +772,9 @@ class TorchFunction:
         with entry.lock:
             for name, seed in seeds.items():
                 plane = entry.planes[name]
+                if seed is None:
+                    plane.zero_()
+                    continue
                 plane.copy_(seed)
                 if name in unseeded:
                     plane.masked_fill_(mask, 0)
@@ -715,6 +792,8 @@ class TorchFunction:
         reverse = self._function_of(level)
         planes = {k: v for k, v in values.items() if k in level.sig.inputs}
         for name, seed in seeds.items():
+            if seed is None:
+                continue
             if name in unseeded:
                 seed = seed.masked_fill(mask, 0)
             planes[name] = seed.contiguous()

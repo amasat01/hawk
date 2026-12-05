@@ -151,7 +151,10 @@ input the kernel reads). With `create_graph=True` the gradient is differentiable
 again, to any depth: each order runs the reverse kernel hawk derives from the one
 below.
 Forward-mode AD (`torch.autograd.forward_ad`) runs the tangent kernel hawk derives
-and composes with the reverse.
+and composes with the reverse. The transforms of `torch.func` (`grad`, `vjp`, `jvp`,
+`jacrev`, `jacfwd`, `hessian`, `vmap`) run through the same kernels; `vmap` folds the
+batch into the sample axis, or runs entry by entry where a sum over samples or a
+batched `Param` would mix the entries, and `out=` is refused under a transform.
 A kernel that carries state returns the stepped planes as new tensors, so the
 inputs keep the values before the step. `out=` writes into your own tensors; pass
 `buffer.detach()` for a buffer you reuse across recorded calls.
