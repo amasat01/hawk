@@ -155,6 +155,9 @@ and composes with the reverse. The transforms of `torch.func` (`grad`, `vjp`, `j
 `jacrev`, `jacfwd`, `hessian`, `vmap`) run through the same kernels; `vmap` folds the
 batch into the sample axis, or runs entry by entry where a sum over samples or a
 batched `Param` would mix the entries, and `out=` is refused under a transform.
+`torch.compile(fullgraph=True)` traces through a call whose planes can be launched
+as they are (component-major, contiguous, one float dtype and device, no `out=`);
+any other call breaks the graph and runs as eager code.
 A kernel that carries state returns the stepped planes as new tensors, so the
 inputs keep the values before the step. `out=` writes into your own tensors; pass
 `buffer.detach()` for a buffer you reuse across recorded calls.

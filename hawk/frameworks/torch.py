@@ -24,9 +24,13 @@ tangent on an input outside ``wrt`` is refused. The transforms of ``torch.func``
 (``grad``, ``vjp``, ``jvp``, ``jacrev``, ``jacfwd``, ``hessian``, ``vmap``) run through
 the same kernels. Under ``vmap`` the batch folds into the sample axis, one call over
 ``n * batch`` samples; a kernel that sums over samples, or a batched ``Param``, runs
-once for each batch entry. ``out=`` is refused under a transform. ``torch.compile`` does not trace into a call: it
-breaks the graph there and runs the call as eager code (``fullgraph=True`` is refused
-by torch).
+once for each batch entry. ``out=`` is refused under a transform. Under ``torch.compile`` a call whose planes can be
+launched as they are (component-major, contiguous, one float dtype, one device, no
+``out=``; a ``Param`` a number or a one-element tensor of shape ``(1,)``) is one
+operator, ``hawk::launch``, with its own gradient, so ``fullgraph=True`` traces
+through it. Every other call breaks the graph there and runs as eager code, which
+``fullgraph=True`` refuses. A compiled region takes first-order reverse gradients
+only, as torch compiles no other.
 
 Carried state: a ``Mutable`` plane the kernel reads before it writes is an input too
 and comes back as a new tensor that starts as a copy of it, so a sample the kernel
@@ -73,7 +77,9 @@ from __future__ import annotations
 
 import copy
 import functools
+import itertools
 import numbers
+import weakref
 
 import torch
 from torch.autograd import forward_ad
@@ -166,6 +172,61 @@ def _dtype(sig, name, mode):
     return getattr(torch, sig.dtype(name, mode).name)
 
 
+#: the functions a traced call names to the operator, by the key each states
+_TRACED: weakref.WeakValueDictionary = weakref.WeakValueDictionary()
+_KEYS = itertools.count()
+
+
+def _launch(key: str, planes: list[torch.Tensor]) -> list[torch.Tensor]:
+    """The outputs of the function ``key`` names over ``planes``, its inputs in order."""
+    function = _TRACED[key]
+    made = function(*planes)
+    return list(made) if len(function.outputs) > 1 else [made]
+
+
+#: the one operator a traced call is, whatever its kernel
+_LAUNCH = torch.library.custom_op("hawk::launch", mutates_args=())(_launch)
+
+
+@_LAUNCH.register_fake
+def _launch_shapes(key, planes):
+    function = _TRACED[key]
+    sig = function._root.sig
+    values = dict(zip(function.inputs, planes))
+    n = next(v.shape[-1] for k, v in values.items() if not sig.is_cell(k))
+    mode = function._mode(values)
+    return [
+        planes[0].new_empty(sig.shape(name, n), dtype=_dtype(sig, name, mode))
+        for name in function.outputs
+    ]
+
+
+def _launch_context(ctx, inputs, output) -> None:
+    ctx.key, planes = inputs
+    ctx.save_for_backward(*planes)
+
+
+def _launch_backward(ctx, cotangents):
+    function = _TRACED[ctx.key]
+    values = dict(zip(function.inputs, ctx.saved_tensors))
+    sig = function._root.sig
+    device = next(v.device for k, v in values.items() if not sig.is_cell(k))
+    n = next(v.shape[-1] for k, v in values.items() if not sig.is_cell(k))
+    call = _Call(function, function._mode(values), device, n, {}, True, True)
+    call.traced = True
+    grads = function._backward(
+        call,
+        values,
+        dict(zip(function.outputs, cotangents)),
+        function.wrt,
+        again=True,
+    )
+    return None, [grads.get(name) for name in function.inputs]
+
+
+_LAUNCH.register_autograd(_launch_backward, setup_context=_launch_context)
+
+
 class _Call:
     """What one forward call leaves for its backward."""
 
@@ -179,6 +240,8 @@ class _Call:
         self.recording = recording
         #: whether the call's plans are kept (the caller holds every output)
         self.keep = len(given) == len(function.outputs) and not made
+        #: whether this is the backward of a compiled call, which calls the operator
+        self.traced = False
 
     def over(self, n) -> _Call:
         """This call over ``n`` samples."""
@@ -292,6 +355,8 @@ class TorchFunction:
         self._layout = layout
         self._plans = BoundSets()
         self._derived = {}
+        self._key = f"{self.name}#{next(_KEYS)}"
+        _TRACED[self._key] = self
 
     def _function_of(self, level) -> TorchFunction:
         """The function over ``level``, a derivative of this one's kernel, made once.
@@ -310,7 +375,6 @@ class TorchFunction:
             f"outputs={list(self.outputs)}, wrt={list(self.wrt)})"
         )
 
-    @torch.compiler.disable
     def __call__(self, *args, out=None, **kwargs):
         """Run the kernel on ``args`` / ``kwargs`` (tensors, in input order or by name);
         its outputs (bare when there is one).
@@ -318,6 +382,60 @@ class TorchFunction:
         :param out: tensors to write the outputs into (a tuple in output order, or a
             dict by name), zeroed first; the others are made here.
         """
+        if out is None and torch.compiler.is_compiling():
+            planes = self._launchable(arguments(self.name, self.inputs, args, kwargs))
+            if planes is not None:
+                made = _LAUNCH(self._key, planes)
+                return tuple(made) if len(made) > 1 else made[0]
+        return self._eager(args, kwargs, out)
+
+    def _launchable(self, values) -> list | None:
+        """The planes the operator takes for a traced call over ``values``, or ``None``
+        where the call needs what only eager code does (a copy, a cast, a move, a
+        layout to read or refuse)."""
+        sig = self._root.sig
+        planes = {k: v for k, v in values.items() if not sig.is_cell(k)}
+        if not all(isinstance(v, torch.Tensor) for v in planes.values()):
+            return None
+        first = next(iter(planes.values()))
+        n, device = first.shape[-1], first.device
+        floats = {
+            v.dtype
+            for k, v in values.items()
+            if sig.is_float(k) and isinstance(v, torch.Tensor)
+        }
+        if len(floats) != 1 or not floats <= {torch.float32, torch.float64}:
+            return None
+        mode = "float32" if torch.float32 in floats else "float64"
+        vectors = [k for k in planes if is_vector(sig, k)]
+        stated = self._layout.stated
+        if stated == "sample" or (
+            stated == "auto"
+            and vectors
+            and all(planes[k].shape[0] == planes[k].shape[1] for k in vectors)
+        ):
+            return None
+        if not self.wrt and any(v.requires_grad for v in planes.values()):
+            return None
+        made = []
+        for name, value in values.items():
+            want = _dtype(sig, name, mode)
+            if sig.is_cell(name) and isinstance(value, numbers.Real):
+                value = torch.full((1,), value, dtype=want, device=device)
+            elif not (
+                isinstance(value, torch.Tensor)
+                and value.layout == torch.strided
+                and value.is_contiguous()
+                and (value.dtype, value.device) == (want, device)
+                and tuple(value.shape) == sig.shape(name, n)
+            ):
+                return None
+            made.append(value)
+        return made
+
+    @torch.compiler.disable
+    def _eager(self, args, kwargs, out):
+        """The call as eager code, which a compiled region breaks its graph for."""
         given = given_out(self.name, self.outputs, out)
         values, device, n, mode, made, layout = self._values(
             args, kwargs, given, may_make=lambda device: not _capturing(device)
@@ -423,22 +541,14 @@ class TorchFunction:
             sig,
             {k: v.shape for k, v in planes.items()},
             {k: v.shape for k, v in given.items()},
-            stacklevel=4,
+            stacklevel=5,
         )
         n = sample_count(self.name, sig, planes, layout)
         device = next(iter(planes.values())).device
         for name, value in values.items():
             if sig.is_cell(name) and not isinstance(value, numbers.Real):
                 self._check_param(name, value)
-        mode = call_mode(
-            f"{_WHO} {self.name}",
-            [
-                (k, v.dtype)
-                for k, v in values.items()
-                if sig.is_float(k) and isinstance(v, torch.Tensor)
-            ],
-            promote=True,
-        )
+        mode = self._mode(values)
         made = []
         allowed = may_make(device)
         for name, value in planes.items():
@@ -449,7 +559,7 @@ class TorchFunction:
                     self._allow(allowed, name, "is sample-major", "(width, n)")
                 else:
                     self._allow(allowed, name, "is not contiguous", "a contiguous one")
-                    warn_noncontiguous(name, stacklevel=4)
+                    warn_noncontiguous(name, stacklevel=5)
                 dense = dense.contiguous()
                 made.append(name)
             values[name] = dense
@@ -477,12 +587,23 @@ class TorchFunction:
                     str(d).removeprefix("torch.") for d in (value.dtype, want)
                 )
                 self._allow(allowed, name, f"is {have}", wide)
-                # past __call__ and the frame torch.compiler.disable puts around it
-                warn_promoted(name, have, wide, stacklevel=4)
+                # past _eager, the frame torch.compiler.disable puts around it and
+                # __call__
+                warn_promoted(name, have, wide, stacklevel=5)
                 value = value.to(want)
                 made.append(name)
             values[name] = value
         return values, device, n, mode, bool(made), layout
+
+    def _mode(self, values) -> str:
+        """The float mode of a call over ``values``, read off its float tensors."""
+        sig = self._root.sig
+        floats = [
+            (k, v.dtype)
+            for k, v in values.items()
+            if sig.is_float(k) and isinstance(v, torch.Tensor)
+        ]
+        return call_mode(f"{_WHO} {self.name}", floats, promote=True)
 
     def _allow(self, allowed, name, found, wanted) -> None:
         """Refuse the tensor the bridge would have to make for input ``name`` where a
@@ -679,7 +800,7 @@ class TorchFunction:
             if mask is not None and not sig.is_cell(name):
                 tangent = tangent.masked_fill(mask, 0)
             planes[names[name]] = tangent.contiguous()
-        made = forward._called(planes, call.mode, call.device, call.n)
+        made = forward._called(planes, call)
         # the one-step function writes each carried plane under its next value's name
         step_name = {}
         if sig.state:
@@ -797,21 +918,26 @@ class TorchFunction:
             if name in unseeded:
                 seed = seed.masked_fill(mask, 0)
             planes[name] = seed.contiguous()
-        return reverse._called(planes, call.mode, call.device, call.n)
+        return reverse._called(planes, call)
 
-    def _called(self, planes, mode, device, n) -> dict:
-        """``{output: tensor}`` of a call over ``planes``, an input they do not hold
-        being zero."""
+    def _called(self, planes, call) -> dict:
+        """``{output: tensor}`` of a call over ``planes`` in the mode, place and sample
+        count of ``call``, an input they do not hold being zero."""
         sig = self._root.sig
         args = [
             planes[name]
             if name in planes
             else torch.zeros(
-                sig.shape(name, n), dtype=_dtype(sig, name, mode), device=device
+                sig.shape(name, call.n),
+                dtype=_dtype(sig, name, call.mode),
+                device=call.device,
             )
             for name in self.inputs
         ]
-        made = self(*args)
-        if len(self.outputs) == 1:
-            made = (made,)
+        if call.traced:
+            made = _LAUNCH(self._key, args)
+        else:
+            made = self(*args)
+            if len(self.outputs) == 1:
+                made = (made,)
         return dict(zip(self.outputs, made))

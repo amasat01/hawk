@@ -890,6 +890,67 @@ def test_a_loss_on_one_output_seeds_the_others_with_zero(totals_fn, dev):
         np.testing.assert_array_equal(_numpy(grad), np.full(4, want))
 
 
+# -- torch.compile -----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("backend", ["aot_eager", "inductor"])
+@pytest.mark.parametrize("dev", DEVICES)
+def test_a_compiled_call_and_its_gradient_match_the_law(drag_fn, dev, backend):
+    c = _case(_device(dev), n=7)
+    if backend == "inductor" and dev == CUDA:
+        if torch.cuda.get_device_capability(dev) < (7, 0):
+            pytest.skip("torch's inductor compiles for CUDA capability 7.0 and above")
+
+    def run(call):
+        primals = [c[k].detach().clone().requires_grad_() for k in ("v", "cd")]
+        value = call(*primals, c["t"])
+        return value.detach(), torch.autograd.grad((value * c["w"]).sum(), primals)
+
+    compiled = torch.compile(
+        lambda v, cd, t: drag_fn(v, cd, t) * 1.0, fullgraph=True, backend=backend
+    )
+    _same(run(compiled), run(_law))
+
+
+@pytest.mark.parametrize("dev", DEVICES)
+def test_a_compiled_sum_param_number_and_state_step_match_eager(
+    totals_fn, grow_fn, dev
+):
+    x = _tensor(np.linspace(-1.0, 1.0, 6), _device(dev), requires_grad=True)
+    term = torch.arange(6, device=dev) == 2
+    c = _grow_case(dev, "float64", grad=True)
+
+    def run(compiled):
+        def both(x, term, k):
+            y, s = totals_fn(x, 1.5, term)
+            k, n, m = grow_fn(c["rate"], c["nstop"], c["m"], k, c["n"])
+            return y, s, k, n, m
+
+        call = both
+        if compiled:
+            call = torch.compile(both, fullgraph=True, backend="aot_eager")
+        y, s, k, n, m = call(x, term, c["k"])
+        loss = y.sum() + s.sum() * s.sum() + (k * c["w"]).sum()
+        return (y, s, k, n, m.double()), torch.autograd.grad(
+            loss, (x, c["k"], c["rate"])
+        )
+
+    _same(run(True), run(False), rtol=1e-14)
+
+
+def test_a_call_only_eager_code_serves_breaks_a_compiled_graph(cache):
+    v, u, _, value, _ = _pair_case("cpu", 7)
+    fn = _wrap(pair, cache, layout="sample")
+    args = _as("sample", v, "cpu"), _as("sample", u, "cpu")
+    broken = torch.compile(lambda v, u: fn(v, u) * 1.0, backend="aot_eager")
+    np.testing.assert_allclose(_numpy(broken(*args)).T, value, rtol=1e-15, atol=1e-15)
+    whole = torch.compile(
+        lambda v, u: fn(v, u) * 1.0, fullgraph=True, backend="aot_eager"
+    )
+    with pytest.raises(Exception, match="compiler.disable|disabled|skip"):
+        whole(*args)
+
+
 # -- outputs written in place ------------------------------------------------------------
 
 
