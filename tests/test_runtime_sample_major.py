@@ -24,8 +24,10 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+from _own_views import OwnViews
 from conftest import sidecar_of
 
+import hawk
 from hawk import runtime as rt
 from hawk._plane_layout import plane_layout
 from hawk.errors import HawkError
@@ -65,6 +67,44 @@ def test_n_is_inferred_from_the_leading_axis_of_a_transposed_view(built):
     y = np.zeros((3, 5))
     rt.run(_vec3(built), x=x.T, a=1.0, y=y.T)
     np.testing.assert_allclose(y, x)
+
+
+def _address(array):
+    """Where the memory of ``array`` (a CuPy array, or :class:`OwnViews` over NumPy) starts."""
+    return array.memory.__array_interface__["data"][0] if isinstance(array, OwnViews) else array.data.ptr
+
+
+@pytest.mark.parametrize("place", ("host", pytest.param("card", marks=pytest.mark.gpu)))
+@pytest.mark.parametrize("sample", (("x",), ("y",), ("x", "y")), ids=("input", "output", "both"))
+def test_a_sample_major_array_of_another_library_binds_as_its_own_transpose(built, place, sample):
+    """No copy: the plan reads and writes at the caller's own address, a plain launch writes the caller's output and a
+    second launch of the bound plan reads what the caller wrote into its input meanwhile."""
+    library = np if place == "host" else pytest.importorskip("cupy")
+    held = OwnViews if place == "host" else (lambda a: a)
+    n = 5
+    x = _x(n)
+    memory = {name: library.zeros((n, 3), order="F") if name in sample else library.zeros((3, n)) for name in ("x", "y")}
+
+    def put(value):
+        memory["x"][...] = library.asarray(value.T if "x" in sample else value)
+
+    def written():
+        out = memory["y"] if place == "host" else library.asnumpy(memory["y"])
+        return out.T if "y" in sample else out
+
+    arrays = {name: held(array) for name, array in memory.items()}
+    kernel = _vec3(built)
+    put(x)
+    rt.run(kernel, a=2.0, **arrays)
+    np.testing.assert_array_equal(written(), 2.0 * x)
+    bound = hawk.plan(kernel, hawk.HostTeam if place == "host" else hawk.DeviceKernel).bind(a=-3.0, **arrays)
+    assert {name: _address(bound.views[name]) for name in arrays} == {name: _address(arrays[name]) for name in arrays}
+    for value in (x, x + 0.5):
+        put(value)
+        bound.launch()
+        if place == "card":
+            library.cuda.Device().synchronize()
+        np.testing.assert_array_equal(written(), -3.0 * value)
 
 
 def test_a_contiguous_sample_major_plane_is_refused_with_the_fix(built):

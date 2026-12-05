@@ -564,9 +564,10 @@ class LoadedKernel:
 
         A sample-major plane whose transpose is contiguous is bound as that transpose, one sample as a batch of one,
         and a plane of per-sample payload axes (a vector, a matrix) as ``(*payload, samples)``. Any other role is
-        handed over as the caller passed it. An array that exports DLPack and is not a NumPy array (whether or not it also exports a buffer) is handed over as
-        passed, or as its own reshape to the payload axes when only those differ: hawk has no array library to make another
-        view of it with, so one that needs a transpose is refused by name.
+        handed over as the caller passed it. An array that exports DLPack and is not a NumPy array (whether or not it
+        also exports a buffer) is viewed by its own ``T`` and ``reshape``, the members NumPy's arrays are viewed by:
+        hawk has no array library to make a view with, so an array without the one it needs is refused by name, and so
+        is a single sample of such an array.
         """
         if role not in _PER_SAMPLE_ROLES:
             return value
@@ -577,7 +578,7 @@ class LoadedKernel:
         kind = choice.of(name, view, width)
         shape = tuple(view.shape)
         native = (*payload, shape[0] if kind == "view" else shape[-1]) if shape else ()
-        if not is_ndarray(value):
+        if not is_ndarray(value) and not (kind == "view" and hasattr(value, "T") and hasattr(value, "reshape")):
             reshaped = shape != native and shape[-1:] == native[-1:] and math.prod(shape) == math.prod(native)
             if kind == "native" and payload and reshaped and hasattr(value, "reshape"):
                 # component-major memory in another shape: the array's own reshape views it, as NumPy's does below
@@ -585,9 +586,9 @@ class LoadedKernel:
             if kind != "native" or (payload and shape != native):
                 want = (*payload, "N") if payload else ("N",)
                 raise HawkError(
-                    f"kernel {sidecar.get('kernel', '?')!r}: argument {name!r} exports DLPack and is not a NumPy array, so hawk can "
-                    f"hand it over as it is and no other way, but this plane needs a view ({kind}, shape {shape}); "
-                    f"pass it as {want}, or wrap it with numpy.asarray({name})")
+                    f"kernel {sidecar.get('kernel', '?')!r}: argument {name!r} exports DLPack and is not a NumPy array, and has no "
+                    f"view of its own that serves this plane ({kind}, shape {shape}); pass it as {want}, or wrap it with "
+                    f"numpy.asarray({name})")
             return value
         if kind == "single":
             return value.reshape(payload + (1,)) if payload else value.reshape((1,))
@@ -671,6 +672,7 @@ class PlaneStore:
         """Make an empty store over ``door``."""
         self._door = door
         self._held: dict = {}
+        self._views: dict = {}
         self._handles: list = []
         self._finalizer = weakref.finalize(self, _free_planes, door, self._handles)
 
@@ -682,6 +684,16 @@ class PlaneStore:
             interface = view.__array_interface__
             return (interface["data"][0], interface["shape"], interface["strides"], interface["typestr"])
         return ("object", id(view))
+
+    def view_of(self, given, view):
+        """The view this store's plans take of the caller's array ``given`` in the layout of ``view``: ``view`` on the first ask,
+        that one after. :meth:`region` names an array of another library by its object, so the plans that view one such array
+        alike have to hold one view of it."""
+        given = _place.unmarked(given)
+        if view is given or is_ndarray(view):
+            return view
+        stated = _place.layout(self._door, view)
+        return self._views.setdefault((id(given), stated["shape"], stated["strides"]), (given, view))[1]
 
     def entries(self) -> list:
         """The ``(plane, view)`` pairs the store holds, in the order the planes were made."""
@@ -741,14 +753,16 @@ class BoundPlan:
         """Wrap ``arguments``' planes and bind them with its uniforms, replacing the planes of the earlier bind. A plane over the
         caller's array comes from the graph's store when this plan has joined one, else it is this plan's own."""
         door, kernel = self._door, self._kernel
-        wrapped, owned = {}, []
+        wrapped, owned, views = {}, [], dict(arguments.planes)
         try:
             for name, view in arguments.planes.items():
                 if self._store is None:
                     wrapped[name] = through_door(_place.wrap, door, view)
                     owned.append(wrapped[name])
-                else:
-                    wrapped[name] = self._store.plane(view)
+                    continue
+                if name in arguments.given:
+                    views[name] = self._store.view_of(arguments.given[name], view)
+                wrapped[name] = self._store.plane(views[name])
             for name in kernel._own_cell_planes(arguments.planes):
                 kind = _aerie.EG_MEM_HOST if self._place.device == _place.HOST else _aerie.EG_MEM_DEVICE
                 wrapped[name] = through_door(door.plane_new, [1], 2, 32 if kernel.scalar_type == "float32" else 64, kind=kind,
@@ -770,7 +784,7 @@ class BoundPlan:
         self._planes[:] = owned
         for plane in replaced:
             door.plane_free(plane)
-        self._arguments = arguments
+        self._arguments = arguments._replace(planes=views)
 
     def join(self, store: PlaneStore) -> None:
         """Bind this plan's planes through ``store`` from now on, so that a graph over it shares one plane per region of memory

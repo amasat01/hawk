@@ -101,14 +101,14 @@ def layout(door, array) -> dict:
     return door.array_layout(_own(array))
 
 
-def _unmarked(value):
+def unmarked(value):
     """The array a layout marker (``hawk.samples_last``) holds, else ``value``."""
     return value.array if getattr(value, MARK_ATTR, None) is not None and hasattr(value, "array") else value
 
 
 def device_of(array) -> tuple | None:
     """The DLPack ``(type, id)`` of ``array``, a host array being :data:`HOST`; ``None`` for an object that exports no DLPack."""
-    array = _unmarked(array)
+    array = unmarked(array)
     if not hasattr(array, "__dlpack_device__"):
         return None
     kind, ordinal = (int(n) for n in array.__dlpack_device__())
@@ -124,7 +124,7 @@ def place_of(arrays: dict, where: str) -> tuple | None:
     for name, value in arrays.items():
         device = device_of(value)
         if device is not None:
-            found.setdefault(device, (name, _unmarked(value)))
+            found.setdefault(device, (name, unmarked(value)))
     if len(found) > 1:
         (first, (a, _)), (second, (b, _)) = list(found.items())[:2]
         raise HawkError(f"{where}: the planes of one launch live in one place; {a!r} is on the DLPack device {first} and "

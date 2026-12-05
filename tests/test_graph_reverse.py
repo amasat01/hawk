@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+from _own_views import OwnViews
 
 import hawk
 from hawk import HawkError, Index, Mutable, Scalar, Table, UInt32, Vector
@@ -523,9 +524,8 @@ def doubled(x, y) -> hawk.Graph:
     return g
 
 
-# a launch takes a sample-major output without a copy from NumPy alone, so the card rows have component planes
-@pytest.mark.parametrize("planes,place", (("component", "host"), ("sample", "host"),
-                                          pytest.param("component", "card", marks=pytest.mark.gpu)))
+@pytest.mark.parametrize("place", ("host", pytest.param("card", marks=pytest.mark.gpu)))
+@pytest.mark.parametrize("planes", ("component", "sample"))
 @pytest.mark.parametrize("seeded", ("component", "sample", "strided"))
 def test_a_cotangent_in_any_memory_order_is_read_element_by_element(place, planes, seeded):
     library = np if place == "host" else pytest.importorskip("cupy")
@@ -610,3 +610,48 @@ def test_an_add_into_a_written_plane_leaves_every_earlier_writer_its_gradient(pl
         direction = np.cos(np.arange(inputs[name].size))
         ends = [run({**inputs, name: inputs[name] + h * direction})[2] for h in (1e-3, -1e-3)]
         np.testing.assert_allclose(got[gradient] @ direction, (ends[0] - ends[1]) / 2e-3, rtol=1e-9)
+
+
+# 9. two launches over one sample-major array, which hawk views by the array's own transpose: they share one plane
+@hawk.Graph.builder
+def doubled_twice(x, between, out) -> hawk.Graph:
+    g = hawk.Graph(record=True)
+    double_vectors(x, y=between)
+    double_vectors(between, y=out)
+    return g
+
+
+@hawk.Graph.builder
+def doubled_into_two(x, first, second) -> hawk.Graph:
+    g = hawk.Graph(record=True)
+    double_vectors(hawk.samples_first(x), y=first)       # a marker of its own at each launch, over the one array
+    double_vectors(hawk.samples_first(x), y=second)
+    return g
+
+
+@pytest.mark.parametrize("place", ("host", pytest.param("card", marks=pytest.mark.gpu)))
+@pytest.mark.parametrize("shape", ("chain", "fan"))
+def test_launches_that_share_a_sample_major_array_share_its_plane(place, shape):
+    library = np if place == "host" else pytest.importorskip("cupy")
+    held = OwnViews if place == "host" else (lambda a: a)                # on the host too, an array that is not NumPy's
+    n = 5
+    x = np.arange(3.0 * n).reshape(n, 3)
+    bar = 100.0 + np.arange(3.0 * n).reshape(n, 3) ** 2
+    xx = library.asarray(np.asfortranarray(x.copy()))
+    a, b = library.zeros((n, 3), order="F"), library.zeros((n, 3), order="F")
+    graph = (doubled_twice if shape == "chain" else doubled_into_two)(held(xx), held(a), held(b))
+    for factor in (1.0, -3.0):                           # the second replay reads what the caller's own memory holds then
+        xx[...] = library.asarray(factor * x)
+        graph()
+        np.testing.assert_array_equal(_host(a), 2.0 * factor * x)
+        np.testing.assert_array_equal(_host(b), (4.0 if shape == "chain" else 2.0) * factor * x)
+    seeds = {"chain": {"double_vectors#2.y": bar}, "fan": {"double_vectors.y": bar, "double_vectors#2.y": 10.0 * bar}}
+    seeds = {key: library.asarray(value) for key, value in seeds[shape].items()}
+    got = hawk.reverse(graph.record, seeds)["x"]
+    # chain: J = bar . (4 x); fan: J = bar . (2 x) + 10 bar . (2 x)
+    np.testing.assert_array_equal(_host(got), (4.0 if shape == "chain" else 22.0) * bar)
+
+
+def _host(array):
+    """``array``, NumPy's or CuPy's, as a NumPy array; ``asnumpy`` waits for the card."""
+    return array.get() if hasattr(array, "get") else np.asarray(array)
