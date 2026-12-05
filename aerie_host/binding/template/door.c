@@ -31,6 +31,7 @@
 
 /* Every function of eg_door.h, once: the check of the generator counts them against the header. */
 #define DOOR_CALLS(X)                                                                              \
+    X(eg_library_info)                                                                             \
     X(eg_ctx_new)                                                                                  \
     X(eg_ctx_free)                                                                                 \
     X(eg_error)                                                                                    \
@@ -502,13 +503,10 @@ fail:
 
 /* ---- context ------------------------------------------------------------------------------- */
 
-static PyObject* Door_new(PyTypeObject* type, PyObject* args, PyObject* kw)
+/* The opened library behind `handle` (what backend_open answered), or NULL with the refusal raised
+ * when the handle is 0 or the library states no runtime. */
+static ob_backend* runtime_library(unsigned long long handle)
 {
-    static char* names[] = { "backend", "device", NULL };
-    unsigned long long handle;
-    PyObject* device = Py_None;
-    if (!PyArg_ParseTupleAndKeywords(args, kw, "K|O", names, &handle, &device))
-        return NULL;
     if (handle == 0) {
         PyErr_SetString(PyExc_ValueError, "Door: the backend handle is 0, not an opened backend");
         return NULL;
@@ -520,6 +518,19 @@ static PyObject* Door_new(PyTypeObject* type, PyObject* args, PyObject* kw)
             "Door: the backend library states no runtime (it exports no eg_ctx_new)");
         return NULL;
     }
+    return lib;
+}
+
+static PyObject* Door_new(PyTypeObject* type, PyObject* args, PyObject* kw)
+{
+    static char* names[] = { "backend", "device", NULL };
+    unsigned long long handle;
+    PyObject* device = Py_None;
+    if (!PyArg_ParseTupleAndKeywords(args, kw, "K|O", names, &handle, &device))
+        return NULL;
+    ob_backend* lib = runtime_library(handle);
+    if (!lib)
+        return NULL;
     Door* d = (Door*)PyType_GenericAlloc(type, 0);
     if (!d)
         return NULL;
@@ -3410,6 +3421,48 @@ static PyType_Spec handle_spec = { "_aerie.Handle", sizeof(Handle), 0,
 
 static PyTypeObject* door_type = NULL;
 
+/* Fills `*info` with what the library states about itself through eg_library_info, which needs no
+ * context; -1 with a refusal raised when the handle is not a library with a runtime or the library
+ * lacks the call. */
+static int library_facts(PyObject* library, struct eg_library_info* info)
+{
+    unsigned long long handle = PyLong_AsUnsignedLongLong(library);
+    if (handle == (unsigned long long)-1 && PyErr_Occurred())
+        return -1;
+    ob_backend* lib = runtime_library(handle);
+    if (!lib)
+        return -1;
+    /* the one call that is made without a Door, so only its own slot is resolved */
+    struct {
+        __typeof__(&eg_library_info) eg_library_info;
+    } fn;
+    fn.eg_library_info = (__typeof__(&eg_library_info))ob_runtime_symbol(lib, "eg_library_info");
+    if (!fn.eg_library_info) {
+        PyErr_SetString(
+            door_errors[EG_FAULT - 1], "Door: the runtime lacks the function eg_library_info");
+        return -1;
+    }
+    *info = (struct eg_library_info){ .struct_size = sizeof *info };
+    if (fn.eg_library_info(info) != EG_OK) {
+        PyErr_SetString(door_errors[EG_FAULT - 1], "the library refused to state its facts");
+        return -1;
+    }
+    return 0;
+}
+
+/* library_info(library) -> dict: what the library states about itself, without making a door:
+ * its name, the door version it implements and the DLPack type of the arrays its device serves. */
+static PyObject* m_library_info(PyObject* self, PyObject* args)
+{
+    (void)self;
+    PyObject* library;
+    struct eg_library_info info;
+    if (!PyArg_ParseTuple(args, "O", &library) || library_facts(library, &info) < 0)
+        return NULL;
+    return Py_BuildValue("{s:s,s:I,s:I,s:i}", "name", info.name, "abi_major", info.abi_major,
+        "abi_minor", info.abi_minor, "device_type", info.device_type);
+}
+
 /* The doors made so far, {(library handle, device ordinal or None): Door}, in the order made. A
  * door is kept for as long as the module lives, which is as long as the library it was made from
  * stays open: a caller that closes a library has no further use for its doors. The interpreter lock
@@ -3473,32 +3526,20 @@ static PyObject* take_refusal_text(void)
     return text;
 }
 
-/* Appends "library <i>: <reason>" to `reasons`; the reason is a new reference this call takes. */
-static int add_reason(PyObject* reasons, Py_ssize_t i, PyObject* reason)
+/* Appends "<name>: <reason>" to `reasons`, "library <i>" when the library could not state its name
+ * (`name` NULL); the reason is a new reference this call takes. */
+static int add_reason(PyObject* reasons, Py_ssize_t i, PyObject* name, PyObject* reason)
 {
     if (!reason)
         return -1;
-    PyObject* line = PyUnicode_FromFormat("library %zd: %U", i, reason);
+    PyObject* line = name ? PyUnicode_FromFormat("%U: %U", name, reason)
+                          : PyUnicode_FromFormat("library %zd: %U", i, reason);
     Py_DECREF(reason);
     if (!line)
         return -1;
     int rc = PyList_Append(reasons, line);
     Py_DECREF(line);
     return rc;
-}
-
-/* The door of `door_obj` when its device is of DLPack type `type`; else NULL with no error and the
- * reason in `*why`. */
-static int door_has_type(PyObject* door_obj, int type, long ordinal, PyObject** why)
-{
-    Door* d                 = (Door*)door_obj;
-    struct eg_ctx_info info = { .struct_size = sizeof info };
-    if (!door_ready(d) || door_check(d, d->fn.eg_ctx_info(d->ctx, &info)) < 0)
-        return -1;
-    if (info.device_type == type)
-        return 1;
-    *why = PyUnicode_FromFormat("its device %ld is of another type", ordinal);
-    return *why ? 0 : -1;
 }
 
 /* Raises the refusal of door_serving: the memory asked for (host memory when `type` is NULL) and
@@ -3524,27 +3565,34 @@ static void refuse_serving(const int* type, long ordinal, PyObject* reasons)
     Py_DECREF(joined);
 }
 
-/* Asks one library for the door of `device` (None: host memory). Sets `*door` when it serves the
- * memory (of DLPack type `type` unless the memory is the host's), else `*why` to its reason;
- * -1 with an exception set for anything but a refusal of the library. */
-static int ask_library(
-    PyObject* library, PyObject* device, int type, long ordinal, PyObject** door, PyObject** why)
+/* Asks one library for the door of `device` (None: host memory). The library states its facts
+ * first: `*name` is its stated name (NULL when it could not state it), and a device of another
+ * type than `type` is refused without making a door for it. Sets `*door` when it serves the
+ * memory, else `*why` to its reason; -1 with an exception set for anything but a refusal. */
+static int ask_library(PyObject* library, PyObject* device, int type, long ordinal, PyObject** name,
+    PyObject** door, PyObject** why)
 {
+    struct eg_library_info info;
+    if (library_facts(library, &info) < 0)
+        return raised_is_refusal() && (*why = take_refusal_text()) ? 0 : -1;
+    if (!(*name = PyUnicode_FromString(info.name)))
+        return -1;
+    if (device != Py_None && info.device_type != type) {
+        *why = PyUnicode_FromFormat(
+            "its device %ld is of another type (it serves type %d)", ordinal, info.device_type);
+        return *why ? 0 : -1;
+    }
     *door = door_at(library, device);
     if (!*door)
         return raised_is_refusal() && (*why = take_refusal_text()) ? 0 : -1;
-    if (device == Py_None) /* a door made without a device is host-only by construction */
-        return 0;
-    int has = door_has_type(*door, type, ordinal, why);
-    if (has != 1)
-        Py_CLEAR(*door);
-    return has < 0 ? -1 : 0;
+    return 0;
 }
 
 /* door_serving(libraries, device) -> Door: the door whose context has a member for the memory
  * `device`, a DLPack (type, id) pair or None for host memory. Host memory is served by the
- * first library that makes a host-only door; a device by the first library whose door for
- * driver ordinal id states that device type. A refusal names the memory and each library's reason.
+ * first library that makes a host-only door; a device by the first library whose stated device
+ * type is the one asked and whose door for driver ordinal id can be made, no door being made for a
+ * library of another type. A refusal names the memory and each library's reason by its stated name.
  */
 static PyObject* m_door_serving(PyObject* self, PyObject* args)
 {
@@ -3562,13 +3610,14 @@ static PyObject* m_door_serving(PyObject* self, PyObject* args)
     PyObject* found   = NULL;
     for (Py_ssize_t i = 0; device && reasons && count >= 0 && i < count && !found; i++) {
         PyObject* library = PySequence_GetItem(libraries, i);
-        PyObject* why     = NULL;
-        int rc = library ? ask_library(library, device, type, ordinal, &found, &why) : -1;
+        PyObject *name = NULL, *why = NULL;
+        int rc = library ? ask_library(library, device, type, ordinal, &name, &found, &why) : -1;
         Py_XDECREF(library);
-        if (rc < 0 || (!found && add_reason(reasons, i, why) < 0)) {
+        if (rc < 0 || (!found && add_reason(reasons, i, name, why) < 0)) {
             Py_CLEAR(found);
             Py_CLEAR(reasons);
         }
+        Py_XDECREF(name);
     }
     if (!found && reasons && device && count >= 0)
         refuse_serving(place == Py_None ? NULL : &type, ordinal, reasons);
@@ -3600,6 +3649,7 @@ static PyObject* m_doors_made(PyObject* self, PyObject* args)
 
 static PyMethodDef module_functions[] = { { "launch_target", m_launch_target, METH_NOARGS, NULL },
     { "launch_platform", m_launch_platform, METH_VARARGS, NULL },
+    { "library_info", m_library_info, METH_VARARGS, NULL },
     { "door_at", m_door_at, METH_VARARGS, NULL },
     { "door_serving", m_door_serving, METH_VARARGS, NULL },
     { "doors_made", m_doors_made, METH_VARARGS, NULL }, { NULL, NULL, 0, NULL } };

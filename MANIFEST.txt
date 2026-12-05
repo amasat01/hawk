@@ -67,12 +67,12 @@ Every file with its line count (this file excluded):
       8  aerie_host/binding/fixture/contract0.c
      11  aerie_host/binding/gen/Cargo.toml
    1428  aerie_host/binding/gen/src/main.rs
-   3750  aerie_host/binding/template/door.c
+   3800  aerie_host/binding/template/door.c
      31  aerie_host/binding/template/module.h
     105  aerie_host/binding/template/types.c
-   1113  aerie_host/binding/test_binding.py
+   1114  aerie_host/binding/test_binding.py
    2683  aerie_host/binding/test_door.py
-     77  aerie_host/binding/test_door_serving.py
+     92  aerie_host/binding/test_door_serving.py
     349  aerie_host/binding/test_end_to_end.py
     291  aerie_host/binding/test_launch_recipe.py
     311  aerie_host/binding/test_plane_axes.py
@@ -84,7 +84,7 @@ Every file with its line count (this file excluded):
      26  aerie_host/ci/dist.sh
      42  aerie_host/ci/export_rules.sh
      53  aerie_host/ci/export_rules_test.sh
-    278  aerie_host/ci/gate.sh
+    279  aerie_host/ci/gate.sh
      43  aerie_host/ci/headers.sh
      38  aerie_host/ci/prepare_headers.sh
      25  aerie_host/ci/version.sh

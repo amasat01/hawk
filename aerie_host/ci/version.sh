@@ -2,8 +2,8 @@
 # The one owner of the version of every wheel and every manifest: 0.8.0.dev<N>.
 # Usage: sh ci/version.sh          print the version
 #        sh ci/version.sh stamp    also write it to ci/VERSION, which a source tarball carries
-# N is the number of commits that touch this folder, asked of git where the folder is built; a push of the
-# folder to another repository adds one commit there, so N grows with every push that changes it. Without a usable
+# N is the number of commits of the branch the folder is built from, asked of git there; every push adds a
+# commit, so N only grows, and it does not depend on what the folder is called. Without a usable
 # git history (a tarball, a shallow clone) the stamped ci/VERSION is read; with neither this stops, by name.
 # AERIE_TEST_DEV_NUMBER replaces N and exists only for the clean-install test, which needs a newer build.
 cd "$(dirname "$0")/.." || exit 2
@@ -12,7 +12,7 @@ if [ -n "$AERIE_TEST_DEV_NUMBER" ]; then
   n=$AERIE_TEST_DEV_NUMBER
 elif git ls-files --error-unmatch ci/version.sh >/dev/null 2>&1 \
   && [ "$(git rev-parse --is-shallow-repository)" = false ]; then
-  n=$(git rev-list --count HEAD -- .)
+  n=$(git rev-list --count HEAD)
 elif [ -f ci/VERSION ]; then
   cat ci/VERSION
   exit 0

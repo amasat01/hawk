@@ -137,6 +137,7 @@ assert pub == [
     "doors_made",
     "launch_platform",
     "launch_target",
+    "library_info",
 ], pub
 assert issubclass(o.NotWritten, ValueError) and issubclass(o.BadRequest, ValueError)
 assert issubclass(o.Fault, RuntimeError) and not issubclass(o.Fault, ValueError)

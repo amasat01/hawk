@@ -30,7 +30,7 @@ def check_device_serving(library, device_library, done, raises):
             lambda: o.door_serving([device_library], device),
             f"door_serving: the device {device} is refused",
         )
-        asked = f"no library serves the DLPack device {device}: library 0: "
+        asked = f"no library serves the DLPack device {device}: cuda: "
         assert str(error).startswith(asked) and reason in str(error), str(error)
     assert o.doors_made(device_library) == made, "a refused ask leaves no door behind"
     done.append("door_serving: another memory type and an absent ordinal are refused by name")
@@ -56,11 +56,26 @@ def run(done, raises, not_run, backends):
         "door_serving: a device no library serves is refused",
     )
     assert isinstance(error, o.BadRequest), type(error)
-    assert str(error).startswith("no library serves the DLPack device (2, 0): library 0: "), str(
-        error
-    )
+    assert str(error).startswith("no library serves the DLPack device (2, 0): cpu: "), str(error)
     assert o.doors_made(library) == (host,), "a refused ask leaves no door behind"
     done.append("door_serving: the refusal names the device and each library's reason")
+    fresh = backends["cpu"]
+    error = raises(
+        o.BadRequest,
+        lambda: o.door_serving([fresh, fresh], (10, 3)),
+        "door_serving: a device type no library states is refused",
+    )
+    assert str(error).count("cpu: its device 3 is of another type (it serves type 1)") == 2, str(
+        error
+    )
+    assert o.doors_made(fresh) == (), "a library of another device type gets no door"
+    done.append("door_serving: libraries are named by their stated name and get no door")
+    facts = o.library_info(library)
+    assert facts["name"] == "cpu" and facts["device_type"] == 1, facts
+    states = host.ctx_info()
+    assert (facts["abi_major"], facts["abi_minor"]) == (states["abi_major"], states["abi_minor"])
+    assert set(facts) == {"name", "abi_major", "abi_minor", "device_type"}, facts
+    done.append("library_info: the cpu library states its name, device type and door version")
     error = raises(o.BadRequest, lambda: o.door_serving([], None), "door_serving: no library given")
     assert str(error) == "no library serves host memory: no library was given", str(error)
     libraries = [library]

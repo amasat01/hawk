@@ -131,15 +131,16 @@ leg_binding() {
   build_and_test_binding "$PYTHON" ""
 }
 
-# the same for Python 3.12, the floor of the binding's stable ABI, with NumPy 2.1 or newer so that the rows that wrap an array run;
+# the same for Python 3.12, the floor of the binding's stable ABI, with NumPy 2.2.5 or newer: older releases import every DLPack
+# array read-only, and the rows that write into an imported array need it writable;
 # skipped, with a line saying so, when no such interpreter exists
 leg_floor() {
   build_env || return 1
   floor=${PYTHON_FLOOR:-$(command -v python3.12)}
   if [ -z "$floor" ] || [ ! -x "$floor" ]; then echo "skipped: no Python 3.12 interpreter (set PYTHON_FLOOR, and FLOOR_INCLUDE for its headers)"; leg_skips=$((leg_skips + 1)); return 0; fi
   "$floor" -c 'import sys; sys.exit(sys.version_info[:2] != (3, 12))' || { echo "RED: $floor is not Python 3.12"; return 1; }
-  "$floor" -c 'import numpy, sys; sys.exit(tuple(int(x) for x in numpy.__version__.split(".")[:2]) < (2, 1))' \
-    || { echo "RED: $floor has no NumPy 2.1 or newer, which the rows that wrap an array need"; return 1; }
+  "$floor" -c 'import numpy, sys; sys.exit(tuple(int(x) for x in numpy.__version__.split(".")[:3]) < (2, 2, 5))' \
+    || { echo "RED: $floor has no NumPy 2.2.5 or newer, which the rows that write into an imported array need"; return 1; }
   build_and_test_binding "$floor" "${FLOOR_INCLUDE:-}"
 }
 
