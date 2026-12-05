@@ -61,6 +61,7 @@ torch is imported by this submodule only: ``import hawk`` stays torch-free.
 
 from __future__ import annotations
 
+import functools
 import numbers
 
 import torch
@@ -113,14 +114,20 @@ def function(kernel, *, wrt=None, cache_dir=None, options=None, layout="auto"):
     )
 
 
+@functools.lru_cache(maxsize=None)
+def _on_card(device) -> bool:
+    """What a tensor of ``device`` states of itself: that its memory is a CUDA one."""
+    return torch.empty(0, device=device).is_cuda
+
+
 def _stream_of(device):
     """torch's current stream of ``device``, or ``None`` on the CPU."""
-    return torch.cuda.current_stream(device) if device.type == "cuda" else None
+    return torch.cuda.current_stream(device) if _on_card(device) else None
 
 
 def _capturing(device) -> bool:
     """Whether a CUDA graph capture records torch's current stream."""
-    return device.type == "cuda" and torch.cuda.is_current_stream_capturing()
+    return _on_card(device) and torch.cuda.is_current_stream_capturing()
 
 
 def _dtype(sig, name, mode):

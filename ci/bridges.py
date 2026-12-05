@@ -51,6 +51,8 @@ def missing(asked, gpu) -> list:
     unknown = [n for n in asked if n not in BRIDGES]
     if unknown:
         return [f"BRIDGES names {unknown}; the bridges are {list(BRIDGES)}"]
+    # the rows get BRIDGE_PATH by environment(); this process is asked what they will find
+    sys.path[1:1] = [p for p in os.environ.get("BRIDGE_PATH", "").split(os.pathsep) if p]
     lacks = []
     for name in ("pytest", "numpy", *asked):
         try:
