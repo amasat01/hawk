@@ -246,7 +246,7 @@ def test_a_kernel_with_vector_planes_is_raised_to_the_digest_of_its_authored_twi
 
 @hawk.kernel
 def scatter_totals(key: Index, value: Scalar, bins: WideOut[Scalar]):
-    hawk.scatter(bins)[key] += value
+    hawk.scatter(bins, edge="unchecked")[key] += value
 
 
 def test_a_kernel_that_scatters_is_raised_to_the_digest_of_its_authored_twin():

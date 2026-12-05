@@ -415,7 +415,7 @@ class _Stored:
     __truediv__ = __rtruediv__ = __neg__ = __pow__ = __getitem__ = _hawk_refuse
 
 
-def scatter(sink: Any, contract: str = "auto", conflict: str = "unique") -> Any:
+def scatter(sink: Any, contract: str = "auto", conflict: str = "unique", edge: str = "zero") -> Any:
     """``hawk.scatter(sink)[key] += v`` adds ``v`` into ``sink`` at ``key``,
     ``= v`` stores it there. Many lanes may share a key; the adds are combined
     (atomics or a segmented sum), never a race; the order is not fixed unless
@@ -423,8 +423,10 @@ def scatter(sink: Any, contract: str = "auto", conflict: str = "unique") -> Any:
     chunks are added in order (no atomics: the same bits on every launch for one lane count and one
     target size, ULP of ``np.add.at`` otherwise). A scalar or vector payload; any number of such
     statements, and in a ``for`` of static trip; a lane that skips it (a masked or index-set lane)
-    adds nothing, and a negative key adds nothing (under ``contract="ordered"`` only -1 is the skip key: any
-    other key outside the target is reported by name). ``"auto"`` and ``"compensated"`` add with a
+    adds nothing (under ``contract="ordered"`` only -1 is the skip key: any other key outside the target is
+    reported by name). ``edge`` is the rule for a key outside the plane, a key below zero or past the last row:
+    ``"zero"`` (the default) writes nothing, ``"clamp"`` writes at the nearest row, ``"unchecked"`` makes no test and is
+    for keys the caller knows to be inside (a key outside then writes outside the plane). ``"auto"`` and ``"compensated"`` add with a
     correction kept in a companion plane ``<sink>_c`` that the runtime owns
     (the caller never passes it); ``"plain"`` is the atomic add alone. ``key``
     is an index, one coordinate per axis of a sink declared with named axes, an
@@ -447,7 +449,8 @@ def scatter(sink: Any, contract: str = "auto", conflict: str = "unique") -> Any:
     in: ``old = hawk.scatter(y)[k].exchange(v)`` and
     ``old = hawk.scatter(y)[k].compare_exchange(expected, v)`` (the lane that finds ``expected`` there installs
     ``v``; exactly one lane wins a cell that starts at ``expected``), and ``old = hawk.scatter(y)[k].add(v, old=True)``
-    adds and returns the partial sum before this lane's term (a ticket counter). None of these has a derivative:
+    adds and returns the partial sum before this lane's term (a ticket counter). A dropped key has no old value, so
+    these three state ``edge="unchecked"`` or ``edge="clamp"``. None of these has a derivative:
     ``vjp`` and ``jvp`` of a kernel that writes one refuse by name.
 
     ``conflict="unique"`` (the default) promises that no two lanes store at one key; ``conflict="any"`` lets them: some
@@ -478,13 +481,16 @@ def _key_indices(ref: Any, key: Any, where: str) -> list:
     return [index_node(key)]
 
 
+#: The rules of ``hawk.scatter`` for a key outside the plane: drop the update, write at the nearest row, or make no test.
+_KEY_EDGES = ("zero", "clamp", "unchecked")
+
 #: The operations that return the value the element held.
 _RETURNING = ("exchange", "compare_exchange")
 
 
 def scatter_store(refs: dict, name: str, key: Any, value: Any, op: str, current: Any,
                   contract: str = "auto", conflict: str = "unique", expected: Any = None,
-                  old: bool = False, when: Any = True) -> Any:
+                  old: bool = False, when: Any = True, edge: str = "zero") -> Any:
     """``hawk.scatter(name, contract=...)[key] (op)= value``, as the ast pass
     reaches it: ``+=`` accumulates (an ``Update`` that adds), ``=`` stores
     (an ``Update`` that stores). A method (``op`` an operation name, not an augmented assignment) returns the pair of the
@@ -526,8 +532,14 @@ def scatter_store(refs: dict, name: str, key: Any, value: Any, op: str, current:
             f"{name!r} is written per lane (locked) and by key "
             f"(hawk.scatter({name})[key]): one plane has one extent")
     operation = {"=": "store", "+=": "add", "|=": "or"}.get(op, op)
+    returns_old = operation in _RETURNING or old
+    if edge not in _KEY_EDGES:
+        raise HawkError(f"{where}: edge is one of {_KEY_EDGES}")
+    if returns_old and edge == "zero":
+        raise HawkError(f"{where}: a key outside the plane is dropped and has no old value to return; state "
+                        f"hawk.scatter({name}, edge='unchecked') (the keys are known to be inside) or edge='clamp'")
     returned = by_key(ref, _key_indices(ref, key, where), value, operation, contract, conflict=conflict,
-                      expected=expected, returns_old=operation in _RETURNING or old)
+                      expected=expected, returns_old=returns_old, edge=edge)
     if ordered_fold:
         _winner_ref(refs, ref, where)
     marker = current if isinstance(current, _Stored) else _Stored(name)
@@ -594,7 +606,7 @@ def append_store(refs: dict, name: str, value: Any, when: Any = True) -> Any:
         count = refs[count_name] = _SinkRef(count_name, INT32, (("count", 1),), counts=name)
     one, zero, none = (Value(_ir.const(_context(), n, INT32)) for n in (1, 0, -1))
     ticket = by_key(count, [index_node(0)], one if always else select(when, one, zero), "add", "plain", returns_old=True,
-                    several=True)
+                    several=True, edge="unchecked")  # the counter has one element and the key is the literal 0
     slot = ticket if always else select(when, ticket, none)
     by_key(ref, [_ir.make("cast", (node_of(slot),), "i32")], value, "store", several=True, edge="zero")
     return _Stored(name), slot

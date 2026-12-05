@@ -888,10 +888,10 @@ def _check_view_store(st: ast.stmt, filename: str, in_branch: bool,
                    "m.where(cond, v, 0.0) instead")
     call = t.value
     if (len(call.args) != 1 or not isinstance(call.args[0], ast.Name)
-            or any(k.arg not in ("contract", "conflict") for k in call.keywords)):
+            or any(k.arg not in ("contract", "conflict", "edge") for k in call.keywords)):
         raise _err(st, filename,
                    "a store target is hawk.scatter(name)[...] (or "
-                   "hawk.scatter(name, contract=..., conflict=...)[...]) with the name of an output plane")
+                   "hawk.scatter(name, contract=..., conflict=..., edge=...)[...]) with the name of an output plane")
     if isinstance(st, ast.AugAssign) and not isinstance(st.op, (ast.Add, ast.BitOr)):
         raise _err(st, filename,
                    "only `hawk.scatter(y)[key] += t` accumulates by key and `hawk.scatter(y)[key] |= bits` sets "

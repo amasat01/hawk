@@ -770,7 +770,7 @@ def test_scatter_by_the_kept_coordinates_is_the_sum_over_the_rest():
     @kernel
     def scattered(lane: Grid["channel":4, "input":8, "sample":32], x: Scalar,
                   tb: Mutable["channel":4, "input":8]):
-        hawk.scatter(tb, contract="plain")[lane.channel, lane.input] += x * x
+        hawk.scatter(tb, contract="plain", edge="unchecked")[lane.channel, lane.input] += x * x
 
     assert _ir.digest(summed.walk) == _ir.digest(scattered.walk)
     (sink,) = summed.sinks

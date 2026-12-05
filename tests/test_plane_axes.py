@@ -170,7 +170,7 @@ def test_a_traced_keyed_store_is_an_accumulate_with_one_index_per_axis():
     stores = [n for n in _elements(_store_two_axes)
               if _ir.is_accumulate(n) and n.field_text("name") == "y"]
     assert len(stores) == 1 and len(stores[0].operands) == 3
-    assert stores[0].field_text("edge") == "unchecked"
+    assert stores[0].field_text("edge") == "zero"
 
 
 @pytest.mark.parametrize("edge", EDGES)

@@ -46,19 +46,19 @@ def parity(key: Index, b: Int32, y: Mutable[Int32]):
 
 @kernel
 def swap(key: Index, x: Scalar, y: Mutable[Scalar], seen: Mutable[Scalar]):
-    old = hawk.scatter(y)[key].exchange(x)
+    old = hawk.scatter(y, edge="unchecked")[key].exchange(x)
     seen = old
 
 
 @kernel
 def claim(key: Index, x: Scalar, y: Mutable[Scalar], seen: Mutable[Scalar]):
-    old = hawk.scatter(y)[key].compare_exchange(0.0, x)
+    old = hawk.scatter(y, edge="unchecked")[key].compare_exchange(0.0, x)
     seen = old
 
 
 @kernel
 def ticket(key: Index, x: Scalar, y: Mutable[Scalar], seen: Mutable[Scalar]):
-    old = hawk.scatter(y)[key].add(x, old=True)
+    old = hawk.scatter(y, edge="unchecked")[key].add(x, old=True)
     seen = old
 
 
@@ -109,19 +109,19 @@ def test_the_device_text_stores_under_any_through_one_exchange(primal, helper):
 
 @kernel
 def swap_i(key: Index, x: Int32, y: Mutable[Int32], seen: Mutable[Int32]):
-    old = hawk.scatter(y)[key].exchange(x)
+    old = hawk.scatter(y, edge="unchecked")[key].exchange(x)
     seen = old
 
 
 @kernel
 def ticket_i(key: Index, one: Int32, y: Mutable[Int32], seen: Mutable[Int32]):
-    old = hawk.scatter(y)[key].add(one, old=True)
+    old = hawk.scatter(y, edge="unchecked")[key].add(one, old=True)
     seen = old
 
 
 @kernel
 def claim_i(key: Index, x: Int32, zero: Int32, y: Mutable[Int32], seen: Mutable[Int32]):
-    old = hawk.scatter(y)[key].compare_exchange(zero, x)
+    old = hawk.scatter(y, edge="unchecked")[key].compare_exchange(zero, x)
     seen = old
 
 

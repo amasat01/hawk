@@ -1074,13 +1074,13 @@ _FOLDS = ("add", "min", "max", "and", "or", "xor")
 
 def by_key(
     ref: Any, indices: list, value: Any, op: str, contract: str = "auto", *, conflict: str = "unique",
-    expected: Any = None, returns_old: bool = False, edge: str = "unchecked", several: bool = False,
+    expected: Any = None, returns_old: bool = False, edge: str = "zero", several: bool = False,
 ) -> Any:
     """One update by key into ``ref`` at ``indices``, one per axis of the sink: an ``Update`` of the operation ``op``
     (``store``, ``add``, ``min``, ``max``, ``and``, ``or``, ``xor``, ``exchange`` or ``compare_exchange``, which also takes the
     ``expected`` value). Returns the old value the element held, as a value, when ``returns_old``. A vector or matrix payload
     into a sink declared with named axes is summed per key, payload first. ``edge`` is the rule for a key outside the plane
-    (``zero`` drops the update); ``several`` states that this is one of many updates of one operation into the plane, which
+    (``zero``, the default, drops the update: a key below zero or past the last row writes nothing); ``several`` states that this is one of many updates of one operation into the plane, which
     the plane then holds together (an append is one of them)."""
     from .group import open_scope
 
