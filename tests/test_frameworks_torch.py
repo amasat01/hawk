@@ -388,12 +388,14 @@ def _from(layout, tensor):
 @pytest.mark.parametrize("layout", ["component", "sample"])
 @pytest.mark.parametrize("dev", DEVICES)
 def test_values_and_gradients_in_either_layout_match_numpy(cache, dev, layout, stated):
-    if stated not in ("auto", layout):
-        pytest.skip("a stated layout takes the arrays of that layout only")
     fn = _wrap(pair, cache, layout=stated)
     v, u, w, value, (g_v, g_u) = _pair_case(_device(dev), 7)
     tv = _as(layout, v, dev, requires_grad=True)
     tu = _as(layout, u, dev, requires_grad=True)
+    if stated not in ("auto", layout):  # a stated layout takes its own arrays only
+        with pytest.raises(ValueError, match=r"'v' has shape"):
+            fn(tv, tu)
+        return
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", LayoutWarning)
         a = fn(tv, tu)
