@@ -556,6 +556,100 @@ def test_a_state_loop_and_its_gradients_match_the_law(grow_fn, dev, mode):
     assert float(c["k"].grad[1]) == float(c["w"][1])
 
 
+# -- derivatives of the gradient ---------------------------------------------------------
+
+
+@hawk.kernel
+def cube(x: Scalar, y: Mutable[Scalar]):
+    y = x * x * x
+
+
+@pytest.mark.parametrize("dev", DEVICES)
+def test_a_gradient_is_differentiable_to_the_third_order(cache, dev):
+    at = np.linspace(-1.0, 2.0, 5)
+    x = _tensor(at, _device(dev), requires_grad=True)
+    derivative = _wrap(cube, cache)(x)
+    for want in (3 * at**2, 6 * at, np.full(5, 6.0)):
+        (derivative,) = torch.autograd.grad(derivative.sum(), x, create_graph=True)
+        np.testing.assert_allclose(_numpy(derivative.detach()), want, rtol=1e-15)
+
+
+@pytest.mark.parametrize("dev", DEVICES)
+def test_second_derivatives_match_torch_autograd_of_the_law(drag_fn, dev):
+    """Hessian products of ``sum(w * a)`` along a direction in ``v`` and ``cd``, the
+    mixed terms included; the finished sample has none."""
+    c = _case(_device(dev))
+    rng = np.random.default_rng(3)
+    along = _tensor(rng.normal(size=(3, 7)), dev), _tensor([0.7], dev)
+
+    def product(law):
+        primals = [c[k].detach().clone().requires_grad_() for k in ("v", "cd")]
+        loss = (law(*primals, c["t"]) * c["w"]).sum()
+        grads = torch.autograd.grad(loss, primals, create_graph=True)
+        slope = sum((g * a).sum() for g, a in zip(grads, along))
+        return torch.autograd.grad(slope, primals)
+
+    for got, want in zip(product(drag_fn), product(_law)):
+        scale = float(want.abs().max())
+        np.testing.assert_allclose(
+            _numpy(got), _numpy(want), rtol=0, atol=1e-13 * scale
+        )
+
+
+@pytest.mark.parametrize("dev", DEVICES)
+def test_second_derivatives_pass_gradgradcheck(drag_fn, dev):
+    c = _case(_device(dev), n=4)
+    assert torch.autograd.gradgradcheck(
+        lambda v, cd: drag_fn(v, cd, c["t"]), (c["v"], c["cd"])
+    )
+
+
+@pytest.mark.parametrize("dev", DEVICES)
+def test_second_derivatives_through_a_sum_and_its_param(totals_fn, dev):
+    """``s = sum(c x)`` over the live samples, so ``d(s^2)/dc`` is
+    ``2 c (sum x)^2``; its derivatives are written down."""
+    at = np.linspace(-0.5, 1.5, 8)
+    live = np.arange(8) % 5 != 2
+    x = _tensor(at, _device(dev), requires_grad=True)
+    c = _tensor([1.3], dev, requires_grad=True)
+    _, s = totals_fn(x, c, torch.arange(8, device=dev) % 5 == 2)
+    (slope,) = torch.autograd.grad((s * s).sum(), c, create_graph=True)
+    by_c, by_x = torch.autograd.grad(slope.sum(), (c, x))
+    total = math.fsum(at[live])
+    assert float(by_c[0]) == pytest.approx(2 * total**2, rel=1e-14)
+    np.testing.assert_allclose(
+        _numpy(by_x), np.where(live, 4 * 1.3 * total, 0.0), rtol=1e-14
+    )
+
+
+@pytest.mark.parametrize("dev", DEVICES)
+def test_second_derivatives_through_a_state_loop_match_the_law(grow_fn, dev):
+    c = _grow_case(_device(dev), "float64", grad=False)
+
+    def second(step):
+        k0 = c["k"].clone().requires_grad_()
+        rate = c["rate"].clone().requires_grad_()
+        k, n, m = k0, c["n"], c["m"]
+        for _ in range(_STEPS):
+            k, n, m = step(rate, m, k, n)
+        (g,) = torch.autograd.grad((k * c["w"]).sum(), rate, create_graph=True)
+        return torch.autograd.grad(g.sum(), (k0, rate))
+
+    def by_torch(rate, m, k, n):
+        k = torch.where(m, k, k + rate * k * k)
+        n = torch.where(m, n, n + 1.0)
+        return k, n, m | (n >= _NSTOP)
+
+    def by_hawk(rate, m, k, n):
+        return grow_fn(rate, c["nstop"], m, k, n)
+
+    for got, want in zip(second(by_hawk), second(by_torch)):
+        scale = float(want.abs().max())
+        np.testing.assert_allclose(
+            _numpy(got), _numpy(want), rtol=0, atol=1e-12 * scale
+        )
+
+
 # -- outputs written in place ------------------------------------------------------------
 
 

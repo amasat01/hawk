@@ -14,7 +14,9 @@ node, and its backward runs the reverse-mode kernel hawk derives
 (:func:`hawk.diff.vjp`). A ``Param`` is a Python number or a one-element tensor; a
 number carries no gradient, and a tensor's gradient is the cell the library sums over
 the samples. A ``Param`` tensor on another device than the planes is moved to theirs by
-torch. Reverse mode, first order only. ``torch.compile`` does not trace into a call: it
+torch. A gradient taken with ``create_graph=True`` is differentiable again, to any
+depth: its backward calls the reverse kernel as a function of its own, whose backward
+runs the kernel hawk derives from that one. ``torch.compile`` does not trace into a call: it
 breaks the graph there and runs the call as eager code (``fullgraph=True`` is refused
 by torch).
 
@@ -173,17 +175,13 @@ class _Node(torch.autograd.Function):
     @staticmethod
     def backward(ctx, *cotangents):
         call = ctx.call
-        if torch.is_grad_enabled():
-            raise HawkError(
-                f"{_WHO}: {call.function.name!r}: a derivative of the gradient "
-                "(create_graph=True) is not served; take first-order gradients"
-            )
         inputs = call.function.inputs
         grads = call.function._backward(
             call,
             dict(zip(inputs, ctx.saved_tensors)),
             dict(zip(call.function.outputs, cotangents)),
             [name for name, need in zip(inputs, ctx.needs_input_grad[1:]) if need],
+            again=torch.is_grad_enabled(),
         )
         return (None, *(grads.get(n) for n in inputs), *(None for _ in call.given))
 
@@ -209,7 +207,7 @@ class TorchFunction:
         """Read ``kernel`` as a bridge binds it; nothing is deployed until the first
         call or :meth:`prepare`."""
         with LOCK:
-            self._root = Level(
+            root = Level(
                 promote(kernel),
                 wrt=wrt,
                 who=_WHO,
@@ -217,17 +215,34 @@ class TorchFunction:
                 options=options,
                 cache_dir=cache_dir,
             )
-        sig = self._root.sig
-        self.name = kernel.name
-        self.inputs = tuple(
-            n for n in kernel.planes if n in sig.role and n in sig.inputs
-        )
+        declared = [n for n in kernel.planes if n in root.sig.role]
+        self._adopt(root, CallLayout(_WHO, layout), declared)
+
+    def _adopt(self, root, layout, order) -> None:
+        """Be the callable over the level ``root``, whose calls ``layout`` reads and
+        whose inputs are positional in ``order``."""
+        self._root = root
+        sig = root.sig
+        self.name = root.label
+        self.inputs = tuple(n for n in order if n in sig.inputs)
         self.outputs = sig.outputs
         self.finishes_terminated = sig.finishes
         differentiable = any(sig.differentiable(n) for n in sig.inputs)
         self.wrt = tuple(self._root.wrt) if differentiable else ()
-        self._layout = CallLayout(_WHO, layout)
+        self._layout = layout
         self._plans = BoundSets()
+        self._derived = {}
+
+    def _function_of(self, level) -> TorchFunction:
+        """The function over ``level``, a derivative of this one's kernel, made once.
+        Its planes are the component-major ones this bridge holds."""
+        with LOCK:
+            function = self._derived.get(level)
+            if function is None:
+                function = object.__new__(TorchFunction)
+                function._adopt(level, CallLayout(_WHO, "component"), level.sig.inputs)
+                self._derived[level] = function
+            return function
 
     def __repr__(self) -> str:
         return (
@@ -565,32 +580,22 @@ class TorchFunction:
             reverse_of(self._root, self.outputs)
         return outputs
 
-    def _backward(self, call, values, cotangents, wanted) -> dict:
+    def _backward(self, call, values, cotangents, wanted, *, again) -> dict:
         """``{input: gradient}`` for the ``wanted`` inputs in :attr:`wrt`, from the
-        primal ``values`` and the ``cotangents`` of the outputs."""
+        primal ``values`` and the ``cotangents`` of the outputs; ``again`` asks for
+        gradients torch can differentiate."""
         sig = self._root.sig
         level, names, seeds = reverse_of(self._root, self.outputs)
-        stream = _stream_of(call.device)
-        values = {k: v.detach() for k, v in values.items()}
-        entry = self._reverse_set(
-            values, call.mode, call.device, call.n, stream, keep=call.keep
-        )
         mask = values[sig.terminated] if sig.state and sig.terminated else None
-        wanted = [k for k in wanted if k in self.wrt]
-        with entry.lock:
-            for seed, output in seeds.items():
-                plane = entry.planes[seed]
-                plane.copy_(cotangents[output])
-                # the step reverse reads no mask, and a cell it sums would take a
-                # finished sample's seed
-                if mask is not None and level.sig.cells and not level.sig.is_cell(seed):
-                    plane.masked_fill_(mask, 0)
-            for name in level.sig.outputs:
-                entry.planes[name].zero_()
-            launch(entry)
-            grads = {k: entry.planes[names[k]] for k in wanted}
-            if call.keep or _capturing(call.device):
-                grads = {k: g.clone() for k, g in grads.items()}
+        # the step reverse reads no mask, and a cell it sums would take a finished
+        # sample's seed
+        unseeded = set()
+        if mask is not None and level.sig.cells:
+            unseeded = {seed for seed in seeds if not level.sig.is_cell(seed)}
+        reverse = self._reverse_call if again else self._reverse_launch
+        fed = {seed: cotangents[output] for seed, output in seeds.items()}
+        planes = reverse(call, level, values, fed, unseeded, mask)
+        grads = {k: planes[names[k]] for k in wanted if k in self.wrt}
         if mask is None:
             return grads
         for name, grad in grads.items():
@@ -604,3 +609,53 @@ class TorchFunction:
             else:
                 grads[name] = grad.masked_fill(mask, 0)
         return grads
+
+    def _reverse_launch(self, call, level, values, seeds, unseeded, mask) -> dict:
+        """The planes the reverse kernel ``level`` writes, by one launch of a bound set
+        over the bridge's own planes: values torch does not differentiate."""
+        stream = _stream_of(call.device)
+        values = {k: v.detach() for k, v in values.items()}
+        entry = self._reverse_set(
+            values, call.mode, call.device, call.n, stream, keep=call.keep
+        )
+        with entry.lock:
+            for name, seed in seeds.items():
+                plane = entry.planes[name]
+                plane.copy_(seed)
+                if name in unseeded:
+                    plane.masked_fill_(mask, 0)
+            for name in level.sig.outputs:
+                entry.planes[name].zero_()
+            launch(entry)
+            planes = {name: entry.planes[name] for name in level.sig.outputs}
+            if call.keep or _capturing(call.device):
+                planes = {name: plane.clone() for name, plane in planes.items()}
+        return planes
+
+    def _reverse_call(self, call, level, values, seeds, unseeded, mask) -> dict:
+        """The planes the reverse kernel ``level`` writes, by a call of the function
+        over it, which torch records and differentiates as any other."""
+        reverse = self._function_of(level)
+        planes = {k: v for k, v in values.items() if k in level.sig.inputs}
+        for name, seed in seeds.items():
+            if name in unseeded:
+                seed = seed.masked_fill(mask, 0)
+            planes[name] = seed.contiguous()
+        return reverse._called(planes, call.mode, call.device, call.n)
+
+    def _called(self, planes, mode, device, n) -> dict:
+        """``{output: tensor}`` of a call over ``planes``, an input they do not hold
+        being zero."""
+        sig = self._root.sig
+        args = [
+            planes[name]
+            if name in planes
+            else torch.zeros(
+                sig.shape(name, n), dtype=_dtype(sig, name, mode), device=device
+            )
+            for name in self.inputs
+        ]
+        made = self(*args)
+        if len(self.outputs) == 1:
+            made = (made,)
+        return dict(zip(self.outputs, made))

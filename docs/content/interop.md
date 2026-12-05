@@ -146,8 +146,10 @@ form without copies), and `out=` is contiguous. `hawk.frameworks.warp` and
 `hawk.frameworks.jax` read layouts by the same rule. A call runs in
 float32 or float64; a float32 plane in a float64 call is cast up with a
 `LayoutWarning`. A `Param` is a number, which carries no gradient, or a one-element
-tensor. Gradients are reverse mode, first order, for the names in `wrt=` (by default
-every float input the kernel reads).
+tensor. Gradients are reverse mode, for the names in `wrt=` (by default every float
+input the kernel reads). With `create_graph=True` the gradient is differentiable
+again, to any depth: each order runs the reverse kernel hawk derives from the one
+below.
 A kernel that carries state returns the stepped planes as new tensors, so the
 inputs keep the values before the step. `out=` writes into your own tensors; pass
 `buffer.detach()` for a buffer you reuse across recorded calls.
