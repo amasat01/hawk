@@ -18,6 +18,7 @@ the way out). Or by :meth:`Graph.builder`, which runs a function once and record
 
 from __future__ import annotations
 
+import sys
 import weakref
 from dataclasses import dataclass, field
 from types import MappingProxyType
@@ -933,11 +934,20 @@ def _resolve(key: str, planes: list, values: list, what: str) -> _Plane:
     return found[0]
 
 
-def _in_shape(array, plane: _Plane, key: str):
-    """The cotangent ``array`` of ``key`` as a C-contiguous array in the shape of the view the library reads."""
-    import numpy as np
+def _contiguous(array, dtype, maker: _place.Maker):
+    """``array`` as a C-contiguous array of ``dtype`` in the memory of ``maker``: a device array stays with its own library, a
+    host one is copied there."""
+    import numpy
 
-    seed = np.ascontiguousarray(array, dtype=plane.view.dtype)
+    on_host = _place.device_of(array) in (None, _place.HOST)
+    library = numpy if on_host else sys.modules[type(array).__module__.partition(".")[0]]
+    made = library.ascontiguousarray(array, dtype=dtype)
+    return maker.copy_of(made) if on_host else made
+
+
+def _in_shape(array, plane: _Plane, key: str, maker: _place.Maker):
+    """The cotangent ``array`` of ``key`` as a C-contiguous array in the shape of the view the library reads, in its memory."""
+    seed = _contiguous(array, plane.view.dtype, maker)
     shape = tuple(plane.view.shape)
     if seed.shape == shape:
         return seed
@@ -996,8 +1006,6 @@ def _reverse_graph(graph: Graph, cotangents: dict, wrt, strict: bool, loose: tup
     ``loose`` are ``(array, cotangent)`` pairs for arrays no launch binds, a whole-plane node's result for one, seeded as they
     are: the gradient of a program is asked of the arrays its builder takes (:func:`hawk.diff.vjp`). ``loose_inputs`` are
     ``(name, array)`` pairs of such arrays whose gradient is asked, returned under ``name``."""
-    import numpy as np
-
     if graph._finalizer is None or not graph._finalizer.alive:
         raise HawkError("hawk.reverse: the graph is closed")
     planes, values = _planes_of(graph)
@@ -1023,19 +1031,21 @@ def _reverse_graph(graph: Graph, cotangents: dict, wrt, strict: bool, loose: tup
     door, store, temporary = graph._door, graph._store, []
     try:
         seeds = []
+        read_at = next(p.view for p in planes)    # the planes of a graph live in one place
+        maker = _place.Maker(door, _place.device_of(read_at), read_at)
         for key, array in cotangents.items():
             plane = _resolve(key, planes, values, "cotangent")
-            seed = _place.wrap(door, _in_shape(array, plane, key))
+            seed = _place.wrap(door, _in_shape(array, plane, key, maker))
             temporary.append(seed)
             seeds.append((store.plane(plane.view), seed))
         for array, cotangent in loose:
-            seed = _place.wrap(door, np.ascontiguousarray(cotangent, dtype=array.dtype).reshape(array.shape))
+            seed = _place.wrap(door, _contiguous(cotangent, array.dtype, maker).reshape(array.shape))
             temporary.append(seed)
             seeds.append((store.plane(array), seed))
         gradients, pairs = {}, []
         for memory, plane in wanted.items():
-            grad = np.zeros(plane.view.shape, dtype=plane.view.dtype)
-            handle = door.plane_wrap(grad)
+            grad = maker.zeros(plane.view.shape, str(plane.view.dtype))
+            handle = _place.wrap(door, grad)
             temporary.append(handle)
             pairs.append((store.plane(plane.view), handle))
             gradients[names[memory]] = (grad, plane)

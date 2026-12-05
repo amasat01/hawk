@@ -478,3 +478,32 @@ def test_a_gradient_flows_through_a_reorder_in_a_while_body(start):
         np.testing.assert_allclose(
             gradients["scale.w"][index], central(forward, a, index, H), atol=FD_TOL, rtol=FD_TOL
         )
+
+
+# 6. a keyed add recorded on a device, whose output has a compensation of its own
+
+
+@hawk.kernel
+def add_by_key(x: Scalar, key: Index, acc: Mutable[Scalar]):
+    hawk.scatter(acc)[key] += x
+
+
+@hawk.Graph.builder
+def keyed(x, key, acc) -> hawk.Graph:
+    g = hawk.Graph(record=True)
+    add_by_key(x, key, acc=acc)
+    return g
+
+
+@pytest.mark.gpu
+def test_a_keyed_add_recorded_on_a_device_gives_every_term_its_slots_cotangent():
+    cupy = pytest.importorskip("cupy")
+    key = np.array([0, 2, 1, 0, 2, 2, 1], np.int32)
+    x, bar = 0.5 + 0.25 * np.arange(key.size), np.array([1.25, -0.5, 3.5])
+    xx, acc = cupy.asarray(x), cupy.zeros(bar.size)
+    graph = keyed(xx, cupy.asarray(key), acc)
+    for _ in range(2):  # the second replay folds into what the first left; each reverse is of the replay before it
+        graph()
+        gradients = hawk.reverse(graph.record, {"acc": cupy.asarray(bar)})
+        np.testing.assert_array_equal(cupy.asnumpy(gradients["x"]), bar[key])  # J = bar . acc: dJ/dx[i] = bar[key[i]]
+    np.testing.assert_allclose(cupy.asnumpy(acc), 2.0 * np.bincount(key, x), rtol=RTOL)
