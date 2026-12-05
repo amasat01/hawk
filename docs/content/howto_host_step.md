@@ -99,6 +99,36 @@ np.testing.assert_allclose(grad["x"], 36.0 * (w * x) ** 3 * w, rtol=1e-12)
 
 A step with no reverse runs and replays as usual; asking for a gradient that flows through it is refused, naming the step.
 
+## A JAX function as a step
+
+`hawk.frameworks.jax.node` makes the step for a JAX function, so you do not convert arrays yourself. `reads` names the arrays
+the function is given, one JAX array each, in order; `writes` names the arrays its results are copied into, one each, in order.
+
+```python
+import jax
+import jax.numpy as jnp
+from hawk.frameworks import jax as hawk_jax
+
+jax.config.update("jax_enable_x64", True)       # the arrays here are 64-bit
+
+w, y = np.linspace(0.1, 1.3, 9), np.zeros(9)
+g = hawk.Graph()
+g.add(hawk_jax.node(jax.jit(jnp.sin), reads={"w": w}, writes={"y": y}, name="model"))
+g.build()
+g()
+np.testing.assert_allclose(y, np.sin(w), rtol=1e-15)
+```
+
+- The arrays are NumPy's on the host and CuPy's on a device (`cupy.from_dlpack` makes one of another library's array without a
+  copy), all in one place. On a device, JAX must have its CUDA backend.
+- The node runs in its place in the graph, on the device of its arrays whatever device is current. The host runs it at every
+  replay and waits there until the results are copied into `writes`, so jit the function.
+- An array the function updates in place is in both `reads` and `writes`, under one name.
+- A result whose count, shape or dtype does not fit `writes` is refused, and so is a 64-bit array without `jax_enable_x64`.
+- The node's name (`name=`, by default the function's) is given to `node`, not to `Graph.add`.
+- For `hawk.reverse`, give the node a gradient as for any step: `@step.step.reverse` on the value `node` returned. Its
+  `value`, `cotangent` and `gradient` hold NumPy or CuPy arrays.
+
 ## In a run
 
 `hawk.run` and the stepping run (`hawk.until_done`, `hawk.simulate`) take a kernel or a plan, a bound step, a built graph, or any

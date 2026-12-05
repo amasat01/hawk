@@ -53,13 +53,17 @@ Thread safety: tracing, deriving, deploying and registering a kernel run under o
 process-wide lock (:data:`hawk.frameworks._tower.LOCK`), so concurrent first calls of a
 fresh kernel build each level once; launches take no lock.
 
+The other way round, a JAX function is a step of a :class:`hawk.Graph`: :func:`node`.
+
 ``import hawk`` stays JAX-free: this module is imported on purpose by a user who has
 JAX.
 """
 
 from __future__ import annotations
 
+import contextlib
 import weakref
+from collections.abc import Callable, Mapping
 
 import _aerie
 import jax
@@ -70,6 +74,7 @@ from jax.interpreters import ad, batching, mlir
 
 from hawk import _ir, _place
 from hawk.errors import HawkError
+from hawk.host_steps import BoundHostStep, HostStep, copy_returned
 from hawk.runner import ActiveSet
 
 from ._kernel_planes import call_mode, promote
@@ -84,7 +89,7 @@ from ._layout import (
 )
 from ._tower import LOCK, Level, finished_identity, per_cell_source
 
-__all__ = ["KernelFunction", "function"]
+__all__ = ["KernelFunction", "function", "node"]
 
 #: The foreign-call target every kernel of every platform registers its handler under.
 TARGET = "hawk_launch"
@@ -756,3 +761,110 @@ def _fold(a, d, size):
 def _zero(x):
     """The symbolic zero tangent of ``x`` (float0 for a bool or integer)."""
     return ad.Zero(jax.typeof(x).to_tangent_aval())
+
+
+# -- a JAX function as a step of a graph ------------------------------------------ #
+def node(
+    fn: Callable, *, reads: Mapping, writes: Mapping, name: str | None = None
+) -> BoundHostStep:
+    """A JAX function as a step of a :class:`hawk.Graph`:
+    ``g.add(node(jax.jit(fn), reads={"w": w}, writes={"y": y}))``.
+
+    :param fn: takes one JAX array per entry of ``reads``, in order, and returns one per
+        entry of ``writes``, in order (a tuple or list for several). Jit it: the host
+        runs it at every replay.
+    :param reads: ``{name: array}`` of what ``fn`` is given.
+    :param writes: ``{name: array}`` its results are copied into. An array updated in
+        place is in both, under one name.
+    :param name: the node's name (default: the function's).
+    :returns: a bound step, as :func:`hawk.host_step` makes one;
+        ``.step.reverse(function)`` gives it a gradient.
+
+    The arrays are NumPy's on the host and CuPy's on a device, all in one place. The
+    node runs in its place in the graph, on the planes' device whatever device is
+    current, and the host waits there until the results are copied. A 64-bit array
+    needs ``jax_enable_x64``.
+    """
+    label = getattr(fn, "__name__", "jax_function") if name is None else name
+    where = f"{_WHO}.node {label!r}"
+    reads, writes = dict(reads), dict(writes)
+    for key in reads.keys() & writes.keys():
+        if reads[key] is not writes[key]:
+            raise HawkError(
+                f"{where}: {key!r} names one array in reads and another in writes; give "
+                "the two arrays two names"
+            )
+    planes = {**reads, **writes}
+
+    def run(**arrays) -> None:
+        with _on_device_of(arrays):  # the thread's device is put back after the node
+            # a written array is handed over as a copy: a result may alias its argument,
+            # and would change while the results before it are copied
+            given = [
+                _into_jax(where, k, arrays[k].copy() if k in writes else arrays[k])
+                for k in reads
+            ]
+            results = jax.block_until_ready(fn(*given))
+            if not isinstance(results, (tuple, list)):
+                results = (results,)
+            if len(results) != len(writes):
+                raise HawkError(
+                    f"{where}: fn returned {len(results)} arrays for the writes "
+                    f"{list(writes)}; return one each, in order"
+                )
+            # entered again: running fn may have left another device current
+            with _on_device_of(arrays) as library:
+                values = [library.from_dlpack(result) for result in results]
+                if writes:
+                    copy_returned(where, values, list(writes), arrays)
+                if library is not np:
+                    # JAX may reuse a result's memory once it is dropped, and the
+                    # library orders only its own stream: the copies finish here
+                    library.cuda.get_current_stream().synchronize()
+
+    found = _place.place_of(planes, where)
+    if found is not None and found[0] != _place.HOST:
+        _require_cupy(where, planes)
+    step = HostStep(run, name=label, writes={key: key in writes for key in planes})
+    return BoundHostStep(step, planes)
+
+
+def _require_cupy(where: str, planes: dict) -> None:
+    """Refuse a device array that is not CuPy's: a node copies its results with CuPy."""
+    import cupy
+
+    for key, array in planes.items():
+        if not isinstance(_place.unmarked(array), cupy.ndarray):
+            raise HawkError(
+                f"{where}: {key!r} is a {type(array).__name__}; a node on a device takes "
+                "CuPy arrays (cupy.from_dlpack makes one without a copy)"
+            )
+
+
+@contextlib.contextmanager
+def _on_device_of(arrays: dict):
+    """Yield the array library of a node's ``arrays``; for device arrays CuPy, with
+    their device current inside the block and the caller's again after it."""
+    first = next(iter(arrays.values()))
+    if _place.device_of(first) == _place.HOST:
+        yield np
+        return
+    import cupy
+
+    with cupy.cuda.Device(first.device.id):
+        yield cupy
+
+
+def _into_jax(where: str, key: str, array):
+    """The array ``array`` of a node as a JAX array in the same place."""
+    if _place.device_of(array) == _place.HOST:
+        # not from_dlpack: JAX asks for the old capsule, which cannot say read-only
+        given = jax.device_put(array, jax.devices("cpu")[0])
+    else:
+        given = jax.dlpack.from_dlpack(array)
+    if given.dtype != array.dtype:
+        raise HawkError(
+            f"{where}: JAX made the {array.dtype} array {key!r} a {given.dtype} one; "
+            'call jax.config.update("jax_enable_x64", True) first'
+        )
+    return given

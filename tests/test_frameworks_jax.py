@@ -1335,3 +1335,177 @@ def test_a_noncontiguous_numpy_input_is_copied_with_a_warning(tmp_path):
         with pytest.warns(LayoutWarning, match="'v' is not contiguous"):
             value = fn(wide[:, ::2], wide[:, :7].copy())
     np.testing.assert_array_equal(value, wide[:, ::2] + wide[:, :7])
+
+
+# -- a JAX function as a step of a graph ------------------------------------------ #
+@hawk.kernel
+def doubled(x: Scalar, w: Mutable[Scalar]):
+    w = 2.0 * x
+
+
+@hawk.kernel
+def shifted(y: Scalar, z: Mutable[Scalar]):
+    z = y + 1.0
+
+
+def _model_graph(x, w, y, z, step, *, record: bool = False) -> hawk.Graph:
+    """``w = 2 x``, then the node ``step`` from ``w`` to ``y``, then ``z = y + 1``."""
+    graph = hawk.Graph(record=record)
+    graph.add(hawk.deploy(doubled, reverse=record).bind(x=x, w=w))
+    graph.add(step)
+    graph.add(hawk.deploy(shifted, reverse=record).bind(y=y, z=z))
+    return graph.build()
+
+
+def test_a_jax_node_between_two_kernels_gives_the_closed_form_at_every_replay():
+    x, w, y, z = np.linspace(0.1, 1.3, 11), np.zeros(11), np.zeros(11), np.zeros(11)
+    step = hawk_jax.node(jax.jit(jnp.sin), reads={"w": w}, writes={"y": y}, name="model")
+    graph = _model_graph(x, w, y, z, step)
+    assert graph.node_labels()[1] == "model"
+    for scale in (1.0, -0.5):
+        x *= scale
+        graph()
+        np.testing.assert_allclose(z, np.sin(2.0 * x) + 1.0, rtol=1e-15)
+
+
+def test_a_jax_node_updating_an_array_in_place_hands_fn_the_values_it_started_with():
+    start = np.linspace(-1.0, 1.0, 1024)
+    a, b = start.copy(), np.zeros(1024)
+    # the second result is the argument itself, copied out after `a` was overwritten
+    step = hawk_jax.node(
+        lambda v: (3.0 * v, v), reads={"a": a}, writes={"a": a, "b": b}, name="swap"
+    )
+    graph = hawk.Graph().add(step).build()
+    graph()
+    np.testing.assert_array_equal(a, 3.0 * start)
+    np.testing.assert_array_equal(b, start)
+
+
+def test_a_jax_node_takes_the_gradient_its_step_is_given():
+    x, w, y, z = np.linspace(0.1, 1.3, 11), np.zeros(11), np.zeros(11), np.zeros(11)
+    step = hawk_jax.node(jax.jit(jnp.sin), reads={"w": w}, writes={"y": y}, name="model")
+
+    @step.step.reverse
+    def pull(value, cotangent, gradient):
+        _, back = jax.vjp(jnp.sin, jnp.asarray(value.w.copy()))
+        gradient.w[...] = np.asarray(back(jnp.asarray(cotangent.y.copy()))[0])
+
+    graph = _model_graph(x, w, y, z, step, record=True)
+    graph()
+    grad = hawk.reverse(graph.record, {"shifted.z": np.ones(11)})
+    np.testing.assert_allclose(grad["x"], 2.0 * np.cos(2.0 * x), rtol=1e-14)
+
+
+@pytest.mark.parametrize(
+    "fn, message",
+    [
+        (lambda v: (v, v), "returned 2 arrays for the writes"),
+        (lambda v: v[:-1], r"the value returned for 'y' has shape \(3,\)"),
+        (lambda v: v.astype(jnp.float32), "dtype float32"),
+    ],
+)
+def test_a_jax_node_refuses_a_result_that_does_not_fit_its_writes(fn, message):
+    x, y = np.arange(4.0), np.zeros(4)
+    step = hawk_jax.node(fn, reads={"x": x}, writes={"y": y}, name="bad")
+    with pytest.raises(HawkError, match=message):
+        hawk.Graph().add(step).build()()
+    np.testing.assert_array_equal(y, np.zeros(4))
+
+
+def test_a_jax_node_refuses_a_64_bit_array_jax_would_narrow():
+    jax.config.update("jax_enable_x64", False)  # the module's fixture restores it
+    x, y = np.arange(4.0), np.zeros(4)
+    step = hawk_jax.node(lambda v: v, reads={"x": x}, writes={"y": y}, name="narrow")
+    with pytest.raises(HawkError, match="jax_enable_x64"):
+        hawk.Graph().add(step).build()()
+
+
+def test_a_jax_node_refuses_one_name_for_two_arrays():
+    a, b = np.zeros(4), np.zeros(4)
+    with pytest.raises(HawkError, match="'a' names one array in reads and another"):
+        hawk_jax.node(lambda v: v, reads={"a": a}, writes={"a": b})
+
+
+def test_a_jax_node_refuses_arrays_on_two_devices():
+    class OnDevice:
+        def __init__(self, ordinal):
+            self.ordinal = ordinal
+
+        def __dlpack_device__(self):
+            return 2, self.ordinal
+
+    with pytest.raises(HawkError, match="live in one place"):
+        hawk_jax.node(lambda v: v, reads={"x": OnDevice(0)}, writes={"y": OnDevice(1)})
+
+
+@pytest.mark.gpu
+def test_a_node_on_device_arrays_is_done_when_the_graph_moves_on(monkeypatch):
+    """The ordering and retention of a device node, with CuPy standing in for JAX (the
+    two JAX calls that cross arrays are the identity): ``fn`` leaves work queued, the
+    kernel after the node reads the finished values and no copy is pending."""
+    cupy = pytest.importorskip("cupy")
+    monkeypatch.setattr(jax.dlpack, "from_dlpack", lambda array: array)
+    monkeypatch.setattr(jax, "block_until_ready", lambda results: results)
+    n, busy = 4096, cupy.ones(1 << 22)
+
+    def slow(w):
+        for _ in range(60):
+            cupy.sin(busy, out=busy)
+        return w * 5.0 + 0.0 * busy[: w.size]
+
+    x = cupy.linspace(0.1, 1.3, n)
+    w, y, z = cupy.zeros(n), cupy.full(n, -7.0), cupy.zeros(n)
+    step = hawk_jax.node(slow, reads={"w": w}, writes={"y": y})
+    graph = _model_graph(x, w, y, z, step)
+    for _ in range(3):
+        y.fill(-7.0)
+        cupy.cuda.Device().synchronize()
+        graph.launch()
+        assert cupy.cuda.get_current_stream().done
+        graph.synchronize()
+        cupy.testing.assert_allclose(z, 10.0 * x + 1.0, rtol=1e-14)
+
+
+@pytest.mark.gpu
+def test_a_node_on_a_device_refuses_arrays_that_are_not_cupys():
+    cupy = pytest.importorskip("cupy")
+
+    class Other:
+        """An array of a library that is not CuPy, over CuPy memory."""
+
+        def __init__(self, array):
+            self.array = array
+
+        def __dlpack__(self, **asked):
+            return self.array.__dlpack__(**asked)
+
+        def __dlpack_device__(self):
+            return self.array.__dlpack_device__()
+
+    x, y = cupy.arange(4.0), cupy.zeros(4)
+    with pytest.raises(HawkError, match="a node on a device takes CuPy arrays"):
+        hawk_jax.node(lambda v: v, reads={"x": Other(x)}, writes={"y": y})
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("ordinal", [0, 1])
+def test_a_jax_node_runs_on_the_device_of_its_arrays(ordinal):
+    """Made and launched with another device current, on the first and the second."""
+    cupy = pytest.importorskip("cupy")
+    try:
+        jax.devices("cuda")
+    except RuntimeError:
+        pytest.skip("needs a CUDA JAX")
+    count = cupy.cuda.runtime.getDeviceCount()
+    if ordinal >= count:
+        pytest.skip("needs two GPUs")
+    with cupy.cuda.Device(ordinal):
+        x, y = cupy.arange(8.0), cupy.zeros(8)
+    with cupy.cuda.Device((ordinal + 1) % count):
+        step = hawk_jax.node(jax.jit(lambda v: 2.0 * v), reads={"x": x}, writes={"y": y})
+        graph = hawk.Graph().add(step).build()
+        for _ in range(2):  # the second replay starts where JAX left its device
+            graph()
+            assert cupy.cuda.runtime.getDevice() == (ordinal + 1) % count
+    with cupy.cuda.Device(ordinal):
+        cupy.testing.assert_array_equal(y, 2.0 * x)

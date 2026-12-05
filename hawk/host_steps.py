@@ -95,11 +95,22 @@ class HostStep:
     Call it with the arrays to bind it, as keywords or positions; every argument is given.
     """
 
-    def __init__(self, function: Callable) -> None:
-        """Read the marks of ``function``'s arguments."""
+    def __init__(
+        self,
+        function: Callable,
+        *,
+        name: str | None = None,
+        writes: dict | None = None,
+    ) -> None:
+        """A step of ``function``, called with its arrays by argument name. The arguments and which of them it writes are
+        read off its marks, unless ``writes`` states them (``{argument: whether it is written}``, in order); ``name``
+        is the node's name, by default the function's."""
         self.function = function
-        self.name = function.__name__
-        self.arguments = _arguments_of(function)
+        self.name = function.__name__ if name is None else name
+        if writes is None:
+            self.arguments = _arguments_of(function)
+        else:
+            self.arguments = tuple(_Argument(*stated) for stated in writes.items())
         self.reverse_function: Callable | None = None
 
     @property
@@ -217,36 +228,11 @@ class BoundHostStep:
         ``Mutable`` arguments."""
         step = self.step
         arrays = self._arrays(views, step.arguments)
-        self._take(step.function(**arrays), arrays)
-
-    def _take(self, returned, arrays: dict) -> None:
-        """Copy the values ``returned`` into the ``Mutable`` arrays in their order, refusing a wrong count, shape or dtype."""
+        returned = step.function(**arrays)
         if returned is None:
             return
-        step = self.step
         targets = [argument.name for argument in step.arguments if argument.writes]
-        if not targets:
-            raise HawkError(
-                f"host_step {step.name}: it returned a value but has no Mutable argument to receive it"
-            )
-        values = list(returned) if isinstance(returned, (tuple, list)) else [returned]
-        if len(values) != len(targets):
-            raise HawkError(
-                f"host_step {step.name}: it returned {len(values)} values for the Mutable arguments {targets}; "
-                "return one array each, in order"
-            )
-        for name, value in zip(targets, values):
-            held = arrays[name]
-            if (
-                tuple(getattr(value, "shape", ())) != tuple(held.shape)
-                or getattr(value, "dtype", None) != held.dtype
-            ):
-                raise HawkError(
-                    f"host_step {step.name}: the value returned for {name!r} has shape "
-                    f"{tuple(getattr(value, 'shape', ()))} and dtype {getattr(value, 'dtype', None)}; the argument "
-                    f"is {tuple(held.shape)} {held.dtype}"
-                )
-            held[...] = value
+        copy_returned(f"host_step {step.name}", returned, targets, arrays)
 
     def _reverse(self, primals: list, adjoints_in: list, adjoints_out: list) -> None:
         """What the library calls to reverse the step: map its three lists onto ``value``, ``cotangent`` and ``gradient`` by
@@ -264,6 +250,33 @@ class BoundHostStep:
             _Arrays(f"{where}: cotangent", adjoints),
             _Arrays(f"{where}: gradient", self._arrays(adjoints_out, step.arguments)),
         )
+
+
+def copy_returned(where: str, returned, targets: list, arrays: dict) -> None:
+    """Copy the values ``returned`` (one array, or a tuple or list of them) into ``arrays[name]`` for the names ``targets``
+    a step writes, in order. A wrong count, shape or dtype is refused; ``where`` names the step."""
+    if not targets:
+        raise HawkError(
+            f"{where}: it returned a value but has no Mutable argument to receive it"
+        )
+    values = list(returned) if isinstance(returned, (tuple, list)) else [returned]
+    if len(values) != len(targets):
+        raise HawkError(
+            f"{where}: it returned {len(values)} values for the Mutable arguments {targets}; "
+            "return one array each, in order"
+        )
+    for name, value in zip(targets, values):
+        held = arrays[name]
+        if (
+            tuple(getattr(value, "shape", ())) != tuple(held.shape)
+            or getattr(value, "dtype", None) != held.dtype
+        ):
+            raise HawkError(
+                f"{where}: the value returned for {name!r} has shape "
+                f"{tuple(getattr(value, 'shape', ()))} and dtype {getattr(value, 'dtype', None)}; the argument "
+                f"is {tuple(held.shape)} {held.dtype}"
+            )
+        held[...] = value
 
 
 def host_step(function: Callable) -> HostStep:
