@@ -36,6 +36,7 @@ from hawk.ext import Guard, Kind  # noqa: E402
 from hawk.frameworks import LayoutWarning  # noqa: E402
 from hawk.frameworks import torch as hawk_torch  # noqa: E402
 from hawk.math import dot, real, sqrt  # noqa: E402
+from torch.autograd import forward_ad  # noqa: E402
 
 CUDA = "cuda:0"
 DEVICES = ["cpu", pytest.param(CUDA, marks=pytest.mark.gpu)]
@@ -647,6 +648,126 @@ def test_second_derivatives_through_a_state_loop_match_the_law(grow_fn, dev):
         scale = float(want.abs().max())
         np.testing.assert_allclose(
             _numpy(got), _numpy(want), rtol=0, atol=1e-12 * scale
+        )
+
+
+# -- forward mode ------------------------------------------------------------------------
+
+
+def _forward(law, primals, tangents):
+    """The tangents of ``law``'s outputs at ``primals`` along ``tangents``, by torch's
+    forward-mode AD."""
+    with forward_ad.dual_level():
+        duals = [forward_ad.make_dual(p, t) for p, t in zip(primals, tangents)]
+        made = law(*duals)
+        made = made if isinstance(made, tuple) else (made,)
+        return [forward_ad.unpack_dual(m).tangent for m in made]
+
+
+def _drag_directions(dev):
+    rng = np.random.default_rng(5)
+    return _tensor(rng.normal(size=(3, 7)), dev), _tensor([0.4], dev)
+
+
+@pytest.mark.parametrize("layout", ["component", "sample"])
+@pytest.mark.parametrize("dev", DEVICES)
+def test_tangents_match_torch_forward_mode_of_the_law(cache, dev, layout):
+    c = _case(_device(dev), grad=False)
+    along = _drag_directions(dev)
+    fn = _wrap(drag, cache, layout=layout)
+    turn = (lambda a: a.T.contiguous()) if layout == "sample" else (lambda a: a)
+    (got,) = _forward(
+        lambda v, cd: fn(v, cd, c["t"]),
+        (turn(c["v"]), c["cd"]),
+        (turn(along[0]), along[1]),
+    )
+    (want,) = _forward(lambda v, cd: _law(v, cd, c["t"]), (c["v"], c["cd"]), along)
+    np.testing.assert_allclose(
+        _numpy(turn(got)), _numpy(want), rtol=0, atol=1e-14 * float(want.abs().max())
+    )
+    assert not turn(got)[:, 2].any()
+
+
+@pytest.mark.parametrize("dev", DEVICES)
+def test_tangents_of_a_sum_and_its_param(totals_fn, dev):
+    at = np.linspace(-0.5, 1.5, 8)
+    live = np.arange(8) % 5 != 2
+    x = _tensor(at, _device(dev))
+    c = _tensor([1.3], dev)
+    term = torch.arange(8, device=dev) % 5 == 2
+    along = _tensor(np.cos(at), dev), _tensor([0.25], dev)
+    y, s = _forward(lambda x, c: totals_fn(x, c, term), (x, c), along)
+    want = np.where(live, 1.3 * np.cos(at) + 0.25 * at, 0.0)
+    np.testing.assert_allclose(_numpy(y), want, rtol=1e-15)
+    assert float(s[0]) == pytest.approx(math.fsum(want), rel=1e-14)
+
+
+@pytest.mark.parametrize("dev", DEVICES)
+def test_tangents_through_a_state_loop_match_the_law(grow_fn, dev):
+    c = _grow_case(_device(dev), "float64", grad=False)
+    along = _tensor(np.linspace(1.0, 2.0, _N), dev), _tensor([0.5], dev)
+
+    def loop(step):
+        def run(k, rate):
+            n, m = c["n"], c["m"]
+            for _ in range(_STEPS):
+                k, n, m = step(rate, m, k, n)
+            return k
+
+        return run
+
+    def by_torch(rate, m, k, n):
+        k = torch.where(m, k, k + rate * k * k)
+        n = torch.where(m, n, n + 1.0)
+        return k, n, m | (n >= _NSTOP)
+
+    def by_hawk(rate, m, k, n):
+        return grow_fn(rate, c["nstop"], m, k, n)
+
+    (got,) = _forward(loop(by_hawk), (c["k"], c["rate"]), along)
+    (want,) = _forward(loop(by_torch), (c["k"], c["rate"]), along)
+    np.testing.assert_allclose(_numpy(got), _numpy(want), rtol=1e-13)
+    # a sample that never stepped keeps its tangent
+    assert float(got[1]) == float(along[0][1])
+
+
+@pytest.mark.parametrize("create_graph", [False, True])
+@pytest.mark.parametrize("dev", DEVICES)
+def test_the_tangent_of_a_gradient_matches_the_law(drag_fn, dev, create_graph):
+    c = _case(_device(dev), grad=False)
+    along = _drag_directions(dev)
+
+    def gradient(law):
+        def run(v, cd):
+            v, cd = v.requires_grad_(), cd.requires_grad_()
+            loss = (law(v, cd, c["t"]) * c["w"]).sum()
+            return torch.autograd.grad(loss, (v, cd), create_graph=create_graph)
+
+        return _forward(run, (c["v"].clone(), c["cd"].clone()), along)
+
+    for got, want in zip(gradient(drag_fn), gradient(_law)):
+        scale = float(want.abs().max())
+        np.testing.assert_allclose(
+            _numpy(got), _numpy(want), rtol=0, atol=1e-13 * scale
+        )
+
+
+def test_a_tangent_the_function_cannot_carry_is_refused(cache, grow_fn):
+    c = _case("cpu", grad=False)
+    along = _drag_directions("cpu")
+    only_v = _wrap(drag, cache, wrt=("v",))
+    with pytest.raises(HawkError, match="'cd' carries a tangent and is not in wrt"):
+        _forward(lambda v, cd: only_v(v, cd, c["t"]), (c["v"], c["cd"]), along)
+    with pytest.raises(HawkError, match="forward-only"):
+        none = _wrap(drag, cache, wrt=())
+        _forward(lambda v, cd: none(v, cd, c["t"]), (c["v"], c["cd"]), along)
+    state = _grow_case("cpu", "float64", grad=False)
+    k, n, m = state["k"], state["n"], state["m"]
+    with pytest.raises(ValueError, match="overwrites the value its gradient needs"):
+        _forward(
+            lambda k: grow_fn(state["rate"], state["nstop"], m, k, n, out=(k, n, m)),
+            (k,),
+            (torch.ones_like(k),),
         )
 
 

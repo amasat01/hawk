@@ -16,7 +16,11 @@ number carries no gradient, and a tensor's gradient is the cell the library sums
 the samples. A ``Param`` tensor on another device than the planes is moved to theirs by
 torch. A gradient taken with ``create_graph=True`` is differentiable again, to any
 depth: its backward calls the reverse kernel as a function of its own, whose backward
-runs the kernel hawk derives from that one. ``torch.compile`` does not trace into a call: it
+runs the kernel hawk derives from that one. Forward-mode AD
+(:mod:`torch.autograd.forward_ad`) runs the tangent kernel hawk derives
+(:func:`hawk.diff.jvp`; a carried-state kernel's is the tangent of one step, and a
+terminated sample passes its tangent through), and composes with the reverse. A
+tangent on an input outside ``wrt`` is refused. ``torch.compile`` does not trace into a call: it
 breaks the graph there and runs the call as eager code (``fullgraph=True`` is refused
 by torch).
 
@@ -67,6 +71,7 @@ import functools
 import numbers
 
 import torch
+from torch.autograd import forward_ad
 
 from hawk.errors import HawkError
 
@@ -132,6 +137,15 @@ def _capturing(device) -> bool:
     return _on_card(device) and torch.cuda.is_current_stream_capturing()
 
 
+def _tangents(tensors) -> list:
+    """The names in ``{name: tensor}`` whose tensor carries a forward-mode tangent."""
+    return [
+        name
+        for name, tensor in tensors.items()
+        if forward_ad.unpack_dual(tensor).tangent is not None
+    ]
+
+
 def _dtype(sig, name, mode):
     """The torch dtype of slot ``name`` in build ``mode``."""
     return getattr(torch, sig.dtype(name, mode).name)
@@ -167,8 +181,9 @@ class _Node(torch.autograd.Function):
         ctx.mark_non_differentiable(
             *(a for name, a in outputs.items() if not sig.is_float(name))
         )
+        ctx.call = call
+        ctx.save_for_forward(*values.values())
         if call.recording:
-            ctx.call = call
             ctx.save_for_backward(*values.values())
         return tuple(outputs.values())
 
@@ -176,18 +191,28 @@ class _Node(torch.autograd.Function):
     def backward(ctx, *cotangents):
         call = ctx.call
         inputs = call.function.inputs
+        values = dict(zip(inputs, ctx.saved_tensors))
+        cotangents = dict(zip(call.function.outputs, cotangents))
+        seeded = {n: c for n, c in cotangents.items() if c is not None}
         grads = call.function._backward(
             call,
-            dict(zip(inputs, ctx.saved_tensors)),
-            dict(zip(call.function.outputs, cotangents)),
+            values,
+            cotangents,
             [name for name, need in zip(inputs, ctx.needs_input_grad[1:]) if need],
-            again=torch.is_grad_enabled(),
+            again=torch.is_grad_enabled()
+            or bool(_tangents(values) or _tangents(seeded)),
         )
         return (None, *(grads.get(n) for n in inputs), *(None for _ in call.given))
 
     @staticmethod
-    def jvp(ctx, *tangents):
-        raise HawkError(f"{_WHO}: forward-mode AD is not served; use backward()")
+    def jvp(ctx, _call, *tangents):
+        function = ctx.call.function
+        made = function._tangent(
+            ctx.call,
+            dict(zip(function.inputs, ctx.saved_tensors)),
+            dict(zip(function.inputs, tangents)),
+        )
+        return tuple(made.get(name) for name in function.outputs)
 
 
 class TorchFunction:
@@ -270,7 +295,10 @@ class TorchFunction:
         if asks and not self.wrt:
             self._refuse_forward_only()
         recording = asks and any(values[k].requires_grad for k in self.wrt)
-        self._check_out(given, values, device, n, mode, layout, recording)
+        moving = _tangents(values)
+        if moving:
+            self._check_tangents(moving)
+        self._check_out(given, values, device, n, mode, layout, recording or moving)
         reordered = self._reordered(given, layout)
         if _capturing(device) and len(given) != len(self.outputs):
             raise HawkError(
@@ -327,6 +355,18 @@ class TorchFunction:
             "derivative; wrap it without wrt=() to differentiate it, or call it under "
             "torch.no_grad()"
         )
+
+    def _check_tangents(self, moving) -> None:
+        """Refuse a forward-mode tangent on an input this function does not
+        differentiate: it would be dropped."""
+        if not self.wrt:
+            self._refuse_forward_only()
+        fixed = [name for name in moving if name not in self.wrt]
+        if fixed:
+            raise HawkError(
+                f"{_WHO}: {self.name!r}: {fixed[0]!r} carries a tangent and is not in "
+                f"wrt= {list(self.wrt)}; wrap the kernel with it in wrt="
+            )
 
     # -- the arguments ---------------------------------------------------------------
     def _values(self, args, kwargs, given, *, may_make) -> tuple:
@@ -579,6 +619,43 @@ class TorchFunction:
             # derived now, so that backward derives nothing
             reverse_of(self._root, self.outputs)
         return outputs
+
+    def _tangent(self, call, values, tangents) -> dict:
+        """``{output: tangent}`` of the float outputs along the input ``tangents``, by
+        a call of the function over the tangent kernel hawk derives. A carried-state
+        kernel's is the tangent of its one-step function."""
+        sig = self._root.sig
+        level = self._root.step_function() if sig.state else self._root
+        forward = self._function_of(level.derived("jvp"))
+        names = level.names("jvp")
+        mask = values[sig.terminated] if sig.state and sig.terminated else None
+        planes = {k: v for k, v in values.items() if k in forward._root.sig.inputs}
+        for name in level.wrt:
+            tangent = tangents[name]
+            if tangent is None:
+                continue
+            if mask is not None and not sig.is_cell(name):
+                tangent = tangent.masked_fill(mask, 0)
+            planes[names[name]] = tangent.contiguous()
+        made = forward._called(planes, call.mode, call.device, call.n)
+        # the one-step function writes each carried plane under its next value's name
+        step_name = {}
+        if sig.state:
+            step_name = {plane: o for o, plane in level.kernel.next_values.items()}
+        found = {}
+        for name in self.outputs:
+            if name == sig.terminated or not sig.is_float(name):
+                continue
+            tangent = made.get(names.get(step_name.get(name, name)))
+            if tangent is not None and mask is not None and name not in sig.cells:
+                if name in sig.state and tangents.get(name) is not None:
+                    tangent = finished_identity(
+                        torch.where, mask, tangents[name], tangent
+                    )
+                else:
+                    tangent = tangent.masked_fill(mask, 0)
+            found[name] = tangent
+        return found
 
     def _backward(self, call, values, cotangents, wanted, *, again) -> dict:
         """``{input: gradient}`` for the ``wanted`` inputs in :attr:`wrt`, from the
