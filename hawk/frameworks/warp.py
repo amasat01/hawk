@@ -53,21 +53,24 @@ warp is imported by this submodule only: ``import hawk`` stays warp-free.
 
 from __future__ import annotations
 
-import contextlib
-import threading
-import weakref
-from collections import OrderedDict
 from typing import Any
 
-import _aerie
 import numpy as np
 import warp as wp
 
-import hawk
-from hawk import _place, streams
 from hawk.errors import HawkError
-from hawk.runner import ActiveSet
 
+from ._bound import (
+    BoundSet,
+    BoundSets,
+    arguments,
+    bind,
+    given_out,
+    launch,
+    reverse_of,
+    sample_count,
+    set_key,
+)
 from ._kernel_planes import call_mode, promote
 from ._layout import warn_promoted
 from ._tower import LOCK, Level
@@ -75,9 +78,6 @@ from ._tower import LOCK, Level
 __all__ = ["WarpFunction", "function"]
 
 _WHO = "hawk.frameworks.warp"
-
-#: The bound argument sets kept for a function outside captures.
-_KEPT = 16
 
 #: The Warp release whose private active-tape attribute this module reads.
 _SUPPORTED_WARP = "1.17"
@@ -167,100 +167,8 @@ def _stream_of(device):
     return device.stream if device.is_cuda else None
 
 
-def _on(stream):
-    """The scope that puts hawk's launches on the Warp ``stream`` (nothing on the CPU)."""
-    if stream is None:
-        return contextlib.nullcontext()
-    # Warp states the driver's default stream as ``None``; a hawk stream reads ``0`` as the library's own queue
-    return hawk.Stream(stream.cuda_stream or _aerie.EG_STREAM_DRIVER_DEFAULT)
-
-
-class _Bound:
-    """One bound argument set: the plan, the arrays it holds (the caller's and the
-    bridge's own) by plane name, and the Warp stream it runs on."""
-
-    def __init__(self, plan, planes: dict, stream) -> None:
-        self.plan = plan
-        self.planes = planes
-        self.stream = stream
-        # the finalizer holds the stream, so the collector cannot destroy it first
-        weakref.finalize(self, _close, plan, stream)
-
-
-def _close(plan, _stream) -> None:
-    """Close ``plan`` while ``_stream`` still exists: the library releases the plan's
-    own memory on the stream it was bound for."""
-    plan.close()
-
-
-def _bind(level, mode, planes, stream) -> _Bound:
-    """Deploy ``level`` and bind ``planes`` into a plan of its own."""
-    plan = level.plan(mode)
-    known = plan.kernel.declared_names()
-    given = {name: array for name, array in planes.items() if name in known}
-    device = _place.device_of(next(iter(given.values())))
-    if plan.kernel.active_set:
-        # every sample live, in order: the map and count this bound set owns
-        n = max(a.shape[-1] for a in given.values())
-        every = ActiveSet(mask=np.zeros(n, dtype=bool)).planes(plan)
-        maker = _place.Maker.at(device)
-        given |= {name: maker.copy_of(array) for name, array in every.items()}
-    with _on(stream):
-        if stream is not None:
-            # the library releases the plan's own memory behind the work on this stream
-            streams.apply(_place.door_of(device))
-        bound = plan.bind(layout="samples_last", **given)
-    return _Bound(bound, planes, stream)
-
-
-def _launch(entry: _Bound) -> None:
-    with _on(entry.stream):
-        entry.plan.launch()
-
-
-class _Plans:
-    """The bound sets of one function: the most recently used ones, and those a capture
-    or :meth:`WarpFunction.prepare` pinned."""
-
-    def __init__(self) -> None:
-        self._lock = threading.Lock()
-        self._recent: OrderedDict = OrderedDict()
-        self._pinned: dict = {}
-
-    def get(self, key, make, *, pin) -> _Bound | None:
-        """The set of ``key``, made by ``make`` on the first ask (``None``: never make);
-        ``pin`` keeps it as long as the function."""
-        with self._lock:
-            entry = self._pinned.get(key)
-            if entry is not None:
-                return entry
-            entry = self._recent.pop(key, None)
-            if entry is None:
-                if make is None:
-                    return None
-                entry = make()
-            if pin:
-                self._pinned[key] = entry
-            else:
-                self._recent[key] = entry
-                while len(self._recent) > _KEPT:
-                    # dropped, not closed: a launch on another thread may still hold it
-                    self._recent.popitem(last=False)
-            return entry
-
-
 def _key(level, device, stream, arrays: dict) -> tuple:
-    """What names a bound set: the level, the place, the stream and, for each array,
-    its address, shape and dtype (``None`` for an absent one)."""
-    return (
-        level,
-        str(device),
-        None if stream is None else stream.cuda_stream,
-        tuple(
-            (name, None if a is None else (a.ptr, tuple(a.shape), a.dtype))
-            for name, a in arrays.items()
-        ),
-    )
+    return set_key(level, device, stream, arrays, lambda array: array.ptr)
 
 
 class WarpFunction:
@@ -295,7 +203,7 @@ class WarpFunction:
         self.finishes_terminated = sig.finishes
         differentiable = any(sig.differentiable(n) for n in sig.inputs)
         self.wrt = tuple(self._root.wrt) if differentiable else ()
-        self._plans = _Plans()
+        self._plans = BoundSets()
 
     def __repr__(self) -> str:
         return (
@@ -332,7 +240,8 @@ class WarpFunction:
             self._refuse_forward_only()
         recording = asks and any(values[k].requires_grad for k in self.wrt)
         values = self._promoted(values, mode, may_copy=not capturing)
-        if capturing and set(self._given_out(out)) != set(self.outputs):
+        given = given_out(self.name, self.outputs, out)
+        if capturing and set(given) != set(self.outputs):
             raise HawkError(
                 f"{_WHO}: {self.name!r}: a Warp graph capture is open, so pass out= with "
                 "the arrays that fn.prepare(...) returned (or an earlier call used)"
@@ -341,7 +250,7 @@ class WarpFunction:
         stream = _stream_of(device)
         entry = self._forward(values, outs, device, mode, stream, pin=capturing)
         self._reset(values, outs)
-        _launch(entry)
+        launch(entry)
         if recording:
             self._record(tape, values, dict(zip(self.outputs, outs)), device, n, mode)
         return outs[0] if len(outs) == 1 else tuple(outs)
@@ -384,23 +293,7 @@ class WarpFunction:
     def _values(self, args, kwargs) -> tuple:
         """``({input: array}, device, sample count)`` of a call, each input given once
         and checked against the shape the kernel declares."""
-        if len(args) > len(self.inputs):
-            raise TypeError(
-                f"{self.name}: takes {len(self.inputs)} inputs {list(self.inputs)}, "
-                f"got {len(args)}"
-            )
-        values = dict(zip(self.inputs, args))
-        for name, value in kwargs.items():
-            if name not in self.inputs:
-                raise TypeError(
-                    f"{self.name}: {name!r} is not an input (inputs: {list(self.inputs)})"
-                )
-            if name in values:
-                raise TypeError(f"{self.name}: input {name!r} given twice")
-            values[name] = value
-        missing = [n for n in self.inputs if n not in values]
-        if missing:
-            raise TypeError(f"{self.name}: missing input(s) {missing}")
+        values = arguments(self.name, self.inputs, args, kwargs)
         sig = self._root.sig
         for name, array in values.items():
             self._check_array(name, array)
@@ -410,28 +303,15 @@ class WarpFunction:
                 f"{self.name}: the planes of one call live on one device, got "
                 f"{ {name: device for device, name in devices.items()} }"
             )
-        counts = {
-            name: a.shape[-1] for name, a in values.items() if not sig.is_cell(name)
-        }
-        if not counts:
-            raise ValueError(
-                f"{self.name}: needs a per-sample input plane to count the samples"
-            )
-        n = next(iter(counts.values()))
+        n = sample_count(self.name, sig, values)
         for name, array in values.items():
-            want = sig.shape(name, n)
-            if tuple(array.shape) != want:
-                raise ValueError(
-                    f"{self.name}: {name!r} has shape {tuple(array.shape)}, expected "
-                    f"{want} for n={n}"
-                )
             fixed = None if sig.is_float(name) else sig.dtype(name, "float64")
             if fixed is not None and _np_dtype(array) != fixed:
                 raise TypeError(
                     f"{self.name}: {name!r} is {_np_dtype(array).name}, expected "
                     f"{fixed.name}"
                 )
-        return {n_: values[n_] for n_ in self.inputs}, array.device, n
+        return values, next(iter(values.values())).device, n
 
     def _check_array(self, name, array) -> None:
         if not isinstance(array, wp.array):
@@ -478,28 +358,11 @@ class WarpFunction:
             made[name] = wide
         return made
 
-    def _given_out(self, out) -> dict:
-        """``out=`` as ``{output name: array}``."""
-        if out is None:
-            return {}
-        if not isinstance(out, dict):
-            if len(out) != len(self.outputs):
-                raise ValueError(
-                    f"{self.name}: out= needs {len(self.outputs)} arrays {self.outputs}"
-                )
-            return dict(zip(self.outputs, out))
-        unknown = sorted(set(out) - set(self.outputs))
-        if unknown:
-            raise ValueError(
-                f"{self.name}: out= names {unknown}, which are not outputs {self.outputs}"
-            )
-        return out
-
     def _outputs(self, values, out, device, n, mode, recording) -> list:
         """The output arrays of a call, in output order: those of ``out`` checked, the
         others made (a float one asks for a gradient when the call is recorded)."""
         sig = self._root.sig
-        given = self._given_out(out)
+        given = given_out(self.name, self.outputs, out)
         outs = []
         for name in self.outputs:
             shape, dtype = sig.shape(name, n), sig.dtype(name, mode)
@@ -542,7 +405,7 @@ class WarpFunction:
                 _copy_values(array, values[name])
 
     # -- the bound sets ----------------------------------------------------------------
-    def _bound(self, level, device, stream, arrays, make, *, pin) -> _Bound:
+    def _bound(self, level, device, stream, arrays, make, *, pin) -> BoundSet:
         """The bound set of ``level`` over ``arrays`` (:func:`_key`), made by ``make`` on
         the first ask; inside a capture it must exist already."""
         capturing = device.is_capturing
@@ -558,7 +421,7 @@ class WarpFunction:
             )
         return entry
 
-    def _forward(self, values, outs, device, mode, stream, *, pin) -> _Bound:
+    def _forward(self, values, outs, device, mode, stream, *, pin) -> BoundSet:
         """The bound kernel over the inputs ``values`` and the outputs ``outs``. A
         carried plane is both, so the key holds the two arrays."""
         made = dict(zip(self.outputs, outs))
@@ -569,30 +432,17 @@ class WarpFunction:
             device,
             stream,
             arrays,
-            lambda: _bind(self._root, mode, planes, stream),
+            lambda: bind(self._root, mode, planes, stream),
             pin=pin,
         )
 
     # -- the backward ------------------------------------------------------------------
-    def _reverse(self) -> tuple:
-        """``(level, names, seeds)``: the reverse kernel, the spelling of each input's
-        gradient plane in it, and ``{its cotangent plane: the output it seeds}``. A
-        stateless kernel's is its vjp; a state kernel's is the vjp of one step, a pure
-        function of the values before it."""
-        root = self._root
-        if root.sig.state:
-            nexts, grads = root.step_names()
-            return root.stepped(), grads, {plane: o for o, plane in nexts.items()}
-        names = root.names("vjp")
-        seeds = {names[o]: o for o in self.outputs if o in names}
-        return root.derived("vjp"), names, seeds
-
     def _adjoint_bound(
         self, values, outputs, device, n, mode, stream, *, pin=False
-    ) -> _Bound:
+    ) -> BoundSet:
         """The bound reverse kernel for the primal ``values`` and the gradient arrays of
         ``outputs``, with the bridge's own gradient, zero-seed and masked-seed planes."""
-        level, _names, seeds = self._reverse()
+        level, _names, seeds = reverse_of(self._root, self.outputs)
         grads = {seed: outputs[o].grad for seed, o in seeds.items()}
 
         def make():
@@ -614,7 +464,7 @@ class WarpFunction:
                         device=device,
                     )
                 planes[name] = grad
-            return _bind(level, mode, planes, stream)
+            return bind(level, mode, planes, stream)
 
         arrays = {**values, **grads}
         return self._bound(level, device, stream, arrays, make, pin=pin)
@@ -625,10 +475,11 @@ class WarpFunction:
         wanted = [k for k in self.wrt if values[k].requires_grad]
         tracked = [values[k] for k in wanted]
         tracked += [a for a in outputs.values() if a.requires_grad]
-        self._reverse()  # derived now, so that backward derives nothing
+        # derived now, so that backward derives nothing
+        reverse_of(self._root, self.outputs)
 
         def backward():
-            level, names, seeds = self._reverse()
+            level, names, seeds = reverse_of(self._root, self.outputs)
             entry = self._adjoint_bound(
                 values, outputs, device, n, mode, _stream_of(device)
             )
@@ -640,7 +491,7 @@ class WarpFunction:
                     _accumulate(_add_where, bound, grad, mask, False)
             for name in level.sig.outputs:
                 entry.planes[name].zero_()
-            _launch(entry)
+            launch(entry)
             for name in wanted:
                 into, term = values[name].grad, entry.planes[names[name]]
                 if mask is None or sig.is_cell(name):
