@@ -1858,10 +1858,15 @@ def check_record_abort(door, done, raises):
 
 
 def device_door(backend):
-    """A context on device 0, or None when the door was built without a device group."""
+    """A context on device 0, or None where there is none: NOT_WRITTEN from a door built without a
+    device group, BAD_REQUEST from one built with it where no CUDA driver opens.
+    """
     try:
         return o.Door(backend, device=0)
     except o.NotWritten:
+        return None
+    except o.BadRequest as refused:
+        assert "no CUDA driver could be opened" in str(refused), str(refused)
         return None
 
 
