@@ -699,6 +699,7 @@ fn write_target(
         unit.thread_box =
             boxed::thread_box(ctx, request, &pending.member.sinks, walked, box_lanes)?;
     }
+    survives_the_wire(&unit)?;
     let json = with_facts(&unit, request.facts_for(target)?)?;
     let source = (cards.render)(ctx as *mut RxCtx, walk, &json)?;
     let meta = source.meta;
@@ -1017,6 +1018,17 @@ fn build_of(settings: &Settings, cards: &Cards, target: Target) -> Result<Build,
         fold_k: settings.fold_rows.filter(|k| *k != 0),
         ..cards.numbers(target)?
     })
+}
+
+/// Refuses a unit that its own wire text does not give back unchanged: the writers read that text, so a unit the wire alters
+/// would be written as a different one.
+fn survives_the_wire(unit: &Unit) -> Result<(), Refusal> {
+    match Unit::from_json(&unit.to_json())? {
+        read_back if read_back == *unit => Ok(()),
+        _ => Err(fault(
+            "a unit that its wire text does not give back unchanged",
+        )),
+    }
 }
 
 /// The unit's contract JSON with its machine member replaced by the facts answer (less the architecture, the compile commands and

@@ -1,6 +1,5 @@
 //! The variables that choose the host build (`HAWK_HOST_PROFILE`, `HAWK_OPT_LEVEL`) are read on every machine ask of a process, not
 //! only the first: the answer, its key and the build flags that follow from it move with them, and come back with them.
-#![cfg(feature = "old-contract")]
 use aerie_lowering::tool;
 use aether_writers::contract::{Contract, Json};
 

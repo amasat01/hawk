@@ -214,7 +214,9 @@ fn a_compiler_ended_by_a_signal_under_the_address_cap_names_the_cap() {
         .unwrap_err();
     assert_eq!(capped.kind, Kind::OutOfMemory, "{}", capped.message);
     assert!(
-        capped.message.contains("268435456-byte address-space cap ($HAWK_COMPILE_ADDRESS_CAP, 0 disables it)"),
+        capped.message.contains(
+            "268435456-byte address-space cap ($HAWK_COMPILE_ADDRESS_CAP, 0 disables it)"
+        ),
         "{}",
         capped.message
     );
@@ -222,7 +224,11 @@ fn a_compiler_ended_by_a_signal_under_the_address_cap_names_the_cap() {
         .build(&unit("u", "int x;"), &dir.join("s"))
         .unwrap_err();
     assert_eq!(free.kind, Kind::ToolFailed, "{}", free.message);
-    assert!(!free.message.contains("address-space cap"), "{}", free.message);
+    assert!(
+        !free.message.contains("address-space cap"),
+        "{}",
+        free.message
+    );
 }
 
 /// Oracle: the released behaviour, stated: an ordinary compile error under a cap is the compiler's complaint and nothing
@@ -235,8 +241,16 @@ fn an_ordinary_compile_error_under_the_address_cap_does_not_blame_the_cap() {
         .build(&unit("u", "int x"), &dir.join("s"))
         .unwrap_err();
     assert_eq!(failed.kind, Kind::ToolFailed, "{}", failed.message);
-    assert!(failed.message.contains("error: expected ';'"), "{}", failed.message);
-    assert!(!failed.message.contains("address-space cap"), "{}", failed.message);
+    assert!(
+        failed.message.contains("error: expected ';'"),
+        "{}",
+        failed.message
+    );
+    assert!(
+        !failed.message.contains("address-space cap"),
+        "{}",
+        failed.message
+    );
 }
 
 /// Oracle: the old guards' refusals each named the limit and the variable that changes it.

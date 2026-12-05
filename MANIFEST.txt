@@ -31,7 +31,7 @@ Every file with its line count (this file excluded):
     172  aerie_host/aerie_cpu/tests/common/mod.rs
      70  aerie_host/aerie_cpu/tests/data/gcc_masked_call.cpp
     111  aerie_host/aerie_cpu/tests/end_to_end.rs
-    337  aerie_host/aerie_cpu/tests/host_tools.rs
+    351  aerie_host/aerie_cpu/tests/host_tools.rs
      70  aerie_host/aerie_cpu/tests/live_environment.rs
     159  aerie_host/aerie_cpu/tests/probes.rs
      25  aerie_host/aerie_cuda/Cargo.toml
@@ -112,7 +112,7 @@ Every file with its line count (this file excluded):
     195  aerie_host/components/lowering/src/lower/merge.rs
     934  aerie_host/components/lowering/src/lower/meta_c.rs
    1442  aerie_host/components/lowering/src/lower/meta_fill.rs
-   1619  aerie_host/components/lowering/src/lower/mod.rs
+   1631  aerie_host/components/lowering/src/lower/mod.rs
      89  aerie_host/components/lowering/src/lower/peer.rs
     121  aerie_host/components/lowering/src/lower/placed.rs
    2030  aerie_host/components/lowering/src/lower/request.rs
@@ -181,7 +181,7 @@ Every file with its line count (this file excluded):
    1562  aerie_host/replay/src/bin/treplay.rs
     125  aerie_host/replay/src/lib.rs
     209  aerie_host/replay/tests/auto_set.rs
-    629  aerie_host/replay/tests/build_over_libraries.rs
+    628  aerie_host/replay/tests/build_over_libraries.rs
      27  aerie_host/replay/tests/cards_of_both_targets.rs
      13  aerie_host/replay/tests/common/mod.rs
      67  aerie_host/replay/tests/constants.rs
@@ -197,7 +197,9 @@ Every file with its line count (this file excluded):
     474  aerie_host/replay/tests/data/param_cells.json
       1  aerie_host/replay/tests/data/quantity.json
      66  aerie_host/replay/tests/data/regen_broadcast_table_cases.py
+    205  aerie_host/replay/tests/data/regen_typed_calls.py
       1  aerie_host/replay/tests/data/structural_keys.json
+      8  aerie_host/replay/tests/data/typed_calls.jsonl
       8  aerie_host/replay/tests/data/units_small.jsonl
     248  aerie_host/replay/tests/derived.rs
     118  aerie_host/replay/tests/device_build.rs
@@ -213,21 +215,22 @@ Every file with its line count (this file excluded):
     140  aerie_host/replay/tests/hardware_free.rs
     218  aerie_host/replay/tests/host_build.rs
      77  aerie_host/replay/tests/index_form.rs
-     87  aerie_host/replay/tests/link_rules.rs
-     55  aerie_host/replay/tests/live_environment.rs
+     86  aerie_host/replay/tests/link_rules.rs
+     54  aerie_host/replay/tests/live_environment.rs
     189  aerie_host/replay/tests/loop_rules.rs
-    715  aerie_host/replay/tests/meta_c.rs
-    642  aerie_host/replay/tests/own_cards.rs
+    707  aerie_host/replay/tests/meta_c.rs
+    575  aerie_host/replay/tests/own_cards.rs
      54  aerie_host/replay/tests/param_cell.rs
      41  aerie_host/replay/tests/quantity.rs
     347  aerie_host/replay/tests/raise.rs
-    637  aerie_host/replay/tests/set_text.rs
+    615  aerie_host/replay/tests/set_text.rs
     317  aerie_host/replay/tests/stage_records.rs
      72  aerie_host/replay/tests/structural_keys.rs
     251  aerie_host/replay/tests/table.rs
      26  aerie_host/replay/tests/the_defaults_of_an_unset_ask.rs
-    304  aerie_host/replay/tests/tool_side.rs
+    303  aerie_host/replay/tests/tool_side.rs
      47  aerie_host/replay/tests/treplay.rs
+    139  aerie_host/replay/tests/typed/mod.rs
      17  aerie_host/ruff.toml
       2  aerie_host/rustfmt.toml
      17  aerie_host/tools/cc

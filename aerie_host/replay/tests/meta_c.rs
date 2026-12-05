@@ -3,6 +3,7 @@
 //! AERIE_EAGLE_SRC, which names the include root that holds `eagle/door/eg_door.h` and `eagle/door/eg_unit_meta.h` (the tree's and the
 //! installed form); without it each test prints that it skipped and passes.
 mod common;
+mod typed;
 use aerie_lowering::lower::meta_c;
 use aerie_lowering::lower::unit_meta::*;
 use std::path::{Path, PathBuf};
@@ -632,43 +633,34 @@ fn a_shared_object_exports_one_symbol_and_holds_read_only_data() {
     inspect(&out);
 }
 
-/// The kernels the lowered-kernel tests use: recorded calls of different shapes.
-#[cfg(feature = "old-contract")]
-const CALLS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/meta_calls.jsonl");
+/// A shape of lowered kernel, by name, and the test of whether a unit has it.
+type Shape<'a> = (&'a str, &'a dyn Fn(&UnitMeta) -> bool);
 
-#[cfg(feature = "old-contract")]
 #[test]
 fn lowered_kernels_of_every_shape_write_sources_that_compile() {
     let Some(door) = door_dir() else { return };
-    let dir = scratch("kernels");
-    let out = Command::new(env!("CARGO_BIN_EXE_kreplay"))
-        .args(["--emit-meta", CALLS, dir.to_str().unwrap()])
-        .output()
-        .expect("kreplay starts");
-    let lines = String::from_utf8_lossy(&out.stdout).into_owned();
-    assert!(
-        out.status.success(),
-        "{lines}{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let held = |key: &str| {
-        lines
-            .lines()
-            .any(|l| l.contains(&format!(" {key} ")) && !l.contains(&format!(" {key} 0 ")))
-    };
-    for shape in [
-        "stages",
-        "finish",
-        "host_box",
-        "device_box",
-        "team",
-        "image",
-    ] {
-        assert!(held(shape), "no lowered kernel with {shape}:\n{lines}");
+    let dir = scratch("typed_kernels");
+    let mut metas = vec![];
+    for call in typed::calls() {
+        let answer = typed::lowered(&call, &[], true);
+        std::fs::write(dir.join(format!("{}.c", call.name)), &answer.meta_source)
+            .expect("the source");
+        metas.extend(answer.units.into_iter().map(|unit| unit.meta));
+    }
+    let shapes: [Shape; 6] = [
+        ("stages", &|m| !m.stages.is_empty()),
+        ("finish", &|m| m.finish.is_some()),
+        ("host_box", &|m| m.launch.host_box.is_some()),
+        ("device_box", &|m| m.launch.device_box.is_some()),
+        ("team", &|m| m.stages.iter().any(|s| s.team.is_some())),
+        ("image", &|m| m.device_image.is_some()),
+    ];
+    for (shape, held) in shapes {
+        assert!(metas.iter().any(held), "no lowered kernel with {shape}");
     }
     assert!(
-        lines.lines().all(|l| l.contains(" companions 0 ")),
-        "a companion is not computed yet:\n{lines}"
+        metas.iter().all(|m| m.body.companions.is_empty()),
+        "a companion is not computed yet"
     );
     let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
         .unwrap()
@@ -683,7 +675,7 @@ fn lowered_kernels_of_every_shape_write_sources_that_compile() {
     let staged = std::fs::read_to_string(
         files
             .iter()
-            .find(|f| f.to_string_lossy().contains("ev_untimed"))
+            .find(|f| f.to_string_lossy().contains("event_untimed"))
             .unwrap(),
     )
     .unwrap();

@@ -1,7 +1,6 @@
 //! A build over the host and the device library: the device library leads and states a record, the host library lowers to it, and
 //! `merge` joins the two answers. A library's texts do not change with the other's presence, a companion refuses a cut it cannot
 //! meet, the answer states the steps table and the dispatch costs of its target, and a reserved kernel name is refused.
-#![cfg(feature = "old-contract")]
 mod fakes;
 use aerie_lowering::backend::Backend;
 use aerie_lowering::lower::request::{KernelAnswer, KernelRequest, LaneAxis};

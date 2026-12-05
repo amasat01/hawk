@@ -1,9 +1,9 @@
-//! The set text: one C++ text for the units of one or several answers built into one library. The answers come from the recorded calls
-//! of `tests/data/meta_calls.jsonl`, lowered by `kreplay --emit-meta`, once asking for the texts of a single kernel (the exports block
-//! in the first text) and once for the texts of a set (no block anywhere). The compile and link legs need the aether tree beside the
-//! clones, `EAGLE_ROOT` and `AERIE_EAGLE_SRC`, and a system C++ compiler; each prints that it skipped when one is absent.
-#![cfg(feature = "old-contract")]
+//! The set text: one C++ text for the units of one or several answers built into one library. The answers come from the kernels of
+//! `tests/data/typed_calls.jsonl`, lowered once asking for the texts of a single kernel (the exports block in the first text) and
+//! once for the texts of a set (no block anywhere). The compile and link legs need the aether tree beside the clones,
+//! `EAGLE_ROOT` and `AERIE_EAGLE_SRC`, and a system C++ compiler; each prints that it skipped when one is absent.
 mod common;
+mod typed;
 use aerie_lowering::lower::request::KernelAnswer;
 use aerie_lowering::lower::unit_meta::Wire;
 use aerie_lowering::lower::{set_text, SET_HEADERS};
@@ -11,47 +11,25 @@ use aether_writers::contract::types::Exports;
 use aether_writers::contract::Json;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::OnceLock;
 
-/// The recorded calls the answers are lowered from.
-const CALLS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/meta_calls.jsonl");
-
-/// The three kernels of the set tests, as the folder of answers names them: a plain kernel, a split kernel (two stage units and one
-/// that lists them) and an events kernel. All three are in double precision; the recorded calls hold no small single-precision kernel.
+/// The three kernels of the set tests, as the fixture names them: a plain kernel, a split kernel (two stage units and one that
+/// lists them) and an events kernel. All three are in double precision; the fixture holds no small single-precision kernel.
 const KERNELS: [&str; 3] = [
-    "73898.101_square_host",
-    "81812.2_scaled_host",
-    "83645.104_ev_untimed_host",
+    "square_over_c_host",
+    "scaled_sum_host",
+    "event_untimed_host",
 ];
 
-/// A recorded device kernel.
-const DEVICE_KERNEL: &str = "80036.18__matrix_cuda";
-
-/// The folder of answers, written once by the replay tool.
-fn answers_dir() -> &'static Path {
-    static DIR: OnceLock<PathBuf> = OnceLock::new();
-    DIR.get_or_init(|| {
-        let dir = std::env::temp_dir().join("aerie_set_text_answers");
-        let _ = std::fs::remove_dir_all(&dir);
-        let out = Command::new(env!("CARGO_BIN_EXE_kreplay"))
-            .args(["--emit-meta", CALLS, dir.to_str().unwrap(), "--emit-set"])
-            .output()
-            .expect("kreplay starts");
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        dir
-    })
-}
+/// A device kernel of the fixture.
+const DEVICE_KERNEL: &str = "matrix_item_device";
 
 /// The answer of a kernel; `set` is the one asked for the texts of a set.
 fn answer(kernel: &str, set: bool) -> KernelAnswer {
-    let suffix = if set { "_set" } else { "" };
-    let text = std::fs::read_to_string(answers_dir().join(format!("{kernel}{suffix}.json")))
-        .expect("an answer");
-    KernelAnswer::from_json(&text).expect("the answer reads")
+    let call = typed::calls()
+        .into_iter()
+        .find(|call| call.name == kernel)
+        .expect("a kernel of the fixture");
+    typed::lowered(&call, &[], !set)
 }
 
 /// The input of the set text over the units of the answers, in order.
@@ -566,7 +544,7 @@ fn images_embedded_by_the_recipe_are_read_back_byte_for_byte_through_the_symbols
         "linux"
     };
     let dir = scratch("embed");
-    let units = ["80036.18__matrix_cuda", "81814.4_kg_fwd_cuda"];
+    let units = ["matrix_item_device", "forward_edges_device"];
     let answers: Vec<KernelAnswer> = units.iter().map(|k| answer(k, true)).collect();
     let mut objects = vec![];
     for (at, unit) in answers.iter().flat_map(|a| &a.units).enumerate() {
