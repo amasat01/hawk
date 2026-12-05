@@ -228,20 +228,11 @@ Every file with its line count (this file excluded):
      26  aerie_host/replay/tests/the_defaults_of_an_unset_ask.rs
     304  aerie_host/replay/tests/tool_side.rs
      47  aerie_host/replay/tests/treplay.rs
-     19  aerie_host/ruff.toml
+     17  aerie_host/ruff.toml
       2  aerie_host/rustfmt.toml
      17  aerie_host/tools/cc
-    134  aerie_host/tools/cost_host.py
     138  aerie_host/tools/device_argv_old.py
     254  aerie_host/tools/host_argv_old.py
-    630  aerie_host/tools/host_plugin.py
-    988  aerie_host/tools/kroute.py
-    101  aerie_host/tools/merge_host.py
-    419  aerie_host/tools/merge_text.py
-     35  aerie_host/tools/run_eagle_text.sh
-     23  aerie_host/tools/run_host.sh
-     38  aerie_host/tools/run_host_eagle.sh
-     60  aerie_host/tools/test_host_axpb.py
      21  pair/83638.32_ss_bcast_host.c
     137  pair/83638.32_ss_bcast_host.cpp
       5  pair/README.txt
