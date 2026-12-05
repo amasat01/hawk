@@ -8,7 +8,8 @@
 //! compared is that both refuse, not their words, which are each side's own.
 use aether_writers::contract::{Contract, Json};
 
-/// The recorded old behaviour, one JSON line for each combination.
+/// The recorded old behaviour, one JSON line for each combination: fixed reference data of the build rules, which no tool of this
+/// tree writes again.
 const RECORDED: &str = include_str!("data/device_argv_old.jsonl");
 
 /// The element list under a key of a record.

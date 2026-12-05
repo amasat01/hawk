@@ -647,21 +647,18 @@ fn lowered_kernels_of_every_shape_write_sources_that_compile() {
             .expect("the source");
         metas.extend(answer.units.into_iter().map(|unit| unit.meta));
     }
-    let shapes: [Shape; 6] = [
+    let shapes: [Shape; 7] = [
         ("stages", &|m| !m.stages.is_empty()),
         ("finish", &|m| m.finish.is_some()),
         ("host_box", &|m| m.launch.host_box.is_some()),
         ("device_box", &|m| m.launch.device_box.is_some()),
         ("team", &|m| m.stages.iter().any(|s| s.team.is_some())),
         ("image", &|m| m.device_image.is_some()),
+        ("companion", &|m| !m.body.companions.is_empty()),
     ];
     for (shape, held) in shapes {
         assert!(metas.iter().any(held), "no lowered kernel with {shape}");
     }
-    assert!(
-        metas.iter().all(|m| m.body.companions.is_empty()),
-        "a companion is not computed yet"
-    );
     let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
         .unwrap()
         .map(|e| e.unwrap().path())

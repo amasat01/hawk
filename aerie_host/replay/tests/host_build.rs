@@ -13,7 +13,8 @@
 //! facts question too. Nothing is adjusted: a difference is printed and fails the test.
 use aether_writers::contract::{Contract, Json};
 
-/// The recorded old argv, one JSON line for each combination.
+/// The recorded old argv, one JSON line for each combination: fixed reference data of the build rules, which no tool of this tree
+/// writes again.
 const RECORDED: &str = include_str!("data/host_argv_old.jsonl");
 
 /// The element list under a key of a record.

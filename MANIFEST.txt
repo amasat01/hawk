@@ -4,7 +4,7 @@ Every file with its line count (this file excluded):
      12  aerie_host/.clang-format
       8  aerie_host/.clang-tidy
       5  aerie_host/.gitignore
-    130  aerie_host/Cargo.lock
+    120  aerie_host/Cargo.lock
       8  aerie_host/Cargo.toml
      12  aerie_host/Makefile
      23  aerie_host/aerie_cpu/Cargo.toml
@@ -84,7 +84,7 @@ Every file with its line count (this file excluded):
      26  aerie_host/ci/dist.sh
      42  aerie_host/ci/export_rules.sh
      53  aerie_host/ci/export_rules_test.sh
-    279  aerie_host/ci/gate.sh
+    252  aerie_host/ci/gate.sh
      43  aerie_host/ci/headers.sh
      38  aerie_host/ci/prepare_headers.sh
      25  aerie_host/ci/version.sh
@@ -171,71 +171,45 @@ Every file with its line count (this file excluded):
      30  aerie_host/components/toolkit/tests/state.rs
      34  aerie_host/components/toolkit/tests/state_damaged.rs
     219  aerie_host/components/toolkit/tests/store_races.rs
-     33  aerie_host/corpus_accepted.tsv
     255  aerie_host/include/aerie.h
     475  aerie_host/loader/loader.c
-     32  aerie_host/replay/Cargo.toml
-   3573  aerie_host/replay/src/bin/kreplay.rs
-   1235  aerie_host/replay/src/bin/kreplay/derived.rs
-   1321  aerie_host/replay/src/bin/kreplay/meta.rs
-   1562  aerie_host/replay/src/bin/treplay.rs
+     14  aerie_host/replay/Cargo.toml
     125  aerie_host/replay/src/lib.rs
-    209  aerie_host/replay/tests/auto_set.rs
     628  aerie_host/replay/tests/build_over_libraries.rs
      27  aerie_host/replay/tests/cards_of_both_targets.rs
      13  aerie_host/replay/tests/common/mod.rs
-     67  aerie_host/replay/tests/constants.rs
+     40  aerie_host/replay/tests/constants.rs
      87  aerie_host/replay/tests/data/broadcast_table_cases.json
-      9  aerie_host/replay/tests/data/compensates.json
      68  aerie_host/replay/tests/data/constants.json
     720  aerie_host/replay/tests/data/device_argv_old.jsonl
-      1  aerie_host/replay/tests/data/feathers.json
    7808  aerie_host/replay/tests/data/host_argv_old.jsonl
-      1  aerie_host/replay/tests/data/index_forms.json
-    155  aerie_host/replay/tests/data/loop_rules_oracle.jsonl
-      7  aerie_host/replay/tests/data/meta_calls.jsonl
-    474  aerie_host/replay/tests/data/param_cells.json
       1  aerie_host/replay/tests/data/quantity.json
      66  aerie_host/replay/tests/data/regen_broadcast_table_cases.py
-    205  aerie_host/replay/tests/data/regen_typed_calls.py
-      1  aerie_host/replay/tests/data/structural_keys.json
-      8  aerie_host/replay/tests/data/typed_calls.jsonl
-      8  aerie_host/replay/tests/data/units_small.jsonl
-    248  aerie_host/replay/tests/derived.rs
-    118  aerie_host/replay/tests/device_build.rs
+    394  aerie_host/replay/tests/data/regen_typed_calls.py
+     23  aerie_host/replay/tests/data/typed_calls.jsonl
+    130  aerie_host/replay/tests/derived_records.rs
+    119  aerie_host/replay/tests/device_build.rs
     182  aerie_host/replay/tests/device_link.rs
-    193  aerie_host/replay/tests/dispatch_k.rs
-     76  aerie_host/replay/tests/events.rs
     616  aerie_host/replay/tests/facts.rs
      75  aerie_host/replay/tests/facts_numbers.rs
-     49  aerie_host/replay/tests/facts_oracle.rs
      48  aerie_host/replay/tests/fakes/mod.rs
-     62  aerie_host/replay/tests/feathers.rs
-     47  aerie_host/replay/tests/gemm_corpus.rs
     140  aerie_host/replay/tests/hardware_free.rs
-    218  aerie_host/replay/tests/host_build.rs
-     77  aerie_host/replay/tests/index_form.rs
+    219  aerie_host/replay/tests/host_build.rs
      86  aerie_host/replay/tests/link_rules.rs
      54  aerie_host/replay/tests/live_environment.rs
-    189  aerie_host/replay/tests/loop_rules.rs
-    707  aerie_host/replay/tests/meta_c.rs
+    704  aerie_host/replay/tests/meta_c.rs
     575  aerie_host/replay/tests/own_cards.rs
-     54  aerie_host/replay/tests/param_cell.rs
      41  aerie_host/replay/tests/quantity.rs
     347  aerie_host/replay/tests/raise.rs
-    615  aerie_host/replay/tests/set_text.rs
-    317  aerie_host/replay/tests/stage_records.rs
-     72  aerie_host/replay/tests/structural_keys.rs
-    251  aerie_host/replay/tests/table.rs
+    638  aerie_host/replay/tests/set_text.rs
+    247  aerie_host/replay/tests/table.rs
      26  aerie_host/replay/tests/the_defaults_of_an_unset_ask.rs
     303  aerie_host/replay/tests/tool_side.rs
-     47  aerie_host/replay/tests/treplay.rs
     139  aerie_host/replay/tests/typed/mod.rs
+    314  aerie_host/replay/tests/unit_records.rs
      17  aerie_host/ruff.toml
       2  aerie_host/rustfmt.toml
      17  aerie_host/tools/cc
-    138  aerie_host/tools/device_argv_old.py
-    254  aerie_host/tools/host_argv_old.py
      21  pair/83638.32_ss_bcast_host.c
     137  pair/83638.32_ss_bcast_host.cpp
       5  pair/README.txt

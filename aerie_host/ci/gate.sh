@@ -1,6 +1,6 @@
 #!/bin/sh
 # The gate of the AERIE libraries (components/lowering, aerie_cpu, aerie_cuda) and the tools that prove them. Usage: sh ci/gate.sh [leg ...]   (no argument: every leg, in this order)
-#   fmt clippy test exports binding floor abi wheels ruff cformat tidy replay words
+#   fmt clippy test exports binding floor abi wheels ruff cformat tidy words
 # Environment: PYTHON (the interpreter the binding is built for; the binding leg is red without it), AERIE_EAGLE_SRC (the eagle source root; every leg that builds is red without it), CXX (the C++ compiler of the cpu library's runtime), CLANG_TIDY (the clang-tidy
 # program; the tidy leg is RED without it), the cformat leg skips, saying so, unless clang-format is major version 23, PYTHON_FLOOR and FLOOR_INCLUDE (a Python 3.12 interpreter with NumPy and its headers; the floor leg
 # skips, saying so, when the interpreter is absent; the default is the macOS command line tools' one). The siblings ../raptor and ../aether are inputs (RAPTOR names the first);
@@ -52,19 +52,17 @@ leg_clippy() {
   build_env || return 1
   cargo clippy --release -j "$JOBS" --workspace --all-targets -- -D warnings >"$out" 2>&1
   rc=$?
-  cargo clippy --release -j "$JOBS" --workspace --all-targets --features aerie_replay/old-contract -- -D warnings >>"$out" 2>&1
-  rc2=$?; [ $rc -ne 0 ] || rc=$rc2
   grep -E "^(warning|error)" "$out" | sort | uniq -c | sort -rn | head -8
-  n=$(git ls-files | grep -c '\.rs$'); echo "examined: clippy over $n rust files, default features and old-contract, warnings denied"
+  n=$(git ls-files | grep -c '\.rs$'); echo "examined: clippy over $n rust files, warnings denied"
   [ $rc -eq 0 ] || { echo "RED: clippy"; return 1; }; need clippy "$n"
 }
 
-# Every test file is compiled in (the old-contract feature) and must contribute tests: a file that contributes none is red. A test that
+# Every test file must contribute tests: a file that contributes none is red. A test that
 # checks nothing says so with one `skipped: <test>: <reason> [<variable>]` line (tests/common/mod.rs); the count is shown, and a skip on a
 # variable that is set in this environment (stated but not honoured) is red.
 leg_test() {
   build_env || return 1
-  cargo test --release -j "$JOBS" --workspace --features aerie_replay/old-contract --no-fail-fast -- --nocapture >"$out" 2>&1
+  cargo test --release -j "$JOBS" --workspace --no-fail-fast -- --nocapture >"$out" 2>&1
   rc=$?; n=$(passed); grep -E "FAILED|panicked|^error" "$out" | head -5
   per_file=$(awk '/^ *Running tests\// { name = $2 } /^running [0-9]+ tests?$/ && name != "" { print name, $2; name = "" }' "$out")
   files=; empty=
@@ -150,7 +148,7 @@ leg_abi() {
   defs=$(git ls-files include loader components aerie_cpu aerie_cuda replay binding | xargs grep -E '^[ \t]*#[ \t]*define[ \t]+OB_ABI[ \t]' 2>/dev/null | wc -l | tr -d ' ')
   echo "examined: $defs definition(s) of OB_ABI (include/aerie.h is the one source)"
   [ "$defs" -eq 1 ] || { echo "RED: OB_ABI is defined $defs times"; return 1; }
-  cargo test --release -j "$JOBS" -p aerie_replay --features old-contract --test table >"$out" 2>&1; rc=$?; n=$(passed)
+  cargo test --release -j "$JOBS" -p aerie_replay --test table >"$out" 2>&1; rc=$?; n=$(passed)
   echo "examined: the table test, $n passed (header define equals the library's entry table abi)"
   [ $rc -eq 0 ] || { grep -E "FAILED|panicked|^error" "$out" | head -3; echo "RED: table test"; return 1; }; need abi "$n"
 }
@@ -222,31 +220,6 @@ leg_tidy() {
     || { grep -E "error|warning" "$out" | head -5; echo "RED: clang-tidy"; return 1; }
 }
 
-# the recorded small file replays through the writers end to end: every unit is written and none differs from its recording
-leg_replay() {
-  build_env || return 1
-  cargo run --release -j "$JOBS" -p aerie_replay --features old-contract --bin treplay -- replay/tests/data/units_small.jsonl --target host >"$out" 2>&1 \
-    || { tail -5 "$out"; echo "RED: treplay"; return 1; }
-  line=$(grep -E '^text identical \(whole path\)' "$out" | head -1)
-  echo "examined: $line"
-  n=$(echo "$line" | sed -E 's/^[^0-9]*([0-9]+) \/ ([0-9]+).*written but different ([0-9]+).*$/\1 \2 \3/')
-  set -- $n
-  [ "$#" -eq 3 ] && [ "$1" -gt 0 ] && [ "$1" -eq "$2" ] && [ "$3" -eq 0 ] \
-    && grep -q '^body written but different 0$' "$out" && grep -q '^render errors 0$' "$out" \
-    || { grep -E 'different|errors|refused' "$out" | head -5; echo "RED: a unit was not written or differs from its recording"; return 1; }
-
-  oracle
-}
-
-# the facts oracle: every recorded host unit's machine record equals the facts answer for the machine its recording states
-# (it reads recordings of the old shape, so it needs the old-contract feature); skipped, with a line saying so, when no recording is found
-oracle() {
-  cargo test --release -j "$JOBS" -p aerie_replay --features old-contract --test facts_oracle -- --nocapture >"$out" 2>&1 \
-    || { grep -E "FAILED|panicked|^error" "$out" | head -3; echo "RED: facts oracle"; return 1; }
-  if grep -q "skipped: .*no recording" "$out"; then grep -o "skipped: .*no recording.*" "$out" | head -1; return 0; fi
-  echo "examined: facts oracle, $(passed) test passed"; need oracle "$(passed)"
-}
-
 # The base crates name no backend: no file of components/lowering, components/toolkit or components/manifest holds a word of
 # ci/base_words.txt (the rule of matching and the one accepted token are stated in that file).
 leg_words() {
@@ -264,7 +237,7 @@ leg_words() {
   [ "$hits" -eq 0 ] || { head -8 "$out.hits"; echo "RED: the base names a backend"; return 1; }
 }
 
-legs=${*:-fmt clippy test exports binding floor abi wheels ruff cformat tidy replay words}
+legs=${*:-fmt clippy test exports binding floor abi wheels ruff cformat tidy words}
 # a leg that skipped has proven nothing: it is listed as SKIPPED, never as green
 green=; red=; skipped=
 for l in $legs; do

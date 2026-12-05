@@ -5,7 +5,7 @@
 mod common;
 mod typed;
 use aerie_lowering::lower::request::KernelAnswer;
-use aerie_lowering::lower::unit_meta::Wire;
+use aerie_lowering::lower::unit_meta::{DerivedRole, Wire};
 use aerie_lowering::lower::{set_text, SET_HEADERS};
 use aether_writers::contract::types::Exports;
 use aether_writers::contract::Json;
@@ -288,6 +288,29 @@ fn the_text_over_three_kernels_has_one_block_and_one_record_and_compiles() {
     assert_eq!(count("eg_unit_library_meta(void)"), 1);
     let Some(tools) = Tools::found() else { return };
     let dir = scratch("compile");
+    std::fs::write(dir.join("set.cpp"), &text).unwrap();
+    tools.object(&dir.join("set.cpp"), &dir.join("set.o"), true);
+}
+
+#[test]
+fn a_recordable_kernels_primal_taping_twin_and_reverse_unit_are_one_table_with_one_block_and_one_record(
+) {
+    let derived = answer("pend_recorded_host", true);
+    let roles: Vec<Option<DerivedRole>> = derived
+        .units
+        .iter()
+        .map(|u| u.meta.derived.as_ref().map(|d| d.role))
+        .collect();
+    assert_eq!(
+        roles,
+        [None, Some(DerivedRole::Tape), Some(DerivedRole::StepVjp)]
+    );
+    let text = set_text(&input(&[&derived])).expect("the set text");
+    let count = |needle: &str| text.matches(needle).count();
+    assert_eq!(count("const char eagle_abi_tag[]"), 1);
+    assert_eq!(count("eg_unit_library_meta(void)"), 1);
+    let Some(tools) = Tools::found() else { return };
+    let dir = scratch("derived");
     std::fs::write(dir.join("set.cpp"), &text).unwrap();
     tools.object(&dir.join("set.cpp"), &dir.join("set.o"), true);
 }

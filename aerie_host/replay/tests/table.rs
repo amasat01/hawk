@@ -67,11 +67,7 @@ fn table_forwards_and_identifies(t: &AerieV1, name: &str) {
         unsafe { CStr::from_ptr((t.last_error)(c)) }
             .to_str()
             .unwrap(),
-        if cfg!(feature = "old-contract") {
-            "not in this build: an unknown call form"
-        } else {
-            "not in this build: an old-shape contract (a typed contract carries \"v\")"
-        }
+        "not in this build: an old-shape contract (a typed contract carries \"v\")"
     );
     // SAFETY: `c` came from this table's `ctx_new` and is freed once.
     unsafe { (t.ctx_free)(c) };

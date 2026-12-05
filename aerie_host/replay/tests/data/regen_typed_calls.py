@@ -11,7 +11,11 @@ sets `exports_block` to true.
 
 The kernels cover what the tests that read the file need: a plain kernel under a lane broadcast, a
 split kernel, an events kernel, a sum over every lane, an ordered sum over rows, a chain of four
-kernels, and a mutable matrix and an index-lane kernel on the device.
+kernels, and a mutable matrix and an index-lane kernel on the device. Further kernels state one
+property each of the units the lowering writes: the stages of a split kernel (a mean and a standard
+score, a centred vector), the block sums of a key, a sorted index, a dense contraction, an automatic
+dispatch group (static and state-dependent selector, and inside a fused loop on both targets) and
+a segmented one whose branch units place wide values.
 
 Regenerate when the request format changes, from a folder that holds no Python module named like the
 standard library, with the front end and the built libraries it loads on the path: `python
@@ -36,6 +40,8 @@ from hawk import (
     Mutable,
     Param,
     Scalar,
+    Sorted,
+    Staged,
     Table,
     Terminated,
     Vector,
@@ -48,6 +54,12 @@ from hawk.build_settings import BuildSettings
 from hawk.trace.kernel import Kernel
 
 DATA = pathlib.Path(__file__).with_name("typed_calls.jsonl")
+#: The lines whose request asks for the units of the segmented form of an automatic group beside
+#: the fused unit.
+ASKS_SEGMENTED_SET = ("mix_auto_set_host",)
+#: The lines built recordable: the taping twin and the reverse unit of the kernel go in the
+#: request beside it.
+RECORDED = ("pend_recorded_host", "timed_recorded_host")
 #: The members of a request that state the machine of the run that wrote it.
 MACHINE_MEMBERS = ("machine", "reserved_names")
 
@@ -147,6 +159,163 @@ def square_over_c() -> Kernel:
     return _broadcast.twin(square_lanes, {"x": kept})
 
 
+@kernel
+def standard(x: Scalar, mu: Mutable[Scalar], z: Mutable[Scalar], t: Mutable[Scalar]):
+    mu = hawk.mean(x)
+    v = hawk.mean((x - mu) * (x - mu))
+    z = (x - mu) / m.sqrt(v)
+    t = hawk.sum(z * z)
+
+
+@kernel
+def centred(x: Scalar, z: Mutable[Vector[3]]):
+    v = m.vec(x, x * x, 2.0 * x)
+    z = v - hawk.mean(v)
+
+
+BLOCK = 8
+
+
+@kernel
+def gram(lane: Grid["key", "row":BLOCK], j: Vector[BLOCK]) -> Matrix[BLOCK, BLOCK]:
+    return hawk.sum(m.outer(j, j), over="row")
+
+
+@kernel
+def grad(lane: Grid["key", "row":BLOCK], j: Vector[BLOCK], r: Scalar) -> Vector[BLOCK]:
+    return hawk.sum(j * r, over="row")
+
+
+SEGMENTS = 5
+
+
+@kernel
+def by_segment(x: Scalar, seg: Sorted[Index], acc: Mutable["segment":SEGMENTS]):
+    hawk.scatter(acc)[seg] += x
+
+
+CONTRACT_ROWS, CONTRACT_OUT, CONTRACT_BATCH = 4, 3, 5
+
+
+@kernel
+def spline_contract(
+    w_fold: Table["row":CONTRACT_ROWS, "neuron":CONTRACT_OUT],
+    feat: Staged[Vector[CONTRACT_ROWS], CONTRACT_BATCH],
+    y: Mutable[Scalar],
+):
+    sample, unit = m.split_index(CONTRACT_OUT)
+    total = 0.0
+    for r in range(CONTRACT_ROWS):
+        total = total + w_fold.at(row=r, neuron=unit) * feat.at(plane=r, sample=sample)
+    y = total
+
+
+BRANCHES = 3
+
+
+def _branches(bs):
+    return [bs[j] * (j + 1.0) for j in range(BRANCHES)]
+
+
+@kernel(steps=1)
+def mix_auto(k: Index, bs: Vector[BRANCHES], terminated: Terminated, y: Mutable[Scalar]):
+    y = m.dispatch(k, _branches(bs), strategy="auto")
+
+
+@kernel(steps=1)
+def mix_state(k: Mutable[Index], bs: Vector[BRANCHES], y: Mutable[Scalar]):
+    y = m.dispatch(k, _branches(bs), strategy="segmented")
+    k = k * 1
+
+
+def _scaled_branches(bs, scale):
+    return [b * scale for b in _branches(bs)]
+
+
+@kernel
+def walker(k: Index, bs: Vector[BRANCHES], terminated: Terminated, x: Mutable[Scalar]):
+    # the branches read the carried x, so the dispatch is evaluated on every trip
+    x = x + m.dispatch(k, _scaled_branches(bs, 1.0 + 1e-3 * x), strategy="auto")
+    terminated = x > 1e9
+
+
+STEPS_PER_RECORD = 8
+
+
+@kernel(steps=1)
+def pend(
+    dt: Param,
+    c: Param,
+    t_final: Scalar,
+    terminated: Terminated,
+    x: Mutable[Scalar],
+    v: Mutable[Scalar],
+    t: Mutable[Scalar],
+):
+    a = -m.sin(x) - c * v * v
+    vn = v + dt * a
+    x = x + dt * v
+    v = vn
+    tn = t + dt
+    t = tn
+    terminated = tn >= t_final
+
+
+@kernel(steps=1, time="t", time_step="dt")
+def timed(
+    dt: Param,
+    c: Param,
+    t_final: Scalar,
+    terminated: Terminated,
+    x: Mutable[Scalar],
+    v: Mutable[Scalar],
+    t: Mutable[Scalar],
+):
+    a = -m.sin(x) - c * v * v + 0.2 * m.sin(t)
+    vn = v + dt * a
+    x = x + dt * v
+    v = vn
+    tn = t + dt
+    t = tn
+    terminated = tn >= t_final
+
+
+WIDE = 512
+SEGMENT_STEPS = 8.0
+
+
+def _wide_zeros(n):
+    return m.vec([0.0 for _ in range(n)])
+
+
+def _mask_vec(tbl, n):
+    return m.vec([tbl.at(i) for i in range(n)])
+
+
+@kernel
+def fill_mask_seg(
+    k: Mutable[Index],
+    a: Scalar,
+    swg: Table["i":WIDE],
+    terminated: Terminated,
+    c: Mutable[Scalar],
+    bf: Mutable[Vector[WIDE]],
+):
+    r = _wide_zeros(WIDE)
+    for j in range(WIDE):
+        r[j] = a * (j + 1.5)
+    bf = r * _mask_vec(swg, WIDE) + m.dispatch(k, [0.0, 1.0, 2.0], strategy="auto")
+    k = m.select(k > 99, k - 1, k)
+    cn = c + 1.0
+    c = cn
+    terminated = cn >= SEGMENT_STEPS
+
+
+def segmented(one: Kernel) -> Kernel:
+    """`one` with its one dispatch group built as the segmented form (branch and classify units)."""
+    return hawk.resolve_dispatch(one, {"dispatch0": "segmented"})
+
+
 def calls() -> list:
     """`(name, kernel, target, settings)` of each line, in file order."""
     thread_form = BuildSettings(wide_form="thread")
@@ -164,6 +333,21 @@ def calls() -> list:
             "host",
             None,
         ),
+        ("standard_host", standard, "host", None),
+        ("centred_host", centred, "host", None),
+        ("gram_host", gram, "host", BuildSettings(linalg_form="team")),
+        ("grad_host", grad, "host", BuildSettings(linalg_form="team")),
+        ("by_segment_host", by_segment, "host", None),
+        ("spline_contract_host", spline_contract, "host", None),
+        ("mix_auto_host", mix_auto, "host", None),
+        ("mix_auto_set_host", mix_auto, "host", None),
+        ("mix_segmented_host", segmented(mix_auto), "host", None),
+        ("mix_state_host", mix_state, "host", None),
+        ("walker_host", walker, "host", None),
+        ("walker_device", walker, "cuda", None),
+        ("fill_mask_seg_device", segmented(fill_mask_seg), "cuda", None),
+        ("pend_recorded_host", pend, "host", None),
+        ("timed_recorded_host", timed, "host", None),
     ]
 
 
@@ -192,11 +376,16 @@ def written(name: str, one, target: str, settings) -> dict:
                 root=pathlib.Path(root),
                 sizes=None,
                 tools_needed=False,
+                recordings=bundle._recordings(
+                    [one], STEPS_PER_RECORD if name in RECORDED else None
+                ),
             )
     finally:
         backends.Backend.lower = ask
     (call,) = seen
     call["request"] = {k: v for k, v in call["request"].items() if k not in MACHINE_MEMBERS}
+    if name in ASKS_SEGMENTED_SET:
+        call["request"].setdefault("settings", {})["auto_segmented_set"] = True
     return call
 
 

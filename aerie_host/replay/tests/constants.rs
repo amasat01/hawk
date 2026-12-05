@@ -1,9 +1,6 @@
-//! The constants and the contract rule the core owns equal the values of the old Python package. The oracle is
-//! `tests/data/constants.json` and `tests/data/compensates.json`, written by raptor's
+//! The constants the core owns equal the values the front end imports. The oracle is `tests/data/constants.json`, written by raptor's
 //! `rs/support/tests/tools/gen_data_oracle.py` from `raptor.ir`.
 use raptor_ir::consts::names;
-#[cfg(feature = "old-contract")]
-use raptor_support::migrate::update_fields;
 use rcore::json::{self, J};
 use std::fs;
 
@@ -40,28 +37,4 @@ fn every_constant_the_front_end_imports_equals_the_old_python_value() {
 fn the_sample_sum_companion_suffix_is_its_own_constant_beside_the_keyed_one() {
     assert_eq!(names("SAMPLE_SUM_COMP_SUFFIX"), Some(vec!["_comp"]));
     assert_eq!(names("COMPANION_SUFFIX"), Some(vec!["_c"]));
-}
-
-/// Whether an accumulate the migration makes of an old contract commits through a companion plane: an add under the compensated
-/// summation.
-#[cfg(feature = "old-contract")]
-fn commits_through_companion(contract: &str) -> bool {
-    let (op, summation, _) = update_fields(true, contract);
-    op == "add" && summation == "compensated"
-}
-
-#[cfg(feature = "old-contract")]
-#[test]
-fn the_update_a_contract_migrates_to_compensates_as_the_old_python_answer_for_every_contract_and_an_unknown_text(
-) {
-    let all = oracle("compensates.json");
-    let rows = all.obj();
-    assert_eq!(rows.len(), 7);
-    for (contract, want) in rows {
-        assert_eq!(
-            commits_through_companion(contract),
-            matches!(want, J::Bool(true)),
-            "{contract}"
-        );
-    }
 }

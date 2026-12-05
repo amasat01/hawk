@@ -1,5 +1,5 @@
-//! What the replay tools and their tests share: the folders of the two libraries' shipped data documents. The tools link both
-//! libraries as plain crates and send each request to the library of its target.
+//! What the tests of the two libraries share: the folders of their shipped data documents. The tests link both libraries as plain
+//! crates and send each request to the library of its target.
 use aerie_lowering::Backend;
 use aether_writers::contract::types::Target;
 

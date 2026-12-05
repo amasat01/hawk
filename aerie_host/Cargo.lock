@@ -74,7 +74,6 @@ dependencies = [
  "aerie_lowering",
  "aether_writers",
  "raptor_ir",
- "raptor_support",
  "raptor_wings",
  "rcore",
 ]
@@ -98,15 +97,6 @@ version = "0.0.1"
 name = "raptor_ir"
 version = "0.0.1"
 dependencies = [
- "rcore",
-]
-
-[[package]]
-name = "raptor_support"
-version = "0.0.1"
-dependencies = [
- "raptor_ir",
- "raptor_wings",
  "rcore",
 ]
 
