@@ -1031,7 +1031,8 @@ def _reverse_graph(graph: Graph, cotangents: dict, wrt, strict: bool, loose: tup
     door, store, temporary = graph._door, graph._store, []
     try:
         seeds = []
-        read_at = next(p.view for p in planes)    # the planes of a graph live in one place
+        # the planes of a graph live in one place; a graph of programs alone has only the arrays the caller names
+        read_at = next(p.view for p in (*planes, *inputs.values()))
         maker = _place.Maker(door, _place.device_of(read_at), read_at)
         for key, array in cotangents.items():
             plane = _resolve(key, planes, values, "cotangent")
