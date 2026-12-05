@@ -86,6 +86,7 @@ Releases after 0.6.5 are on [GitHub](https://github.com/amasat01/hawk/releases):
 
 ### Fixed
 
+- **A kernel after a host step on a device reads what the step wrote.** Work the step queued with its array library, forward or reverse, is now ordered before what follows in the graph; the host does not wait for it.
 - The release no longer waits for packages that only an optional extra needs. hawk's `test` extra and eagle's `torch` and `jax` extras name each other, so each release waited for the other and neither was published.
 
 ## 0.7.5 (2026-11-10)

@@ -101,6 +101,56 @@ def test_a_device_graph_records_over_arrays_no_launch_holds():
     cupy.testing.assert_allclose(z, 2.0 * x, rtol=1e-14)
 
 
+def slowly(cupy, array):
+    """``array``'s values, queued behind enough work on the card that a read which does not wait finds the old ones."""
+    busy = array
+    for _ in range(60):
+        busy = cupy.sin(busy)
+    return array + 0.0 * busy
+
+
+@pytest.mark.gpu
+def test_a_kernel_after_a_device_step_reads_what_the_step_wrote():
+    cupy = pytest.importorskip("cupy")
+    n = 1 << 22
+    x, y, z = cupy.zeros(n), cupy.zeros(n), cupy.zeros(n)
+
+    @hawk.host_step
+    def late(x, y: Mutable):
+        y[...] = slowly(cupy, x)
+
+    graph = hawk.Graph().add(late(x=x, y=y)).add(hawk.deploy(grow).bind(x=y, y=z)).build()
+    for value in (1.0, 2.0, 3.0):
+        x[:], z[:] = value, 0.0
+        cupy.cuda.get_current_stream().synchronize()
+        graph.launch()
+        hawk.synchronize()
+        cupy.testing.assert_array_equal(z, cupy.full(n, value))
+
+
+@pytest.mark.gpu
+def test_a_reverse_kernel_after_a_device_reverse_step_reads_what_it_wrote():
+    cupy = pytest.importorskip("cupy")
+    n = 1 << 22
+    x, w, y, z = cupy.ones(n), cupy.full(n, 3.0), cupy.zeros(n), cupy.zeros(n)
+
+    @hawk.host_step
+    def same(y, z: Mutable):
+        z[...] = y
+
+    @same.reverse
+    def back(value, cotangent, gradient):
+        gradient.y[...] = slowly(cupy, cotangent.z)
+
+    graph = hawk.Graph(record=True).add(hawk.deploy(scale, reverse=True).bind(x=x, w=w, y=y)).add(same(y=y, z=z)).build()
+    graph.launch()
+    hawk.synchronize()
+    for seed in (1.0, 2.0, 3.0):
+        got = hawk.reverse(graph.record, {"z": cupy.full(n, seed)})["x"]
+        hawk.synchronize()
+        cupy.testing.assert_array_equal(got, 3.0 * seed * cupy.ones(n))
+
+
 def test_a_step_may_return_the_values_of_its_mutable_arguments_in_order():
     x, y = X.copy(), np.zeros(N)
     graph_of(double_returning(x, y))()  # positions bind as keywords do
