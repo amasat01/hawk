@@ -194,6 +194,51 @@ fn a_compiler_under_the_address_cap_cannot_allocate_past_it() {
         .unwrap();
 }
 
+/// A compiler that answers `--version` and then runs `after` for a compile.
+fn compiler_that(dir: &std::path::Path, after: &str) {
+    common::script(
+        &dir.join("fakecc"),
+        &format!("#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo fake; exit 0; fi\n{after}\n"),
+    );
+}
+
+/// Oracle: the released behaviour, stated: a compiler ended by a signal while a cap is set ran out of the cap (the kernel
+/// kills, the compiler prints nothing), so the refusal names the cap and its variable; with the cap lifted it is a plain
+/// tool failure.
+#[test]
+fn a_compiler_ended_by_a_signal_under_the_address_cap_names_the_cap() {
+    let dir = scratch("cap_signal");
+    compiler_that(&dir, "kill -KILL $$");
+    let capped = limited(&dir, &[("HAWK_COMPILE_ADDRESS_CAP", "268435456")])
+        .build(&unit("u", "int x;"), &dir.join("s"))
+        .unwrap_err();
+    assert_eq!(capped.kind, Kind::OutOfMemory, "{}", capped.message);
+    assert!(
+        capped.message.contains("268435456-byte address-space cap ($HAWK_COMPILE_ADDRESS_CAP, 0 disables it)"),
+        "{}",
+        capped.message
+    );
+    let free = limited(&dir, &[("HAWK_COMPILE_ADDRESS_CAP", "0")])
+        .build(&unit("u", "int x;"), &dir.join("s"))
+        .unwrap_err();
+    assert_eq!(free.kind, Kind::ToolFailed, "{}", free.message);
+    assert!(!free.message.contains("address-space cap"), "{}", free.message);
+}
+
+/// Oracle: the released behaviour, stated: an ordinary compile error under a cap is the compiler's complaint and nothing
+/// about the cap.
+#[test]
+fn an_ordinary_compile_error_under_the_address_cap_does_not_blame_the_cap() {
+    let dir = scratch("cap_plain_error");
+    compiler_that(&dir, "echo \"u.cpp:1:6: error: expected ';'\" >&2; exit 1");
+    let failed = limited(&dir, &[("HAWK_COMPILE_ADDRESS_CAP", "268435456")])
+        .build(&unit("u", "int x"), &dir.join("s"))
+        .unwrap_err();
+    assert_eq!(failed.kind, Kind::ToolFailed, "{}", failed.message);
+    assert!(failed.message.contains("error: expected ';'"), "{}", failed.message);
+    assert!(!failed.message.contains("address-space cap"), "{}", failed.message);
+}
+
 /// Oracle: the old guards' refusals each named the limit and the variable that changes it.
 #[test]
 fn the_budget_and_timeout_refusals_name_the_variable_that_changes_them() {

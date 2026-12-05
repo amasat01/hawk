@@ -28,7 +28,7 @@ pub const SOURCE_BUDGET_BYTES: u64 = 8 << 20;
 pub const TIMEOUT_SECONDS: u64 = 1800;
 /// How many characters of a tool's complaint a refusal carries.
 const COMPLAINT_CHARS: usize = 4000;
-/// What a tool's complaint says when it ran out of memory under the cap (a tool killed by a signal under a cap is the cap too).
+/// What a tool's complaint says when it ran out of memory under the cap; the last is a driver naming a child a signal ended.
 const ALLOCATION_FAILURES: [&str; 7] = [
     "bad_alloc",
     "cannot allocate memory",
@@ -468,11 +468,14 @@ impl Toolkit {
         let cap = self.limit("address_cap", ADDRESS_CAP_BYTES).unwrap_or(0);
         let fix = self.fix_of(machine, &argv[0]);
         let lower = done.stderr.to_lowercase();
-        if cap > 0 && ALLOCATION_FAILURES.iter().any(|m| lower.contains(m)) {
+        // The kernel ends a tool that passes its cap with a signal, before the tool can complain: under a cap that is the cap.
+        let ended_by_signal = done.code.is_none();
+        let complains_of_memory = ALLOCATION_FAILURES.iter().any(|m| lower.contains(m));
+        if cap > 0 && (ended_by_signal || complains_of_memory) {
             let note = self.limit_note("address_cap");
             return Refusal::new(
                 Kind::OutOfMemory,
-                format!("{label} ran under a {cap}-byte address-space cap{note}, so an allocation failure here means this translation unit is too large for one compile and not that the machine is out of memory"),
+                format!("{label} ran under a {cap}-byte address-space cap{note}, so an allocation failure or a tool ended by a signal here means this translation unit is too large for one compile and not that the machine is out of memory"),
             );
         }
         if matches!(done.code, Some(126 | 127)) {

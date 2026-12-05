@@ -31,7 +31,7 @@ Every file with its line count (this file excluded):
     172  aerie_host/aerie_cpu/tests/common/mod.rs
      70  aerie_host/aerie_cpu/tests/data/gcc_masked_call.cpp
     111  aerie_host/aerie_cpu/tests/end_to_end.rs
-    292  aerie_host/aerie_cpu/tests/host_tools.rs
+    337  aerie_host/aerie_cpu/tests/host_tools.rs
      70  aerie_host/aerie_cpu/tests/live_environment.rs
     159  aerie_host/aerie_cpu/tests/probes.rs
      25  aerie_host/aerie_cuda/Cargo.toml
@@ -144,7 +144,7 @@ Every file with its line count (this file excluded):
       3  aerie_host/components/toolkit/clippy.toml
       2  aerie_host/components/toolkit/rustfmt.toml
     252  aerie_host/components/toolkit/src/argv_tests.rs
-    516  aerie_host/components/toolkit/src/compile.rs
+    519  aerie_host/components/toolkit/src/compile.rs
     740  aerie_host/components/toolkit/src/discover.rs
     100  aerie_host/components/toolkit/src/dl.rs
      90  aerie_host/components/toolkit/src/embed.rs
