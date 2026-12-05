@@ -566,8 +566,7 @@ class LoadedKernel:
         and a plane of per-sample payload axes (a vector, a matrix) as ``(*payload, samples)``. Any other role is
         handed over as the caller passed it. An array that exports DLPack and is not a NumPy array (whether or not it
         also exports a buffer) is viewed by its own ``T`` and ``reshape``, the members NumPy's arrays are viewed by:
-        hawk has no array library to make a view with, so an array without the one it needs is refused by name, and so
-        is a single sample of such an array.
+        hawk has no array library to make a view with, so an array without the one it needs is refused by name.
         """
         if role not in _PER_SAMPLE_ROLES:
             return value
@@ -578,7 +577,8 @@ class LoadedKernel:
         kind = choice.of(name, view, width)
         shape = tuple(view.shape)
         native = (*payload, shape[0] if kind == "view" else shape[-1]) if shape else ()
-        if not is_ndarray(value) and not (kind == "view" and hasattr(value, "T") and hasattr(value, "reshape")):
+        members = {"view": ("T", "reshape"), "single": ("reshape",)}.get(kind)
+        if not is_ndarray(value) and not (members and all(hasattr(value, member) for member in members)):
             reshaped = shape != native and shape[-1:] == native[-1:] and math.prod(shape) == math.prod(native)
             if kind == "native" and payload and reshaped and hasattr(value, "reshape"):
                 # component-major memory in another shape: the array's own reshape views it, as NumPy's does below

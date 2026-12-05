@@ -107,6 +107,29 @@ def test_a_sample_major_array_of_another_library_binds_as_its_own_transpose(buil
         np.testing.assert_array_equal(written(), -3.0 * value)
 
 
+@pytest.mark.parametrize("place", ("host", pytest.param("card", marks=pytest.mark.gpu)))
+def test_one_sample_of_another_librarys_array_binds_as_a_batch_of_one(built, place):
+    """One ``(3,)`` sample is read and written at the caller's own address, by a plain launch and by a bound plan."""
+    library = np if place == "host" else pytest.importorskip("cupy")
+    held = OwnViews if place == "host" else (lambda a: a)
+    memory = {"x": library.asarray(np.array([1.0, 2.0, 4.0])), "y": library.zeros(3)}
+    arrays = {name: held(array) for name, array in memory.items()}
+
+    def written():
+        return memory["y"] if place == "host" else library.asnumpy(memory["y"])
+
+    kernel = _vec3(built)
+    rt.run(kernel, a=2.0, **arrays)
+    np.testing.assert_array_equal(written(), [2.0, 4.0, 8.0])
+    bound = hawk.plan(kernel, hawk.HostTeam if place == "host" else hawk.DeviceKernel).bind(a=-3.0, **arrays)
+    assert {name: _address(bound.views[name]) for name in arrays} == {name: _address(arrays[name]) for name in arrays}
+    memory["x"][0] = 5.0
+    bound.launch()
+    if place == "card":
+        library.cuda.Device().synchronize()
+    np.testing.assert_array_equal(written(), [-15.0, -6.0, -12.0])
+
+
 def test_a_contiguous_sample_major_plane_is_refused_with_the_fix(built):
     """A C-contiguous (N, 3) would need a copy, which HAWK never makes."""
     x = np.ascontiguousarray(_x().T)
