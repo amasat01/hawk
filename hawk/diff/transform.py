@@ -89,6 +89,7 @@ class Derived(tuple):
         jump: dict | None = None,
         gradients: dict | None = None,
         cotangents: dict | None = None,
+        priors: dict | None = None,
         next_values: dict | None = None,
         tangents: dict | None = None,
         counts: dict | None = None,
@@ -102,6 +103,9 @@ class Derived(tuple):
         #: Empty for a forward derivative.
         self.gradients = {} if gradients is None else gradients
         self.cotangents = {} if cotangents is None else cotangents
+        #: A graph reverse derivative's planes of what its stores leave of a cotangent (:func:`graph_vjp`), each mapped to the
+        #: primal plane stored; empty otherwise.
+        self.priors = {} if priors is None else priors
         #: A step derivative's next-value planes: each plane holding a carried plane's value after the step (the transform
         #: named it), mapped to the carried plane. Empty when the derivative is not of a step.
         self.next_values = {} if next_values is None else next_values
@@ -351,6 +355,22 @@ def vjp(
     reverse takes its own structure. Any of
     the dispatch strategies of the library is accepted; an unknown group
     or strategy refuses by name."""
+    return _reverse_of(primal, wrt, primal_unit, strategy, graph=False)
+
+
+@_rederivable
+def graph_vjp(primal: Any, *, wrt: Sequence[str] | None = None) -> Derived:
+    """:func:`vjp` of a kernel launched in a graph that is reversed. For each store of the primal that may leave elements of its
+    plane as they were (a keyed store, or any store of a kernel with a termination mask) it also writes, into a plane of
+    :attr:`Derived.priors`, the same store of zero: over a copy of the plane's cotangent, what is left is the cotangent of the
+    value before the launch."""
+    return _reverse_of(primal, wrt, None, None, graph=True)
+
+
+def _reverse_of(
+    primal: Any, wrt: Sequence[str] | None, primal_unit: str | None, strategy: Mapping[str, str] | None, graph: bool
+) -> Derived:
+    """:func:`vjp` of ``primal``; ``graph`` adds the stores of :func:`graph_vjp`, for a kernel of one set of sinks."""
     if is_builder(primal):
         return vjp_builder(primal, wrt)
     if getattr(primal, "members", None):
@@ -370,6 +390,7 @@ def vjp(
         strategy,
         summed=(),
         kept=kept_of(tuple(getattr(primal, "sinks", primal))),
+        graph=graph,
     )
 
 
@@ -381,6 +402,7 @@ def _vjp(
     strategy: Mapping[str, str] | None,
     summed: tuple,
     kept: tuple | None = None,
+    graph: bool = False,
 ) -> Derived:
     """:func:`vjp` proper; the gradient of each input named in ``summed``
     is summed over samples (a ``SampleSum`` sink). ``kept`` is set when the primal
@@ -506,6 +528,8 @@ def _vjp(
     else:
         reverse_pass(adjoint)
         roots = tuple(commit(adjoint))
+    priors, cleared = _cleared_stores(sinks, primal, context, name) if graph and not groups else ({}, ())
+    roots += cleared
     out = _ir.slotwise(_mask_termination(roots, primal, context))
     if kept is not None:
         out = order(out, kept)
@@ -520,12 +544,38 @@ def _vjp(
         primal_unit=primal_unit,
         jump=None if plan is None else plan.record(names),
         gradients={name(n): n for n in names},
+        priors=priors,
         cotangents={
             name(sink.field_text("name")): sink.field_text("name")
             for sink in _output_sinks(sinks)
             if _ir.type_of(sink).dtype not in _ir.INT_PLANE_DTYPES
         },
     )
+
+
+def _cleared_stores(sinks: tuple, primal: Any, context: Any, name: _Namer) -> tuple:
+    """``({plane written: primal plane}, sinks)``: for each float store of ``sinks`` that may leave elements of its plane as they
+    were, the same store of zero, at the same indices under the same edge rule, into a plane of its own."""
+    masked = _termination_mask(primal, context) is not None
+    priors: dict = {}
+    cleared = []
+    for sink in _output_sinks(sinks):
+        ttype = _ir.type_of(sink)
+        if ttype.dtype not in _DIFFERENTIABLE or _ir.is_accumulate(sink) or _ir.is_a(sink, "sample_sum"):
+            continue
+        indices = _indices_of(sink) if _ir.is_a(sink, "update") else ()
+        if not (masked or indices):
+            continue
+        stored = sink.field_text("name")
+        plane = "prior_" + name(stored)
+        priors[plane] = stored
+        zero = _ir.zero_like(context, ttype)
+        if indices:
+            cleared.append(_ir.make_node("Update", ttype, [zero, *indices], name=plane, op="store", edge=sink.field_text("edge"),
+                                         axes=_ir.field_pairs(sink, "axes")))
+        else:
+            cleared.append(_ir.make_node("Assign", ttype, [zero], name=plane))
+    return priors, tuple(cleared)
 
 
 def _output_sinks(sinks: Iterable[Any]) -> list:

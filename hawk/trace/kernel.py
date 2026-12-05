@@ -76,7 +76,7 @@ class Kernel:
 
     __slots__ = ("name", "sinks", "walk", "planes", "kind", "step", "one_step",
                  "time", "time_step", "source_digest", "jump", "returns",
-                 "lane_space", "group", "members", "gradients", "cotangents", "next_values", "tangents", "steps", "broadcast", "team", "_twins", "_plan", "_lock")
+                 "lane_space", "group", "members", "gradients", "cotangents", "priors", "next_values", "tangents", "steps", "broadcast", "team", "_twins", "_plan", "_lock")
 
     def __init__(self, name: str, sinks: tuple[Any, ...],
                  planes: dict[str, Any] | None = None, *, kind: Any = None,
@@ -117,9 +117,11 @@ class Kernel:
         #: The kernels a chain (:func:`hawk.chain`) or the derivative of one runs in sequence; ``None`` otherwise.
         self.members = getattr(sinks, "members", None)
         #: For a reverse derivative: its gradient planes (``{plane: the input it is the gradient of}``) and its cotangent
-        #: planes (``{plane: the forward output it seeds}``), as the transform named them; empty otherwise.
+        #: planes (``{plane: the forward output it seeds}``), as the transform named them, and for the vjp of a graph launch the planes
+        #: of what its stores leave of a cotangent (``priors``); empty otherwise.
         self.gradients: dict[str, str] = getattr(sinks, "gradients", {})
         self.cotangents: dict[str, str] = getattr(sinks, "cotangents", {})
+        self.priors: dict[str, str] = getattr(sinks, "priors", {})
         #: For a step as a pure map (:func:`hawk.diff.step_function`) and the derivative of one: ``{next-value plane: the
         #: carried plane it holds the value of after the step}``; empty otherwise.
         self.next_values: dict[str, str] = getattr(sinks, "next_values", {})

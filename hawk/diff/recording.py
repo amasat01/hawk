@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from .. import _ir
-from .transform import vjp as _vjp
+from .transform import graph_vjp as _graph_vjp, vjp as _vjp
 from .tape import APPLIED_STEPS, T0_SUFFIX, TAPE_ON, TAPE_PLANE, step_vjp, tape, taped_planes, tape_width
 
 __all__ = ["DerivedUnit", "graph_reverse_unit", "recording"]
@@ -140,13 +140,15 @@ def graph_reverse_unit(kernel: Any) -> DerivedUnit | None:
     wrt = tuple(name for name in _vjp(kernel).gradients.values() if role_of.get(name) != "uniform")
     if not wrt:
         return None
-    vjp = Kernel(f"{kernel.name}_vjp", _vjp(kernel, wrt=wrt))
+    vjp = Kernel(f"{kernel.name}_vjp", _graph_vjp(kernel, wrt=wrt))
     links = []
     for _, name in _ir.arg_spec(vjp.walk):
         if name in vjp.cotangents:
             links.append(_link(name, "PrimalSlot", "AdjointIn", vjp.cotangents[name]))
         elif name in vjp.gradients:
             links.append(_link(name, "PrimalSlot", "Grad", vjp.gradients[name]))
+        elif name in vjp.priors:
+            links.append(_link(name, "PrimalSlot", "AdjointOut", vjp.priors[name]))
         elif name in role_of:                      # a plane of the vjp that is no slot of the kernel (a sum's companion) is the library's
             links.append(_link(name, "PrimalSlot", "Value", name))
     return DerivedUnit("step_vjp", vjp, {"links": links})
