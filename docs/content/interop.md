@@ -122,6 +122,44 @@ The kernel's sidecar carries `fp64_ops_ir`: one step's 64-bit floating-point ope
 
 Sidecar schema is v3: `cells` (each cell's operation and width) replaces `sample_sums`, and a split kernel adds `stages` (a cell only a later stage reads is marked `internal`). An eagle that predates v3 refuses the artifact.
 
+## torch: a kernel inside an autograd program
+
+`hawk.frameworks.torch.function` wraps a per-sample kernel as a callable over
+torch tensors, on the CPU or on torch's current CUDA stream, with no host
+synchronisation. Importing `hawk` does not import torch.
+
+```python
+from hawk.frameworks import torch as hawk_torch
+
+fn = hawk_torch.function(drag)          # drag(v, cd, terminated) -> a
+a = fn(v, cd, terminated)               # v: (3, n); cd: a number or a one-element tensor
+(a * weights).sum().backward()          # fills v.grad and cd.grad
+```
+
+Planes are component-major and contiguous, `(n,)` or `(width, n)`. A call runs in
+float32 or float64; a float32 plane in a float64 call is cast up with a
+`LayoutWarning`. A `Param` is a number, which carries no gradient, or a one-element
+tensor. Gradients are reverse mode, first order, for the names in `wrt=` (by default
+every float input the kernel reads).
+A kernel that carries state returns the stepped planes as new tensors, so the
+inputs keep the values before the step. `out=` writes into your own tensors; pass
+`buffer.detach()` for a buffer you reuse across recorded calls.
+
+To record a call in `torch.cuda.graph`, bind it first on the stream you capture,
+with every `Param` as a tensor and no plane to cast:
+
+```python
+stream = torch.cuda.Stream()
+with torch.cuda.stream(stream):
+    a = fn.prepare(v, cd, terminated, backward=True)
+
+graph = torch.cuda.CUDAGraph()
+with torch.cuda.graph(graph, stream=stream):
+    out = fn(v, cd, terminated, out=(a,))
+    grads = torch.autograd.grad((out * weights).sum(), (v, cd))
+graph.replay()
+```
+
 ## The device crossing: eagle
 
 A compiled device artifact (`.ptx`/`.cubin`, from
