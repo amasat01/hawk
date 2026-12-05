@@ -339,7 +339,7 @@ jobs:
           HAWK_EAGLE_INCLUDE: ${{ github.workspace }}/eagle
         run: |
           cd hawk
-          python -m pip install --quiet --no-build-isolation --only-binary=:all: -e '.[test]' "numpy>=1.26"
+          python -m pip install --quiet --no-build-isolation --only-binary=:all: -e '.[test]' "numpy>=2.2.5"
           # the siblings given are what the environment ends with: a release of the index never stands in for one
           python tools/check_siblings.py --source "$GITHUB_WORKSPACE/eagle/python" --wheels "$GITHUB_WORKSPACE/aerie-wheels"
         if: steps.memo.outputs.run == 'true'
@@ -635,7 +635,7 @@ jobs:
         run: |
           cd hawk
           # SciPy ships no free-threaded wheel for the newest tags: take the newest wheel over an sdist build
-          python -m pip install --quiet --no-build-isolation --only-binary=:all: -e '.[test]' "numpy>=1.26"
+          python -m pip install --quiet --no-build-isolation --only-binary=:all: -e '.[test]' "numpy>=2.2.5"
           # the siblings given are what the environment ends with: a release of the index never stands in for one
           python tools/check_siblings.py --source "$GITHUB_WORKSPACE/eagle/python" --wheels "$GITHUB_WORKSPACE/aerie-wheels"
         if: steps.memo.outputs.run == 'true'
@@ -776,7 +776,7 @@ jobs:
           python -m venv "$RUNNER_TEMP/venv"
           . "$RUNNER_TEMP/venv/bin/activate"
           pip install --quiet --upgrade pip
-          pip install --quiet --prefer-binary "numpy>=1.26"
+          pip install --quiet --prefer-binary "numpy>=2.2.5"
           pip install --quiet --no-index --no-deps "$GITHUB_WORKSPACE"/aerie-wheels/*.whl
           pip install -v -Ccmake.define.EAGLE_PYTHON_WARN_AS_ERR=ON dist/raptor_eagle-*.tar.gz
           pip install -v -Ccmake.define.HAWK_WARN_AS_ERR=ON dist/raptor_hawk-*.tar.gz

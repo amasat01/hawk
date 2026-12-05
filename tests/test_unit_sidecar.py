@@ -225,7 +225,7 @@ EXPECTED = {'active_set': {'slots': ['y', 'x', 'active_count', 'active_map', 'te
                       'terminated_readonly': True,
                       'wide_inputs': [],
                       'plane_outputs': []},
- 'split_stage': {'source': {'digest': 'dae7e4259c93bbc6e5a5cdc638506027f80c8620e4237f040d129f09c6f9e859', 'name': 'standard_source', 'slots': ['z', 'mu', 'mu_comp', 't', 't_comp', 'x', 'n_samples']},
+ 'split_stage': {'source': {'digest': '6523bcc17be09679aef9d218031dbdcea25384208dfb427782ac01019cdc2640', 'name': 'standard_source', 'slots': ['z', 'mu', 'mu_comp', 't', 't_comp', 'x', 'n_samples']},
 'slots': ['mu', 'mu_comp', 'x', 'n_samples'],
 'zeroed_outputs': ['mu', 'mu_comp'],
                  'aether_abi': 'aether-abi/2',

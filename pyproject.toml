@@ -45,7 +45,7 @@ classifiers = [
 # Runtime dependencies: numpy (hawk never imports it, but the host route and every example pass NumPy arrays), the compiled binding
 # `_aerie` with the base AERIE inside, and the cpu AERIE. Every AERIE is a distribution of its own that declares its folder
 # under the entry-point group `hawk.backends`, which hawk finds at run time.
-dependencies = ["numpy>=2.1", "raptor-aerie", "raptor-aerie-cpu"]
+dependencies = ["numpy>=2.2.5", "raptor-aerie", "raptor-aerie-cpu"]
 
 [project.optional-dependencies]
 # the AERIE of the cuda backend
