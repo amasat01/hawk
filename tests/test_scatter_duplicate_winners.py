@@ -242,6 +242,23 @@ def test_the_reverse_of_a_recorded_graph_ranks_the_plane_the_recorded_run_finish
     assert {slot["name"] for slot in declared if "like" in slot} == {"bar_y_winner"}
 
 
+def test_every_stage_of_a_reverse_cut_into_stages_is_the_reverse_kernels_unit():
+    from hawk.artifact.bundle import _owners
+    from hawk.diff.recording import graph_reverse_unit
+
+    recorded = (graph_reverse_unit(put),)
+    name = recorded[0].kernel.name
+
+    def unit(unit_name, stages=(), texts=("text",)):
+        meta = {"name": unit_name, "digest": unit_name, "stages": [{"unit": {"name": s}} for s in stages]}
+        return {"meta": meta, "texts": list(texts)}
+
+    answer = {"units": [unit("put"), unit(f"{name}_source", (name, f"{name}_2"), texts=()), unit(name), unit(f"{name}_2")]}
+    owners = _owners(put, None, answer, recorded)
+    assert [own.name for own, _, _ in owners] == ["put", name, name]
+    assert owners[0][2] == [{"role": "step_vjp", "kernel": name, "digest": name}]
+
+
 # -- the built bundles -----------------------------------------------------------------------------------------------------
 
 STRUCTURES = pytest.mark.parametrize("structure", [hawk.HostSerial, hawk.HostTeam], ids=["one_thread", "team"])

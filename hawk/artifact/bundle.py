@@ -789,9 +789,12 @@ def _owners(kernel, derivative, answer, recorded) -> list:
                "digest": next(m["digest"] for m in written if m["name"] == unit.kernel.name),
                **({} if unit.window is None else {"window": unit.window}),
                **({} if unit.events == "step" else {"events": unit.events})} for unit in recorded]
+    # a derived unit cut into stages is the first stage's kernel: the later stages, which the entry-less unit listing them names, are its too
+    stage_of = {st["unit"]["name"]: lister["meta"]["stages"][0]["unit"]["name"]
+                for lister in answer["units"] for st in lister["meta"]["stages"]}
     out = []
     for meta in written:
-        unit = by_name.get(meta["name"])
+        unit = by_name.get(meta["name"]) or by_name.get(stage_of.get(meta["name"]))
         if unit is None:
             out.append((kernel, derivative, listed or None if meta["name"] == kernel.name else None))
         elif unit.role in _VJP_ROLES:

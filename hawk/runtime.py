@@ -257,7 +257,13 @@ class LoadedKernel:
         door = self._door if door is None else door
         if door not in self._vjps:
             records = [record for record in self.sidecar.get("derived") or () if record["role"] == "step_vjp"]
-            self._vjps[door] = _load_unit(door, self.path, records[0]) if records else None
+            if not records:
+                self._vjps[door] = None
+            elif "source" in json.loads((self.path.parent / f"{records[0]['kernel']}.json").read_text()):
+                # a vjp cut into stages runs as the unit that lists them, which loads its stages as its deps
+                self._vjps[door] = load(self.path.parent, records[0]["kernel"]).unit_on(door)
+            else:
+                self._vjps[door] = _load_unit(door, self.path, records[0])
         return self._vjps[door]
 
     def gradient_names(self, events: str = "step") -> tuple:
