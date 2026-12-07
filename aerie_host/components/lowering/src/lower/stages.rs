@@ -345,10 +345,10 @@ fn own_planes(member: &Member) -> Vec<&DeclaredSlot> {
 }
 
 /// The scratch plane the run makes for the own plane `slot`: one value per element of the plane it takes its extents from, a
-/// winner plane holding the largest lane number before any lane claims an element.
+/// winner plane holding all ones (the largest unsigned lane number) before any lane claims an element.
 fn own_scratch(slot: &DeclaredSlot) -> Result<PlaneRecord, Refusal> {
     let dtype = match slot.dtype {
-        Dtype::Int32 => "int32",
+        Dtype::Int32 | Dtype::Uint32 => "int32",
         Dtype::F64 | Dtype::F32 => "real",
         other => {
             return Err(nib(format!(
@@ -367,7 +367,7 @@ fn own_scratch(slot: &DeclaredSlot) -> Result<PlaneRecord, Refusal> {
         per_target: slot.like.clone(),
         once: false,
         wide: false,
-        fill: slot.winner_of.as_ref().map(|_| i64::from(i32::MAX)),
+        fill: slot.winner_of.as_ref().map(|_| -1),
     })
 }
 

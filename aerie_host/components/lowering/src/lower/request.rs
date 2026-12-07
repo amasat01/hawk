@@ -1592,7 +1592,7 @@ mod tests {
         let slot = DeclaredSlot {
             like: Some("bar_y".into()),
             winner_of: Some("bar_y_run".into()),
-            ..DeclaredSlot::lookup("bar_y_winner", Dtype::Int32)
+            ..DeclaredSlot::lookup("bar_y_winner", Dtype::Uint32)
         };
         assert_eq!(DeclaredSlot::read(&slot.write()).unwrap(), slot);
     }
