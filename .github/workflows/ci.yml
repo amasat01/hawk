@@ -365,6 +365,7 @@ jobs:
       - env:
           HAWK_AETHER_INCLUDE: ${{ github.workspace }}/aether
           HAWK_EAGLE_INCLUDE: ${{ github.workspace }}/eagle
+          HAWK_RAPTOR_SRC: ${{ github.workspace }}/raptor
           RAPTOR_EAGLE_ROOT: ${{ github.workspace }}/eagle
           AERIE_FIXTURES: ${{ github.workspace }}/aerie-src/aerie_host/binding/build
         run: cd hawk && python -m pytest tests -q -m "not gpu" -n auto --dist loadfile
@@ -664,6 +665,7 @@ jobs:
         env:
           HAWK_AETHER_INCLUDE: ${{ github.workspace }}/aether
           HAWK_EAGLE_INCLUDE: ${{ github.workspace }}/eagle
+          HAWK_RAPTOR_SRC: ${{ github.workspace }}/raptor
           RAPTOR_EAGLE_ROOT: ${{ github.workspace }}/eagle
           AERIE_FIXTURES: ${{ github.workspace }}/aerie-src/aerie_host/binding/build
         run: |

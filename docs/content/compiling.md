@@ -5,8 +5,7 @@ How hawk turns a kernel into something that runs.
 Building is done by the backend libraries you installed (one for the host, one for the GPU): they lower the kernel,
 run the compiler and keep the result in a cache. hawk asks them and hands you the files.
 
-An embedded C build is not available in this version: asking for the `c` target, or giving an `embedded_profile=` or a `c.<key>` option, is refused by name:
-`the embedded C target is not available in this version: build for 'host' or 'cuda'`.
+A kernel can also be written as freestanding C source for a build of your own: ask for the `c` target, see [Embedded C target](embedded).
 
 ## The compile guard
 

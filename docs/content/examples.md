@@ -13,6 +13,7 @@ examples/06_every_form_of_a_kernel
 examples/03_kernelkind_reuse
 vocabulary/when_hawk_cant_spell_it
 examples/01_ensemble_drag_throughput
+examples/05_embedded_c_target
 ```
 
 ## Derivatives

@@ -365,41 +365,6 @@ class Runner:
                 self._door.plane_free(plane)
         return [made[name] for name in which]
 
-    def _sample_order(self):
-        """The runner's permutation as an int32 array in its memory: entry ``j`` is the sample now at place ``j``, the identity for
-        a runner that never reordered."""
-        self._check_open("permuted")
-        template = next(iter(self.planes.values()))
-        place = _place.Maker(self._door, _place.device_of(template), template)
-        order = place.zeros((self._bounds[0].n,), "int32")
-        wrapped = through_door(_place.wrap, self._door, order)
-        try:
-            through_door(self._door.runner_order, self._handle, wrapped)
-        finally:
-            self._door.plane_free(wrapped)
-        return order
-
-    @property
-    def permuted(self) -> bool:
-        """Whether a reordering active set has moved the samples: the planes are then in the library's order, which
-        :meth:`in_sample_order` reads back."""
-        import numpy as np
-
-        order = np.asarray(numpy_tree(self._sample_order()))
-        return bool((order != np.arange(order.size)).any())
-
-    def in_sample_order(self, name: str):
-        """A copy of the plane ``name`` with its samples in the order they were bound, whatever a reordering active set did to
-        the runner's own planes. The permutation is the library's (:meth:`permuted`); the gather is :func:`hawk.sort` of it and
-        :func:`hawk.reorder`."""
-        from .collectives import reorder, sort
-
-        order = self._sample_order()
-        inverse, _ = sort(order, bound=self._bounds[0].n)
-        kept = self._place_like(self.planes[name])
-        reorder([kept], inverse)
-        return kept
-
     def _place_like(self, array):
         """A copy of ``array`` in its own memory."""
         template = array

@@ -2,12 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 
 
-"""A HAWK artifact loads under eagle and RUNS, on both targets.
+"""A HAWK artifact loads through the backend library and RUNS, on both targets.
 
-The whole path a consumer walks, per fixture: ``eagle.registry.load_manifest``
-(the manifest-level schema/exec/ABI gates + each sidecar's validation + the
-driver module load), the / self-check read out of the artifact's OWN
-exports, then ``eagle.plan`` under ``DeviceKernel`` on GPU-0 and under
+The whole path a consumer walks, per fixture: ``hawk.load`` (the library's manifest gates and the
+driver module load), the self-check read out of the artifact's OWN
+exports, then ``hawk.plan`` under ``DeviceKernel`` on GPU-0 and under
 ``HostTeam`` — compared against a numpy reference.
 
 Fixture set (this is the FULL set, not the scalar-handle
@@ -20,17 +19,12 @@ two-wire compound read and the plain scalar-handle shape. The table itself is
 partition-soundness rows sweep the SAME set and must not be able to
 disagree with this one about what it contains.
 
-The cross-generation half is its own two rows at the bottom: a v1
-loader must REFUSE a v2 artifact, and a v1 artifact must be refused by a v2
-plan.
-
 This test previously failed. ``manifest_doc`` planted to stamp ``schema_version``
 1 beside the v2 keys -- the LOAD itself is refused, which is this row's
 subject::
 
     ValueError: 'manifest.json': schema v1 requires aether_abi='aether-abi/1'
     when present; got 'aether-abi/2'
-    (raptor/schema/manifest.py:194, reached through eagle.registry.load_manifest)
 
 and the device entry's int64 TRIPLE narrowed to ``int`` --
 ``assert ' long long base,\n long long count,\n long long nSamples)'
@@ -61,7 +55,7 @@ def _cases():
 
 
 def _compare(got, want, dtype):
-    # eagle.plan.Plan.run returns a dict keyed by plane name for several
+    # Plan.run returns a dict keyed by plane name for several
     # outputs; dict insertion order follows arg_spec's own order, the same
     # positional order `want` (the hand-written reference tuple) is built
     # in, so unwrapping it to a tuple of values lines the two up correctly.
@@ -124,24 +118,6 @@ def test_every_gap_row_of_h51_is_closed(built):
     assert "EAGLE_ABI_INDEX_T p_nsm_n_samples" in cu
 
 
-
-
-def test_a_v1_artifact_is_refused_by_a_v2_plan(built):
-    """The other direction: a legacy ``aether-abi/1`` plugin carries
-    no partition triple, so a v2 plan over more than one partition refuses it
-    NAMING the rule (``eagle.plan``'s bridge)."""
-    from types import SimpleNamespace
-
-    import eagle.exec as eexec
-    from eagle import plan as eplan
-
-    from hawk.artifact import plan_view
-
-    view = plan_view(sidecar_of(built["vec3"], "vec3_scale"))
-    view.pop("host_entry")
-    legacy = SimpleNamespace(abi_tag=eexec.ABI_TAG_V1, **view)
-    with pytest.raises(ValueError, match="legacy"):
-        eplan.plan(legacy, structure=eexec.HostTeam, npartitions=2)
 
 
 def test_the_artifact_is_partition_invariant_on_the_host(built):

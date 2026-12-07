@@ -1,0 +1,33 @@
+# Copyright 2026 Alessandro Masat
+# SPDX-License-Identifier: Apache-2.0
+
+"""A compensated accumulate on the C target keeps the rounding error of each add in the correction plane.
+
+The oracle is the exact integer sum of the terms (and math.fsum for the rounded total).
+"""
+
+from __future__ import annotations
+
+import math
+
+import _deployable as D
+import _embedded as E
+import numpy as np
+
+from hawk.embedded import export
+
+N = 64
+
+
+def test_a_compensated_scatter_recovers_the_exact_sum_the_plain_one_loses(tmp_path, cache_dir):
+    # one huge term and many small ones: the plain running sum drops every small term
+    x = np.full(N, 1.0)
+    x[0] = 2.0**60
+    lane = np.zeros(N, dtype=np.int32)
+    art = export(D.scatter_c, tmp_path / "c", kind=D.COMPENSATED, cache_dir=cache_dir)
+    cells, comp = np.zeros(1), np.zeros(1)
+    status, _ = E.run_c(art, tmp_path, N, psc_x=x, psc_lane=lane, wout_acc=cells, wout_acc_c=comp)
+    assert status == 0
+    # the rounded sum cannot hold the 63 small terms (below half an ulp of 2**60 each); the correction does, exactly
+    assert cells[0] == 2.0**60 and comp[0] == N - 1.0
+    assert cells[0] + comp[0] == math.fsum(x)

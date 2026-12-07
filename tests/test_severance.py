@@ -94,36 +94,22 @@ def hawk_edges() -> list:
     ]
 
 
-def test_hawk_imports_no_raptor_aether_or_aeries_package_at_any_level():
-    """The family's libraries are reached through the compiled backends, so no Python package of theirs is named."""
-    bad = [e for e in hawk_edges() if e.top in {"raptor", "aether", "aerie"}]
+def test_hawk_imports_no_package_of_the_backends_at_any_level():
+    """The backend libraries are reached through the compiled binding, so no Python package of theirs is named."""
+    bad = [e for e in hawk_edges() if e.top in {"eagle", "raptor", "aether", "aerie"}]
     assert not bad, "\n".join(f"  hawk/{e.file}:{e.line} imports {e.top}" for e in bad)
-
-
-def test_hawk_imports_no_runtime_at_import_time():
-    """Importing ``hawk`` does not load ``eagle``: a machine without it can still author and build."""
-    bad = [e for e in hawk_edges() if e.top == "eagle" and e.at_import]
-    assert not bad, "\n".join(
-        f"  hawk/{e.file}:{e.line} imports eagle at import time" for e in bad
-    )
-
-
-def test_hawk_has_one_lazy_importer_of_the_runtime():
-    """At most one module of hawk names ``eagle`` at any level, so the runtime has one door."""
-    files = sorted({e.file for e in hawk_edges() if e.top == "eagle"})
-    assert len(files) <= 1, f"hawk names eagle from several modules: {files}"
 
 
 def test_the_scan_tells_an_import_at_module_level_from_one_inside_a_function_and_reads_a_string_given_to_import_module():
     """Planted source: a top-level import and a literal-named import are at import time, the one in a function is not."""
     tree = ast.parse(
-        "import eagle\nimport importlib\nimportlib.import_module('raptor.x')\n"
-        "def door():\n    import aether\nfrom . import sibling\n"
+        "import json\nimport importlib\nimportlib.import_module('os.path')\n"
+        "def door():\n    import abc\nfrom . import sibling\n"
     )
     found = {(e.top, e.at_import) for e in edges_of("planted.py", tree)}
     assert found == {
-        ("eagle", True),
+        ("json", True),
         ("importlib", True),
-        ("raptor", True),
-        ("aether", False),
+        ("os", True),
+        ("abc", False),
     }

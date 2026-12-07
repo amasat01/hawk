@@ -164,11 +164,11 @@ def build_artifact(directory, targets) -> object:
 
 
 def check_manifest(bundle) -> dict:
-    """Read the published manifest back and validate its shape through raptor."""
-    from raptor.schema import validate_manifest
+    """Read the published manifest back and check its top-level keys come in the contractual order."""
+    from hawk.artifact import TOP_LEVEL_KEY_ORDER_V2
 
     doc = json.loads(pathlib.Path(bundle.manifest_path).read_text())
-    validate_manifest(doc)
+    assert list(doc) == [key for key in TOP_LEVEL_KEY_ORDER_V2 if key in doc], list(doc)
     return doc
 
 

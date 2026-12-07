@@ -40,7 +40,7 @@ The time plane of a finished sample holds the located time, so a seed on `t` is 
 
 ## Reading back after a reorder
 
-A runner with `ActiveSet(every=..., reorder=...)` moves the samples to keep the live ones together. `runner.permuted` says whether it did, and `runner.in_sample_order("x")` gives a copy of a plane in the order you bound it. To compact or sort by hand, use `hawk.compact`, `hawk.sort` and `hawk.reorder` (see [Whole-plane calls](howto_whole_plane)); a runner has no verbs of its own for them.
+A runner with `ActiveSet(every=..., reorder=...)` moves the samples while it runs to keep the live ones together. After the run every plane is back in the order you bound it, so nothing has to be read back or restored. To compact or sort by hand, use `hawk.compact`, `hawk.sort` and `hawk.reorder` (see [Whole-plane calls](howto_whole_plane)); a runner has no verbs of its own for them.
 
 ## A map you made yourself
 

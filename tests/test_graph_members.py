@@ -100,10 +100,6 @@ def test_a_replay_waits_for_an_event_recorded_on_another_stream():
     cupy.testing.assert_allclose(y, 2.0 * X, rtol=1e-14)
 
 
-_NEEDS_ENABLE = "needs the library's graph_node_enable and graph_node_toggleable members, which the door does not have yet"
-
-
-@pytest.mark.skip(reason=_NEEDS_ENABLE)
 @pytest.mark.parametrize("pattern", [(True, False), (False, True), (False, False), (True, True)])
 def test_a_launch_switched_off_between_replays_leaves_its_outputs_alone_and_the_others_equal_the_plain_run(pattern):
     outs = [np.full(N, UNTOUCHED), np.full(N, UNTOUCHED)]

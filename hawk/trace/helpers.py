@@ -37,7 +37,7 @@ _NEEDS_REWRITE: set = set()
 #: The code objects of the helpers being traced right now, innermost last.
 _ACTIVE = threading.local()
 
-_LIBRARY_ROOTS = ("hawk", "eagle", "raptor", "aether")
+_LIBRARY_ROOTS = ("hawk",)
 _LIBRARY_DIRS = tuple({sysconfig.get_paths()[k] for k in ("stdlib", "platstdlib", "purelib", "platlib")})
 #: The name a rewritten helper is defined under, so a call by its own name reaches the original.
 _BODY = "__hawk_helper__"

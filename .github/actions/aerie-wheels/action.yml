@@ -4,8 +4,16 @@ name: AERIE wheels
 description: Build the three AERIE wheels (raptor-aerie, raptor-aerie-cpu, raptor-aerie-cuda) from the library folder with the library's own gate leg, into one folder.
 inputs:
   aerie:
-    description: The library folder (aerie_host) of a checkout of the library's branch; the siblings aether and raptor of that branch sit beside it.
+    description: The library folder (aerie_host) of a checkout of the library's branch.
     required: true
+  aether:
+    description: The aether checkout; the library's build reads it as the sibling folder aether beside the library folder.
+    required: false
+    default: aether
+  raptor:
+    description: The raptor checkout; the library's build reads it as the sibling folder raptor beside the library folder.
+    required: false
+    default: raptor
   eagle:
     description: The eagle checkout (its door headers and library are built into the door root the library builds against).
     required: true
@@ -21,12 +29,19 @@ runs:
     - shell: bash
       env:
         AERIE: ${{ inputs.aerie }}
+        AETHER: ${{ inputs.aether }}
+        RAPTOR: ${{ inputs.raptor }}
         EAGLE: ${{ inputs.eagle }}
         OUT: ${{ inputs.out }}
       run: |
         set -euo pipefail
         mkdir -p "$OUT"
         AERIE=$(cd "$AERIE" && pwd); EAGLE=$(cd "$EAGLE" && pwd); OUT=$(cd "$OUT" && pwd)
+        # the library names its two siblings by relative path, so each checkout is linked beside the library folder
+        for pair in "aether:$AETHER" "raptor:$RAPTOR"; do
+          name=${pair%%:*}; from=$(cd "${pair#*:}" && pwd)
+          [ -e "$AERIE/../$name" ] || ln -s "$from" "$AERIE/../$name"
+        done
         case $(uname -s) in Darwin) ext=dylib ;; *) ext=so ;; esac
         root="$RUNNER_TEMP/door"
         mkdir -p "$root/build"

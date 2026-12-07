@@ -61,7 +61,6 @@ from __future__ import annotations
 import fractions
 import math
 
-import _eagle_plugin as L
 import _deployable as D
 import _oracle as O
 import numpy as np
@@ -159,25 +158,6 @@ def test_the_class_predicts_the_placement_on_the_device_structure(built, bundle_
             split.run(**_on_device(kw, sidecar_of(bundle, kernel)))
         except HawkError as refusal:
             assert "F-e" not in str(refusal), f"a class that may be split was refused by the placement rule: {refusal}"
-
-
-@pytest.mark.parametrize("bundle_name,kernel,kw,_want", _CASES, ids=_IDS)
-def test_the_placement_gate_tracks_the_declaration_not_the_body(
-        built, bundle_name, kernel, kw, _want):
-    """NON-VACUITY for the row above. The SAME plugin, with ``exec_access``
-    overridden in each direction, flips from accepted to refused — so what the
-    gate reads is the declaration HAWK writes, which is what makes the
-    soundness obligation load-bearing rather than advisory."""
-    import eagle.exec as eexec
-    from eagle import plan as eplan
-
-    bundle = built[bundle_name]
-    plugin = L.host_plugin(bundle.directory, kernel, sidecar_of(bundle, kernel))
-    with pytest.raises(ValueError, match="F-e"):
-        eplan.plan(plugin, structure=eexec.HostTeam, npartitions=K,
-                   _exec_access="cross_sample_write")
-    eplan.plan(plugin, structure=eexec.HostTeam, npartitions=K,
-               _exec_access="sample_local")
 
 
 def _folded(op: str, partials) -> float:

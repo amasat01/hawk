@@ -31,7 +31,7 @@ role broke ``eagle.plan._declared_widths`` (an unconditional ``int(v)``) —
 and that function is reached NOT ONLY through ``hawk.artifact.plan_view``
 (which could filter it) but ALSO through eagle's own v2 artifact loader
 (``eagle.registry.load_manifest``), which reads a deployed sidecar's
-``arg_widths`` key directly. Measured via ``tests/mpi/check_hawk_rank_bed.sh``
+``arg_widths`` key directly. Measured through a rank bed
 (eagle's OWN rank bed, driven against a real HAWK artifact) turning RED on
 the ``mapreduce`` unit's ``zeroed plane_out`` plane::
 

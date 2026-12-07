@@ -64,7 +64,7 @@ script written against the old package can be moved line by line.
 | `eagle.RunReport` | `hawk.runner.RunReport` | carries `build_s`, `slot_fill` and `mode` |
 | policy read-backs: `Runner.policy()`, `launch_policy()` | `runner.figures()` | for example `runner.figures()["block"]` |
 | `eagle.ActiveSet(every=, reorder=)` | `hawk.ActiveSet(every=, reorder=)` | |
-| `ActiveSet.compact`, `class_sort`, `epochs`, `permuted`, `in_sample_order` | `runner.permuted`, `runner.in_sample_order(x)` | the members moved to the runner |
+| `ActiveSet.compact`, `class_sort`, `epochs`, `permuted`, `in_sample_order`, `restore` | none | after a run every plane is in the order it was bound; compact or sort by hand with `hawk.compact`, `hawk.sort`, `hawk.reorder` |
 | `eagle.ActiveSet(mask=).planes()` | `hawk.ActiveSet(mask=).planes(plan)` | |
 | `eagle.simulate(..., history=True)` | `hawk.simulate(..., history=True)` | `res.history["x"]`; an integer keeps every k-th step |
 | `eagle.simulate(..., record=True)`, `eagle.diff.reverse(record, ...)` | `hawk.simulate(..., record=True)`, `hawk.reverse(record, ...)` | |
@@ -97,7 +97,7 @@ script written against the old package can be moved line by line.
 
 | Old call | hawk call | Note |
 |---|---|---|
-| `hawk.embedded`, `targets=("c",)`, `embedded_profile=` | none | refused by name; see the changelog |
+| `hawk.build(..., embedded_profile=EmbeddedProfile(...))` | `hawk.embedded.export(kernel, directory, profile=EmbeddedProfile(...))` | or `options={"c.profile": EmbeddedProfile(...)}`; the old keyword is refused by name |
 
 ## Build and deploy
 

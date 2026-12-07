@@ -142,7 +142,7 @@ def test_deploy_for_a_stated_device_target_carries_the_librarys_reason_unchanged
 
 def test_deploy_without_targets_builds_the_targets_that_run_here(cache_dir):
     plan = hawk.deploy(axpb, cache_dir=cache_dir)
-    assert plan._deployed.settings["targets"] == tuple(t for t in TARGETS if runs_here(t)[0])
+    assert plan._deployed.settings["targets"] == tuple(t for t, row in TARGETS.items() if not row.makes_source and runs_here(t)[0])
 
 
 @pytest.mark.skipif(not _no_device_runs_here(), reason="a device runs here")

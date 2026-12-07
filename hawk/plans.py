@@ -500,13 +500,16 @@ def _targets_here(targets) -> tuple:
     """The target ids to build and run: every target whose backend says it runs here when ``targets`` is ``None``, else exactly
     the stated ones. A backend that does not run here is refused with its own reason, which is carried as it states it."""
     if targets is None:
-        states = {target: runs_here(target) for target in TARGETS}
+        states = {target: runs_here(target) for target, row in TARGETS.items() if not row.makes_source}
         ids = tuple(target for target, (runs, _why) in states.items() if runs)
         if not ids:
             raise HawkError("no installed backend runs here: " + "; ".join(f"{t}: {why}" for t, (_runs, why) in states.items()))
         return ids
     ids = tuple(backends.target_id(t) for t in ([targets] if isinstance(targets, str) else targets))
     for target in ids:
+        if TARGETS[target].makes_source:
+            raise HawkError(f"target {target!r} writes source for a build of your own: build it with hawk.build or hawk.embedded.export, "
+                            "a deploy runs what a library holds")
         runs, why = runs_here(target)
         if not runs:
             raise HawkError(f"target {target!r} does not run here: {why}")

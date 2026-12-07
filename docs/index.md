@@ -193,6 +193,8 @@ content/broadcasting
 content/derivatives
 content/linear_algebra
 content/emit_form
+content/embedded
+content/migration
 content/glossary
 ```
 

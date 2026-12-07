@@ -136,7 +136,7 @@ _TOP_LEVEL_DOORS = {"build": ("artifact", "build_bundle"),
 
 #: Submodules ``import hawk`` resolves lazily: the door returns the module
 #: itself, imported on first access.
-_SUBMODULE_DOORS = ("geometry",)
+_SUBMODULE_DOORS = ("embedded", "geometry")
 
 __all__ = ["__version__", *_AUTHORING, *_TOP_LEVEL_DOORS, *_SUBMODULE_DOORS]
 
@@ -304,9 +304,6 @@ def __getattr__(name: str) -> Any:
             value = getattr(trace, name)
         globals()[name] = value
         return value
-    if name == "embedded":
-        from .errors import EMBEDDED_C, HawkError
-        raise HawkError(EMBEDDED_C)
     if name in _RETIRED:
         from .errors import HawkError
         raise HawkError(_RETIRED[name])

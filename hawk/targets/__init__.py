@@ -39,6 +39,11 @@ class Target:
         """Whether the library enters a host symbol of it."""
         return self.entry == "host"
 
+    @property
+    def makes_source(self) -> bool:
+        """Whether it builds source text for a build of the reader's own, which eagle never loads."""
+        return self.entry == "source"
+
 
 class _Targets(Mapping):
     """The served targets by id, in the order the backends were found."""
@@ -61,16 +66,20 @@ class _Targets(Mapping):
 
 
 class _Default(Sequence):
-    """What ``build`` builds when ``targets`` is not given: every served target."""
+    """What ``build`` builds when ``targets`` is not given: every served target that eagle can load."""
+
+    @staticmethod
+    def _ids() -> tuple:
+        return tuple(t for t, row in backends.targets().items() if row["entry"] != "source")
 
     def __getitem__(self, i):
-        return tuple(backends.targets())[i]
+        return self._ids()[i]
 
     def __len__(self):
-        return len(backends.targets())
+        return len(self._ids())
 
     def __repr__(self):
-        return repr(tuple(backends.targets()))
+        return repr(self._ids())
 
 
 TARGETS = _Targets()

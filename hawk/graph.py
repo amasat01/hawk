@@ -848,6 +848,19 @@ class Graph(GraphPipeline):
                 if (unit := launch.bound.kernel.graph_vjp(self._door)) is not None]
         return through_door(self._door.record_end, vjps)
 
+    @classmethod
+    def from_handle(cls, door, handle) -> Graph:
+        """A built graph over ``handle``, a library graph made on ``door`` by a call that records (a runner's captured loop).
+
+        The graph owns the handle from here: :meth:`close` or the graph's collection frees it. It replays and is described
+        like a recorded one; it has no launches of its own, so its planes are named ``cell<i>`` and it cannot be reversed.
+        """
+        graph = cls()
+        graph._door, graph._store = door, PlaneStore(door)
+        graph._handles.append(handle)
+        graph._finalizer = weakref.finalize(graph, _release, door, graph._handles)
+        return graph
+
     def build(self, **options) -> Graph:
         """Record the graph and return it, ready to :meth:`launch`. A builder builds the graph it makes."""
         if self._branches:

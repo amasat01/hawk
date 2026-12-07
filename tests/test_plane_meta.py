@@ -48,14 +48,6 @@ def test_a_note_that_is_not_json_is_refused():
         Meta(unit=object())
 
 
-def test_eagles_reader_refuses_notes_for_a_plane_the_kernel_lacks():
-    from eagle.sidecar import read_plane_meta
-
-    meta = {"arg_spec": [["plane_in", "x"]], "plane_meta": {"z": {"a": 1}}}
-    with pytest.raises(ValueError, match="plane_meta must map each plane of the arg_spec"):
-        read_plane_meta(meta, name="k")
-
-
 def test_a_declaration_is_a_valid_first_argument_of_annotated_on_every_python():
     """Before Python 3.11 ``typing.Annotated`` wants a callable first argument; a declaration
     is callable only to say it is not to be called."""

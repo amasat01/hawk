@@ -33,7 +33,7 @@ from .. import _contracts, _ir
 from .. import options as _options_mod
 from .. import backends
 from ..build_settings import BuildSettings, check as _check_settings, default_settings, refuse_choice, settings_of as _settings_of
-from ..errors import EMBEDDED_C, HawkError
+from ..errors import HawkError
 from ..ext import DEFAULT_KIND, check_lane_set
 from ..targets import DEFAULT_TARGETS, TARGETS
 from . import manifest as _manifest
@@ -236,9 +236,7 @@ def _target_ids(targets) -> tuple:
 
 
 def _refuse_targets(name: str, targets) -> None:
-    """Refuse an empty ``targets``, the embedded C target, and a target no backend serves (by name, with the served ones, sorted by id)."""
-    if "c" in targets:
-        raise HawkError(EMBEDDED_C)
+    """Refuse an empty ``targets`` and a target no backend serves (by name, with the served ones, sorted by id)."""
     if not targets:
         raise HawkError(f"{name!r}: no target to build; the served targets are {tuple(sorted(TARGETS)) or 'none'}")
     for target in targets:
@@ -294,6 +292,40 @@ def build_key(kernels, *, targets, mode: str = "float64", options: Mapping | Non
                    recordings=_recordings(kernels, record, reverse, refine))
     derivative = _per_kernel_derivative(kernels, names, derivative)
     return hashlib.sha256(json.dumps([plans, derivative], sort_keys=True, default=repr).encode()).hexdigest()
+
+
+# -- A source target: a backend that writes source for a build of the reader's own, never loaded by eagle. -------------------- #
+def _split_source(targets) -> tuple:
+    """``(native, source)``: the targets a library is built for and the targets whose backend writes source only. A target no
+    backend serves is refused by name here, before it is looked up."""
+    for target in targets:
+        backends.serving(target)
+    source = tuple(t for t in targets if TARGETS[t].makes_source)
+    return tuple(t for t in targets if t not in source), source
+
+
+def _source_unit(kernel, name, *, mode, kind, target, options, opt_level, cfg, root: Path) -> tuple:
+    """``(files, answer)`` of ONE kernel built for a source target: the backend's files as unit files and its build answer."""
+    answer, unit, kind, machines = _emitted(kernel, name, mode, kind, (target,), "a source target publishes", "build_bundle", cfg,
+                                            options, opt_level, None, root, exports_block=False)
+    _require_tools(machines)
+    built = _build_one(target, _texts(unit, (target,)), unit, machines=machines, options=options, defines=(), opt_level=opt_level,
+                       block=None, kind=kind, root=root)
+    files = tuple(UnitFile(file, _digest_file(Path(path)), source_path=Path(path)) for file, path in built["files"].items())
+    return files, built
+
+
+def _source_entry(directory: Path, target: str, built: dict) -> Entry:
+    """The entry a source build publishes: its source file and the header-like file it names beside it."""
+    return Entry(target, directory / built["artifact"], directory / built["source"], built["key"], built["hit"], built["seconds"] or 0.0)
+
+
+def _source_artifact(name: str, directory: Path, builds: dict) -> Artifact:
+    """The artifact of a kernel built for source targets alone: no library and no sidecar of a loadable unit; the report the
+    backend wrote of the unit stands in the sidecar's place."""
+    report_name = next(f for f in next(iter(builds.values()))["files"] if f.endswith(".json"))
+    report = json.loads((directory / report_name).read_text())
+    return Artifact(name, directory, directory / report_name, report, {t: _source_entry(directory, t, b) for t, b in builds.items()})
 
 
 # -- The calls to the AERIEs. ------------------------------------------------------------------------------------------------ #
@@ -450,7 +482,7 @@ def _sidecar(kernel, unit, family, *, mode, targets, machines, derivative, block
         if host is not None:    # the build states the width under the defines it compiled with; the lowering states the default
             records = {**records, "index_bytes": built[host]["index_bytes"]}
     return sidecar_of_unit(kernel, unit, lead_device=TARGETS[lead].device, fmt=built[lead]["format"] if built else TARGETS[lead].format,
-                           scalar_type=mode, exec_targets=[TARGETS[t].entry for t in targets], family=family, derivative=derivative,
+                           scalar_type=mode, exec_targets=[TARGETS[t].entry for t in targets if not TARGETS[t].makes_source], family=family, derivative=derivative,
                            block=block, measured=measured, tool=tool, stated=stated, records=records)
 
 
@@ -686,8 +718,9 @@ def _resolved_settings(settings, targets, *, emit_form=None, linalg_form=None, w
 
 def _user_options(options, literal_table, embedded_profile, device_arch, host_profile) -> dict:
     """The user's ``options`` with the old keywords folded in, checked (:mod:`hawk.options`)."""
-    if embedded_profile is not None or any(backends.target_id(str(key).partition(".")[0]) == "c" for key in options or ()):
-        raise HawkError(EMBEDDED_C)
+    if embedded_profile is not None:
+        raise HawkError("embedded_profile= is not a keyword: state the profile as hawk.embedded.export(kernel, directory, "
+                        "profile=EmbeddedProfile(...)) or options={'c.profile': EmbeddedProfile(...)}")
     merged = _options_mod.merge(options, literal_table=literal_table, device_arch=device_arch, host_profile=host_profile)
     _options_mod.check(merged)
     return merged
@@ -823,10 +856,16 @@ def build(kernel, directory, *, mode: str = "float64", targets=DEFAULT_TARGETS,
 
     Refuses a ``segmented`` dispatch, which needs K artifacts: call :func:`build_bundle` with ``[kernel]`` instead."""
     name = name or kernel.name
-    targets = _target_ids(targets)
+    targets, sourced = _split_source(_target_ids(targets))
     options = _user_options(options, literal_table, embedded_profile, device_arch, host_profile)
     cfg = _resolved_settings(settings, targets)
     root = Path(cache_dir) if cache_dir else default_cache_dir()
+    written = {t: _source_unit(kernel, name, mode=mode, kind=kind, target=t, options=options, opt_level=opt_level, cfg=cfg, root=root)
+               for t in sourced}
+    source_files = tuple(f for files, _ in written.values() for f in files)
+    if sourced and not targets:
+        _publish(source_files, Path(directory))
+        return _source_artifact(name, Path(directory), {t: built for t, (_, built) in written.items()})
     answer, unit, kind, machines = _emitted(kernel, name, mode, kind, targets, "build() publishes", "build_bundle", cfg, options,
                                             opt_level, layout_sizes_override, root, exports_block=False)
     _require_tools(machines)
@@ -836,8 +875,9 @@ def build(kernel, directory, *, mode: str = "float64", targets=DEFAULT_TARGETS,
                    block=None if cfg.launch_bounds is None else cfg.launch_bounds[0], records=answer)
     # one kernel is a set of one: its library is named for its unit
     library = _link_set([draft], [answer], [built], targets=targets, stem=name, exports=layout_sizes_override, root=root)
-    _publish((*draft.files, *library.files), Path(directory))
-    return _artifact_of(draft, Path(directory), library)
+    _publish((*draft.files, *library.files, *source_files), Path(directory))
+    artifact = _artifact_of(draft, Path(directory), library)
+    return replace(artifact, entries={**artifact.entries, **{t: _source_entry(Path(directory), t, b) for t, (_, b) in written.items()}})
 
 
 @dataclass(frozen=True)
@@ -957,9 +997,9 @@ def build_bundle(kernels, directory, *, mode: str = "float64",
     options = _user_options(options, literal_table, embedded_profile, device_arch, host_profile)
     kernels = list(kernels)
     directory = Path(directory)
-    targets = _target_ids(targets)
+    targets, sourced = _split_source(_target_ids(targets))
     names = [name or k.name for k in kernels]
-    _refuse_targets(names[0] if names else "", targets)
+    _refuse_targets(names[0] if names else "", targets or sourced)
     _refuse_segmented_position(kernels, names)
     if not kernels:
         raise HawkError("no kernel to build: a bundle holds at least one")
@@ -969,6 +1009,14 @@ def build_bundle(kernels, directory, *, mode: str = "float64",
     per_kernel_derivative = _per_kernel_derivative(kernels, names, derivative)
     recordings = _recordings(kernels, record, reverse, refine)
     root = Path(cache_dir) if cache_dir else default_cache_dir()
+    written = [{t: _source_unit(k, n, mode=mode, kind=kind, target=t, options=options, opt_level=opt_level, cfg=cfg, root=root)
+                for t in sourced} for k, n in zip(kernels, names)]
+    source_files = tuple(f for each in written for files, _ in each.values() for f in files)
+    if sourced and not targets:
+        _publish(source_files, directory)
+        return Bundle(directory, None, None,
+                      tuple(_source_artifact(n, directory, {t: built for t, (_, built) in each.items()}) for n, each in zip(names, written)),
+                      digest=_unit_digest(source_files))
     kinds, machines, answers = _lowered(kernels, names, kind, mode=mode, targets=targets, cfg=cfg, options=options, opt_level=opt_level,
                                         root=root, sizes=layout_sizes_override, tools_needed=True, recordings=recordings)
     built = _build_units(answers, targets=targets, machines=machines, options=options, defines=defines, opt_level=opt_level,
@@ -981,10 +1029,14 @@ def build_bundle(kernels, directory, *, mode: str = "float64",
     drafts = [d for family in families for d in family]
     library = _link_set(drafts, answers, [got for family in built for got in family], targets=targets, stem=name or "units",
                         exports=layout_sizes_override, root=root)
-    files = tuple(f for d in drafts for f in d.files) + library.files
+    files = tuple(f for d in drafts for f in d.files) + library.files + source_files
     doc = _manifest_of(families, library)
     manifest_blob = text_blob(json.dumps(doc, indent=2) + "\n")
     files += (UnitFile("manifest.json", digest_bytes(manifest_blob), blob=manifest_blob),)
     _publish(files, directory)
-    return Bundle(directory, directory / "manifest.json", doc, tuple(_artifact_of(d, directory, library) for d in drafts),
-                  digest=_unit_digest(files))
+    sourced_entries = {n: {t: _source_entry(directory, t, b) for t, (_, b) in each.items()} for n, each in zip(names, written)}
+    artifacts = []
+    for d in drafts:
+        artifact = _artifact_of(d, directory, library)
+        artifacts.append(replace(artifact, entries={**artifact.entries, **sourced_entries.get(d.name, {})}))
+    return Bundle(directory, directory / "manifest.json", doc, tuple(artifacts), digest=_unit_digest(files))

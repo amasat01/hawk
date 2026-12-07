@@ -100,7 +100,6 @@ def test_star_import_never_needs_an_optional_backend():
     assert r.returncode == 0, r.stderr[-800:]
 
 
-def test_the_embedded_door_is_refused_by_name_and_is_not_a_listed_name():
-    refused = _run("import hawk; hawk.embedded")
-    assert refused.returncode != 0 and "embedded C target is not available" in refused.stderr, refused.stderr[-800:]
-    assert "embedded" not in _run("import hawk; print(hawk.__all__)").stdout
+def test_the_embedded_door_opens_on_use():
+    opened = _run("import hawk; hawk.embedded.export")
+    assert opened.returncode == 0, opened.stderr[-800:]

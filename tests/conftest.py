@@ -116,16 +116,6 @@ _UNITS = (
 )
 
 
-#: The MPI bed is EXCLUDED from the default collection, exactly as eagle's is:
-#: its rows only mean anything under `mpirun -np 2`, they raise (never skip) when
-#: their artifact is unset, and initialising MPI inside a session that is also
-#: driving CUDA is how an interpreter dies at finalize. `tests/mpi/
-#: check_hawk_rank_bed.sh` is the ONE way to run them, and it names the directory
-#: directly — pytest's own rule for initial arguments, which this hook does not
-#: apply to.
-collect_ignore = ["mpi"]
-
-
 @pytest.fixture(scope="session")
 def cache_dir(tmp_path_factory) -> str:
     return str(tmp_path_factory.mktemp("hawk_compile_cache"))

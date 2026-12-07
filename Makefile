@@ -22,7 +22,7 @@
 #   wheels leg builds): gate-test needs it, so that no row of the loader is skipped.
 #   Siblings come from PyPI (the declared dependencies) unless a source directory is given:
 #   AETHER_SRC (the headers hawk._core and eagle build against), EAGLE_SRC (built against the headers of AETHER_SRC and its own),
-#   RAPTOR_SRC (the checkout whose public-name checker gate-names runs; its Python package is installed before eagle's, which declares it).
+#   RAPTOR_SRC (the checkout whose cards hold the facts header aether is configured against).
 #   SITE_SRC is the checkout of amasat01.github.io (the docs skin and the freshness generator): gate-lint and gate-docs need it.
 #   BRIDGE_PYTHON is the interpreter the bridge legs run under (pytest, numpy and the frameworks; nothing is installed into
 #   it; the Python version of PYTHON), BRIDGE_PATH optional extra module directories, BRIDGES the frameworks asked.
@@ -78,6 +78,9 @@ export TMPDIR = $(GATE_ABS)/tmp
 ifneq ($(AETHER_SRC),)
 export HAWK_AETHER_INCLUDE = $(abspath $(AETHER_SRC))
 endif
+ifneq ($(RAPTOR_SRC),)
+export HAWK_RAPTOR_SRC = $(abspath $(RAPTOR_SRC))
+endif
 ifneq ($(EAGLE_SRC),)
 export HAWK_EAGLE_INCLUDE = $(abspath $(EAGLE_SRC))
 export RAPTOR_EAGLE_ROOT = $(abspath $(EAGLE_SRC))
@@ -117,14 +120,13 @@ gate-venv: gate-tools
 	  cmake -DCMAKE_CUDA_COMPILER=$(NVCC) -DCMAKE_CUDA_ARCHITECTURES=$(CUDA_ARCH) -DCMAKE_PREFIX_PATH=$(GATE_ABS)/prefix \
 	      -DCMAKE_INSTALL_PREFIX=$(GATE_ABS)/prefix -B $(GATE_ABS)/eagle-hdr -S "$(abspath $(EAGLE_SRC))" >/dev/null && \
 	  cmake --install $(GATE_ABS)/eagle-hdr >/dev/null && \
-	  $(VPY) -m pip install --quiet "$(abspath $(RAPTOR_SRC))" -c ci/constraints.txt && \
 	  CMAKE_PREFIX_PATH=$(GATE_ABS)/prefix SKBUILD_CMAKE_ARGS="-DCMAKE_CUDA_COMPILER=$(NVCC);-DCMAKE_CUDA_ARCHITECTURES=$(CUDA_ARCH)" \
 	    $(VPY) -m pip install --quiet --no-build-isolation --config-settings=build-dir=$(GATE_ABS)/build/eagle "$(abspath $(EAGLE_SRC))/python" -c ci/constraints.txt; fi
 	CMAKE_PREFIX_PATH=$(GATE_ABS)/prefix $(VPY) -m pip install --quiet --no-build-isolation --config-settings=build-dir=$(GATE_ABS)/build/hawk \
 	    -e ".[$(EXTRAS)]" -c ci/constraints.txt
 	# installing hawk re-resolves its requirements on our packages and would replace a sibling below the floor by the index's release: the
 	# environment ends with the siblings that were given, or the gate stops (raptor and eagle are installed only when EAGLE_SRC is given)
-	$(VPY) tools/check_siblings.py $(if $(EAGLE_SRC),--source "$(abspath $(RAPTOR_SRC))" --source "$(abspath $(EAGLE_SRC))/python") --wheels "$(AERIE_WHEELS)"
+	$(VPY) tools/check_siblings.py $(if $(EAGLE_SRC),--source "$(abspath $(EAGLE_SRC))/python") --wheels "$(AERIE_WHEELS)"
 
 # -- the CPU legs CI runs -----------------------------------------------------------------------------------------------------
 # lint: ruff (the repo's config), the manifesto copy (raptor main, or MANIFESTO_SOURCE), and the documented numbers and capability
@@ -149,8 +151,7 @@ gate-test: gate-fixtures gate-venv
 
 # coverage: every public name has a test that mentions it (static, seconds); the untested ones are in the allowlist, which only shrinks
 gate-names: gate-venv
-	@test -n "$(RAPTOR_SRC)" || { echo "gate-names: RAPTOR_SRC (a checkout of raptor, which holds the checker) is unset" >&2; exit 2; }
-	$(VPY) "$(abspath $(RAPTOR_SRC))/raptor/conformance/public_names.py" --src . --tests tests --allow ci/public_names_untested.txt --module hawk
+	$(VPY) ci/public_names.py --src . --tests tests --allow ci/public_names_untested.txt --module hawk
 
 # docs: every notebook filled and run on the CPU (the card is hidden: this leg is the GPU-less one; the card pool is for gate-gpu), the strict (-W) Sphinx build, every public name has a page
 gate-docs: gate-venv

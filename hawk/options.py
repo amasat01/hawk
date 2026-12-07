@@ -32,7 +32,8 @@ def merge(options, **old) -> dict:
             raise HawkError(f"{word}= and options[{new!r}] both given: use options[{new!r}] only")
         warnings.warn(f"{word}= is deprecated: use options={{{new!r}: ...}}", DeprecationWarning, stacklevel=3)
         merged[new] = value
-    return merged
+    return {name: dataclasses.asdict(v) if dataclasses.is_dataclass(v) and not isinstance(v, type) else v
+            for name, v in merged.items()}
 
 
 def check(options) -> None:
