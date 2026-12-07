@@ -258,7 +258,7 @@ def _bundle_rows(bundles, label, structure, seed):
     key, x, live = _inputs(seed, label)
     extra = {"terminated": ~live} if label == "terminated" else {}
     finished = np.zeros(CELLS)
-    _run(bundles, label, structure, key=key, x=x, y=finished, **extra)
+    _run(bundles, KERNELS[label].name, structure, key=key, x=x, y=finished, **extra)
     won = _first_lane_winners(key, _stored(label, x), live, finished)
     dx, bar_y = rng.normal(size=N), rng.normal(size=CELLS)
     dot_y, bar_x = np.full(CELLS, 7.5), np.zeros(N)
@@ -321,7 +321,7 @@ def test_the_device_derivatives_follow_the_lowest_lane_whose_value_is_the_finish
     key, x, live = _inputs(1, kind)
     extra = {"terminated": cp.asarray(~live)} if kind == "terminated" else {}
     finished = cp.zeros(CELLS)
-    run(kind, key=cp.asarray(key), x=cp.asarray(x), y=finished, **extra)
+    run(primal.name, key=cp.asarray(key), x=cp.asarray(x), y=finished, **extra)
     won = _first_lane_winners(key, _stored(kind, x), live, finished.get())
     dx, bar_y = rng.normal(size=N), rng.normal(size=CELLS)
     dot_y, bar_x = cp.full(CELLS, 7.5), cp.zeros(N)
