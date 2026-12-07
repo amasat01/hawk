@@ -94,17 +94,17 @@ def test_a_copy_between_host_and_device_in_a_graph_refuses_a_pageable_host_array
         to_device()
 
 
-def test_a_copy_between_two_host_arrays_in_a_graph_needs_no_pinned_memory():
-    src, dst = np.arange(4.0), np.zeros(4)
+def test_a_copy_between_two_arrays_of_one_memory_in_a_graph_needs_no_pinned_memory(place):
+    src, dst = place.array(np.arange(4.0)), place.zeros(4)
 
     @hawk.Graph.builder
-    def host_copy(a, b) -> hawk.Graph:
+    def same_memory_copy(a, b) -> hawk.Graph:
         g = hawk.Graph()
         hawk.copy(a, b)
         g.result = b
         return g
 
-    np.testing.assert_array_equal(host_copy(src, dst)(), src)
+    np.testing.assert_array_equal(place.host(same_memory_copy(src, dst)()), place.host(src))
 
 
 @pytest.mark.gpu
