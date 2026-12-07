@@ -68,6 +68,13 @@ def loaded(tmp_path_factory, cache_dir):
     return out
 
 
+def _plan(loaded, kernel, place, structure=None):
+    """``kernel`` as a plan to run: the host bundle's on the host, deployed where the arrays live on the card."""
+    if place.library is np:
+        return hawk.plan(loaded[kernel.name]) if structure is None else hawk.plan(loaded[kernel.name], structure)
+    return hawk.deploy(kernel)
+
+
 def _stepped(steps: int, n: int = N, rate=RATE):
     """The NumPy loop of the ramp kernels: ``(x, terminated, steps taken)`` after at most ``steps`` steps, a finished sample resting."""
     x, done = np.zeros(n), np.zeros(n, dtype=bool)
@@ -80,11 +87,11 @@ def _stepped(steps: int, n: int = N, rate=RATE):
     return x, done, taken
 
 
-def test_simulate_runs_every_sample_to_done_and_equals_the_numpy_loop(loaded):
-    res = hawk.simulate(hawk.plan(loaded["ramp"]), rate=RATE, goal=GOAL, x=np.zeros(N), max_steps=1000)
+def test_simulate_runs_every_sample_to_done_and_equals_the_numpy_loop(loaded, place):
+    res = hawk.simulate(_plan(loaded, ramp, place), rate=place.array(RATE), goal=GOAL, x=place.zeros(N), max_steps=1000)
     want, _, taken = _stepped(1000)
     assert res.status == "done" and res.done and res.finished == res.n == N
-    assert res.x.tobytes() == want.tobytes()
+    assert place.host(res.x).tobytes() == want.tobytes()
     assert res.steps >= taken
 
 
@@ -94,27 +101,27 @@ def test_simulate_deploys_a_kernel_it_is_given_and_runs_a_plan_it_is_given(loade
     assert by_kernel.x.tobytes() == by_plan.x.tobytes()
 
 
-def test_reaching_max_steps_is_a_result_with_its_status(loaded):
-    res = hawk.simulate(hawk.plan(loaded["ramp"]), rate=RATE, goal=GOAL, x=np.zeros(N), max_steps=3)
+def test_reaching_max_steps_is_a_result_with_its_status(loaded, place):
+    res = hawk.simulate(_plan(loaded, ramp, place), rate=place.array(RATE), goal=GOAL, x=place.zeros(N), max_steps=3)
     want, done, _ = _stepped(3)
     assert res.status == "max_steps" and not res.done and res.steps == 3
     assert res.finished == int(done.sum())
-    assert res.x.tobytes() == want.tobytes()
+    assert place.host(res.x).tobytes() == want.tobytes()
 
 
-def test_the_state_is_the_callers_own_arrays_by_name(loaded):
-    x = np.zeros(N)
-    res = hawk.simulate(hawk.plan(loaded["ramp"]), rate=RATE, goal=GOAL, x=x, max_steps=1000)
+def test_the_state_is_the_callers_own_arrays_by_name(loaded, place):
+    x = place.zeros(N)
+    res = hawk.simulate(_plan(loaded, ramp, place), rate=place.array(RATE), goal=GOAL, x=x, max_steps=1000)
     assert res.x is x and res.state["x"] is x and set(res.state) == {"x"}
     assert res.report.n == N and res.wall_s > 0.0
     with pytest.raises(AttributeError):
         res.nothing
 
 
-def test_an_omitted_state_plane_and_mask_are_made_and_start_at_zero(loaded):
-    res = hawk.simulate(hawk.plan(loaded["ramp"]), rate=RATE, goal=GOAL, max_steps=1000)
+def test_an_omitted_state_plane_and_mask_are_made_and_start_at_zero(loaded, place):
+    res = hawk.simulate(_plan(loaded, ramp, place), rate=place.array(RATE), goal=GOAL, max_steps=1000)
     want, _, _ = _stepped(1000)
-    assert res.x.tobytes() == want.tobytes() and res.done
+    assert place.host(res.x).tobytes() == want.tobytes() and res.done
 
 
 def test_the_team_and_the_serial_structure_run_to_the_same_state(loaded):
@@ -123,22 +130,22 @@ def test_the_team_and_the_serial_structure_run_to_the_same_state(loaded):
     assert team.x.tobytes() == serial.x.tobytes() and team.finished == serial.finished
 
 
-def test_a_list_of_plans_runs_as_one_step_in_order_over_one_namespace(loaded):
-    plans = [hawk.plan(loaded[lead.name]), hawk.plan(loaded["tail"])]
-    res = hawk.simulate(plans, rate=RATE, goal=GOAL, max_steps=4)
+def test_a_list_of_plans_runs_as_one_step_in_order_over_one_namespace(loaded, place):
+    plans = [_plan(loaded, lead, place), _plan(loaded, tail, place)]
+    res = hawk.simulate(plans, rate=place.array(RATE), goal=GOAL, max_steps=4)
     want_x = _stepped(4)[0]
     want_z = sum(_stepped(k)[0] for k in range(1, 5))   # the tail adds the state the lead just wrote, every step
-    assert res.x.tobytes() == want_x.tobytes() and res.z.tobytes() == want_z.tobytes()
+    assert place.host(res.x).tobytes() == want_x.tobytes() and place.host(res.z).tobytes() == want_z.tobytes()
     assert res.steps == 4 and set(res.state) == {"x", "z"}
 
 
-def test_a_step_whose_finisher_is_automatic_runs_one_step_per_launch_to_done(loaded):
-    plans = [hawk.plan(loaded["ramp"]), hawk.plan(loaded["tail"])]
-    res = hawk.simulate(plans, rate=RATE, goal=GOAL, max_steps=1000)
+def test_a_step_whose_finisher_is_automatic_runs_one_step_per_launch_to_done(loaded, place):
+    plans = [_plan(loaded, ramp, place), _plan(loaded, tail, place)]
+    res = hawk.simulate(plans, rate=place.array(RATE), goal=GOAL, max_steps=1000)
     taken = _stepped(1000)[2]
     want_z = sum(_stepped(k)[0] for k in range(1, taken + 1))     # the tail adds the state the finisher just wrote
-    assert res.done and res.steps == taken and res.x.tobytes() == _stepped(1000)[0].tobytes()
-    assert res.z.tobytes() == want_z.tobytes()
+    assert res.done and res.steps == taken and place.host(res.x).tobytes() == _stepped(1000)[0].tobytes()
+    assert place.host(res.z).tobytes() == want_z.tobytes()
 
 
 def test_the_library_refuses_a_step_word_bound_to_an_automatic_finisher_in_a_several_plan_step(loaded):
@@ -147,10 +154,10 @@ def test_the_library_refuses_a_step_word_bound_to_an_automatic_finisher_in_a_sev
         hawk.until_done(plans, max_steps=5, rate=RATE, goal=GOAL, fused_steps=np.ones(1, dtype=np.int64))
 
 
-def test_a_counter_array_receives_what_each_run_finished_and_a_reset_starts_over(loaded):
-    finished = np.zeros(1, dtype=np.uint32)
-    x = np.zeros(N)
-    runner = hawk.until_done(hawk.plan(loaded["ramp"]), max_steps=4, rate=RATE, goal=GOAL, x=x,
+def test_a_counter_array_receives_what_each_run_finished_and_a_reset_starts_over(loaded, place):
+    finished = place.zeros(1, np.uint32)
+    x = place.zeros(N)
+    runner = hawk.until_done(_plan(loaded, ramp, place), max_steps=4, rate=place.array(RATE), goal=GOAL, x=x,
                              finished_count=finished)
     first = runner.run()
     assert first.finished == int(_stepped(4)[1].sum()) and finished[0] == first.finished
@@ -158,6 +165,7 @@ def test_a_counter_array_receives_what_each_run_finished_and_a_reset_starts_over
     assert second.finished == int(_stepped(8)[1].sum()) and finished[0] == second.finished
     runner.reset()
     finished[:], x[:] = 0, 0.0
+    place.sync()
     assert runner.run().finished == first.finished and finished[0] == first.finished
     assert runner.planes["x"] is x and runner.outputs == ("x",)
     runner.close()
@@ -173,26 +181,26 @@ def test_a_runner_reports_its_figures_and_refuses_a_run_once_closed(loaded):
 
 
 @pytest.mark.parametrize("name", ["mapped", "grouped"])
-def test_a_run_over_an_active_set_equals_the_run_without_one(loaded, name):
-    kernel = loaded[mapped.name if name == "mapped" else grouped.name]
-    res = hawk.simulate(hawk.plan(kernel), rate=RATE, goal=GOAL, max_steps=1000, active=hawk.ActiveSet())
+def test_a_run_over_an_active_set_equals_the_run_without_one(loaded, name, place):
+    kernel = mapped if name == "mapped" else grouped
+    res = hawk.simulate(_plan(loaded, kernel, place), rate=place.array(RATE), goal=GOAL, max_steps=1000, active=hawk.ActiveSet())
     want, _, _ = _stepped(1000)
-    assert res.done and res.x.tobytes() == want.tobytes()
+    assert res.done and place.host(res.x).tobytes() == want.tobytes()
     assert res.report.compactions > 0
 
 
-def test_a_cadence_states_the_steps_between_compactions(loaded):
-    plan = hawk.plan(loaded[mapped.name])
-    res = hawk.simulate(plan, rate=RATE, goal=GOAL, max_steps=1000, active=hawk.ActiveSet(every=8))
-    assert res.done and res.x.tobytes() == _stepped(1000)[0].tobytes()
+def test_a_cadence_states_the_steps_between_compactions(loaded, place):
+    plan = _plan(loaded, mapped, place)
+    res = hawk.simulate(plan, rate=place.array(RATE), goal=GOAL, max_steps=1000, active=hawk.ActiveSet(every=8))
+    assert res.done and place.host(res.x).tobytes() == _stepped(1000)[0].tobytes()
 
 
-def test_a_reordering_run_over_many_samples_equals_the_numpy_loop(loaded):
+def test_a_reordering_run_over_many_samples_equals_the_numpy_loop(loaded, place):
     n = 6000
     rate = np.random.default_rng(5).permutation(np.linspace(0.03, 0.5, n))   # thinning irregularly in sample order
-    res = hawk.simulate(hawk.plan(loaded[mapped.name]), rate=rate, goal=GOAL, max_steps=1000,
+    res = hawk.simulate(_plan(loaded, mapped, place), rate=place.array(rate), goal=GOAL, max_steps=1000,
                         active=hawk.ActiveSet(every=8, reorder=0.5))
-    assert res.done and res.x.tobytes() == _stepped(1000, n, rate)[0].tobytes()
+    assert res.done and place.host(res.x).tobytes() == _stepped(1000, n, rate)[0].tobytes()
     assert res.report.reorders > 0
 
 
