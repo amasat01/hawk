@@ -71,6 +71,7 @@ ALLOWED = {
     ("graph_builder.py", "_ACTIVE"): "the recorder of the running builder: a context variable, one value per thread or task",
     ("graph_builder.py", "_HG"): "the runtime the rewritten builder code calls: static methods only, no state of its own",
     ("graph_builder.py", "_MEMO"): "the compiled code of each builder function, keyed by its code object; a repeat only recompiles",
+    ("frameworks/torch.py", "_TRACED"): "the functions a traced torch call names to the one operator, by a string key (an operator argument cannot be an object): weak references, each operation one atomic call, an entry gone with its function",
     ("streams.py", "_SCOPE"): "the stream scope of the running thread: a context variable, one value per thread or task",
     ("targets/__init__.py", "TARGETS"): VIEW,
     ("targets/__init__.py", "DEFAULT_TARGETS"): VIEW,
