@@ -230,6 +230,18 @@ def test_the_request_states_the_planes_the_run_makes_and_the_plane_each_takes_it
     assert made["bar_y_run"]["dtype"] == "F64" and made["bar_y_winner"]["dtype"] == "Uint32"
 
 
+def test_the_reverse_of_a_recorded_graph_ranks_the_plane_the_recorded_run_finished():
+    from hawk.artifact.request import _member
+    from hawk.diff.recording import graph_reverse_unit
+
+    unit = graph_reverse_unit(put)
+    assert unit.kernel.winner_planes == {"bar_y_winner": ("y", "bar_y", False)}
+    assert ("y", "Finished") in {(link["slot"], link["form"]) for link in unit.facts["links"]}
+    declared = _member(unit.kernel, "put_vjp", {s: i for i, s in enumerate(unit.kernel.sinks)})["declared"]
+    assert {slot["role"] for slot in declared if slot["name"] == "y"} == {"Lookup"}
+    assert {slot["name"] for slot in declared if "like" in slot} == {"bar_y_winner"}
+
+
 # -- the built bundles -----------------------------------------------------------------------------------------------------
 
 STRUCTURES = pytest.mark.parametrize("structure", [hawk.HostSerial, hawk.HostTeam], ids=["one_thread", "team"])
@@ -350,21 +362,43 @@ def test_the_device_derivatives_follow_the_lowest_lane_whose_value_is_the_finish
     _assert_a_winner_each(key, _stored(kind, x), live, kind, ((dx, dot_y.get()), (bar_y, bar_x.get())))
 
 
-@hawk.kernel
-def put_into(x: Scalar, key: Index, y: Mutable[Scalar]):
-    hawk.scatter(y)[key] = 2.0 * x
+def _recorded_reverse(kind, seed, device):
+    """A graph recording one launch of the kernel, reversed: the primal's inputs, its finished plane, the seeds and the gradient."""
+    key, x, live = _inputs(seed, kind)
+    extra = {"terminated": ~live} if kind == "terminated" else {}
+    y, seeds = np.zeros(CELLS), np.random.default_rng(seed).normal(size=CELLS)
+    if device:
+        import cupy as cp
 
-
-def test_the_reverse_of_a_recorded_graph_gives_every_lane_that_names_the_element_its_cotangent():
-    # oracle: the closed form of the store, the cotangent of an element at each lane that names it
-    key = np.array([1, 1, 2, 1], np.int32)
-    x = np.array([0.5, -0.25, 3.0, 0.5])
-    bar = np.array([1.0, 2.0, 3.0, 4.0])
-    reverse = hawk.deploy(put_into, reverse=True)
-    y = np.zeros(4)
+        key, x, y, seeds, extra = (cp.asarray(a) for a in (key, x, y, seeds)) + ({k: cp.asarray(v) for k, v in extra.items()},)
     graph = hawk.Graph(record=True)
-    graph.add(reverse.bind(x=x.copy(), key=key, y=y))
+    graph.add(hawk.deploy(KERNELS[kind], reverse=True).bind(key=key, x=x, y=y, **extra))
     graph.build()
     graph.launch()
-    got = hawk.reverse(graph.record, {"y": bar.copy()})
-    assert got["x"].tolist() == (2.0 * bar[key]).tolist()
+    got = hawk.reverse(graph.record, {"y": seeds.copy()})
+    to_host = (lambda a: a.get()) if device else np.asarray
+    return key, x, live, to_host(y), to_host(seeds), to_host(got["x"])
+
+
+def _assert_the_lowest_lane_of_the_finished_element_is_the_one_given_the_cotangent(kind, seed, device):
+    # oracle: the first-lane bit scan of the stored values against the plane the recorded run finished; exact on any structure
+    key, x, live, finished, seeds, gx = _recorded_reverse(kind, seed, device)
+    key, x = (a.get() if device else a for a in (key, x))
+    won = _first_lane_winners(key, _stored(kind, x), live, finished)
+    gain = 0.125 if kind == "looped" else 1.0
+    assert gx.tolist() == np.where(won[key] == np.arange(N), gain * seeds[key], 0.0).tolist()
+
+
+@KINDS
+@pytest.mark.parametrize("seed", [1, 2])
+def test_the_reverse_of_a_recorded_graph_gives_the_cotangent_of_an_element_to_the_lowest_lane_that_stored_its_value(kind, seed):
+    _assert_the_lowest_lane_of_the_finished_element_is_the_one_given_the_cotangent(kind, seed, False)
+
+
+@pytest.mark.gpu
+@KINDS
+def test_the_reverse_of_a_recorded_graph_on_a_card_follows_the_winners_of_the_finished_element(kind):
+    from conftest import refuse_device_row
+
+    refuse_device_row()
+    _assert_the_lowest_lane_of_the_finished_element_is_the_one_given_the_cotangent(kind, 1, True)

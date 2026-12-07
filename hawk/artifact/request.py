@@ -47,8 +47,9 @@ def _leaf_axes(walk) -> dict:
 def _own_planes(walk, claims: dict) -> list:
     """The slots of the planes a kernel's winners (:attr:`~hawk.trace.kernel.Kernel.winner_planes`) are made of: the winner plane,
     which states the plane it ranks, and the plane it ranks. The run makes them, so each states the plane of the derivative whose
-    extents it takes (``like``), unless the ranked plane is the caller's own. Every launch the kernel is cut into states each as
-    written, a launch that only reads one included, for the cut of a winner plane is checked against the plane it ranks."""
+    extents it takes (``like``), unless the ranked plane is the caller's own: a plane the reverse of a recorded run reads as the run
+    finished it. Every launch the kernel is cut into states a plane it makes as written, a launch that only reads one included,
+    for the cut of a winner plane is checked against the plane it ranks."""
     made = {}
     for winners, (ranked, sized_by, makes) in claims.items():
         made[winners] = (sized_by, ranked)
@@ -56,7 +57,8 @@ def _own_planes(walk, claims: dict) -> list:
     axes = _leaf_axes(walk)
     out = []
     for name, (sized_by, ranked) in made.items():
-        roles = {"plane_out", *(role for role, bound in _ir.arg_spec(walk) if bound == name and role in _ir.LEAF_ROLES)}
+        roles = {role for role, bound in _ir.arg_spec(walk) if bound == name and role in _ir.LEAF_ROLES}
+        roles |= {"plane_out"} if name in claims or sized_by else set()
         for role in sorted(roles):
             slot = _slot(_ir.Slot(role, name, _ir.slot_type(walk, role, name)), axes.get(("lookup", name), ()))
             out.append({**slot, **({"like": sized_by} if sized_by else {}), **({"winner_of": ranked} if ranked else {})})

@@ -454,10 +454,9 @@ def scatter(sink: Any, contract: str = "auto", conflict: str = "unique", edge: s
     ``vjp`` and ``jvp`` of a kernel that writes one refuse by name.
 
     ``conflict="unique"`` (the default) expects that no two lanes store at one key; where some do, the derivative of the element
-    belongs to the lowest lane whose value equals the element's finished value by bits, in the kernel's own derivatives (a
-    directly deployed ``jvp`` and ``vjp``, each following the winner of its own run). In a recorded graph :func:`hawk.reverse`
-    still gives the cotangent of the element to every lane that names it. ``conflict="any"`` lets lanes share a key: some lane's value wins, never
-    a torn one, and the kernel has no derivative.
+    belongs to the lowest lane whose value equals the element's finished value by bits. A directly deployed ``jvp`` and ``vjp``
+    follow the winner of their own run; the gradient of a specific earlier run is what :func:`hawk.reverse` on the recorded graph
+    gives. ``conflict="any"`` lets lanes share a key: some lane's value wins, never a torn one, and the kernel has no derivative.
     Written only as the target of a store in a kernel body."""
     raise HawkError(
         "hawk.scatter(y) is the target of a store: write hawk.scatter(y)[key] += v "

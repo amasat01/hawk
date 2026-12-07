@@ -260,6 +260,7 @@ def graph_reverse_unit(kernel: Any) -> DerivedUnit | None:
         return None
     vjp = Kernel(f"{kernel.name}_vjp", _graph_vjp(kernel, wrt=wrt))
     links = []
+    finished = {ranked for ranked, _, makes in vjp.winner_planes.values() if not makes}    # the planes the primal run finished
     for _, name in _ir.arg_spec(vjp.walk):
         if name in vjp.cotangents:
             links.append(_link(name, "PrimalSlot", "AdjointIn", vjp.cotangents[name]))
@@ -267,6 +268,8 @@ def graph_reverse_unit(kernel: Any) -> DerivedUnit | None:
             links.append(_link(name, "PrimalSlot", "Grad", vjp.gradients[name]))
         elif name in vjp.priors:
             links.append(_link(name, "PrimalSlot", "AdjointOut", vjp.priors[name]))
+        elif name in finished:
+            links.append(_link(name, "PrimalSlot", "Finished", name))
         elif name in role_of:                      # a plane of the vjp that is no slot of the kernel (a sum's companion) is the library's
             links.append(_link(name, "PrimalSlot", "Value", name))
     return DerivedUnit("step_vjp", vjp, {"links": links})

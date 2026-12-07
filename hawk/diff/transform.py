@@ -444,8 +444,8 @@ def _vjp(
             f"{primal!r}: the reverse derivative of a group takes one group holding every output, with no `jump=` "
             "declaration; commit the outputs inside the scope"
         )
-    claims = not (graph or groups or alt is not None)
-    records, winner_planes = _claims(sinks, primal, context, name, False) if claims else ([], {})
+    claims = not (groups or alt is not None)
+    records, winner_planes = _claims(sinks, primal, context, name, graph) if claims else ([], {})
     adjoint: dict[Any, Any] = {}
     for sink in sinks:
         if _ir.is_a(sink, "loop"):
@@ -1435,7 +1435,8 @@ def _claims(sinks: tuple, primal: Any, context: Any, name: _Namer, stored: bool)
 
     Lanes may share a key; the element keeps the value of one of them, and its derivative belongs to the lowest lane whose value
     is the one it kept, by bits (:func:`_same_bits`). A derivative that is not run with the primal stores the values itself, into
-    a plane the run makes (``stored`` false); one made as a step of the primal reads the primal's own plane (``stored``). Each
+    a plane the run makes (``stored`` false); one made as a step of the primal, or that reverses a recorded run, reads the plane
+    the primal finished (``stored``). Each
     lane of the winner plane then takes the minimum of the lane numbers that hold the element's value. Lanes a termination mask
     names claim nothing."""
     appended, mask = _appended(primal), _termination_mask(primal, context)
