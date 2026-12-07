@@ -67,14 +67,14 @@ Every file with its line count (this file excluded):
       8  aerie_host/binding/fixture/contract0.c
      11  aerie_host/binding/gen/Cargo.toml
    1428  aerie_host/binding/gen/src/main.rs
-   3802  aerie_host/binding/template/door.c
+   3818  aerie_host/binding/template/door.c
      31  aerie_host/binding/template/module.h
     105  aerie_host/binding/template/types.c
    1113  aerie_host/binding/test_binding.py
-   2694  aerie_host/binding/test_door.py
+   2705  aerie_host/binding/test_door.py
      92  aerie_host/binding/test_door_serving.py
     349  aerie_host/binding/test_end_to_end.py
-    291  aerie_host/binding/test_launch_recipe.py
+    328  aerie_host/binding/test_launch_recipe.py
     311  aerie_host/binding/test_plane_axes.py
      96  aerie_host/binding/test_sideways.py
       2  aerie_host/binding/vendor/xla_ffi/README
@@ -104,21 +104,21 @@ Every file with its line count (this file excluded):
     258  aerie_host/components/lowering/src/lower/chain.rs
     776  aerie_host/components/lowering/src/lower/derived.rs
     199  aerie_host/components/lowering/src/lower/events.rs
-    239  aerie_host/components/lowering/src/lower/functions.rs
-     83  aerie_host/components/lowering/src/lower/fused.rs
+    240  aerie_host/components/lowering/src/lower/functions.rs
+     84  aerie_host/components/lowering/src/lower/fused.rs
    1061  aerie_host/components/lowering/src/lower/group.rs
      13  aerie_host/components/lowering/src/lower/image.rs
     335  aerie_host/components/lowering/src/lower/links.rs
     195  aerie_host/components/lowering/src/lower/merge.rs
     934  aerie_host/components/lowering/src/lower/meta_c.rs
    1442  aerie_host/components/lowering/src/lower/meta_fill.rs
-   1630  aerie_host/components/lowering/src/lower/mod.rs
+   1632  aerie_host/components/lowering/src/lower/mod.rs
      89  aerie_host/components/lowering/src/lower/peer.rs
     121  aerie_host/components/lowering/src/lower/placed.rs
-   2030  aerie_host/components/lowering/src/lower/request.rs
+   2049  aerie_host/components/lowering/src/lower/request.rs
     377  aerie_host/components/lowering/src/lower/segment.rs
     116  aerie_host/components/lowering/src/lower/stage_block.rs
-    823  aerie_host/components/lowering/src/lower/stages.rs
+    884  aerie_host/components/lowering/src/lower/stages.rs
    1094  aerie_host/components/lowering/src/lower/unit_meta.rs
     246  aerie_host/components/lowering/src/lower/warp.rs
     203  aerie_host/components/lowering/src/raise.rs

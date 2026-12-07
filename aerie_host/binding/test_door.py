@@ -456,14 +456,18 @@ def check_gemm(door, done, raises):
     done.append("gemm record refusals at load: a banded unit, an extent of 0")
 
     # banded cells ride as unsigned 64-bit planes, never as doubles
-    cells = np.array(door.banded_pack([0.5, -2.0, 3.25]), dtype=np.uint64)
+    cells = np.frombuffer(door.banded_pack(np.array([0.5, -2.0, 3.25]).tobytes()), dtype=np.uint64)
     plane = door.plane_wrap(cells)
     door.plane_free(plane)
     made = door.plane_new([3], 1, 64, flags=o.EG_PLANE_ZERO)
     view = np.from_dlpack(Export(door.plane_dlpack(made, (1, 0))))
     assert view.dtype == np.uint64
     view[:] = cells
-    assert door.banded_unpack(view.tolist()) == (0.5, -2.0, 3.25)
+    assert np.frombuffer(door.banded_unpack(view.tobytes()), dtype=np.float64).tolist() == [
+        0.5,
+        -2.0,
+        3.25,
+    ]
     door.plane_free(made)
     done.append(
         "banded planes: packed cells wrap and export as uint64 planes and unpack to the values"
@@ -2468,22 +2472,29 @@ def run(done, raises, not_run, backends):
 
     # ---- banded cells ----
     values = [0.0, 1.0, -2.5, 0.125, 3.75]
-    cells = door.banded_pack(values)
-    assert all(isinstance(c, int) and 0 <= c < 1 << 64 for c in cells) and len(cells) == 5
-    assert door.banded_unpack(cells) == tuple(values)
+
+    def pack(xs):
+        return np.frombuffer(door.banded_pack(np.array(xs, dtype=np.float64).tobytes()), np.uint64)
+
+    def unpack(cs):
+        return tuple(np.frombuffer(door.banded_unpack(np.asarray(cs, np.uint64).tobytes()), float))
+
+    cells = pack(values)
+    assert isinstance(door.banded_pack(b""), bytes) and len(cells) == 5
+    assert unpack(cells) == tuple(values)
     assert door.banded_pack_scalar(-2.5) == cells[2]
-    assert door.banded_pack([]) == () and door.banded_unpack(()) == ()
+    assert door.banded_pack(b"") == b"" and door.banded_unpack(b"") == b""
     inf = float("inf")
-    special = door.banded_unpack(door.banded_pack([float("nan"), inf, -inf]))
+    special = unpack(pack([float("nan"), inf, -inf]))
     assert math.isnan(special[0]) and special[1:] == (inf, -inf), special
-    flushed = door.banded_unpack(door.banded_pack([5e-324, -5e-324]))
+    flushed = unpack(pack([5e-324, -5e-324]))
     assert flushed == (0.0, 0.0) and all(math.copysign(1.0, v) == 1.0 for v in flushed), flushed
     for bad in (1e300, 1e-300):
-        e = raises(
-            o.BadRequest, lambda: door.banded_pack([1.0, bad]), "banded_pack: outside the band"
-        )
+        e = raises(o.BadRequest, lambda: pack([1.0, bad]), "banded_pack: outside the band")
         assert "outside tier 1" in refusal_text(door, e)
         raises(o.BadRequest, lambda: door.banded_pack_scalar(bad), "banded_pack_scalar: outside")
+    raises(ValueError, lambda: door.banded_pack(b"\0" * 12), "banded_pack: a partial item")
+    raises(ValueError, lambda: door.banded_unpack(bytearray(b"\0" * 9)), "banded_unpack: 9 bytes")
     done.append(
         "banded cells: round trip, NaN and inf kept, subnormals flushed, out-of-band refused"
     )

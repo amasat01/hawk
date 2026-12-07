@@ -245,6 +245,42 @@ def check_refusals(door, done, raises):
     kernel.close()
 
 
+def check_key(door, done, raises):
+    """Row (h): a recipe registered under the caller's key is called by that key and no other."""
+    kernel = Kernel(door, "axpb", 0xA1, N)
+    door.bind(
+        kernel.plan, [], [], [kernel.slot["a"], kernel.slot["b"]], [uniform(2.0), uniform(1.0)]
+    )
+    slot = kernel.slot
+    key = (1 << 62) + 5
+    assert door.launch_recipe(kernel.plan, [slot["x"]], [slot["y"]], key=key) == key
+    x = np.random.default_rng(6).standard_normal(N)
+    (got,) = call(key, [((N,), np.float64)], jnp.asarray(x))
+    assert (np.abs(np.asarray(got) - (2.0 * x + 1.0)) <= EPS * (np.abs(2.0 * x) + 1.0)).all()
+    e = raises(
+        ValueError,
+        lambda: door.launch_recipe(kernel.plan, [slot["x"]], [slot["y"]], key=key),
+        "launch_recipe: a key in use",
+    )
+    assert f"launch recipe key {key} is registered already" in str(e), str(e)
+    raises(
+        ValueError,
+        lambda: door.launch_recipe(kernel.plan, [slot["x"]], [slot["y"]], key=-1),
+        "launch_recipe: a negative key",
+    )
+    # a number made without a key never lands on a key in use
+    made = door.launch_recipe(kernel.plan, [slot["x"]], [slot["y"]])
+    assert made != key
+    door.launch_recipe_free(made)
+    door.launch_recipe_free(key)
+    assert door.launch_recipe(kernel.plan, [slot["x"]], [slot["y"]], key=key) == key
+    door.launch_recipe_free(key)
+    done.append(
+        "launch_recipe: a key names its recipe, a key in use is refused, a freed key is free"
+    )
+    kernel.close()
+
+
 def check_threads(door, done):
     """Row (f): two threads calling one recipe get what each asked for."""
     kernel = Kernel(door, "axpb", 0xA1, N)
@@ -288,4 +324,5 @@ def run(done, raises, backends):
     check_sum(door, done)
     check_state(door, done, raises)
     check_refusals(door, done, raises)
+    check_key(door, done, raises)
     check_threads(door, done)

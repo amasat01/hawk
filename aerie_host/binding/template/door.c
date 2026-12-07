@@ -2351,85 +2351,61 @@ done:
     return res;
 }
 
-/* banded_pack(values): the 8-byte banded cell (an int) of each float64. */
+/* The bytes of a banded conversion's input: n 8-byte items, aligned as the door reads them. On a
+ * refusal an exception is set and the buffer is not held. */
+static int banded_input(PyObject* obj, Py_buffer* view, const char* name)
+{
+    if (PyObject_GetBuffer(obj, view, PyBUF_SIMPLE) < 0)
+        return -1;
+    if (view->len % 8 != 0 || (uintptr_t)view->buf % 8 != 0) {
+        PyErr_Format(PyExc_ValueError,
+            "%s: the input is whole 8-byte items at an 8-byte aligned address; got %zd bytes", name,
+            view->len);
+        PyBuffer_Release(view);
+        return -1;
+    }
+    return 0;
+}
+
+/* banded_pack(values): the bytes of the 8-byte banded cells of the float64 values, given as the
+ * bytes of an array of float64 (any object with the buffer protocol). */
 static PyObject* m_banded_pack(PyObject* self, PyObject* args)
 {
     Door* d = (Door*)self;
-    PyObject* seq;
-    if (!PyArg_ParseTuple(args, "O", &seq) || !door_ready(d))
+    PyObject* source;
+    Py_buffer view;
+    if (!PyArg_ParseTuple(args, "O", &source) || !door_ready(d)
+        || banded_input(source, &view, "banded_pack") < 0)
         return NULL;
-    PyObject* t = PySequence_Tuple(seq);
-    if (!t)
-        return NULL;
-    Py_ssize_t n  = PyTuple_Size(t);
-    double* in    = PyMem_Malloc((size_t)(n ? n : 1) * sizeof(double));
-    uint64_t* out = PyMem_Malloc((size_t)(n ? n : 1) * sizeof(uint64_t));
-    PyObject* res = NULL;
-    if (!in || !out) {
-        PyErr_NoMemory();
-        goto done;
-    }
-    for (Py_ssize_t i = 0; i < n; i++) {
-        in[i] = PyFloat_AsDouble(PyTuple_GetItem(t, i));
-        if (in[i] == -1.0 && PyErr_Occurred())
-            goto done;
-    }
-    if (door_check(d, d->fn.eg_banded_pack(d->ctx, in, out, (uint64_t)n)) < 0)
-        goto done;
-    res = PyTuple_New(n);
-    for (Py_ssize_t i = 0; res && i < n; i++) {
-        PyObject* cell = PyLong_FromUnsignedLongLong(out[i]);
-        if (!cell) {
-            Py_CLEAR(res);
-            break;
-        }
-        PyTuple_SetItem(res, i, cell);
-    }
-done:
-    PyMem_Free(in);
-    PyMem_Free(out);
-    Py_DECREF(t);
+    PyObject* res = PyBytes_FromStringAndSize(NULL, view.len);
+    if (res
+        && door_check(d,
+               d->fn.eg_banded_pack(d->ctx, (const double*)view.buf,
+                   (uint64_t*)PyBytes_AsString(res), (uint64_t)(view.len / 8)))
+            < 0)
+        Py_CLEAR(res);
+    PyBuffer_Release(&view);
     return res;
 }
 
-/* banded_unpack(cells): the float64 of each banded cell. */
+/* banded_unpack(cells): the bytes of the float64 of each banded cell, given as the bytes of an
+ * array of uint64 (any object with the buffer protocol). */
 static PyObject* m_banded_unpack(PyObject* self, PyObject* args)
 {
     Door* d = (Door*)self;
-    PyObject* seq;
-    if (!PyArg_ParseTuple(args, "O", &seq) || !door_ready(d))
+    PyObject* source;
+    Py_buffer view;
+    if (!PyArg_ParseTuple(args, "O", &source) || !door_ready(d)
+        || banded_input(source, &view, "banded_unpack") < 0)
         return NULL;
-    PyObject* t = PySequence_Tuple(seq);
-    if (!t)
-        return NULL;
-    Py_ssize_t n  = PyTuple_Size(t);
-    uint64_t* in  = PyMem_Malloc((size_t)(n ? n : 1) * sizeof(uint64_t));
-    double* out   = PyMem_Malloc((size_t)(n ? n : 1) * sizeof(double));
-    PyObject* res = NULL;
-    if (!in || !out) {
-        PyErr_NoMemory();
-        goto done;
-    }
-    for (Py_ssize_t i = 0; i < n; i++) {
-        in[i] = PyLong_AsUnsignedLongLong(PyTuple_GetItem(t, i));
-        if (in[i] == (uint64_t)-1 && PyErr_Occurred())
-            goto done;
-    }
-    if (door_check(d, d->fn.eg_banded_unpack(d->ctx, in, out, (uint64_t)n)) < 0)
-        goto done;
-    res = PyTuple_New(n);
-    for (Py_ssize_t i = 0; res && i < n; i++) {
-        PyObject* value = PyFloat_FromDouble(out[i]);
-        if (!value) {
-            Py_CLEAR(res);
-            break;
-        }
-        PyTuple_SetItem(res, i, value);
-    }
-done:
-    PyMem_Free(in);
-    PyMem_Free(out);
-    Py_DECREF(t);
+    PyObject* res = PyBytes_FromStringAndSize(NULL, view.len);
+    if (res
+        && door_check(d,
+               d->fn.eg_banded_unpack(d->ctx, (const uint64_t*)view.buf,
+                   (double*)PyBytes_AsString(res), (uint64_t)(view.len / 8)))
+            < 0)
+        Py_CLEAR(res);
+    PyBuffer_Release(&view);
     return res;
 }
 
@@ -2682,6 +2658,7 @@ static PyObject* m_gemm_free(PyObject* self, PyObject* args)
 typedef struct {
     Door* door;        /* strong reference */
     Handle* plan;      /* strong reference; the door's plan is not freed under the recipe */
+    int64_t number;    /* what the call's attribute names: the caller's key, or one made here */
     eg_plan* plan_ptr; /* the door pointer of the plan, read once under the interpreter lock */
     int32_t n_args;    /* operands come first among the buffers, then the results */
     int32_t n_buffers; /* operands and results */
@@ -2701,13 +2678,26 @@ typedef struct {
     eg_plane** bind_planes;
 } Recipe;
 
-/* The table: a recipe's number is its index and is never given twice, so a freed number is
- * refused, never answered by another recipe. A call holds the read lock for its whole run, so a
- * recipe is freed only when no call is running it. */
+/* The table holds the live recipes, each under its number. A number made here is never given
+ * twice, so a freed one is refused, never answered by another recipe; a number the caller chose
+ * (its key) is free again once its recipe is freed. A call holds the read lock for its whole run,
+ * so a recipe is freed only when no call is running it. The table is searched in order: a process
+ * holds a handful of recipes. */
 static pthread_rwlock_t recipe_lock = PTHREAD_RWLOCK_INITIALIZER;
 static Recipe** recipe_table        = NULL;
 static size_t recipe_count          = 0;
 static size_t recipe_capacity       = 0;
+static int64_t recipe_next          = 0; /* the next number made here */
+
+/* The live recipe of a number, or NULL; the caller holds the lock. */
+static Recipe* recipe_find(int64_t number)
+{
+    for (size_t i = 0; i < recipe_count; ++i) {
+        if (recipe_table[i]->number == number)
+            return recipe_table[i];
+    }
+    return NULL;
+}
 
 /* Takes the table for writing, without the interpreter lock: the calls that hold the read lock
  * never need it, but waiting for them with it would stop every other Python thread. */
@@ -3024,7 +3014,7 @@ static XLA_FFI_Error* launch_target_handler(XLA_FFI_CallFrame* frame)
     if (error)
         return error;
     pthread_rwlock_rdlock(&recipe_lock);
-    Recipe* r = number >= 0 && (uint64_t)number < recipe_count ? recipe_table[number] : NULL;
+    Recipe* r = recipe_find(number);
     error     = r ? run_recipe(frame, r)
                   : call_refused(frame->api, XLA_FFI_Error_Code_NOT_FOUND,
                         "launch recipe %lld is not registered (it was freed, or never made)",
@@ -3215,11 +3205,17 @@ static Recipe* recipe_parse(
     return r;
 }
 
-/* Puts the recipe in the table and gives its number; 0 with an exception set when out of memory. */
-static int recipe_register(Recipe* r, long long* number)
+/* Puts the recipe in the table under the caller's key, or under a number made here when there is
+ * no key; 0 with an exception set when the key is taken or memory is out. */
+static int recipe_register(Recipe* r, const long long* key)
 {
     recipe_write_lock();
     int stored = 1;
+    if (key && recipe_find(*key)) {
+        pthread_rwlock_unlock(&recipe_lock);
+        PyErr_Format(PyExc_ValueError, "launch recipe key %lld is registered already", *key);
+        return 0;
+    }
     if (recipe_count == recipe_capacity) {
         size_t capacity = recipe_capacity ? 2 * recipe_capacity : 16;
         Recipe** grown  = (Recipe**)realloc((void*)recipe_table, capacity * sizeof *grown);
@@ -3230,8 +3226,14 @@ static int recipe_register(Recipe* r, long long* number)
         }
     }
     if (stored) {
-        recipe_table[recipe_count] = r;
-        *number                    = (long long)recipe_count++;
+        if (key) {
+            r->number = *key;
+        } else {
+            while (recipe_find(recipe_next))
+                ++recipe_next;
+            r->number = recipe_next++;
+        }
+        recipe_table[recipe_count++] = r;
     }
     pthread_rwlock_unlock(&recipe_lock);
     if (!stored)
@@ -3239,8 +3241,10 @@ static int recipe_register(Recipe* r, long long* number)
     return stored;
 }
 
-/* launch_recipe(plan, operands, results, zero=(), aliases=()): registers what one foreign call
- * runs and answers its number, the call's one attribute (an int64 named "recipe").
+/* launch_recipe(plan, operands, results, zero=(), aliases=(), key=None): registers what one foreign
+ * call runs and answers its number, the call's one attribute (an int64 named "recipe"). With key,
+ * the recipe is registered under that non-negative number, so a program lowered earlier finds it
+ * again; a key in use is refused.
  * operands and results are the plan slots the call's buffers bind, in the order the framework
  * passes them; zero lists the indices of the results cleared before each launch (an accumulating
  * sink starts from zero); aliases are (operand index, result index) pairs for state the framework
@@ -3250,28 +3254,37 @@ static int recipe_register(Recipe* r, long long* number)
  * while it stands: each call rebinds its slots to the framework's buffers. */
 static PyObject* m_launch_recipe(PyObject* self, PyObject* args, PyObject* kw)
 {
-    static char* names[] = { "plan", "operands", "results", "zero", "aliases", NULL };
+    static char* names[] = { "plan", "operands", "results", "zero", "aliases", "key", NULL };
     Door* d              = (Door*)self;
-    PyObject *oplan, *operands, *results, *zero = NULL, *aliases = NULL;
+    PyObject *oplan, *operands, *results, *zero = NULL, *aliases = NULL, *key_object = Py_None;
     void* plan;
+    long long key = 0;
     if (!PyArg_ParseTupleAndKeywords(
-            args, kw, "OOO|OO", names, &oplan, &operands, &results, &zero, &aliases)
+            args, kw, "OOO|OOO", names, &oplan, &operands, &results, &zero, &aliases, &key_object)
         || !door_ready(d) || handle_ptr(d, oplan, KIND_PLAN, &plan) < 0)
         return NULL;
     struct eg_ctx_info info = { .struct_size = sizeof info };
     if (door_check(d, d->fn.eg_ctx_info(d->ctx, &info)) < 0)
         return NULL;
+    if (key_object != Py_None) {
+        key = PyLong_AsLongLong(key_object);
+        if (key == -1 && PyErr_Occurred())
+            return NULL;
+        if (key < 0) {
+            PyErr_SetString(PyExc_ValueError, "launch_recipe: a key is a non-negative integer");
+            return NULL;
+        }
+    }
     Recipe* r = recipe_parse(d, (Handle*)oplan, operands, results, zero, aliases);
     if (!r)
         return NULL;
     r->plan_ptr    = plan;
     r->device_type = info.device_type != 0 ? info.device_type : kDLCPU;
-    long long number;
-    if (!recipe_register(r, &number)) {
+    if (!recipe_register(r, key_object != Py_None ? &key : NULL)) {
         recipe_destroy(r);
         return NULL;
     }
-    return PyLong_FromLongLong(number);
+    return PyLong_FromLongLong(r->number);
 }
 
 /* launch_recipe_free(number): drops a recipe of this Door, after the calls running it; its plan
@@ -3283,10 +3296,13 @@ static PyObject* m_launch_recipe_free(PyObject* self, PyObject* args)
     if (!PyArg_ParseTuple(args, "L", &number))
         return NULL;
     recipe_write_lock();
-    Recipe* r
-        = number >= 0 && (unsigned long long)number < recipe_count ? recipe_table[number] : NULL;
-    if (r && r->door == d)
-        recipe_table[number] = NULL;
+    Recipe* r = recipe_find(number);
+    if (r && r->door == d) {
+        size_t at = 0;
+        while (recipe_table[at] != r)
+            ++at;
+        recipe_table[at] = recipe_table[--recipe_count];
+    }
     pthread_rwlock_unlock(&recipe_lock);
     if (!r) {
         PyErr_Format(PyExc_ValueError, "launch recipe %lld is not registered", number);
