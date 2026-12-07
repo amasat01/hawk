@@ -348,3 +348,23 @@ def test_the_device_derivatives_follow_the_lowest_lane_whose_value_is_the_finish
     run(f"{kind}_vjp", key=cp.asarray(key), x=cp.asarray(x), bar_y=cp.asarray(bar_y), bar_x=bar_x, **extra)
     # each derivative makes its own run of the store on the card, so the winner is the first lane of one of the values held
     _assert_a_winner_each(key, _stored(kind, x), live, kind, ((dx, dot_y.get()), (bar_y, bar_x.get())))
+
+
+@hawk.kernel
+def put_into(x: Scalar, key: Index, y: Mutable[Scalar]):
+    hawk.scatter(y)[key] = 2.0 * x
+
+
+def test_the_reverse_of_a_recorded_graph_gives_every_lane_that_names_the_element_its_cotangent():
+    # oracle: the closed form of the store, the cotangent of an element at each lane that names it
+    key = np.array([1, 1, 2, 1], np.int32)
+    x = np.array([0.5, -0.25, 3.0, 0.5])
+    bar = np.array([1.0, 2.0, 3.0, 4.0])
+    reverse = hawk.deploy(put_into, reverse=True)
+    y = np.zeros(4)
+    graph = hawk.Graph(record=True)
+    graph.add(reverse.bind(x=x.copy(), key=key, y=y))
+    graph.build()
+    graph.launch()
+    got = hawk.reverse(graph.record, {"y": bar.copy()})
+    assert got["x"].tolist() == (2.0 * bar[key]).tolist()
