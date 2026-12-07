@@ -1413,8 +1413,10 @@ def _where(test: Any, index: Any) -> Any:
 
 def _is_shared_store(sink: Any, appended: dict) -> bool:
     """Whether ``sink`` is a keyed store of a differentiable value into a plane of the caller's: lanes may share a key, the
-    element keeps the value of one of them, and the derivative belongs to that lane alone."""
+    element keeps the value of one of them, and the derivative belongs to that lane alone. A key outside the plane must be
+    dropped (or promised inside), for the winners are found with the zero edge rule."""
     return (_ir.is_a(sink, "update") and _ir.is_store(sink) and bool(_indices_of(sink))
+            and sink.field_text("edge") in ("zero", "unchecked")
             and sink.field_text("role") != "scratch" and sink.field_text("conflict") == "unique"
             and not sink.field_flag("returns_old") and sink.field_text("name") not in {*appended, *appended.values()}
             and _ir.type_of(sink).dtype in _DIFFERENTIABLE)
