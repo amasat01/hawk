@@ -748,7 +748,7 @@ assert list(c.dump_numbers([picked, x])) == lines and c.dump_numbers([]) == ()
 done.append("dump_numbers: the line of each root in the dump")
 
 # ---- tuple fields of pairs: an absent part is None, never a text ----
-pair_key = c.make("Leaf", "i32", [], None, [], LEAF % "pk")
+pair_key = c.make("SampleIndex", "i32", [], None, [], "()")
 for kept, held in (
     ("(('net', None),)", (("net", None),)),
     ("((None, 4), ('a', None))", ((None, 4), ("a", None))),
