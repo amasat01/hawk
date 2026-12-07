@@ -45,6 +45,7 @@ runs:
         # the binding build reads the static libraries of the contract with LLVM's nm
         nm=$(command -v llvm-nm || ls /usr/lib/llvm-*/bin/llvm-nm | tail -n 1)
         cd "$AERIE"
-        NM="$nm" PYTHON="$(command -v python)" AERIE_AETHER_SRC="$AERIE/../aether" AERIE_EAGLE_SRC="$EAGLE" \
+        # the gate reads RAPTOR as the raptor sibling: it is named by the link made above, not by this step's relative input
+        NM="$nm" PYTHON="$(command -v python)" RAPTOR="$AERIE/../raptor" AERIE_AETHER_SRC="$AERIE/../aether" AERIE_EAGLE_SRC="$EAGLE" \
           sh ci/gate.sh wheels
         cp dist/wheels/raptor_backend*.whl "$OUT/"
