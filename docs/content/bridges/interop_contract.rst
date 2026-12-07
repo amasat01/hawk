@@ -103,6 +103,10 @@ call ``view.refence(stream)`` (or :func:`hawk.interop.refence`) before each
 launch that reads the buffer. A host buffer takes no stream: any stream
 argument other than ``None`` is refused.
 
+An array bound to a plan, a graph or a runner (``hawk.deploy(kernel).bind``, ``Graph.build``, ``hawk.until_done``) needs
+no ``refence``: a write made through a framework (CuPy, PyTorch, JAX) after the bind is ordered before the next launch, and no
+synchronisation is needed. Arrays hawk made itself take no such ordering and cost nothing.
+
 ``GraphPipeline.stream`` exposes a pipeline's own stream under the same
 name, so a capture can import a buffer straight onto it.
 
