@@ -183,7 +183,13 @@ def test_a_runner_reports_its_figures_and_refuses_a_run_once_closed(loaded):
 @pytest.mark.parametrize("name", ["mapped", "grouped"])
 def test_a_run_over_an_active_set_equals_the_run_without_one(loaded, name, place):
     kernel = mapped if name == "mapped" else grouped
-    res = hawk.simulate(_plan(loaded, kernel, place), rate=place.array(RATE), goal=GOAL, max_steps=1000, active=hawk.ActiveSet())
+    run = lambda: hawk.simulate(_plan(loaded, kernel, place), rate=place.array(RATE), goal=GOAL, max_steps=1000,
+                                active=hawk.ActiveSet())
+    if name == "grouped" and place.library is not np:   # the door does not write an active set over groups on a device, by decision
+        with pytest.raises(HawkError, match=r"an active set over groups of \d+ lanes on a device is not written in this build"):
+            run()
+        return
+    res = run()
     want, _, _ = _stepped(1000)
     assert res.done and place.host(res.x).tobytes() == want.tobytes()
     assert res.report.compactions > 0
