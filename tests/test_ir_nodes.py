@@ -158,12 +158,12 @@ def test_dispatch_at_role_constant_sample_sum_and_sample_index_build_with_their_
 
 
 def reduction_record(ctx, keyed):
-    """Return a sum over samples written as a record: operand 0 the value, 1 the count 2, 2 the key when keyed."""
+    """Return a sum over samples written as a record: operand 0 the value, 1 the count 2, 2 the key (the lane index) when keyed."""
     value = _ir.leaf(ctx, "vocab_read", "plane_in", "x", F64)
     refs = [value, _ir.const(ctx, 2, I32)]
     key = ""
     if keyed:
-        refs.append(_ir.leaf(ctx, "vocab_read", "plane_in", "k", I32))
+        refs.append(_ir.make_node("SampleIndex", I32, context=ctx))
         key = ", ('key', #2)"
     head = "(('op', 'sum'), ('value', #0), ('count', #1), ('contract', 'auto'), ('kept', (('a', None),))"
     return ctx.new("ReduceSamples", f"{head}{key})", refs)
@@ -218,7 +218,7 @@ def test_reduce_samples_carries_the_key_and_count_edges_the_op_the_contract_and_
 ):
     """The builder gives operands (value, key when keyed), the count edge, and the text fields stated."""
     value = _ir.leaf(ctx, "vocab_read", "plane_in", "x", F64)
-    key = _ir.leaf(ctx, "vocab_read", "plane_in", "k", I32) if keyed else None
+    key = _ir.make_node("SampleIndex", I32, context=ctx) if keyed else None
     count = _ir.const(ctx, 4, I32)
     got = _ir.reduce_samples(
         "sum", value, key=key, count=count, contract="compensated", kept=(("a", None),)
