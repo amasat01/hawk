@@ -58,7 +58,7 @@ def cell(value: int) -> np.ndarray:
 
 def central(forward, array, index, step=1e-6):
     """The central difference of ``forward()`` (a number) with respect to ``array[index]``."""
-    held = array[index]
+    held = float(array[index])                                   # a value: a card array's element is a view
     array[index] = held + step
     high = forward()
     array[index] = held - step
@@ -77,33 +77,35 @@ def chain(x, w, y, z) -> hawk.Graph:
     return g
 
 
-def test_a_chain_of_two_launches_gives_the_closed_form_and_agrees_with_central_differences():
-    x, w, y, z = X.copy(), W.copy(), np.zeros(N), np.zeros(N)
+def test_a_chain_of_two_launches_gives_the_closed_form_and_agrees_with_central_differences(place):
+    x, w, y, z = place.array(X), place.array(W), place.zeros(N), place.zeros(N)
     graph = chain(x, w, y, z)
     assert isinstance(graph.record, hawk.graph.GraphRecord)
     graph()
-    gradients = hawk.reverse(graph.record, {"z": np.ones(N)})
-    np.testing.assert_allclose(gradients["x"], 2.0 * w * w * x, rtol=RTOL)
-    np.testing.assert_allclose(gradients["w"], 2.0 * w * x * x, rtol=RTOL)
+    gradients = hawk.reverse(graph.record, {"z": place.array(np.ones(N))})
+    np.testing.assert_allclose(place.host(gradients["x"]), 2.0 * W * W * X, rtol=RTOL)
+    np.testing.assert_allclose(place.host(gradients["w"]), 2.0 * W * X * X, rtol=RTOL)
     assert sorted(gradients) == ["w", "x"]                       # y is written before it is read: not an input
 
     def forward():
+        place.sync()
         graph()
         return float(z.sum())
 
     for index in (0, 4, N - 1):
-        np.testing.assert_allclose(gradients["x"][index], central(forward, x, index), rtol=1e-6)
-        np.testing.assert_allclose(gradients["w"][index], central(forward, w, index), rtol=1e-6)
+        np.testing.assert_allclose(float(gradients["x"][index]), central(forward, x, index), rtol=1e-6)
+        np.testing.assert_allclose(float(gradients["w"][index]), central(forward, w, index), rtol=1e-6)
 
 
-def test_a_cotangent_is_a_seed_per_element_and_a_replay_reads_the_arrays_as_they_are_then():
-    x, w, y, z = X.copy(), W.copy(), np.zeros(N), np.zeros(N)
+def test_a_cotangent_is_a_seed_per_element_and_a_replay_reads_the_arrays_as_they_are_then(place):
+    x, w, y, z = place.array(X), place.array(W), place.zeros(N), place.zeros(N)
     graph = chain(x, w, y, z)
     cotangent = RNG.standard_normal(N)
     x += 1.0
+    place.sync()
     graph()
-    gradients = hawk.reverse(graph.record, {"z": cotangent})
-    np.testing.assert_allclose(gradients["x"], 2.0 * w * w * x * cotangent, rtol=RTOL)
+    gradients = hawk.reverse(graph.record, {"z": place.array(cotangent)})
+    np.testing.assert_allclose(place.host(gradients["x"]), 2.0 * W * W * (X + 1.0) * cotangent, rtol=RTOL)
 
 
 # 2. wrt: every float input by default, a name or a list of names, the refusals by name
@@ -189,7 +191,7 @@ def test_two_launches_that_bind_different_arrays_under_one_name_are_told_apart_b
 
 # 3. through a fork, an IF and a WHILE
 
-def test_a_gradient_flows_through_a_fork_summing_both_branches():
+def test_a_gradient_flows_through_a_fork_summing_both_branches(place):
     @hawk.Graph.builder
     def forked(x, w1, w2, y1, y2, z) -> hawk.Graph:
         g = hawk.Graph(record=True)
@@ -201,14 +203,14 @@ def test_a_gradient_flows_through_a_fork_summing_both_branches():
         product(y1, y2, z=z)
         return g
 
-    x, w1, w2 = X.copy(), W.copy(), -0.6 - 0.05 * np.arange(N)
-    y1, y2, z = np.zeros(N), np.zeros(N), np.zeros(N)
-    graph = forked(x, w1, w2, y1, y2, z)
+    x, w1, w2 = X, W, -0.6 - 0.05 * np.arange(N)
+    y1, y2, z = place.zeros(N), place.zeros(N), place.zeros(N)
+    graph = forked(place.array(x), place.array(w1), place.array(w2), y1, y2, z)
     graph()
-    gradients = hawk.reverse(graph.record, {"z": np.ones(N)})
-    np.testing.assert_allclose(gradients["x"], 2.0 * w1 * w2 * x, rtol=RTOL)
-    np.testing.assert_allclose(gradients["scale.w"], w2 * x * x, rtol=RTOL)
-    np.testing.assert_allclose(gradients["scale#2.w"], w1 * x * x, rtol=RTOL)
+    gradients = hawk.reverse(graph.record, {"z": place.array(np.ones(N))})
+    np.testing.assert_allclose(place.host(gradients["x"]), 2.0 * w1 * w2 * x, rtol=RTOL)
+    np.testing.assert_allclose(place.host(gradients["scale.w"]), w2 * x * x, rtol=RTOL)
+    np.testing.assert_allclose(place.host(gradients["scale#2.w"]), w1 * x * x, rtol=RTOL)
 
 
 @hawk.Graph.builder
@@ -221,28 +223,29 @@ def gated(x, x2, w1, w2, flag, y) -> hawk.Graph:
 
 
 @pytest.mark.parametrize("taken", [1, 0])
-def test_a_gradient_follows_an_if_that_was_taken_and_adds_nothing_for_one_that_was_not(taken):
-    x, x2, w1, w2, y = X.copy(), X - 1.5, W.copy(), 0.4 + 0.1 * np.arange(N), np.zeros(N)
-    flag = cell(taken)
-    graph = gated(x, x2, w1, w2, flag, y)
+def test_a_gradient_follows_an_if_that_was_taken_and_adds_nothing_for_one_that_was_not(taken, place):
+    x, x2, w1, w2 = X, X - 1.5, W, 0.4 + 0.1 * np.arange(N)
+    flag, y = place.cell(taken), place.zeros(N)
+    graph = gated(place.array(x), place.array(x2), place.array(w1), place.array(w2), flag, y)
     graph()
-    gradients = hawk.reverse(graph.record, {"y": np.ones(N)})
+    gradients = hawk.reverse(graph.record, {"y": place.array(np.ones(N))})
     zero = np.zeros(N)
-    np.testing.assert_allclose(gradients["scale.x"], zero if taken else w1, rtol=RTOL)       # a taken arm overwrites y
-    np.testing.assert_allclose(gradients["scale.w"], zero if taken else x, rtol=RTOL)
-    np.testing.assert_allclose(gradients["scale#2.x"], w2 if taken else zero, rtol=RTOL)
-    np.testing.assert_allclose(gradients["scale#2.w"], x2 if taken else zero, rtol=RTOL)
+    np.testing.assert_allclose(place.host(gradients["scale.x"]), zero if taken else w1, rtol=RTOL)       # a taken arm overwrites y
+    np.testing.assert_allclose(place.host(gradients["scale.w"]), zero if taken else x, rtol=RTOL)
+    np.testing.assert_allclose(place.host(gradients["scale#2.x"]), w2 if taken else zero, rtol=RTOL)
+    np.testing.assert_allclose(place.host(gradients["scale#2.w"]), x2 if taken else zero, rtol=RTOL)
 
 
-def test_the_arm_a_replay_took_is_the_one_the_gradient_follows_when_the_cell_changes_between_replays():
-    x, x2, w1, w2, y = X.copy(), X - 1.5, W.copy(), 0.4 + 0.1 * np.arange(N), np.zeros(N)
-    flag = cell(1)
-    graph = gated(x, x2, w1, w2, flag, y)
+def test_the_arm_a_replay_took_is_the_one_the_gradient_follows_when_the_cell_changes_between_replays(place):
+    x2, w2 = X - 1.5, 0.4 + 0.1 * np.arange(N)
+    flag, y = place.cell(1), place.zeros(N)
+    graph = gated(place.array(X), place.array(x2), place.array(W), place.array(w2), flag, y)
     for taken in (1, 0, 1):
         flag[0] = taken
+        place.sync()
         graph()
-        gradients = hawk.reverse(graph.record, {"y": np.ones(N)})
-        np.testing.assert_allclose(gradients["scale#2.w"], x2 if taken else 0.0, rtol=RTOL)
+        gradients = hawk.reverse(graph.record, {"y": place.array(np.ones(N))})
+        np.testing.assert_allclose(place.host(gradients["scale#2.w"]), x2 if taken else 0.0, rtol=RTOL)
 
 
 @hawk.Graph.builder
@@ -258,37 +261,40 @@ def looped(x, a, one, t, c) -> hawk.Graph:
 
 
 @pytest.mark.parametrize("start", [2, 6, 0])
-def test_a_gradient_flows_through_a_capped_while_by_the_passes_it_made(start):
+def test_a_gradient_flows_through_a_capped_while_by_the_passes_it_made(start, place):
     """x <- a x per pass, for min(start, cap) passes: J = sum(x_p) has dJ/dx0 = a^p and dJ/da = p a^(p-1) x0."""
-    x0, a, one = X.copy(), 0.9 + 0.02 * np.arange(N), np.ones(N)
-    x, t, c = x0.copy(), np.zeros(N), cell(start)
+    x0, a_host = X, 0.9 + 0.02 * np.arange(N)
+    a, one = place.array(a_host), place.array(np.ones(N))
+    x, t, c = place.array(x0), place.zeros(N), place.cell(start)
     graph = looped(x, a, one, t, c)
     graph()
     passes = min(start, 3)
-    np.testing.assert_allclose(x, a**passes * x0, rtol=RTOL)
-    gradients = hawk.reverse(graph.record, {"scale#2.y": np.ones(N)})
-    np.testing.assert_allclose(gradients["x"], a**passes, rtol=RTOL)
-    np.testing.assert_allclose(gradients["scale.w"], passes * a ** (passes - 1) * x0 if passes else 0.0, rtol=RTOL)
+    np.testing.assert_allclose(place.host(x), a_host**passes * x0, rtol=RTOL)
+    gradients = hawk.reverse(graph.record, {"scale#2.y": place.array(np.ones(N))})
+    np.testing.assert_allclose(place.host(gradients["x"]), a_host**passes, rtol=RTOL)
+    np.testing.assert_allclose(place.host(gradients["scale.w"]), passes * a_host ** (passes - 1) * x0 if passes else 0.0, rtol=RTOL)
 
     def forward():
-        x[:], c[0] = x0, start
+        x[:], c[0] = place.array(x0), start
+        place.sync()
         graph()
         return float(x.sum())
 
     for index in (0, N - 1):
-        np.testing.assert_allclose(gradients["scale.w"][index], central(forward, a, index), rtol=1e-6, atol=1e-9)
+        np.testing.assert_allclose(float(gradients["scale.w"][index]), central(forward, a, index), rtol=1e-6, atol=1e-9)
 
 
 # 4. a graph made by hand, and what the library refuses
 
-def test_a_graph_added_by_hand_is_reversed_when_its_plans_carry_the_vjp():
+def test_a_graph_added_by_hand_is_reversed_when_its_plans_carry_the_vjp(place):
     plan, square_plan = hawk.deploy(scale, reverse=True), hawk.deploy(square, reverse=True)
-    x, w, y, z = X.copy(), W.copy(), np.zeros(N), np.zeros(N)
+    x, w, y, z = place.array(X), place.array(W), place.zeros(N), place.zeros(N)
     graph = hawk.Graph(record=True).add(plan.bind(x=x, w=w, y=y), name="first").add(square_plan.bind(y=y, z=z), name="second")
     graph.build().launch()
-    gradients = hawk.reverse(graph.record, {"z": np.ones(N)})
-    np.testing.assert_allclose(gradients["x"], 2.0 * w * w * x, rtol=RTOL)
-    np.testing.assert_allclose(gradients["w"], 2.0 * w * x * x, rtol=RTOL)
+    graph.synchronize()
+    gradients = hawk.reverse(graph.record, {"z": place.array(np.ones(N))})
+    np.testing.assert_allclose(place.host(gradients["x"]), 2.0 * W * W * X, rtol=RTOL)
+    np.testing.assert_allclose(place.host(gradients["w"]), 2.0 * W * X * X, rtol=RTOL)
 
 
 def test_a_launch_with_no_vjp_a_plain_graph_a_closed_one_and_a_rebind_are_refused_by_the_library_or_by_name():
