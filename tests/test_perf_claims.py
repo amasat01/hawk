@@ -27,6 +27,9 @@ import re
 
 import pytest
 
+# reads the repository's README, its tools and its docs folder, which a wheel install does not carry
+pytestmark = pytest.mark.repo_local
+
 _REPO = pathlib.Path(__file__).resolve().parent.parent
 _README = _REPO / "README.md"
 _SNAPSHOT = _REPO / "docs" / "perf_claims.json"

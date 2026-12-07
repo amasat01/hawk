@@ -5,8 +5,6 @@
 
 from __future__ import annotations
 
-import os
-from pathlib import Path
 
 import _kernels as K
 import pytest
@@ -47,9 +45,11 @@ def test_a_level_the_backend_does_not_list_is_refused_by_name(tmp_path, cache_di
 
 @pytest.fixture
 def without_the_c_backend(monkeypatch):
-    """The search list with the c backend's folder taken out."""
-    kept = [p for p in os.environ["HAWK_BACKEND_PATH"].split(os.pathsep) if Path(p).name != "aerie_embedded_c"]
-    monkeypatch.setenv("HAWK_BACKEND_PATH", os.pathsep.join(kept))
+    """The search list with the c backend's folder taken out, whether a distribution or the variable declared it."""
+    declared = hawk.backends._declared_folders()
+    kept = [folder for folder in declared if folder.name != "aerie_embedded_c"]
+    assert len(kept) < len(declared), "the c backend is in the search list before it is taken out"
+    monkeypatch.setattr(hawk.backends, "_declared_folders", lambda: kept)
     hawk.backends.forget()
     yield
     monkeypatch.undo()

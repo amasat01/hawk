@@ -13,6 +13,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
 import check_siblings  # noqa: E402
+import pytest  # noqa: E402
+
+# tests a tool of the repository's tools folder, which a wheel install does not carry
+pytestmark = pytest.mark.repo_local
 
 
 def installed(root, name, version, direct_url=None, requires=()):

@@ -9,6 +9,10 @@ from __future__ import annotations
 import json
 import tomllib
 from pathlib import Path
+import pytest
+
+# reads the repository's packaging file and its tracked file list, which a wheel install does not carry
+pytestmark = pytest.mark.repo_local
 
 REPO = Path(__file__).resolve().parent.parent
 GROUPS = {"raptor.wings", "aether.wings", "eagle.wings", "hawk.backends"}

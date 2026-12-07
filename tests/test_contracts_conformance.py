@@ -20,6 +20,9 @@ import pytest
 
 from hawk import _contracts
 
+# reads the sibling checkouts beside the repository, which a wheel install does not carry
+pytestmark = pytest.mark.repo_local
+
 
 def _checkout(variable: str) -> Path:
     """The sibling checkout the environment names; the test fails, never skips, without it."""
