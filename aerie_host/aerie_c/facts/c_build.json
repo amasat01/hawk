@@ -1,0 +1,7 @@
+{
+  "opt_levels": ["O0", "O1", "O2", "O3"],
+  "default_opt_level": "O2",
+  "check": ["{compiler}", "-std=c99", "-pedantic", "-Wall", "-Wextra", "-Wconversion", "-Wshadow", "-Werror", "-ffp-contract=off", "-{level}", "-I{header_dir}", "-c", "{source}", "-o", "{object}"],
+  "fusion": {"regs_base": 0, "regs_file": 32, "launch_us": null, "plane_us_per_byte": null, "local_over_plane": null},
+  "select_weight": {"defaults": {"float64": 1.0, "float32": 1.0}}
+}

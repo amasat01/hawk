@@ -66,6 +66,7 @@ REVERSED = ("keyed_store_reversed_host",)
 #: The members of a request that state the machine of the run that wrote it.
 MACHINE_MEMBERS = ("machine", "reserved_names")
 
+
 @kernel
 def keyed_store(x: Scalar, key: Index, y: Mutable[Scalar]):
     hawk.scatter(y)[key] = 2.0 * x

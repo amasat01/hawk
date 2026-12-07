@@ -49,10 +49,15 @@
     X(eg_clear)                                                                                    \
     X(eg_set_count)                                                                                \
     X(eg_launch)                                                                                   \
+    X(eg_launch_block)                                                                             \
+    X(eg_plan_partitions)                                                                          \
+    X(eg_plan_tiles)                                                                               \
+    X(eg_plan_device_capacity)                                                                     \
     X(eg_runner_new)                                                                               \
     X(eg_runner_free)                                                                              \
     X(eg_run)                                                                                      \
     X(eg_run_events)                                                                               \
+    X(eg_runner_graph)                                                                             \
     X(eg_reverse)                                                                                  \
     X(eg_reduce)                                                                                   \
     X(eg_scan)                                                                                     \
@@ -73,6 +78,12 @@
     X(eg_graph_launch)                                                                             \
     X(eg_graph_reverse)                                                                            \
     X(eg_graph_describe)                                                                           \
+    X(eg_graph_member_nodes)                                                                       \
+    X(eg_graph_node_toggleable)                                                                    \
+    X(eg_graph_node_enabled)                                                                       \
+    X(eg_graph_node_enable)                                                                        \
+    X(eg_graph_host_table)                                                                         \
+    X(eg_graph_driver_graph)                                                                       \
     X(eg_graph_free)                                                                               \
     X(eg_device_count)                                                                             \
     X(eg_device_props)                                                                             \
@@ -1019,6 +1030,87 @@ static PyObject* m_launch(PyObject* self, PyObject* args)
     return PyLong_FromUnsignedLongLong(tiles);
 }
 
+/* launch_block(plan, block): launch of a device plan with `block` threads per block for this launch
+ * only; the host tiles run (0 on a device). */
+static PyObject* m_launch_block(PyObject* self, PyObject* args)
+{
+    Door* d = (Door*)self;
+    PyObject* oplan;
+    void* plan;
+    unsigned long block;
+    uint64_t tiles = 0;
+    if (!PyArg_ParseTuple(args, "Ok", &oplan, &block) || !door_ready(d)
+        || handle_ptr(d, oplan, KIND_PLAN, &plan) < 0)
+        return NULL;
+    if (block > UINT32_MAX) {
+        PyErr_SetString(PyExc_OverflowError, "block does not fit 32 bits");
+        return NULL;
+    }
+    if (door_check(d, d->fn.eg_launch_block(d->ctx, plan, (uint32_t)block, &tiles)) < 0)
+        return NULL;
+    return PyLong_FromUnsignedLongLong(tiles);
+}
+
+/* plan_partitions(plan): the plan's partitions as a tuple of (base, count) pairs. */
+static PyObject* m_plan_partitions(PyObject* self, PyObject* args)
+{
+    Door* d = (Door*)self;
+    PyObject* oplan;
+    void* plan;
+    int32_t n = 0;
+    if (!PyArg_ParseTuple(args, "O", &oplan) || !door_ready(d)
+        || handle_ptr(d, oplan, KIND_PLAN, &plan) < 0
+        || door_check(d, d->fn.eg_plan_partitions(d->ctx, plan, 0, NULL, NULL, &n)) < 0)
+        return NULL;
+    int64_t* span = PyMem_Malloc((size_t)(n > 0 ? 2 * n : 1) * sizeof *span);
+    if (!span)
+        return PyErr_NoMemory();
+    int64_t *base = span, *count = span + n;
+    PyObject* parts = NULL;
+    if (n == 0 || door_check(d, d->fn.eg_plan_partitions(d->ctx, plan, n, base, count, &n)) == 0) {
+        parts = PyTuple_New(n);
+        for (int32_t i = 0; parts && i < n; ++i) {
+            PyObject* pair = Py_BuildValue("(LL)", (long long)base[i], (long long)count[i]);
+            if (!pair)
+                Py_CLEAR(parts);
+            else
+                PyTuple_SetItem(parts, i, pair);
+        }
+    }
+    PyMem_Free(span);
+    return parts;
+}
+
+/* plan_tiles(plan): (tiles, tile_size) of one launch of a host plan, read before it runs. */
+static PyObject* m_plan_tiles(PyObject* self, PyObject* args)
+{
+    Door* d = (Door*)self;
+    PyObject* oplan;
+    void* plan;
+    uint64_t tiles = 0, tile_size = 0;
+    if (!PyArg_ParseTuple(args, "O", &oplan) || !door_ready(d)
+        || handle_ptr(d, oplan, KIND_PLAN, &plan) < 0)
+        return NULL;
+    if (door_check(d, d->fn.eg_plan_tiles(d->ctx, plan, &tiles, &tile_size)) < 0)
+        return NULL;
+    return Py_BuildValue("(KK)", (unsigned long long)tiles, (unsigned long long)tile_size);
+}
+
+/* plan_device_capacity(plan): (resident, wave) samples of a device plan. */
+static PyObject* m_plan_device_capacity(PyObject* self, PyObject* args)
+{
+    Door* d = (Door*)self;
+    PyObject* oplan;
+    void* plan;
+    int64_t resident = 0, wave = 0;
+    if (!PyArg_ParseTuple(args, "O", &oplan) || !door_ready(d)
+        || handle_ptr(d, oplan, KIND_PLAN, &plan) < 0)
+        return NULL;
+    if (door_check(d, d->fn.eg_plan_device_capacity(d->ctx, plan, &resident, &wave)) < 0)
+        return NULL;
+    return Py_BuildValue("(LL)", (long long)resident, (long long)wave);
+}
+
 /* ---- runners ------------------------------------------------------------------------------- */
 
 /* runner_new(plans, max_steps, flags=0, derived_roles=None, derived_units=None, every=0,
@@ -1156,6 +1248,22 @@ static PyObject* m_run_events(PyObject* self, PyObject* args)
     if (door_check(d, d->fn.eg_run_events(d->ctx, runner, t_stop, status)) < 0)
         return NULL;
     Py_RETURN_NONE;
+}
+
+/* runner_graph(runner): one run of the runner recorded as a graph. The caller owns the new graph
+ * handle and frees it with graph_free; it does not own the runner's planes. */
+static PyObject* m_runner_graph(PyObject* self, PyObject* args)
+{
+    Door* d = (Door*)self;
+    PyObject* orunner;
+    void* runner;
+    eg_graph* graph = NULL;
+    if (!PyArg_ParseTuple(args, "O", &orunner) || !door_ready(d)
+        || handle_ptr(d, orunner, KIND_RUNNER, &runner) < 0)
+        return NULL;
+    if (door_check(d, d->fn.eg_runner_graph(d->ctx, runner, &graph)) < 0)
+        return NULL;
+    return handle_make(d, KIND_GRAPH, graph);
 }
 
 /* A pair (slots, planes) as the cotangent or gradient binding of a reverse. */
@@ -1650,6 +1758,7 @@ static PyObject* m_graph_reverse(PyObject* self, PyObject* args, PyObject* kw)
     }
 INT_TUPLE(access_tuple, uint8_t)
 INT_TUPLE(slot_tuple, int32_t)
+INT_TUPLE(dtype_tuple, uint32_t)
 
 /* The planes the caller listed, as the door knows them: a description names a plane by its index
  * in this list, or -1 when the caller did not list it. */
@@ -1680,23 +1789,62 @@ static PyObject* plane_tuple(const PlaneList* known, eg_plane* const* v, int32_t
     return t;
 }
 
+/* The names of a node's planes as a tuple of str. */
+static PyObject* plane_texts(const char* const* v, int32_t n)
+{
+    PyObject* t = PyTuple_New(n);
+    for (int32_t i = 0; t && i < n; i++) {
+        PyObject* x = PyUnicode_FromString(v[i]);
+        if (!x)
+            Py_CLEAR(t);
+        else
+            PyTuple_SetItem(t, i, x);
+    }
+    return t;
+}
+
+/* Each plane's shape as a tuple of extents. */
+static PyObject* plane_shapes(const int64_t* const* v, const int32_t* ndim, int32_t n)
+{
+    PyObject* t = PyTuple_New(n);
+    for (int32_t i = 0; t && i < n; i++) {
+        PyObject* x = tuple_of_int64(v[i], ndim[i]);
+        if (!x)
+            Py_CLEAR(t);
+        else
+            PyTuple_SetItem(t, i, x);
+    }
+    return t;
+}
+
 static PyObject* node_dict(const PlaneList* known, const struct eg_graph_node* n)
 {
     PyObject* unit   = n->unit ? PyUnicode_FromString(n->unit) : (Py_INCREF(Py_None), Py_None);
     PyObject* planes = plane_tuple(known, n->planes, n->n_planes);
     PyObject* access = access_tuple(n->access, n->n_planes);
     PyObject* slot   = slot_tuple(n->slot, n->n_planes);
+    PyObject* names  = plane_texts(n->plane_names, n->n_planes);
+    PyObject* dtype  = dtype_tuple(n->plane_dtype, n->n_planes);
+    PyObject* ndim   = slot_tuple(n->plane_ndim, n->n_planes);
+    PyObject* shape  = plane_shapes(n->plane_shape, n->plane_ndim, n->n_planes);
     PyObject* node   = NULL;
-    if (unit && planes && access && slot)
-        node = Py_BuildValue("{s:i,s:i,s:i,s:i,s:O,s:O,s:O,s:O,s:I,s:O,s:L,s:L,s:i,s:i}", "kind",
-            n->kind, "parent", n->parent, "level", n->level, "arm", n->arm, "unit", unit, "planes",
-            planes, "access", access, "slot", slot, "cond_flags", n->cond_flags, "has_baseline",
-            n->has_baseline ? Py_True : Py_False, "max_iters", (long long)n->max_iters,
-            "cell_index", (long long)n->cell_index, "n_plans", n->n_plans, "launch", n->launch);
+    if (unit && planes && access && slot && names && dtype && ndim && shape)
+        node = Py_BuildValue("{s:i,s:i,s:i,s:i,s:O,s:O,s:O,s:O,s:I,s:O,s:L,s:L,s:i,s:i,s:O,s:O,s:O,"
+                             "s:O,s:i,s:L}",
+            "kind", n->kind, "parent", n->parent, "level", n->level, "arm", n->arm, "unit", unit,
+            "planes", planes, "access", access, "slot", slot, "cond_flags", n->cond_flags,
+            "has_baseline", n->has_baseline ? Py_True : Py_False, "max_iters",
+            (long long)n->max_iters, "cell_index", (long long)n->cell_index, "n_plans", n->n_plans,
+            "launch", n->launch, "plane_names", names, "plane_dtype", dtype, "plane_ndim", ndim,
+            "plane_shape", shape, "side", n->side, "lanes", (long long)n->lanes);
     Py_XDECREF(unit);
     Py_XDECREF(planes);
     Py_XDECREF(access);
     Py_XDECREF(slot);
+    Py_XDECREF(names);
+    Py_XDECREF(dtype);
+    Py_XDECREF(ndim);
+    Py_XDECREF(shape);
     return node;
 }
 
@@ -1770,6 +1918,108 @@ static PyObject* m_graph_launch(PyObject* self, PyObject* args)
     if (door_check(d, d->fn.eg_graph_launch(d->ctx, graph)) < 0)
         return NULL;
     Py_RETURN_NONE;
+}
+
+/* graph_member_nodes(graph, name): the node indices (of graph_describe) that launch the unit or
+ * call the host node called `name`, in recording order. */
+static PyObject* m_graph_member_nodes(PyObject* self, PyObject* args)
+{
+    Door* d = (Door*)self;
+    PyObject* ograph;
+    void* graph;
+    const char* name;
+    int32_t n = 0;
+    if (!PyArg_ParseTuple(args, "Os", &ograph, &name) || !door_ready(d)
+        || handle_ptr(d, ograph, KIND_GRAPH, &graph) < 0
+        || door_check(d, d->fn.eg_graph_member_nodes(d->ctx, graph, name, 0, NULL, &n)) < 0)
+        return NULL;
+    int32_t* nodes = PyMem_Malloc((size_t)(n > 0 ? n : 1) * sizeof *nodes);
+    if (!nodes)
+        return PyErr_NoMemory();
+    PyObject* found = NULL;
+    if (n == 0
+        || door_check(d, d->fn.eg_graph_member_nodes(d->ctx, graph, name, n, nodes, &n)) == 0) {
+        found = PyTuple_New(n);
+        for (int32_t i = 0; found && i < n; ++i)
+            PyTuple_SetItem(found, i, PyLong_FromLong(nodes[i]));
+    }
+    PyMem_Free(nodes);
+    return found;
+}
+
+/* graph_node_toggleable(graph, node) and graph_node_enabled(graph, node): a bool each. */
+static PyObject* node_flag(PyObject* self, PyObject* args, int which)
+{
+    Door* d = (Door*)self;
+    PyObject* ograph;
+    void* graph;
+    int node;
+    int32_t flag = 0;
+    if (!PyArg_ParseTuple(args, "Oi", &ograph, &node) || !door_ready(d)
+        || handle_ptr(d, ograph, KIND_GRAPH, &graph) < 0)
+        return NULL;
+    eg_status st = which ? d->fn.eg_graph_node_enabled(d->ctx, graph, node, &flag)
+                         : d->fn.eg_graph_node_toggleable(d->ctx, graph, node, &flag);
+    if (door_check(d, st) < 0)
+        return NULL;
+    return PyBool_FromLong(flag);
+}
+
+static PyObject* m_graph_node_toggleable(PyObject* self, PyObject* args)
+{
+    return node_flag(self, args, 0);
+}
+
+static PyObject* m_graph_node_enabled(PyObject* self, PyObject* args)
+{
+    return node_flag(self, args, 1);
+}
+
+/* graph_node_enable(graph, node, on): switches a toggleable node; the door refuses any other. */
+static PyObject* m_graph_node_enable(PyObject* self, PyObject* args)
+{
+    Door* d = (Door*)self;
+    PyObject* ograph;
+    void* graph;
+    int node, on;
+    if (!PyArg_ParseTuple(args, "Oip", &ograph, &node, &on) || !door_ready(d)
+        || handle_ptr(d, ograph, KIND_GRAPH, &graph) < 0)
+        return NULL;
+    if (door_check(d, d->fn.eg_graph_node_enable(d->ctx, graph, node, on)) < 0)
+        return NULL;
+    Py_RETURN_NONE;
+}
+
+/* graph_host_table(graph): the address of the graph's host table, as an int. The table is the
+ * graph's: it lives as long as the graph and the caller never frees it. */
+static PyObject* m_graph_host_table(PyObject* self, PyObject* args)
+{
+    Door* d = (Door*)self;
+    PyObject* ograph;
+    void* graph;
+    const void* table = NULL;
+    if (!PyArg_ParseTuple(args, "O", &ograph) || !door_ready(d)
+        || handle_ptr(d, ograph, KIND_GRAPH, &graph) < 0)
+        return NULL;
+    if (door_check(d, d->fn.eg_graph_host_table(d->ctx, graph, &table)) < 0)
+        return NULL;
+    return PyLong_FromVoidPtr((void*)table);
+}
+
+/* graph_driver_graph(graph): the driver graph of a device graph, as an int. It is borrowed: it
+ * is valid while the graph lives and the caller never frees it. */
+static PyObject* m_graph_driver_graph(PyObject* self, PyObject* args)
+{
+    Door* d = (Door*)self;
+    PyObject* ograph;
+    void* graph;
+    uint64_t handle = 0;
+    if (!PyArg_ParseTuple(args, "O", &ograph) || !door_ready(d)
+        || handle_ptr(d, ograph, KIND_GRAPH, &graph) < 0)
+        return NULL;
+    if (door_check(d, d->fn.eg_graph_driver_graph(d->ctx, graph, &handle)) < 0)
+        return NULL;
+    return PyLong_FromUnsignedLongLong(handle);
 }
 
 /* ---- device group -------------------------------------------------------------------------- */
@@ -3337,12 +3587,17 @@ static PyMethodDef door_methods[] = {
     { "clear", m_clear, METH_VARARGS, NULL },
     { "set_count", m_set_count, METH_VARARGS, NULL },
     { "launch", m_launch, METH_VARARGS, NULL },
+    { "launch_block", m_launch_block, METH_VARARGS, NULL },
+    { "plan_partitions", m_plan_partitions, METH_VARARGS, NULL },
+    { "plan_tiles", m_plan_tiles, METH_VARARGS, NULL },
+    { "plan_device_capacity", m_plan_device_capacity, METH_VARARGS, NULL },
     { "launch_recipe", KEYWORD_CALL(m_launch_recipe), METH_VARARGS | METH_KEYWORDS, NULL },
     { "launch_recipe_free", m_launch_recipe_free, METH_VARARGS, NULL },
     { "runner_new", KEYWORD_CALL(m_runner_new), METH_VARARGS | METH_KEYWORDS, NULL },
     { "runner_free", m_runner_free, METH_VARARGS, NULL },
     { "run", m_run, METH_VARARGS, NULL },
     { "run_events", m_run_events, METH_VARARGS, NULL },
+    { "runner_graph", m_runner_graph, METH_VARARGS, NULL },
     { "reverse", m_reverse, METH_VARARGS, NULL },
     { "reduce", KEYWORD_CALL(m_reduce), METH_VARARGS | METH_KEYWORDS, NULL },
     { "scan", KEYWORD_CALL(m_scan), METH_VARARGS | METH_KEYWORDS, NULL },
@@ -3363,6 +3618,12 @@ static PyMethodDef door_methods[] = {
     { "graph_launch", m_graph_launch, METH_VARARGS, NULL },
     { "graph_reverse", KEYWORD_CALL(m_graph_reverse), METH_VARARGS | METH_KEYWORDS, NULL },
     { "graph_describe", m_graph_describe, METH_VARARGS, NULL },
+    { "graph_member_nodes", m_graph_member_nodes, METH_VARARGS, NULL },
+    { "graph_node_toggleable", m_graph_node_toggleable, METH_VARARGS, NULL },
+    { "graph_node_enabled", m_graph_node_enabled, METH_VARARGS, NULL },
+    { "graph_node_enable", m_graph_node_enable, METH_VARARGS, NULL },
+    { "graph_host_table", m_graph_host_table, METH_VARARGS, NULL },
+    { "graph_driver_graph", m_graph_driver_graph, METH_VARARGS, NULL },
     { "host_node", KEYWORD_CALL(m_host_node), METH_VARARGS | METH_KEYWORDS, NULL },
     { "host_node_free", m_host_node_free, METH_VARARGS, NULL },
     { "host_call", m_host_call, METH_VARARGS, NULL },
@@ -3740,6 +4001,9 @@ static PyMethodDef module_functions[] = { { "launch_target", m_launch_target, ME
     X(EG_GNODE_ORDER)                                                                              \
     X(EG_GNODE_REORDER)                                                                            \
     X(EG_GNODE_HOST)                                                                               \
+    X(EG_GSIDE_NONE)                                                                               \
+    X(EG_GSIDE_DEVICE)                                                                             \
+    X(EG_GSIDE_HOST)                                                                               \
     X(EG_ACCESS_READ)                                                                              \
     X(EG_ACCESS_WRITE)                                                                             \
     X(EG_GEDGE_RAW)                                                                                \
@@ -3750,6 +4014,7 @@ static PyMethodDef module_functions[] = { { "launch_target", m_launch_target, ME
     X(EG_GEDGE_ORDER)                                                                              \
     X(EG_RUN_RECORD)                                                                               \
     X(EG_RUN_REORDER)                                                                              \
+    X(EG_RUN_SLOT_FILL)                                                                            \
     X(EG_REPORT_DONE)                                                                              \
     X(EG_REPORT_EXACT_STEPS)                                                                       \
     X(EG_REPORT_SLOT_FILL)                                                                         \

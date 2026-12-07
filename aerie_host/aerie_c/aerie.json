@@ -1,0 +1,15 @@
+{
+  "name": "c",
+  "version": "@VERSION@",
+  "door": @DOOR@,
+  "targets": [
+    {
+      "request": "c",
+      "target": "Host",
+      "about": "freestanding C source, header and report of a kernel for an embedded build",
+      "device": false,
+      "entry": "source",
+      "format": "c"
+    }
+  ]
+}

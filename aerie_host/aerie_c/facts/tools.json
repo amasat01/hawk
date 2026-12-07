@@ -1,0 +1,22 @@
+{
+  "tools": {
+    "compiler": {
+      "rules": [
+        {"env": "HAWK_CC", "required": true},
+        {"env": "CC", "first_word": true},
+        {"path": "cc"}
+      ],
+      "fix": "set HAWK_CC to a C99 compiler, or CC, or put cc on PATH",
+      "identity_args": ["--version"]
+    }
+  },
+  "asks": {
+    "opt_level": {"env": "HAWK_OPT_LEVEL"}
+  },
+  "limits": {
+    "address_cap": {"env": "HAWK_COMPILE_ADDRESS_CAP", "default": 12884901888},
+    "source_budget": {"env": "HAWK_COMPILE_SOURCE_BUDGET", "default": 8388608},
+    "timeout": {"env": "HAWK_COMPILE_TIMEOUT", "default": 1800},
+    "jobs": {"env": "HAWK_COMPILE_JOBS", "default": 2}
+  }
+}

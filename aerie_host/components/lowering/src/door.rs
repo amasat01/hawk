@@ -580,9 +580,8 @@ extern "C" fn state<B: Backend>(
         ])
     });
     tool_call(ctx, (buf, cap, len), args, |a| {
-        B::default()
-            .toolkit()?
-            .state(&a[1], std::path::Path::new(&a[2]))
+        let backend = B::default();
+        backend.state(&a[1], std::path::Path::new(&a[2]))
     })
 }
 

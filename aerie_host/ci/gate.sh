@@ -1,5 +1,5 @@
 #!/bin/sh
-# The gate of the AERIE libraries (components/lowering, aerie_cpu, aerie_cuda) and the tools that prove them. Usage: sh ci/gate.sh [leg ...]   (no argument: every leg, in this order)
+# The gate of the AERIE libraries (components/lowering, aerie_cpu, aerie_cuda, aerie_c) and the tools that prove them. Usage: sh ci/gate.sh [leg ...]   (no argument: every leg, in this order)
 #   fmt clippy test exports binding floor abi wheels ruff cformat tidy words
 # Environment: PYTHON (the interpreter the binding is built for; the binding leg is red without it), AERIE_EAGLE_SRC (the eagle source root; every leg that builds is red without it), CXX (the C++ compiler of the cpu library's runtime), CLANG_TIDY (the clang-tidy
 # program; the tidy leg is RED without it), the cformat leg skips, saying so, unless clang-format is major version 23, PYTHON_FLOOR and FLOOR_INCLUDE (a Python 3.12 interpreter with NumPy and its headers; the floor leg

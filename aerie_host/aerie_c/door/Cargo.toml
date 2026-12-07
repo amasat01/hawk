@@ -1,0 +1,14 @@
+[package]
+name = "aerie_c_door"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+# the loadable object of the c AERIE: libaerie_c.dylib / .so
+name = "aerie_c"
+crate-type = ["cdylib"]
+
+[dependencies]
+aerie_lowering = { path = "../../components/lowering" }
+aerie_c_lib = { package = "aerie_c", path = ".." }

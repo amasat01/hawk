@@ -7,6 +7,19 @@ Every file with its line count (this file excluded):
     120  aerie_host/Cargo.lock
       8  aerie_host/Cargo.toml
      12  aerie_host/Makefile
+     22  aerie_host/aerie_c/Cargo.toml
+     15  aerie_host/aerie_c/aerie.json
+      6  aerie_host/aerie_c/build.rs
+     14  aerie_host/aerie_c/door/Cargo.toml
+     10  aerie_host/aerie_c/door/src/lib.rs
+     85  aerie_host/aerie_c/facts/build.json
+      7  aerie_host/aerie_c/facts/c_build.json
+     22  aerie_host/aerie_c/facts/tools.json
+    212  aerie_host/aerie_c/src/audit.rs
+     67  aerie_host/aerie_c/src/c_facts.rs
+    173  aerie_host/aerie_c/src/card.rs
+    163  aerie_host/aerie_c/src/lib.rs
+    501  aerie_host/aerie_c/src/unit_build.rs
      23  aerie_host/aerie_cpu/Cargo.toml
      16  aerie_host/aerie_cpu/aerie.json
      19  aerie_host/aerie_cpu/build.rs
@@ -67,11 +80,11 @@ Every file with its line count (this file excluded):
       8  aerie_host/binding/fixture/contract0.c
      11  aerie_host/binding/gen/Cargo.toml
    1428  aerie_host/binding/gen/src/main.rs
-   3818  aerie_host/binding/template/door.c
+   4083  aerie_host/binding/template/door.c
      31  aerie_host/binding/template/module.h
     105  aerie_host/binding/template/types.c
    1113  aerie_host/binding/test_binding.py
-   2705  aerie_host/binding/test_door.py
+   2855  aerie_host/binding/test_door.py
      92  aerie_host/binding/test_door_serving.py
     349  aerie_host/binding/test_end_to_end.py
     328  aerie_host/binding/test_launch_recipe.py
@@ -92,8 +105,8 @@ Every file with its line count (this file excluded):
       1  aerie_host/clippy.toml
      13  aerie_host/components/lowering/Cargo.toml
      55  aerie_host/components/lowering/build_support.rs
-    194  aerie_host/components/lowering/src/backend.rs
-    736  aerie_host/components/lowering/src/door.rs
+    199  aerie_host/components/lowering/src/backend.rs
+    735  aerie_host/components/lowering/src/door.rs
     457  aerie_host/components/lowering/src/facts.rs
     120  aerie_host/components/lowering/src/index_width.rs
      19  aerie_host/components/lowering/src/lib.rs
@@ -108,18 +121,18 @@ Every file with its line count (this file excluded):
      84  aerie_host/components/lowering/src/lower/fused.rs
    1061  aerie_host/components/lowering/src/lower/group.rs
      13  aerie_host/components/lowering/src/lower/image.rs
-    335  aerie_host/components/lowering/src/lower/links.rs
+    336  aerie_host/components/lowering/src/lower/links.rs
     195  aerie_host/components/lowering/src/lower/merge.rs
     934  aerie_host/components/lowering/src/lower/meta_c.rs
    1442  aerie_host/components/lowering/src/lower/meta_fill.rs
-   1632  aerie_host/components/lowering/src/lower/mod.rs
+   1643  aerie_host/components/lowering/src/lower/mod.rs
      89  aerie_host/components/lowering/src/lower/peer.rs
     121  aerie_host/components/lowering/src/lower/placed.rs
    2049  aerie_host/components/lowering/src/lower/request.rs
     377  aerie_host/components/lowering/src/lower/segment.rs
     116  aerie_host/components/lowering/src/lower/stage_block.rs
     884  aerie_host/components/lowering/src/lower/stages.rs
-   1094  aerie_host/components/lowering/src/lower/unit_meta.rs
+   1095  aerie_host/components/lowering/src/lower/unit_meta.rs
     246  aerie_host/components/lowering/src/lower/warp.rs
     203  aerie_host/components/lowering/src/raise.rs
     511  aerie_host/components/lowering/src/testing.rs
@@ -185,8 +198,8 @@ Every file with its line count (this file excluded):
    7808  aerie_host/replay/tests/data/host_argv_old.jsonl
       1  aerie_host/replay/tests/data/quantity.json
      66  aerie_host/replay/tests/data/regen_broadcast_table_cases.py
-    394  aerie_host/replay/tests/data/regen_typed_calls.py
-     23  aerie_host/replay/tests/data/typed_calls.jsonl
+    404  aerie_host/replay/tests/data/regen_typed_calls.py
+     24  aerie_host/replay/tests/data/typed_calls.jsonl
     130  aerie_host/replay/tests/derived_records.rs
     119  aerie_host/replay/tests/device_build.rs
     182  aerie_host/replay/tests/device_link.rs
@@ -206,7 +219,7 @@ Every file with its line count (this file excluded):
      26  aerie_host/replay/tests/the_defaults_of_an_unset_ask.rs
     303  aerie_host/replay/tests/tool_side.rs
     139  aerie_host/replay/tests/typed/mod.rs
-    314  aerie_host/replay/tests/unit_records.rs
+    352  aerie_host/replay/tests/unit_records.rs
      17  aerie_host/ruff.toml
       2  aerie_host/rustfmt.toml
      17  aerie_host/tools/cc

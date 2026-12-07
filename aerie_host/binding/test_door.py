@@ -983,6 +983,155 @@ def check_unit_slot_names(door, done, raises):
     )
 
 
+def check_graph_members_and_plan_reads(door, done, raises):
+    """Rows of the member switches, the plan reads, the handoff calls and the runner's graph.
+
+    The expected values are those of the door's own host test (member_enable_test.c and
+    door_test.c, same fixtures), numpy gives the arithmetic.
+    """
+    # three launches of tick, each over a cell of its own: a cell grows when its member ran
+    tick = door.unit_load(FIXTURE, "tick", digest(0xB8))
+    cells = [np.zeros(1, dtype=np.int64) for _ in range(3)]
+    planes = [door.plane_wrap(c) for c in cells]
+    plans = []
+    for plane in planes:
+        plans.append(door.plan_new(tick, o.EG_STRUCTURE_HOST_SERIAL, 0, 1))
+        door.bind(plans[-1], [0], [plane], [], [])
+    door.record_begin()
+    for plan in plans:
+        door.launch(plan)
+    graph = door.record_end()
+    members = door.graph_member_nodes(graph, "tick")
+    assert members == (0, 1, 2) and door.graph_member_nodes(graph, "no_such_unit") == ()
+    e = raises(TypeError, lambda: door.graph_member_nodes(graph, 7), "graph_member_nodes: a name")
+    assert "str" in str(e), str(e)
+    assert all(door.graph_node_toggleable(graph, node) is True for node in members)
+    assert all(door.graph_node_enabled(graph, node) is True for node in members)
+    for bits in (0b101, 0b010, 0b000, 0b111):
+        before = [int(c[0]) for c in cells]
+        for member, node in enumerate(members):
+            door.graph_node_enable(graph, node, (bits >> member) & 1)
+            assert door.graph_node_enabled(graph, node) is bool((bits >> member) & 1)
+        door.graph_launch(graph)
+        assert [int(c[0]) - b for c, b in zip(cells, before)] == [(bits >> m) & 1 for m in range(3)]
+    done.append(
+        "graph_member_nodes, graph_node_toggleable, graph_node_enable: a member's cell grows "
+        "once per replay exactly when it is on"
+    )
+    e = raises(
+        o.BadRequest,
+        lambda: door.graph_node_enable(graph, 3, 0),
+        "graph_node_enable: a node out of range",
+    )
+    refusal_text(door, e)
+    e = raises(
+        o.BadRequest,
+        lambda: door.graph_node_toggleable(graph, -1),
+        "graph_node_toggleable: node -1",
+    )
+    refusal_text(door, e)
+
+    # what a node of the description says about its planes and where it runs
+    node = door.graph_describe(graph, planes)["nodes"][0]
+    assert node["plane_names"] == ("cell",) and node["plane_ndim"] == (1,)
+    assert node["plane_dtype"] == (0 | 64 << 8 | 1 << 16,)  # DLPack: kDLInt, 64 bits, 1 lane
+    assert node["plane_shape"] == ((1,),)
+    assert node["side"] == o.EG_GSIDE_HOST and node["lanes"] == 1, node
+    done.append(
+        "graph_describe: a launch node names its planes, their dtype and shape, its side and lanes"
+    )
+
+    # a host graph holds a table for a runtime of the caller's, only of HOST_TEAM launches
+    axpb = door.unit_load(FIXTURE, "axpb", digest(0xA1))
+    a_b = [uniform(0.5), uniform(1.0)]
+    y = np.full(8, 4.0)
+    py = door.plane_wrap(y)
+    team = door.plan_new(axpb, o.EG_STRUCTURE_HOST_TEAM, o.EG_REDUCE_COMPENSATED, 8)
+    door.bind(team, [0, 1], [py, py], [2, 3], a_b)
+    door.record_begin()
+    door.launch(team)
+    door.launch(team)
+    table_graph = door.record_end()
+    table = door.graph_host_table(table_graph)
+    assert isinstance(table, int) and table != 0
+    assert door.graph_host_table(table_graph) == table
+    door.bind(team, [0, 1], [py, py], [2, 3], a_b)
+    assert door.graph_host_table(table_graph) != table
+    serial = door.plan_new(axpb, o.EG_STRUCTURE_HOST_SERIAL, o.EG_REDUCE_COMPENSATED, 8)
+    door.bind(serial, [0, 1], [py, py], [2, 3], a_b)
+    door.record_begin()
+    door.launch(serial)
+    serial_graph = door.record_end()
+    e = raises(
+        o.NotWritten, lambda: door.graph_host_table(serial_graph), "graph_host_table: serial"
+    )
+    assert "HOST_TEAM" in refusal_text(door, e)
+    e = raises(
+        o.BadRequest, lambda: door.graph_driver_graph(table_graph), "graph_driver_graph: host"
+    )
+    assert "host graph" in refusal_text(door, e)
+    done.append(
+        "graph_host_table: a stable table of HOST_TEAM launches, new after a rebind, a serial "
+        "launch refused; graph_driver_graph refuses a host graph"
+    )
+    for graph_handle in (serial_graph, table_graph, graph):
+        door.graph_free(graph_handle)
+
+    # what a plan's launch covers, read before it runs
+    probe = door.plan_new(axpb, o.EG_STRUCTURE_HOST_TEAM, o.EG_REDUCE_COMPENSATED, 4)
+    probe_tiles, tile_size = door.plan_tiles(probe)
+    assert tile_size > 0 and door.plan_partitions(probe) == ((0, 4),)
+    n = 3 * tile_size + 5
+    base, count = [0, n // 2], [n // 2 - 7, n - n // 2]
+    z = np.zeros(n)
+    pz = door.plane_wrap(z)
+    fills = {}
+    for structure in (o.EG_STRUCTURE_HOST_TEAM, o.EG_STRUCTURE_HOST_SERIAL):
+        fills[structure] = door.plan_new(
+            axpb, structure, o.EG_REDUCE_COMPENSATED, n, part_base=base, part_count=count
+        )
+        door.bind(fills[structure], [0, 1], [pz, pz], [2, 3], a_b)
+    team, serial = fills[o.EG_STRUCTURE_HOST_TEAM], fills[o.EG_STRUCTURE_HOST_SERIAL]
+    assert door.plan_partitions(team) == ((0, n // 2 - 7), (n // 2, n - n // 2))
+    tiles, size = door.plan_tiles(team)
+    assert door.launch(team) == tiles and tiles > 2
+    assert door.plan_tiles(serial) == (2, 0) and door.launch(serial) == 2
+    done.append(
+        "plan_partitions, plan_tiles: the partitions as made and the tiles the launch then reports"
+    )
+    e = raises(o.NotWritten, lambda: door.plan_device_capacity(team), "plan_device_capacity: host")
+    assert "host plan" in refusal_text(door, e)
+    e = raises(o.NotWritten, lambda: door.launch_block(team, 64), "launch_block: host")
+    assert "host launch has no block" in refusal_text(door, e)
+    raises(OverflowError, lambda: door.launch_block(team, 1 << 33), "launch_block: 33 bits")
+    done.append("plan_device_capacity, launch_block: a host plan refused by name")
+    for plan in (probe, team, serial):
+        door.plan_free(plan)
+
+    # one run of a runner recorded as a graph replays what an eager run of its twin does
+    count1 = door.unit_load(FIXTURE, "count1", digest(0xD1))
+    runners, ks = [], []
+    for _ in range(2):
+        arrays = [np.zeros(6), np.arange(6.0) + 2.0, np.zeros(6, dtype=np.bool_)]
+        wrapped = [door.plane_wrap(a) for a in arrays]
+        plan = door.plan_new(count1, o.EG_STRUCTURE_HOST_TEAM, 0, 6)
+        door.bind(plan, [0, 1, 2], wrapped)
+        runners.append(door.runner_new([plan], 1000))
+        ks.append(arrays[0])
+    door.runner_reset(runners[0])
+    door.run(runners[0])
+    runner_graph = door.runner_graph(runners[1])
+    assert runner_graph.kind == "graph" and not ks[1].any(), "recording runs nothing"
+    door.graph_launch(runner_graph)
+    assert np.array_equal(ks[1], ks[0]) and ks[0].any()
+    run_node = door.graph_describe(runner_graph, [])["nodes"]
+    assert [n["kind"] for n in run_node] == [o.EG_GNODE_RUN]
+    done.append(
+        "runner_graph: recording runs nothing and a replay leaves the planes an eager run leaves"
+    )
+    door.graph_free(runner_graph)
+
+
 def check_fork_and_cond(door, done, raises):
     """Rows of forks, waits, the conditional's fields and graph_describe; numpy gives the values."""
 
@@ -2613,6 +2762,7 @@ def run(done, raises, not_run, backends):
     check_unit_made_slots(door, done, raises)
     check_unit_slot_names(door, done, raises)
     check_fork_and_cond(door, done, raises)
+    check_graph_members_and_plan_reads(door, done, raises)
     check_reverse_structure(door, done)
     check_step_graphs_and_loops(door, done, raises)
     check_gather_mask(door, done, raises)

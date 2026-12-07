@@ -13,8 +13,8 @@ cd "$(dirname "$0")"
 # the functions of the runtime door: `eg_status eg_<name>(` in its header
 door_functions() { grep -oE '^eg_status +eg_[a-z0-9_]+\(' "$AERIE_EAGLE_SRC/eagle/door/eg_door.h" | sed -E 's/.*(eg_[a-z0-9_]+)\(/\1/'; }
 refuse() { echo "$1" >&2; [ -z "$2" ] || printf '%s\n' "$2" >&2; exit 1; }
-cargo build -j 2 --lib -p aerie_cpu_door -p aerie_cuda_door >/dev/null
-for name in aerie_cpu aerie_cuda; do
+cargo build -j 2 --lib -p aerie_cpu_door -p aerie_cuda_door -p aerie_c_door >/dev/null
+for name in aerie_cpu aerie_cuda aerie_c; do
   lib=$(ls target/debug/lib$name.dylib target/debug/lib$name.so 2>/dev/null | head -1)
   got=$(defined_names "$lib")
   mode=$(echo "$got" | door_mode)
@@ -38,8 +38,8 @@ for name in aerie_cpu aerie_cuda; do
   [ "$name" != aerie_cuda ] || line="$line; mode checked: $mode"
   echo "$line"
 done
-# the rlibs other crates link define no entry symbol: two libraries then link into one test binary
-for name in aerie_cpu aerie_cuda; do
+# the rlibs other crates link define no entry symbol: the libraries then link into one test binary
+for name in aerie_cpu aerie_cuda aerie_c; do
   for rlib in target/debug/deps/lib${name}_lib-*.rlib; do
     if nm -g "$rlib" 2>/dev/null | grep -q ' T _\{0,1\}aerie_v1$'; then echo "$name: the rlib defines aerie_v1" >&2; exit 1; fi
   done

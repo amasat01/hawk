@@ -45,6 +45,11 @@ pub trait Backend: Default + Sync + 'static {
     fn option_names(&self) -> &'static [&'static str] {
         &[]
     }
+    /// The counters of the library's stores (`stats`) or their reset (`reset`) under the cache `root`: the tool side's, unless the
+    /// library keeps more state of its own.
+    fn state(&self, op: &str, root: &std::path::Path) -> Result<String, toolkit::Refusal> {
+        self.toolkit()?.state(op, root)
+    }
     /// The machine record of the target for a compiler identity, from the library's own documents.
     fn machine(
         &self,
