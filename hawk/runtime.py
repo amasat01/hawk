@@ -814,6 +814,7 @@ class BoundPlan:
         for plane in replaced:
             door.plane_free(plane)
         self._arguments = arguments._replace(planes=views)
+        self._producers = _place.foreign(views.values())
 
     def join(self, store: PlaneStore) -> None:
         """Bind this plan's planes through ``store`` from now on, so that a graph over it shares one plane per region of memory
@@ -940,6 +941,7 @@ class BoundPlan:
         (``finished_count``, a dispatch group's branch counters) is filled from the plan's counters."""
         self._check_open()
         _streams().apply(self._door)
+        _place.order_behind(self._door, self._producers)
         tiles = through_door(self._door.launch, self._plan)
         self.settle_counters()
         return tiles
@@ -978,6 +980,7 @@ class BoundPlan:
         if isinstance(count, bool) or not isinstance(count, int) or count < 0:
             raise HawkError(f"{self._kernel.path.name}: set_count takes a whole number of lanes, got {count!r}")
         _streams().apply(self._door)
+        _place.order_behind(self._door, self._producers)
         through_door(self._door.set_count, self._plan, count)
 
     def wait(self) -> None:

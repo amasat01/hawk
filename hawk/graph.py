@@ -299,6 +299,8 @@ class GraphPipeline:
         self._launch_door = None
         self._handles: list = []
         self._finalizer = None
+        #: the arrays of other libraries the built graph reads or writes, which a replay is ordered behind
+        self._producers: tuple = ()
 
     def _share_planes(self, other: "GraphPipeline") -> None:
         """Bind this graph's planes through those of ``other``, which has launches: the two then name one plane per region of
@@ -631,6 +633,7 @@ class GraphPipeline:
             self._abandon()
             raise
         self._finalizer = weakref.finalize(self, _release, self._door, self._handles)
+        self._producers = _place.foreign(view for _plane, view in self._store.entries())
         return self
 
     def launch(self, n: int = 1) -> GraphPipeline:
@@ -640,6 +643,7 @@ class GraphPipeline:
             raise HawkError(f"{type(self).__name__}.launch: the graph is not built, or is closed; build it first")
         for _ in range(n):
             streams.apply(self._door)
+            _place.order_behind(self._door, self._producers)
             through_door(self._door.graph_launch, self._handles[0])
             for bound in self._counting:
                 bound.settle_counters()

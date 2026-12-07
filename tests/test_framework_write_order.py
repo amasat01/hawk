@@ -1,0 +1,107 @@
+# Copyright 2026 Alessandro Masat
+# SPDX-License-Identifier: Apache-2.0
+
+"""A write made through a framework after a bind is ordered before the next launch, and nothing waits for it.
+
+The arrays are CuPy's: a write queues on CuPy's stream and returns, so the launch that follows has to be ordered behind it by
+hawk, not by a synchronisation of the caller. Each row binds, synchronises once, queues a long chain of writes with no wait and
+enters at once; a launch that read before the chain finished reads a lesser value than the chain's last. The kernel call is the
+control: it wraps its arrays at the call, so it was ordered before the bound entries were.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+import hawk
+from hawk import Mutable, Param, Scalar, Terminated
+
+pytestmark = pytest.mark.gpu
+
+#: elements per array, and the writes in the chain: long enough for the chain to still be queued when the entry is made
+N = 30_000_000
+WRITES = 60
+
+
+@hawk.kernel
+def copy(x: Scalar, y: Mutable[Scalar]):
+    y = x
+
+
+@hawk.kernel
+def ramp(rate: Scalar, goal: Param, terminated: Terminated, xx: Mutable[Scalar]):
+    xn = xx + rate
+    xx = xn
+    terminated = xn >= goal
+
+
+@pytest.fixture(name="cupy")
+def _cupy():
+    return pytest.importorskip("cupy")
+
+
+def _queue_writes(array, value: float) -> None:
+    """Zero ``array`` and add ``value`` to it ``WRITES`` times, on CuPy's stream, with no wait after."""
+    array[:] = 0.0
+    for _ in range(WRITES):
+        array += value
+
+
+def _settled(cupy, array, want: float) -> None:
+    """Wait for everything queued and require every element of ``array`` to be ``want``."""
+    cupy.cuda.Device().synchronize()
+    assert float(array.min()) == want
+    assert float(array.max()) == want
+
+
+def test_the_kernel_call_reads_a_write_queued_before_it(cupy):
+    x, y = cupy.zeros(N), cupy.zeros(N)
+    _queue_writes(x, 1.0)
+    copy(x, y=y)
+    _settled(cupy, y, WRITES)
+
+
+def test_a_bound_plan_launch_reads_a_write_queued_after_the_bind(cupy):
+    x, y = cupy.zeros(N), cupy.zeros(N)
+    plan = hawk.deploy(copy).bind(x=x, y=y)
+    cupy.cuda.Device().synchronize()
+    _queue_writes(x, 1.0)
+    plan.launch()
+    _settled(cupy, y, WRITES)
+
+
+def test_a_graph_replay_reads_a_write_queued_after_the_build(cupy):
+    x, y = cupy.zeros(N), cupy.zeros(N)
+    graph = hawk.Graph().add(hawk.deploy(copy).bind(x=x, y=y)).build()
+    cupy.cuda.Device().synchronize()
+    _queue_writes(x, 1.0)
+    graph.launch()
+    _settled(cupy, y, WRITES)
+
+
+#: the runner rows: the lanes (the automatic step loop that runs a batch this small is the one the door writes) and the small
+#: writes of the rate, which the runner's first launch overtakes
+LANES = 100
+STEPS = 3000
+
+
+def _ramp_runner(cupy, rate, xx):
+    runner = hawk.until_done(ramp, max_steps=4, rate=rate, goal=1e9, xx=xx)
+    cupy.cuda.Device().synchronize()
+    return runner
+
+
+def _write_rate_in_many_steps(rate) -> None:
+    """Zero ``rate`` and add one to it ``STEPS`` times, one small launch each on CuPy's stream, with no wait after."""
+    rate[:] = 0.0
+    for _ in range(STEPS):
+        rate += 1.0
+
+
+def test_a_runner_run_reads_a_write_queued_after_the_build(cupy):
+    rate, xx = cupy.zeros(LANES), cupy.zeros(LANES)
+    runner = _ramp_runner(cupy, rate, xx)
+    _write_rate_in_many_steps(rate)
+    runner.run()
+    _settled(cupy, xx, 4.0 * STEPS)
+

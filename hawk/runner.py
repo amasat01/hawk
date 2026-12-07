@@ -244,6 +244,7 @@ class Runner:
         count of plans it runs after, in the order written: the library runs each once per step at that place."""
         self._plans = plans
         self._bounds = bounds
+        self._producers = _place.foreign(array for bound in bounds for array in bound.views.values())
         self._layout = layout
         self._door = bounds[0].door
         if any(bound.door is not self._door for bound in bounds):
@@ -309,6 +310,7 @@ class Runner:
         continues from where the first stopped; :meth:`reset` starts the batch over."""
         self._check_open("run")
         streams.apply(self._door)
+        _place.order_behind(self._door, self._producers)
         started = time.perf_counter()
         report = through_door(self._door.run, self._handle)
         through_door(self._door.sync)
@@ -328,6 +330,7 @@ class Runner:
         the state planes it wants run again."""
         self._check_open("reset")
         streams.apply(self._door)
+        _place.order_behind(self._door, self._producers)
         through_door(self._door.runner_reset, self._handle)
         self._counted = [{"finished": 0, "steps": None, "mix": ()} for _ in self._bounds]
 

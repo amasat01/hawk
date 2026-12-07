@@ -191,6 +191,28 @@ def wrap(door, array):
     return door.plane_wrap(theirs) if stream is None else door.plane_wrap(theirs, stream=stream)
 
 
+def foreign(arrays) -> tuple:
+    """The arrays among ``arrays`` that a library other than hawk's door produces in device memory: the arrays whose pending
+    writes the door's streams do not see by themselves. A host array, an array of no DLPack and a plane hawk's door made
+    (:class:`_Exported`, which the door orders itself) are not among them; one object is named once."""
+    found: dict = {}
+    for array in arrays:
+        array = unmarked(array)
+        if not isinstance(array, (_Exported, _Unwaited)) and device_of(array) not in (None, HOST):
+            found.setdefault(id(array), array)
+    return tuple(found.values())
+
+
+def order_behind(door, producers: tuple) -> None:
+    """Order the launches ``door`` queues next behind the pending work of ``producers`` (:func:`foreign`), as a bind does for the
+    arrays it wraps: a DLPack export on the door's stream makes the stream wait for the producer's own, and the capsule is
+    dropped unused. With no producers (every array hawk's own, or on the host) nothing is asked."""
+    if producers:
+        stream = stream_of(door)
+        for array in producers:
+            array.__dlpack__(stream=stream)
+
+
 def reader(like):
     """The ``from_dlpack`` of the array library ``like`` comes from."""
     library = sys.modules.get(type(like).__module__.partition(".")[0])
