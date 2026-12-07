@@ -14,7 +14,7 @@ use super::stage_block::{
     TeamRecord,
 };
 use super::unit_meta::UnitMeta;
-use super::unit_meta::{Body, Launch};
+use super::unit_meta::{Body, Launch, SlotRole};
 use super::{canonical, finished_slot, typed_walk, Cards, Pending, FINISHED_PLANE};
 use aether_writers::contract::types::{
     Active, Dtype, Form, Grid, KeyAxis, Scalar, Step, StepOp, Target, TeamShape, TeamStage, Walk,
@@ -306,6 +306,23 @@ pub(super) fn source_unit(
     // the planes the run makes are scratch planes of the stages: the caller never binds them
     let own = own_planes(&member);
     slots.retain(|slot| !own.iter().any(|made| made.name == slot.name));
+    // the read of a plane the kernel writes and ranks winners of is the finished value its own launches read, not an input: the
+    // source lists the plane once, as written, as the cut of a plane read after another launch writes it does
+    let ranked: BTreeSet<&str> = member
+        .declared
+        .iter()
+        .filter_map(|slot| slot.winner_of.as_deref())
+        .collect();
+    let written: BTreeSet<String> = slots
+        .iter()
+        .filter(|slot| slot.role == SlotRole::PlaneOut)
+        .map(|slot| slot.name.clone())
+        .collect();
+    slots.retain(|slot| {
+        slot.role != SlotRole::Lookup
+            || !ranked.contains(slot.name.as_str())
+            || !written.contains(&slot.name)
+    });
     let mut launch = Launch {
         group: request.group,
         lane_labels: request.lane_space.iter().map(|a| a.label.clone()).collect(),
