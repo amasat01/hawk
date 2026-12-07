@@ -17,7 +17,7 @@ use super::unit_meta::UnitMeta;
 use super::unit_meta::{Body, Launch};
 use super::{canonical, finished_slot, typed_walk, Cards, Pending, FINISHED_PLANE};
 use aether_writers::contract::types::{
-    Active, Form, Grid, KeyAxis, Scalar, Step, StepOp, Target, TeamShape, TeamStage, Walk,
+    Active, Dtype, Form, Grid, KeyAxis, Scalar, Step, StepOp, Target, TeamShape, TeamStage, Walk,
 };
 use aether_writers::refuse::{bad, fault, nib, Refusal};
 use aether_writers::RxCtx;
@@ -302,7 +302,10 @@ pub(super) fn source_unit(
     let (walk, digest) = canonical(ctx, &member)?;
     let mut typed = typed_walk(ctx, walk)?;
     drop_planes(&mut typed, unlisted);
-    let slots = meta_fill::slots(ctx, walk, &typed, request)?;
+    let mut slots = meta_fill::slots(ctx, walk, &typed, request)?;
+    // the planes the run makes are scratch planes of the stages: the caller never binds them
+    let own = own_planes(&member);
+    slots.retain(|slot| !own.iter().any(|made| made.name == slot.name));
     let mut launch = Launch {
         group: request.group,
         lane_labels: request.lane_space.iter().map(|a| a.label.clone()).collect(),
@@ -328,6 +331,43 @@ pub(super) fn source_unit(
         },
         launch,
         ..UnitMeta::default()
+    })
+}
+
+/// The scratch planes of the kernel of `member` that its own launches write and read, and no caller binds: the slots that state the
+/// plane whose extents they take.
+fn own_planes(member: &Member) -> Vec<&DeclaredSlot> {
+    member
+        .declared
+        .iter()
+        .filter(|slot| slot.like.is_some())
+        .collect()
+}
+
+/// The scratch plane the run makes for the own plane `slot`: one value per element of the plane it takes its extents from, a
+/// winner plane holding the largest lane number before any lane claims an element.
+fn own_scratch(slot: &DeclaredSlot) -> Result<PlaneRecord, Refusal> {
+    let dtype = match slot.dtype {
+        Dtype::Int32 => "int32",
+        Dtype::F64 | Dtype::F32 => "real",
+        other => {
+            return Err(nib(format!(
+                "{}: a plane the run makes of type {}",
+                slot.name,
+                other.name()
+            )))
+        }
+    };
+    Ok(PlaneRecord {
+        name: slot.name.clone(),
+        dtype: dtype.to_string(),
+        per_lane: 1,
+        layout: None,
+        keys: None,
+        per_target: slot.like.clone(),
+        once: false,
+        wide: false,
+        fill: slot.winner_of.as_ref().map(|_| i64::from(i32::MAX)),
     })
 }
 
@@ -432,6 +472,9 @@ fn staged(
         let source = source_unit(ctx, request, &unit.member, &unheld)?;
         if let Some(note) = out.first_mut().and_then(|first| first.note.as_mut()) {
             note.source = Some(source);
+            for slot in own_planes(&unit.member) {
+                note.planes.push(own_scratch(slot)?);
+            }
         }
     }
     Ok(out)
@@ -579,6 +622,7 @@ fn read_slots(ctx: *mut Ctx, reads: &[u32]) -> Result<Vec<DeclaredSlot>, Refusal
                 )),
                 zeroed: false,
                 counts: None,
+                like: None,
                 winner_of: None,
             })
         })

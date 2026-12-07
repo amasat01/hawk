@@ -904,6 +904,7 @@ fn leaf_slots(ctx: *mut Ctx, walk: u32) -> Result<Vec<DeclaredSlot>, Refusal> {
                     .iter()
                     .find(|(count, _)| count == name)
                     .map(|(_, of)| of.clone()),
+                like: None,
                 winner_of: read
                     .winners
                     .iter()
@@ -1314,6 +1315,7 @@ mod tests {
             axes: vec![],
             zeroed: false,
             counts: None,
+            like: None,
             winner_of: None,
         }
     }

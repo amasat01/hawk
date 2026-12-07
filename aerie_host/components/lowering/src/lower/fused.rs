@@ -31,6 +31,7 @@ fn bound_slots(ctx: *mut Ctx, lane: &Member) -> Result<Vec<DeclaredSlot>, Refusa
                 .iter()
                 .find(|(count, _)| *count == slot.name)
                 .map(|(_, of)| of.clone()),
+            like: None,
             winner_of: winners
                 .iter()
                 .find(|(winner, _)| *winner == slot.name)

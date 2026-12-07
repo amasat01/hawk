@@ -41,6 +41,9 @@ pub struct DeclaredSlot {
     pub counts: Option<String>,
     /// The plane this slot ranks, when it is the plane of winner lanes of a minimum or maximum taken in lane order.
     pub winner_of: Option<String>,
+    /// The plane whose extents this slot takes, when the run makes the slot itself: a scratch plane the kernel writes and
+    /// reads in its own launches and no caller binds.
+    pub like: Option<String>,
 }
 
 /// One kernel body: the nodes it writes and how its walk is taken over them.
@@ -654,6 +657,7 @@ impl DeclaredSlot {
             axes: vec![],
             zeroed: false,
             counts: None,
+            like: None,
             winner_of: None,
         }
     }
@@ -685,6 +689,7 @@ impl DeclaredSlot {
                 .opt("winner_of")
                 .map(|c| text_of(c, "winner_of"))
                 .transpose()?,
+            like: keys.opt("like").map(|c| text_of(c, "like")).transpose()?,
         };
         keys.done()?;
         if let Some(unlabelled) = slot.axes.iter().position(|a| a.label.is_none()) {
@@ -720,6 +725,9 @@ impl DeclaredSlot {
         }
         if let Some(ranked) = &self.winner_of {
             o.push(("winner_of".into(), Json::Str(ranked.clone())))
+        }
+        if let Some(like) = &self.like {
+            o.push(("like".into(), Json::Str(like.clone())))
         }
         Json::Obj(o)
     }
@@ -1543,6 +1551,7 @@ mod tests {
                     tag: None,
                     zeroed: false,
                     counts: None,
+                    like: None,
                     winner_of: None,
                     axes: vec![
                         LaneAxis {
@@ -1576,6 +1585,16 @@ mod tests {
             peer: None,
             reserved_names: vec![],
         }
+    }
+
+    #[test]
+    fn a_slot_the_run_makes_states_the_plane_it_takes_its_extents_from() {
+        let slot = DeclaredSlot {
+            like: Some("bar_y".into()),
+            winner_of: Some("bar_y_run".into()),
+            ..DeclaredSlot::lookup("bar_y_winner", Dtype::Int32)
+        };
+        assert_eq!(DeclaredSlot::read(&slot.write()).unwrap(), slot);
     }
 
     #[test]

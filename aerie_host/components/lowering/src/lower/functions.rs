@@ -201,6 +201,7 @@ fn traced_body(
         axes: vec![],
         zeroed: false,
         counts: None,
+        like: None,
         winner_of: None,
     };
     let declared = Declared {
