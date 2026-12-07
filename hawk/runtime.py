@@ -980,7 +980,6 @@ class BoundPlan:
         if isinstance(count, bool) or not isinstance(count, int) or count < 0:
             raise HawkError(f"{self._kernel.path.name}: set_count takes a whole number of lanes, got {count!r}")
         _streams().apply(self._door)
-        _place.order_behind(self._door, self._producers)
         through_door(self._door.set_count, self._plan, count)
 
     def wait(self) -> None:
