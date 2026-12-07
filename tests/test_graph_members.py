@@ -91,13 +91,13 @@ def test_a_replay_waits_for_an_event_recorded_on_another_stream():
     x, y = hawk.asarray(X, device="cuda"), hawk.asarray(np.zeros(N), device="cuda")
     graph = hawk.Graph().add(hawk.deploy(double).bind(x=x, y=y)).build()
     seed = hawk.Event()
-    with hawk.Stream():
+    with hawk.Stream(device="cuda:0"):
         seed.record()
-    with hawk.Stream():
+    with hawk.Stream(device="cuda:0"):
         seed.wait()
         graph.launch()
     hawk.synchronize()
-    cupy.testing.assert_allclose(y, 2.0 * X, rtol=1e-14)
+    cupy.testing.assert_allclose(cupy.from_dlpack(y), 2.0 * X, rtol=1e-14)
 
 
 @pytest.mark.parametrize("pattern", [(True, False), (False, True), (False, False), (True, True)])
@@ -130,4 +130,4 @@ def test_a_kernel_named_as_a_keyword_of_the_device_language_runs_on_the_card(nam
     x = hawk.asarray(X, device="cuda")
     y = hawk.deploy(kernel)(x=x)
     hawk.synchronize()
-    cupy.testing.assert_allclose(y, factor * X, rtol=1e-14)
+    cupy.testing.assert_allclose(cupy.from_dlpack(y), factor * X, rtol=1e-14)
