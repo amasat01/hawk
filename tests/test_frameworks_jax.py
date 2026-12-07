@@ -1509,3 +1509,23 @@ def test_a_jax_node_runs_on_the_device_of_its_arrays(ordinal):
             assert cupy.cuda.runtime.getDevice() == (ordinal + 1) % count
     with cupy.cuda.Device(ordinal):
         cupy.testing.assert_array_equal(y, 2.0 * x)
+
+
+@pytest.mark.parametrize("version", ["0.11.1", "0.11.2", "0.12.0.dev20260101", "1.0.0"])
+def test_a_jax_at_or_above_the_floor_is_accepted(version):
+    hawk_jax._require_jax_floor(version)
+
+
+@pytest.mark.parametrize("version", ["0.10.2", "0.11.0", "0.4.38"])
+def test_a_jax_below_the_floor_is_refused_naming_the_floor(version):
+    with pytest.raises(HawkError, match=rf"jax >= 0\.11\.1.*found jax {version}"):
+        hawk_jax._require_jax_floor(version)
+
+
+def test_importing_the_bridge_under_an_older_jax_is_refused(monkeypatch):
+    import importlib
+
+    monkeypatch.setattr(jax, "__version__", "0.10.2")
+    monkeypatch.delitem(sys.modules, "hawk.frameworks.jax")
+    with pytest.raises(HawkError, match=r"jax >= 0\.11\.1"):
+        importlib.import_module("hawk.frameworks.jax")

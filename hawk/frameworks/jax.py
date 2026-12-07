@@ -62,6 +62,7 @@ JAX.
 from __future__ import annotations
 
 import contextlib
+import re
 import weakref
 from collections.abc import Callable, Mapping
 
@@ -95,6 +96,24 @@ __all__ = ["KernelFunction", "function", "node"]
 TARGET = "hawk_launch"
 
 _WHO = "hawk.frameworks.jax"
+
+#: The oldest JAX whose foreign-call interface (XLA FFI 0.4) is the one the compiled library's launch handler is
+#: built against; an older one refuses the handler at registration.
+JAX_FLOOR = (0, 11, 1)
+
+
+def _require_jax_floor(version: str) -> None:
+    """Refuse a JAX older than :data:`JAX_FLOOR`, naming the floor and the version found."""
+    found = tuple(int(n) for n in re.match(r"(\d+)\.(\d+)\.(\d+)", version).groups())
+    if found < JAX_FLOOR:
+        floor = ".".join(map(str, JAX_FLOOR))
+        raise HawkError(
+            f"{_WHO} needs jax >= {floor} (its foreign-call interface is the one hawk's launch handler is "
+            f"built against); found jax {version}: upgrade jax"
+        )
+
+
+_require_jax_floor(jax.__version__)
 
 #: The roles whose planes have one entry per sample (the last axis).
 _SAMPLE_ROLES = frozenset({"plane_in", "terminated"})
