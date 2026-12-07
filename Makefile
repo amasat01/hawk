@@ -14,15 +14,14 @@
 # Run the GPU targets on a card, e.g. <pool>/gpu_run.sh --gpu 1 taskset -c 2-7 make gate-gpu
 #
 # The environment:
-#   a venv and the sibling build trees are made under GATE_DIR (default build/gate, git-ignored), afresh by every run; GATE_REUSE=1 keeps them
+#   a venv and hawk's build tree are made under GATE_DIR (default build/gate, git-ignored), afresh by every run; GATE_REUSE=1 keeps them
 #   (the inner loop: GATE_REUSE=1 make gate-test PYTEST_ARGS="tests/test_foo.py").
 #   AERIE_WHEELS is the folder holding the four wheels of the backend libraries (raptor-backend, raptor-backend-cpu,
 #   raptor-backend-cuda, raptor-backend-embedded-c; the backends repository's `ci/wheels.py build` writes them to dist/wheels): they are installed first, then hawk.
 #   AERIE_FIXTURES is the folder holding the loader's fixture libraries (the backends repository's binding/build, which its
 #   wheels leg builds): gate-test needs it, so that no row of the loader is skipped.
-#   Siblings come from PyPI (the declared dependencies) unless a source directory is given:
-#   AETHER_SRC (the headers hawk._core and eagle build against), EAGLE_SRC (built against the headers of AETHER_SRC and its own),
-#   RAPTOR_SRC (the checkout whose cards hold the facts header aether is configured against).
+#   Source checkouts of the siblings: AETHER_SRC and EAGLE_SRC (the header roots hawk._core builds against; EAGLE_SRC is also read
+#   by the docs and the perf-claims test), RAPTOR_SRC (the checkout whose IR declaration the contract test reads).
 #   SITE_SRC is the checkout of amasat01.github.io (the docs skin and the freshness generator): gate-lint and gate-docs need it.
 #   BRIDGE_PYTHON is the interpreter the bridge legs run under (pytest, numpy and the frameworks; nothing is installed into
 #   it; the Python version of PYTHON), BRIDGE_PATH optional extra module directories, BRIDGES the frameworks asked.
@@ -46,10 +45,8 @@ SITE_SRC ?=
 BRIDGE_PYTHON ?=
 export BRIDGE_PATH ?=
 BRIDGES ?= jax warp torch
-# the device class of the eagle build: the card's, else 70 (a build with no card to run on); CUDA_ARCH overrides
 # the device compiler hawk tests by default is nvcc (CUDACXX, else CUDA_PATH/bin/nvcc); unset, hawk falls back to NVRTC
 export HAWK_NVCC ?= $(or $(CUDACXX),$(if $(CUDA_PATH),$(CUDA_PATH)/bin/nvcc))
-CUDA_ARCH ?= $(or $(shell nvidia-smi --query-gpu=compute_cap --format=csv,noheader 2>/dev/null | head -n 1 | tr -d '. '),70)
 
 GATE_ABS := $(abspath $(GATE_DIR))
 VENV := $(GATE_ABS)/venv
@@ -59,7 +56,6 @@ VPY := $(VENV)/bin/python
 LINT := $(GATE_ABS)/lint
 CMP := $(GATE_ABS)/cmp072
 NB_ARGS ?=
-NVCC = $$(command -v "$${CUDACXX:-nvcc}")
 # what the one gate venv carries: the extras the requested goals need
 EXTRAS := test
 ifneq ($(filter gate gate-all gate-docs,$(MAKECMDGOALS)),)
@@ -86,7 +82,7 @@ export HAWK_EAGLE_INCLUDE = $(abspath $(EAGLE_SRC))
 export RAPTOR_EAGLE_ROOT = $(abspath $(EAGLE_SRC))
 endif
 
-.PHONY: gate-bridges gate-bridges-gpu bridge-check-host bridge-check-gpu gate-gpu-notebooksgate gate-names gate-lint gate-test gate-docs gate-gpu gate-all compare-0.7.2 gate-tools gate-venv gate-fixtures
+.PHONY: gate-bridges gate-bridges-gpu bridge-check-host bridge-check-gpu gate-gpu-notebooks gate gate-names gate-lint gate-test gate-docs gate-gpu gate-all compare-0.7.2 gate-tools gate-venv gate-fixtures
 
 gate: gate-lint gate-test gate-names gate-docs
 gate-all: gate gate-gpu
@@ -99,34 +95,20 @@ gate-tools:
 	@command -v "$${HAWK_CPPCHECK:-cppcheck}" >/dev/null || { echo "gate: cppcheck is not on PATH and HAWK_CPPCHECK is unset" >&2; exit 2; }
 
 # -- the throwaway environment ----------------------------------------------------------------------------------------------
-# (hawk._core and eagle._core build with --no-build-isolation, so their build requirements are installed first.)
+# (hawk._core builds with --no-build-isolation, so its build requirements are installed first.)
 gate-venv: gate-tools
-	@# a run without GATE_REUSE starts from an empty gate dir: no build tree or prefix outlives the toolchain it was made with
-	@if [ -z "$(GATE_REUSE)" ]; then rm -rf $(GATE_ABS)/venv $(GATE_ABS)/build $(GATE_ABS)/prefix $(GATE_ABS)/aether-build $(GATE_ABS)/eagle-hdr; fi
+	@# a run without GATE_REUSE starts from an empty gate dir: no build tree outlives the toolchain it was made with
+	@if [ -z "$(GATE_REUSE)" ]; then rm -rf $(GATE_ABS)/venv $(GATE_ABS)/build; fi
 	@if [ ! -x $(VPY) ]; then $(PYTHON) -m venv $(VENV); fi
 	$(VPY) -m pip install --quiet --upgrade pip
 	$(VPY) -m pip install --quiet "scikit-build-core>=0.10" "setuptools-scm>=8" "nanobind>=3.1,<4" cmake ninja -c ci/constraints.txt
-	# the backend wheels and no other package of ours: hawk's requirements on them are then already met (the builds go to GATE_DIR, never into a sibling checkout)
+	# the backend wheels and no other package of ours: hawk's requirements on them are then already met
 	$(VPY) -m pip install --quiet --no-index --no-deps "$(AERIE_WHEELS)"/*.whl
-	# eagle: both header sets into a prefix of the gate's own, then its binding built against it; the raptor Python package goes in
-	# first because eagle's Python declares it (this install goes when eagle's Python stops declaring it)
-	if [ -n "$(EAGLE_SRC)" ]; then \
-	  test -n "$(AETHER_SRC)" || { echo "gate: EAGLE_SRC needs AETHER_SRC (eagle builds against its headers)" >&2; exit 2; }; \
-	  test -n "$(RAPTOR_SRC)" || { echo "gate: EAGLE_SRC needs RAPTOR_SRC (aether's headers are configured against the facts header generated in raptor's cards)" >&2; exit 2; }; \
-	  cmake -DAETHER_CPP_MODE=OFF -DCMAKE_CUDA_COMPILER=$(NVCC) -DCMAKE_CUDA_HOST_COMPILER="$(CXX)" \
-	      -DAETHER_FACTS_DIR="$(abspath $(RAPTOR_SRC))/rs/wings/cards/cuda" -DCMAKE_INSTALL_PREFIX=$(GATE_ABS)/prefix \
-	      -B $(GATE_ABS)/aether-build -S "$(abspath $(AETHER_SRC))" >/dev/null && \
-	  cmake --install $(GATE_ABS)/aether-build >/dev/null && \
-	  cmake -DCMAKE_CUDA_COMPILER=$(NVCC) -DCMAKE_CUDA_ARCHITECTURES=$(CUDA_ARCH) -DCMAKE_PREFIX_PATH=$(GATE_ABS)/prefix \
-	      -DCMAKE_INSTALL_PREFIX=$(GATE_ABS)/prefix -B $(GATE_ABS)/eagle-hdr -S "$(abspath $(EAGLE_SRC))" >/dev/null && \
-	  cmake --install $(GATE_ABS)/eagle-hdr >/dev/null && \
-	  CMAKE_PREFIX_PATH=$(GATE_ABS)/prefix SKBUILD_CMAKE_ARGS="-DCMAKE_CUDA_COMPILER=$(NVCC);-DCMAKE_CUDA_ARCHITECTURES=$(CUDA_ARCH)" \
-	    $(VPY) -m pip install --quiet --no-build-isolation --config-settings=build-dir=$(GATE_ABS)/build/eagle "$(abspath $(EAGLE_SRC))/python" -c ci/constraints.txt; fi
-	CMAKE_PREFIX_PATH=$(GATE_ABS)/prefix $(VPY) -m pip install --quiet --no-build-isolation --config-settings=build-dir=$(GATE_ABS)/build/hawk \
+	$(VPY) -m pip install --quiet --no-build-isolation --config-settings=build-dir=$(GATE_ABS)/build/hawk \
 	    -e ".[$(EXTRAS)]" -c ci/constraints.txt
-	# installing hawk re-resolves its requirements on our packages and would replace a sibling below the floor by the index's release: the
-	# environment ends with the siblings that were given, or the gate stops (raptor and eagle are installed only when EAGLE_SRC is given)
-	$(VPY) tools/check_siblings.py $(if $(EAGLE_SRC),--source "$(abspath $(EAGLE_SRC))/python") --wheels "$(AERIE_WHEELS)"
+	# installing hawk re-resolves its requirements on the backend wheels and would replace one below the floor by the index's release: the
+	# environment ends with the wheels that were given, or the gate stops
+	$(VPY) tools/check_siblings.py --wheels "$(AERIE_WHEELS)"
 
 # -- the CPU legs CI runs -----------------------------------------------------------------------------------------------------
 # lint: ruff (the repo's config), the manifesto copy (raptor main, or MANIFESTO_SOURCE), and the documented numbers and capability

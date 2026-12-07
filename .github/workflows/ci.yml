@@ -143,7 +143,7 @@ jobs:
         with:
           name: ci-test
           args: >-
-            --tree hawk --skip CHANGELOG.md --skip .github/ --skip-ext .ipynb --tree aether --skip docs/ --skip tests/ --skip ci/ --skip dsc/tests/ --skip CHANGELOG.md --skip README.md --skip CONTRIBUTING.md --skip CITATION.cff --skip Makefile --skip ruff.toml --skip .github/ --tree eagle --skip docs/ --skip tests/ --skip benchmarks/ --skip examples/ --skip ci/ --skip tools/ --skip python/tests/ --skip python/benchmarks/ --skip CHANGELOG.md --skip README.md --skip CONTRIBUTING.md --skip CITATION.cff --skip Makefile --skip ruff.toml --skip environment-light.yml --skip .github/ --tree raptor --skip docs/ --skip tests/ --skip ci/ --skip tools/ --skip goldens/ --skip RELEASING.md --skip CHANGELOG.md --skip README.md --skip CONTRIBUTING.md --skip CITATION.cff --skip Makefile --skip .github/ --tree aerie --tree hawk --only .github/actions/ --only .github/ci_digest.sh --only .github/cuda_redist.sh --only .github/companions --file hawk/.github/workflows/ci.yml
+            --tree hawk --skip CHANGELOG.md --skip .github/ --skip-ext .ipynb --tree aether --skip docs/ --skip tests/ --skip ci/ --skip dsc/tests/ --skip CHANGELOG.md --skip README.md --skip CONTRIBUTING.md --skip CITATION.cff --skip Makefile --skip ruff.toml --skip .github/ --tree eagle --skip docs/ --skip tests/ --skip benchmarks/ --skip examples/ --skip ci/ --skip tools/ --skip CHANGELOG.md --skip README.md --skip CONTRIBUTING.md --skip CITATION.cff --skip Makefile --skip ruff.toml --skip environment-light.yml --skip .github/ --tree raptor --skip docs/ --skip tests/ --skip ci/ --skip tools/ --skip goldens/ --skip RELEASING.md --skip CHANGELOG.md --skip README.md --skip CONTRIBUTING.md --skip CITATION.cff --skip Makefile --skip .github/ --tree aerie --tree hawk --only .github/actions/ --only .github/ci_digest.sh --only .github/cuda_redist.sh --only .github/companions --file hawk/.github/workflows/ci.yml
 
       - uses: actions/setup-python@v7
         with:
@@ -178,7 +178,7 @@ jobs:
           out: backend-wheels
         if: steps.memo.outputs.run == 'true'
 
-      # the gate builds its own venv, installs the backend wheels and eagle's binding built against aether's headers, then runs
+      # the gate builds its own venv, installs the backend wheels and hawk against the aether and eagle headers, then runs
       # the CPU suite and the public-name coverage check: the commands are in the Makefile
       - env:
           GATE_JOBS: "4"
@@ -274,7 +274,7 @@ jobs:
         with:
           name: ci-host-gcc
           args: >-
-            --tree hawk --skip docs/ --skip README.md --skip CHANGELOG.md --skip CONTRIBUTING.md --skip CITATION.cff --skip .github/ --skip-ext .ipynb --tree aether --skip docs/ --skip tests/ --skip ci/ --skip dsc/tests/ --skip CHANGELOG.md --skip README.md --skip CONTRIBUTING.md --skip CITATION.cff --skip Makefile --skip ruff.toml --skip .github/ --tree eagle --skip docs/ --skip tests/ --skip benchmarks/ --skip examples/ --skip ci/ --skip tools/ --skip python/tests/ --skip python/benchmarks/ --skip CHANGELOG.md --skip README.md --skip CONTRIBUTING.md --skip CITATION.cff --skip Makefile --skip ruff.toml --skip environment-light.yml --skip .github/ --tree raptor --skip docs/ --skip tests/ --skip ci/ --skip tools/ --skip goldens/ --skip RELEASING.md --skip CHANGELOG.md --skip README.md --skip CONTRIBUTING.md --skip CITATION.cff --skip Makefile --skip .github/ --tree aerie --tree hawk --only .github/actions/ --only .github/ci_digest.sh --only .github/cuda_redist.sh --only .github/companions --file hawk/.github/workflows/ci.yml
+            --tree hawk --skip docs/ --skip README.md --skip CHANGELOG.md --skip CONTRIBUTING.md --skip CITATION.cff --skip .github/ --skip-ext .ipynb --tree aether --skip docs/ --skip tests/ --skip ci/ --skip dsc/tests/ --skip CHANGELOG.md --skip README.md --skip CONTRIBUTING.md --skip CITATION.cff --skip Makefile --skip ruff.toml --skip .github/ --tree eagle --skip docs/ --skip tests/ --skip benchmarks/ --skip examples/ --skip ci/ --skip tools/ --skip CHANGELOG.md --skip README.md --skip CONTRIBUTING.md --skip CITATION.cff --skip Makefile --skip ruff.toml --skip environment-light.yml --skip .github/ --tree raptor --skip docs/ --skip tests/ --skip ci/ --skip tools/ --skip goldens/ --skip RELEASING.md --skip CHANGELOG.md --skip README.md --skip CONTRIBUTING.md --skip CITATION.cff --skip Makefile --skip .github/ --tree aerie --tree hawk --only .github/actions/ --only .github/ci_digest.sh --only .github/cuda_redist.sh --only .github/companions --file hawk/.github/workflows/ci.yml
           extra: ${{ toJSON(matrix) }}
 
       - uses: actions/setup-python@v7
@@ -302,22 +302,6 @@ jobs:
       - uses: ./hawk/.github/actions/cuda
         if: steps.memo.outputs.run == 'true'
 
-      # The siblings are on PyPI, but CI installs the sibling checkouts so it tests
-      # unreleased changes: the backend wheels built from the backends repository, and eagle's Python package (its _core builds against the
-      # aether + eagle headers installed into a local prefix).
-      - run: |
-          cmake -DAETHER_CPP_MODE=OFF -DCMAKE_CUDA_COMPILER="$(which nvcc)" \
-            -DCMAKE_CUDA_HOST_COMPILER="${CXX:-g++}" \
-            -DAETHER_FACTS_DIR="${GITHUB_WORKSPACE}/raptor/rs/wings/cards/cuda" \
-            -DCMAKE_INSTALL_PREFIX="${GITHUB_WORKSPACE}/__install" \
-            -B aether/build -S aether
-          cmake --install aether/build
-          cmake -B eagle/__eagle_hdr -S eagle -DCMAKE_CUDA_COMPILER="$(which nvcc)" \
-            -DCMAKE_CUDA_ARCHITECTURES=70 \
-            -DCMAKE_INSTALL_PREFIX="${GITHUB_WORKSPACE}/__install"
-          cmake --install eagle/__eagle_hdr
-        if: steps.memo.outputs.run == 'true'
-
       # the four backend wheels, built from the backends repository by its own gate leg
       - uses: ./hawk/.github/actions/backend-wheels
         with:
@@ -329,14 +313,11 @@ jobs:
       - run: |
           python -m pip install --quiet --upgrade pip
           python -m pip install --quiet --no-index --no-deps backend-wheels/*.whl
-          export CMAKE_PREFIX_PATH="${GITHUB_WORKSPACE}/__install:${CMAKE_PREFIX_PATH}"
           # build deps preinstalled + --no-build-isolation: an isolated build compiles nanobind from a
           # random /tmp build env, so every compile line differs and ccache never hits;
           # --only-binary=:all: still builds this local project but never a dependency from
           # source, so no third-party sdist is ever built without its own isolated env
           python -m pip install --quiet "scikit-build-core>=0.10" "setuptools-scm>=8" "nanobind>=3.1,<4"
-          export SKBUILD_CMAKE_ARGS="-DCMAKE_CUDA_COMPILER=$(which nvcc);-DCMAKE_CUDA_ARCHITECTURES=70"
-          python -m pip install --quiet --no-build-isolation --only-binary=:all: ./eagle/python
         if: steps.memo.outputs.run == 'true'
 
       - env:
@@ -346,7 +327,7 @@ jobs:
           cd hawk
           python -m pip install --quiet --no-build-isolation --only-binary=:all: -e '.[test]' "numpy>=2.2.5"
           # the siblings given are what the environment ends with: a release of the index never stands in for one
-          python tools/check_siblings.py --source "$GITHUB_WORKSPACE/eagle/python" --wheels "$GITHUB_WORKSPACE/backend-wheels"
+          python tools/check_siblings.py --wheels "$GITHUB_WORKSPACE/backend-wheels"
         if: steps.memo.outputs.run == 'true'
 
       - name: Witness that the masked-call avoidance is needed (the miscompile on exactly the affected compilers)
@@ -569,7 +550,7 @@ jobs:
         with:
           name: ci-ft-stress
           args: >-
-            --tree hawk --skip CHANGELOG.md --skip .github/ --skip-ext .ipynb --tree aether --skip docs/ --skip tests/ --skip ci/ --skip dsc/tests/ --skip CHANGELOG.md --skip README.md --skip CONTRIBUTING.md --skip CITATION.cff --skip Makefile --skip ruff.toml --skip .github/ --tree eagle --skip docs/ --skip tests/ --skip benchmarks/ --skip examples/ --skip ci/ --skip tools/ --skip python/tests/ --skip python/benchmarks/ --skip CHANGELOG.md --skip README.md --skip CONTRIBUTING.md --skip CITATION.cff --skip Makefile --skip ruff.toml --skip environment-light.yml --skip .github/ --tree raptor --skip docs/ --skip tests/ --skip ci/ --skip tools/ --skip goldens/ --skip RELEASING.md --skip CHANGELOG.md --skip README.md --skip CONTRIBUTING.md --skip CITATION.cff --skip Makefile --skip .github/ --tree aerie --tree hawk --only .github/actions/ --only .github/ci_digest.sh --only .github/cuda_redist.sh --only .github/companions --file hawk/.github/workflows/ci.yml
+            --tree hawk --skip CHANGELOG.md --skip .github/ --skip-ext .ipynb --tree aether --skip docs/ --skip tests/ --skip ci/ --skip dsc/tests/ --skip CHANGELOG.md --skip README.md --skip CONTRIBUTING.md --skip CITATION.cff --skip Makefile --skip ruff.toml --skip .github/ --tree eagle --skip docs/ --skip tests/ --skip benchmarks/ --skip examples/ --skip ci/ --skip tools/ --skip CHANGELOG.md --skip README.md --skip CONTRIBUTING.md --skip CITATION.cff --skip Makefile --skip ruff.toml --skip environment-light.yml --skip .github/ --tree raptor --skip docs/ --skip tests/ --skip ci/ --skip tools/ --skip goldens/ --skip RELEASING.md --skip CHANGELOG.md --skip README.md --skip CONTRIBUTING.md --skip CITATION.cff --skip Makefile --skip .github/ --tree aerie --tree hawk --only .github/actions/ --only .github/ci_digest.sh --only .github/cuda_redist.sh --only .github/companions --file hawk/.github/workflows/ci.yml
           extra: ${{ toJSON(matrix) }}
 
       - uses: actions/setup-python@v7
@@ -597,22 +578,6 @@ jobs:
       - uses: ./hawk/.github/actions/cuda
         if: steps.memo.outputs.run == 'true'
 
-      # The siblings are on PyPI, but CI installs the sibling checkouts so it tests
-      # unreleased changes: the backend wheels built from the backends repository, and eagle's Python package (its _core builds against the
-      # aether + eagle headers installed into a local prefix).
-      - run: |
-          cmake -DAETHER_CPP_MODE=OFF -DCMAKE_CUDA_COMPILER="$(which nvcc)" \
-            -DCMAKE_CUDA_HOST_COMPILER="${CXX:-g++}" \
-            -DAETHER_FACTS_DIR="${GITHUB_WORKSPACE}/raptor/rs/wings/cards/cuda" \
-            -DCMAKE_INSTALL_PREFIX="${GITHUB_WORKSPACE}/__install" \
-            -B aether/build -S aether
-          cmake --install aether/build
-          cmake -B eagle/__eagle_hdr -S eagle -DCMAKE_CUDA_COMPILER="$(which nvcc)" \
-            -DCMAKE_CUDA_ARCHITECTURES=70 \
-            -DCMAKE_INSTALL_PREFIX="${GITHUB_WORKSPACE}/__install"
-          cmake --install eagle/__eagle_hdr
-        if: steps.memo.outputs.run == 'true'
-
       # the four backend wheels, built from the backends repository by its own gate leg
       - uses: ./hawk/.github/actions/backend-wheels
         with:
@@ -625,14 +590,11 @@ jobs:
           # newest NumPy/SciPy ship no free-threaded wheel for the newest tags: prefer a wheel over an sdist build
           python -m pip install --quiet --upgrade pip
           python -m pip install --quiet --no-index --no-deps backend-wheels/*.whl
-          export CMAKE_PREFIX_PATH="${GITHUB_WORKSPACE}/__install:${CMAKE_PREFIX_PATH}"
           # build deps preinstalled + --no-build-isolation: an isolated build compiles nanobind from a
           # random /tmp build env, so every compile line differs and ccache never hits;
           # --only-binary=:all: still builds this local project but never a dependency from
           # source, so no third-party sdist is ever built without its own isolated env
           python -m pip install --quiet --prefer-binary "scikit-build-core>=0.10" "setuptools-scm>=8" "nanobind>=3.1,<4"
-          export SKBUILD_CMAKE_ARGS="-DCMAKE_CUDA_COMPILER=$(which nvcc);-DCMAKE_CUDA_ARCHITECTURES=70"
-          python -m pip install --quiet --no-build-isolation --only-binary=:all: ./eagle/python
         if: steps.memo.outputs.run == 'true'
 
       - env:
@@ -643,7 +605,7 @@ jobs:
           # SciPy ships no free-threaded wheel for the newest tags: take the newest wheel over an sdist build
           python -m pip install --quiet --no-build-isolation --only-binary=:all: -e '.[test]' "numpy>=2.2.5"
           # the siblings given are what the environment ends with: a release of the index never stands in for one
-          python tools/check_siblings.py --source "$GITHUB_WORKSPACE/eagle/python" --wheels "$GITHUB_WORKSPACE/backend-wheels"
+          python tools/check_siblings.py --wheels "$GITHUB_WORKSPACE/backend-wheels"
         if: steps.memo.outputs.run == 'true'
 
       # An ft leg is vacuous on a GIL interpreter (every ft row skips) and the
@@ -683,9 +645,9 @@ jobs:
           digest: ${{ steps.memo.outputs.digest }}
 
 
-  # The source distributions as a user without matching wheels gets them: the
-  # companion eagle's sdist and hawk's, each built as its publish.yml builds it,
-  # then pip installed into a clean venv with nothing else provided (no HAWK_*
+  # The source distribution as a user without a matching wheel gets it: hawk's,
+  # built as its publish.yml builds it, then pip installed into a clean venv beside
+  # the backend wheels with nothing else provided (no HAWK_*
   # roots, no CMAKE_PREFIX_PATH, no installed headers) and the README host example
   # run. On x86_64 and on aarch64; compiler warnings in our own sources are errors.
   sdist-install:
@@ -741,7 +703,7 @@ jobs:
         with:
           name: ci-sdist-install
           args: >-
-            --tree hawk --skip docs/ --skip CHANGELOG.md --skip .github/ --skip-ext .ipynb --tree aether --skip docs/ --skip tests/ --skip ci/ --skip dsc/tests/ --skip CHANGELOG.md --skip README.md --skip CONTRIBUTING.md --skip CITATION.cff --skip Makefile --skip ruff.toml --skip .github/ --tree eagle --skip docs/ --skip tests/ --skip benchmarks/ --skip examples/ --skip ci/ --skip tools/ --skip python/tests/ --skip python/benchmarks/ --skip CHANGELOG.md --skip README.md --skip CONTRIBUTING.md --skip CITATION.cff --skip Makefile --skip ruff.toml --skip environment-light.yml --skip .github/ --tree raptor --skip docs/ --skip tests/ --skip ci/ --skip tools/ --skip goldens/ --skip RELEASING.md --skip CHANGELOG.md --skip README.md --skip CONTRIBUTING.md --skip CITATION.cff --skip Makefile --skip .github/ --tree aerie --tree hawk --only .github/actions/ --only .github/ci_digest.sh --only .github/cuda_redist.sh --only .github/companions --file hawk/.github/workflows/ci.yml
+            --tree hawk --skip docs/ --skip CHANGELOG.md --skip .github/ --skip-ext .ipynb --tree aether --skip docs/ --skip tests/ --skip ci/ --skip dsc/tests/ --skip CHANGELOG.md --skip README.md --skip CONTRIBUTING.md --skip CITATION.cff --skip Makefile --skip ruff.toml --skip .github/ --tree eagle --skip docs/ --skip tests/ --skip benchmarks/ --skip examples/ --skip ci/ --skip tools/ --skip CHANGELOG.md --skip README.md --skip CONTRIBUTING.md --skip CITATION.cff --skip Makefile --skip ruff.toml --skip environment-light.yml --skip .github/ --tree raptor --skip docs/ --skip tests/ --skip ci/ --skip tools/ --skip goldens/ --skip RELEASING.md --skip CHANGELOG.md --skip README.md --skip CONTRIBUTING.md --skip CITATION.cff --skip Makefile --skip .github/ --tree aerie --tree hawk --only .github/actions/ --only .github/ci_digest.sh --only .github/cuda_redist.sh --only .github/companions --file hawk/.github/workflows/ci.yml
           extra: ${{ toJSON(matrix) }}
 
       - uses: actions/setup-python@v7
@@ -766,18 +728,17 @@ jobs:
 
       # The header roots are named for the SDIST step only, as publish.yml does;
       # the install below sees none of them.
-      - name: Build both sdists (as their publish.yml do)
+      - name: Build hawk's sdist (as its publish.yml does)
         env:
           HAWK_AETHER_INCLUDE: ${{ github.workspace }}/aether
           HAWK_EAGLE_INCLUDE: ${{ github.workspace }}/eagle
         run: |
           python -m pip install --quiet build
-          (cd eagle/python && python -m build --sdist --outdir ../../dist)
           (cd hawk && python -m build --sdist --outdir ../dist)
           ls -l dist
         if: steps.memo.outputs.run == 'true'
 
-      - name: Clean venv, pip install eagle's sdist then hawk's (warnings are errors)
+      - name: Clean venv, pip install the backend wheels, then hawk's sdist (warnings are errors)
         run: |
           set -euo pipefail
           python -m venv "$RUNNER_TEMP/venv"
@@ -785,7 +746,6 @@ jobs:
           pip install --quiet --upgrade pip
           pip install --quiet --prefer-binary "numpy>=2.2.5"
           pip install --quiet --no-index --no-deps "$GITHUB_WORKSPACE"/backend-wheels/*.whl
-          pip install -v -Ccmake.define.EAGLE_PYTHON_WARN_AS_ERR=ON dist/raptor_eagle-*.tar.gz
           pip install -v -Ccmake.define.HAWK_WARN_AS_ERR=ON dist/raptor_hawk-*.tar.gz
           pip check
         if: steps.memo.outputs.run == 'true'
@@ -802,7 +762,6 @@ jobs:
 
           import numpy as np
 
-          import eagle
           import hawk
           from hawk import Kernel, Mutable, Scalar, Vector
           from hawk.diff import vjp
@@ -824,8 +783,7 @@ jobs:
           bar_v = np.zeros((3, 4))
           hawk.run(hawk.load(work, "energy_vjp"), v=v, bar_out=np.ones(4), bar_v=bar_v)
           assert np.allclose(bar_v, v), bar_v
-          for mod in (eagle._core, hawk._core):
-              assert "site-packages" in mod.__file__, mod.__file__
+          assert "site-packages" in hawk._core.__file__, hawk._core.__file__
           print(f"OK on {platform.machine()}: energy {e}")
           PY
           python readme_example.py
