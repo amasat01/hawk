@@ -387,7 +387,8 @@ def _recorded_reverse(kind, seed, device):
     if device:
         import cupy as cp
 
-        key, x, y, seeds, extra = (cp.asarray(a) for a in (key, x, y, seeds)) + ({k: cp.asarray(v) for k, v in extra.items()},)
+        key, x, y, seeds = (cp.asarray(a) for a in (key, x, y, seeds))
+        extra = {k: cp.asarray(v) for k, v in extra.items()}
     graph = hawk.Graph(record=True)
     graph.add(hawk.deploy(KERNELS[kind], reverse=True).bind(key=key, x=x, y=y, **extra))
     graph.build()
