@@ -17,10 +17,10 @@ library carries the headers it compiles against, so there is no source checkout 
 
 ```{admonition} NVIDIA packages come only through the extras
 :class: important
-`raptor-hawk[cuda12]` pulls `cuda-bindings` 12, `nvidia-cuda-nvrtc-cu12` and
-`nvidia-cuda-cccl-cu12`; `raptor-hawk[cuda13]` pulls `cuda-bindings` 13,
-`nvidia-cuda-nvrtc` 13 and `nvidia-cuda-cccl` 13 (CUDA 13's wheels have no `-cu13`
-suffix); the same extras pull CuPy (`cupy-cuda12x` /
+`raptor-hawk[cuda12]` pulls `cuda-bindings` 12, `nvidia-cuda-nvrtc-cu12`,
+`nvidia-cuda-cccl-cu12`, `nvidia-cufft-cu12` and `nvidia-cublas-cu12`; `raptor-hawk[cuda13]` pulls
+`cuda-bindings` 13, `nvidia-cuda-nvrtc`, `nvidia-cuda-cccl`, `nvidia-cufft` and `nvidia-cublas` for CUDA 13
+(CUDA 13's wheels have no `-cu13` suffix); the same extras pull CuPy (`cupy-cuda12x` /
 `cupy-cuda13x`, with the CUDA headers CuPy compiles against). Without an extra pip installs no NVIDIA package: you get the CPU route, or the GPU route through a CUDA setup you already have. Pick the extra
 matching the CUDA version your driver reports (`nvidia-smi`, top right).
 ```

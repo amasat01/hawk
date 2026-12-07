@@ -11,9 +11,10 @@ from __future__ import annotations
 import _embedded as E
 import _oracle as O
 import numpy as np
+import pytest
 
 import hawk
-from hawk import Index, Mutable, Scalar, Table
+from hawk import Index, Int32, Mutable, Scalar, Table
 from hawk.embedded import export
 
 N = 19
@@ -84,3 +85,55 @@ def test_a_scattered_accumulate_adds_in_sample_order_into_a_plane_of_run_time_le
         if 0 <= key < 4:
             magnitude[key] += term
     assert np.all(np.abs(cells - host) <= N * np.finfo(np.float64).eps * magnitude)
+
+
+@hawk.kernel
+def lowest(x: Scalar, lane: Index, acc: Mutable[Scalar]):
+    hawk.scatter(acc)[lane].min(x)
+
+
+@hawk.kernel
+def highest(x: Scalar, lane: Index, acc: Mutable[Scalar]):
+    hawk.scatter(acc)[lane].max(x)
+
+
+@hawk.kernel
+def raised(bits: Int32, word: Index, mask: Mutable[Int32]):
+    hawk.scatter(mask)[word] |= bits
+
+
+def _folded(kernel, name, ufunc, tmp_path, cache_dir):
+    """The C unit's plane and the host build's, both started from one plane, with a NaN among the terms and keys outside."""
+    rng = np.random.default_rng(24)
+    x, lane = rng.normal(size=N), rng.integers(-2, N + 3, size=N).astype(np.int32)
+    x[3] = np.nan
+    start = rng.normal(size=N)
+    art = export(kernel, tmp_path / "c", cache_dir=cache_dir)
+    cells = start.copy()
+    status, _ = E.run_c(art, tmp_path, N, psc_x=x, psc_lane=lane, wout_acc=cells)
+    hawk.build([kernel], tmp_path / "h", targets=("host",), options={"host.profile": "native"}, cache_dir=cache_dir)
+    host = start.copy()
+    O.run(tmp_path / "h", name, N, x=x, lane=lane, acc=host)
+    reference = start.copy()
+    inside = (lane >= 0) & (lane < N)
+    ufunc.at(reference, lane[inside], x[inside])
+    return status, cells, host, reference
+
+
+@pytest.mark.parametrize(("kernel", "name", "ufunc"), [(lowest, "lowest", np.minimum), (highest, "highest", np.maximum)])
+def test_a_scattered_extreme_is_exact_and_a_nan_absorbs_like_the_host_build_and_numpy(kernel, name, ufunc, tmp_path, cache_dir):
+    status, cells, host, reference = _folded(kernel, name, ufunc, tmp_path, cache_dir)
+    assert status == 0
+    assert cells.tobytes() == np.asarray(host).tobytes()
+    assert np.array_equal(cells, reference, equal_nan=True) and np.isnan(cells).any()
+
+
+def test_a_scattered_bit_or_sets_the_bits_of_an_integer_plane_like_numpys_bitwise_or_at(tmp_path, cache_dir):
+    rng = np.random.default_rng(25)
+    bits, word = rng.integers(-(2**31), 2**31 - 1, size=N).astype(np.int32), rng.integers(-1, 6, size=N).astype(np.int32)
+    art = export(raised, tmp_path / "c", cache_dir=cache_dir)
+    mask = np.zeros(N, dtype=np.int32)
+    status, _ = E.run_c(art, tmp_path, N, psc_bits=bits, psc_word=word, wout_mask=mask)
+    reference = np.zeros(N, dtype=np.int32)
+    np.bitwise_or.at(reference, word[word >= 0], bits[word >= 0])
+    assert status == 0 and np.array_equal(mask, reference) and reference.any()

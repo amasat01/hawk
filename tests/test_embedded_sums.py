@@ -66,3 +66,41 @@ def test_the_row_cells_of_a_maximum_are_exact(tmp_path, cache_dir):
     status, held = E.run_c(art, tmp_path, N, psc_x=x)
     assert status == 0
     assert held["wout_high"][:ROWS].max() == x.max() == _host_cells(widest, {"x": x}, tmp_path / "h", cache_dir)["high"]
+
+
+@hawk.kernel
+def both_ends(x: Scalar, high: Mutable[Scalar], high_at: Mutable[Scalar], low: Mutable[Scalar], low_at: Mutable[Scalar]):
+    high, high_at = hawk.max(x, with_index=True)
+    low, low_at = hawk.min(x, with_index=True)
+
+
+def _row_winners(x, pick):
+    """The (value, lane) of every row of 32 samples by NumPy: the NaN-ignoring extreme, the lowest lane among equals, and a row of
+    NaNs holding no winner (NaN, lane N)."""
+    values, lanes = [], []
+    for first in range(0, N, 32):
+        row = x[first : first + 32]
+        if np.isnan(row).all():
+            values.append(np.nan)
+            lanes.append(N)
+        else:
+            values.append(row[pick(row)])
+            lanes.append(first + pick(row))
+    return np.array(values), np.array(lanes)
+
+
+def test_the_row_cells_of_the_positions_of_an_extreme_are_numpys_winners_with_the_lowest_lane_on_a_tie(tmp_path, cache_dir):
+    x = np.random.default_rng(33).normal(size=N)
+    x[5] = x[9] = x.max() + 1.0  # a tie for the maximum of the first row
+    x[40] = x[41] = x.min() - 1.0  # a tie for the minimum of the second row
+    x[64:77] = np.nan  # the third row holds no winner
+    art = export(both_ends, tmp_path / "c", cache_dir=cache_dir)
+    status, held = E.run_c(art, tmp_path, N, psc_x=x)
+    assert status == 0
+    for name, pick in (("high", np.nanargmax), ("low", np.nanargmin)):
+        values, lanes = _row_winners(x, pick)
+        assert np.array_equal(held[f"wout_{name}"][:ROWS], values, equal_nan=True)
+        # the lane of a column's row winner is in the companion plane of the sink; the position sink repeats the pair
+        assert np.array_equal(held[f"wout_{name}_comp"][:ROWS], lanes)
+        assert np.array_equal(held[f"wout_{name}_at"][:ROWS], values, equal_nan=True)
+        assert np.array_equal(held[f"wout_{name}_at_comp"][:ROWS], lanes)

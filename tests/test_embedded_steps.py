@@ -17,6 +17,7 @@ import numpy as np
 import pytest
 
 import hawk
+import hawk.diff
 from hawk import Index, Mutable, Param, Scalar, Terminated
 from hawk import math as m
 from hawk.embedded import export
@@ -249,3 +250,58 @@ def test_steps_of_a_finishing_kernel_are_bit_identical_to_the_host_build(tmp_pat
     assert status == 0 and count_c[0] == count_h[0]
     for field, name in (("mut_x", "x"), ("mut_v", "v"), ("mut_t", "t")):
         assert planes_c[field].tobytes() == planes_h[name].tobytes(), name
+
+
+TRIPS = 24
+
+
+@hawk.kernel
+def relaxing(x: Scalar, g: Scalar, y: Mutable[Scalar]):
+    s = x
+    for _k in range(TRIPS):
+        s = m.sin(g * s) + 0.9 * s
+    y = s
+
+
+def test_the_reverse_of_a_loop_reads_each_trips_carried_value_back_from_its_tape(tmp_path, cache_dir):
+    rng = np.random.default_rng(51)
+    x, g, bar = rng.uniform(0.5, 1.5, N), rng.uniform(0.2, 0.8, N), rng.normal(size=N)
+    reverse = hawk.Kernel("relaxing_reverse", hawk.diff.vjp(relaxing, wrt=("x", "g")))
+    art = export(reverse, tmp_path / "c", cache_dir=cache_dir)
+    status, held = E.run_c(art, tmp_path, N, psc_x=x, psc_g=g, psc_bar_y=bar)
+    assert status == 0
+    # the oracle is the adjoint recurrence in NumPy over its own forward trace: the tape held in an array of trips
+    tape, s = [], x.copy()
+    for _ in range(TRIPS):
+        tape.append(s)
+        s = np.sin(g * s) + 0.9 * s
+    adjoint, bar_g = bar.copy(), np.zeros(N)
+    for s in reversed(tape):
+        bar_g += adjoint * np.cos(g * s) * s
+        adjoint = adjoint * (g * np.cos(g * s) + 0.9)
+    # the contraction keeps the trips' rounding from growing: each of them is within a few ulps of the library's sin and cos
+    assert np.allclose(held["mut_bar_x"], adjoint, rtol=1e-12, atol=0.0)
+    assert np.allclose(held["mut_bar_g"], bar_g, rtol=1e-12, atol=0.0)
+
+
+@hawk.kernel
+def accumulating(table: hawk.Table[Scalar], x: Scalar, y: Mutable[Scalar]):
+    s = x
+    for k in range(TRIPS):
+        s = s * 0.9 + table.at(k)
+    y = s
+
+
+def test_the_reverse_of_a_loop_adds_into_the_tables_adjoint_inside_each_trip(tmp_path, cache_dir):
+    rng = np.random.default_rng(52)
+    table, x, bar = rng.normal(size=TRIPS), rng.normal(size=N), rng.normal(size=N)
+    reverse = hawk.Kernel("accumulating_reverse", hawk.diff.vjp(accumulating, wrt=("table", "x")))
+    art = export(reverse, tmp_path / "c", cache_dir=cache_dir)
+    bar_table = np.zeros(TRIPS)
+    status, held = E.run_c(art, tmp_path, N, lut_table=table, psc_x=x, psc_bar_y=bar, wout_bar_table=bar_table)
+    assert status == 0
+    # y = 0.9^T x + sum_k 0.9^(T-1-k) table[k], so the adjoint of table[k] is 0.9^(T-1-k) times the sum of the samples' cotangents,
+    # each rounded once in the sum over N terms: NumPy's exact weights are the oracle, held to N * eps of the magnitudes
+    weights = 0.9 ** (TRIPS - 1 - np.arange(TRIPS))
+    assert np.all(np.abs(bar_table - weights * bar.sum()) <= 2 * N * np.finfo(np.float64).eps * weights * np.abs(bar).sum())
+    assert np.allclose(held["mut_bar_x"], 0.9**TRIPS * bar, rtol=1e-12, atol=0.0)

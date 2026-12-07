@@ -49,3 +49,19 @@ def test_a_row_of_a_table_with_axes_is_read_at_both_indices(tmp_path, cache_dir)
     assert status == 0
     assert np.array_equal(held["mut_y"], table[:, np.clip(i, 0, 3), np.clip(k, 0, 4)])
 
+
+
+@hawk.kernel
+def widened(x: hawk.Scalar, v: hawk.Vector[3], w: hawk.WideOut[hawk.Vector[3]]):
+    w = v * x
+
+
+def test_a_wide_output_holds_the_samples_components_in_its_own_column_like_the_host_build(tmp_path, cache_dir):
+    n = 17
+    rng = np.random.default_rng(41)
+    x, v = rng.normal(size=n), rng.normal(size=(3, n))
+    art = export(widened, tmp_path / "c", cache_dir=cache_dir)
+    status, held = E.run_c(art, tmp_path, n, psc_x=x, vin_v=v)
+    assert status == 0
+    field = next(row["field"] for row in art.report["interface"] if row["role"] == "plane_out")
+    assert np.array_equal(held[field], v * x)  # a product of two reals is exact to one rounding: NumPy's is the oracle
