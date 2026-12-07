@@ -69,6 +69,35 @@ def test_a_device_maker_returns_a_zeroed_array_in_device_memory(make):
     assert np.array_equal(hawk.to_numpy(made), np.zeros((3, 4)))
 
 
+@pytest.mark.gpu
+@pytest.mark.parametrize("make", [hawk.zeros, hawk.empty])
+@pytest.mark.parametrize("shape", [5, (5,), (3, 4), (2, 3, 4), (0,), (3, 0)])
+@pytest.mark.parametrize("dtype", ["float64", "float32", "int64", "int32", "uint32", "bool"])
+def test_a_device_maker_returns_an_array_of_the_stated_shape_and_dtype_with_zero_cells(make, shape, dtype):
+    made = make(shape, dtype, device="cuda:0")
+    kind, _ = made.__dlpack_device__()
+    reference = np.zeros(shape, dtype=dtype)
+    read_back = hawk.to_numpy(made)
+    assert kind not in (1, 3)
+    assert read_back.shape == reference.shape and read_back.dtype == reference.dtype
+    assert np.array_equal(read_back, reference)
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("dtype", ["float64", "float32", "int64", "int32", "uint32", "bool"])
+def test_an_array_taken_to_the_device_reads_back_equal_and_a_copy_between_device_arrays_is_independent(dtype):
+    source = (np.arange(12).reshape(3, 4) % 5).astype(dtype)
+    on_device = hawk.asarray(source, device="cuda:0")
+    assert on_device.__dlpack_device__()[0] not in (1, 3)
+    np.testing.assert_array_equal(hawk.to_numpy(on_device), source)
+    other = hawk.zeros(source.shape, dtype, device="cuda:0")
+    hawk.copy(on_device, other)
+    hawk.synchronize()
+    np.testing.assert_array_equal(hawk.to_numpy(other), source)
+    source[:] = 0
+    np.testing.assert_array_equal(hawk.to_numpy(on_device), (np.arange(12).reshape(3, 4) % 5).astype(dtype))  # the device copy is its own memory
+
+
 @pytest.mark.parametrize("shape", [4, (3, 5)])
 def test_a_pinned_array_without_a_device_is_a_plain_numpy_array_of_zeros(shape):
     made = hawk.pinned(shape, "int64")
