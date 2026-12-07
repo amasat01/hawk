@@ -32,39 +32,37 @@ def raise_flag(flag: Mutable[UInt32]):
     flag = flag * 0 + 1
 
 
-def cell(value: int) -> np.ndarray:
-    """A one-element ``uint32`` cell."""
-    return np.array([value], dtype=np.uint32)
-
-
-def test_a_limit_is_a_trip_count_read_at_every_replay():
-    limit, y = cell(3), np.zeros(N)
-    loop = hawk.repeat_while(hawk.deploy(grow).bind(x=X, y=y), limit=limit)
+def test_a_limit_is_a_trip_count_read_at_every_replay(place):
+    limit, x, y = place.cell(3), place.array(X), place.zeros(N)
+    loop = hawk.repeat_while(hawk.deploy(grow).bind(x=x, y=y), limit=limit)
     graph = hawk.Graph().add(loop).build()
     for trips in (3, 5, 0):
         limit[0], y[:] = trips, 0.0
         graph.launch()
-        np.testing.assert_allclose(y, trips * X, rtol=1e-14)
+        graph.synchronize()
+        np.testing.assert_allclose(place.host(y), trips * X, rtol=1e-14)
         assert loop.iterations() == trips
 
 
-def test_the_counter_reads_the_iterations_of_a_guarded_loop():
-    c, y = cell(4), np.zeros(N)
-    body = [hawk.deploy(grow).bind(x=X, y=y), hawk.deploy(tick).bind(c=c)]
+def test_the_counter_reads_the_iterations_of_a_guarded_loop(place):
+    c, x, y = place.cell(4), place.array(X), place.zeros(N)
+    body = [hawk.deploy(grow).bind(x=x, y=y), hawk.deploy(tick).bind(c=c)]
     loop = hawk.repeat_while(body, hawk.SkipGuard.nonzero(c), 9)
     assert loop.iterations() == 0
     hawk.Graph().add(loop).build().launch()
-    np.testing.assert_allclose(y, 4 * X, rtol=1e-14)
+    hawk.synchronize()
+    np.testing.assert_allclose(place.host(y), 4 * X, rtol=1e-14)
     assert loop.iterations() == 4 and loop.iteration_index.dtype == np.uint32
 
 
-def test_a_break_cell_ends_the_loop_after_the_iteration_that_sets_it():
-    stop, y = cell(0), np.zeros(N)
-    body = [hawk.deploy(grow).bind(x=X, y=y), hawk.deploy(raise_flag).bind(flag=stop)]
+def test_a_break_cell_ends_the_loop_after_the_iteration_that_sets_it(place):
+    stop, x, y = place.cell(0), place.array(X), place.zeros(N)
+    body = [hawk.deploy(grow).bind(x=x, y=y), hawk.deploy(raise_flag).bind(flag=stop)]
     loop = hawk.repeat_while(body, max_iters=50, brk=stop)
     hawk.Graph().add(loop).build().launch()
-    np.testing.assert_allclose(y, X, rtol=1e-14)
-    assert loop.iterations() == 1 and stop[0] == 1
+    hawk.synchronize()
+    np.testing.assert_allclose(place.host(y), X, rtol=1e-14)
+    assert loop.iterations() == 1 and int(stop[0]) == 1
 
 
 def test_a_loop_that_nothing_stops_is_refused_by_name():

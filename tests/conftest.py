@@ -193,6 +193,39 @@ def _xp(target):
     return cupy
 
 
+class Place:
+    """Where a row's arrays live: ``library`` is NumPy on the host and cupy on the card. A row written over a ``place`` makes every
+    array with it and reads every result back with ``host``, so the same oracle holds on both."""
+
+    def __init__(self, library):
+        self.library = library
+
+    def array(self, values, dtype=None):
+        """A copy of ``values`` in this place's memory."""
+        return self.library.array(np.asarray(values, dtype=dtype))
+
+    def zeros(self, shape, dtype=np.float64):
+        return self.library.zeros(shape, dtype=dtype)
+
+    def cell(self, value: int):
+        """A one-element ``uint32`` condition cell."""
+        return self.array([value], np.uint32)
+
+    def host(self, values):
+        """``values`` (an array of this place, or a tree of them) as NumPy arrays."""
+        if isinstance(values, (tuple, list)):
+            return type(values)(self.host(v) for v in values)
+        if isinstance(values, dict):
+            return {k: self.host(v) for k, v in values.items()}
+        return values.get() if hasattr(values, "get") else np.asarray(values)
+
+
+@pytest.fixture(params=["host", pytest.param("card", marks=pytest.mark.gpu)])
+def place(request):
+    """The place a row runs in: the host, and the card through cupy for the gpu-marked twin."""
+    return Place(_xp("host" if request.param == "host" else "device"))
+
+
 __all__ = ["BOTH", "sidecar_of"]
 
 
