@@ -44,8 +44,8 @@ def _ramped() -> np.ndarray:
     return x
 
 
-def _phases(x):
-    runner = hawk.until_done(ramp, max_steps=1000, rate=RATE, goal=GOAL, x=x)
+def _phases(x, place):
+    runner = hawk.until_done(ramp, max_steps=1000, rate=place.array(RATE), goal=GOAL, x=x)
     g = hawk.Graph()
     g.add(hawk.deploy(clear).bind(x=x))
     g.add(runner)
@@ -53,24 +53,24 @@ def _phases(x):
     return g, runner
 
 
-def test_a_phase_is_a_run_node_between_two_launches_and_each_replay_restarts_it():
-    x = np.full(N, 7.0)
-    g, _runner = _phases(x)
+def test_a_phase_is_a_run_node_between_two_launches_and_each_replay_restarts_it(place):
+    x = place.array(np.full(N, 7.0))
+    g, _runner = _phases(x, place)
     g.build()
     assert g.node_labels() == ["clear", "run", "shift"]
     g.launch()
     g.synchronize()
     np.testing.assert_array_equal(
-        x, _ramped() + 1.0
+        place.host(x), _ramped() + 1.0
     )  # the clear before the run is what makes the replay restart from zero
     g.launch()
     g.synchronize()
-    np.testing.assert_array_equal(x, _ramped() + 1.0)
+    np.testing.assert_array_equal(place.host(x), _ramped() + 1.0)
 
 
-def test_a_phase_in_a_graph_is_ordered_by_the_planes_it_shares_with_its_neighbours():
-    x = np.zeros(N)
-    g, _runner = _phases(x)
+def test_a_phase_in_a_graph_is_ordered_by_the_planes_it_shares_with_its_neighbours(place):
+    x = place.zeros(N)
+    g, _runner = _phases(x, place)
     g.build()
     assert {(e.src, e.dst) for e in g.edges()} >= {(0, 1), (1, 2)}
 
@@ -104,11 +104,11 @@ def _grown_square(x0: np.ndarray) -> np.ndarray:
     return x * x
 
 
-def test_the_gradient_through_a_phase_equals_the_central_difference_of_the_numpy_loop():
-    x, z = np.ones(N), np.zeros(N)
+def test_the_gradient_through_a_phase_equals_the_central_difference_of_the_numpy_loop(place):
+    x, z = place.array(np.ones(N)), place.zeros(N)
     plan = hawk.deploy(grow, record=True)
     runner = hawk.until_done(
-        plan, max_steps=1000, record=True, rate=RATE, goal=GOAL, x=x
+        plan, max_steps=1000, record=True, rate=place.array(RATE), goal=GOAL, x=x
     )
 
     @hawk.Graph.builder
@@ -126,5 +126,5 @@ def test_the_gradient_through_a_phase_equals_the_central_difference_of_the_numpy
         2.0 * step
     )
     np.testing.assert_allclose(
-        hawk.reverse(graph.record, {"z": np.ones(N)})["x"], central, rtol=1e-6
+        place.host(hawk.reverse(graph.record, {"z": place.array(np.ones(N))})["x"]), central, rtol=1e-6
     )
