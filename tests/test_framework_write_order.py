@@ -6,7 +6,8 @@
 The arrays are CuPy's: a write queues on CuPy's stream and returns, so the launch that follows has to be ordered behind it by
 hawk, not by a synchronisation of the caller. Each row binds, synchronises once, queues a long chain of writes with no wait and
 enters at once; a launch that read before the chain finished reads a lesser value than the chain's last. The kernel call is the
-control: it wraps its arrays at the call, so it was ordered before the bound entries were.
+control: it wraps its arrays at the call, so it was ordered before the bound entries were. The runner and ``set_count`` rows
+write and enter on a CuPy stream of their own: on CuPy's default stream the door's blocking calls order behind the write anyway.
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ import pytest
 
 import hawk
 from hawk import Mutable, Param, Scalar, Terminated
+from hawk.ext import IndexSet, Kind
 
 pytestmark = pytest.mark.gpu
 
@@ -33,6 +35,11 @@ def ramp(rate: Scalar, goal: Param, terminated: Terminated, xx: Mutable[Scalar])
     xn = xx + rate
     xx = xn
     terminated = xn >= goal
+
+
+@hawk.kernel(kind=Kind("prefix", lanes=IndexSet(prefix=True)))
+def counted(x: Scalar, y: Mutable[Scalar]):
+    y = x + 1.0
 
 
 @pytest.fixture(name="cupy")
@@ -101,7 +108,47 @@ def _write_rate_in_many_steps(rate) -> None:
 def test_a_runner_run_reads_a_write_queued_after_the_build(cupy):
     rate, xx = cupy.zeros(LANES), cupy.zeros(LANES)
     runner = _ramp_runner(cupy, rate, xx)
-    _write_rate_in_many_steps(rate)
-    runner.run()
+    with cupy.cuda.Stream(non_blocking=True):
+        _write_rate_in_many_steps(rate)
+        runner.run()
     _settled(cupy, xx, 4.0 * STEPS)
 
+
+
+def test_a_runner_reset_then_run_advances_the_state(cupy):
+    rate, xx = cupy.ones(LANES), cupy.zeros(LANES)
+    runner = _ramp_runner(cupy, rate, xx)
+    runner.run()
+    cupy.cuda.Device().synchronize()
+    xx[:] = 0.0
+    runner.reset()
+    runner.run()
+    _settled(cupy, xx, 4.0)
+
+
+def test_a_runner_reset_and_run_read_a_write_queued_after_the_reset(cupy):
+    rate, xx = cupy.zeros(LANES), cupy.zeros(LANES)
+    runner = _ramp_runner(cupy, rate, xx)
+    runner.run()
+    cupy.cuda.Device().synchronize()
+    xx[:] = 0.0
+    with cupy.cuda.Stream(non_blocking=True):
+        runner.reset()
+        _write_rate_in_many_steps(rate)
+        runner.run()
+    _settled(cupy, xx, 4.0 * STEPS)
+
+
+def test_set_count_lands_after_a_write_queued_to_the_count_plane(cupy):
+    x, y = cupy.arange(LANES, dtype=cupy.float64), cupy.zeros(LANES)
+    count = cupy.full(1, LANES, dtype=cupy.uint32)
+    plan = hawk.deploy(counted).bind(x=x, y=y, active_count=count)
+    cupy.cuda.Device().synchronize()
+    with cupy.cuda.Stream(non_blocking=True):
+        busy = cupy.zeros(N)
+        for _ in range(WRITES):
+            busy += 1.0
+        count[:] = LANES
+        plan.set_count(4)
+    cupy.cuda.Device().synchronize()
+    assert int(count[0]) == 4
