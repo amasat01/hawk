@@ -23,8 +23,8 @@ def ramp_step(rate: Scalar, goal: Param, terminated: Terminated, x: Mutable[Scal
 ramp = hawk.steps(hawk.kernel(ramp_step), 1)
 
 
-def test_the_report_carries_the_librarys_build_time_slot_fill_and_mode():
-    runner = hawk.until_done(ramp, max_steps=100, rate=RATE, goal=3.0, x=np.zeros(N))
+def test_the_report_carries_the_librarys_build_time_slot_fill_and_mode(place):
+    runner = hawk.until_done(ramp, max_steps=100, rate=place.array(RATE), goal=3.0, x=place.zeros(N))
     report = runner.run()
     assert report.build_s >= 0.0
     assert 0.0 <= report.slot_fill <= 1.0
@@ -32,8 +32,8 @@ def test_the_report_carries_the_librarys_build_time_slot_fill_and_mode():
     runner.close()
 
 
-def test_the_figures_name_the_launch_the_loop_resolved():
-    runner = hawk.until_done(ramp, max_steps=5, rate=RATE, goal=3.0, x=np.zeros(N))
+def test_the_figures_name_the_launch_the_loop_resolved(place):
+    runner = hawk.until_done(ramp, max_steps=5, rate=place.array(RATE), goal=3.0, x=place.zeros(N))
     runner.run()
     figures = runner.figures()
     assert {"mode", "block", "chunk", "grid"} <= set(figures)

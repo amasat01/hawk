@@ -23,11 +23,11 @@ def driven(dt: Param, t_final: Scalar, terminated: Terminated, x: Mutable[Scalar
     terminated = tn >= t_final
 
 
-def test_the_gradient_of_the_start_time_is_the_closed_form():
+def test_the_gradient_of_the_start_time_is_the_closed_form(place):
     """Oracle: ``x_T = x0 + dt * sum_k (t0 + k dt)`` over ``T`` steps, so ``dx_T/dt0 = T dt`` and ``dx_T/dx0 = 1``."""
     steps = 1.0 + (np.arange(N) % 5)
-    sim = hawk.simulate(driven, max_steps=40, record=True, dt=DT, t_final=steps * DT, x=np.ones(N), t=np.zeros(N))
-    grads = hawk.reverse(sim.record, {"x": np.ones(N)})
-    np.testing.assert_allclose(grads["t"], steps * DT, rtol=1e-13)
-    np.testing.assert_allclose(grads["x"], np.ones(N), rtol=1e-13)
+    sim = hawk.simulate(driven, max_steps=40, record=True, dt=DT, t_final=place.array(steps * DT), x=place.array(np.ones(N)), t=place.zeros(N))
+    grads = hawk.reverse(sim.record, {"x": place.array(np.ones(N))})
+    np.testing.assert_allclose(place.host(grads["t"]), steps * DT, rtol=1e-13)
+    np.testing.assert_allclose(place.host(grads["x"]), np.ones(N), rtol=1e-13)
     assert "t_0" not in grads
