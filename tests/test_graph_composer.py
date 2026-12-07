@@ -18,7 +18,7 @@ UNTOUCHED = -777.0
 
 
 @hawk.kernel
-def double(x: Scalar, y: Mutable[Scalar]):
+def twice(x: Scalar, y: Mutable[Scalar]):
     y = x * 2.0
 
 
@@ -27,30 +27,32 @@ def shift(x: Scalar, y: Mutable[Scalar]):
     y = x + 3.0
 
 
-def member(kernel, out: np.ndarray, name: str):
-    """A built one-launch graph of ``kernel`` writing ``out``."""
-    return hawk.Graph().add(hawk.deploy(kernel).bind(x=X, y=out), name=name).build()
+def member(kernel, x, out, name: str):
+    """A built one-launch graph of ``kernel`` over ``x`` writing ``out``."""
+    return hawk.Graph().add(hawk.deploy(kernel).bind(x=x, y=out), name=name).build()
 
 
 @pytest.fixture
-def pair():
-    """Two built members and their output arrays, both starting untouched."""
-    outs = [np.full(N, UNTOUCHED), np.full(N, UNTOUCHED)]
-    return [member(double, outs[0], "a"), member(shift, outs[1], "b")], outs
+def pair(place):
+    """Two built members and their output arrays, both starting untouched, in the place's memory."""
+    outs = [place.array(np.full(N, UNTOUCHED)), place.array(np.full(N, UNTOUCHED))]
+    x = place.array(X)
+    return [member(twice, x, outs[0], "a"), member(shift, x, outs[1], "b")], outs
 
 
-def reset(outs):
+def reset(outs, place):
     for out in outs:
         out[:] = UNTOUCHED
+    place.sync()
 
 
-def flags(*values) -> np.ndarray:
-    return np.array(values, dtype=np.uint32)
+def flags(place, *values):
+    return place.array(values, np.uint32)
 
 
-def composer(mode, members, routing):
+def composer(mode, members, routing, place):
     """A built composer of ``members`` with the starting ``routing``."""
-    cell = flags(*routing) if mode == "conditional" else list(routing)
+    cell = flags(place, *routing) if mode == "conditional" else list(routing)
     made = hawk.GraphComposer(cell, mode=mode)
     for graph in members:
         made.register(graph)
@@ -58,22 +60,22 @@ def composer(mode, members, routing):
 
 
 @pytest.mark.parametrize("mode", ["sequenced", "conditional"])
-def test_a_routing_runs_the_active_members_only_and_changes_without_a_new_recording(pair, mode):
+def test_a_routing_runs_the_active_members_only_and_changes_without_a_new_recording(pair, mode, place):
     members, outs = pair
-    made = composer(mode, members, (1, 0))
+    made = composer(mode, members, (1, 0), place)
     made.launch().synchronize()
-    np.testing.assert_array_equal(outs[0], 2.0 * X)
-    assert (outs[1] == UNTOUCHED).all()
-    reset(outs)
+    np.testing.assert_array_equal(place.host(outs[0]), 2.0 * X)
+    assert (place.host(outs[1]) == UNTOUCHED).all()
+    reset(outs, place)
     made.set_routing([0, 1]).launch().synchronize()
-    assert (outs[0] == UNTOUCHED).all()
-    np.testing.assert_array_equal(outs[1], X + 3.0)
+    assert (place.host(outs[0]) == UNTOUCHED).all()
+    np.testing.assert_array_equal(place.host(outs[1]), X + 3.0)
 
 
 @pytest.mark.parametrize("mode", ["sequenced", "conditional"])
-def test_the_fired_history_lists_the_active_members_of_each_replay_and_resets(pair, mode):
+def test_the_fired_history_lists_the_active_members_of_each_replay_and_resets(pair, mode, place):
     members, _ = pair
-    made = composer(mode, members, (1, 1))
+    made = composer(mode, members, (1, 1), place)
     made.launch()
     made.set_routing([0, 1]).launch(2)
     made.set_routing([0, 0]).launch()
@@ -82,41 +84,42 @@ def test_the_fired_history_lists_the_active_members_of_each_replay_and_resets(pa
     assert made.fired_history() == []
 
 
-def test_a_conditional_routing_is_the_callers_cell_and_a_write_to_it_is_a_routing(pair):
+def test_a_conditional_routing_is_the_callers_cell_and_a_write_to_it_is_a_routing(pair, place):
     members, outs = pair
-    cell = flags(0, 1)
+    cell = flags(place, 0, 1)
     made = hawk.GraphComposer(cell, mode="conditional")
     for graph in members:
         made.register(graph)
     made.build()
-    cell[:] = (1, 0)
+    cell[:] = flags(place, 1, 0)
+    place.sync()
     made.launch().synchronize()
-    np.testing.assert_array_equal(outs[0], 2.0 * X)
-    assert (outs[1] == UNTOUCHED).all() and made.member_flags is cell
+    np.testing.assert_array_equal(place.host(outs[0]), 2.0 * X)
+    assert (place.host(outs[1]) == UNTOUCHED).all() and made.member_flags is cell
 
 
-def test_a_conditional_composer_takes_a_bound_plan_as_a_member():
-    out = np.full(N, UNTOUCHED)
-    made = hawk.GraphComposer(flags(1), mode="conditional")
-    made.register(hawk.deploy(double).bind(x=X, y=out))
+def test_a_conditional_composer_takes_a_bound_plan_as_a_member(place):
+    out = place.array(np.full(N, UNTOUCHED))
+    made = hawk.GraphComposer(flags(place, 1), mode="conditional")
+    made.register(hawk.deploy(twice).bind(x=place.array(X), y=out))
     made.build().launch().synchronize()
-    np.testing.assert_array_equal(out, 2.0 * X)
+    np.testing.assert_array_equal(place.host(out), 2.0 * X)
 
 
-def test_a_sequenced_composer_in_a_sequenced_composer_is_gated_by_the_outer_routing(pair):
+def test_a_sequenced_composer_in_a_sequenced_composer_is_gated_by_the_outer_routing(pair, place):
     members, outs = pair
-    inner = composer("sequenced", members, (1, 1))
-    outer = composer("sequenced", [inner], (1,))
+    inner = composer("sequenced", members, (1, 1), place)
+    outer = composer("sequenced", [inner], (1,), place)
     outer.launch().synchronize()
-    np.testing.assert_array_equal(outs[0], 2.0 * X)
-    np.testing.assert_array_equal(outs[1], X + 3.0)
-    reset(outs)
+    np.testing.assert_array_equal(place.host(outs[0]), 2.0 * X)
+    np.testing.assert_array_equal(place.host(outs[1]), X + 3.0)
+    reset(outs, place)
     inner.set_routing([1, 0])
     outer.launch().synchronize()
-    assert (outs[1] == UNTOUCHED).all()
-    reset(outs)
+    assert (place.host(outs[1]) == UNTOUCHED).all()
+    reset(outs, place)
     outer.set_routing([0]).launch().synchronize()
-    assert (outs[0] == UNTOUCHED).all() and (outs[1] == UNTOUCHED).all()
+    assert (place.host(outs[0]) == UNTOUCHED).all() and (place.host(outs[1]) == UNTOUCHED).all()
     assert outer.fired_history() == [frozenset({0}), frozenset({0}), frozenset()]
     assert inner.fired_history() == [frozenset({0, 1}), frozenset({0})]
 
@@ -134,7 +137,7 @@ def test_an_unknown_mode_and_a_conditional_composer_without_flags_are_refused():
         hawk.GraphComposer(None, mode="conditional")
 
 
-def test_registration_refusals_name_the_cause(pair):
+def test_registration_refusals_name_the_cause(pair, place):
     members, outs = pair
     made = hawk.GraphComposer(None)
     made.register(members[0], name="a")
@@ -143,7 +146,7 @@ def test_registration_refusals_name_the_cause(pair):
     with pytest.raises(HawkError, match="already taken"):
         made.register(members[1], name="a")
     with pytest.raises(HawkError, match="takes a built Graph"):
-        made.register(hawk.deploy(double).bind(x=X, y=outs[0]))
+        made.register(hawk.deploy(twice).bind(x=place.array(X), y=outs[0]))
     with pytest.raises(HawkError, match="built first"):
         made.register(hawk.Graph())
     unbuilt = hawk.GraphComposer(None)
@@ -154,12 +157,12 @@ def test_registration_refusals_name_the_cause(pair):
         made.register(members[1])
 
 
-def test_a_composer_is_a_member_of_a_sequenced_composer_only(pair):
+def test_a_composer_is_a_member_of_a_sequenced_composer_only(pair, place):
     members, _ = pair
-    inner = composer("sequenced", members, (1, 1))
+    inner = composer("sequenced", members, (1, 1), place)
     with pytest.raises(HawkError, match="only of a sequenced composer"):
-        hawk.GraphComposer(flags(1), mode="conditional").register(inner)
-    conditional = composer("conditional", members, (1, 1))
+        hawk.GraphComposer(flags(place, 1), mode="conditional").register(inner)
+    conditional = composer("conditional", members, (1, 1), place)
     with pytest.raises(HawkError, match="only a sequenced one"):
         hawk.GraphComposer(None).register(conditional)
 
@@ -182,9 +185,9 @@ def test_build_and_routing_refusals(pair):
         made.set_routing([1])
 
 
-def test_the_flags_of_a_conditional_composer_are_checked_at_build(pair):
+def test_the_flags_of_a_conditional_composer_are_checked_at_build(pair, place):
     members, _ = pair
-    for bad, match in ((np.zeros(2, dtype=np.float64), "int32 or uint32"), (flags(1, 1, 1), "3 flag cells")):
+    for bad, match in ((place.zeros(2, np.float64), "int32 or uint32"), (flags(place, 1, 1, 1), "3 flag cells")):
         made = hawk.GraphComposer(bad, mode="conditional")
         for graph in members:
             made.register(graph)
