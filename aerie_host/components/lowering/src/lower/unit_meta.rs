@@ -829,6 +829,7 @@ closed! {
         /** An accumulated gradient. */ Grad = 4 => "EG_FORM_GRAD",
         /** A plane filled with ones. */ Seed = 5 => "EG_FORM_SEED",
         /** Written by the unit, read by nobody. */ Discard = 6 => "EG_FORM_DISCARD",
+        /** The plane as the launch that writes it left it. */ Finished = 7 => "EG_FORM_FINISHED",
     }
 }
 record! {

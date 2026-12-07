@@ -20,7 +20,7 @@ pub struct LinkFact {
     pub reduced: bool,
 }
 
-use LinkForm::{AdjointIn, AdjointOut, Discard, Dot, Grad, Seed, Value};
+use LinkForm::{AdjointIn, AdjointOut, Discard, Dot, Finished, Grad, Seed, Value};
 use LinkWhat::{Guard, PrimalSlot, Refined, Steps, TapeRow, Tau, Time0, TimeStep};
 
 /// The valid links, one row per (role, what, form). A role with no row here is not written by the library.
@@ -33,6 +33,7 @@ pub const LINK_RULES: &[(DerivedRole, LinkWhat, LinkForm)] = &[
     (DerivedRole::StepVjp, PrimalSlot, AdjointIn),
     (DerivedRole::StepVjp, PrimalSlot, AdjointOut),
     (DerivedRole::StepVjp, PrimalSlot, Grad),
+    (DerivedRole::StepVjp, PrimalSlot, Finished),
     (DerivedRole::StepVjp, TapeRow, Value),
     (DerivedRole::StepVjp, Steps, Value),
     (DerivedRole::StepVjp, Time0, Grad),
