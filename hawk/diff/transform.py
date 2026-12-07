@@ -236,7 +236,7 @@ def _refuse_prior_read(seq: Sequence[Any]) -> None:
                 "launch-start value is a recurrence across launches; its "
                 "derivative needs the value the primal launch overwrites, "
                 "and hawk keeps no tape inside a launch. Across launches, "
-                "step_jvp (forward) or step_vjp with tape / eagle record=True "
+                "step_jvp (forward) or step_vjp with tape / hawk.deploy(record=True) "
                 "(reverse) carry it; to differentiate this kernel as it stands, "
                 "start the plane from zeros (`curve = hawk.math.vec(0.0, ...)`) "
                 "or write it element by element over every index, and "
@@ -798,7 +798,7 @@ def with_derivative(
 ) -> Any:
     """ONE kernel that computes ``primal``'s outputs and their forward-mode tangents along ``wrt``: the sinks of
     ``primal`` followed by the sinks of :func:`jvp`. The result is a plain :class:`hawk.Kernel` (not a derivative
-    kernel), so it runs anywhere a kernel runs, as a step of an ``eagle.Graph`` builder included. Its planes are
+    kernel), so it runs anywhere a kernel runs, as a step of a ``hawk.Graph`` builder included. Its planes are
     ``primal``'s, plus one tangent plane per ``wrt`` input and one per output, named with :data:`TANGENT_PREFIX`.
     Named ``<primal>_with_derivative`` unless ``name`` is given. A ``hawk.steps(k, K)`` kernel is refused: its tangent
     is carried across the steps by :func:`jvp`."""

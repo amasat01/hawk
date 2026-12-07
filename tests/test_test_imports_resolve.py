@@ -41,6 +41,7 @@ OPTIONAL = {
     "jax": "importorskip",
     "warp": "importorskip",
     "scipy": "importorskip",
+    "matplotlib": "importorskip: the graph plot draws with it when it is installed",
     "numba": "importorskip",
 }
 

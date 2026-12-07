@@ -140,3 +140,51 @@ def test_a_plain_pipeline_is_described_too():
     pipeline = hawk.GraphPipeline().add(hawk.deploy(axpb).bind(x=X, a=1.0, b=0.0, y=np.zeros(N))).build()
     assert pipeline.node_labels() == ["axpb"] and pipeline.num_nodes() == 1 and pipeline.edges() == ()
     assert pipeline.schedule() == ((0,),) and str(pipeline).splitlines()[0] == "hawk.Graph  1 launches · 1 nodes · 1 levels"
+
+
+# the drawing: the structure it puts on the axes is the graph's own node list and edge list
+
+def _drawn(graph):
+    matplotlib = pytest.importorskip("matplotlib")
+    matplotlib.use("Agg")
+    figure = graph.plot()
+    (ax,) = figure.axes
+    nodes = [text for text in ax.texts if text.get_gid() == "node"]
+    return figure, ax, nodes
+
+
+def test_plot_draws_a_box_per_node_labelled_as_the_graph_labels_it(graph):
+    figure, ax, nodes = _drawn(graph)
+    assert [text.get_text() for text in nodes] == [f"{i} {label}" for i, label in enumerate(graph.node_labels())]
+    assert len(nodes) == graph.num_nodes()
+
+
+def test_plot_draws_an_arrow_per_edge_between_the_nodes_it_joins_and_labels_the_planes(graph):
+    figure, ax, nodes = _drawn(graph)
+    spots = [text.get_position() for text in nodes]
+    arrows = [(patch._posA_posB[0], patch._posA_posB[1]) for patch in ax.patches]
+    assert arrows == [(spots[edge.src], spots[edge.dst]) for edge in graph.edges()]
+    assert [text.get_text() for text in ax.texts if text.get_gid() == "edge-label"] == ["y"]   # the one WAIT edge carries y
+
+
+def test_plot_puts_each_node_in_the_column_of_its_level_and_names_the_columns(graph):
+    figure, ax, nodes = _drawn(graph)
+    for level, members in enumerate(graph.schedule()):
+        assert {nodes[i].get_position()[0] for i in members} == {2.0 * level}
+    assert [label.get_text() for label in ax.get_xticklabels()] == [f"level {i}" for i in range(len(graph.schedule()))]
+
+
+def test_plot_draws_into_the_given_axes_and_leaves_pyplot_alone(graph):
+    pytest.importorskip("matplotlib")
+    from matplotlib.figure import Figure
+
+    ax = Figure().subplots()
+    assert graph.plot(ax, edge_labels=False, show_schedule=False) is ax.figure
+    assert len(ax.patches) == len(graph.edges()) and not [t for t in ax.texts if t.get_gid() == "edge-label"]
+    assert ax.get_xticks().size == 0
+
+
+def test_plot_without_matplotlib_is_refused_by_name(graph, monkeypatch):
+    monkeypatch.setitem(__import__("sys").modules, "matplotlib.figure", None)
+    with pytest.raises(HawkError, match="Graph.plot: matplotlib is not installed"):
+        graph.plot()

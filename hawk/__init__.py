@@ -5,13 +5,13 @@
 
 A from-scratch kernel-authoring toolchain: Python authoring surface,
 tensor-typed IR, IR-level autodiff, aether-vocabulary codegen, and a C++
-host execution path — emitting ``aether-abi/2`` artifacts eagle deploys
-under the heterogeneous execution contract eagle enforces.
+host execution path — emitting ``aether-abi/2`` artifacts the backend
+libraries load and run.
 
 This module is the authoring surface. Importing it never imports
 :mod:`hawk._ir` or :mod:`hawk.backends`.
 
-Runtime dependency: numpy only. Nothing under ``hawk/`` imports ``eagle``: a kernel call
+Runtime dependency: numpy only. Hawk is the only Python package: a kernel call
 (``k(...)``) is ``hawk.deploy(k)(...)``, which runs through the compiled backend libraries.
 
 This module also adds the authoring names (``kernel``, the declaration
@@ -75,10 +75,10 @@ _FROM_STEPS = ("steps",)
 #: (:func:`hawk.runtime.load`). ``run`` binds arguments and runs a loaded
 #: kernel once, in place (:func:`hawk.runtime.run`). ``plan`` plans a loaded kernel under a structure
 #: (``HostTeam``, ``HostSerial``, ``DeviceKernel``) and ``deploy`` builds a kernel into a plan
-#: (:mod:`hawk.plans`, which also holds ``Partition`` and the array verbs ``asarray``, ``to_numpy``, ``synchronize``,
+#: (:mod:`hawk.plans`, which also holds ``Partition`` and the array verbs ``asarray``, ``empty``, ``pinned``, ``zeros``, ``to_numpy``, ``synchronize``,
 #: ``banded_pack``, ``banded_unpack``). ``until_done`` and ``simulate`` run a model until its samples are done, under an
 #: ``ActiveSet`` where the kernel has one (:mod:`hawk.runner`); ``Graph`` and ``GraphPipeline`` record bound plans and
-#: replay them, ``skippable`` and ``repeat_while`` over a ``SkipGuard`` are the conditionals of a graph, and ``reverse`` differentiates a
+#: replay them (``GraphComposer`` runs built graphs under a routing), ``skippable`` and ``repeat_while`` over a ``SkipGuard`` are the conditionals of a graph, and ``reverse`` differentiates a
 #: record (:mod:`hawk.graph`).
 _TOP_LEVEL_DOORS = {"build": ("artifact", "build_bundle"),
                     "load": ("runtime", "load"),
@@ -90,6 +90,12 @@ _TOP_LEVEL_DOORS = {"build": ("artifact", "build_bundle"),
                     "HostSerial": ("plans", "HostSerial"),
                     "DeviceKernel": ("plans", "DeviceKernel"),
                     "asarray": ("plans", "asarray"),
+                    "empty": ("plans", "empty"),
+                    "import_buffer": ("plans", "import_buffer"),
+                    "Requirements": ("plans", "Requirements"),
+                    "BufferRefused": ("plans", "BufferRefused"),
+                    "pinned": ("plans", "pinned"),
+                    "zeros": ("plans", "zeros"),
                     "DeviceProps": ("plans", "DeviceProps"),
                     "device_props": ("plans", "device_props"),
                     "host_threads": ("plans", "host_threads"),
@@ -101,6 +107,7 @@ _TOP_LEVEL_DOORS = {"build": ("artifact", "build_bundle"),
                     "ActiveSet": ("runner", "ActiveSet"),
                     "Graph": ("graph", "Graph"),
                     "GraphPipeline": ("graph", "GraphPipeline"),
+                    "GraphComposer": ("compose", "GraphComposer"),
                     "reverse": ("graph", "reverse"),
                     "host_step": ("host_steps", "host_step"),
                     "SkipGuard": ("graph", "SkipGuard"),
@@ -148,7 +155,7 @@ except ImportError:  # a checkout that was never built: hawk/_version.py is gene
 # The import-time self-check.
 # --------------------------------------------------------------------------- #
 #: The layout fields with a constant twin in :mod:`hawk._contracts`, by
-#: their position in the exported ``eagle_layout_sizes`` array and by the
+#: their position in the exported layout-size table and by the
 #: name a refusal has to say instead of an index.
 #:
 #: Field 3, ``sizeof(aether::idx_t)``, is deliberately absent: it is a

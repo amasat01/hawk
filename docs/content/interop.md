@@ -1,11 +1,9 @@
 # Interoperability
 
 hawk itself crosses exactly one boundary: binding a plane on the **host**.
-Everything on the **device** crosses through
-[eagle](https://amasat01.github.io/eagle/) instead — hawk compiles a device
-artifact but never launches one (see
-[Stop when you're done](tutorials/03_stop_when_youre_done)) — so this page
-covers the host crossing in full and then hands off.
+Everything on the **device** crosses through `hawk.deploy` and its plans instead
+(see [Stop when you're done](tutorials/03_stop_when_youre_done)), so this page
+covers the host crossing in full and then points to the device side.
 
 ## DLPack is the contract
 
@@ -76,7 +74,7 @@ accepts a sample-major plane only when no copy is needed:
 - Any other `(N, 3)` array, such as a plain C-contiguous one, would need a
   copy, so it is refused, naming the argument, both shapes and the fix:
   pass `np.ascontiguousarray(x.T)`, allocate the plane as `(3, N)`, or launch
-  through eagle, which copies it for you with an `eagle.LayoutWarning`.
+  through `hawk.deploy`, which copies it for you with a `hawk.frameworks.LayoutWarning`.
 - A square `(3, 3)` plane at `N == 3` reads both ways, as component-major
   `(3, N)` and as sample-major `(N, 3)`, so hawk will not guess: it is refused,
   naming the argument, its shape, both readings and the two fixes below. A
@@ -93,9 +91,7 @@ changes a shape that is not ambiguous:
   is refused naming the argument, and it wins over the call's `layout=`.
 
 `samples_first` still needs an array hawk can bind by address, so the `(N, 3)`
-plane must be a free transposed view as above. The markers are shared with
-eagle (`eagle.samples_first` / `eagle.samples_last`): each package accepts the
-other's, since a marker is any object carrying `__raptor_samples_axis__`
+plane must be a free transposed view as above. A marker is any object carrying `__raptor_samples_axis__`
 (`"first"` or `"last"`) and the wrapped array as `.array`.
 
 Scalar planes are one-dimensional and are not affected.
@@ -108,19 +104,19 @@ caller's 0-d or `(3,)` array. A shape that
 is also a batch stays a batch: `(1,)` on a scalar plane, `(3, 1)`, `(1, 3)` and
 `(3, 3)`. A call that mixes one sample with a batch is refused, naming both,
 and so is a Python number bound to a plane (there is no address to bind:
-pass `np.array(x)`). eagle's own entry points apply the same rule and also accept
+pass `np.array(x)`). `hawk.deploy` and its plans apply the same rule and also accept
 numbers for inputs and return head-shaped results; see
 [Stop when you're done](tutorials/03_stop_when_youre_done.ipynb).
 
 ## Advanced: launch the persistent entry yourself
 
-Only needed if you launch hawk's compiled entries yourself instead of through eagle.
+Only needed if you launch hawk's compiled entries yourself instead of through `hawk.deploy`.
 
 A stepping kernel that hawk marks `auto` also gets a `<name>_persist` entry, which runs warp-converged: the lanes of a warp claim samples together and work in chunks. If you launch it yourself, it takes the fused entry's arguments and then `hawk_next` (a `uint32` you zero), `hawk_util` (two `uint64`, or null), `hawk_steps` (a `uint32` you zero, or null), `hawk_stepsum` (a `uint64` you zero, or null) and, last, `hawk_chunk`: a `uint32` giving the steps between chunk heads. It must be a power of two; `0` runs each sample whole. Launch it with a block size that is a multiple of 32. The results agree with the fused entry's within floating-point rounding (step counts exactly), and are the same bits for any chunk.
 
 The kernel's sidecar carries `fp64_ops_ir`: one step's 64-bit floating-point operation count, counted in the IR. It is the cost of a step, useful for choosing a chunk length; the compiler fuses and shares operations, so the machine issues fewer. Read it from `artifact.sidecar` like any other field; it is absent for a kernel that does not step.
 
-Sidecar schema is v3: `cells` (each cell's operation and width) replaces `sample_sums`, and a split kernel adds `stages` (a cell only a later stage reads is marked `internal`). An eagle that predates v3 refuses the artifact.
+Sidecar schema is v3: `cells` (each cell's operation and width) replaces `sample_sums`, and a split kernel adds `stages` (a cell only a later stage reads is marked `internal`). A hawk that predates v3 refuses the artifact.
 
 ## torch: a kernel inside an autograd program
 
@@ -177,21 +173,19 @@ with torch.cuda.graph(graph, stream=stream):
 graph.replay()
 ```
 
-## The device crossing: eagle
+## The device crossing
 
 A compiled device artifact (`.ptx`/`.cubin`, from
-`hawk.artifact.build(..., targets=("cuda",))`) is loaded and launched by eagle, which is where
+`hawk.artifact.build(..., targets=("cuda",))`) is loaded and launched through `hawk.deploy`, which is where
 `cupy`, CUDA `torch` tensors, Warp arrays and JAX arrays cross — through the same
 DLPack contract raptor's matrix certifies. The gradients of a hawk-derived kernel
 cross too: `jax.grad`, torch autograd and `wp.Tape` each read one
 (`JX-GRAD-TRANSFORMS`, `T-GRAD-AUTOGRAD`, `T-GRAD-FUNC`, `WP-GRAD-TAPE`). See:
 
-- [eagle's interoperability pages](https://amasat01.github.io/eagle/) for
-  the device-side numpy/cupy/torch crossing eagle performs on hawk's
-  behalf.
-- A hawk bundle also carries a `host` build (a `.so` with the same sidecar). eagle runs it on a
-  CPU, and a C++ program with no Python can load it; see
-  [Embed a compiled kernel in your own C++ program](https://amasat01.github.io/eagle/content/userguide/cpp/c4_embed_a_kernel.html).
+- `hawk.asarray(x, device=...)` and `hawk.to_numpy(x)` move an array across by DLPack, and a plan
+  accepts NumPy, CuPy, torch, Warp and JAX arrays where they live.
+- A hawk bundle also carries a `host` build (a `.so` with the same sidecar). `hawk.load` runs it on a
+  CPU, and a C++ program with no Python can load it.
 - [raptor's interoperability certification matrix](https://amasat01.github.io/raptor/content/interop_protocols.html)
   for the family-wide, row-cited statement of what is certified — the
   authority this page defers to for anything about the device side.
@@ -199,7 +193,7 @@ cross too: `jax.grad`, torch autograd and `wp.Tape` each read one
 :::{admonition} JAX and other frameworks
 :class: note
 
-JAX arrays are certified for eagle's device crossings (raptor's `JX-*` rows,
+JAX arrays are certified for the device crossings (raptor's `JX-*` rows,
 Python 3.12 and newer). `tensorflow`/`keras` is DLPack-capable and foreseen,
 not certified today: treat a claim that it works now as a documentation bug,
 here or upstream.

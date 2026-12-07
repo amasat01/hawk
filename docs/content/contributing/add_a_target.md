@@ -17,7 +17,7 @@ A backend is a folder `aerie_<name>/` holding the library `libaerie_<name>` and 
 
 A row of `targets` states `request` (the id users write: `host`, `cuda`), `target` (the library's own name for it, the
 spelling its requests and answers use), `about` (a phrase), `device` (whether it builds for a device), `entry`
-(`"host"` or `"device"`: how eagle enters a built kernel) and `format` (the manifest's word for its object).
+(`"host"` or `"device"`: how the runtime enters a built kernel) and `format` (the manifest's word for its object).
 
 hawk searches the folders that installed distributions declare under the entry-point group `hawk.backends` (the value is
 a data path; nothing is imported) and the folders of the environment variable `HAWK_BACKEND_PATH` (folders separated as
@@ -47,6 +47,5 @@ in its facts; none is read by hawk.
 
 ## The family side
 
-A built target also reaches the other repos: `entry` and `format` are written to the manifest, and eagle runs the
-kernel through an execution backend for that device kind. See
-[Add an execution backend](https://amasat01.github.io/eagle/content/devguide/add_an_execution_backend.html).
+A built target also reaches the runtime: `entry` and `format` are written to the manifest, and the kernel runs
+through an execution backend for that device kind.

@@ -48,6 +48,13 @@ jobs:
           path: site
           token: ${{ secrets.SIBLING_READ_TOKEN || github.token }}
           pins: hawk/.github/companions
+      # companion hawk: the library branch (aerie_host/), whose files the digest below covers
+      - uses: ./hawk/.github/actions/companion
+        with:
+          repo: hawk
+          path: aerie-src
+          token: ${{ secrets.SIBLING_READ_TOKEN || github.token }}
+          pins: hawk/.github/companions
       - id: memo
         uses: ./hawk/.github/actions/memo
         with:
@@ -359,6 +366,7 @@ jobs:
           HAWK_AETHER_INCLUDE: ${{ github.workspace }}/aether
           HAWK_EAGLE_INCLUDE: ${{ github.workspace }}/eagle
           RAPTOR_EAGLE_ROOT: ${{ github.workspace }}/eagle
+          AERIE_FIXTURES: ${{ github.workspace }}/aerie-src/aerie_host/binding/build
         run: cd hawk && python -m pytest tests -q -m "not gpu" -n auto --dist loadfile
         if: steps.memo.outputs.run == 'true'
       - if: always() && steps.memo.outputs.run == 'true'
@@ -657,6 +665,7 @@ jobs:
           HAWK_AETHER_INCLUDE: ${{ github.workspace }}/aether
           HAWK_EAGLE_INCLUDE: ${{ github.workspace }}/eagle
           RAPTOR_EAGLE_ROOT: ${{ github.workspace }}/eagle
+          AERIE_FIXTURES: ${{ github.workspace }}/aerie-src/aerie_host/binding/build
         run: |
           set -euo pipefail
           cd hawk

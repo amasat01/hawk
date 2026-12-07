@@ -5,7 +5,7 @@ where each piece of the program lives. Nothing here is needed to use hawk.
 
 ```{code-block} text
 @hawk.kernel         k(x, a, b)  first call              later calls
- trace the source →  eagle plan → generate C++/CUDA →     cache hit →  launch
+ trace the source →  hawk plan → generate C++/CUDA →     cache hit →  launch
  IR (what it does)   (host or      compile, store in      (no compile)
                       device)      the cache folder
 ```
@@ -27,9 +27,9 @@ call allocates for you. A slot is named after the variable it was returned from,
 place. The derivative kernels of `hawk.diff` are built from the same description, which is
 why `return` names show up as gradient keys.
 
-## `k(x, a, b)`: a call reaches eagle
+## `k(x, a, b)`: a call reaches the plan
 
-A call hands the arguments to eagle, which owns launching. eagle looks at where the arrays
+A call hands the arguments to `hawk.deploy`'s plan, which owns launching. The plan looks at where the arrays
 live: NumPy arrays mean a host launch on CPU threads, CuPy arrays a device
 launch. It builds the kernel for that side on the first call and keeps what it built, so later calls
 only launch.
@@ -51,5 +51,4 @@ program, or a second kernel that generates the same code, does not compile again
 folder to start fresh; it is only a cache.
 
 [Every form of a kernel, executed](examples/06_every_form_of_a_kernel) shows each of these
-steps from the outside. For how eagle runs several kernels as one graph, see
-[eagle's graph model](https://amasat01.github.io/eagle/content/userguide/graph_model.html).
+steps from the outside. For how several kernels run as one graph, see `hawk.Graph`.

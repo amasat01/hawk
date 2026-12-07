@@ -21,7 +21,7 @@ post-hoc edit of generated text. This module lands two seams:
   gates on a bound ``terminated`` slot; ``Guard(mask=None)`` is the
   data-only seam, for a kind that must run every sample.
   ``Guard(active_set=True)`` additionally reads an active-set index map
-  (eagle's ``ActiveSet``): the index prologue maps launch position ``t``
+  (``hawk.ActiveSet``): the index prologue maps launch position ``t``
   to sample ``active_map[t]`` and stops at ``active_count``, so live
   samples share warps; the body is unchanged.
 * **Lane set** — ``Kind(..., lanes=IndexSet())`` runs a caller-built list of
@@ -127,7 +127,7 @@ class Guard:
     build binds ``active_map`` (``int32``, ascending live indices) and
     ``active_count`` (``uint32``), and the index prologue maps launch
     position ``t`` to sample ``active_map[t]``, exiting past
-    ``active_count[0]`` (:class:`eagle.ActiveSet` fills both). Only the
+    ``active_count[0]`` (:class:`hawk.ActiveSet` fills both). Only the
     prologue changes, so a stale map is safe. It needs a mask, so
     ``Guard(mask=None, active_set=True)`` is refused; a kernel that
     accumulates or reduces across samples, and a segmented unit, are
@@ -181,7 +181,7 @@ class IndexSet:
 
     The build binds two ``lookup`` planes, ``active_map`` (ascending or not,
     in range, each lane at most once) and ``active_count`` (``uint32``), the
-    names :class:`eagle.ActiveSet` already fills. Unlike
+    names :class:`hawk.ActiveSet` already fills. Unlike
     ``Guard(active_set=True)`` it needs no mask, and a kernel may commit keyed
     sums under it; those sums are rounded in the order the lanes arrive, so
     they match a dense launch to the ULP contract, not bit for bit.

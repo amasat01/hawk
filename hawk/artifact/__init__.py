@@ -3,12 +3,11 @@
 
 """Manifest + sidecar + the ABI exports + bundles.
 
-Nothing in this package imports eagle or raptor: :func:`plan_view`
-projects a sidecar into the dict shape ``eagle.plan`` reads without
-importing it, so a consumer can hand a HAWK artifact to eagle while HAWK
-stays severed. :func:`plugins` assembles the whole plan-able object per
+Nothing in this package imports a backend library: :func:`plan_view`
+projects a sidecar into the dict shape the library plans from, so a
+consumer can hand a HAWK artifact to the library while HAWK stays severed. :func:`plugins` assembles the whole plan-able object per
 kernel the same way, loading the device side through a caller-supplied
-loader rather than an eagle import.
+loader rather than a library import.
 """
 
 from __future__ import annotations
@@ -48,15 +47,15 @@ __all__ = ["Artifact", "Bundle", "EXEC_ACCESS_CLASSES", "EXEC_OPS", "EXEC_TARGET
 def plan_view(sidecar: dict) -> dict:
     """The plan-time declaration a v2 consumer reads off a HAWK sidecar.
 
-    Exactly the attributes ``eagle.plan`` looks for on a plugin —
+    Exactly the attributes the library's planner looks for on a plugin —
     ``arg_spec``, ``exec_access``/``exec_op``, ``scalar_type``,
     ``arg_widths``, ``zeroed_outputs`` (the planes the run zeroes), and the vector-/matrix-shaped ``mutable`` name sets
-    — projected with zero eagle import, plus ``derivative`` (the
+    — projected with no library import, plus ``derivative`` (the
     sidecar's derivative tag, ``None`` for a primal). The consumer adds the loaded
     entry point; HAWK holds no launch path.
 
     ``arg_widths`` stays int-only, never ``None`` for a runtime-length
-    role: ``eagle.plan``'s ``_declared_widths`` reads it through an
+    role: the library's width declaration reads it through an
     unconditional ``int(v)``, including straight off a deployed sidecar,
     and a ``None`` there crashes that path. That fact lives in
     ``arg_shapes`` instead; ``arg_dtypes`` is passed through whole, for
@@ -74,7 +73,7 @@ def plan_view(sidecar: dict) -> dict:
         # the value shape of every slot, which tells a scalar, a vector and a matrix input apart
         "slot_shapes": {name: tuple(shape) for name, shape in sidecar.get("slot_shapes", {}).items()},
         "arg_dtypes": dict(sidecar.get("arg_dtypes", {})),
-        # The v2 ``params`` block verbatim: eagle.plan boxes an "int"
+        # The v2 ``params`` block verbatim: the library boxes an "int"
         # uniform as ``long long``.
         "params": tuple(dict(p) if isinstance(p, dict) else p
                         for p in sidecar.get("params", ())),
@@ -141,7 +140,7 @@ def fold_entries(library, sidecar: dict) -> dict:
 
 def plugins(bundle: Bundle, *, device_loader=None) -> dict:
     """``{name: plugin}`` for every kernel of ``bundle``: the objects
-    ``eagle.plan.plan`` and ``eagle.deploy`` take, assembled in one place.
+    ``hawk.plan`` and ``hawk.deploy`` take, assembled in one place.
 
     Each plugin is a :class:`types.SimpleNamespace` carrying the kernel's
     :func:`plan_view` declaration, its ``name``, and the entry points the

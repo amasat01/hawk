@@ -53,6 +53,10 @@ Thread safety: tracing, deriving, deploying and registering a kernel run under o
 process-wide lock (:data:`hawk.frameworks._tower.LOCK`), so concurrent first calls of a
 fresh kernel build each level once; launches take no lock.
 
+A recipe is named by a key made of the kernel's build, the place, the float mode and the sample count, the same in every
+process: a lowered module (``jax.export``, or a compilation-cache hit) runs in a process that registers its recipes first
+with :func:`preload`, given the ``cache_dir=`` the function was made with.
+
 The other way round, a JAX function is a step of a :class:`hawk.Graph`: :func:`node`.
 
 ``import hawk`` stays JAX-free: this module is imported on purpose by a user who has
@@ -61,9 +65,14 @@ JAX.
 
 from __future__ import annotations
 
+import atexit
 import contextlib
+import functools
+import hashlib
+import json
+import os
 import re
-import weakref
+from pathlib import Path
 from collections.abc import Callable, Mapping
 
 import _aerie
@@ -73,6 +82,7 @@ import numpy as np
 from jax import extend as jex
 from jax.interpreters import ad, batching, mlir
 
+import hawk
 from hawk import _ir, _place
 from hawk.errors import HawkError
 from hawk.host_steps import BoundHostStep, HostStep, copy_returned
@@ -323,24 +333,91 @@ def _stepped(owner):
 
 # -- the launch recipes of a level ---------------------------------------------------
 
+#: The file a recipe leaves beside the build it runs, so :func:`preload` can register it again in another process.
+_MANIFEST = ".jax_recipe.json"
 
-def _free(door, number, bound) -> None:
-    """Free a recipe, then the plan it runs: the door refuses the other order."""
-    door.launch_recipe_free(number)
-    bound.close()
+#: ``{key: (door, plan)}`` of every recipe registered in this process, whoever asked for it: a key names one recipe, so a
+#: second ask for it (another function over the same kernel, or :func:`preload` after a trace) shares the first.
+_LIVE: dict = {}
+
+
+def _free_all() -> None:
+    """Free every recipe, then the plan it runs: the door refuses the other order."""
+    for key, (door, bound) in reversed(list(_LIVE.items())):
+        door.launch_recipe_free(key)
+        bound.close()
+    _LIVE.clear()
+
+
+@functools.cache
+def _free_at_exit() -> None:
+    """Free the recipes when the process ends. Registered after the first plan exists, so it runs before the plans' own
+    finalizers."""
+    atexit.register(_free_all)
+
+
+def _recipe_key(digest: str, device: tuple, mode: str, n: int, cells: int, convention: _Convention) -> int:
+    """The key of the recipe of the unit ``digest`` for ``device``, float ``mode``, ``n`` samples and ``cells`` parameter
+    cells, as ``convention`` binds the call's buffers (two levels may run one unit with different buffers). It is made of
+    those facts alone, so every process that builds the kernel names the recipe by the same number and a lowered module can
+    be run by a process that did not lower it."""
+    binding = [convention.operands, convention.results, convention.zero, convention.aliases]
+    text = f"{digest}/{device[0]}:{device[1]}/{mode}/{n}/{cells}/{json.dumps(binding)}"
+    return int.from_bytes(hashlib.sha256(text.encode()).digest()[:8], "big") >> 1
+
+
+def _bind_placeholders(plan, device: tuple, spec: dict):
+    """Bind ``plan`` over placeholder planes of ``device`` made as ``spec`` states. The placeholders only give the plan its
+    sample count and shapes: every call binds the buffers XLA hands it before the launch."""
+    maker = _place.Maker.at(device, None)
+    planes = {
+        name: maker.zeros(tuple(shape), dtype)
+        for name, (shape, dtype) in spec["planes"].items()
+    }
+    if spec["cell_plane"] is not None:
+        # sample ``i`` reads cell ``i % cells``
+        index = np.tile(np.arange(spec["cells"], dtype=np.int64), spec["n"] // spec["cells"])
+        planes[spec["cell_plane"]] = maker.copy_of(index)
+    if plan.kernel.active_set:
+        # every sample live, in order: the map and count the plan owns for this shape
+        every = ActiveSet(mask=np.zeros(spec["n"], dtype=bool)).planes(plan)
+        planes |= {name: maker.copy_of(array) for name, array in every.items()}
+    return plan.bind(layout="samples_last", **planes)
+
+
+def _register(spec: dict, bound) -> None:
+    """Register the recipe ``spec`` describes over the bound plan ``bound``, unless its key is registered already (the
+    plan is then dropped)."""
+    with LOCK:
+        if spec["key"] in _LIVE:
+            bound.close()
+            return
+        try:
+            bound.door.launch_recipe(
+                bound.handle,
+                spec["operands"],
+                spec["results"],
+                zero=spec["zero"],
+                aliases=[tuple(pair) for pair in spec["aliases"]],
+                key=spec["key"],
+            )
+        except BaseException:
+            bound.close()
+            raise
+        _LIVE[spec["key"]] = (bound.door, bound)
+        _free_at_exit()
 
 
 class _Recipes:
     """The launch recipes of one level: one for each place, float mode, sample count and
-    parameter-cell count it was lowered for, made on first need and freed when the level
-    is collected (at exit at the latest). A recipe runs a plan of its own, never one an
-    ordinary launch uses."""
+    parameter-cell count it was lowered for, made on first need and kept until the
+    process exits. A recipe runs a plan of its own, never one an ordinary launch uses."""
 
     def __init__(self) -> None:
         self._numbers: dict = {}
 
     def number(self, level, device, mode, n, cells) -> tuple:
-        """``(door, recipe number, convention)`` of ``level`` on the DLPack ``device`` for
+        """``(door, recipe key, convention)`` of ``level`` on the DLPack ``device`` for
         ``n`` samples."""
         key = (device, mode, n, cells)
         with LOCK:
@@ -350,43 +427,58 @@ class _Recipes:
             return made
 
     def _make(self, level, device, mode, n, cells) -> tuple:
-        """Deploy ``level``, bind a plan of its own over placeholder planes of the place and
-        register what one call runs. The placeholders only give the plan its sample count and
-        shapes: every call binds the buffers XLA hands it before the launch."""
+        """Deploy ``level``, bind a plan of its own over placeholder planes of the place,
+        register what one call runs and leave the manifest :func:`preload` reads."""
         sig = level.sig
-        maker = _place.Maker.at(device, None)
         plan = level.plan(mode)
         known = plan.kernel.declared_names()
-        planes = {
-            name: maker.zeros(sig.shape(name, n, cells), sig.dtype(name, mode).name)
-            for name in (*sig.inputs, *sig.outputs)
-            if name in known
+        spec = {
+            "device": list(device),
+            "n": n,
+            "cells": cells,
+            "cell_plane": sig.cell_plane if sig.per_cell else None,
+            "planes": {
+                name: [list(sig.shape(name, n, cells)), sig.dtype(name, mode).name]
+                for name in (*sig.inputs, *sig.outputs)
+                if name in known
+            },
         }
-        if sig.per_cell:
-            # sample ``i`` reads cell ``i % cells``
-            index = np.tile(np.arange(cells, dtype=np.int64), n // cells)
-            planes[sig.cell_plane] = maker.copy_of(index)
-        if plan.kernel.active_set:
-            # every sample live, in order: the map and count the plan owns for this shape
-            every = ActiveSet(mask=np.zeros(n, dtype=bool)).planes(plan)
-            planes |= {name: maker.copy_of(array) for name, array in every.items()}
-        bound = plan.bind(layout="samples_last", **planes)
-        door = bound.door
+        bound = _bind_placeholders(plan, device, spec)
         convention = _Convention(level, known, bound.kernel.slot)
-        try:
-            number = door.launch_recipe(
-                bound.handle,
-                convention.operands,
-                convention.results,
-                zero=convention.zero,
-                aliases=convention.aliases,
-            )
-        except BaseException:
-            bound.close()
-            raise
-        # made after the plan's own finalizer, so at exit the recipe is freed first
-        weakref.finalize(self, _free, door, number, bound)
-        return door, number, convention
+        build = plan.kernel.path
+        spec |= {
+            "key": _recipe_key(plan.kernel.sidecar["digest"], device, mode, n, cells, convention),
+            "kernel": build.stem,
+            "operands": convention.operands,
+            "results": convention.results,
+            "zero": convention.zero,
+            "aliases": convention.aliases,
+        }
+        _register(spec, bound)
+        manifest = build.parent / f"{spec['key']:016x}{_MANIFEST}"
+        if not manifest.exists():
+            # written whole, then moved into place, so a process reading the folder never sees half of it
+            partial = manifest.with_suffix(f".{os.getpid()}.tmp")
+            partial.write_text(json.dumps(spec))
+            partial.replace(manifest)
+        return bound.door, spec["key"], convention
+
+
+def preload(cache_dir) -> list:
+    """Register every recipe that a function lowered with ``cache_dir`` as its ``cache_dir=`` left there, so a module that
+    names them (a ``jax.export`` artifact, or a compilation-cache hit in a fresh process) runs without the function being
+    traced again. A recipe runs on the device it was lowered for, found again by its DLPack device. Returns the keys
+    registered."""
+    keys = []
+    with LOCK:
+        for path in sorted(Path(cache_dir).rglob(f"*{_MANIFEST}")):
+            spec = json.loads(path.read_text())
+            device = tuple(spec["device"])
+            structure = hawk.HostTeam if device == _place.HOST else hawk.DeviceKernel
+            plan = hawk.plan(hawk.load(path.parent, spec["kernel"]), structure)
+            _register(spec, _bind_placeholders(plan, device, spec))
+            keys.append(spec["key"])
+    return keys
 
 
 class _Convention:

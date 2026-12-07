@@ -17,8 +17,10 @@ from dataclasses import dataclass
 from typing import Any
 
 from .. import _ir
-from .transform import graph_vjp as _graph_vjp, vjp as _vjp
-from .tape import APPLIED_STEPS, T0_SUFFIX, TAPE_ON, TAPE_PLANE, step_vjp, tape, taped_planes, tape_width
+from .event import GUARD_PREFIX, state_guard
+from .transform import graph_vjp as _graph_vjp, jvp as _jvp, vjp as _vjp
+from .tape import (APPLIED_STEPS, REFINED_SUFFIX, T0_SUFFIX, TAPE_ON, TAPE_PLANE, refine_entry, refine_plane_names, step_vjp,
+                   tape, taped_planes, tape_width)
 
 __all__ = ["DerivedUnit", "graph_reverse_unit", "recording"]
 
@@ -31,12 +33,14 @@ _UNLINKED = (TAPE_PLANE, TAPE_ON, APPLIED_STEPS, _ir.FUSED_STEPS_PLANE, _ir.FINI
 class DerivedUnit:
     """One kernel of a recording: ``role`` is ``"tape"``, ``"tape_fused"``, ``"step_vjp"`` or ``"fused_vjp"``, ``kernel`` the
     kernel to build and ``facts`` what is stated of it (the members of the request's derived entry, by their request names).
-    ``window`` is the steps a taping twin keeps, ``None`` for a vjp."""
+    ``window`` is the steps a taping twin keeps, ``None`` for a vjp. ``events`` is ``"refine"`` for a unit of a refined run
+    (its twin has the closed stop test and keeps one step), ``"step"`` for the units of a plain recorded run."""
 
     role: str
     kernel: Any
     facts: dict
     window: int | None = None
+    events: str = "step"
 
 
 def _link(slot: str, what: str, form: str, of: str | None, reduced: bool = False) -> dict:
@@ -99,10 +103,124 @@ def _vjp_facts(primal: Any, step: Any, vjp: Any) -> dict:
     return {"links": links}
 
 
-def recording(kernel: Any, window: int) -> tuple:
+def _slots_of(sinks: tuple) -> tuple:
+    """The ``(role, name)`` slots of the kernel over ``sinks``, in the order the library lists them."""
+    from ..trace.kernel import Kernel
+
+    return _ir.arg_spec(Kernel("derived", tuple(sinks), {}).walk)
+
+
+def _refine_links(entry: Any, derived: Any, step: Any, beside: tuple = ()) -> list:
+    """The links of a unit over ``entry`` (the refine entry as a plain kernel): every slot of the kernel made of ``beside`` and
+    ``derived`` (its derivative in the partial step, or its vjp) in the request's words. The partial step, the time plane's start copy, the step size, the stop
+    index and the guards are told apart by the names the entry states."""
+    time, time_step = step.time or "t", step.time_step
+    refine = refine_plane_names(step)
+    taped = {name for name, _ in taped_planes(step)}
+    states = {name[: -len(REFINED_SUFFIX)] for _, name in _ir.arg_spec(entry.walk) if name.endswith(REFINED_SUFFIX)}
+    guards = {f"{GUARD_PREFIX}{i}" for i in range(sum(name.startswith(GUARD_PREFIX) for _, name in _ir.arg_spec(entry.walk)))}
+    tangents = getattr(derived, "tangents", {})
+    cotangents, gradients = getattr(derived, "cotangents", {}), getattr(derived, "gradients", {})
+    role_of = {name: kind for kind, name in _ir.arg_spec(step.walk)}   # a parameter of the step is summed over samples
+    links = []
+    for _, name in _slots_of(beside + tuple(derived)):
+        base = tangents.get(name, name)
+        if name in cotangents:
+            out = cotangents[name]
+            links.append(_link(name, "Guard", "AdjointIn", out[len(GUARD_PREFIX):]) if out in guards
+                         else _link(name, "Refined", "AdjointIn", out[: -len(REFINED_SUFFIX)]))
+        elif name in gradients:
+            of = gradients[name]
+            if of == refine["tau"]:
+                links.append(_link(name, "Tau", "Discard", None))
+            elif of == refine["t0"]:
+                links.append(_link(name, "Time0", "Grad", time))
+            elif of == time_step:
+                links.append(_link(name, "TimeStep", "Grad", time_step, reduced=role_of[of] == "uniform"))
+            elif of in states:
+                links.append(_link(name, "PrimalSlot", "AdjointOut", of))
+            else:
+                links.append(_link(name, "PrimalSlot", "Grad", of, reduced=role_of[of] == "uniform"))
+        elif name in tangents:
+            if base == refine["tau"]:
+                links.append(_link(name, "Tau", "Seed", None))
+            elif base in guards:
+                links.append(_link(name, "Guard", "Dot", base[len(GUARD_PREFIX):]))
+            else:
+                links.append(_link(name, "Refined", "Dot", base[: -len(REFINED_SUFFIX)]))
+        elif name in guards:
+            links.append(_link(name, "Guard", "Value", name[len(GUARD_PREFIX):]))
+        elif name.endswith(REFINED_SUFFIX) and name[: -len(REFINED_SUFFIX)] in states:
+            links.append(_link(name, "Refined", "Value", name[: -len(REFINED_SUFFIX)]))
+        else:
+            links.append(_entry_input_link(name, refine, time, time_step, taped))
+    return links
+
+
+def _entry_input_link(name: str, refine: dict, time: str, time_step: str, taped: set) -> dict:
+    """The link of a slot the refine entry reads: the partial step, the stop step's index, the start copy of the time plane,
+    the accepted step size, a row of the tape for a taped state, and the primal's slot of that name for the rest."""
+    if name == refine["tau"]:
+        return _link(name, "Tau", "Value", None)
+    if name == APPLIED_STEPS:
+        return _link(name, "Steps", "Value", APPLIED_STEPS)
+    if name == refine["t0"]:
+        return _link(name, "Time0", "Value", time)
+    if name == time_step:
+        return _link(name, "TimeStep", "Value", time_step)
+    return _link(name, "TapeRow" if name in taped else "PrimalSlot", "Value", name)
+
+
+def _guard_vjp_links(guard_vjp: Any, step: Any) -> list:
+    """The links of the vjp of the state guard: the state read at the located time, the cotangent arriving at each guard, and
+    the gradient of each state (leaving) and of every other input."""
+    states = {s.field_text("name") for s in step.sinks if _ir.is_a(s, "assign")}
+    role_of = {name: kind for kind, name in _ir.arg_spec(step.walk)}
+    links = []
+    for _, name in _slots_of(tuple(guard_vjp)):
+        if name in guard_vjp.cotangents:
+            links.append(_link(name, "Guard", "AdjointIn", guard_vjp.cotangents[name][len(GUARD_PREFIX):]))
+        elif name in guard_vjp.gradients:
+            of = guard_vjp.gradients[name]
+            links.append(_link(name, "Refined", "AdjointOut", of) if of in states
+                         else _link(name, "PrimalSlot", "Grad", of, reduced=role_of[of] == "uniform"))
+        else:
+            links.append(_link(name, "Refined" if name in states else "PrimalSlot", "Value", name))
+    return links
+
+
+def refine_recording(kernel: Any) -> tuple:
+    """The kernels of a refined run of ``kernel`` (one declaring ``time_step=`` and a stop rule with a smooth crossing) and what
+    is stated of each, as :class:`DerivedUnit` of ``events="refine"``: the taping twin with the closed stop test that keeps one
+    step, the refine entry with its derivative in the partial step (``refine_newton``), the vjp of the state guard and the vjp of
+    the refine entry. The refusals are those of :func:`~hawk.diff.tape.tape`, :func:`~hawk.diff.tape.refine_entry` and
+    :func:`~hawk.diff.event.event_guard`."""
+    from ..trace.kernel import Kernel
+
+    step = getattr(kernel, "step", None) or getattr(kernel, "one_step", None) or kernel
+    twin = tape(kernel, 1, events="refine")
+    fused = step is not kernel
+    # the refine kernels run over every sample, whatever the step's kind
+    entry = Kernel(f"{step.name}_refine", tuple(refine_entry(kernel).sinks), {})
+    along_tau = _jvp(entry, wrt=(refine_plane_names(step)["tau"],))
+    newton = Kernel(f"{step.name}_newton", tuple(entry.sinks) + tuple(along_tau), {})
+    entry_vjp_sinks = _vjp(entry)
+    entry_vjp = Kernel(f"{entry.name}_vjp", entry_vjp_sinks)
+    guard = Kernel(f"{step.name}_state_guard", tuple(state_guard(kernel).sinks), {})
+    guard_vjp_sinks = _vjp(guard)
+    guard_vjp = Kernel(f"{guard.name}_vjp", guard_vjp_sinks)
+    return (
+        DerivedUnit("tape_fused" if fused else "tape", twin, _twin_facts(step, twin, fused), 1, "refine"),
+        DerivedUnit("refine_newton", newton, {"links": _refine_links(entry, along_tau, step, tuple(entry.sinks))}, None, "refine"),
+        DerivedUnit("state_guard_vjp", guard_vjp, {"links": _guard_vjp_links(guard_vjp_sinks, step)}, None, "refine"),
+        DerivedUnit("refine_vjp", entry_vjp, {"links": _refine_links(entry, entry_vjp_sinks, step)}, None, "refine"),
+    )
+
+
+def recording(kernel: Any, window: int, refine: bool = False) -> tuple:
     """The kernels of a recorded run of ``kernel`` and what is stated of each, as a tuple of :class:`DerivedUnit`: the taping
     twin that keeps ``window`` steps, the vjp of one step, and, for a kernel that takes a fixed ``K`` steps per launch, the vjp of
-    ``K`` steps in one launch.
+    ``K`` steps in one launch. With ``refine`` the units of a refined run follow (:func:`refine_recording`).
 
     A kernel declaring ``time_step=`` has the start copy of its time plane in the twin (a ``Time0`` value link) and its gradient
     in the vjp (a ``Time0`` gradient link, which the library adds to the gradient of the time plane). The refusals are
@@ -119,7 +237,7 @@ def recording(kernel: Any, window: int) -> tuple:
     if _fused_steps_of(kernel) is not None:
         many = Kernel(f"{kernel.name}_fused_vjp", step_vjp(kernel, steps_reverse="fused"))
         units.append(DerivedUnit("fused_vjp", many, _vjp_facts(kernel, step, many)))
-    return tuple(units)
+    return tuple(units) + (refine_recording(kernel) if refine else ())
 
 
 def graph_reverse_unit(kernel: Any) -> DerivedUnit | None:

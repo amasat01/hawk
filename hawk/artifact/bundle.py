@@ -5,8 +5,8 @@
 
 One HAWK artifact directory is: one compiled object per declared device target, ONE shared library holding every unit of the
 build call, its host code and its device images (with a link ``<unit>.so`` to it for each unit, which the runtime reads), the
-emitted SOURCE of each, one JSON sidecar per kernel and one ``manifest.json`` per bundle. Nothing here launches anything: eagle
-loads and runs the device object and the host object; HAWK's job ends at the bytes on disk.
+emitted SOURCE of each, one JSON sidecar per kernel and one ``manifest.json`` per bundle. Nothing here launches anything: the backend
+library loads and runs the device object and the host object; HAWK's job ends at the bytes on disk.
 
 hawk does not compile. A build asks each backend that serves a target for its machine, sends the kernel-side request to the
 backends' lowering, asks each for the build of every unit, asks the host backend (a device backend for a build of no host target)
@@ -82,7 +82,7 @@ class Bundle:
     primal's home (:func:`_per_kernel_derivative`'s cross-unit reference).
 
     ``manifest_path``/``manifest`` are ``None`` for a unit built for the
-    ``c`` target alone: a standalone C unit has nothing for eagle to load."""
+    ``c`` target alone: a standalone C unit has nothing for the backend library to load."""
 
     directory: Path
     manifest_path: Path | None
@@ -269,13 +269,14 @@ def reset(cache_dir=None) -> None:
 
 
 def build_key(kernels, *, targets, mode: str = "float64", options: Mapping | None = None, opt_level: str = "",
-              record: int | None = None, derivative: Mapping | None = None, reverse: bool = False) -> str:
+              record: int | None = None, derivative: Mapping | None = None, reverse: bool = False,
+              refine: bool = False) -> str:
     """One opaque text naming everything a build of ``kernels`` for ``targets`` is made of.
 
     Per kernel: its name, the text of its traced nodes, the request the lowering is asked (declarations, kind, sinks, settings)
     and its derivative tag; per target: the ``key`` the serving backend states for the machine, which covers the level and the options
     as it resolves them (a default stated and a default left out are one key); and ``mode``. Equal requests give equal texts, and a change in any of these gives another. A caller that has choices of its
-    own (a folder name, say) hashes this text together with them. ``record``, ``derivative`` and ``reverse`` are those of :func:`build_bundle`: the
+    own (a folder name, say) hashes this text together with them. ``record``, ``derivative``, ``reverse`` and ``refine`` are those of :func:`build_bundle`: the
     window whose derived units are part of what is built, the primal each derivative names, and whether each kernel is built
     with its vjp for a graph.
     """
@@ -290,7 +291,7 @@ def build_key(kernels, *, targets, mode: str = "float64", options: Mapping | Non
     machines = _machines(targets, options, opt_level, default_cache_dir())
     keyed = {t: {"key": machines[t]["key"]} for t in targets}
     plans = _plans(kernels, names, kinds, mode=mode, targets=targets, settings=cfg, machines=keyed, sizes=None,
-                   recordings=_recordings(kernels, record, reverse))
+                   recordings=_recordings(kernels, record, reverse, refine))
     derivative = _per_kernel_derivative(kernels, names, derivative)
     return hashlib.sha256(json.dumps([plans, derivative], sort_keys=True, default=repr).encode()).hexdigest()
 
@@ -756,7 +757,7 @@ def _build_units(families, *, targets, machines, options, defines, opt_level, bl
     return [[{call[0]: next(done) for call in unit} for unit in family] for family in calls]
 
 
-def _recordings(kernels, window, reverse: bool = False) -> list:
+def _recordings(kernels, window, reverse: bool = False, refine: bool = False) -> list:
     """The derived units of each kernel for a build asked to record with ``window`` steps, or with the vjp of the kernel for a
     graph's reverse (none when it is not asked)."""
     if reverse:
@@ -771,11 +772,11 @@ def _recordings(kernels, window, reverse: bool = False) -> list:
         raise HawkError(f"record= is a window of steps, a positive whole number, got {window!r}")
     from ..diff.recording import recording
 
-    return [recording(k, window) for k in kernels]
+    return [recording(k, window, refine) for k in kernels]
 
 
 #: The roles of a derived unit that is a vjp of its primal, which its sidecar tags as that primal's derivative.
-_VJP_ROLES = ("step_vjp", "fused_vjp")
+_VJP_ROLES = ("step_vjp", "fused_vjp", "refine_vjp", "state_guard_vjp")
 
 
 def _owners(kernel, derivative, answer, recorded) -> list:
@@ -786,7 +787,8 @@ def _owners(kernel, derivative, answer, recorded) -> list:
     by_name = {unit.kernel.name: unit for unit in recorded}
     listed = [{"role": unit.role, "kernel": unit.kernel.name,
                "digest": next(m["digest"] for m in written if m["name"] == unit.kernel.name),
-               **({} if unit.window is None else {"window": unit.window})} for unit in recorded]
+               **({} if unit.window is None else {"window": unit.window}),
+               **({} if unit.events == "step" else {"events": unit.events})} for unit in recorded]
     out = []
     for meta in written:
         unit = by_name.get(meta["name"])
@@ -916,13 +918,15 @@ def build_bundle(kernels, directory, *, mode: str = "float64",
                  literal_table: bool = False, embedded_profile=None, options: Mapping | None = None,
                  emit_form: str | None = None, linalg_form: str | None = None, wide_form: str | None = None,
                  launch_bounds: tuple[int, int] | None = None,
-                 settings: BuildSettings | None = None, record: int | None = None, reverse: bool = False) -> Bundle:
+                 settings: BuildSettings | None = None, record: int | None = None, reverse: bool = False,
+                 refine: bool = False) -> Bundle:
     """Build every kernel into ``directory`` and write ONE ``manifest.json`` over them.
 
     ``record`` is a window of steps (a positive whole number): every kernel is then built recordable, in the same library as the
     taping twin that keeps that many steps and the vjp of its step (and of its ``K`` steps), and its sidecar's ``derived`` lists
     them, each with its ``role``, ``kernel`` name and ``digest`` (a twin also states its ``window``). See
-    :func:`hawk.diff.recording.recording`. ``reverse=True`` builds every kernel with its vjp in the same library instead, the unit
+    :func:`hawk.diff.recording.recording`. ``refine=True`` (with ``record``) adds the units of a refined run, each listed with
+    ``events: "refine"`` (:func:`hawk.diff.recording.refine_recording`). ``reverse=True`` builds every kernel with its vjp in the same library instead, the unit
     :func:`hawk.reverse` takes for a launch of the kernel in a graph (:func:`hawk.diff.recording.graph_reverse_unit`).
 
     An ``emit_form``/``linalg_form``/``wide_form``/``launch_bounds`` left unset is the value of ``settings`` (a
@@ -960,7 +964,7 @@ def build_bundle(kernels, directory, *, mode: str = "float64",
                              launch_bounds=launch_bounds)
     block = None if cfg.launch_bounds is None else cfg.launch_bounds[0]
     per_kernel_derivative = _per_kernel_derivative(kernels, names, derivative)
-    recordings = _recordings(kernels, record, reverse)
+    recordings = _recordings(kernels, record, reverse, refine)
     root = Path(cache_dir) if cache_dir else default_cache_dir()
     kinds, machines, answers = _lowered(kernels, names, kind, mode=mode, targets=targets, cfg=cfg, options=options, opt_level=opt_level,
                                         root=root, sizes=layout_sizes_override, tools_needed=True, recordings=recordings)

@@ -133,6 +133,10 @@ class Stream:
         self._doors.add(door)
         self._finalizer = weakref.finalize(self, _free, door, self._handle)
 
+    def __cuda_stream__(self) -> tuple[int, int]:
+        """The stream protocol other libraries read: the protocol version (0) and the raw handle of the queue."""
+        return (0, self._handle)
+
     def __enter__(self) -> Stream:
         """Put the launches made inside the ``with`` on this stream."""
         if graph_builder.current() is not None:

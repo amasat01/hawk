@@ -10,8 +10,8 @@ Every slot-naming block below is a projection of
 ``scalar_type``, ``kernel``, ``params``/``params_schema``, ``terminated_readonly``, ``host_entry``, ``derivative``)
 plus the pattern-specific blocks every consumer actually iterates —
 ``arg_spec`` (the load-bearing key both C++ registries and
-``eagle.plan._pack_args`` walk), ``buffers``, and the ``mutables`` dtype
-declarations ``eagle.roles.classify_arg`` resolves a ``mutable`` role by
+the library's argument packing walks), ``buffers``, and the ``mutables`` dtype
+declarations the library's role classification resolves a ``mutable`` role by
 (without them a ``Mutable[Vector[3]]`` packs as a 32-byte handle where the
 kernel expects a 40-byte mirror) — plus the execution axis, the resolved
 header roots and the unit ``digest`` (the library's, of the lowered unit), which live here because the manifest's
@@ -25,7 +25,7 @@ tell an integer-valued handle from a Real one.
 ``slot_shapes`` states the value shape of every slot, so a host can allocate the buffer of a plane from it.
 
 ``arg_widths`` stays INT-ONLY and NEVER ``None`` — a load-bearing
-constraint. ``eagle.plan._declared_widths`` reads a plugin's
+constraint. the library's width declaration reads a plugin's
 ``arg_widths`` through an unconditional ``int(v)`` on every value,
 including straight off a deployed sidecar with no HAWK projection in
 between; a ``None`` for a runtime-length role (``lookup``, ``wide_in``,
@@ -76,7 +76,7 @@ from ..targets import ENTRY_KINDS
 PARAMS_SCHEMA = 2
 
 #: A writable slot's declared dtype, by rank: the context
-#: :func:`eagle.roles.classify_arg` resolves a ``mutable`` role's ABI shape by. A value of rank three or more is a
+#: the library's role classification resolves a ``mutable`` role's ABI shape by. A value of rank three or more is a
 #: ``tensor``, and states its shape.
 MUTABLE_DTYPES = {0: "scalar", 1: "vector", 2: "matrix"}
 TENSOR_DTYPE = "tensor"
@@ -726,11 +726,12 @@ def sidecar_of_unit(kernel, unit: dict, *, lead_device: bool, fmt: str, scalar_t
     for key, member in (("steps_reverse_table", "steps_reverse"), ("dispatch_costs", "dispatch_costs")):
         if records and records.get(member) is not None:
             out[key] = records[member]
-    from ..diff.tape import refine_plane_names
+    from ..diff.tape import refine_plane_names, time_plane_names
 
     refine = refine_plane_names(kernel)
     if refine is not None:
         out["refine_planes"] = refine
+        out["time_planes"] = time_plane_names(kernel)
     if records and records.get("index_bytes") is not None:
         out["index_bytes"] = records["index_bytes"]
     contractions = [{"unit": u["meta"]["name"], **u["contraction"]} for u in family if u.get("contraction")]

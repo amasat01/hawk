@@ -15,15 +15,14 @@ Simplicity enables discovery.
 Read [How we build](https://amasat01.github.io/raptor/content/principles.html) first: the twelve rules every pull request in the
 family is read against, plus the style, release and license terms.
 
-**This repo:** turns your Python into fast kernels. It traces a function, emits C++ built on aether, compiles it, and differentiates it.
-Running a device artifact is eagle's job.
+**This repo:** turns your Python into fast kernels. It traces a function, emits C++, and differentiates it; the compiled backend libraries compile and run it. hawk is the only Python package.
 
 ## Build and run the gate
 
-hawk has a compiled half (`hawk._core`) and builds against two sibling checkouts. Clone `aether`, `eagle` and `hawk` side by side. The compiled AERIE libraries come as three wheels (`raptor-aerie`, `raptor-aerie-cpu`, `raptor-aerie-cuda`), built by the library repository's `ci/wheels.py build`; install them first, then:
+hawk has a compiled half (`hawk._core`) and builds against two sibling checkouts. Clone `aether`, `eagle` and `hawk` side by side. The compiled backend libraries come as three wheels (`raptor-aerie`, `raptor-aerie-cpu`, `raptor-aerie-cuda`), built by the library repository's `ci/wheels.py build`; install them first, then:
 
 ```bash
-pip install <wheels>/*.whl              # the AERIE wheels, first
+pip install <wheels>/*.whl              # the backend wheels, first
 pip install -e .[test]                  # builds hawk._core; $HAWK_AETHER_INCLUDE / $HAWK_EAGLE_INCLUDE override the sibling paths
 python -m pytest tests -q -m "not gpu"  # the gate (.github/workflows/ci.yml)
 python -m pytest tests -q -m "not gpu" --host-only  # the same on a machine with no device toolchain: see below
@@ -31,8 +30,7 @@ python -m pytest tests -q -m "not gpu" --host-only  # the same on a machine with
 
 The three rows that load a deliberately wrong library need `AERIE_FIXTURES`, the library repository's `binding/build` folder; without it they are skipped, and `make gate-test` refuses to start.
 
-Most tests also need `eagle` installed as a Python package to run traced kernels. Without it, host artifacts still run through
-`hawk.load` and `hawk.run`. The free-threading rows run with `python -m pytest tests -m ft -W error::RuntimeWarning`.
+Traced kernels run through the compiled backend libraries (`hawk.load`, `hawk.run`). The free-threading rows run with `python -m pytest tests -m ft -W error::RuntimeWarning`.
 
 `--host-only` (an option of `tests/conftest.py`) builds only the host targets of every fixture and test that also builds for a device, so a machine without a device toolchain runs their host rows instead of reporting the whole row `toolchain-absent`. A row that needs a device array or a device build is skipped with the reason `--host-only: this row needs a device`. Without the option, every build is what the test asks.
 

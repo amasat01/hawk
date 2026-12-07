@@ -607,3 +607,21 @@ def test_a_built_graph_added_as_a_step_runs_its_launches_where_it_stands_and_an_
     close(w, 2.0 * (2.0 * X + 1.0))
     with pytest.raises(HawkError, match="a graph added as a step is built first"):
         hawk.Graph().add(hawk.Graph())
+
+
+# 9. a graph runs where its arrays live: the target keywords of the old build are refused by name
+
+@pytest.mark.parametrize("option", [{"backend": "cpu"}, {"device": 0}, {"dispatch": "fused"}])
+@pytest.mark.parametrize("make", [hawk.Graph, hawk.GraphPipeline])
+def test_build_refuses_a_target_option_by_name_and_names_the_way(make, option):
+    graph = make()
+    graph.add(hawk.deploy(axpb).bind(x=X, a=1.0, b=0.0, y=np.zeros(N)))
+    with pytest.raises(HawkError, match=r"build: \w+= is not taken; a graph runs where its arrays live.*hawk.asarray\(device=\)"
+                                        r".*hawk.deploy\(targets=, dispatch=\)"):
+        graph.build(**option)
+    graph.build().launch()          # the refusal left the graph untouched
+
+
+def test_build_still_refuses_an_unknown_keyword_as_a_type_error():
+    with pytest.raises(TypeError, match="unexpected keyword argument 'speed'"):
+        hawk.Graph().build(speed=1)

@@ -170,7 +170,8 @@ def sinks_of(kernel) -> list:
 
 
 #: The request's spelling of each role of a derived unit.
-_ROLE_WORDS = MappingProxyType({"tape": "Tape", "tape_fused": "TapeFused", "step_vjp": "StepVjp", "fused_vjp": "FusedVjp"})
+_ROLE_WORDS = MappingProxyType({"tape": "Tape", "tape_fused": "TapeFused", "step_vjp": "StepVjp", "fused_vjp": "FusedVjp",
+                                "refine_newton": "RefineNewton", "refine_vjp": "RefineVjp", "state_guard_vjp": "StateGuardVjp"})
 
 
 def _part(kernel, *, settings, sizes, position: dict) -> dict:

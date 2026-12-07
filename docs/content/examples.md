@@ -69,13 +69,15 @@ howto_rays_and_meshes
 
 ## Your own Python step
 
-Run a Python function inside a graph, and give it a gradient.
+Run a Python function inside a graph, give it a gradient, and run a stepping loop to the end.
 
 ```{toctree}
 :maxdepth: 1
 
 howto_host_step
+howto_graph_composer
 howto_whole_plane
+howto_run_loop
 ```
 
 ## Wide values

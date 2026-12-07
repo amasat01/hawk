@@ -55,6 +55,9 @@ _NORMS = MappingProxyType(
     }
 )
 #: The DLPack type codes the runtime runs, as the words the sidecar spells a dtype with.
+#: The DLPack device type of pinned host memory (the page-locked memory a device copies to and from inside a recording).
+_PINNED_HOST = 3
+
 _KIND_WORDS = MappingProxyType({0: "int", 1: "uint", 2: "float"})
 
 
@@ -326,7 +329,20 @@ def reorder(planes: Any, order: Any) -> None:
 
 
 def copy(src: Any, dst: Any) -> Any:
-    """Copy the plane ``src`` into the plane ``dst`` (the same shape and dtype, in any memory); returns ``dst``."""
+    """Copy the plane ``src`` into the plane ``dst`` (the same shape and dtype, in any memory); returns ``dst``.
+
+    Between host and device memory the copy runs on the device's door. Inside a graph it is one copy node, and the host side
+    must be pinned memory (:func:`hawk.pinned`): a pageable host array is refused by name.
+    """
+    here, there = _place.device_of(src), _place.device_of(dst)
+    if graph_builder.current() is not None:
+        for array, device in ((src, here), (dst, there)):
+            if device == _place.HOST and (here != there) and _place.unmarked(array).__dlpack_device__()[0] != _PINNED_HOST:
+                raise HawkError(
+                    "hawk.copy: inside a graph, the host side of a copy to or from a device is pinned memory; make it with "
+                    "hawk.pinned(shape, dtype)"
+                )
+    on = src if here != _place.HOST or there == _place.HOST else dst
 
     def run(door: Any, planes: list) -> None:
         door.copy(planes[0], planes[1])
@@ -334,7 +350,7 @@ def copy(src: Any, dst: Any) -> Any:
     _call(
         Collective(
             "copy",
-            _door_of(src, "copy"),
+            _door_of(on, "copy"),
             (src, dst),
             run,
             kind="copy",
@@ -395,10 +411,19 @@ def matmul(
 
 
 def _transform(
-    kind: int, label: str, p: Any, out: Any, axes: Any, norm: str, inverse: bool
+    kind: int,
+    label: str,
+    p: Any,
+    out: Any,
+    axes: Any,
+    norm: str,
+    inverse: bool,
+    adjoint: bool,
 ) -> Any:
     """The Fourier transform of ``kind`` of the plane ``p`` over ``axes`` (all the data axes when ``None``), under ``norm``.
 
+    With ``adjoint`` the plan is the transpose of that transform under the real inner product of the stored values, so the
+    real-to-complex and complex-to-real kinds swap the roles of ``p`` and the result.
     A complex plane is a float plane whose last axis has extent 2 (real part, imaginary part)."""
     if norm not in _NORMS:
         raise HawkError(
@@ -407,7 +432,7 @@ def _transform(
     door = _door_of(p, f"fft.{label}")
     layout = _layout(door, p)
     shape, dtype = tuple(layout["shape"]), layout["dtype"]
-    complex_in = kind != _aerie.EG_FFT_R2C
+    complex_in = kind == _aerie.EG_FFT_C2C or (kind == _aerie.EG_FFT_C2R) != adjoint
     data = (
         shape[:-1] if complex_in else shape
     )  # the transform's input, without its trailing 2
@@ -420,7 +445,7 @@ def _transform(
     halved = chosen[-1]
     if kind == _aerie.EG_FFT_C2C:
         real_side, made = data, shape
-    elif kind == _aerie.EG_FFT_R2C:
+    elif not complex_in:
         real_side = data
         made = (*data[:halved], data[halved] // 2 + 1, *data[halved + 1 :], 2)
     elif out is not None:
@@ -437,7 +462,8 @@ def _transform(
         dtype[1],
         real_side,
         chosen,
-        _aerie.EG_FFT_INVERSE if inverse else 0,
+        (_aerie.EG_FFT_INVERSE if inverse else 0)
+        | (_aerie.EG_FFT_ADJOINT if adjoint else 0),
     )
 
     def run(door: Any, planes: list) -> None:
@@ -452,7 +478,9 @@ def _transform(
             plan,
             lambda d, handle: d.fft_free(handle),
             kind="fft",
-            redo=lambda a: _transform(kind, label, a[0], a[1], axes, norm, inverse),
+            redo=lambda a: _transform(
+                kind, label, a[0], a[1], axes, norm, inverse, adjoint
+            ),
         )
     )
     return result
@@ -464,11 +492,15 @@ def _c2c(
     axes: Any = None,
     norm: str = "backward",
     inverse: bool = False,
+    adjoint: bool = False,
 ) -> Any:
     """The complex-to-complex transform of ``p`` over ``axes`` (every data axis by default); ``inverse=True`` runs the inverse
     direction. ``norm`` is ``"backward"`` (no scale forward, ``1/n`` inverse), ``"forward"`` or ``"ortho"``. Returns the
-    result plane, which ``out=`` replaces by the caller's."""
-    return _transform(_aerie.EG_FFT_C2C, "c2c", p, out, axes, norm, inverse)
+    result plane, which ``out=`` replaces by the caller's. ``adjoint=True`` runs the transpose of the transform under the real
+    inner product of the stored values: the step that carries a cotangent back through it."""
+    return _transform(
+        _aerie.EG_FFT_C2C, "c2c", p, out, axes, norm, inverse, adjoint
+    )
 
 
 def _r2c(
@@ -477,11 +509,14 @@ def _r2c(
     axes: Any = None,
     norm: str = "backward",
     inverse: bool = False,
+    adjoint: bool = False,
 ) -> Any:
     """The real-to-complex transform of the real plane ``p`` over ``axes`` (every axis by default): the last of the axes keeps
     ``n // 2 + 1`` bins. ``norm`` is as for ``c2c``; ``inverse=True`` is refused by the runtime. Returns the complex result
     plane, which ``out=`` replaces by the caller's."""
-    return _transform(_aerie.EG_FFT_R2C, "r2c", p, out, axes, norm, inverse)
+    return _transform(
+        _aerie.EG_FFT_R2C, "r2c", p, out, axes, norm, inverse, adjoint
+    )
 
 
 def _c2r(
@@ -490,11 +525,14 @@ def _c2r(
     axes: Any = None,
     norm: str = "backward",
     inverse: bool = False,
+    adjoint: bool = False,
 ) -> Any:
     """The complex-to-real transform of the complex plane ``p`` over ``axes`` (every data axis by default). The real length of
     the last of the axes is not in ``p``: it is ``2 * (bins - 1)`` unless ``out=`` states it by its shape. ``norm`` is as for
     ``c2c``; ``inverse=True`` is refused by the runtime. Returns the real result plane, which ``out=`` replaces."""
-    return _transform(_aerie.EG_FFT_C2R, "c2r", p, out, axes, norm, inverse)
+    return _transform(
+        _aerie.EG_FFT_C2R, "c2r", p, out, axes, norm, inverse, adjoint
+    )
 
 
 #: ``hawk.fft.c2c``, ``hawk.fft.r2c`` and ``hawk.fft.c2r``.

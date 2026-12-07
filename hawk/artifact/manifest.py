@@ -3,9 +3,9 @@
 
 """The schema-v2 manifest: FLAT exec keys, in the contractual order.
 
-Top-level key ORDER is contractual: eagle's C++ manifest reader is a
-string scanner, and raptor enforces the same order Python-side, so HAWK
-writes exactly ``raptor.schema.manifest.TOP_LEVEL_KEY_ORDER_V2``. The
+Top-level key ORDER is contractual: the backend library's C++ manifest reader is a
+string scanner and enforces the same order, so HAWK
+writes exactly the library's v2 top-level key order. The
 keys are flat, not a nested ``execution`` object. ``exec_op`` is present
 iff ``exec_access == 'mapreduce'`` and forbidden otherwise.
 

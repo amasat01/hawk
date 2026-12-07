@@ -27,6 +27,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import _aerie
+import numpy as np
 
 from . import _broadcast, _ir, _place, graph_builder, backends
 from ._bind_checks import expand_records
@@ -35,8 +36,8 @@ from .runtime import BoundPlan, LoadedKernel, load, through_door
 from .targets import TARGETS, host_target, runs_here
 from .trace.kernel import Kernel, resolve_dispatch
 
-__all__ = ["DeviceKernel", "DeviceProps", "HostSerial", "HostTeam", "Partition", "Plan", "asarray", "banded_pack", "banded_unpack", "deploy", "device_props", "host_threads", "plan",
-           "set_host_threads", "synchronize", "to_numpy"]
+__all__ = ["DeviceKernel", "DeviceProps", "HostSerial", "HostTeam", "BufferRefused", "Partition", "Plan", "Requirements", "asarray", "banded_pack", "banded_unpack", "deploy", "device_props", "empty", "host_threads", "import_buffer", "pinned", "plan",
+           "set_host_threads", "synchronize", "to_numpy", "zeros"]
 
 
 @dataclass(frozen=True)
@@ -96,14 +97,16 @@ class Plan:
     """
 
     def __init__(self, kernel: LoadedKernel, structure: Structure, npartitions: int | None,
-                 partitions: tuple | None, *, deployed: _Deployed | None = None) -> None:
+                 partitions: tuple | None, *, deployed: _Deployed | None = None, forced: bool = False) -> None:
         """Keep the stated structure and partitioning; ``npartitions`` and ``partitions`` are never both given. ``deployed``
-        is set by :func:`deploy` only: a plan over a loaded artifact has no source kernel."""
+        is set by :func:`deploy` only: a plan over a loaded artifact has no source kernel. ``forced`` is set by :meth:`on`:
+        the structure is the caller's whatever memory the arrays are in."""
         self.kernel = kernel
         self.structure = structure
         self.npartitions = npartitions
         self.partitions = partitions
         self._deployed = deployed
+        self._forced = forced
         self._twins: dict = {}
         self._lock = threading.Lock()
 
@@ -141,8 +144,21 @@ class Plan:
             held = self._twins.get(key)
             if held is None:
                 twin = _broadcast.twin(self._deployed.kernel, patterns)
-                held = self._twins[key] = deploy(twin, **self._deployed.settings)
+                held = self._twins[key] = self._as_forced(deploy(twin, **self._deployed.settings))
         return held
+
+    def _as_forced(self, built: Plan) -> Plan:
+        """``built``, a plan this one's build settings made, under the structure this plan was forced to when it was."""
+        return built.on(self.structure) if self._forced else built
+
+    def on(self, structure: Structure) -> Plan:
+        """This plan with its structure fixed to ``structure`` (:data:`HostTeam`, :data:`HostSerial` or :data:`DeviceKernel`),
+        keeping what :func:`deploy` built it with: its call signature, broadcast inputs and build settings. Without it a
+        deployed plan runs under :data:`HostTeam` over host arrays and :data:`DeviceKernel` over device arrays; a forced one
+        runs under ``structure`` and the library refuses arrays in memory that structure cannot take, by its reason."""
+        if not isinstance(structure, Structure):
+            raise HawkError(f"structure={structure!r} is none of hawk.HostTeam, hawk.HostSerial, hawk.DeviceKernel")
+        return Plan(self.kernel, structure, self.npartitions, self.partitions, deployed=self._deployed, forced=True)
 
     def _reversible(self) -> Plan:
         """This plan when it carries the vjp of its kernel or has no kernel to take it from, else the plan of the same kernel built
@@ -153,7 +169,8 @@ class Plan:
         with self._lock:
             held = self._twins.get("reverse")
             if held is None:
-                held = self._twins["reverse"] = deploy(deployed.kernel, **{**deployed.settings, "reverse": True})
+                held = self._twins["reverse"] = self._as_forced(
+                    deploy(deployed.kernel, **{**deployed.settings, "reverse": True}))
         return held
 
     def bound(self, planes: dict, *, n_samples: int | None = None, layout: str | None = None, keep: bool,
@@ -198,9 +215,11 @@ class Plan:
     def _structure_code(self, device: tuple) -> int:
         """The door's structure code of a launch over memory on ``device``: the plan's own, which a plan from :func:`deploy`
         replaces by the device structure when its planes are in device memory."""
-        return DeviceKernel.code if self._deployed is not None and device != _place.HOST else self.structure.code
+        deployed_over_device = self._deployed is not None and device != _place.HOST and not self._forced
+        return DeviceKernel.code if deployed_over_device else self.structure.code
 
-    def bind(self, /, *, n_samples: int | None = None, layout: str | None = None, **planes) -> BoundPlan:
+    def bind(self, /, *, n_samples: int | None = None, layout: str | None = None, capacity: int | None = None,
+             **planes) -> BoundPlan:
         """Bind the caller's own planes by name and return the :class:`~hawk.runtime.BoundPlan` to launch.
 
         The checks are those of :func:`hawk.run`, which every argument failing at once is named in one refusal; the planes are
@@ -209,8 +228,33 @@ class Plan:
         broadcast (a scalar, axes of size 1, fewer axes) as the caller's own buffer, never copied; a plan made from a loaded
         artifact refuses the shape by name. ``n_samples`` (default: the count every per-sample plane agrees on) and
         ``layout`` are as in :func:`hawk.run`. ``self`` is positional-only so a plane may be named ``self``.
+
+        ``capacity=n`` is for a kernel built with ``IndexSet(prefix=True)``: the planes hold ``n`` samples, the plan is made at
+        ``n``, and the library makes the one-element count plane, set to ``n``, instead of you binding it.
+        :meth:`~hawk.runtime.BoundPlan.set_count` then runs any count up to ``n`` with this one bind. A kernel without a prefix
+        lane set refuses it, and so does a bind that also names the count plane or a different ``n_samples``.
         """
+        if capacity is not None:
+            planes = self._with_count_plane(planes, capacity, n_samples)
+            n_samples = capacity
         return self.bound(planes, n_samples=n_samples, layout=layout, keep=True)
+
+    def _with_count_plane(self, planes: dict, capacity: int, n_samples: int | None) -> dict:
+        """``planes`` and the count plane of the kernel's prefix lane set, one ``uint32`` cell holding ``capacity``, in the
+        memory of ``planes``. Refuses, by name, a kernel without a prefix lane set and a bind that states the count itself."""
+        import numpy as np
+
+        name = self.kernel.path.name
+        spec = (self.kernel.sidecar.get("launch") or {}).get("index_set")
+        if not spec or not spec.get("prefix"):
+            raise HawkError(f"{name}: capacity= is for a kernel built with IndexSet(prefix=True)")
+        if isinstance(capacity, bool) or not isinstance(capacity, int) or capacity < 0:
+            raise HawkError(f"{name}: capacity= takes a whole number of samples, got {capacity!r}")
+        if spec["count"] in planes:
+            raise HawkError(f"{name}: capacity= makes the count plane {spec['count']!r}; do not bind it as well")
+        if n_samples is not None and n_samples != capacity:
+            raise HawkError(f"{name}: capacity={capacity} is the plan's sample count, but n_samples={n_samples}")
+        return {**planes, spec["count"]: self._place(planes).copy_of(np.array([capacity], dtype=np.uint32))}
 
     def _outputs(self, planes: dict, n_samples: int | None, layout: str | None) -> dict:
         """Bind ``planes``, launch once and return the outputs by name: the planes the kernel's sinks are, the ones the caller
@@ -339,7 +383,7 @@ def plan(loaded: LoadedKernel, structure: Structure = HostTeam, *, npartitions: 
 
 
 def deploy(kernels, *, targets=None, scalar_type: str = "float64", cache_dir=None, contraction=None, record: bool = False,
-           window: int | None = None, reverse: bool = False, dispatch: str | None = None, options=None):
+           window: int | None = None, reverse: bool = False, dispatch: str | None = None, options=None, refine: bool = False):
     """Build one kernel, or a list of them as one bundle, and return its :class:`Plan`, or a tuple of plans in order.
 
     A repeat deploy of an unchanged kernel compiles nothing (the build is cached under ``cache_dir``, default
@@ -356,7 +400,8 @@ def deploy(kernels, *, targets=None, scalar_type: str = "float64", cache_dir=Non
 
     ``reverse=True`` builds every kernel with its vjp in the same library, which :func:`hawk.reverse` needs for a launch of the
     kernel in a graph kept with ``record=True``; a kernel called inside a builder of such a graph is deployed so on its own.
-    It is not combined with ``record``.
+    It is not combined with ``record``. ``refine=True`` (with ``record``) also builds the units of a run with
+    ``events="refine"`` (:func:`hawk.until_done`) for a kernel declaring ``time_step=`` and a smooth stop rule.
 
     ``dispatch`` (``"switch"``, ``"segmented"`` or ``"predicated"``) is the strategy of every dispatch group a kernel left
     ``"auto"``; a group whose author stated a strategy keeps it, and a kernel with no automatic group is refused. ``None``
@@ -377,22 +422,24 @@ def deploy(kernels, *, targets=None, scalar_type: str = "float64", cache_dir=Non
     if len(kernels) > 1 and any(_has_segmented_group(kernel) for kernel in kernels):
         # the units of a segmented group are told apart by their own records, which is a bundle of one kernel
         settings = {"targets": targets, "scalar_type": scalar_type, "cache_dir": cache_dir, "contraction": contraction,
-                    "record": record, "window": window, "reverse": reverse, "options": options}
+                    "record": record, "window": window, "reverse": reverse, "options": options, "refine": refine}
         return tuple(deploy(kernel, **settings) for kernel in kernels)
     ids = _targets_here(targets)
     root = Path(cache_dir) if cache_dir else default_cache_dir()
     if window is not None and not record:
         raise HawkError("deploy: window= is the steps a recorded run keeps, so it goes with record=True")
     asked = (16 if window is None else window) if record else None
+    if refine and not record:
+        raise HawkError("deploy: refine= builds the units of a refined run beside a recorded one, so it goes with record=True")
     settings = {"targets": ids, "scalar_type": scalar_type, "cache_dir": cache_dir, "contraction": contraction,
-                "record": record, "window": window, "reverse": reverse, "options": options}
+                "record": record, "window": window, "reverse": reverse, "options": options, "refine": refine}
     primals = _primal_units(kernels, settings) or None
     key = build_key(kernels, targets=ids, mode=scalar_type, options=options, record=asked, derivative=primals,
-                    reverse=reverse)
+                    reverse=reverse, refine=refine)
     directory = root / "deploy" / hashlib.sha256(key.encode()).hexdigest()
     bundle = build_bundle(kernels, directory, mode=scalar_type, targets=ids, cache_dir=cache_dir,
                           settings=BuildSettings(contraction=contraction), record=asked, derivative=primals, reverse=reverse,
-                          options=options)
+                          options=options, refine=refine)
     built = {artifact.name for artifact in bundle.artifacts}
     plans = []
     for kernel in kernels:
@@ -562,6 +609,138 @@ def asarray(x, device: str | None = None):
     return through_door(_place.to_device, np.asarray(x), served.id, ordinal)
 
 
+def _dtype_word(dtype) -> str:
+    """The dtype word the library reads: a word passes through, a NumPy dtype or scalar type gives its name."""
+    return dtype if isinstance(dtype, str) else np.dtype(dtype).name
+
+
+def zeros(shape, dtype: str = "float64", device: str | None = None):
+    """A zeroed array of ``shape`` (a whole number or a tuple of them) and ``dtype``, a dtype word as the sidecar spells it
+    (``"float64"`` by default, ``"float32"``, ``"int64"``, ``"uint32"``, ``"bool"``, one byte a cell).
+
+    ``device=None`` gives a NumPy array on the host; ``device="<target>:<ordinal>"`` (``"cuda:0"``) gives the array in
+    the memory of that device, as :func:`asarray` does.
+    """
+    shape = (shape,) if isinstance(shape, int) else tuple(shape)
+    if device is None:
+        maker = _place.Maker.at(_place.HOST)
+    else:
+        served, ordinal = _device_target(device, "hawk.zeros")
+        maker = through_door(_place.maker_of, served.id, ordinal)
+    return through_door(maker.zeros, shape, _dtype_word(dtype))
+
+
+def empty(shape, dtype: str = "float64", device: str | None = None):
+    """Zeroed memory of ``shape`` and ``dtype``, the same as :func:`zeros`; the lanes that call both get one allocation."""
+    return zeros(shape, dtype, device)
+
+
+def pinned(shape, dtype: str = "float64", device: str | None = None):
+    """A zeroed NumPy array in page-locked host memory of ``device`` (``"<target>:<ordinal>"``), the memory a transfer to or
+    from that device runs asynchronously on. Pinning is yours to ask for; nothing pins memory behind your back, and the
+    memory is freed with the array.
+
+    ``device=None`` gives an ordinary NumPy array, as :func:`zeros` does, which is what a machine with no device holds.
+    ``shape`` and ``dtype`` are as in :func:`zeros`.
+    """
+    if device is None:
+        return zeros(shape, dtype)
+    shape = (shape,) if isinstance(shape, int) else tuple(shape)
+    served, ordinal = _device_target(device, "hawk.pinned")
+    return through_door(through_door(_place.maker_of, served.id, ordinal).pinned, shape, _dtype_word(dtype))
+
+
+class BufferRefused(HawkError):
+    """A buffer failed a :class:`Requirements` check; the message has one ``"<check>: required <want>, got <have>"`` clause for
+    each check that failed."""
+
+
+@dataclass(frozen=True)
+class Requirements:
+    """What a consumer needs of a buffer; a field left at its default is not checked.
+
+    ``dtype`` is a sidecar dtype word, ``count`` the number of cells, ``shape`` the exact shape, ``contiguous`` row-major
+    contiguity, ``alignment`` the byte multiple the first cell's address must be, ``device`` the host target's id or
+    ``"<target>:<ordinal>"`` as in :func:`asarray`, and ``writable`` that the memory may be written (leave it off for a
+    read-only input, which accepts any buffer).
+    """
+
+    dtype: str | None = None
+    count: int | None = None
+    shape: tuple | None = None
+    contiguous: bool = False
+    alignment: int = 0
+    device: str | None = None
+    writable: bool = False
+
+    def __post_init__(self) -> None:
+        """Refuse a dtype word or a device that is none, by name, before any buffer is looked at."""
+        if self.dtype is not None:
+            _place.dlpack_dtype(self.dtype)
+        if self.device not in (None, host_target().id):
+            _device_target(self.device, "hawk.Requirements")
+
+
+def import_buffer(obj, requirements: Requirements | None = None):
+    """``obj``, an array of any library that exports DLPack, checked against ``requirements`` and taken with no copy: a
+    NumPy array on the host (sharing ``obj``'s memory), else ``obj`` itself for memory in a device.
+
+    Every check that fails is named in one :class:`BufferRefused`; an object that exports no DLPack is refused too.
+    """
+    want = requirements or Requirements()
+    if not hasattr(obj, "__dlpack__"):
+        raise BufferRefused(f"hawk.import_buffer: {type(obj).__name__} exports no DLPack, so it is not a buffer")
+    where = _place.device_of(obj)
+    stated = through_door(_place.layout, through_door(_place.door_of, where), obj)
+    refused = _unmet(want, stated, where)
+    if refused:
+        raise BufferRefused("hawk.import_buffer: " + "; ".join(refused))
+    return _host_array(obj) if where == _place.HOST else obj
+
+
+def _unmet(want: Requirements, stated: dict, where: tuple) -> list:
+    """One ``"<check>: required <want>, got <have>"`` clause for each check of ``want`` the buffer ``stated`` fails."""
+    shape, strides = tuple(stated["shape"]), tuple(stated["strides"])
+    code, bits, _lanes = stated["dtype"]
+    cells = 1
+    for extent in shape:
+        cells *= extent
+    refused = []
+    if want.dtype is not None and _place.dlpack_dtype(want.dtype) != (code, bits):
+        refused.append(f"dtype: required {want.dtype}, got DLPack type {code} of {bits} bits")
+    if want.count is not None and want.count != cells:
+        refused.append(f"count: required {want.count}, got {cells}")
+    if want.shape is not None and tuple(want.shape) != shape:
+        refused.append(f"shape: required {tuple(want.shape)}, got {shape}")
+    if want.contiguous and not _row_major(shape, strides):
+        refused.append(f"contiguous: required a row-major contiguous buffer, got strides {strides} for shape {shape}")
+    if want.alignment and stated["data"] % want.alignment:
+        refused.append(f"alignment: required {want.alignment} bytes, got address {stated['data']:#x}")
+    if want.device is not None and not _is_at(want.device, where):
+        refused.append(f"device: required {want.device}, got the DLPack device {where}")
+    if want.writable and stated["read_only"]:
+        refused.append("writable: required writable memory, got read-only")
+    return refused
+
+
+def _row_major(shape: tuple, strides: tuple) -> bool:
+    """Whether strides in cells describe one row-major contiguous range of ``shape``; an extent of one has any stride."""
+    expected = 1
+    for extent, stride in zip(reversed(shape), reversed(strides)):
+        if extent != 1 and stride != expected:
+            return False
+        expected *= extent
+    return True
+
+
+def _is_at(device: str, where: tuple) -> bool:
+    """Whether memory on the DLPack device ``where`` is the memory ``device`` (``"host"`` or ``"<target>:<ordinal>"``) names."""
+    if device == host_target().id:
+        return where == _place.HOST
+    served, ordinal = _device_target(device, "hawk.Requirements")
+    return where != _place.HOST and through_door(_place.door_of, where) is through_door(_place.open_door, served.id, ordinal)
+
+
 def _host_array(x):
     """``x`` as a NumPy array on the host (see :func:`asarray`)."""
     import numpy as np
@@ -584,8 +763,8 @@ def banded_pack(values):
 
     values = np.asarray(values, dtype=np.float64)
     door = backends.serving(host_target().id).runtime_door()
-    cells = through_door(door.banded_pack, values.ravel().tolist())
-    return np.array(cells, dtype=np.uint64).reshape(values.shape)
+    cells = through_door(door.banded_pack, values.tobytes())
+    return np.frombuffer(cells, dtype=np.uint64).reshape(values.shape).copy()
 
 
 def banded_unpack(cells):
@@ -594,5 +773,5 @@ def banded_unpack(cells):
 
     cells = np.asarray(cells, dtype=np.uint64)
     door = backends.serving(host_target().id).runtime_door()
-    values = through_door(door.banded_unpack, cells.ravel().tolist())
-    return np.array(values, dtype=np.float64).reshape(cells.shape)
+    values = through_door(door.banded_unpack, cells.tobytes())
+    return np.frombuffer(values, dtype=np.float64).reshape(cells.shape).copy()

@@ -48,6 +48,8 @@ RESERVED = (TAPE_PLANE, APPLIED_STEPS, TAPE_ON)
 
 #: The twin's name suffix.
 SUFFIX = "_tape"
+#: The suffix of the taping twin of a refined run, which has the closed stop test and so is another kernel than the plain twin.
+REFINE_SUFFIX = "_tape_refine"
 
 _I32 = _ir.TensorType((), "i32")
 _FLAG = _ir.TensorType((), "f64")
@@ -114,10 +116,11 @@ def tape(kernel: Any, window: int, *, events: str = "step") -> Any:
             f"hawk.diff.tape({name!r}): the step reads and overwrites no "
             "floating-point state plane, so there is nothing to tape"
         )
-    single = _single_twin(step, planes, window)
+    suffix = SUFFIX if events == "step" else REFINE_SUFFIX
+    single = _single_twin(step, planes, window, suffix)
     if not fused:
         return single
-    return _fused_twin(step, single, planes, window)
+    return _fused_twin(step, single, planes, window, suffix)
 
 
 def taped_planes(step: Any) -> tuple:
@@ -190,7 +193,7 @@ def _assign(name: str, value: Any, ttype: Any) -> Any:
     return _ir.make_node("Assign", ttype, [value], name=name)
 
 
-def _single_twin(step: Any, planes: tuple, window: int) -> Any:
+def _single_twin(step: Any, planes: tuple, window: int, suffix: str) -> Any:
     from ..trace.kernel import Kernel
 
     context = step.context
@@ -209,10 +212,10 @@ def _single_twin(step: Any, planes: tuple, window: int) -> Any:
     )
     # The store FIRST: it reads the pre-step state before any commit moves it.
     sinks = (store, *others, count, *finishes)
-    return Kernel(step.name + SUFFIX, sinks, step.planes, kind=step.kind)
+    return Kernel(step.name + suffix, sinks, step.planes, kind=step.kind)
 
 
-def _fused_twin(step: Any, single: Any, planes: tuple, window: int) -> Any:
+def _fused_twin(step: Any, single: Any, planes: tuple, window: int, suffix: str) -> Any:
     """The ``steps="auto"`` twin: the transform of :mod:`hawk.trace.steps`
     with ``applied_steps`` one more carry and the tape store a per-trip
     commit of the loop."""
@@ -290,7 +293,7 @@ def _fused_twin(step: Any, single: Any, planes: tuple, window: int) -> Any:
         )
     )
     return Kernel(
-        step.name + SUFFIX,
+        step.name + suffix,
         tuple(out),
         step.planes,
         kind=step.kind,
@@ -372,6 +375,13 @@ def check_time(kernel: Any, time: str, time_step: str) -> None:
 def _time(step: Any) -> tuple | None:
     dt = getattr(step, "time_step", None)
     return None if dt is None else (step.time or "t", dt)
+
+
+def time_plane_names(kernel: Any) -> dict | None:
+    """The time plane and the step plane of ``kernel``, ``{"plane": <time plane>, "step": <step size>}``, or ``None`` for a kernel
+    that declares no ``time_step=``. The sidecar states them, so a consumer reads the time of a run without spelling a suffix."""
+    got = _time(kernel)
+    return None if got is None else {"plane": got[0], "step": got[1]}
 
 
 def refine_plane_names(kernel: Any) -> dict | None:
@@ -697,7 +707,7 @@ def _step_vjp(kernel: Any, *, wrt, primal_unit, steps_reverse) -> Any:
         raise HawkError(
             f"step_vjp({step.name!r}): a jump= switch whose value reaches control or a "
             "nonlinear op is differentiated by an alternate path of ONE launch; "
-            "carrying it across launches (steps=, time_step, eagle stepping) is not "
+            "carrying it across launches (steps=, time_step, a runner's stepping) is not "
             "built. Differentiate the whole rollout in one kernel with hawk.diff.vjp"
         )
     result = Derived(
@@ -725,7 +735,7 @@ def step_jvp(kernel: Any, *, wrt=None) -> Any:
     ``<plane>`` AND ``dot_<plane>`` (its tangent), both advanced by the same
     step. Where :func:`step_vjp` runs backwards over a taped rollout, this
     runs forward beside the primal and needs no tape, so it launches like
-    any step kernel: ``hawk.steps(result, K)``, or paced by ``eagle.until_done``.
+    any step kernel: ``hawk.steps(result, K)``, or paced by ``hawk.until_done``.
 
     The tangent of a state plane is carried like the plane (``dot_<plane>``
     is read at the launch start and written at its end); ``wrt`` names the

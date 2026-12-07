@@ -549,7 +549,7 @@ class Meta:
     """``Annotated[Vector[3], Meta(unit="km")]`` — opaque notes on a plane.
 
     HAWK never reads them: they are written under ``plane_meta`` in the sidecar, by plane
-    name, and eagle hands them back from the loaded kernel. Values must be JSON."""
+    name, and the loaded kernel hands them back. Values must be JSON."""
 
     def __init__(self, **notes: object) -> None:
         import json

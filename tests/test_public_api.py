@@ -26,6 +26,7 @@ from collections import defaultdict
 
 import hawk
 import hawk.artifact
+import hawk.compose
 import hawk.diff
 import hawk.ext
 import hawk.graph
@@ -45,6 +46,7 @@ _SURFACES = {
     "hawk.plans": hawk.plans,
     "hawk.runner": hawk.runner,
     "hawk.graph": hawk.graph,
+    "hawk.compose": hawk.compose,
     "hawk.graph_builder": hawk.graph_builder,
     "hawk.ext": hawk.ext,
     "hawk.diff": hawk.diff,
@@ -57,13 +59,13 @@ _SURFACES = {
 #: the SAME commit, same as any other committed manifest in this repo.
 _EXPECTED_MANIFEST = {
     "hawk": [
-        "ActiveSet", "DeviceKernel", "DeviceProps", "Event", "Graph", "GraphPipeline", "Grid", "HawkError", "HostSerial", "HostTeam", "Index", "Int32", "Kernel", "Matrix", "Meta", "Mutable",
-        "Param", "Partition", "Quantity", "Quat", "Record", "Rows", "Scalar", "SkipGuard", "Sorted",
+        "ActiveSet", "BufferRefused", "DeviceKernel", "DeviceProps", "Event", "Graph", "GraphComposer", "GraphPipeline", "Grid", "HawkError", "HostSerial", "HostTeam", "Index", "Int32", "Kernel", "Matrix", "Meta", "Mutable",
+        "Param", "Partition", "Quantity", "Quat", "Record", "Requirements", "Rows", "Scalar", "SkipGuard", "Sorted",
         "Staged", "Stream", "Table", "Tensor", "Terminated", "ToolchainAbsent", "UInt32", "Value", "Vector", "Wide",
-        "WideOut", "__version__", "append", "asarray", "banded_pack", "banded_unpack", "build", "chain", "compact", "copy", "deploy", "device_props", "fft", "function", "geometry", "group",
-        "host_step", "host_threads", "kernel", "load", "matmul", "max", "mean", "min", "native", "plan", "raise_kernel", "reduce", "reorder", "repeat_while", "resolve_dispatch", "reverse", "run",
+        "WideOut", "__version__", "append", "asarray", "banded_pack", "banded_unpack", "build", "chain", "compact", "copy", "deploy", "device_props", "empty", "fft", "function", "geometry", "group",
+        "host_step", "host_threads", "import_buffer", "kernel", "load", "matmul", "max", "mean", "min", "native", "pinned", "plan", "raise_kernel", "reduce", "reorder", "repeat_while", "resolve_dispatch", "reverse", "run",
         "sample_position", "samples_first", "samples_last", "scan", "scatter", "set_host_threads", "simulate", "skippable", "sort", "steps", "sum", "synchronize",
-        "to_numpy", "until_done", "write_kernel",
+        "to_numpy", "until_done", "write_kernel", "zeros",
     ],
     "hawk.trace": [],
     "hawk.math": [
@@ -90,12 +92,13 @@ _EXPECTED_MANIFEST = {
         "BoundPlan", "LoadedKernel", "PlaneStore", "check_scatter_status", "dispatch_costs", "load", "run", "steps_reverse_table",
     ],
     "hawk.plans": [
-        "DeviceKernel", "DeviceProps", "HostSerial", "HostTeam", "Partition", "Plan", "asarray", "banded_pack", "banded_unpack", "deploy",
-        "device_props", "host_threads", "plan", "set_host_threads", "synchronize", "to_numpy",
+        "BufferRefused", "DeviceKernel", "DeviceProps", "HostSerial", "HostTeam", "Partition", "Plan", "Requirements", "asarray", "banded_pack", "banded_unpack", "deploy",
+        "device_props", "empty", "host_threads", "import_buffer", "pinned", "plan", "set_host_threads", "synchronize", "to_numpy", "zeros",
     ],
+    "hawk.compose": ["GraphComposer"],
     "hawk.graph_builder": ["Recorder", "attach", "current", "make_builder"],
     "hawk.runner": ["ActiveSet", "GradientReport", "Gradients", "RunRecord", "RunReport", "Runner", "SimResult", "simulate", "until_done"],
-    "hawk.graph": ["Edge", "Graph", "GraphPipeline", "GraphRecord", "RepeatWhile", "SkipGuard", "Skippable", "repeat_while", "reverse", "skippable"],
+    "hawk.graph": ["ArrayInfo", "Edge", "Graph", "GraphPipeline", "GraphRecord", "RepeatWhile", "SkipGuard", "Skippable", "repeat_while", "reverse", "skippable"],
     "hawk.ext": [
         "ATOMIC", "DEFAULT_GUARD", "DEFAULT_KIND", "Guard", "IndexSet",
         "KernelKind", "Kind", "Output", "PLAIN",
@@ -141,8 +144,8 @@ def test_the_public_manifest_is_exactly_this():
 _TOP_LEVEL_DOOR_NAMES = frozenset({
     "build", "load", "run", "plan", "deploy", "Partition", "HostTeam", "HostSerial", "DeviceKernel", "asarray",
     "to_numpy", "synchronize", "banded_pack", "banded_unpack", "ActiveSet", "until_done", "simulate", "Graph",
-    "GraphPipeline", "reverse", "SkipGuard", "skippable", "repeat_while", "DeviceProps", "device_props",
-    "host_threads", "set_host_threads"})
+    "GraphComposer", "GraphPipeline", "reverse", "SkipGuard", "skippable", "repeat_while", "DeviceProps", "device_props",
+    "host_threads", "set_host_threads", "empty", "pinned", "zeros", "import_buffer", "Requirements", "BufferRefused"})
 
 #: The reductions named twice ON PURPOSE: ``hawk.<op>`` reduces across lanes
 #: (``over=``), ``hawk.math.<op>`` within one value (``np.sum`` over its own

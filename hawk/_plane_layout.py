@@ -17,7 +17,7 @@ from .errors import HawkError
 # (L, w). HAWK binds by ADDRESS and never copies, so it accepts a
 # sample-major plane only when its transpose is C-contiguous (its bytes
 # ARE the native (w, L) layout); any other is refused with the fix named,
-# or copied by eagle's doors under an `eagle.LayoutWarning`.
+# or copied by a backend door that warns.
 #
 # A shape that reads BOTH ways -- (w, w), i.e. N == w -- is AMBIGUOUS and is
 # refused, never guessed. The caller says which axis holds the samples, zero
@@ -26,9 +26,9 @@ from .errors import HawkError
 # ambiguous plane of the call; per array, `hawk.samples_first(x)` /
 # `hawk.samples_last(x)`, honoured for ANY shape, refused when it contradicts
 # the shape, and winning over the call's `layout=`. The marker PROTOCOL is
-# shared with eagle (which hawk does not import): any object carrying
+# shared with the backend library (which hawk does not import): any object carrying
 # `__raptor_samples_axis__` ("first" or "last") and the wrapped array as
-# `.array` is a marker, so each package accepts the other's. A marker on one
+# `.array` is a marker, so hawk and the library accept each other's. A marker on one
 # sample's value is ignored. ----------------------------------------------- #
 
 MARK_ATTR = "__raptor_samples_axis__"
@@ -51,7 +51,7 @@ class _Marked:
 def samples_first(x):
     """Mark ``x`` as sample-major: its FIRST axis holds the samples,
     ``(N, w)``. Zero-copy, honoured for any shape, accepted by every hawk
-    (and eagle) door that binds per-sample planes, and it beats the call's
+    (and backend) door that binds per-sample planes, and it beats the call's
     ``layout=``; a shape that contradicts it is refused naming the argument.
     hawk still binds by address, so a ``samples_first`` plane must be a free
     transposed view (its ``.T`` C-contiguous), as any sample-major plane."""
@@ -254,8 +254,7 @@ def sample_major_refusal(name: str, shape: tuple, width: int) -> str:
         f"as a zero-copy transposed view (the .T of a contiguous ({width}, L) "
         f"array). Pass np.ascontiguousarray({name}.T), mark a free view with "
         f"hawk.samples_first({name}), allocate it as "
-        f"({width}, L), or launch through eagle, which copies it with an "
-        f"eagle.LayoutWarning"
+        f"({width}, L), or pass layout=\"samples_first\", which copies it"
     )
 
 

@@ -1,10 +1,8 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-# HAWK grows a compiled half (`hawk._core`), so the backend
-# is scikit-build-core + nanobind — the SAME packaging eagle's binding uses
-# (`eagle/python/{pyproject.toml,CMakeLists.txt}`), deliberately, so the two
-# compiled halves of this family are built and installed one way and not two.
+# HAWK has a compiled half (`hawk._core`), the binding to the backend libraries, so the build backend
+# is scikit-build-core + nanobind, the same packaging the backend libraries' wheels use.
 [build-system]
 requires = [
     "scikit-build-core>=0.10",
@@ -20,7 +18,7 @@ backend-path = ["."]
 # (`import hawk`).
 name = "raptor-hawk"
 dynamic = ["version"]
-description = "HAWK — Hardware Agnostic Writing of Kernels: a Python DSL that writes GPU/CPU kernels and deploys them through eagle"
+description = "HAWK — Hardware Agnostic Writing of Kernels: a Python DSL that writes GPU/CPU kernels and runs them through compiled backend libraries"
 readme = "README.md"
 requires-python = ">=3.12"
 license = { text = "Apache-2.0" }
@@ -28,7 +26,7 @@ license = { text = "Apache-2.0" }
 # and the test-wheel job actually runs (cp312-cp315 plus free-threaded cp314t/cp315t; manylinux_2_28 x86_64 and aarch64, macOS arm64) —
 # never wider than what a real wheel ships. GPU/CUDA: hawk's own compiled
 # core is host-only (see wheel.packages below), but its purpose is writing
-# and deploying GPU kernels through eagle, the reason this classifier exists.
+# and running GPU kernels through the cuda backend library, the reason this classifier exists.
 classifiers = [
     "License :: OSI Approved :: Apache Software License",
     "Programming Language :: Python :: 3",
@@ -52,8 +50,7 @@ dependencies = ["numpy>=2.2.5", "raptor-aerie", "raptor-aerie-cpu"]
 cuda = ["raptor-aerie-cuda"]
 # numpy is a TEST dependency only: the finite-difference row evaluates a
 # primal and its derivative IR with the scratch interpreter in tests/_eval.py.
-# The rows that drive a built unit's raw entries through eagle need it in the test environment (the PyPI wheel, or a source build via EAGLE_SRC).
-test = ["pytest", "pytest-xdist", "numpy", "scipy", "raptor-eagle>=0.7.5,<0.8"]
+test = ["pytest", "pytest-xdist", "numpy", "scipy"]
 # `make gate-gpu`: the rows marked gpu run on a card through cupy (CUDA 12 build; CUDA 13 swaps in cupy-cuda13x).
 test-gpu = ["raptor-hawk[test,cuda12]", "cupy-cuda12x>=14"]
 lint = ["ruff"]
@@ -70,7 +67,7 @@ cuda13 = ["raptor-aerie-cuda", "cuda-bindings>=13,<14", "nvidia-cuda-nvrtc>=13,<
 
 # The compiled `hawk._core` is a nanobind extension, so a wheel is per-Python/ABI
 # (never py3-none-any). It is HOST-ONLY — no device kernels, no arch list, no nvcc
-# (eagle launches the device artifact, HAWK never does) — so one plain
+# (the backend library launches the device artifact, HAWK never does) — so one plain
 # CMake build per Python version is the whole story.
 [tool.scikit-build]
 minimum-version = "build-system.requires"
@@ -84,8 +81,8 @@ cmake.version = ">=3.20"
 sdist.exclude = ["**/*.so", ".git_archival.txt"]
 # The header copy _build_backend.py makes; git-ignored, so listed.
 sdist.include = ["_sdist_include/**"]
-# LICENSE/NOTICE sit right next to this pyproject.toml (unlike eagle's, whose
-# Python packaging lives one directory below its repo root) -- scikit-build-core's
+# LICENSE/NOTICE sit right next to this pyproject.toml (unlike the libraries', whose
+# Python packaging lives one directory below their repo root) -- scikit-build-core's
 # own glob (not PEP 639's project.license-files, which would force `license`
 # off the classic dict form the Apache classifier above still needs) copies
 # them into the wheel's dist-info/licenses/.

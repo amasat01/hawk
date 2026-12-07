@@ -91,6 +91,10 @@ def test_a_stream_handle_is_a_raw_integer_or_an_object_with_cuda_stream():
         hawk.Stream("a stream")
 
 
+def test_a_stream_states_the_protocol_version_and_its_raw_handle():
+    assert hawk.Stream(7).__cuda_stream__() == (0, 7)
+
+
 def test_a_scope_inside_a_recording_is_refused_by_name_with_parallel_as_the_way():
     def build(x) -> hawk.Graph:
         g = hawk.Graph()

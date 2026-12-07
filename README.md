@@ -26,7 +26,7 @@ hawk compiles it for the GPU or the CPU and derives its gradient (reverse mode) 
 
 hawk is the kernel-authoring layer of the [RAPTOR family](https://amasat01.github.io/): write a kernel once at the
 level of your application, and hawk derives its forward- and reverse-mode derivatives and compiles it for host or
-device through eagle. See [where RAPTOR fits](https://amasat01.github.io/where_raptor_fits.html) for the full
+device through `hawk.deploy`. See [where RAPTOR fits](https://amasat01.github.io/where_raptor_fits.html) for the full
 four-part story.
 
 **[Read the documentation](https://amasat01.github.io/hawk/)** — installation, a five-minute quickstart, tutorials,
@@ -101,7 +101,7 @@ print(bar_v)
 `energy = 0.5 |v|^2`, so `d(energy)/dv = v` exactly — the printed gradient above *is* the input `v`. Output above
 is the notebook's own: [`docs/content/tutorials/04_gradients_backward.ipynb`](https://github.com/amasat01/hawk/blob/main/docs/content/tutorials/04_gradients_backward.ipynb). `hawk.diff.jvp` derives the forward-mode (tangent) twin the same way.
 
-**[Five-minute quickstart](https://amasat01.github.io/hawk/content/quickstart.html)** · install: `pip install raptor-hawk raptor-eagle matplotlib` (CPU route, no extras), or `pip install "raptor-hawk[cuda,cuda12]" "raptor-eagle[cuda12]"` for the GPU route
+**[Five-minute quickstart](https://amasat01.github.io/hawk/content/quickstart.html)** · install: `pip install raptor-hawk matplotlib` (CPU route, no extras), or `pip install "raptor-hawk[cuda,cuda12]"` for the GPU route
 
 ## Writing kernels
 
@@ -217,9 +217,12 @@ Free-threaded CPython (3.14t/3.15t) is supported: the compiled modules declare G
 ## Install
 
 ```bash
-pip install raptor-hawk raptor-eagle matplotlib          # CPU: no GPU, driver or CUDA packages (matplotlib is for the tutorials' plots)
-pip install "raptor-hawk[cuda,cuda12]" "raptor-eagle[cuda12]"    # GPU: hawk compiles, eagle runs; [cuda,cuda13] and [cuda13] for CUDA 13
+pip install raptor-hawk matplotlib          # CPU: no GPU, driver or CUDA packages (matplotlib is for the tutorials' plots)
+pip install "raptor-hawk[cuda,cuda12]"    # GPU: hawk compiles and runs; [cuda,cuda13] for CUDA 13
 ```
+
+hawk is the only Python package: the compiled backend libraries (`raptor-aerie`, `raptor-aerie-cpu`, and `raptor-aerie-cuda` with the `cuda` extra) come
+with it as wheels and hawk finds them itself. Moving a script written against the old runtime package: [migration](https://amasat01.github.io/hawk/content/migration.html).
 
 Extras, platforms, requirements and the CPU-only route: [installation](https://amasat01.github.io/hawk/content/installation.html).
 
@@ -230,18 +233,18 @@ Every number in this section is generated from the performance cards committed i
 Kernels authored with hawk are what eagle's performance card times.
 
 <!-- hero:begin -->
-hawk + eagle (`eagle.simulate`) integrates 1,000,000 Kepler orbits with an adaptive RKF7(8), each stopping at its own time, in 48.9 ms on an NVIDIA H100 NVL (477 ms for 10,000,000), 2.3×–190× faster than NVIDIA Warp (2.3×), JAX (25×), CuPy (190×), PyTorch with torch.compile (16×) at N = 1,000,000 (2.3×–150× at N = 10,000,000), in 102 MiB of GPU memory
+hawk (`hawk.simulate`) integrates 1,000,000 Kepler orbits with an adaptive RKF7(8), each stopping at its own time, in 48.9 ms on an NVIDIA H100 NVL (477 ms for 10,000,000), 2.3×–190× faster than NVIDIA Warp (2.3×), JAX (25×), CuPy (190×), PyTorch with torch.compile (16×) at N = 1,000,000 (2.3×–150× at N = 10,000,000), in 102 MiB of GPU memory
 <!-- hero:end -->
 — and, on the <!--c spec card=ensemble dev=h100 field=device.name-->NVIDIA H100 NVL<!--/c--> reference GPU, the same hawk kernel, unmodified, integrates 1,000,000 adaptive
 RK7(8) orbits in <!--c wall card=ensemble dev=h100 arm=eagle_simulate n=1000000-->48.9 ms<!--/c-->; on a CPU alone, through eagle's host team, the same batch takes <!--c wall card=ensemblecpu dev=amd-epyc-9b45 arm=eagle_cpu8 n=1000000-->2.49 s<!--/c--> on 8 threads of an <!--c spec card=ensemblecpu dev=amd-epyc-9b45 field=cpu-->AMD EPYC 9B45<!--/c--> (the no-GPU route, for machines without a GPU). This is the regime hawk + eagle's
 compaction targets (many samples stopping at different times); in other regimes the other tools hold their own. On a
-dense batch where every sample runs the same orbit, at N = 1,000,000 `eagle.simulate` takes
+dense batch where every sample runs the same orbit, at N = 1,000,000 `hawk.simulate` takes
 <!--c wall card=ensemble dev=h100 n=1000000 dist=uniform arm=eagle_simulate-->40.8 ms<!--/c--> and NVIDIA Warp
 <!--c wall card=ensemble dev=h100 n=1000000 dist=uniform arm=warp_kernel-->55.1 ms<!--/c-->. The development card the tutorials teach on is the Quadro P2000; its numbers are on the performance page next to every other device. See
 [eagle's performance page](https://amasat01.github.io/eagle/content/performance.html) for every number, every arm,
 including the ones where it doesn't win.
 
-<p align="center"><a href="https://amasat01.github.io/eagle/content/performance.html"><img src="https://raw.githubusercontent.com/amasat01/eagle/main/docs/_static/perf/readme_gpu.svg" alt="Wall time per tool for a million adaptive RK7(8) orbits on the default GPU: eagle.simulate, NVIDIA Warp, JAX, CuPy and PyTorch; the numbers are on eagle's performance page." width="732"></a></p>
+<p align="center"><a href="https://amasat01.github.io/eagle/content/performance.html"><img src="https://raw.githubusercontent.com/amasat01/eagle/main/docs/_static/perf/readme_gpu.svg" alt="Wall time per tool for a million adaptive RK7(8) orbits on the default GPU: hawk.simulate, NVIDIA Warp, JAX, CuPy and PyTorch; the numbers are on eagle's performance page." width="732"></a></p>
 
 The chart shows one GPU; [the performance page](https://amasat01.github.io/eagle/content/performance.html) has a tab for every device and CPU measured.
 
@@ -253,7 +256,7 @@ The same hawk kernel also runs on a CPU alone, through eagle's host team: on an 
 <summary>Build and test from a source checkout (development)</summary>
 
 Clone `aether` and `eagle` next to this checkout (so `../aether`
-and `../eagle` sit beside `hawk/`), then install the compiled backend
+and `../eagle` sit beside `hawk/`; the build reads their C++ headers), then install the compiled backend
 libraries (the wheels `raptor-aerie`, `raptor-aerie-cpu` and, for a GPU, `raptor-aerie-cuda`) before hawk itself:
 
 ```bash
@@ -267,17 +270,13 @@ The compiled half (`hawk._core`) is a nanobind extension built through
 resolving the `aether`/`eagle` C++ header roots from those sibling checkouts
 (or `$HAWK_AETHER_INCLUDE`/`$HAWK_EAGLE_INCLUDE`; they apply to this build only, not to the kernels you compile later). `-m "not gpu"` deselects
 the tests that need a CUDA GPU and `cupy`; most of the rest additionally
-need `eagle` installed as a Python package to execute traced kernels on host
-or device (see the "Python package" section of
-[eagle's README](https://github.com/amasat01/eagle#readme)).
+run through the same compiled backend libraries.
 </details>
 
 ---
 <p align="center">
   <b>hawk</b> write it (this repo) ·
-  <b>eagle</b> run it ·
-  <b>aether</b> the numerics core ·
-  <b>raptor</b> the shared contracts —
+  <b>backend libraries</b> compile and run it —
   <a href="https://amasat01.github.io/">the RAPTOR family</a>
 </p>
 

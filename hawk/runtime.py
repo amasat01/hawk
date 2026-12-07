@@ -87,6 +87,9 @@ _DERIVED_ROLE_CODES = MappingProxyType({
     "tape_fused": _aerie.EG_DERIVED_TAPE_FUSED,
     "step_vjp": _aerie.EG_DERIVED_STEP_VJP,
     "fused_vjp": _aerie.EG_DERIVED_FUSED_VJP,
+    "refine_newton": _aerie.EG_DERIVED_REFINE_NEWTON,
+    "refine_vjp": _aerie.EG_DERIVED_REFINE_VJP,
+    "state_guard_vjp": _aerie.EG_DERIVED_STATE_GUARD_VJP,
 })
 
 
@@ -204,32 +207,39 @@ class LoadedKernel:
             self._units[door] = held
         return held
 
-    def derived_roles(self, steps_reverse: str = "per_step") -> list:
-        """The words of the derived units a recorded run of this kernel takes, in the order :meth:`derived_units` loads them: the
-        taping twin (the K-step one when the kernel takes other than one step per launch), the step vjp, and the K-step vjp for
-        ``steps_reverse="fused"`` or, when the build has one, for ``"auto"`` (the library then chooses between the two)."""
+    def derived_roles(self, steps_reverse: str = "per_step", events: str = "step", record: bool = True) -> list:
+        """The words of the derived units a run of this kernel takes, in the order :meth:`derived_units` loads them. A recorded run
+        of ``events="step"`` takes the taping twin (the K-step one when the kernel takes other than one step per launch), the step
+        vjp, and the K-step vjp for ``steps_reverse="fused"`` or, when the build has one, for ``"auto"`` (the library then chooses
+        between the two). With ``events="refine"`` the twin is the refined run's, one more unit locates the stop and the vjp of
+        the state guard follows; ``record`` adds the reverse's units, the step vjp and the vjp of the refine entry."""
         twin = "tape" if self.sidecar.get("finish", {}).get("steps") == 1 else "tape_fused"
+        if events == "refine":
+            return [twin, "refine_newton", "state_guard_vjp", *(["step_vjp", "refine_vjp"] if record else [])]
         built = {record["role"] for record in self.sidecar.get("derived") or ()}
         many = steps_reverse == "fused" or (steps_reverse == "auto" and "fused_vjp" in built)
         return [twin, "step_vjp", *(["fused_vjp"] if many else [])]
 
-    def _derived_records(self, roles) -> list:
-        """The sidecar's ``derived`` records of ``roles``, in order; a role the build did not record is refused by name."""
-        recorded = {record["role"]: record for record in self.sidecar.get("derived") or ()}
-        missing = [role for role in roles if role not in recorded]
+    def _derived_records(self, roles, events: str = "step") -> list:
+        """The sidecar's ``derived`` records of ``roles``, in order: the refined run's own units for ``events="refine"``, which
+        share the step vjp with a plain recorded run. A role the build did not record is refused by name."""
+        recorded = {(record["role"], record.get("events", "step")): record for record in self.sidecar.get("derived") or ()}
+        wanted = [(role, events if events == "refine" and role != "step_vjp" else "step") for role in roles]
+        missing = [role for role, form in wanted if (role, form) not in recorded]
         if missing:
-            raise HawkError(f"{self.path.name}: its build records no derived unit for {missing}, which a recorded run takes; "
-                            "the kernel's library must hold the taping twin and the vjp of its step, listed in the sidecar's "
-                            "'derived'")
-        return [recorded[role] for role in roles]
+            what = "the taping twin and the vjp of its step" if events == "step" else "the units of a refined run"
+            raise HawkError(f"{self.path.name}: its build records no derived unit for {missing}, which a run with events={events!r} "
+                            f"takes; the kernel's library must hold {what}, listed in the sidecar's 'derived' (a kernel built "
+                            "with record=True that declares time_step= and a smooth stop rule holds them)")
+        return [recorded[key] for key in wanted]
 
-    def recorded_window(self) -> int:
+    def recorded_window(self, events: str = "step") -> int:
         """The steps between the states a recorded run of this kernel keeps: the window its taping twin was built with, which the
         library takes as the one window of a recorded run."""
-        (twin,) = self._derived_records(self.derived_roles()[:1])
+        (twin,) = self._derived_records(self.derived_roles(events=events)[:1], events)
         return int(twin["window"])
 
-    def derived_units(self, roles, door=None) -> list:
+    def derived_units(self, roles, door=None, events: str = "step") -> list:
         """The units of ``roles`` (words of :meth:`derived_roles`) as ``(door role code, unit loaded through door)`` pairs, in order;
         ``door`` defaults to the door of the load.
 
@@ -238,7 +248,7 @@ class LoadedKernel:
         """
         door = self._door if door is None else door
         return [(_DERIVED_ROLE_CODES[role], _load_unit(door, self.path, record))
-                for role, record in zip(roles, self._derived_records(roles))]
+                for role, record in zip(roles, self._derived_records(roles, events))]
 
     def graph_vjp(self, door=None):
         """The unit, loaded through ``door``, that reverses one launch of this kernel in a recorded graph, from this kernel's own
@@ -250,13 +260,16 @@ class LoadedKernel:
             self._vjps[door] = _load_unit(door, self.path, records[0]) if records else None
         return self._vjps[door]
 
-    def gradient_names(self) -> tuple:
+    def gradient_names(self, events: str = "step") -> tuple:
         """The planes a recorded run's reverse differentiates with respect to: the ``wrt`` of the step vjp's own sidecar that are
-        planes of the kernel."""
-        (record,) = self._derived_records(["step_vjp"])
-        vjp = json.loads((self.path.parent / f"{record['kernel']}.json").read_text())
+        planes of the kernel, and for a refined run those of the vjp of its refine entry too."""
+        records = self._derived_records(["step_vjp", *(["refine_vjp"] if events == "refine" else [])], events)
+        wrt = {}
+        for record in records:
+            vjp = json.loads((self.path.parent / f"{record['kernel']}.json").read_text())
+            wrt |= dict.fromkeys(vjp["derivative"]["wrt"])
         # the start copy of a time plane (a ``wrt`` of a time-stepped kernel) is no plane: its gradient joins the time plane's
-        return tuple(name for name in vjp["derivative"]["wrt"] if name in self._slot_named)
+        return tuple(name for name in wrt if name in self._slot_named)
 
     def _group_members(self, sidecar: dict) -> list:
         """The sidecars of the other units of the segmented dispatch group this unit is a branch of: its other branches and
@@ -736,6 +749,7 @@ class BoundPlan:
         self._store = store
         self._stated = (n_samples, layout)
         self._n = arguments.n_samples
+        self._ranges = ranges
         #: the handles the door made, kept in lists the finalizer frees without holding this object
         self._plans: list = []
         self._planes: list = []
@@ -802,6 +816,22 @@ class BoundPlan:
     def n(self) -> int:
         """The sample count this plan was bound for."""
         return self._n
+
+    @property
+    def partitions(self) -> tuple:
+        """The :class:`~hawk.plans.Partition` values this plan launches over, as they were stated to the library: the whole
+        range as one partition when none was asked for, an explicit list as given, a launch over part of the range
+        as its one partition. A plan made with ``npartitions=`` leaves the cut to the library, which does not report it, so
+        it is refused by name."""
+        from .plans import Partition  # plans imports this module at its top
+
+        if "split_evenly" in self._ranges:
+            raise HawkError(f"{self._kernel.path.name}: this plan was made with npartitions={self._ranges['split_evenly']}, "
+                            "so the library cuts the range and does not report where; state the partitions to read them back")
+        if not self._ranges:
+            return (Partition.whole(self._n),)
+        return tuple(Partition(base, count, self._n)
+                     for base, count in zip(self._ranges["part_base"], self._ranges["part_count"]))
 
     @property
     def planes(self) -> MappingProxyType:
@@ -882,6 +912,28 @@ class BoundPlan:
         tiles = through_door(self._door.launch, self._plan)
         self.settle_counters()
         return tiles
+
+    def entry_reports(self) -> dict:
+        """What the library chose for this plan's device function, as it reported at load: ``regs`` and ``max_threads``
+        (registers per thread, most threads per block), ``persist_regs`` and ``persist_max_threads`` (the same for the persist
+        entry), ``local_bytes`` (spills and stack per thread), ``shared_bytes``, ``const_bytes`` and ``flags`` (the library's
+        entry flags). A host plan, or a kernel with no device function, reports every figure ``0``."""
+        self._check_open()
+        return dict(through_door(self._door.plan_entry_figures, self._plan))
+
+    def set_count(self, count: int) -> None:
+        """Run ``count`` lanes from the next launch on: write it into the count plane of the kernel's prefix lane set
+        (``IndexSet(prefix=True)``), bound by you or made by ``bind(capacity=...)``. The write is ordered with the launches
+        of this plan, so it is legal between replays of a recorded graph, which runs at the count last written.
+
+        ``0`` is legal and runs nothing. A count above the plan's sample count, a kernel with no prefix lane set and a call
+        made while a graph is being recorded are refused by the library's reason.
+        """
+        self._check_open()
+        if isinstance(count, bool) or not isinstance(count, int) or count < 0:
+            raise HawkError(f"{self._kernel.path.name}: set_count takes a whole number of lanes, got {count!r}")
+        _streams().apply(self._door)
+        through_door(self._door.set_count, self._plan, count)
 
     def wait(self) -> None:
         """Return when every launch queued on this plan's door has run; a host launch has run when it returns."""
@@ -1089,7 +1141,7 @@ def _shared_shapes_checked(sidecar: dict, arrays: dict) -> dict:
 
 
 def _refuse_unbound_names(kernel_artifact: LoadedKernel, arrays: dict, declared: set) -> None:
-    """Refuse a bound name the kernel declares no slot for, as eagle's ``bind`` does: a plane passed
+    """Refuse a bound name the kernel declares no slot for, as ``Plan.bind`` does: a plane passed
     under a wrong name is otherwise never written, and its zeros read as a result."""
     unknown = sorted(set(arrays) - declared - _lane_bind.free_labels(kernel_artifact.declared))   # ``<label>=N`` is no plane
     if not unknown:

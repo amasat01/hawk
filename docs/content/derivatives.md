@@ -25,7 +25,7 @@ The reverse derivative is the one mechanism `hawk.reverse` uses, so the two give
 
 ## with_derivative
 
-`hawk.diff.with_derivative(k, wrt=("x",))` is one kernel that computes `k`'s outputs and their forward derivatives along `wrt`, in one launch. Pass `dot_x` (the direction) beside `k`'s own inputs; it writes `k`'s outputs and `dot_<output>`. It is a plain kernel, so it is a step of an `eagle.Graph` builder like any other. A `hawk.steps(k, K)` kernel is refused: take `jvp` of it instead.
+`hawk.diff.with_derivative(k, wrt=("x",))` is one kernel that computes `k`'s outputs and their forward derivatives along `wrt`, in one launch. Pass `dot_x` (the direction) beside `k`'s own inputs; it writes `k`'s outputs and `dot_<output>`. It is a plain kernel, so it is a step of a `hawk.Graph` builder like any other. A `hawk.steps(k, K)` kernel is refused: take `jvp` of it instead.
 
 ## jump=
 

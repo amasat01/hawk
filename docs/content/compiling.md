@@ -71,7 +71,7 @@ Among its members:
 - A forward derivative (`hawk.diff.jvp`, `step_jvp`, `with_derivative`) states `tangent_of`, which maps each tangent plane, inputs
   and outputs alike, to the plane it is the tangent of, e.g. `{"dot_x": "x", "dot_y": "y"}`.
 - A kernel declaring `time_step=` has `refine_planes`: `{"t0": ..., "tau": ...}`, the names of the two extra planes its
-  refine entry reads.
+  refine entry reads, and `time_planes`: `{"plane": ..., "step": ...}`, its time plane and step size.
 - A kernel that runs as several units answers with its first unit. Its `stages` list the others, and each stage
   carries `sidecar`: the document of its own unit.
 
@@ -102,7 +102,7 @@ A wide kernel is placed by the device it is built for; see [wide values](howto_w
 
 `mode="banded"` builds a kernel whose real values carry about double precision on hardware with little or no
 FP64: each value is stored as an 8-byte cell and computed as three single-precision parts. Pack your float64 planes
-with `eagle.banded_pack` before a run and read the results back with `eagle.banded_unpack`. Banded is a device
+with `hawk.banded_pack` before a run and read the results back with `hawk.banded_unpack`. Banded is a device
 feature for GPUs with weak or no FP64; on a CPU use float64. A build with a CPU target is refused.
 
 Values live in the FP32 exponent envelope: a stored value's magnitude is in [2^-94, 2^126). A result outside it is
@@ -128,4 +128,4 @@ time): 512 KB. A kernel past that would fail at launch, so `hawk.build` refuses 
 way out: hold fewer live matrices per lane, build with `linalg_form="team"` (see
 [small linear algebra](linear_algebra)), or use a smaller `n`. The sidecar records the figure as
 `launch.local_bytes`, with `local_source` (how it was measured) and `local_limit`. A launch of `n` threads needs about
-`n * local_bytes` of device memory beside your planes, and eagle refuses a bind that cannot fit it.
+`n * local_bytes` of device memory beside your planes, and the bind is refused when the device cannot fit it; it that cannot fit it.

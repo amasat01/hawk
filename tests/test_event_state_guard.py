@@ -44,4 +44,4 @@ def test_the_guard_reads_the_state_after_the_step():
 
 def test_a_time_free_guard_gets_the_plain_closed_test():
     twin = tape(drop, 4, events="refine")
-    assert twin.name == "drop_tape"
+    assert twin.name == "drop_tape_refine"

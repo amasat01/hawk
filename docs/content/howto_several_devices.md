@@ -1,0 +1,43 @@
+# Run on several devices
+
+One process can drive several GPUs. The array decides where a launch runs, so working on a second device is a matter
+of where you put the arrays and which stream the work is queued on.
+
+## Put the arrays on the device
+
+```python
+import numpy as np
+import hawk
+
+plan = hawk.deploy(step)                      # one plan serves every device
+x0 = hawk.asarray(np.linspace(0.0, 1.0, 1_000_000), device="cuda:0")
+x1 = hawk.asarray(np.linspace(1.0, 2.0, 1_000_000), device="cuda:1")
+
+plan.run(x=x0, ...)                           # runs on device 0
+plan.run(x=x1, ...)                           # runs on device 1
+```
+
+`hawk.device_props("cuda:1")` reports the properties of one device (name, multiprocessor count, memory, the roofline
+ridge), so a script can size each device's share of the work. A launch refuses arrays that live on different devices, and
+names the two.
+
+## Overlap the devices
+
+A launch returns before the device finishes. Queue the work of each device on its own stream and wait for both at the end:
+
+```python
+with hawk.Stream(device="cuda:0") as s0:
+    plan.run(x=x0, ...)
+with hawk.Stream(device="cuda:1") as s1:
+    plan.run(x=x1, ...)
+s0.synchronize()
+s1.synchronize()
+```
+
+The streams page, [Put hawk's work on your stream](howto_streams), covers events and captures.
+
+## One host, one answer
+
+To split one batch, slice it into one piece per device, run the pieces as above, and join the results on the host with
+`hawk.to_numpy`. A reduction over the pieces is a sum of the per-device sums. The slice boundaries decide the order of the
+additions, so keep them fixed if you need the same bits from run to run (see [Determinism](determinism)).

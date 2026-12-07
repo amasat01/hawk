@@ -68,7 +68,7 @@ extent
 contract
   How a sum over lanes is added up: `contract="auto"` (default),
   `"compensated"` (tightest) or `"ordered"` (the same bits on every run).
-  The same three words as `eagle.reduce`. Every sum is within k ULP of the
+  `hawk.reduce` takes `"compensated"` or `"fixed"`. Every sum is within k ULP of the
   exactly rounded sum.
 
 plane
@@ -117,7 +117,7 @@ compile cache
 
 device image
   The compiled GPU code (`DeviceImage`, PTX or SASS) hawk produces for a
-  kernel; eagle launches it.
+  kernel; hawk launches it.
 
 integer plane
   A per-sample plane of 32-bit integers, declared `Int32` (`np.int32`) or

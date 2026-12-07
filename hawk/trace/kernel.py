@@ -524,7 +524,7 @@ def _declarations(fn: Callable[..., Any], kind: Any) -> tuple:
     if "buffer" in params:
         raise HawkError(
             f"kernel {fn.__name__!r}: `buffer` is a reserved parameter name — "
-            "`buffer=` is the keyword a kernel call takes inside an eagle graph "
+            "`buffer=` is the keyword a kernel call takes inside a graph "
             "builder for the array an output is written to; rename the parameter")
     return vocab, scope, own, params
 

@@ -88,8 +88,8 @@ def newton_step(C: Matrix[22, 22], x: Vector[22], f: Vector[22], dx: Mutable[Vec
 Up to `n = 32` a lane holds its matrix itself, one thread per lane. Bigger matrices (up to `4096 x 4096`) use the
 same calls, `m.solve`, `m.lu`, `m.cholesky`, `m.eigh`, `m.lstsq` and the rest, and nothing in the kernel changes. hawk
 splits the launch where such a call sits: a stage before it stores each lane's matrix in scratch, a team of threads
-works one matrix in place, and a stage after reads the answer back. eagle owns the scratch and launches the stages in
-order, in one captured graph, so run these kernels through `eagle.deploy(...).run` or `.bind`.
+works one matrix in place, and a stage after reads the answer back. hawk owns the scratch and launches the stages in
+order, in one captured graph, so run these kernels through `hawk.deploy(...).run` or `.bind`.
 
 ```python
 @hawk.kernel

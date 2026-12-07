@@ -242,6 +242,13 @@ class Maker:
         """A zeroed array of ``shape`` and ``dtype`` (a sidecar word) in this place's memory."""
         return self._made(shape, dlpack_dtype(dtype))
 
+    def pinned(self, shape, dtype: str):
+        """A zeroed array of ``shape`` and ``dtype`` in page-locked host memory of this device's context, as a NumPy array. A
+        host-only context refuses it by the library's reason."""
+        plane = self.door.plane_new([int(n) for n in shape], *dlpack_dtype(dtype), kind=_aerie.EG_MEM_PINNED,
+                                    flags=_aerie.EG_PLANE_ZERO, device=self.device[1])
+        return read(self.door, plane, HOST)
+
     def like(self, array):
         """A zeroed array of the shape and dtype of ``array``, read from the layout its DLPack states."""
         stated = layout(self.door, array)
@@ -293,9 +300,14 @@ def to_host(array):
         door.plane_free(source)
 
 
+def maker_of(target: str, ordinal: int) -> Maker:
+    """The maker of the memory of device ``ordinal`` of the backend serving ``target``."""
+    door = open_door(target, ordinal)
+    info = door.ctx_info()
+    return Maker(door, (info["device_type"], info["device"]))
+
+
 def to_device(array, target: str, ordinal: int):
     """The NumPy array ``array`` copied into the memory of device ``ordinal`` of the backend serving ``target``, as the object that
     exports it (an array library reads it with its ``from_dlpack``)."""
-    door = open_door(target, ordinal)
-    info = door.ctx_info()
-    return Maker(door, (info["device_type"], info["device"])).copy_of(array)
+    return maker_of(target, ordinal).copy_of(array)

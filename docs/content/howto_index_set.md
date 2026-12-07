@@ -18,7 +18,7 @@ def miss(lane: Grid["pair"], pos: Table["node"], d: Mutable[hawk.Scalar], rs: Mu
     hawk.scatter(rs)[j] += t           # a keyed sum over the listed pairs only
 ```
 
-Bind two extra planes next to your own: `active_map` (the lane ids) and `active_count` (a one-element `uint32`). The names are the ones `eagle.ActiveSet` already fills, so a map it built feeds the same kernel. Every id must be in `[0, extent)` and listed once; the bind refuses the first one that is not and names its position. The check runs at bind. If you rewrite a bound map in place afterwards, its contents are your contract until you run `eagle.check_index_set(map, count, extent)`; a captured graph replays without checking. The extent is the size of the dense space, here `pair=N * (N - 1) // 2`.
+Bind two extra planes next to your own: `active_map` (the lane ids) and `active_count` (a one-element `uint32`). The names are the ones `hawk.ActiveSet` already fills, so a map it built feeds the same kernel. Every id must be in `[0, extent)` and listed once; the bind refuses the first one that is not and names its position. The check runs at bind. If you rewrite a bound map in place afterwards, its contents are your contract: nothing checks them again, and a captured graph replays without checking. The extent is the size of the dense space, here `pair=N * (N - 1) // 2`.
 
 ```python
 hawk.run(hawk.load(directory, "miss"), pos=pos, d=d, rs=rs, pair=n_pairs,
@@ -45,7 +45,7 @@ BATCH = Kind("batch", lanes=IndexSet(prefix=True))
 
 - Sums, keyed sums and `vjp` cover the live lanes only. Lanes past the count are not touched: their outputs keep the
   values they held.
-- Bind at the largest size. A count above it is refused at bind. Under eagle, `bind(..., capacity=n_max)` makes the
+- Bind at the largest size. A count above it is refused at bind. `plan.bind(..., capacity=n_max)` makes the
   count plane and `set_count(m)` changes it between replays.
 - Writing the count plane directly, without `set_count`, is your contract: nothing then checks the count.
 

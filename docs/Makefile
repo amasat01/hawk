@@ -76,7 +76,7 @@ nbcheck-hosted:
 nbcheck-floor:
 	python -m raptor_docs.nb hosted --python $(NBH_PYTHON) --lock floor --repos hawk --hawk $(abspath ..) $(NBH_ARGS)
 
-# The GPU runtime's lock (CUDA 12 builds: see the header of raptor_docs/nb/hosted_env/colab-gpu.txt): eagle's CUDA plugin is built for
+# The GPU runtime's lock (CUDA 12 builds: see the header of raptor_docs/nb/hosted_env/colab-gpu.txt): the CUDA backend is built for
 # NBH_GPU_ARCH, the GPU-only notebooks run too, on GPU NBH_GPU_INDEX, under the flock file NBH_GPU_LOCK if set. Needs ~5 GB free.
 NBH_GPU_ARCH  ?= 61
 NBH_GPU_INDEX ?= 1

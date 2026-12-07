@@ -3,13 +3,15 @@
 **Time:** ~2 min &middot; **You need:** a terminal and `pip`
 
 ```bash
-pip install raptor-hawk raptor-eagle matplotlib             # CPU, no extras (eagle and matplotlib: the tutorials import them)
-pip install "raptor-hawk[cuda,cuda12]" "raptor-eagle[cuda12]"    # GPU route; [cuda,cuda13] and [cuda13] for CUDA 13
+pip install raptor-hawk matplotlib             # CPU, no extras (matplotlib: the tutorials import it)
+pip install "raptor-hawk[cuda,cuda12]"    # GPU route; [cuda,cuda13] for CUDA 13
 ```
 
-Linux x86_64 or aarch64, or macOS arm64 (with Homebrew's LLVM clang: `brew install llvm` and `export HAWK_CXX=$(brew --prefix llvm)/bin/clang++`; Apple's clang 15 does not accept C++23 yet), CPython 3.9-3.15 (including free-threaded 3.14t and 3.15t), and on Linux a host `g++` 11 or newer (check with `g++ --version`). `raptor-hawk` pulls
-in the compiled libraries that build your kernels, as two more wheels: `raptor-aerie` (the module hawk talks to them
-through) and `raptor-aerie-cpu` (the host backend). The `cuda` extra adds `raptor-aerie-cuda`, the GPU backend. Each
+Linux x86_64 or aarch64, or macOS arm64 (with Homebrew's LLVM clang: `brew install llvm` and `export HAWK_CXX=$(brew --prefix llvm)/bin/clang++`; Apple's clang 15 does not accept C++23 yet), CPython 3.12-3.15 (including free-threaded 3.14t and 3.15t), and on Linux a host `g++` 11 or newer (check with `g++ --version`). `raptor-hawk` pulls
+in the compiled backend libraries that build and run your kernels, as two more wheels: `raptor-aerie` (the module hawk talks to them
+through) and `raptor-aerie-cpu` (the host backend). The `cuda` extra adds `raptor-aerie-cuda`, the GPU backend. hawk finds a library in
+the folder its distribution declares under the entry-point group `hawk.backends`, and in the folders of `HAWK_BACKEND_PATH`; hawk is the only Python
+package you import, and the libraries have no Python surface. Each
 library carries the headers it compiles against, so there is no source checkout to make. No
 `nvcc` or CUDA toolkit is needed.
 
@@ -18,18 +20,17 @@ library carries the headers it compiles against, so there is no source checkout 
 `raptor-hawk[cuda12]` pulls `cuda-bindings` 12, `nvidia-cuda-nvrtc-cu12` and
 `nvidia-cuda-cccl-cu12`; `raptor-hawk[cuda13]` pulls `cuda-bindings` 13,
 `nvidia-cuda-nvrtc` 13 and `nvidia-cuda-cccl` 13 (CUDA 13's wheels have no `-cu13`
-suffix); `raptor-eagle[cuda12]` / `[cuda13]` pull CuPy (`cupy-cuda12x` /
+suffix); the same extras pull CuPy (`cupy-cuda12x` /
 `cupy-cuda13x`, with the CUDA headers CuPy compiles against). Without an extra pip installs no NVIDIA package: you get the CPU route, or the GPU route through a CUDA setup you already have. Pick the extra
 matching the CUDA version your driver reports (`nvidia-smi`, top right).
 ```
 
-**Platforms:** the wheels are Linux x86_64 and aarch64 and macOS arm64 (CPython 3.9–3.15, including free-threaded 3.14t and 3.15t; the exact versions are in `pyproject.toml`). The GPUs and CPUs hawk + eagle are measured on are listed on [eagle's performance page](https://amasat01.github.io/eagle/content/performance.html). There are no wheels for Windows, and WSL2 is untested. On free-threaded 3.14t and 3.15t, `hawk` runs GIL-free.
+**Platforms:** the wheels are Linux x86_64 and aarch64 and macOS arm64 (CPython 3.12–3.15, including free-threaded 3.14t and 3.15t; the exact versions are in `pyproject.toml`). The GPUs and CPUs hawk + eagle are measured on are listed on [eagle's performance page](https://amasat01.github.io/eagle/content/performance.html). There are no wheels for Windows, and WSL2 is untested. On free-threaded 3.14t and 3.15t, `hawk` runs GIL-free.
 
 To build from source, and for the supported-version table, see [build from source](https://amasat01.github.io/build_from_source.html).
 
-To *run* a kernel on a GPU you also install eagle, which launches what hawk
-compiles: see [eagle's installation page](https://amasat01.github.io/eagle/content/userguide/installation.html)
-(its Python package is `raptor-eagle`). What it buys you depends on what
+To *run* a kernel on a GPU you install the `cuda` extra: hawk compiles and launches it through
+the device backend. What it buys you depends on what
 the *machine* has, and on which extra you ask pip for:
 
 - **CPU-only, no GPU anywhere** — see [](project:#cpu-only) right below.
@@ -37,7 +38,7 @@ the *machine* has, and on which extra you ask pip for:
   more than this and a host C++ compiler.
 - **With a GPU** — see [](project:#with-a-gpu) below. Compiling
   and running a *device* artifact additionally needs a GPU driver and the
-  `[cuda12]` / `[cuda13]` extras, and `eagle` to launch it.
+  `[cuda12]` / `[cuda13]` extras.
 
 Verify the install itself either way:
 
@@ -50,12 +51,12 @@ print(hawk.__version__)
 ## CPU-only: no GPU at all
 
 Nothing about authoring, compiling for the **host**, or running through
-`hawk.runtime` needs a GPU, a driver, NVRTC, `nvcc`, or `eagle` — only
+`hawk.runtime` needs a GPU, a driver, NVRTC, `nvcc`, — only
 `pip install raptor-hawk` (see above) and a host C++ compiler.
 `hawk.artifact.build(kernel, dir, targets=("host",))` compiles the host
 target alone (the default is every target the installed libraries serve; naming `"host"` is what skips
 the GPU side entirely), and `hawk.load`/`hawk.run` execute it directly
-— no `eagle` import anywhere on that path, exactly as
+— nothing else is imported on that path, exactly as
 [Your first kernel](tutorials/01_your_first_kernel)'s host cell shows.
 Calling the kernel, `k(...)`, builds it on first use and runs it in one step; the other notebooks do that.
 
@@ -63,7 +64,7 @@ Calling the kernel, `k(...)`, builds it on first use and runs it in one step; th
 ## With a GPU (no `nvcc` needed)
 
 ```bash
-pip install "raptor-hawk[cuda,cuda12]" "raptor-eagle[cuda12]"    # or [cuda,cuda13] and [cuda13]
+pip install "raptor-hawk[cuda,cuda12]"    # or [cuda,cuda13]
 ```
 
 Compiling a device artifact needs a GPU driver and the device
@@ -72,13 +73,11 @@ toolchain the `cuda` library finds on the machine: `nvcc` if it is there, otherw
 refused. `nvcc` is found from `HAWK_NVCC`, else `nvcc` on `PATH`, and it compiles with the host compiler named by
 `HAWK_NVCC_CCBIN`, `CUDAHOSTCXX` or `CXX`, else `g++` on `PATH`. The device architecture is the one of the GPU that is
 running; `HAWK_CUDA_ARCH` (for example `sm_80`) pins another. There is no
-`aether`/`eagle` source checkout to make: the library carries what it compiles
+source checkout to make: the library carries what it compiles
 against. `hawk.targets.buildable("cuda")` says whether the library finds its tools, and
 `hawk.targets.machine("cuda")` says what it found (see [Compiling](compiling)).
 
-That compiles a device artifact. To *run* one, you also need `eagle`
-installed (see [eagle's installation page](https://amasat01.github.io/eagle/content/userguide/installation.html)) — hawk compiles it, eagle
-launches it.
+That compiles a device artifact; `hawk.deploy` runs it on the arrays you hand it.
 
 ## Building from source (development)
 
@@ -87,7 +86,7 @@ To work on hawk itself, build it from a clone: see
 
 ## Requirements
 
-- Python 3.9 or newer (CPython 3.9–3.15, including free-threaded 3.14t and 3.15t).
+- Python 3.9 or newer (CPython 3.12–3.15, including free-threaded 3.14t and 3.15t).
 - CUDA 12.6 or newer for the device target (the toolkit each performance card was measured with is recorded in the card).
 - A CUDA-capable GPU is **optional** for authoring and host execution; it is
   required only to compile and run a kernel's device target.
@@ -193,7 +192,7 @@ does too. `-fno-thread-jumps` keeps GCC from copying the call onto
 conditional paths, which would keep the loop scalar. For results
 bit-identical to libm, request `native`, as on x86-64.
 
-**What is vectorised.** Threading is eagle's (its OpenMP host team splits the
+**What is vectorised.** Threading is the host team's (its OpenMP team splits the
 samples into tiles). Within a tile, a `sample_local` kernel's per-sample loop is
 written so the compiler can vectorise across samples: a 32-bit `aether::offset_t`
 loop index, a byte-wide `terminated` mask, and an annotation that iterations are
@@ -204,7 +203,7 @@ samples per vector, holding every float64 value in eight registers and spilling
 them, where a float64-wide guard keeps it at 8 samples per zmm register.
 
 Under an active set (`Guard(active_set=True)`) the loop stops at the live count
-as its bound. When a tile's index map is the identity, as it is after eagle's
+as its bound. When a tile's index map is the identity, as it is after the
 physical reorder, the tile runs the same contiguous, vectorisable loop. Any
 other map runs the map loop, whose loads are gathers that the compiler may
 leave scalar.

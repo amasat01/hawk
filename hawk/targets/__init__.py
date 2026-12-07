@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from .. import backends
 from ..errors import HawkError
 
-#: How eagle enters a built kernel (the manifest's ``exec_targets`` words).
+#: How the backend library enters a built kernel (the manifest's ``exec_targets`` words).
 ENTRY_KINDS = ("device", "host")
 
 
@@ -23,7 +23,7 @@ ENTRY_KINDS = ("device", "host")
 class Target:
     """One served target: ``id``, ``backend`` (the name of the backend that serves it), ``request`` (how the lowering request
     spells it), ``about`` (what it builds, in words), ``device`` (built for a device) and ``entry`` (``"host"`` or ``"device"``:
-    how eagle enters it), ``format`` (the manifest's word for its compiled object)."""
+    how the library enters it), ``format`` (the manifest's word for its compiled object)."""
 
     id: str
     backend: str
@@ -36,7 +36,7 @@ class Target:
 
     @property
     def host_entry(self) -> bool:
-        """Whether eagle enters a host symbol of it."""
+        """Whether the library enters a host symbol of it."""
         return self.entry == "host"
 
 
@@ -78,7 +78,7 @@ DEFAULT_TARGETS = _Default()
 
 
 def host_target() -> Target:
-    """The target whose backend links the library of a build: the first served target that eagle enters as a host symbol."""
+    """The target whose backend links the library of a build: the first served target that the library enters as a host symbol."""
     for target in TARGETS.values():
         if target.host_entry:
             return target

@@ -141,7 +141,7 @@ def test_a_horizon_on_the_grid_stops_at_its_step(built):
     h, m = _grid()
     assert len(h) == 1194
     T = m * h
-    refine = _run(built, "horizon_tape", h, T)
+    refine = _run(built, "horizon_tape_refine", h, T)
     np.testing.assert_array_equal(refine, m)
     # the same twin build under events="step": the kernel's own strict test
     step_root = built.parent / "closed_stop_step"

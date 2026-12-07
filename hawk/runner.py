@@ -11,8 +11,8 @@ over one namespace of planes: a name is one plane in every plan that declares it
 
 A run can be recorded (``record=True``) and reversed (:func:`hawk.reverse`): the library keeps the states the reverse
 needs and runs the vjp of the step backwards over them. The taping twin and the vjp of the step are units of the kernel's own
-library, named by the ``derived`` records of its sidecar (:func:`hawk.deploy` with ``record=True`` builds them). Not offered yet:
-``events="refine"``.
+library, named by the ``derived`` records of its sidecar (:func:`hawk.deploy` with ``record=True`` builds them). ``events="refine"`` locates each
+stop inside its stop step (:class:`Runner` ``t_stop`` and ``event_status``).
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ import weakref
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from types import MappingProxyType
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 import _aerie
 
@@ -35,6 +35,10 @@ from .runtime import BoundPlan, LoadedKernel, through_door
 from .trace import Kernel
 
 __all__ = ["ActiveSet", "GradientReport", "Gradients", "RunRecord", "RunReport", "Runner", "SimResult", "simulate", "until_done"]
+
+#: The door's words for where a stop is taken, and for a sample with no crossing in its stop step.
+_EVENTS = MappingProxyType({"step": _aerie.EG_EVENTS_STEP, "refine": _aerie.EG_EVENTS_REFINE})
+_ON_NO_EVENT = MappingProxyType({"raise": _aerie.EG_NO_EVENT_REFUSE, "zero": _aerie.EG_NO_EVENT_ZERO})
 
 #: The door's choice of how a recorded run is reversed, by the word the caller states.
 _STEPS_REVERSE = MappingProxyType({"per_step": _aerie.EG_STEPS_REVERSE_PER_STEP,
@@ -135,7 +139,9 @@ class RunReport:
 
     ``n`` samples, ``finished`` of them done, ``launches`` of the loop and ``steps`` the loop ran (``exact_steps``: the
     count is exact), the ``compactions`` and ``reorders`` of the set, the samples ``mapped`` over all launches, ``done``
-    (every sample finished) and the wall clock ``wall_s`` of the call.
+    (every sample finished) and the wall clock ``wall_s`` of the call. ``build_s`` is the seconds the library spent building
+    what the loop needed, ``slot_fill`` the share of launch slots that held a live sample, and ``mode`` the loop's kind as the
+    library numbers it (the same number :meth:`Runner.figures` states).
     """
 
     n: int
@@ -148,6 +154,9 @@ class RunReport:
     done: bool
     exact_steps: bool
     wall_s: float
+    build_s: float
+    slot_fill: float
+    mode: int
 
 
 class GradientReport(NamedTuple):
@@ -227,11 +236,12 @@ class Runner:
 
     def __init__(self, plans: list[Plan], bounds: list[BoundPlan], max_steps: int, active: ActiveSet | None, *,
                  layout: str | None = None, record: bool = False, window: int | None = None,
-                 memory_budget: int | None = None, steps_reverse: str = "per_step", step_graphs=()) -> None:
+                 memory_budget: int | None = None, steps_reverse: str = "per_step", events: str = "step",
+                 on_no_event: str = "raise", step_graphs=()) -> None:
         """Make the library's runner over ``bounds``, the plans of one step in order, bound from ``plans``; ``layout`` is the
-        call's, which a reverse reads its planes by; ``record``, ``window``, ``memory_budget`` and ``steps_reverse`` are those
-        of :func:`until_done`. ``step_graphs`` are pairs of a built :class:`~hawk.graph.Graph` and the count of plans it runs
-        after, in the order written: the library runs each once per step at that place."""
+        call's, which a reverse reads its planes by; ``record``, ``window``, ``memory_budget``, ``steps_reverse``, ``events`` and
+        ``on_no_event`` are those of :func:`until_done`. ``step_graphs`` are pairs of a built :class:`~hawk.graph.Graph` and the
+        count of plans it runs after, in the order written: the library runs each once per step at that place."""
         self._plans = plans
         self._bounds = bounds
         self._layout = layout
@@ -248,18 +258,25 @@ class Runner:
                 options["reorder_theta"] = float(active.reorder)
         if record:
             options["flags"] = options.get("flags", 0) | _aerie.EG_RUN_RECORD
+        refine = events == "refine"
+        if refine:
+            options["events"] = _EVENTS[events]
+            options["on_no_event"] = _ON_NO_EVENT[on_no_event]
         options["window"] = window or 0
         options["memory_budget"] = memory_budget or 0
         options["steps_reverse"] = _STEPS_REVERSE[steps_reverse]
         #: the derived units a recording takes, held for as long as the runner lives
         self._derived = []
-        if record:
+        if record or refine:
             kernel = plans[0].kernel
-            self._derived = kernel.derived_units(kernel.derived_roles(steps_reverse), self._door)
-            options["window"] = window or kernel.recorded_window()   # the twin keeps the window it was built with
+            roles = kernel.derived_roles(steps_reverse, events, record)
+            self._derived = kernel.derived_units(roles, self._door, events)
+            if record:   # the twin keeps the window it was built with
+                options["window"] = window or kernel.recorded_window(events)
             options["derived_roles"] = [role for role, _ in self._derived]
             options["derived_units"] = [unit for _, unit in self._derived]
         self._recorded = record
+        self._refined = refine
         #: the graphs of the step, kept for as long as the library's runner names them
         self._step_graphs = [graph for graph, _ in step_graphs]
         if any(graph._door is not self._door for graph in self._step_graphs):
@@ -303,7 +320,8 @@ class Runner:
         return RunReport(n=report["n"], finished=report["finished"], launches=report["launches"], steps=report["steps"],
                          compactions=report["compactions"], reorders=report["reorders"], mapped=report["mapped"],
                          done=bool(report["flags"] & _aerie.EG_REPORT_DONE),
-                         exact_steps=bool(report["flags"] & _aerie.EG_REPORT_EXACT_STEPS), wall_s=wall)
+                         exact_steps=bool(report["flags"] & _aerie.EG_REPORT_EXACT_STEPS), wall_s=wall,
+                         build_s=report["build_s"], slot_fill=report["slot_fill"], mode=report["mode"])
 
     def reset(self) -> None:
         """Put the loop back as the library made it: the done mask and the counters cleared, every sample live. The caller rewrites
@@ -314,9 +332,91 @@ class Runner:
         self._counted = [{"finished": 0, "steps": None, "mix": ()} for _ in self._bounds]
 
     def figures(self) -> dict:
-        """The library's figures of the loop: its ``mode`` and, where the loop has one, the launch it resolved."""
+        """The library's figures of the loop as a dict: its ``mode``, the launch it resolved (``block``, ``chunk``, ``grid``;
+        ``-1`` where the loop has none), and for a reverse its ``steps_reverse`` choice, ``reverse_passes`` and
+        ``reverse_bitwise``. This is the one read-back of the loop's policy."""
         self._check_open("figures")
         return through_door(self._door.runner_figures, self._handle)
+
+    def t_stop(self):
+        """The time each sample stopped at, located inside its stop step, as an array of the time plane's type in the runner's
+        memory: the last run's, of a runner made with ``events="refine"``."""
+        return self._event_results(("t_stop",))[0]
+
+    def event_status(self):
+        """How each sample's stop was located, as an ``int8`` array in the runner's memory: ``1`` found inside its stop step, ``2``
+        at the step's end, ``3`` no crossing in the stop step (a run that takes ``on_no_event="zero"`` keeps its stepped stop).
+        The last run's, of a runner made with ``events="refine"``."""
+        return self._event_results(("status",))[0]
+
+    def _event_results(self, which: tuple) -> list:
+        """The arrays the library writes for the last refined run, one per name of ``which`` (``"t_stop"``, ``"status"``)."""
+        self._check_open("t_stop" if which == ("t_stop",) else "event_status")
+        if not self._refined:
+            raise HawkError("Runner.t_stop and Runner.event_status read a refined run; make the runner with events='refine'")
+        template = self.planes[self._plans[0].kernel.sidecar["time_planes"]["plane"]]
+        place = _place.Maker(self._door, _place.device_of(template), template)
+        made = {"t_stop": place.like(template), "status": place.zeros(template.shape[-1:], "int8")}
+        wrapped = [through_door(_place.wrap, self._door, made[name]) for name in ("t_stop", "status")]
+        try:
+            through_door(self._door.run_events, self._handle, *wrapped)
+        finally:
+            for plane in wrapped:
+                self._door.plane_free(plane)
+        return [made[name] for name in which]
+
+    def _sample_order(self):
+        """The runner's permutation as an int32 array in its memory: entry ``j`` is the sample now at place ``j``, the identity for
+        a runner that never reordered."""
+        self._check_open("permuted")
+        template = next(iter(self.planes.values()))
+        place = _place.Maker(self._door, _place.device_of(template), template)
+        order = place.zeros((self._bounds[0].n,), "int32")
+        wrapped = through_door(_place.wrap, self._door, order)
+        try:
+            through_door(self._door.runner_order, self._handle, wrapped)
+        finally:
+            self._door.plane_free(wrapped)
+        return order
+
+    @property
+    def permuted(self) -> bool:
+        """Whether a reordering active set has moved the samples: the planes are then in the library's order, which
+        :meth:`in_sample_order` reads back."""
+        import numpy as np
+
+        order = np.asarray(numpy_tree(self._sample_order()))
+        return bool((order != np.arange(order.size)).any())
+
+    def in_sample_order(self, name: str):
+        """A copy of the plane ``name`` with its samples in the order they were bound, whatever a reordering active set did to
+        the runner's own planes. The permutation is the library's (:meth:`permuted`); the gather is :func:`hawk.sort` of it and
+        :func:`hawk.reorder`."""
+        from .collectives import reorder, sort
+
+        order = self._sample_order()
+        inverse, _ = sort(order, bound=self._bounds[0].n)
+        kept = self._place_like(self.planes[name])
+        reorder([kept], inverse)
+        return kept
+
+    def _place_like(self, array):
+        """A copy of ``array`` in its own memory."""
+        template = array
+        place = _place.Maker(self._door, _place.device_of(template), template)
+        made = place.like(template)
+        from .collectives import copy
+
+        copy(template, made)
+        return made
+
+    @property
+    def pipeline(self):
+        """The loop the library captured for this runner as a :class:`hawk.Graph` that can be launched again."""
+        from .graph import Graph  # graph imports this module
+
+        self._check_open("pipeline")
+        return Graph.from_handle(self._door, through_door(self._door.runner_graph, self._handle))
 
     @property
     def record(self) -> RunRecord | None:
@@ -340,7 +440,8 @@ class Runner:
         import numpy as np
 
         kernel = self._plans[0].kernel
-        names = kernel.gradient_names()
+        events = "refine" if self._refined else "step"
+        names = kernel.gradient_names(events)
         roles = {name: role for role, name in kernel.bind_spec}
         given = self.planes
         unknown = sorted((set(cotangents) | set(names)) - set(roles))
@@ -431,11 +532,12 @@ def _split_model(model) -> tuple:
     return groups, kernels
 
 
-def _plans_of(kernels: list, record: bool = False, window: int | None = None) -> list[Plan]:
+def _plans_of(kernels: list, record: bool = False, window: int | None = None, refine: bool = False) -> list[Plan]:
     """The plans of ``kernels`` in order: a :class:`~hawk.plans.Plan` as it is, a kernel deployed with the others in one
-    bundle (recordable, with ``window`` steps, when ``record``)."""
+    bundle (recordable, with ``window`` steps, when ``record``; with the units of a refined run when ``refine``)."""
     unbuilt = [item for item in kernels if not isinstance(item, Plan)]
-    deployed = iter(deploy(unbuilt, record=record, window=window if record else None) if unbuilt else ())
+    options = {"refine": True} if refine else {}
+    deployed = iter(deploy(unbuilt, record=record, window=window if record else None, **options) if unbuilt else ())
     return [item if isinstance(item, Plan) else next(deployed) for item in kernels]
 
 
@@ -515,9 +617,21 @@ def _recording_options(record, window, memory_budget, steps_reverse) -> None:
         raise HawkError(f"steps_reverse= is one of {sorted(_STEPS_REVERSE)}, got {steps_reverse!r}")
 
 
+def _event_options(events, on_no_event) -> None:
+    """Refuse by name an ``events=`` or ``on_no_event=`` that is not a word the library takes, and ``on_no_event`` without
+    ``events="refine"``, which has no crossing to miss."""
+    if events not in _EVENTS:
+        raise HawkError(f"events= is one of {sorted(_EVENTS)}, got {events!r}")
+    if on_no_event not in _ON_NO_EVENT:
+        raise HawkError(f"on_no_event= is one of {sorted(_ON_NO_EVENT)}, got {on_no_event!r}")
+    if on_no_event != "raise" and events != "refine":
+        raise HawkError("on_no_event= applies to events='refine' only")
+
+
 def until_done(model, *, max_steps: int, active: ActiveSet | None = None, n_samples: int | None = None,
                layout: str | None = None, record: bool = False, window: int | None = None,
-               memory_budget: int | None = None, steps_reverse: str = "per_step", **planes) -> Runner:
+               memory_budget: int | None = None, steps_reverse: str = "per_step", events: str = "step",
+               on_no_event: str = "raise", **planes) -> Runner:
     """Bind ``model`` and make the loop that runs it until every sample is done; ``.run()`` of the result runs it.
 
     ``model`` is a plan, a kernel, a bound :func:`hawk.host_step` or a built :class:`hawk.Graph`, alone or in any iterable of them
@@ -533,17 +647,27 @@ def until_done(model, *, max_steps: int, active: ActiveSet | None = None, n_samp
     the record may hold (``None``: the library's choice), over which the reverse runs the samples in passes; both are refused
     without ``record``. ``steps_reverse`` is ``"per_step"``, ``"fused"`` (one K-step unit for K steps, for a kernel taking a fixed
     K, built with window K) or ``"auto"`` (the library picks from the kernel's measured table).
+
+    ``events="refine"`` locates each stop inside its stop step instead of at the step (for a kernel that declares
+    ``time_step=`` and stops on a smooth crossing, built with ``hawk.deploy(..., record=True, refine=True)``; a kernel passed
+    here is deployed so): the time
+    plane of a finished sample holds the located stop time, :meth:`Runner.t_stop` and :meth:`Runner.event_status` read it, and a
+    recorded run reverses through it. ``on_no_event`` says what a sample with no crossing in its stop step does: ``"raise"`` refuses
+    the run by name, ``"zero"`` keeps the stepped stop with no event sensitivity. The step must be one kernel, built with
+    ``steps=1``.
     """
     _recording_options(record, window, memory_budget, steps_reverse)
+    _event_options(events, on_no_event)
+    refine = events == "refine"
     if active is not None and (active.mask is not None or active.positions is not None):
         raise HawkError("until_done: a runner makes its own active set; pass ActiveSet(every=, reorder=), or bind "
                         "ActiveSet(mask=...).planes(kernel) to a plain plan")
     groups, kernels = _split_model(model)
-    plans = _plans_of(kernels, record, window)
+    plans = _plans_of(kernels, record or refine, window, refine)
     bounds = _bind_model(plans, planes, n_samples, layout)
     try:
         return Runner(plans, bounds, max_steps, active, layout=layout, record=record, window=window,
-                      memory_budget=memory_budget, steps_reverse=steps_reverse,
+                      memory_budget=memory_budget, steps_reverse=steps_reverse, events=events, on_no_event=on_no_event,
                       step_graphs=_step_graphs(groups, record, bounds) if groups else ())
     except BaseException:
         for bound in bounds:
@@ -552,7 +676,7 @@ def until_done(model, *, max_steps: int, active: ActiveSet | None = None, n_samp
 
 
 #: The names a result states itself; a state plane of one of them is reached through ``state``.
-_RESULT_FIELDS = ("state", "report", "record", "n", "finished", "done", "steps", "status", "wall_s")
+_RESULT_FIELDS = ("state", "report", "record", "history", "t_stop", "event_status", "n", "finished", "done", "steps", "status", "wall_s")
 
 
 @dataclass(frozen=True)
@@ -562,12 +686,17 @@ class SimResult:
     A state plane is an attribute of the result by its name (``result.x``) and an item of ``state``. ``finished`` samples
     of ``n``, ``steps`` the loop ran, ``wall_s`` seconds; ``status`` is ``"done"``, or ``"max_steps"`` when the cap is
     reached first (a result, not an error). ``record`` is the :class:`RunRecord` of a run made with ``record=True``, else
-    ``None``.
+    ``None``. ``history`` is, for a run made with ``history=``, the state planes as ``(rows, ...)`` arrays by name: row 0 is
+    the start and row ``i`` the state after ``i * stride`` steps; else ``None``. ``t_stop`` and ``event_status`` are, for a run
+    made with ``events="refine"``, what :meth:`Runner.t_stop` and :meth:`Runner.event_status` read; else ``None``.
     """
 
     state: dict
     report: RunReport
     record: RunRecord | None = None
+    history: dict | None = None
+    t_stop: Any = None
+    event_status: Any = None
 
     def __getattr__(self, name: str):
         """A state plane by its name."""
@@ -580,7 +709,8 @@ class SimResult:
         """This result with its state arrays as ``returns`` states: ``"numpy"`` gives NumPy arrays (as :func:`hawk.to_numpy`
         does), ``None`` keeps them as they are."""
         check_returns(returns)
-        return self if returns is None else replace(self, state=numpy_tree(self.state))
+        return self if returns is None else replace(self, state=numpy_tree(self.state), t_stop=numpy_tree(self.t_stop),
+                                                    event_status=numpy_tree(self.event_status))
 
     @property
     def n(self) -> int:
@@ -613,24 +743,77 @@ class SimResult:
         return self.report.wall_s
 
 
+def _history_stride(history, record, active, events) -> int:
+    """``history`` as the row stride in steps (``0``: no history), refusing a stride that is no whole number of at least one
+    and the options a loop of single-step runs cannot honour."""
+    if history is False or history is None:
+        return 0
+    stride = 1 if history is True else history
+    if isinstance(stride, bool) or not isinstance(stride, int) or stride < 1:
+        raise HawkError(f"history= is True or a step interval of at least 1, got {history!r}")
+    if record or events != "step" or (active is not None and active.reorder is not None):
+        raise HawkError("history= runs one step per launch and keeps the state in place, so it cannot be combined with "
+                        "record=, events= or an active set that reorders")
+    return stride
+
+
+def _run_history(runner: Runner, max_steps: int, stride: int) -> tuple[RunReport, dict]:
+    """Run ``runner``, built to take one step per run, until it is done or ``max_steps`` are taken, copying the state planes
+    after every ``stride``-th step into ``(rows, ...)`` arrays. A sample that finished keeps its state in the rows; once the
+    run is over the rows left repeat the final state. The report is the last run's, with the steps and seconds summed."""
+    import numpy as np
+
+    bound = runner.planes
+    names = [name for name in runner.outputs if name in bound]
+    rows = max_steps // stride + 1
+    history = {}
+
+    def keep(row: int) -> None:
+        for name in names:
+            current = np.asarray(numpy_tree(bound[name]))
+            history.setdefault(name, np.zeros((rows, *current.shape), dtype=current.dtype))[row] = current
+
+    keep(0)
+    steps, wall = 0, 0.0
+    while steps < max_steps:
+        report = runner.run()
+        steps += report.steps
+        wall += report.wall_s
+        if steps % stride == 0 and steps // stride < rows:
+            keep(steps // stride)
+        if report.done or not report.steps:
+            break
+    for row in range(steps // stride + 1, rows):
+        keep(row)
+    return replace(report, steps=steps, wall_s=wall), history
+
+
 def simulate(model, *, max_steps: int, active: ActiveSet | None = None, n_samples: int | None = None,
              layout: str | None = None, record: bool = False, window: int | None = None,
-             memory_budget: int | None = None, steps_reverse: str = "per_step", returns: str | None = None,
-             **planes) -> SimResult:
+             memory_budget: int | None = None, steps_reverse: str = "per_step", history: bool | int = False,
+             events: str = "step", on_no_event: str = "raise", returns: str | None = None, **planes) -> SimResult:
     """Run ``model`` until every sample is done or ``max_steps`` is reached and return the state.
 
     The model, the planes, ``active`` and the recording options are those of :func:`until_done`. The state is every output
     plane of the model, the caller's own array where it bound one and a zeroed one where it left one out. With
     ``record=True`` the result's ``record`` goes to :func:`hawk.reverse` and keeps the library's runner alive until the
     result is collected. ``returns="numpy"`` hands the state back as NumPy arrays (:meth:`SimResult.returned`).
+
+    ``history=True`` (or a step interval ``k``) keeps the state after every step (every ``k``-th) in ``result.history``;
+    the model then takes one step per launch (a kernel built with ``steps=1``), and the run is refused together with
+    ``record=`` and a reordering active set. ``events="refine"`` locates each stop inside its stop step (see
+    :func:`until_done`); the result's ``t_stop`` and ``event_status`` are then set.
     """
     check_returns(returns)
-    runner = until_done(model, max_steps=max_steps, active=active, n_samples=n_samples, layout=layout, record=record,
-                        window=window, memory_budget=memory_budget, steps_reverse=steps_reverse, **planes)
+    stride = _history_stride(history, record, active, events)
+    runner = until_done(model, max_steps=1 if stride else max_steps, active=active, n_samples=n_samples, layout=layout,
+                        record=record, window=window, memory_budget=memory_budget, steps_reverse=steps_reverse,
+                        events=events, on_no_event=on_no_event, **planes)
     try:
-        report = runner.run()
+        report, kept = _run_history(runner, max_steps, stride) if stride else (runner.run(), None)
         bound = runner.planes
         state = {name: bound[name] for name in runner.outputs if name in bound}
+        located = (runner.t_stop(), runner.event_status()) if events == "refine" else (None, None)
     except BaseException:
         runner.close()
         raise
@@ -639,4 +822,5 @@ def simulate(model, *, max_steps: int, active: ActiveSet | None = None, n_sample
         runner.close()
     if clash:
         raise HawkError(f"hawk.simulate: the planes {clash} are names of the result; read them from the arrays you bound")
-    return SimResult(state=state, report=report, record=runner.record).returned(returns)
+    return SimResult(state=state, report=report, record=runner.record, history=kept,
+                     t_stop=located[0], event_status=located[1]).returned(returns)

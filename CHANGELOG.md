@@ -2,9 +2,13 @@
 
 Releases after 0.6.5 are on [GitHub](https://github.com/amasat01/hawk/releases): the notes are the pull request body.
 
-## Unreleased (0.8.x)
+## 0.8.0 (unreleased)
 
 ### Breaking
+
+- **hawk is the only Python package.** The runtime (`eagle`), the numerics (`aether`) and the intermediate representation (`raptor`) are no longer Python packages and nothing imports them: hawk calls one compiled backend library per backend through a generated binding, and the libraries have no Python surface. Every call that was written after `import eagle` is a hawk call now, one name for each thing and no alias; the full table, old call to hawk call, is [the migration page](docs/content/migration.md).
+- **The floors are Python 3.12, NumPy 2.2.5 and, for `hawk.frameworks.jax`, JAX 0.12.0.**
+- **Dropped with no replacement:** performance warnings, clearing a bound plan (bind again), recording a launch under an active set, the MPI ranks and their collectives, the plugin registry (`hawk.artifact.plugins` is `hawk.load` and `hawk.deploy`), and the forced launch modes of the benchmark cards.
 
 - **Keyword renames.** `policy=` is gone from the kernel language. `hawk.sum`, `max`, `min`, `mean` and `hawk.scatter` take `contract=` (`contract="ordered"`, `"compensated"`, ...); a bit-mask scatter needs no keyword, `|=` alone states it. `dispatch(...)` and the per-group override of `vjp(...)` take `strategy=`. `build_policy=BuildPolicy(...)` is `settings=BuildSettings(...)`. The old spellings are refused; no alias is kept.
 - **Kernels are now compiled by backend libraries, not by Python code in hawk.** One compiled library per backend lowers a kernel, finds its compiler, builds and caches the result; hawk asks it. `pip install raptor-hawk` pulls `raptor-aerie` (the module hawk talks to them through) and `raptor-aerie-cpu`; the new `cuda` extra adds `raptor-aerie-cuda` (alongside `cuda12` or `cuda13`, which still bring the NVIDIA packages). `aether-dsc` and `raptor-core` are no longer dependencies, and `import aether`, `import eagle` and `import raptor` are not needed by hawk's build path.
@@ -40,6 +44,12 @@ Releases after 0.6.5 are on [GitHub](https://github.com/amasat01/hawk/releases):
 
 ### Added
 
+- **The backend library and `hawk.backends`.** `hawk.backends.found()`, `serving()` and `refused()` say which libraries hawk found and what each serves; `hawk.targets.machine(target)` is what a library says about its machine.
+- **Mixed graphs.** A graph holds host work, pinned memory and device memory together: host steps join a device graph, and `copy` runs on the device door. `hawk.GraphComposer` builds graphs under a routing and keeps a fired history; `Graph.arrays()` and `Graph.node_kinds()` list the arrays a built graph carries and the kind of each node; `Graph.plot(ax)` draws it with matplotlib; a runner is a step of a graph (`g.add(runner)`), reversible with the graph.
+- **Array makers.** `hawk.zeros`, `hawk.empty` and `hawk.pinned(shape, dtype, device=)`, and `hawk.import_buffer(obj, requirements)` with `hawk.Requirements` and `hawk.BufferRefused` for an array another library owns.
+- **Plans.** `Plan.on(structure)` forces the structure of a deployed plan; `bind(capacity=)` and `BoundPlan.set_count` give a prefix lane set; `BoundPlan.partitions` and `BoundPlan.entry_reports()` state what the plan was given and what the library reports for its device function.
+- **Runners.** `hawk.simulate(..., history=True)` (or an integer, every k-th step) keeps the state; `events="refine"`, `on_no_event=`, `Runner.t_stop` and `Runner.event_status` run refined events on units built with `hawk.deploy(..., refine=)`; `Runner.figures()` and `Runner.pipeline` read what the run chose; `RunReport` carries `build_s`, `slot_fill` and `mode`.
+- **Whole-plane calls.** `hawk.fft.c2c`, `r2c` and `c2r` and `hawk.matmul` are whole-plane calls like `hawk.reduce` and `hawk.copy`.
 - **A JAX floor.** `hawk.frameworks.jax` needs jax 0.12.0 or newer, the oldest with both the foreign-call interface the compiled launch handler is built against and a versioned array hand-over, which states that a JAX array is read-only; an older jax is refused by name with the floor in the message. `pip install raptor-hawk[jax]` installs it.
 - **Groups of lanes.** `with hawk.group(lanes=8) as g:` (or `over=("col",)`, the lanes along named `Grid` axes, or `key=k, keys=K, max_size=N`, the lanes with an equal key, every key in `[0, K)`) states a set of lanes that cooperate. Inside the scope `g.rank` and `g.size` are values, `t = g.scratch("t", Scalar)` declares scratch read and written by place (`t[g.rank] = v`, `t[g.rank]`, `t.at(g.rank + 1, edge="wrap")`), `g.barrier()` separates two phases, and `g.sum(v, order="tree" | "lane" | "any")`, `g.min`, `g.max`, `g.any` and `g.all` combine one value per lane. Outputs assigned in the scope belong to the group. Building the IR is all this does for now: a kernel with a group is refused by name when it is built for a target. A kernel holds one group, at the top level of its body, without `if` or `for` inside it.
 - **Neighbour reads on a `Grid`.** `u.at(row=r, col=c, edge="clamp" | "wrap" | "zero")` reads a per-lane input at another lane with one index per lane axis, and `u.near(col=1)` is the short form (this lane's coordinates moved by integer offsets; `edge=` as in `at`). A coordinate outside its axis now follows the edge rule; it used to read the first value of the next row, and only the very last lane was held. An input read this way is bound as a plane that states the `Grid`'s axes (the array may still be given flat).
@@ -74,6 +84,7 @@ Releases after 0.6.5 are on [GitHub](https://github.com/amasat01/hawk/releases):
 
 ### Removed
 
+- **Breaking:** the `eagle`, `aether` and `raptor` Python packages as a user surface (`import eagle`, `eagle.simulate`, `eagle.plan`, `eagle.arrays`, `eagle.Graph`, ...): see [the migration page](docs/content/migration.md) for the hawk call of each.
 - **Breaking:** `hawk.compile` and every submodule of it (the host and device compile drivers, the toolchain finder, the NVRTC path, the payload server, the compile cache, the miscompile witness). The compiler is found, run and cached by the backend library; there is no replacement in Python. `hawk.compile.CompileOptions` is gone with them: pass `opt_level=`, `defines=`, `cache_dir=` and `options=` to `hawk.build` or `hawk.build_bundle`. Extra compiler flags (`CompileOptions.extra`) have no replacement.
 - **Breaking:** the Python wing folders: `hawk.emit`, `hawk.ir` (the IR is internal), `hawk.embedded`, `hawk.targets.cards` and `hawk.targets.features`. What they held lives in the libraries.
 - **Breaking:** the `cards=` argument of `build_spec`, with `build_spec`, `shipped_card` and the `spec=` argument of `build` and `emit_source`. The numbers a build decides on are the library's; no replacement.

@@ -44,7 +44,7 @@ README = REPO / "README.md"
 SNAPSHOT = REPO / "docs" / "perf_claims.json"
 HERO = re.compile(r"(<!-- hero:begin -->\n)(.*?)(\n<!-- hero:end -->)", re.DOTALL)
 SPAN = re.compile(r"<!--c\s+(?P<spec>[^>]*?)\s*-->(?P<body>.*?)<!--/c-->", re.DOTALL)
-SUBJECT = "hawk + eagle (`eagle.simulate`)"
+SUBJECT = "hawk (`hawk.simulate`)"
 
 # Exit codes shared by the docs-fresh generators.
 EXIT_STALE = 1
