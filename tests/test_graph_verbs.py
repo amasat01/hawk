@@ -43,49 +43,62 @@ def loaded(tmp_path_factory, cache_dir):
     return {k.name: hawk.load(bundle.directory, k.name) for k in (axpb, twice, ramp)}
 
 
-def _axpb_bound(loaded, x, y, structure=hawk.HostTeam):
-    return hawk.plan(loaded["axpb"], structure).bind(x=x, a=3.0, b=-2.0, y=y)
+def _bound(loaded, kernel, place, structure=hawk.HostTeam, **planes):
+    """``kernel`` bound over ``planes``: through the host bundle's plan on the host (``place`` None is the host), deployed where the arrays live on the card."""
+    if place is None or place.library is np:
+        return hawk.plan(loaded[kernel.name], structure).bind(**planes)
+    return hawk.deploy(kernel).bind(**planes)
+
+
+def _axpb_bound(loaded, x, y, structure=hawk.HostTeam, place=None):
+    return _bound(loaded, axpb, place, structure, x=x, a=3.0, b=-2.0, y=y)
 
 
 @pytest.mark.parametrize("pipeline", [hawk.Graph, hawk.GraphPipeline], ids=["graph", "pipeline"])
-def test_a_replay_runs_the_recorded_launch_and_sees_what_the_planes_hold_then(loaded, pipeline):
-    x, y = np.arange(N, dtype=np.float64), np.zeros(N)
-    graph = pipeline().add(_axpb_bound(loaded, x, y)).build()
-    assert not y.any()                                  # recording runs nothing: only a replay does
+def test_a_replay_runs_the_recorded_launch_and_sees_what_the_planes_hold_then(loaded, pipeline, place):
+    x, y = place.array(np.arange(N, dtype=np.float64)), place.zeros(N)
+    graph = pipeline().add(_axpb_bound(loaded, x, y, place=place)).build()
+    assert not place.host(y).any()                      # recording runs nothing: only a replay does
     graph.launch()
-    np.testing.assert_array_equal(y, 3.0 * x - 2.0)
+    graph.synchronize()
+    np.testing.assert_array_equal(place.host(y), 3.0 * np.arange(N) - 2.0)
     x += 1.0
+    place.sync()
     graph.launch()
-    np.testing.assert_array_equal(y, 3.0 * (np.arange(N) + 1.0) - 2.0)
+    graph.synchronize()
+    np.testing.assert_array_equal(place.host(y), 3.0 * (np.arange(N) + 1.0) - 2.0)
     graph.close()
 
 
-def test_launch_returns_the_graph_and_n_replays_run_n_times(loaded):
-    finished = np.zeros(1, dtype=np.uint32)
-    x = np.zeros(N)
-    bound = hawk.plan(loaded["ramp"]).bind(rate=RATE, goal=GOAL, terminated=np.zeros(N, dtype=bool), x=x,
-                                           finished_count=finished)
+def test_launch_returns_the_graph_and_n_replays_run_n_times(loaded, place):
+    finished = place.zeros(1, np.uint32)
+    x = place.zeros(N)
+    bound = _bound(loaded, ramp, place, rate=place.array(RATE), goal=GOAL, terminated=place.zeros(N, bool), x=x,
+                   finished_count=finished)
     graph = hawk.GraphPipeline().add(bound).build()
     assert graph.launch(3) is graph
+    graph.synchronize()
     stepped, done = np.zeros(N), np.zeros(N, dtype=bool)
     for _ in range(3):
         stepped = np.where(done, stepped, stepped + RATE)
         done |= stepped >= GOAL
-    np.testing.assert_array_equal(x, stepped)
-    assert finished[0] == int(done.sum())               # each replay adds the samples it finished
-    graph.synchronize()
+    np.testing.assert_array_equal(place.host(x), stepped)
+    assert int(finished[0]) == int(done.sum())          # each replay adds the samples it finished
 
 
-def test_launches_run_in_the_order_they_were_added(loaded):
-    x, y, w = np.arange(N, dtype=np.float64), np.zeros(N), np.zeros(N)
-    first = _axpb_bound(loaded, x, y)
-    second = hawk.plan(loaded["twice"]).bind(y=y, w=w)
+def test_launches_run_in_the_order_they_were_added(loaded, place):
+    x, y, w = place.array(np.arange(N, dtype=np.float64)), place.zeros(N), place.zeros(N)
+    first = _axpb_bound(loaded, x, y, place=place)
+    second = _bound(loaded, twice, place, y=y, w=w)
     hawk.GraphPipeline().add(first).add(second).build().launch()
-    np.testing.assert_array_equal(w, 2.0 * (3.0 * x - 2.0))
+    hawk.synchronize()
+    np.testing.assert_array_equal(place.host(w), 2.0 * (3.0 * np.arange(N) - 2.0))
     w[:] = 0.0
     y[:] = 0.0
+    place.sync()
     hawk.GraphPipeline().add(second).add(first).build().launch()
-    np.testing.assert_array_equal(w, 0.0)               # the doubling ran before the values it doubles were made
+    hawk.synchronize()
+    np.testing.assert_array_equal(place.host(w), 0.0)   # the doubling ran before the values it doubles were made
 
 
 def test_the_team_and_the_serial_structure_replay_to_the_same_values(loaded):
