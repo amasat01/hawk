@@ -264,24 +264,39 @@ def _bundle_rows(bundles, label, structure, seed):
     dot_y, bar_x = np.full(CELLS, 7.5), np.zeros(N)
     _run(bundles, f"{label}_jvp", structure, key=key, x=x, dot_x=dx, dot_y=dot_y, **extra)
     _run(bundles, f"{label}_vjp", structure, key=key, x=x, bar_y=bar_y, bar_x=bar_x, **extra)
-    return key, won, (dx, dot_y), (bar_y, bar_x)
+    return key, won, (dx, dot_y), (bar_y, bar_x), (_stored(label, x), live)
+
+
+def _first_lanes_by_value(key, stored, live):
+    """For each element, the lowest live lane of each distinct stored value (by bits): the lanes a run may name the winner, since
+    the lane that arrives last is the target's to choose and a derivative runs the store again."""
+    bits = stored.view(np.int64)
+    return [{int(np.flatnonzero(live & (key == cell) & (bits == b))[0]) for b in np.unique(bits[live & (key == cell)])}
+            for cell in range(CELLS)]
 
 
 @STRUCTURES
 @KINDS
 @pytest.mark.parametrize("seed", [1, 2])
-def test_the_built_derivatives_follow_the_lowest_lane_whose_value_is_the_finished_element(built, kind, structure, seed):
-    # oracle: the first-lane bit scan of the finished plane of the primal run
-    key, won, (dx, dot_y), (bar_y, bar_x) = _bundle_rows(built[kind], kind, structure, seed)
+def test_the_built_derivatives_follow_the_lowest_lane_of_the_value_the_element_kept(built, kind, structure, seed):
+    # oracle: the first-lane bit scan of the stored values, whose finished plane is that of the primal run on one thread; on a
+    # team each derivative makes its own run of the store, so the winner is the first lane of one of the values the lanes hold
+    key, won, (dx, dot_y), (bar_y, bar_x), (stored, live) = _bundle_rows(built[kind], kind, structure, seed)
     gain = 0.125 if kind == "looped" else 1.0
-    assert dot_y.tolist() == np.where(won >= 0, gain * dx[np.maximum(won, 0)], 7.5).tolist()
-    assert bar_x.tolist() == np.where(won[key] == np.arange(N), gain * bar_y[key], 0.0).tolist()
+    for cell, lanes in enumerate(_first_lanes_by_value(key, stored, live)[:CELLS - 1]):
+        assert dot_y[cell] in {gain * dx[lane] for lane in lanes}
+        (lane,) = np.flatnonzero((bar_x != 0) & (key == cell))
+        assert lane in lanes and bar_x[lane] == gain * bar_y[cell]
+    assert dot_y[CELLS - 1] == 7.5 and not bar_x[key == CELLS - 1].any()
+    if structure is hawk.HostSerial:
+        assert dot_y.tolist() == np.where(won >= 0, gain * dx[np.maximum(won, 0)], 7.5).tolist()
+        assert bar_x.tolist() == np.where(won[key] == np.arange(N), gain * bar_y[key], 0.0).tolist()
 
 
-@STRUCTURES
-def test_the_built_reverse_is_the_transpose_of_the_built_forward_on_heavy_sharing(built, structure):
-    # oracle: <bar_y, J v> = <J^T bar_y, v> with J built by the forward kernel and J^T by the reverse kernel
-    _, _, (dx, dot_y), (bar_y, bar_x) = _bundle_rows(built["plain"], "plain", structure, 3)
+def test_the_built_reverse_is_the_transpose_of_the_built_forward_on_heavy_sharing(built):
+    # oracle: <bar_y, J v> = <J^T bar_y, v> with J built by the forward kernel and J^T by the reverse kernel; one thread, where
+    # both derivatives make the same run of the store
+    _, _, (dx, dot_y), (bar_y, bar_x), _ = _bundle_rows(built["plain"], "plain", hawk.HostSerial, 3)
     seen = dot_y != 7.5
     assert np.isclose(bar_y[seen] @ dot_y[seen], bar_x @ dx, rtol=1e-12)
 
