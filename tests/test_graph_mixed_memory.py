@@ -112,7 +112,7 @@ def test_a_device_host_device_chain_through_pinned_memory_equals_the_one_device_
     cupy = pytest.importorskip("cupy")
     n = 32
     x = cupy.arange(n, dtype=cupy.float64)
-    staged, y = hawk.pinned((n,), "float64"), cupy.zeros(n)
+    staged, y = hawk.pinned((n,), "float64", device="cuda:0"), cupy.zeros(n)
 
     @hawk.host_step
     def double(a: hawk.Mutable[hawk.Scalar]):
