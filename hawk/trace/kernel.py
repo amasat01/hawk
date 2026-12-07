@@ -76,7 +76,7 @@ class Kernel:
 
     __slots__ = ("name", "sinks", "walk", "planes", "kind", "step", "one_step",
                  "time", "time_step", "source_digest", "jump", "returns",
-                 "lane_space", "group", "members", "gradients", "cotangents", "priors", "next_values", "tangents", "steps", "broadcast", "team", "_twins", "_plan", "_lock")
+                 "lane_space", "group", "members", "gradients", "cotangents", "priors", "winner_planes", "next_values", "tangents", "steps", "broadcast", "team", "_twins", "_plan", "_lock")
 
     def __init__(self, name: str, sinks: tuple[Any, ...],
                  planes: dict[str, Any] | None = None, *, kind: Any = None,
@@ -122,6 +122,9 @@ class Kernel:
         self.gradients: dict[str, str] = getattr(sinks, "gradients", {})
         self.cotangents: dict[str, str] = getattr(sinks, "cotangents", {})
         self.priors: dict[str, str] = getattr(sinks, "priors", {})
+        #: For a derivative of keyed stores: ``{winner plane: (the plane it ranks, the plane of the derivative that sizes it,
+        #: whether the run makes the ranked plane too)}``, the planes the kernel fills and reads itself and the run makes.
+        self.winner_planes: dict[str, tuple[str, str, bool]] = getattr(sinks, "winner_planes", {})
         #: For a step as a pure map (:func:`hawk.diff.step_function`) and the derivative of one: ``{next-value plane: the
         #: carried plane it holds the value of after the step}``; empty otherwise.
         self.next_values: dict[str, str] = getattr(sinks, "next_values", {})

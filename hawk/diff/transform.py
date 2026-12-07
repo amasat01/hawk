@@ -93,8 +93,12 @@ class Derived(tuple):
         next_values: dict | None = None,
         tangents: dict | None = None,
         counts: dict | None = None,
+        winner_planes: dict | None = None,
     ):
         self = super().__new__(cls, sinks)
+        #: The winner planes the derivative fills and reads itself, each mapped to ``(the plane it ranks, the plane of the
+        #: derivative that sizes it, whether the run makes the ranked plane too)``: the run makes them, a caller never binds one.
+        self.winner_planes = {} if winner_planes is None else winner_planes
         #: The counts of the lists a forward derivative of an appending kernel still appends to: each count plane mapped
         #: to the list it counts.
         self.counts = {} if counts is None else counts
@@ -394,6 +398,15 @@ def _reverse_of(
     )
 
 
+def _refuse_derived_stores(primal: Any) -> None:
+    """Refuses a ``primal`` that is a derivative which finds the winners of keyed stores: a second derivative of it is not built."""
+    if getattr(primal, "winner_planes", None):
+        raise HawkError(
+            f"{_primal_name(primal) or 'the kernel'}: a derivative of a kernel that stores by key is itself differentiated, "
+            "which is not built; differentiate the kernel that stores, in each mode, or take its derivative once"
+        )
+
+
 def _vjp(
     primal: Any,
     sinks: tuple,
@@ -407,6 +420,7 @@ def _vjp(
     """:func:`vjp` proper; the gradient of each input named in ``summed``
     is summed over samples (a ``SampleSum`` sink). ``kept`` is set when the primal
     stores an ordered keyed sum: its scatters become an ordered log (:mod:`hawk.diff.ordered`)."""
+    _refuse_derived_stores(primal)
     overrides = _strategy_overrides(primal, strategy)
     jump = jump_of(primal)
     drop_width((), wrt, jump)
@@ -430,6 +444,8 @@ def _vjp(
             f"{primal!r}: the reverse derivative of a group takes one group holding every output, with no `jump=` "
             "declaration; commit the outputs inside the scope"
         )
+    claims = not (graph or groups or alt is not None)
+    records, winner_planes = _claims(sinks, primal, context, name, False) if claims else ([], {})
     adjoint: dict[Any, Any] = {}
     for sink in sinks:
         if _ir.is_a(sink, "loop"):
@@ -530,7 +546,7 @@ def _vjp(
         roots = tuple(commit(adjoint))
     priors, cleared = _cleared_stores(sinks, primal, context, name) if graph and not groups else ({}, ())
     roots += cleared
-    out = _ir.slotwise(_mask_termination(roots, primal, context))
+    out = _ir.slotwise((*records, *_mask_termination(roots, primal, context)))
     if kept is not None:
         out = order(out, kept)
     names = tuple(leaf.field_text("name") for leaf in inputs)
@@ -545,6 +561,7 @@ def _vjp(
         jump=None if plan is None else plan.record(names),
         gradients={name(n): n for n in names},
         priors=priors,
+        winner_planes=winner_planes,
         cotangents={
             name(sink.field_text("name")): sink.field_text("name")
             for sink in _output_sinks(sinks)
@@ -794,7 +811,7 @@ def with_derivative(
             "so take jvp(k) (one kernel) or with_derivative of the single step"
         )
     one = _single_step(primal)
-    tangent = _jvp(primal, wrt=wrt)
+    tangent = _jvp(primal, wrt=wrt, stored=True)
     sinks = (*_sinks_of(one), *tangent)
     label = name or f"{_primal_name(one) or 'kernel'}_with_derivative"
     declared = dict(getattr(one, "planes", None) or {})
@@ -821,18 +838,20 @@ def with_derivative(
         declared.update((nm, declared[primal_plane]) for nm, primal_plane in extra)
     out = Kernel(label, sinks, declared or None, kind=getattr(one, "kind", None))
     out.tangents = tangent.tangents
+    out.winner_planes = tangent.winner_planes
     return out
 
 
 @_rederivable
 def _jvp(
-    primal: Any, *, wrt: Sequence[str] | None = None, primal_unit: str | None = None
+    primal: Any, *, wrt: Sequence[str] | None = None, primal_unit: str | None = None, stored: bool = False
 ) -> Derived:
     if getattr(primal, "members", None):
         from .chain import jvp_chain
 
         return jvp_chain(primal, wrt, primal_unit)
     primal = _single_step(primal)
+    _refuse_derived_stores(primal)
     sinks = _sinks_of(primal, forward=True)
     for sink in sinks:
         if _ir.is_a(sink, "loop"):
@@ -948,6 +967,8 @@ def _jvp(
             got = _rule(node).jvp(node, lambda c: tangent.get(key(c)))
             if got is not None:
                 tangent[key(node)] = got
+    claims = alt is None and not groups_in(sinks)
+    records, winner_planes = _claims(sinks, primal, context, name, stored) if claims else ([], {})
     if alt is not None:
         made = alt.sinks(
             sinks,
@@ -967,7 +988,7 @@ def _jvp(
     whole = tuple(
         s for s in sinks if not _ir.is_a(s, "group") and s.field_text("name") in {*appended, *appended.values()}
     )
-    out = _ir.slotwise(_mask_termination((*whole, *made), primal, context))
+    out = _ir.slotwise((*records, *_mask_termination((*whole, *made), primal, context)))
     names = tuple(leaf.field_text("name") for leaf in inputs)
     if plan is not None:
         out += plan.spread_cells()
@@ -980,6 +1001,7 @@ def _jvp(
         jump=None if plan is None else plan.record(names),
         tangents=dict(name.source),
         counts=appended,
+        winner_planes=winner_planes,
     )
 
 
@@ -1369,16 +1391,86 @@ def _winner_mask(sink: Any, name: Any) -> tuple[Any, tuple]:
     ranked, context = sink.field_text("name"), sink.ctx
     if ranked not in name.winners:
         raise HawkError(f"{ranked!r} is an ordered fold of a kernel that states no winner plane for it")
-    indices = _indices_of(sink)
+    return _holds(sink, name.winners[ranked])
+
+
+def _holds(sink: Any, winners: str) -> tuple[Any, tuple]:
+    """The test that the winner plane ``winners`` names this lane at the element ``sink`` writes, and the indices that
+    address that element when it does, else ``-1``."""
+    context, indices = sink.ctx, _indices_of(sink)
     whole = _ir.TensorType((), "int32")
-    plane = _ir.leaf(context, "table_read", "lookup", name.winners[ranked], whole, axes=_ir.field_pairs(sink, "axes"))
+    plane = _ir.leaf(context, "table_read", "lookup", winners, whole, axes=_ir.field_pairs(sink, "axes"))
     won = _ir.make_node("At", whole, [plane, *indices], edge=sink.field_text("edge"))
     mine = _ir.make("eq", (won, _ir.make_node("SampleIndex", whole, context=context)))
-    places = []
-    for index in indices:
-        kind = _ir.type_of(index)
-        places.append(_ir.make_node("Select", kind, [mine, index, _ir.const(context, -1, kind)]))
-    return mine, tuple(places)
+    return mine, tuple(_where(mine, index) for index in indices)
+
+
+def _where(test: Any, index: Any) -> Any:
+    """``index`` for a lane that passes ``test``, else ``-1``, which the zero edge rule drops."""
+    kind = _ir.type_of(index)
+    return _ir.make_node("Select", kind, [test, index, _ir.const(test.ctx, -1, kind)])
+
+
+def _is_shared_store(sink: Any, appended: dict) -> bool:
+    """Whether ``sink`` is a keyed store of a differentiable value into a plane of the caller's: lanes may share a key, the
+    element keeps the value of one of them, and the derivative belongs to that lane alone."""
+    return (_ir.is_a(sink, "update") and _ir.is_store(sink) and bool(_indices_of(sink))
+            and sink.field_text("role") != "scratch" and sink.field_text("conflict") == "unique"
+            and not sink.field_flag("returns_old") and sink.field_text("name") not in {*appended, *appended.values()}
+            and _ir.type_of(sink).dtype in _DIFFERENTIABLE)
+
+
+def _same_bits(a: Any, b: Any) -> Any:
+    """Whether ``a`` and ``b`` hold the same bits, as a test on values: equal and of the same sign (``+0.0`` and ``-0.0`` stay
+    apart), or both NaN. It differs from bit identity only between NaNs of different payload, which cannot change a winner that
+    matters (a NaN cell's gradient is NaN whichever NaN lane takes it; lowest lane still fixes it)."""
+    one = _ir.const(a.ctx, 1.0, _ir.type_of(a))
+    same_sign = _ir.make("eq", (_ir.make("copysign", (one, a)), _ir.make("copysign", (one, b))))
+    equal = _ir.make("land", (_ir.make("eq", (a, b)), same_sign))
+    return _ir.make("lor", (equal, _ir.make("land", (_ir.make("isnan", (a,)), _ir.make("isnan", (b,))))))
+
+
+def _claims(sinks: tuple, primal: Any, context: Any, name: _Namer, stored: bool) -> tuple[list, dict]:
+    """The sinks that find the winners of the planes ``primal`` stores into by key, and ``{winner plane: (the plane it ranks,
+    the plane of the derivative it is sized by, whether the run makes the ranked plane)}``.
+
+    Lanes may share a key; the element keeps the value of one of them, and its derivative belongs to the lowest lane whose value
+    is the one it kept, by bits (:func:`_same_bits`). A derivative that is not run with the primal stores the values itself, into
+    a plane the run makes (``stored`` false); one made as a step of the primal reads the primal's own plane (``stored``). Each
+    lane of the winner plane then takes the minimum of the lane numbers that hold the element's value. Lanes a termination mask
+    names claim nothing."""
+    appended, mask = _appended(primal), _termination_mask(primal, context)
+    live = None if mask is None else _ir.make("lnot", (mask,))
+    whole = _ir.TensorType((), "int32")
+    records: list = []
+    planes: dict = {}
+    ordered = set(name.winners)
+    for sink in sinks:
+        if not _is_shared_store(sink, appended) or sink.field_text("name") in ordered:
+            continue
+        ranked = sink.field_text("name")
+        derived = name(ranked)
+        winners = f"{derived}_winner"
+        run = ranked if stored else f"{derived}_run"
+        kind, axes, indices = _ir.type_of(sink), _ir.field_pairs(sink, "axes"), _indices_of(sink)
+        value = sink.operands[0]
+        places = indices if live is None else tuple(_where(live, i) for i in indices)
+        if not stored:
+            records.append(_ir.make_node(
+                "Update", kind, [value, *places], name=run, op="store", edge="zero", axes=axes,
+            ))
+        held = _ir.make_node(
+            "At", kind, [_ir.leaf(context, "table_read", "lookup", run, kind, axes=axes), *indices], edge="zero",
+        )
+        mine = _same_bits(value, held)
+        mine = mine if live is None else _ir.make("land", (live, mine))
+        lane = _ir.make_node("SampleIndex", whole, context=context)
+        records.append(_scatter(
+            winners, lane, tuple(_where(mine, i) for i in indices), whole, {"op": "min"}, "zero", axes,
+        ))
+        name.winners[ranked] = winners
+        planes[winners] = (run, derived, not stored)
+    return records, planes
 
 
 def _appended(primal: Any) -> dict:
@@ -1592,7 +1684,7 @@ def _seed(sink: Any, name: _Namer) -> Any:
         # the transpose of a scatter-add is a gather of the adjoint plane, at the same indices under the same edge rule
         plane = _ir.leaf(context, "table_read", "lookup", derived, t, axes=_ir.field_pairs(sink, "axes"))
         gathered = _ir.make_node("At", t, [plane, *indices], edge=sink.field_text("edge"))
-        if _is_ordered_fold(sink):
+        if _is_ordered_fold(sink) or (_ir.is_store(sink) and sink.field_text("name") in name.winners):
             # only the winning lane of an element receives its adjoint
             mine, _ = _winner_mask(sink, name)
             return _ir.make_node("Select", t, [mine, gathered, _ir.zero_like(context, t)])
@@ -1612,7 +1704,7 @@ def _tangent_sink(sink: Any, tangent: Any, name: _Namer, indices: Any = None) ->
             "Update", ttype, [value, *indices], name=derived, op="store", role="scratch", edge=sink.field_text("edge"),
             axes=_ir.field_pairs(sink, "axes"),
         )
-    if _is_ordered_fold(sink):
+    if _is_ordered_fold(sink) or (_ir.is_store(sink) and sink.field_text("name") in name.winners):
         # the tangent of an element is the tangent of its winning lane: a unique store that only that lane makes
         _, places = _winner_mask(sink, name)
         return _ir.make_node(

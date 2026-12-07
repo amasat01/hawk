@@ -44,6 +44,24 @@ def _leaf_axes(walk) -> dict:
             if _ir.field_pairs(n, "axes")}
 
 
+def _own_planes(walk, claims: dict) -> list:
+    """The slots of the planes the run makes for the kernel's winners (:attr:`~hawk.trace.kernel.Kernel.winner_planes`): each
+    states the plane of the derivative whose extents it takes (``like``), and a winner plane the plane it ranks."""
+    made = {}
+    for winners, (ranked, sized_by, makes) in claims.items():
+        made[winners] = (sized_by, ranked)
+        if makes:
+            made[ranked] = (sized_by, "")
+    axes = _leaf_axes(walk)
+    out = []
+    for role, name in _ir.arg_spec(walk):
+        if name in made and role in _ir.LEAF_ROLES:
+            sized_by, ranked = made[name]
+            slot = _slot(_ir.Slot(role, name, _ir.slot_type(walk, role, name)), axes.get(("lookup", name), ()))
+            out.append({**slot, "like": sized_by, **({"winner_of": ranked} if ranked else {})})
+    return out
+
+
 def _mixes(body) -> tuple:
     """The branch-mix plane of each ``auto`` dispatch the body's walk binds."""
     bound = _ir.slot_of(body.walk)
@@ -67,6 +85,10 @@ def _member(body, name: str, position: dict) -> dict:
         axes = _leaf_axes(body.walk)
         declared = [_slot(_ir.Slot(role, slot, _ir.slot_type(body.walk, role, slot)), axes.get((role, slot), ()))
                     for role, slot in _ir.arg_spec(body.walk) if role in _ir.LEAF_ROLES]
+    claims = getattr(body, "winner_planes", None)
+    if claims:
+        own = _own_planes(body.walk, claims)
+        declared = [s for s in declared if s["name"] not in {o["name"] for o in own}] + own
     return {
         "name": name,
         "sinks": [position[sink] for sink in body.sinks],
