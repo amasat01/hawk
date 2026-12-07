@@ -151,7 +151,6 @@ jobs:
           cache: pip
           cache-dependency-path: |
             hawk/pyproject.toml
-            eagle/python/pyproject.toml
         if: steps.memo.outputs.run == 'true'
 
       - run: sudo apt-get update && sudo apt-get install -y g++-13 ccache cppcheck
@@ -284,7 +283,6 @@ jobs:
           cache: pip
           cache-dependency-path: |
             hawk/pyproject.toml
-            eagle/python/pyproject.toml
         if: steps.memo.outputs.run == 'true'
 
       - run: sudo apt-get update && sudo apt-get install -y g++-13 g++-${{ matrix.gcc }} ccache cppcheck
@@ -580,7 +578,6 @@ jobs:
           cache: pip
           cache-dependency-path: |
             hawk/pyproject.toml
-            eagle/python/pyproject.toml
         if: steps.memo.outputs.run == 'true'
 
       - run: sudo apt-get update && sudo apt-get install -y g++-13 ccache cppcheck
@@ -753,7 +750,6 @@ jobs:
           cache: pip
           cache-dependency-path: |
             hawk/pyproject.toml
-            eagle/python/pyproject.toml
         if: steps.memo.outputs.run == 'true'
 
       - run: sudo apt-get update && sudo apt-get install -y g++-13

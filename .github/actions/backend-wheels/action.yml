@@ -15,7 +15,7 @@ inputs:
     required: false
     default: raptor
   eagle:
-    description: The eagle checkout (its door headers and library are built into the door root the library builds against).
+    description: The eagle checkout (its eagle/door/ and plugin/ folders; the library builds from them).
     required: true
   out:
     description: Folder that receives the wheels.
@@ -24,8 +24,8 @@ inputs:
 runs:
   using: composite
   steps:
-    # The door root holds the three entries ci/gate.sh of the repository names: the door headers, the vendored dlpack.h
-    # and the door library built from the same eagle checkout. Paths are made absolute first: make and the gate change directory.
+    # The gate of the repository reads the eagle checkout itself (its eagle/door/ and plugin/ folders) as AERIE_EAGLE_SRC and builds
+    # the runtime from it: no door library is built here. Paths are made absolute first: the gate changes directory.
     - shell: bash
       env:
         AERIE: ${{ inputs.aerie }}
@@ -42,19 +42,9 @@ runs:
           name=${pair%%:*}; from=$(cd "${pair#*:}" && pwd)
           [ -e "$AERIE/../$name" ] || ln -s "$from" "$AERIE/../$name"
         done
-        case $(uname -s) in Darwin) ext=dylib ;; *) ext=so ;; esac
-        root="$RUNNER_TEMP/door"
-        mkdir -p "$root/build"
-        # a host-only door takes the host row header of raptor's door cards
-        make -C "$EAGLE/eagle/door" -j"$(nproc 2>/dev/null || sysctl -n hw.ncpu)" OUT="$root/build" CXX="${CXX:-c++}" CC="${CC:-cc}" \
-          AETHER_INCLUDE="$AERIE/../aether" WING_FACTS="$AERIE/../raptor/rs/wings/cards/cpu/raptor_facts.h" \
-          DOOR_ROWS="$AERIE/../raptor/rs/wings/cards/door/host/eagle_door_rows.h" lib
-        ln -s "$EAGLE/eagle" "$root/eagle"
-        ln -s "$EAGLE/plugin" "$root/plugin"
-        ln -s "$root/build/libeagle_door.$ext" "$root/libeagle_door.$ext"
         # the binding build reads the static libraries of the contract with LLVM's nm
         nm=$(command -v llvm-nm || ls /usr/lib/llvm-*/bin/llvm-nm | tail -n 1)
         cd "$AERIE"
-        NM="$nm" PYTHON="$(command -v python)" EAGLE_DOOR_DIR="$root" AERIE_AETHER_SRC="$AERIE/../aether" AERIE_EAGLE_SRC="$EAGLE" \
+        NM="$nm" PYTHON="$(command -v python)" AERIE_AETHER_SRC="$AERIE/../aether" AERIE_EAGLE_SRC="$EAGLE" \
           sh ci/gate.sh wheels
         cp dist/wheels/raptor_backend*.whl "$OUT/"
