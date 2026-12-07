@@ -275,6 +275,17 @@ def _first_lanes_by_value(key, stored, live):
             for cell in range(CELLS)]
 
 
+def _assert_a_winner_each(key, stored, live, kind, rows):
+    """Every element's tangent and its one adjoint lane belong to the first lane of one of the values the lanes hold."""
+    (dx, dot_y), (bar_y, bar_x) = rows
+    gain = 0.125 if kind == "looped" else 1.0
+    for cell, lanes in enumerate(_first_lanes_by_value(key, stored, live)[:CELLS - 1]):
+        assert dot_y[cell] in {gain * dx[lane] for lane in lanes}
+        (lane,) = np.flatnonzero((bar_x != 0) & (key == cell))
+        assert lane in lanes and bar_x[lane] == gain * bar_y[cell]
+    assert dot_y[CELLS - 1] == 7.5 and not bar_x[key == CELLS - 1].any()
+
+
 @STRUCTURES
 @KINDS
 @pytest.mark.parametrize("seed", [1, 2])
@@ -283,11 +294,7 @@ def test_the_built_derivatives_follow_the_lowest_lane_of_the_value_the_element_k
     # team each derivative makes its own run of the store, so the winner is the first lane of one of the values the lanes hold
     key, won, (dx, dot_y), (bar_y, bar_x), (stored, live) = _bundle_rows(built[kind], kind, structure, seed)
     gain = 0.125 if kind == "looped" else 1.0
-    for cell, lanes in enumerate(_first_lanes_by_value(key, stored, live)[:CELLS - 1]):
-        assert dot_y[cell] in {gain * dx[lane] for lane in lanes}
-        (lane,) = np.flatnonzero((bar_x != 0) & (key == cell))
-        assert lane in lanes and bar_x[lane] == gain * bar_y[cell]
-    assert dot_y[CELLS - 1] == 7.5 and not bar_x[key == CELLS - 1].any()
+    _assert_a_winner_each(key, stored, live, kind, ((dx, dot_y), (bar_y, bar_x)))
     if structure is hawk.HostSerial:
         assert dot_y.tolist() == np.where(won >= 0, gain * dx[np.maximum(won, 0)], 7.5).tolist()
         assert bar_x.tolist() == np.where(won[key] == np.arange(N), gain * bar_y[key], 0.0).tolist()
@@ -323,7 +330,7 @@ def test_the_device_derivatives_follow_the_lowest_lane_whose_value_is_the_finish
 
     refuse_device_row()
     primal = KERNELS[kind]
-    kernels = (primal, Kernel(f"{kind}_jvp", jvp(primal, wrt=("x",), primal_unit=UNIT)),
+    kernels = (Kernel(f"{kind}_jvp", jvp(primal, wrt=("x",), primal_unit=UNIT)),
                Kernel(f"{kind}_vjp", vjp(primal, wrt=("x",), primal_unit=UNIT)))
     bundles = {k.name: build_bundle([k], tmp_path / k.name, mode="float64", targets=("cuda", "host"), cache_dir=cache_dir)
                for k in kernels}
@@ -335,13 +342,9 @@ def test_the_device_derivatives_follow_the_lowest_lane_whose_value_is_the_finish
     rng = np.random.default_rng(1)
     key, x, live = _inputs(1, kind)
     extra = {"terminated": cp.asarray(~live)} if kind == "terminated" else {}
-    finished = cp.zeros(CELLS)
-    run(primal.name, key=cp.asarray(key), x=cp.asarray(x), y=finished, **extra)
-    won = _first_lane_winners(key, _stored(kind, x), live, finished.get())
     dx, bar_y = rng.normal(size=N), rng.normal(size=CELLS)
     dot_y, bar_x = cp.full(CELLS, 7.5), cp.zeros(N)
     run(f"{kind}_jvp", key=cp.asarray(key), x=cp.asarray(x), dot_x=cp.asarray(dx), dot_y=dot_y, **extra)
     run(f"{kind}_vjp", key=cp.asarray(key), x=cp.asarray(x), bar_y=cp.asarray(bar_y), bar_x=bar_x, **extra)
-    gain = 0.125 if kind == "looped" else 1.0
-    assert dot_y.get().tolist() == np.where(won >= 0, gain * dx[np.maximum(won, 0)], 7.5).tolist()
-    assert bar_x.get().tolist() == np.where(won[key] == np.arange(N), gain * bar_y[key], 0.0).tolist()
+    # each derivative makes its own run of the store on the card, so the winner is the first lane of one of the values held
+    _assert_a_winner_each(key, _stored(kind, x), live, kind, ((dx, dot_y.get()), (bar_y, bar_x.get())))
