@@ -57,8 +57,8 @@ test = ["pytest", "pytest-xdist", "numpy", "scipy", "raptor-eagle>=0.7.5,<0.8"]
 # `make gate-gpu`: the rows marked gpu run on a card through cupy (CUDA 12 build; CUDA 13 swaps in cupy-cuda13x).
 test-gpu = ["raptor-hawk[test,cuda12]", "cupy-cuda12x>=14"]
 lint = ["ruff"]
-# the JAX bridge (`hawk.frameworks.jax`): the floor is the foreign-call interface the compiled launch handler is built against
-jax = ["jax>=0.11.1"]
+# the JAX bridge (`hawk.frameworks.jax`): the floor has the foreign-call interface the compiled launch handler is built against and arrays that state they are read-only
+jax = ["jax>=0.12.0"]
 # `make gate` builds the docs with -W and runs every notebook (the raptor-docs skin comes from the site checkout, SITE_SRC,
 # or from its repository: a VCS URL cannot be a published extra). torch (a CPU wheel) is installed by the target.
 docs = ["Sphinx", "sphinx-book-theme", "myst-nb", "sphinx-design", "sphinx-copybutton", "sphinx-autodoc-typehints", "nbformat",

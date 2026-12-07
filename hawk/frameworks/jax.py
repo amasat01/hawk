@@ -97,9 +97,10 @@ TARGET = "hawk_launch"
 
 _WHO = "hawk.frameworks.jax"
 
-#: The oldest JAX whose foreign-call interface (XLA FFI 0.4) is the one the compiled library's launch handler is
-#: built against; an older one refuses the handler at registration.
-JAX_FLOOR = (0, 11, 1)
+#: The oldest JAX that has both what the bridge needs: the foreign-call interface (XLA FFI 0.4) the compiled library's
+#: launch handler is built against, and a versioned DLPack hand-over, which states that a JAX array is read-only (the
+#: releases before it hand over a capsule without flags, so a write into an immutable array is not refused).
+JAX_FLOOR = (0, 12, 0)
 
 
 def _require_jax_floor(version: str) -> None:
@@ -108,8 +109,8 @@ def _require_jax_floor(version: str) -> None:
     if found < JAX_FLOOR:
         floor = ".".join(map(str, JAX_FLOOR))
         raise HawkError(
-            f"{_WHO} needs jax >= {floor} (its foreign-call interface is the one hawk's launch handler is "
-            f"built against); found jax {version}: upgrade jax"
+            f"{_WHO} needs jax >= {floor} (its foreign-call interface matches hawk's launch handler and its "
+            f"arrays state that they are read-only); found jax {version}: upgrade jax"
         )
 
 
