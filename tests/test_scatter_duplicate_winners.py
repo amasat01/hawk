@@ -114,10 +114,10 @@ def _in_launches(sinks, claims, planes, env, order):
 
 
 def _made(derived, like):
-    """The planes the run makes for ``derived``: winners start at the largest lane number, values at zero."""
+    """The planes the run makes for ``derived``: winners start at the largest unsigned lane number, values at zero."""
     planes = {}
     for winners, (run, _, made) in derived.winner_planes.items():
-        planes[winners] = np.full(like.shape, np.iinfo(np.int32).max, np.int32)
+        planes[winners] = np.full(like.shape, np.iinfo(np.uint32).max, np.uint32)
         if made:
             planes[run] = np.zeros(like.shape)
     return planes
@@ -227,7 +227,7 @@ def test_the_request_states_the_planes_the_run_makes_and_the_plane_each_takes_it
     made = {slot["name"]: slot for slot in declared if "like" in slot}
     assert {name: slot["like"] for name, slot in made.items()} == {"bar_y_run": "bar_y", "bar_y_winner": "bar_y"}
     assert made["bar_y_winner"]["winner_of"] == "bar_y_run" and "winner_of" not in made["bar_y_run"]
-    assert made["bar_y_run"]["dtype"] == "F64" and made["bar_y_winner"]["dtype"] == "Int32"
+    assert made["bar_y_run"]["dtype"] == "F64" and made["bar_y_winner"]["dtype"] == "Uint32"
 
 
 # -- the built bundles -----------------------------------------------------------------------------------------------------

@@ -1385,23 +1385,20 @@ def _ranked(primal: Any) -> dict:
 
 
 def _winner_mask(sink: Any, name: Any) -> tuple[Any, tuple]:
-    """For the ordered fold ``sink``: the test that this lane is the winner of the element it wrote, and the indices that
-    address that element when it is, else ``-1`` (which the zero edge rule drops). The winners are the primal run's: the
-    derivative reads them from the plane the primal's :meth:`BoundPlan.winner` returns, bound under the winner plane's name."""
-    ranked, context = sink.field_text("name"), sink.ctx
+    """For the keyed store or ordered fold ``sink``: the test that this lane is the winner of the element it wrote, and the
+    indices that address that element when it is, else ``-1`` (which the zero edge rule drops). The winners of an ordered fold
+    are the primal run's: the derivative reads them from the plane the primal's :meth:`BoundPlan.winner` returns, bound under
+    the winner plane's name; those of a store are found by the derivative itself (:func:`_claims`)."""
+    ranked = sink.field_text("name")
     if ranked not in name.winners:
         raise HawkError(f"{ranked!r} is an ordered fold of a kernel that states no winner plane for it")
-    return _holds(sink, name.winners[ranked])
-
-
-def _holds(sink: Any, winners: str) -> tuple[Any, tuple]:
-    """The test that the winner plane ``winners`` names this lane at the element ``sink`` writes, and the indices that
-    address that element when it does, else ``-1``."""
+    winners = name.winners[ranked]
     context, indices = sink.ctx, _indices_of(sink)
-    whole = _ir.TensorType((), "int32")
+    whole = _ir.TensorType((), "uint32" if winners in name.claimed else "int32")
     plane = _ir.leaf(context, "table_read", "lookup", winners, whole, axes=_ir.field_pairs(sink, "axes"))
     won = _ir.make_node("At", whole, [plane, *indices], edge=sink.field_text("edge"))
-    mine = _ir.make("eq", (won, _ir.make_node("SampleIndex", whole, context=context)))
+    lane = _ir.make_node("SampleIndex", _ir.TensorType((), "int32"), context=context)
+    mine = _ir.make("eq", (won, lane if winners not in name.claimed else _ir.make("cast", (lane,), "uint32")))
     return mine, tuple(_where(mine, index) for index in indices)
 
 
@@ -1443,7 +1440,7 @@ def _claims(sinks: tuple, primal: Any, context: Any, name: _Namer, stored: bool)
     names claim nothing."""
     appended, mask = _appended(primal), _termination_mask(primal, context)
     live = None if mask is None else _ir.make("lnot", (mask,))
-    whole = _ir.TensorType((), "int32")
+    whole = _ir.TensorType((), "uint32")
     records: list = []
     planes: dict = {}
     ordered = set(name.winners)
@@ -1466,11 +1463,12 @@ def _claims(sinks: tuple, primal: Any, context: Any, name: _Namer, stored: bool)
         )
         mine = _same_bits(value, held)
         mine = mine if live is None else _ir.make("land", (live, mine))
-        lane = _ir.make_node("SampleIndex", whole, context=context)
+        lane = _ir.make("cast", (_ir.make_node("SampleIndex", _ir.TensorType((), "int32"), context=context),), "uint32")
         records.append(_scatter(
             winners, lane, tuple(_where(mine, i) for i in indices), whole, {"op": "min"}, "zero", axes,
         ))
         name.winners[ranked] = winners
+        name.claimed.add(winners)
         planes[winners] = (run, derived, not stored)
     return records, planes
 
@@ -1632,6 +1630,8 @@ class _Namer:
         self.counts: dict = {}
         #: ``{plane: the plane of its winner lanes}`` of the ordered minimums and maximums the derivative reads
         self.winners: dict = {}
+        #: The winner planes the derivative finds itself (:func:`_claims`), which are unsigned like those of an ordered fold's runtime
+        self.claimed: set = set()
         #: The derivative functions of the called functions this run has derived, so each is written once however many calls
         #: there are (:mod:`hawk.diff.functions`).
         self.derived: dict = {}
