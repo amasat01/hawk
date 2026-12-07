@@ -111,3 +111,23 @@ def test_a_launch_switched_off_between_replays_leaves_its_outputs_alone_and_the_
     graph.synchronize()
     for out, expected, on in zip(outs, (2.0 * X, X + 3.0), pattern):
         np.testing.assert_array_equal(out, expected if on else np.full(N, UNTOUCHED))
+
+
+#: kernels named as keywords of C++ and CUDA, each a distinct multiple of ``X``
+KEYWORD_KERNELS = {
+    "double": (2.0, hawk.kernel(lambda x: x * 2.0, name="double", types=(Scalar,))),
+    "int": (3.0, hawk.kernel(lambda x: x * 3.0, name="int", types=(Scalar,))),
+    "class": (4.0, hawk.kernel(lambda x: x * 4.0, name="class", types=(Scalar,))),
+    "template": (5.0, hawk.kernel(lambda x: x * 5.0, name="template", types=(Scalar,))),
+}
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("name", list(KEYWORD_KERNELS))
+def test_a_kernel_named_as_a_keyword_of_the_device_language_runs_on_the_card(name):
+    cupy = pytest.importorskip("cupy")
+    factor, kernel = KEYWORD_KERNELS[name]
+    x = hawk.asarray(X, device="cuda")
+    y = hawk.deploy(kernel)(x=x)
+    hawk.synchronize()
+    cupy.testing.assert_allclose(y, factor * X, rtol=1e-14)

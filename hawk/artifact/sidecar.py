@@ -337,7 +337,7 @@ def _gather_mats(walk, broadcast: dict | None) -> dict:
 
 
 def sidecar_meta(name: str, walk, *, fmt: str, scalar_type: str, steps: int | str = 1,
-                 exec_targets=ENTRY_KINDS, host_entry: str | None = None,
+                 exec_targets=ENTRY_KINDS, host_entry: str | None = None, device_function: str | None = None,
                  derivative: dict | None = None, lanes=None,
                  lane_space=((None, None),), group: int = 1, box=None, block: int | None = None,
                  index_set: dict | None = None,
@@ -484,6 +484,8 @@ def sidecar_meta(name: str, walk, *, fmt: str, scalar_type: str, steps: int | st
                           "digest": lane.digest} for lane in lanes]
     if host_entry is not None:
         meta["host_entry"] = host_entry
+    if device_function is not None:
+        meta["device_function"] = device_function
     if derivative is not None:
         meta["derivative"] = derivative
     return meta
@@ -708,7 +710,8 @@ def sidecar_of_unit(kernel, unit: dict, *, lead_device: bool, fmt: str, scalar_t
     box = launch["device_box"] if lead_device else launch["host_box"]
     out = sidecar_meta(
         meta["name"], walk, steps=getattr(kernel, "steps", 1) if steps is None else steps, fmt=fmt, scalar_type=scalar_type,
-        exec_targets=exec_targets, host_entry=meta["host_entry"], derivative=derivative, lanes=getattr(kernel, "lanes", None),
+        exec_targets=exec_targets, host_entry=meta["host_entry"], device_function=meta.get("device_function"),
+        derivative=derivative, lanes=getattr(kernel, "lanes", None),
         lane_space=lane_space, group=launch["group"], box=None if box is None else _RecordBox({"axis": box["axis"], "T": box["t"], "stride": box["stride"]}),
         block=block, index_set=index_set, planes=planes, broadcast=getattr(kernel, "broadcast", None),
         step_ops=_counted(finish, "step_ops"), wide={p["name"]: {"layout": "warp_tiled"} for p in body["team_planes"] if p["wide"] == "WarpTiled"} or None, fp64_ops_ir=_counted(finish, "fp64_ops_ir"),

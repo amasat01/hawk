@@ -92,7 +92,7 @@ def test_the_exported_width_follows_the_define(built, wide_bundle):
         f"eagle_layout_sizes[{IDX_FIELD}] must report 8; got {wide}"
     )
     module = cp.RawModule(path=str(device_artifact(wide_bundle.directory, "fraction")))
-    module.get_function("fraction")
+    module.get_function("fraction_device")
     sizes = [int(v) for v in cp.ndarray(
         (5,), dtype=cp.uint64,
         memptr=module.get_global("eagle_layout_sizes")).get()]

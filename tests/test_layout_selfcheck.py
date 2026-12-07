@@ -76,7 +76,7 @@ def test_a_wrong_layout_device_artifact_is_refused_naming_the_field(bad_bundle):
     import cupy as cp
 
     module = cp.RawModule(path=str(device_artifact(bad_bundle.directory, "axpb")))
-    module.get_function("axpb")            # force the driver load
+    module.get_function("axpb_device")          # force the driver load
     with pytest.raises(ValueError, match="GRefMirror"):
         L.device_selfcheck(module)
 
