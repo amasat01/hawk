@@ -211,6 +211,12 @@ class Place:
         """A one-element ``uint32`` condition cell."""
         return self.array([value], np.uint32)
 
+    def sync(self):
+        """Wait for the writes made to this place's arrays so far: the card's array library writes on its own stream, which a
+        replay does not wait for."""
+        if self.library is not np:
+            self.library.cuda.Device().synchronize()
+
     def host(self, values):
         """``values`` (an array of this place, or a tree of them) as NumPy arrays."""
         if isinstance(values, (tuple, list)):

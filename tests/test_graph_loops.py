@@ -38,6 +38,7 @@ def test_a_limit_is_a_trip_count_read_at_every_replay(place):
     graph = hawk.Graph().add(loop).build()
     for trips in (3, 5, 0):
         limit[0], y[:] = trips, 0.0
+        place.sync()
         graph.launch()
         graph.synchronize()
         np.testing.assert_allclose(place.host(y), trips * X, rtol=1e-14)

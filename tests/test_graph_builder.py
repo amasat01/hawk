@@ -41,6 +41,7 @@ def tick(c: Mutable[UInt32]):
 
 def close(got, want) -> None:
     """``got`` against ``want`` to the rounding of a fused multiply-add, which the kernels contract and NumPy does not."""
+    got = got.get() if hasattr(got, "get") else got
     np.testing.assert_allclose(got, want, rtol=1e-14, atol=1e-15)
 
 
@@ -51,7 +52,7 @@ def cell(value: int) -> np.ndarray:
 
 # 1. a builder records kernel calls and returns arrays; replaying it reads the planes as they are then
 
-def test_a_builder_records_kernel_calls_and_a_replay_runs_them():
+def test_a_builder_records_kernel_calls_and_a_replay_runs_them(place):
     @hawk.Graph.builder
     def chain(x) -> hawk.Graph:
         g = hawk.Graph()
@@ -59,17 +60,17 @@ def test_a_builder_records_kernel_calls_and_a_replay_runs_them():
         g.result = twice(y)
         return g
 
-    x = X.copy()
+    x = place.array(X)
     graph = chain(x)
-    assert isinstance(graph, hawk.Graph) and isinstance(graph.result, np.ndarray)
-    np.testing.assert_array_equal(graph.result, 0.0)           # building runs nothing
+    assert isinstance(graph, hawk.Graph) and isinstance(graph.result, type(x))
+    np.testing.assert_array_equal(place.host(graph.result), 0.0)           # building runs nothing
     close(graph(), 2.0 * (3.0 * X - 2.0))
     x += 1.0
     close(graph(), 2.0 * (3.0 * (X + 1.0) - 2.0))
     graph.close()
 
 
-def test_graph_call_replays_n_times():
+def test_graph_call_replays_n_times(place):
     @hawk.Graph.builder
     def accumulate(x, y) -> hawk.Graph:
         g = hawk.Graph()
@@ -77,16 +78,16 @@ def test_graph_call_replays_n_times():
         g.result = y
         return g
 
-    y = np.zeros(N)
-    out = accumulate(X, y)(3)
+    y = place.zeros(N)
+    out = accumulate(place.array(X), y)(3)
     want = np.zeros(N)
     for _ in range(3):
         want = want + X
-    np.testing.assert_array_equal(out, want)
+    np.testing.assert_array_equal(place.host(out), want)
     assert out is y                                             # the caller's own array is what the graph returns
 
 
-def test_a_result_is_a_tree_of_arrays_and_is_read_only_once_built():
+def test_a_result_is_a_tree_of_arrays_and_is_read_only_once_built(place):
     @hawk.Graph.builder
     def two(x) -> hawk.Graph:
         g = hawk.Graph()
@@ -94,7 +95,7 @@ def test_a_result_is_a_tree_of_arrays_and_is_read_only_once_built():
         g.result = {"y": y, "pair": (y, twice(y))}
         return g
 
-    graph = two(X.copy())
+    graph = two(place.array(X))
     out = graph()
     close(out["y"], X + 1.0)
     close(out["pair"][1], 2.0 * (X + 1.0))
@@ -193,7 +194,7 @@ def test_a_block_appends_to_the_graph_it_is_given_by_hand_or_inside_a_builder():
 
 # 3. forks: automatic edges, the race refused by the library, wait as the way out
 
-def test_a_fork_over_disjoint_planes_equals_the_recording_order_run():
+def test_a_fork_over_disjoint_planes_equals_the_recording_order_run(place):
     @hawk.Graph.builder
     def fork(x, y1, y2) -> hawk.Graph:
         g = hawk.Graph()
@@ -205,13 +206,13 @@ def test_a_fork_over_disjoint_planes_equals_the_recording_order_run():
         g.result = (y1, y2)
         return g
 
-    y1, y2 = np.zeros(N), np.zeros(N)
-    out = fork(X, y1, y2)()
+    y1, y2 = place.zeros(N), place.zeros(N)
+    out = fork(place.array(X), y1, y2)()
     close(out[0], 2.0 * X + 1.0)
     close(out[1], -1.0 * X + 4.0)
 
 
-def test_a_sibling_race_is_refused_by_the_librarys_text_and_wait_resolves_it():
+def test_a_sibling_race_is_refused_by_the_librarys_text_and_wait_resolves_it(place):
     def build(waiting: bool):
         @hawk.Graph.builder
         def fork(x, y, w) -> hawk.Graph:
@@ -226,7 +227,7 @@ def test_a_sibling_race_is_refused_by_the_librarys_text_and_wait_resolves_it():
             g.result = w
             return g
 
-        return fork(X, np.zeros(N), np.zeros(N))
+        return fork(place.array(X), place.zeros(N), place.zeros(N))
 
     with pytest.raises(HawkError, match=r"RAW race between node"):
         build(False)
@@ -235,21 +236,22 @@ def test_a_sibling_race_is_refused_by_the_librarys_text_and_wait_resolves_it():
     assert build(True) is not None
 
 
-def test_a_fork_nests_and_takes_hand_added_launches():
-    plan = hawk.deploy(axpb)
-    y1, y2, y3 = np.zeros(N), np.zeros(N), np.zeros(N)
+def test_a_fork_nests_and_takes_hand_added_launches(place):
+    plan, x = hawk.deploy(axpb), place.array(X)
+    y1, y2, y3 = place.zeros(N), place.zeros(N), place.zeros(N)
     graph = hawk.Graph()
     with graph.parallel() as p:
         with p.branch() as b:
-            b.add(plan.bind(x=X, a=1.0, b=1.0, y=y1))
+            b.add(plan.bind(x=x, a=1.0, b=1.0, y=y1))
             with b.parallel() as inner:
                 with inner.branch() as ib:
-                    ib.add(plan.bind(x=X, a=2.0, b=2.0, y=y2))
+                    ib.add(plan.bind(x=x, a=2.0, b=2.0, y=y2))
                 with inner.branch() as ib:
-                    ib.add(plan.bind(x=X, a=3.0, b=3.0, y=y3), name="third")
+                    ib.add(plan.bind(x=x, a=3.0, b=3.0, y=y3), name="third")
         with p.branch() as b:
-            b.add(plan.bind(x=X, a=4.0, b=4.0, y=np.zeros(N)))
+            b.add(plan.bind(x=x, a=4.0, b=4.0, y=place.zeros(N)))
     graph.build().launch()
+    graph.synchronize()
     for y, a in ((y1, 1.0), (y2, 2.0), (y3, 3.0)):
         close(y, a * X + a)
 
@@ -280,7 +282,7 @@ def test_the_handle_of_the_scope_is_the_one_that_adds_and_forks():
 
 # 4. conditionals: a cell is read at every replay, any other condition is decided once at build
 
-def _if_else_graph(flag):
+def _if_else_graph(flag, place):
     @hawk.Graph.builder
     def pick(x, flag, y) -> hawk.Graph:
         g = hawk.Graph()
@@ -291,10 +293,10 @@ def _if_else_graph(flag):
         g.result = y
         return g
 
-    return pick(X, flag, np.zeros(N))
+    return pick(place.array(X), flag, place.zeros(N))
 
 
-def test_an_if_on_a_cell_takes_each_arm_at_replay_and_not_at_build():
+def test_an_if_on_a_cell_takes_each_arm_at_replay_and_not_at_build(place):
     @hawk.Graph.builder
     def gated(x, flag, y) -> hawk.Graph:
         g = hawk.Graph()
@@ -312,14 +314,15 @@ def test_an_if_on_a_cell_takes_each_arm_at_replay_and_not_at_build():
         return g
 
     for build, negated in ((gated, False), (gated_not, True)):
-        flag, y = cell(1), np.zeros(N)
-        graph = build(X, flag, y)
+        flag, y = place.cell(1), place.zeros(N)
+        graph = build(place.array(X), flag, y)
         for value in (1, 0, 1):
             flag[0], y[:] = value, 0.0
+            place.sync()
             close(graph(), 5.0 * X if (value != 0) != negated else 0.0)
 
 
-def test_if_else_and_elif_take_exactly_one_arm_each_replay():
+def test_if_else_and_elif_take_exactly_one_arm_each_replay(place):
     @hawk.Graph.builder
     def chain(x, first, second, y) -> hawk.Graph:
         g = hawk.Graph()
@@ -332,16 +335,17 @@ def test_if_else_and_elif_take_exactly_one_arm_each_replay():
         g.result = y
         return g
 
-    first, second, y = cell(0), cell(0), np.zeros(N)
-    graph = chain(X, first, second, y)
+    first, second, y = place.cell(0), place.cell(0), place.zeros(N)
+    graph = chain(place.array(X), first, second, y)
     for (a, b), factor in (((1, 0), 1.0), ((0, 1), 2.0), ((0, 0), 3.0), ((1, 1), 1.0)):
         first[0], second[0] = a, b
+        place.sync()
         close(graph(), factor * X)
 
 
-def test_a_python_condition_is_decided_once_at_build():
+def test_a_python_condition_is_decided_once_at_build(place):
     for flag, factor in ((True, 2.0), (False, -1.0)):
-        graph = _if_else_graph(flag)
+        graph = _if_else_graph(flag, place)
         close(graph(), factor * X)
         assert "axpb" in repr(graph) and repr(graph).count("axpb") == 1
 
@@ -400,7 +404,7 @@ def test_a_break_continue_or_return_in_a_recorded_body_is_refused_by_name():
     assert repr(leaves(X, 1)) == "<hawk.Graph built: axpb>"      # a Python condition keeps `return` as Python has it
 
 
-def test_a_skipguard_carries_an_element_and_a_baseline_into_the_conditional():
+def test_a_skipguard_carries_an_element_and_a_baseline_into_the_conditional(place):
     @hawk.Graph.builder
     def guarded(x, flags, count, base, y) -> hawk.Graph:
         g = hawk.Graph()
@@ -411,20 +415,22 @@ def test_a_skipguard_carries_an_element_and_a_baseline_into_the_conditional():
         g.result = y
         return g
 
-    flags = np.array([9, 9, 0, 9], dtype=np.uint32)
-    count, base, y = cell(3), np.array([0, 3], dtype=np.uint32), np.zeros(N)
-    graph = guarded(X, flags, count, base, y)
+    flags = place.array([9, 9, 0, 9], np.uint32)
+    count, base, y = place.cell(3), place.array([0, 3], np.uint32), place.zeros(N)
+    graph = guarded(place.array(X), flags, count, base, y)
     for flag, value, factor in ((0, 3, 3.0), (1, 3, 3.0), (1, 4, 2.0), (0, 4, 0.0)):
         flags[2], count[0], y[:] = flag, value, 0.0
+        place.sync()
         close(graph(), factor * X)
     flags[2] = 5
+    place.sync()
     guard = hawk.SkipGuard.intent(flags, 2)
     assert guard.evaluate() is True and guard.negated().evaluate() is False
-    assert hawk.SkipGuard.nonzero(cell(0)).evaluate() is False
+    assert hawk.SkipGuard.nonzero(place.cell(0)).evaluate() is False
     assert hawk.SkipGuard(count, 0, base, 1, negate=True).evaluate() is False
 
 
-def test_a_while_on_a_cell_repeats_until_the_cell_clears_and_a_for_with_a_break_is_capped():
+def test_a_while_on_a_cell_repeats_until_the_cell_clears_and_a_for_with_a_break_is_capped(place):
     @hawk.Graph.builder
     def countdown(x, c, y) -> hawk.Graph:
         g = hawk.Graph()
@@ -446,13 +452,13 @@ def test_a_while_on_a_cell_repeats_until_the_cell_clears_and_a_for_with_a_break_
         return g
 
     for start in (0, 2, 4, 6):
-        c, y = cell(start), np.zeros(N)
-        out = countdown(X, c, y)()
-        np.testing.assert_allclose(out, min(start, 4) * X, rtol=1e-14)
+        c, y = place.cell(start), place.zeros(N)
+        out = countdown(place.array(X), c, y)()
+        np.testing.assert_allclose(place.host(out), min(start, 4) * X, rtol=1e-14)
         assert c[0] == max(start - 4, 0)                    # the cap stops the loop, not the cell
     with pytest.warns(UserWarning, match="a graph loop with no cap"):
-        graph = uncapped(X, cell(3), np.zeros(N))
-    np.testing.assert_allclose(graph(), 3 * X, rtol=1e-14)
+        graph = uncapped(place.array(X), place.cell(3), place.zeros(N))
+    np.testing.assert_allclose(place.host(graph()), 3 * X, rtol=1e-14)
 
 
 MATCH_SOURCE = """
@@ -492,31 +498,34 @@ def python_match(x, mode) -> hawk.Graph:
 """
 
 
-def test_a_match_on_a_cell_is_one_switch_and_takes_the_arm_of_its_value(tmp_path):
+def test_a_match_on_a_cell_is_one_switch_and_takes_the_arm_of_its_value(tmp_path, place):
     path = tmp_path / "match_builders.py"
     path.write_text(MATCH_SOURCE)
     spec = importlib.util.spec_from_file_location("match_builders", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    c, y = cell(0), np.zeros(N)
-    graph = module.switch(X, c, y)
+    c, y, x = place.cell(0), place.zeros(N), place.array(X)
+    graph = module.switch(x, c, y)
     for value in (2, 0, 1):
         c[0] = value
+        place.sync()
         close(graph(), (value + 1.0) * X)
-    assert repr(module.python_match(X, 0)).count("axpb") == 1
-    assert repr(module.python_match(X, 5)).count("axpb") == 2
+    assert repr(module.python_match(x, 0)).count("axpb") == 1
+    assert repr(module.python_match(x, 5)).count("axpb") == 2
 
 
 # 5. skippable and repeat_while over a SkipGuard
 
-def test_skippable_runs_its_step_only_while_the_guard_holds():
+def test_skippable_runs_its_step_only_while_the_guard_holds(place):
     plan = hawk.deploy(axpb)
-    flag, y = cell(1), np.zeros(N)
-    step = plan.bind(x=X, a=4.0, b=0.0, y=y)
+    flag, y = place.cell(1), place.zeros(N)
+    step = plan.bind(x=place.array(X), a=4.0, b=0.0, y=y)
     graph = hawk.Graph().add(hawk.skippable(step, hawk.SkipGuard.nonzero(flag))).build()
     for value in (1, 0, 1):
         flag[0], y[:] = value, 0.0
+        place.sync()
         graph.launch()
+        graph.synchronize()
         close(y, 4.0 * X if value else 0.0)
     with pytest.raises(HawkError, match="the guard is a hawk.SkipGuard"):
         hawk.skippable(step, flag)
@@ -524,21 +533,22 @@ def test_skippable_runs_its_step_only_while_the_guard_holds():
         hawk.Graph().add(hawk.skippable(lambda: None, hawk.SkipGuard.nonzero(flag)))
 
 
-def test_repeat_while_runs_its_steps_while_the_guard_holds_up_to_the_cap():
-    grow_plan, tick_plan = hawk.deploy(grow), hawk.deploy(tick)
+def test_repeat_while_runs_its_steps_while_the_guard_holds_up_to_the_cap(place):
+    grow_plan, tick_plan, x = hawk.deploy(grow), hawk.deploy(tick), place.array(X)
     for start, cap, expect in ((3, None, 3), (5, 2, 2), (0, 4, 0)):
-        c, y = cell(start), np.zeros(N)
-        body = [grow_plan.bind(x=X, y=y), tick_plan.bind(c=c)]
+        c, y = place.cell(start), place.zeros(N)
+        body = [grow_plan.bind(x=x, y=y), tick_plan.bind(c=c)]
         graph = hawk.Graph().add(hawk.repeat_while(body, hawk.SkipGuard.nonzero(c), cap)).build()
         graph.launch()
-        np.testing.assert_allclose(y, expect * X, rtol=1e-14)
+        graph.synchronize()
+        np.testing.assert_allclose(place.host(y), expect * X, rtol=1e-14)
         assert c[0] == start - expect
     for cap in (0, -1, True, 2.0):
         with pytest.raises(HawkError, match="max_iters is a whole number of 1 or more"):
             hawk.repeat_while(body, hawk.SkipGuard.nonzero(c), cap)
 
 
-def test_skippable_and_repeat_while_take_a_function_inside_a_builder_and_nest():
+def test_skippable_and_repeat_while_take_a_function_inside_a_builder_and_nest(place):
     @hawk.Graph.builder
     def nested(x, c, flag, y) -> hawk.Graph:
         g = hawk.Graph()
@@ -547,16 +557,17 @@ def test_skippable_and_repeat_while_take_a_function_inside_a_builder_and_nest():
         g.result = y
         return g
 
-    c, flag, y = cell(3), cell(1), np.zeros(N)
-    graph = nested(X, c, flag, y)
-    np.testing.assert_allclose(graph(), 3 * X, rtol=1e-14)
+    c, flag, y = place.cell(3), place.cell(1), place.zeros(N)
+    graph = nested(place.array(X), c, flag, y)
+    np.testing.assert_allclose(place.host(graph()), 3 * X, rtol=1e-14)
     c[0], flag[0], y[:] = 4, 0, 0.0
-    np.testing.assert_allclose(graph(), 0.0)
+    place.sync()
+    np.testing.assert_allclose(place.host(graph()), 0.0)
 
 
 # 6. Graph.bind swaps the arrays of a builder's parameters with no new record
 
-def test_bind_swaps_same_shape_arrays_and_the_next_replay_reads_them():
+def test_bind_swaps_same_shape_arrays_and_the_next_replay_reads_them(place):
     @hawk.Graph.builder
     def affine(x, y, flag) -> hawk.Graph:
         g = hawk.Graph()
@@ -564,17 +575,17 @@ def test_bind_swaps_same_shape_arrays_and_the_next_replay_reads_them():
         g.result = y
         return g
 
-    x0, y0, flag = X.copy(), np.zeros(N), cell(1)
+    x0, y0, flag = place.array(X), place.zeros(N), place.cell(1)
     graph = affine(x0, y0, flag)
     close(graph(), 2.0 * X + 1.0)
-    x1, y1 = X + 10.0, np.zeros(N)
+    x1, y1 = place.array(X + 10.0), place.zeros(N)
     assert graph.bind(x=x1, y=y1) is graph
     out = graph()
     assert out is y1
     close(y1, 2.0 * (X + 10.0) + 1.0)
-    np.testing.assert_allclose(y0, 2.0 * X + 1.0, rtol=1e-14)    # the old output is left as it was
-    for bad, match in (({"x": np.zeros(N - 1)}, "must keep its shape and dtype"), ({"x": X.astype(np.float32)}, "must keep its shape"),
-                       ({"nope": X}, "is not a parameter of the builder")):
+    np.testing.assert_allclose(place.host(y0), 2.0 * X + 1.0, rtol=1e-14)    # the old output is left as it was
+    for bad, match in (({"x": place.zeros(N - 1)}, "must keep its shape and dtype"), ({"x": place.array(X, np.float32)}, "must keep its shape"),
+                       ({"nope": x0}, "is not a parameter of the builder")):
         with pytest.raises(HawkError, match=match):
             graph.bind(**bad)
 
@@ -598,12 +609,13 @@ def test_bind_refuses_a_python_value_a_condition_cell_and_a_graph_made_by_hand()
 
 # 7. a built graph is a step of another
 
-def test_a_built_graph_added_as_a_step_runs_its_launches_where_it_stands_and_an_unbuilt_one_is_refused():
+def test_a_built_graph_added_as_a_step_runs_its_launches_where_it_stands_and_an_unbuilt_one_is_refused(place):
     plan = hawk.deploy(axpb)
-    y, w = np.zeros(N), np.zeros(N)
-    child = hawk.Graph().add(plan.bind(x=X, a=2.0, b=1.0, y=y)).build()
+    y, w = place.zeros(N), place.zeros(N)
+    child = hawk.Graph().add(plan.bind(x=place.array(X), a=2.0, b=1.0, y=y)).build()
     parent = hawk.Graph().add(child).add(hawk.deploy(twice).bind(y=y, w=w)).build()
     parent.launch()
+    parent.synchronize()
     close(w, 2.0 * (2.0 * X + 1.0))
     with pytest.raises(HawkError, match="a graph added as a step is built first"):
         hawk.Graph().add(hawk.Graph())
