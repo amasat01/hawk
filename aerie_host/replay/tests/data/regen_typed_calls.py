@@ -60,8 +60,16 @@ ASKS_SEGMENTED_SET = ("mix_auto_set_host",)
 #: The lines built recordable: the taping twin and the reverse unit of the kernel go in the
 #: request beside it.
 RECORDED = ("pend_recorded_host", "timed_recorded_host")
+#: The lines built reversible: the reverse unit a launch of the kernel in a recorded graph takes
+#: goes in the request beside it.
+REVERSED = ("keyed_store_reversed_host",)
 #: The members of a request that state the machine of the run that wrote it.
 MACHINE_MEMBERS = ("machine", "reserved_names")
+
+@kernel
+def keyed_store(x: Scalar, key: Index, y: Mutable[Scalar]):
+    hawk.scatter(y)[key] = 2.0 * x
+
 
 # -- the device kernels --
 
@@ -348,6 +356,7 @@ def calls() -> list:
         ("fill_mask_seg_device", segmented(fill_mask_seg), "cuda", None),
         ("pend_recorded_host", pend, "host", None),
         ("timed_recorded_host", timed, "host", None),
+        ("keyed_store_reversed_host", keyed_store, "host", None),
     ]
 
 
@@ -377,7 +386,7 @@ def written(name: str, one, target: str, settings) -> dict:
                 sizes=None,
                 tools_needed=False,
                 recordings=bundle._recordings(
-                    [one], STEPS_PER_RECORD if name in RECORDED else None
+                    [one], STEPS_PER_RECORD if name in RECORDED else None, reverse=name in REVERSED
                 ),
             )
     finally:

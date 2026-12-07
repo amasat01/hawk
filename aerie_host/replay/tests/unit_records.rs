@@ -4,7 +4,9 @@
 //! states, worked out from the kernel's own definition in `regen_typed_calls.py`.
 mod typed;
 use aerie_lowering::lower::request::KernelAnswer;
-use aerie_lowering::lower::unit_meta::{Dispatch, DispatchStrategy, SlotRole, UnitMeta, WireDtype};
+use aerie_lowering::lower::unit_meta::{
+    DerivedRole, Dispatch, DispatchStrategy, LinkForm, SlotRole, UnitMeta, WireDtype,
+};
 use aether_writers::contract::types::Target;
 
 /// The answer of the library for the line `name` of the fixture.
@@ -311,4 +313,40 @@ fn a_dense_contraction_is_written_with_its_kernel_and_states_one_matrix_product(
         lowered.units[0].meta.gemm.as_ref(),
         Some(&contraction.products)
     );
+}
+
+#[test]
+fn the_reverse_a_recorded_graph_takes_of_a_keyed_store_is_a_cut_unit_that_links_the_plane_the_launch_finished(
+) {
+    let answer = answer("keyed_store_reversed_host");
+    let lister = answer
+        .units
+        .iter()
+        .find(|u| {
+            u.meta
+                .derived
+                .as_ref()
+                .is_some_and(|d| d.role == DerivedRole::StepVjp)
+        })
+        .unwrap_or_else(|| panic!("no step reverse in {:?}", names(&answer)))
+        .meta
+        .clone();
+    // the reverse's own winners: one stage claims the lanes, one gives the cotangents, and the unit that lists them has no entry
+    assert!(lister.stages.len() >= 2, "{:?}", names(&answer));
+    let slot = |name: &str| lister.body.slots.iter().position(|s| s.name == name);
+    let finished = lister
+        .derived
+        .as_ref()
+        .unwrap()
+        .links
+        .iter()
+        .filter(|l| l.form == LinkForm::Finished)
+        .map(|l| l.slot)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        finished,
+        vec![slot("y").expect("the finished plane is a slot")]
+    );
+    // the plane the run makes for its winners is no slot of the unit the caller binds
+    assert!(slot("bar_y_winner").is_none());
 }

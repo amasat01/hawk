@@ -468,7 +468,9 @@ fn derived_units(
     for kernel in &request.derived {
         let sub = kernel.request.clone();
         let mut units = kernel_units(ctx, &sub, cards, docs, false)?;
-        single(&units, kernel.name())?;
+        if !is_cut(&units, kernel.role) {
+            single(&units, kernel.name())?;
+        }
         let at = primal.len() + all.len();
         let twin = twin_at.map(|i| &all[i - primal.len()].meta);
         let context = derived::Context {
@@ -508,6 +510,15 @@ fn derived_units(
         }
     }
     Ok(all)
+}
+
+/// Whether `units` are a reverse of one step cut into stages: the entry-less unit that lists the stages first, then the stages. The
+/// runtime runs that form of a step reverse (it makes the planes the stages share), and its derived record is the lister's.
+fn is_cut(units: &[UnitAnswer], role: unit_meta::DerivedRole) -> bool {
+    role == unit_meta::DerivedRole::StepVjp
+        && units
+            .first()
+            .is_some_and(|lister| lister.texts.is_empty() && !lister.meta.stages.is_empty())
 }
 
 /// The units one kernel lowers to, with their meta; the first kernel of a table keeps the self-check exports in its texts, the
