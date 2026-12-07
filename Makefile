@@ -16,9 +16,9 @@
 # The environment:
 #   a venv and the sibling build trees are made under GATE_DIR (default build/gate, git-ignored), afresh by every run; GATE_REUSE=1 keeps them
 #   (the inner loop: GATE_REUSE=1 make gate-test PYTEST_ARGS="tests/test_foo.py").
-#   AERIE_WHEELS is the folder holding the three wheels of the AERIE libraries (raptor-aerie, raptor-aerie-cpu,
-#   raptor-aerie-cuda; the library repository's `ci/wheels.py build` writes them to dist/wheels): they are installed first, then hawk.
-#   AERIE_FIXTURES is the folder holding the loader's fixture libraries (the library repository's binding/build, which its
+#   AERIE_WHEELS is the folder holding the four wheels of the backend libraries (raptor-backend, raptor-backend-cpu,
+#   raptor-backend-cuda, raptor-backend-embedded-c; the backends repository's `ci/wheels.py build` writes them to dist/wheels): they are installed first, then hawk.
+#   AERIE_FIXTURES is the folder holding the loader's fixture libraries (the backends repository's binding/build, which its
 #   wheels leg builds): gate-test needs it, so that no row of the loader is skipped.
 #   Siblings come from PyPI (the declared dependencies) unless a source directory is given:
 #   AETHER_SRC (the headers hawk._core and eagle build against), EAGLE_SRC (built against the headers of AETHER_SRC and its own),
@@ -94,7 +94,7 @@ gate-all: gate gate-gpu
 gate-tools:
 	@mkdir -p $(GATE_ABS)/tmp $(HAWK_GATE_CACHE) $(HAWK_CACHE_DIR)
 	@test -n "$(CXX)" || { echo "gate: CXX is unset (the C++ compiler the host objects are built with)" >&2; exit 2; }
-	@test -d "$(AERIE_WHEELS)" || { echo "gate: AERIE_WHEELS (the folder holding the three AERIE wheels) is unset or not a folder" >&2; exit 2; }
+	@test -d "$(AERIE_WHEELS)" || { echo "gate: AERIE_WHEELS (the folder holding the four backend wheels) is unset or not a folder" >&2; exit 2; }
 	@command -v "$${CUDACXX:-nvcc}" >/dev/null || { echo "gate: nvcc is not on PATH and CUDACXX is unset" >&2; exit 2; }
 	@command -v "$${HAWK_CPPCHECK:-cppcheck}" >/dev/null || { echo "gate: cppcheck is not on PATH and HAWK_CPPCHECK is unset" >&2; exit 2; }
 
@@ -106,7 +106,7 @@ gate-venv: gate-tools
 	@if [ ! -x $(VPY) ]; then $(PYTHON) -m venv $(VENV); fi
 	$(VPY) -m pip install --quiet --upgrade pip
 	$(VPY) -m pip install --quiet "scikit-build-core>=0.10" "setuptools-scm>=8" "nanobind>=3.1,<4" cmake ninja -c ci/constraints.txt
-	# the AERIE wheels and no other package of ours: hawk's requirements on them are then already met (the builds go to GATE_DIR, never into a sibling checkout)
+	# the backend wheels and no other package of ours: hawk's requirements on them are then already met (the builds go to GATE_DIR, never into a sibling checkout)
 	$(VPY) -m pip install --quiet --no-index --no-deps "$(AERIE_WHEELS)"/*.whl
 	# eagle: both header sets into a prefix of the gate's own, then its binding built against it; the raptor Python package goes in
 	# first because eagle's Python declares it (this install goes when eagle's Python stops declaring it)

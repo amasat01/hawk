@@ -27,7 +27,7 @@ import importlib.metadata as md, sys
 import hawk
 if not hawk.__file__.startswith(sys.argv[1]):
     sys.exit("hawk is imported from " + hawk.__file__ + ", not from " + sys.argv[1])
-for name in ("raptor-aerie", "raptor-aerie-cpu", "raptor-aerie-cuda"):
+for name in ("raptor-backend", "raptor-backend-cpu", "raptor-backend-cuda"):
     found = str(md.distribution(name).locate_file(""))
     if not found.startswith(sys.argv[2]):
         sys.exit(name + " is found in " + found + ", not in the gate venv " + sys.argv[2])

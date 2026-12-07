@@ -283,6 +283,10 @@ def serving(target: str) -> Backend:
     The binding states the folders that were searched; where those folders come from is what this module decides, so the
     refusal ends with it: a reader with no backend installed learns how one is found.
     """
+    # The embedded C target was once spelled "c". An old script that still writes it is told the new word instead of being
+    # told that nobody serves it; hawk spells the old word here only to refuse it.
+    if target_id(target) == "c":
+        raise HawkError('the target "c" is spelled "embedded-c": write targets=("embedded-c",) and options "embedded-c.<key>"')
     try:
         answer = _ask("serving", _roster()[0], target)
     except HawkError as refusal:

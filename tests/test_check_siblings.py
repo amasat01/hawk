@@ -79,17 +79,17 @@ def test_a_sibling_given_and_not_installed_is_a_mismatch(tmp_path):
 def test_a_wheel_is_held_only_by_its_version_and_its_hash(tmp_path):
     wheels = tmp_path / "wheels"
     wheels.mkdir()
-    wheel = wheels / "raptor_aerie-1.2-py3-none-any.whl"
+    wheel = wheels / "raptor_backend-1.2-py3-none-any.whl"
     wheel.write_bytes(b"wheel bytes")
     digest = "sha256=" + hashlib.sha256(b"wheel bytes").hexdigest()
     held = installed(
-        tmp_path / "a", "raptor-aerie", "1.2", {"archive_info": {"hash": digest}}
+        tmp_path / "a", "raptor-backend", "1.2", {"archive_info": {"hash": digest}}
     )
     other = installed(
-        tmp_path / "b", "raptor-aerie", "1.2", {"archive_info": {"hash": "sha256=0"}}
+        tmp_path / "b", "raptor-backend", "1.2", {"archive_info": {"hash": "sha256=0"}}
     )
     older = installed(
-        tmp_path / "c", "raptor-aerie", "1.1", {"archive_info": {"hash": digest}}
+        tmp_path / "c", "raptor-backend", "1.1", {"archive_info": {"hash": digest}}
     )
     assert check_siblings.mismatches([], wheels, environment([held])) == []
     assert len(check_siblings.mismatches([], wheels, environment([other]))) == 1

@@ -495,8 +495,8 @@ output is the caller's own buffer: a read-only one is refused.
 
 The transform runs on the stream the graph is built on, allocates nothing when it runs, and is legal inside a
 capture. Its plan is made when you build the node, so build the node first and capture after. The CPU runs
-pocketfft and the GPU runs cuFFT, through aether; the GPU needs ``pip install "aether-dsc[cufft12]"`` (or
-``[cufft13]``) and says so if it is missing. The CPU and GPU results agree to rounding.
+pocketfft and the GPU runs cuFFT, through aether; the GPU is served by the cuda backend, installed
+with the ``cuda12`` or ``cuda13`` extra. The CPU and GPU results agree to rounding.
 
 The derivative is the transform in the opposite direction, with the scaling pinned: the vjp of
 ``c2c(norm="backward")`` is the unscaled inverse. ``efft.vjp(node, cotangent, out)`` and ``efft.jvp(node, tangent,

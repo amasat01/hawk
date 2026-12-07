@@ -89,23 +89,27 @@ def export(
     has no C spelling for. A re-export of the same kernel writes the same bytes. ``profile`` states the caps and policies the unit is
     built under (:class:`EmbeddedProfile`); a cap the unit exceeds is refused by name.
     """
+    from .. import backends
     from ..artifact import build
 
+    # This module exists to call the embedded C backend, so it is the one place that spells its target; the id the build
+    # answers by is the binding's canonical form of that spelling.
+    target = "embedded-c"
     if profile is not None:
-        options = {**(options or {}), "c.profile": profile}
+        options = {**(options or {}), f"{target}.profile": profile}
 
     artifact = build(
         kernel,
         directory,
         mode=mode,
-        targets=("c",),
+        targets=(target,),
         kind=kind,
         name=name,
         options=options,
         opt_level=opt_level,
         cache_dir=cache_dir,
     )
-    entry = artifact.entries["c"]
+    entry = artifact.entries[backends.target_id(target)]
     return EmbeddedArtifact(
         artifact.name,
         artifact.directory,

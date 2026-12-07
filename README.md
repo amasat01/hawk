@@ -221,7 +221,7 @@ pip install raptor-hawk matplotlib          # CPU: no GPU, driver or CUDA packag
 pip install "raptor-hawk[cuda,cuda12]"    # GPU: hawk compiles and runs; [cuda,cuda13] for CUDA 13
 ```
 
-hawk is the only Python package: the compiled backend libraries (`raptor-aerie`, `raptor-aerie-cpu`, and `raptor-aerie-cuda` with the `cuda` extra) come
+hawk is the only Python package: the compiled backend libraries (`raptor-backend`, `raptor-backend-cpu`, and `raptor-backend-cuda` with the `cuda12` or `cuda13` extra) come
 with it as wheels and hawk finds them itself. Moving a script written against the old runtime package: [migration](https://amasat01.github.io/hawk/content/migration.html).
 
 Extras, platforms, requirements and the CPU-only route: [installation](https://amasat01.github.io/hawk/content/installation.html).
@@ -257,7 +257,7 @@ The same hawk kernel also runs on a CPU alone, through eagle's host team: on an 
 
 Clone `aether` and `eagle` next to this checkout (so `../aether`
 and `../eagle` sit beside `hawk/`; the build reads their C++ headers), then install the compiled backend
-libraries (the wheels `raptor-aerie`, `raptor-aerie-cpu` and, for a GPU, `raptor-aerie-cuda`) before hawk itself:
+libraries (the wheels `raptor-backend`, `raptor-backend-cpu` and, for a GPU, `raptor-backend-cuda`) before hawk itself:
 
 ```bash
 pip install <wheels>/*.whl

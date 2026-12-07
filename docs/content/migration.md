@@ -97,7 +97,8 @@ script written against the old package can be moved line by line.
 
 | Old call | hawk call | Note |
 |---|---|---|
-| `hawk.build(..., embedded_profile=EmbeddedProfile(...))` | `hawk.embedded.export(kernel, directory, profile=EmbeddedProfile(...))` | or `options={"c.profile": EmbeddedProfile(...)}`; the old keyword is refused by name |
+| `hawk.build(..., embedded_profile=EmbeddedProfile(...))` | `hawk.embedded.export(kernel, directory, profile=EmbeddedProfile(...))` | or `options={"embedded-c.profile": EmbeddedProfile(...)}`; the old keyword is refused by name |
+| `targets=("c",)`, options `"c.<key>"` | `targets=("embedded-c",)`, options `"embedded-c.<key>"` | install the `embedded-c` extra; the old word is refused by name |
 
 ## Build and deploy
 

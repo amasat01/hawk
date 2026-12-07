@@ -60,14 +60,14 @@ def test_render_gives_the_texts_export_writes(tmp_path, cache_dir):
 
 
 def test_a_c_unit_is_not_among_the_targets_a_default_build_makes():
-    assert "c" in hawk.targets.TARGETS and "c" not in hawk.targets.DEFAULT_TARGETS
-    assert hawk.targets.TARGETS["c"].makes_source
+    assert "embeddedc" in hawk.targets.TARGETS and "embeddedc" not in hawk.targets.DEFAULT_TARGETS
+    assert hawk.targets.TARGETS["embedded-c"].makes_source
 
 
 def test_emit_source_and_describe_answer_for_the_c_target_without_a_compiler_run():
-    emitted = hawk.artifact.emit_source(K.drag, targets=("c",))
-    assert list(emitted.sources) == ["c"] and emitted.sources["c"].entry == "drag"
-    assert list(hawk.artifact.describe([K.drag], targets=("c",))) == ["drag"]
+    emitted = hawk.artifact.emit_source(K.drag, targets=("embedded-c",))
+    assert list(emitted.sources) == ["embeddedc"] and emitted.sources["embeddedc"].entry == "drag"
+    assert list(hawk.artifact.describe([K.drag], targets=("embedded-c",))) == ["drag"]
 
 
 def test_the_report_carries_the_old_keys_in_the_old_order(tmp_path, cache_dir):
@@ -112,6 +112,6 @@ def test_stats_count_the_kept_headers_and_reset_removes_them(tmp_path, cache_dir
     import hawk.artifact as A
 
     export(K.drag, tmp_path, cache_dir=cache_dir)
-    assert A.cache_stats(cache_dir)["c"]["c_headers"] >= 1
+    assert A.cache_stats(cache_dir)["embedded_c"]["c_headers"] >= 1
     A.reset(cache_dir)
-    assert A.cache_stats(cache_dir)["c"]["c_headers"] == 0
+    assert A.cache_stats(cache_dir)["embedded_c"]["c_headers"] == 0

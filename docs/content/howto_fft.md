@@ -62,15 +62,8 @@ g.launch()
 
 The transform plan is built when you call `F.c2c`, `F.r2c` or `F.c2r`, never when the graph runs. Building a node while a stream capture is open is refused by name (`a plan is built outside a stream capture`): create the nodes first, build and capture after. Once built, a replay allocates nothing and gives the same bits each time.
 
-## cuFFT is an optional extra
+## cuFFT on the GPU
 
-The CPU path needs nothing extra. The GPU path opens cuFFT the first time a plan is built. Install it with the extra that matches your CUDA:
-
-```bash
-pip install 'aether-dsc[cufft12]'    # CUDA 12
-pip install 'aether-dsc[cufft13]'    # CUDA 13
-```
-
-Without it, a GPU transform raises `aether.FftUnavailable`, and the message names the extra to install.
+The CPU path needs nothing extra. The GPU path is served by the cuda backend (`raptor-backend-cuda`, installed with the `cuda12` or `cuda13` extra), which opens cuFFT the first time a plan is built.
 
 The API is on the Python API page.

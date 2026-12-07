@@ -720,7 +720,7 @@ def _user_options(options, literal_table, embedded_profile, device_arch, host_pr
     """The user's ``options`` with the old keywords folded in, checked (:mod:`hawk.options`)."""
     if embedded_profile is not None:
         raise HawkError("embedded_profile= is not a keyword: state the profile as hawk.embedded.export(kernel, directory, "
-                        "profile=EmbeddedProfile(...)) or options={'c.profile': EmbeddedProfile(...)}")
+                        "profile=EmbeddedProfile(...)) or options={'embedded-c.profile': EmbeddedProfile(...)}")
     merged = _options_mod.merge(options, literal_table=literal_table, device_arch=device_arch, host_profile=host_profile)
     _options_mod.check(merged)
     return merged
@@ -993,7 +993,7 @@ def build_bundle(kernels, directory, *, mode: str = "float64",
 
     ``host_profile``, ``device_arch`` and ``literal_table`` are the old spellings of the target options ``host.profile``,
     ``cuda.arch`` and ``cuda.literal_table`` (:mod:`hawk.options`); ``opt_level`` is the optimisation level asked of every backend.
-    Only the targets a backend serves are built: any other target, ``"c"`` included, is refused by name."""
+    Only the targets a backend serves are built: any other target is refused by name, and the old word ``"c"`` of the embedded C target names the word to write."""
     options = _user_options(options, literal_table, embedded_profile, device_arch, host_profile)
     kernels = list(kernels)
     directory = Path(directory)

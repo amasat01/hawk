@@ -19,7 +19,7 @@ family is read against, plus the style, release and license terms.
 
 ## Build and run the gate
 
-hawk has a compiled half (`hawk._core`) and builds against two sibling checkouts. Clone `aether`, `eagle` and `hawk` side by side. The compiled backend libraries come as three wheels (`raptor-aerie`, `raptor-aerie-cpu`, `raptor-aerie-cuda`), built by the library repository's `ci/wheels.py build`; install them first, then:
+hawk has a compiled half (`hawk._core`) and builds against two sibling checkouts. Clone `aether`, `eagle` and `hawk` side by side. The compiled backend libraries come as four wheels (`raptor-backend`, `raptor-backend-cpu`, `raptor-backend-cuda`, `raptor-backend-embedded-c`), built by the backends repository's `ci/wheels.py build`; install them first, then:
 
 ```bash
 pip install <wheels>/*.whl              # the backend wheels, first

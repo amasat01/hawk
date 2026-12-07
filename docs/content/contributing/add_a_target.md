@@ -21,7 +21,7 @@ spelling its requests and answers use), `about` (a phrase), `device` (whether it
 
 hawk searches the folders that installed distributions declare under the entry-point group `hawk.backends` (the value is
 a data path; nothing is imported) and the folders of the environment variable `HAWK_BACKEND_PATH` (folders separated as
-in `PATH`). The libraries `raptor-aerie-cpu` and `raptor-aerie-cuda` are installed this way: each is a wheel that holds
+in `PATH`). The libraries `raptor-backend-cpu`, `raptor-backend-cuda` and `raptor-backend-embedded-c` are installed this way: each is a wheel that holds
 its folder and the entry point, and no importable module.
 
 A folder is refused, by name and with the reason, when:

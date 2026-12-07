@@ -8,8 +8,8 @@ pip install "raptor-hawk[cuda,cuda12]"    # GPU route; [cuda,cuda13] for CUDA 13
 ```
 
 Linux x86_64 or aarch64, or macOS arm64 (with Homebrew's LLVM clang: `brew install llvm` and `export HAWK_CXX=$(brew --prefix llvm)/bin/clang++`; Apple's clang 15 does not accept C++23 yet), CPython 3.12-3.15 (including free-threaded 3.14t and 3.15t), and on Linux a host `g++` 11 or newer (check with `g++ --version`). `raptor-hawk` pulls
-in the compiled backend libraries that build and run your kernels, as two more wheels: `raptor-aerie` (the module hawk talks to them
-through) and `raptor-aerie-cpu` (the host backend). The `cuda` extra adds `raptor-aerie-cuda`, the GPU backend. hawk finds a library in
+in the compiled backend libraries that build and run your kernels, as two more wheels: `raptor-backend` (the module hawk talks to them
+through) and `raptor-backend-cpu` (the host backend). The `cuda12` and `cuda13` extras add `raptor-backend-cuda`, the GPU backend, and the `embedded-c` extra adds `raptor-backend-embedded-c`. hawk finds a library in
 the folder its distribution declares under the entry-point group `hawk.backends`, and in the folders of `HAWK_BACKEND_PATH`; hawk is the only Python
 package you import, and the libraries have no Python surface. Each
 library carries the headers it compiles against, so there is no source checkout to make. No
@@ -29,7 +29,7 @@ matching the CUDA version your driver reports (`nvidia-smi`, top right).
 
 To build from source, and for the supported-version table, see [build from source](https://amasat01.github.io/build_from_source.html).
 
-To *run* a kernel on a GPU you install the `cuda` extra: hawk compiles and launches it through
+To *run* a kernel on a GPU you install the `cuda12` or `cuda13` extra: hawk compiles and launches it through
 the device backend. What it buys you depends on what
 the *machine* has, and on which extra you ask pip for:
 

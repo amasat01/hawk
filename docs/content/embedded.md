@@ -5,8 +5,8 @@ only `<math.h>`, `<stdint.h>`, `<stddef.h>` and `<stdbool.h>`. The text is seria
 and is bit-identical to the host build of the same kernel under its exact profile: it is compiled without floating-point
 contraction, every fold and product follows the evaluation order of the numerics contract, and the scalar math is libm.
 
-The target id is `c`. It is served by its own backend library, installed beside the host and GPU ones; without it every door
-below says that no backend serves `c`. A C unit is source for your build, not something eagle loads, so a build that names no
+The target id is `embedded-c`. It is served by its own backend library (`pip install 'raptor-hawk[embedded-c]'`), installed beside the host and GPU ones; without it every door
+below says that no backend serves `embedded-c`. The old word `c` is refused by name. A C unit is source for your build, not something eagle loads, so a build that names no
 target never makes one.
 
 ## Quickstart
@@ -29,11 +29,11 @@ art.c_path, art.h_path, art.report_path   # drag.c, drag.h, drag.embedded.json
 or through the build door, alone or beside the native target:
 
 ```python
-hawk.build([drag], "out/", targets=("c",))
-hawk.build([drag], "out/", targets=("host", "c"))
+hawk.build([drag], "out/", targets=("embedded-c",))
+hawk.build([drag], "out/", targets=("host", "embedded-c"))
 ```
 
-`export` writes three files. `targets=("c",)` writes the same three plus the build stamp, and neither a manifest nor a library;
+`export` writes three files. `targets=("embedded-c",)` writes the same three plus the build stamp, and neither a manifest nor a library;
 a build beside `host` lists `host` only in its manifest. `hawk.embedded.render(drag)` gives the same texts without keeping the
 files. The backend checks the source with the machine's C compiler (`-std=c99`, strict warnings as errors) and audits its text
 before anything is published; a re-export writes the same bytes.
@@ -92,7 +92,7 @@ The report's `unsupported_checked` lists the kinds refused.
 
 ## Profile
 
-`export(..., profile=EmbeddedProfile(...))` (or `options={"c.profile": ...}`) states caps and policies: `max_ops` (arithmetic and
+`export(..., profile=EmbeddedProfile(...))` (or `options={"embedded-c.profile": ...}`) states caps and policies: `max_ops` (arithmetic and
 libm operations per sample), `max_stack_bytes` (the bytes of the body's locals, an upper bound of the frame), `max_trips` (loop
 trips per sample, nested loops multiplied), `fp_domain="refuse"` (refuse a division or libm call whose operand is not proven in
 its domain; a sum of squares is not yet proven in its domain, so it is refused too), `index_policy`, `require_cppcheck` and `c_std`. A cap the unit exceeds is refused by name (`budget.ops`,

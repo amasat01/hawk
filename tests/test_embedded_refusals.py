@@ -37,7 +37,7 @@ def test_the_old_embedded_profile_keyword_is_refused_naming_the_new_call(tmp_pat
     from hawk.embedded import EmbeddedProfile
 
     with pytest.raises(HawkError, match=r"embedded_profile= is not a keyword.*profile=EmbeddedProfile"):
-        hawk.build([K.drag], tmp_path, targets=("c",), cache_dir=cache_dir, embedded_profile=EmbeddedProfile(max_ops=1))
+        hawk.build([K.drag], tmp_path, targets=("embedded-c",), cache_dir=cache_dir, embedded_profile=EmbeddedProfile(max_ops=1))
 
 
 def test_a_level_the_backend_does_not_list_is_refused_by_name(tmp_path, cache_dir):
@@ -48,7 +48,7 @@ def test_a_level_the_backend_does_not_list_is_refused_by_name(tmp_path, cache_di
 @pytest.fixture
 def without_the_c_backend(monkeypatch):
     """The search list with the c backend's folder taken out."""
-    kept = [p for p in os.environ["HAWK_BACKEND_PATH"].split(os.pathsep) if Path(p).name != "aerie_c"]
+    kept = [p for p in os.environ["HAWK_BACKEND_PATH"].split(os.pathsep) if Path(p).name != "aerie_embedded_c"]
     monkeypatch.setenv("HAWK_BACKEND_PATH", os.pathsep.join(kept))
     hawk.backends.forget()
     yield
@@ -60,13 +60,20 @@ def without_the_c_backend(monkeypatch):
 def test_every_door_says_no_backend_serves_c_when_the_library_is_absent(door, without_the_c_backend, tmp_path, cache_dir):
     calls = {
         "export": lambda: export(K.drag, tmp_path / "e", cache_dir=cache_dir),
-        "build": lambda: hawk.artifact.build(K.drag, tmp_path / "b", targets=("host", "c"), cache_dir=cache_dir),
-        "build_bundle": lambda: hawk.build([K.drag], tmp_path / "u", targets=("c",), cache_dir=cache_dir),
+        "build": lambda: hawk.artifact.build(K.drag, tmp_path / "b", targets=("host", "embedded-c"), cache_dir=cache_dir),
+        "build_bundle": lambda: hawk.build([K.drag], tmp_path / "u", targets=("embedded-c",), cache_dir=cache_dir),
     }
-    with pytest.raises(HawkError, match="c"):
+    with pytest.raises(HawkError, match="embedded"):
         calls[door]()
 
 
+def test_the_old_word_c_is_refused_naming_the_new_one(tmp_path, cache_dir):
+    with pytest.raises(HawkError, match='write targets=\\("embedded-c",\\)'):
+        hawk.build([K.drag], tmp_path, targets=("c",), cache_dir=cache_dir)
+    with pytest.raises(HawkError, match='"embedded-c.<key>"'):
+        export(K.drag, tmp_path, options={"c.profile": None}, cache_dir=cache_dir)
+
+
 def test_an_option_the_c_backend_does_not_declare_is_refused_by_name(tmp_path, cache_dir):
-    with pytest.raises(HawkError, match='the option "opt_level" is declared by the target c'):
-        export(K.drag, tmp_path, options={"c.opt_level": "x"}, cache_dir=cache_dir)
+    with pytest.raises(HawkError, match=r'the option "opt_level" .*its options are \["profile"\]'):
+        export(K.drag, tmp_path, options={"embedded-c.opt_level": "x"}, cache_dir=cache_dir)

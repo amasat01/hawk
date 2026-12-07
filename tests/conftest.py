@@ -65,7 +65,7 @@ def _host_targets_only(build):
         from hawk.targets import DEFAULT_TARGETS, TARGETS
 
         asked = tuple(kwargs.pop("targets", DEFAULT_TARGETS))
-        device = tuple(t for t in asked if t != "c" and TARGETS.get(t) is not None and not TARGETS[t].host_entry)
+        device = tuple(t for t in asked if TARGETS.get(t) is not None and not TARGETS[t].host_entry and not TARGETS[t].makes_source)
         kept = tuple(t for t in asked if t not in device)
         if not kept:
             pytest.skip("--host-only: this row builds for a device only")

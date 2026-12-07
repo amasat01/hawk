@@ -3,7 +3,7 @@
 
 """The standalone C target through ``hawk.build`` / ``build_bundle``.
 
-``targets=("c", ...)`` routes through :mod:`hawk.embedded` (render, audit,
+``targets=("embedded-c", ...)`` routes through :mod:`hawk.embedded` (render, audit,
 toolchain checks, report) and never through the eagle manifest: a ``c``
 entry publishes ``<name>.c``, ``<name>.h`` and ``<name>.embedded.json``, the
 manifest and the JSON sidecar describe the native targets only, and a
@@ -16,7 +16,7 @@ Rows:
 * **stamp** — a second c-only build is a memo hit in-process and a stamp
   hit across a cold memo;
 * **host + c** — the manifest, its plugin entry and the sidecar name the
-  host target only; ``Entry("c").report`` is set;
+  host target only; ``Entry("embeddedc").report`` is set;
 * **tables** — ``_EXEC_TARGET`` and ``manifest.EXEC_TARGETS`` never learn
   ``c``;
 * **load** — ``hawk.load`` on a c-only directory refuses with a

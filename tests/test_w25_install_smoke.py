@@ -3,8 +3,8 @@
 
 """Discovery from INSTALLED distributions only (no source tree on the path).
 
-Name the python of a clean environment holding hawk and the three backend wheels (``raptor-aerie``, ``raptor-aerie-cpu``,
-``raptor-aerie-cuda``) and nothing else of ours in ``HAWK_INSTALL_PYTHON``: this row runs the smoke below in it. Without
+Name the python of a clean environment holding hawk and the backend wheels (``raptor-backend``, ``raptor-backend-cpu``,
+``raptor-backend-cuda``) and nothing else of ours in ``HAWK_INSTALL_PYTHON``: this row runs the smoke below in it. Without
 it the row is skipped.
 """
 
