@@ -232,6 +232,21 @@ def place(request):
     return Place(_xp("host" if request.param == "host" else "device"))
 
 
+#: The first driver version (``cudaDriverGetVersion``) whose graphs take conditional IF_ELSE and SWITCH arms.
+CONDITIONAL_ARMS_DRIVER = 12080
+
+
+@pytest.fixture
+def conditional_arms(place):
+    """Skip a card row that records an IF_ELSE or SWITCH arm when the driver is older than CUDA 12.8; a host row, and a card
+    row on a newer driver, run."""
+    if place.library is np:
+        return
+    version = place.library.cuda.runtime.driverGetVersion()
+    if version < CONDITIONAL_ARMS_DRIVER:
+        pytest.skip(f"conditional graph arms need a driver of CUDA 12.8 or later (this machine: {version // 1000}.{version % 1000 // 10})")
+
+
 __all__ = ["BOTH", "sidecar_of"]
 
 

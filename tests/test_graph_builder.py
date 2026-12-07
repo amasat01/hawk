@@ -322,7 +322,7 @@ def test_an_if_on_a_cell_takes_each_arm_at_replay_and_not_at_build(place):
             close(graph(), 5.0 * X if (value != 0) != negated else 0.0)
 
 
-def test_if_else_and_elif_take_exactly_one_arm_each_replay(place):
+def test_if_else_and_elif_take_exactly_one_arm_each_replay(place, conditional_arms):
     @hawk.Graph.builder
     def chain(x, first, second, y) -> hawk.Graph:
         g = hawk.Graph()
@@ -498,7 +498,7 @@ def python_match(x, mode) -> hawk.Graph:
 """
 
 
-def test_a_match_on_a_cell_is_one_switch_and_takes_the_arm_of_its_value(tmp_path, place):
+def test_a_match_on_a_cell_is_one_switch_and_takes_the_arm_of_its_value(tmp_path, place, conditional_arms):
     path = tmp_path / "match_builders.py"
     path.write_text(MATCH_SOURCE)
     spec = importlib.util.spec_from_file_location("match_builders", path)

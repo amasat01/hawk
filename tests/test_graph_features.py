@@ -86,7 +86,7 @@ def cell(value: int, dtype=np.uint32) -> np.ndarray:
 
 
 def test_a_match_on_a_cell_with_a_default_arm_takes_the_arm_of_the_value_and_the_default_otherwise(
-    built, place
+    built, place, conditional_arms
 ):
     c, y = place.cell(0), place.zeros(N)
     graph = built.with_default(place.array(X), c, y)
@@ -98,7 +98,7 @@ def test_a_match_on_a_cell_with_a_default_arm_takes_the_arm_of_the_value_and_the
 
 
 def test_a_match_on_a_cell_with_labels_out_of_order_runs_no_arm_for_an_unlisted_value(
-    built, place
+    built, place, conditional_arms
 ):
     c, y, x = place.cell(7), place.zeros(N), place.array(X)
     graph = built.sparse_labels(x, c, y)
