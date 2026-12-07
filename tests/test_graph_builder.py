@@ -318,7 +318,6 @@ def test_an_if_on_a_cell_takes_each_arm_at_replay_and_not_at_build(place):
         graph = build(place.array(X), flag, y)
         for value in (1, 0, 1):
             flag[0], y[:] = value, 0.0
-            place.sync()
             close(graph(), 5.0 * X if (value != 0) != negated else 0.0)
 
 
@@ -339,7 +338,6 @@ def test_if_else_and_elif_take_exactly_one_arm_each_replay(place, conditional_ar
     graph = chain(place.array(X), first, second, y)
     for (a, b), factor in (((1, 0), 1.0), ((0, 1), 2.0), ((0, 0), 3.0), ((1, 1), 1.0)):
         first[0], second[0] = a, b
-        place.sync()
         close(graph(), factor * X)
 
 
@@ -420,10 +418,8 @@ def test_a_skipguard_carries_an_element_and_a_baseline_into_the_conditional(plac
     graph = guarded(place.array(X), flags, count, base, y)
     for flag, value, factor in ((0, 3, 3.0), (1, 3, 3.0), (1, 4, 2.0), (0, 4, 0.0)):
         flags[2], count[0], y[:] = flag, value, 0.0
-        place.sync()
         close(graph(), factor * X)
     flags[2] = 5
-    place.sync()
     guard = hawk.SkipGuard.intent(flags, 2)
     assert guard.evaluate() is True and guard.negated().evaluate() is False
     assert hawk.SkipGuard.nonzero(place.cell(0)).evaluate() is False
@@ -508,7 +504,6 @@ def test_a_match_on_a_cell_is_one_switch_and_takes_the_arm_of_its_value(tmp_path
     graph = module.switch(x, c, y)
     for value in (2, 0, 1):
         c[0] = value
-        place.sync()
         close(graph(), (value + 1.0) * X)
     assert repr(module.python_match(x, 0)).count("axpb") == 1
     assert repr(module.python_match(x, 5)).count("axpb") == 2
@@ -523,7 +518,6 @@ def test_skippable_runs_its_step_only_while_the_guard_holds(place):
     graph = hawk.Graph().add(hawk.skippable(step, hawk.SkipGuard.nonzero(flag))).build()
     for value in (1, 0, 1):
         flag[0], y[:] = value, 0.0
-        place.sync()
         graph.launch()
         graph.synchronize()
         close(y, 4.0 * X if value else 0.0)
@@ -561,7 +555,6 @@ def test_skippable_and_repeat_while_take_a_function_inside_a_builder_and_nest(pl
     graph = nested(place.array(X), c, flag, y)
     np.testing.assert_allclose(place.host(graph()), 3 * X, rtol=1e-14)
     c[0], flag[0], y[:] = 4, 0, 0.0
-    place.sync()
     np.testing.assert_allclose(place.host(graph()), 0.0)
 
 

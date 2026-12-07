@@ -88,7 +88,6 @@ def test_a_chain_of_two_launches_gives_the_closed_form_and_agrees_with_central_d
     assert sorted(gradients) == ["w", "x"]                       # y is written before it is read: not an input
 
     def forward():
-        place.sync()
         graph()
         return float(z.sum())
 
@@ -102,7 +101,6 @@ def test_a_cotangent_is_a_seed_per_element_and_a_replay_reads_the_arrays_as_they
     graph = chain(x, w, y, z)
     cotangent = RNG.standard_normal(N)
     x += 1.0
-    place.sync()
     graph()
     gradients = hawk.reverse(graph.record, {"z": place.array(cotangent)})
     np.testing.assert_allclose(place.host(gradients["x"]), 2.0 * W * W * (X + 1.0) * cotangent, rtol=RTOL)
@@ -242,7 +240,6 @@ def test_the_arm_a_replay_took_is_the_one_the_gradient_follows_when_the_cell_cha
     graph = gated(place.array(X), place.array(x2), place.array(W), place.array(w2), flag, y)
     for taken in (1, 0, 1):
         flag[0] = taken
-        place.sync()
         graph()
         gradients = hawk.reverse(graph.record, {"y": place.array(np.ones(N))})
         np.testing.assert_allclose(place.host(gradients["scale#2.w"]), x2 if taken else 0.0, rtol=RTOL)
@@ -276,7 +273,6 @@ def test_a_gradient_flows_through_a_capped_while_by_the_passes_it_made(start, pl
 
     def forward():
         x[:], c[0] = place.array(x0), start
-        place.sync()
         graph()
         return float(x.sum())
 

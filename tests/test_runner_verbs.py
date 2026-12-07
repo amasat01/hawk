@@ -165,7 +165,6 @@ def test_a_counter_array_receives_what_each_run_finished_and_a_reset_starts_over
     assert second.finished == int(_stepped(8)[1].sum()) and finished[0] == second.finished
     runner.reset()
     finished[:], x[:] = 0, 0.0
-    place.sync()
     assert runner.run().finished == first.finished and finished[0] == first.finished
     assert runner.planes["x"] is x and runner.outputs == ("x",)
     runner.close()

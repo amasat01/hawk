@@ -63,7 +63,6 @@ def test_a_replay_runs_the_recorded_launch_and_sees_what_the_planes_hold_then(lo
     graph.synchronize()
     np.testing.assert_array_equal(place.host(y), 3.0 * np.arange(N) - 2.0)
     x += 1.0
-    place.sync()
     graph.launch()
     graph.synchronize()
     np.testing.assert_array_equal(place.host(y), 3.0 * (np.arange(N) + 1.0) - 2.0)
@@ -95,7 +94,6 @@ def test_launches_run_in_the_order_they_were_added(loaded, place):
     np.testing.assert_array_equal(place.host(w), 2.0 * (3.0 * np.arange(N) - 2.0))
     w[:] = 0.0
     y[:] = 0.0
-    place.sync()
     hawk.GraphPipeline().add(second).add(first).build().launch()
     hawk.synchronize()
     np.testing.assert_array_equal(place.host(w), 0.0)   # the doubling ran before the values it doubles were made

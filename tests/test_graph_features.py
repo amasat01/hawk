@@ -92,7 +92,6 @@ def test_a_match_on_a_cell_with_a_default_arm_takes_the_arm_of_the_value_and_the
     graph = built.with_default(place.array(X), c, y)
     for value, factor in ((0, 1.0), (1, 2.0), (2, 5.0), (40, 5.0)):
         c[0] = value
-        place.sync()
         graph()
         np.testing.assert_allclose(place.host(y), factor * X, rtol=1e-14)
 
@@ -105,7 +104,6 @@ def test_a_match_on_a_cell_with_labels_out_of_order_runs_no_arm_for_an_unlisted_
     for value, want in ((7, 3.0 * X), (2, 4.0 * X), (5, np.zeros(N))):
         c[0] = value
         y[:] = 0.0
-        place.sync()
         graph()
         np.testing.assert_allclose(place.host(y), want, rtol=1e-14)
     signed = built.sparse_labels(x, place.array([2], np.int32), y)

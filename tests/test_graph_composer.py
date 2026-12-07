@@ -43,7 +43,6 @@ def pair(place):
 def reset(outs, place):
     for out in outs:
         out[:] = UNTOUCHED
-    place.sync()
 
 
 def flags(place, *values):
@@ -92,7 +91,6 @@ def test_a_conditional_routing_is_the_callers_cell_and_a_write_to_it_is_a_routin
         made.register(graph)
     made.build()
     cell[:] = flags(place, 1, 0)
-    place.sync()
     made.launch().synchronize()
     np.testing.assert_array_equal(place.host(outs[0]), 2.0 * X)
     assert (place.host(outs[1]) == UNTOUCHED).all() and made.member_flags is cell

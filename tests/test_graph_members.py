@@ -71,7 +71,6 @@ def test_parallel_members_run_side_by_side_and_equal_the_one_by_one_loop(place):
     labels = graph.node_labels()
     siblings = {labels.index("a"), labels.index("b")}
     assert not [edge for edge in graph.edges() if {edge.src, edge.dst} == siblings]
-    place.sync()
     graph.launch()
     graph.synchronize()
     np.testing.assert_array_equal(place.host(outs[0]), 2.0 * X)
@@ -83,7 +82,6 @@ def test_a_host_step_before_the_launch_is_a_node_of_the_graph_and_runs_first(pla
     graph = hawk.Graph().add(triple(x=x)).add(hawk.deploy(twice).bind(x=x, y=y)).build()
     graph.launch()
     graph.synchronize()
-    place.sync()
     np.testing.assert_allclose(place.host(y), 2.0 * 3.0 * X, rtol=1e-14)
 
 
