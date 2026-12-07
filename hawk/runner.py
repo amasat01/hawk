@@ -402,8 +402,6 @@ class Runner:
         self._check_open("reverse")
         if not self._recorded:
             raise HawkError("Runner.reverse: this runner records nothing; make it with record=True")
-        import numpy as np
-
         kernel = self._plans[0].kernel
         events = "refine" if self._refined else "step"
         names = kernel.gradient_names(events)
@@ -414,13 +412,15 @@ class Runner:
             raise HawkError(f"Runner.reverse: {unknown} are not planes of the kernel {kernel.sidecar['kernel']!r}")
         seeds = {name: kernel.plane_view(name, value, self._layout) for name, value in cotangents.items()}
         gradients, grad_views = {}, {}
+        found = _place.place_of(given, "Runner.reverse")
+        place = _place.Maker(self._door, *(found or (_place.HOST, None)))
         for name in names:
             if roles[name] == "uniform":
-                gradients[name] = np.zeros(1, dtype=kernel.declared["arg_dtypes"][name])
+                gradients[name] = place.zeros((1,), kernel.declared["arg_dtypes"][name])
                 grad_views[name] = gradients[name]
                 gradients[name] = gradients[name].reshape(())
             else:
-                gradients[name] = np.zeros(tuple(describe(given[name]).shape), dtype=kernel.declared["arg_dtypes"][name])
+                gradients[name] = place.zeros(tuple(describe(given[name]).shape), kernel.declared["arg_dtypes"][name])
                 grad_views[name] = kernel.plane_view(name, gradients[name], self._layout)
         door, wrapped = self._door, []
         try:
