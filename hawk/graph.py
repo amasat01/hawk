@@ -68,6 +68,28 @@ class _Run:
 
     runner: Runner
 
+    def phases(self) -> list:
+        """One :class:`_RunPhase` per plan of the runner, so the graph's reverse sees the planes the run reads and writes. The
+        library holds the run's reverse, the event rule of a refined run included, as :meth:`Runner.reverse` uses it."""
+        runner = self.runner
+        events = "refine" if runner._refined else "step"
+        reads = runner._plans[0].kernel.gradient_names(events) if runner._recorded else ()
+        return [_RunPhase(bound, reads if not position else ()) for position, bound in enumerate(runner._bounds)]
+
+
+@dataclass
+class _RunPhase:
+    """What a graph's reverse knows of one plan of a recorded run: the plan's ``bound`` planes, and the names of those the
+    run's own reverse differentiates (``reads``: the first plan's, as :meth:`Runner.reverse` does)."""
+
+    bound: BoundPlan
+    reads: tuple
+
+    @property
+    def name(self) -> str:
+        """The plan's kernel name, which labels its planes in a refusal."""
+        return self.bound.kernel.sidecar["kernel"]
+
 
 @dataclass
 class _Cond:
@@ -370,6 +392,7 @@ class GraphPipeline:
                 self._recorded.append(item)
             elif isinstance(item, _Run):
                 through_door(door.run, item.runner._handle)
+                self._recorded += item.phases()
             elif isinstance(item, Collective):
                 item.record(door, self._store)
                 self._collectives.append(item)
@@ -1057,7 +1080,7 @@ def _planes_of(graph: Graph) -> tuple:
     planes, values = [], []
     launch_labels = iter(graph._labels())
     for ordinal, launch in enumerate(graph._recorded):
-        label = launch.name if isinstance(launch, _HostCall) else next(launch_labels)
+        label = launch.name if isinstance(launch, (_HostCall, _RunPhase)) else next(launch_labels)
         bound = launch.bound
         for name, given in bound.planes.items():
             if name in bound.views:
@@ -1140,6 +1163,8 @@ def _inputs(graph: Graph, planes: list) -> dict:
             # a step with a reverse may read every float argument, and may write the Mutable ones
             reads = [name for name, plane in mine.items() if plane.view.dtype.kind == "f"] if step.reverses else []
             writes = [argument.name for argument in step.arguments if argument.writes]
+        elif isinstance(launch, _RunPhase):
+            reads, writes = launch.reads, launch.bound.kernel.output_names()
         else:
             kernel = launch.bound.kernel
             reads = kernel.gradient_names() if kernel.graph_vjp(graph._door) is not None else []

@@ -97,3 +97,17 @@ def untimed(dt: Param, terminated: Terminated, y: Mutable[Scalar]):
     yn = y - dt
     y = yn
     terminated = yn < 0.0
+
+
+@hawk.kernel(steps=1, time="t", time_step="dt")
+def rise(dt: Param, g: Param, terminated: Terminated, y: Mutable[Scalar], v: Mutable[Scalar], t: Mutable[Scalar]):
+    vn = v - g * dt
+    y = y + dt * v - 0.5 * g * dt * dt
+    v = vn
+    t = t + dt
+    terminated = vn <= 0.0
+
+
+@hawk.kernel
+def bounce(e: Scalar, v_in: Scalar, v: Mutable[Scalar]):
+    v = -e * v_in

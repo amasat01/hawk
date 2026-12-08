@@ -293,6 +293,35 @@ def test_a_group_along_an_axis_is_raised_to_the_digest_of_its_authored_twin():
     assert np.array_equal(got, np.broadcast_to(peak, x.shape))
 
 
+def test_an_exclusive_group_scan_written_in_cpp_runs_to_the_numpy_prefix_sums(tmp_path):
+    """A group scan that leaves each lane's own value out, raised from C++ and built, against NumPy.
+
+    Oracle: ``cumsum`` of each group of eight lanes less the lanes' own values, which no kernel of the library computes.
+    The sums add one value at a time in lane order, so each lane is within seven roundings of the sum of magnitudes.
+    """
+    (tmp_path / "before.h").write_text(
+        '#pragma once\n#include "aether/expr/Assign.h"\n#include "aether/group/Group.h"\n'
+        '#include "aether/raise/real.h"\nnamespace before {\n'
+        "inline void k(aether::PerSample<aether::Real> x, aether::Mutable<aether::Real> y) {\n"
+        "    aether::Group g = aether::group(aether::lanes(8));\n"
+        "    y = g.scan(x, aether::exclusive);\n}\n}\n"
+    )
+    (tmp_path / "entry.cpp").write_text('#include "before.h"\n')
+    build = {
+        "entry": str(tmp_path / "entry.cpp"),
+        "roots": [str(tmp_path)],
+        "include": [str(tmp_path)],
+    }
+    raised = hawk.raise_kernel(build, "before::k")
+    rows = RNG.normal(size=(4, 8))
+    got = np.zeros(rows.size)
+    raised(x=rows.ravel(), y=got)
+    want = (np.cumsum(rows, axis=1) - rows).ravel()
+    limit = 7 * np.finfo(np.float64).eps * np.abs(rows).sum(axis=1).max()
+    assert np.max(np.abs(got - want)) <= limit
+    assert got[0] == 0.0 and got[8] == 0.0
+
+
 def test_a_kernel_with_a_terminated_mask_is_raised_to_the_digest_of_the_step_of_its_authored_twin():
     build = {**BUILD, "entry": str(SOURCES / "derivative_entry.cpp")}
     raised = hawk.raise_kernel(build, "tests::finishAbove")

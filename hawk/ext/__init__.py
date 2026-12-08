@@ -41,6 +41,7 @@ import inspect
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, fields
+from types import MappingProxyType
 from typing import Any
 
 from .. import _ir
@@ -65,7 +66,7 @@ def _traced(value: Any, caller: str) -> Any:
 
 
 #: The contract words a user would have to look up, and the plain word :func:`operation` answers for each.
-_PLAIN_WORDS = {"vocab_read": "input", "at": "table_read", "table_read": "table"}
+_PLAIN_WORDS = MappingProxyType({"vocab_read": "input", "at": "table_read", "table_read": "table"})
 
 
 def operation(value: Any) -> str:
