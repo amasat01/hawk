@@ -1034,3 +1034,106 @@ def test_device_matches_host_through_a_loop(rig, tmp_path, cache_dir):
         runs.append(cupy.asnumpy(planes["bar_t"]))
     np.testing.assert_array_equal(runs[0], host)
     assert all(np.array_equal(r, runs[0]) for r in runs[1:])
+
+
+# --------------------------------------------------------------------------- #
+# -- device twins over the card: the oracle rows, the transpose and the report
+# --------------------------------------------------------------------------- #
+def _card_unit(primal, direction, wrt, tmp_path, cache_dir):
+    """The derivative ``g`` of ``primal`` (``direction`` is ``"vjp"`` or ``"jvp"``), built for the card and loaded."""
+    from hawk.artifact import build_bundle
+
+    derive = vjp if direction == "vjp" else jvp
+    bundle = build_bundle([primal, Kernel("g", derive(primal, wrt=wrt))], tmp_path, targets=("cuda",), cache_dir=cache_dir)
+    return hawk.load(bundle.directory, "g")
+
+
+def _card_run(unit, **planes):
+    """One launch of ``unit`` over ``planes`` (NumPy arrays and numbers): the arrays go to the card, and every array comes back."""
+    import cupy
+
+    given = {k: (cupy.asarray(v) if isinstance(v, np.ndarray) else v) for k, v in planes.items()}
+    names = {n for _, n in unit.arg_spec}
+    hawk.plan(unit, hawk.DeviceKernel).bind(**{k: v for k, v in given.items() if k in names}).launch()
+    hawk.synchronize()
+    return {k: cupy.asnumpy(v) for k, v in given.items() if isinstance(v, cupy.ndarray)}
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("op", sorted(_TABLE))
+def test_the_card_bar_t_is_the_kernel_weighted_jump(tmp_path, cache_dir, op):
+    """Oracle: ``sign * ybar * (a - b) * K(x - t)`` with the numpy Epanechnikov ``K``; the branch values' gradients are the
+    seed where the comparison holds and where it does not, as numpy's own ``where`` states."""
+    primal, pred, sign = _TABLE[op]
+    n = 4096
+    x = _data(n, 3)
+    ybar = _ybar(np.where(pred(x, T), A, B), x, n)
+    unit = _card_unit(primal, "vjp", ("t", "a", "b"), tmp_path, cache_dir)
+    got = _card_run(unit, bar_y=ybar, bar_t=np.zeros(n), bar_a=np.zeros(n), bar_b=np.zeros(n), x=x, t=T, a=A, b=B)
+    np.testing.assert_allclose(got["bar_t"], sign * ybar * (A - B) * K(x - T), rtol=1e-12, atol=1e-300)
+    np.testing.assert_array_equal(got["bar_a"], np.where(pred(x, T), ybar, 0.0))
+    np.testing.assert_array_equal(got["bar_b"], np.where(pred(x, T), 0.0, ybar))
+    assert np.count_nonzero(got["bar_t"]) > 0
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("primal", (k_and, k_or))
+def test_the_card_jvp_is_the_transpose_of_the_card_vjp(tmp_path, cache_dir, primal):
+    """``ybar . dy == bar_x . dx + bar_t . dt`` sample by sample, both derivatives run on the card over samples placed near the
+    switch; the identity is the oracle and holds to the host row's tolerance."""
+    n = 512
+    rng = np.random.default_rng(200)
+    x = rng.uniform(-1, 1, n)
+    t = x + rng.uniform(-0.1, 0.1, n)
+    u, v = rng.uniform(-1, 1, n), rng.uniform(-1, 1, n)
+    ybar, dx, dt = rng.normal(size=n), rng.normal(size=n), rng.normal(size=n)
+    back = _card_run(_card_unit(primal, "vjp", ("x", "t"), tmp_path / "vjp", cache_dir), bar_y=ybar,
+                     bar_x=np.zeros(n), bar_t=np.zeros(n), x=x, t=t, u=u, v=v)
+    forth = _card_run(_card_unit(primal, "jvp", ("x", "t"), tmp_path / "jvp", cache_dir), dot_x=dx, dot_t=dt,
+                      dot_y=np.zeros(n), x=x, t=t, u=u, v=v)
+    lhs, rhs = ybar * forth["dot_y"], back["bar_x"] * dx + back["bar_t"] * dt
+    assert np.all(np.abs(lhs - rhs) <= 1e-10 * (np.abs(lhs) + np.abs(rhs)) + 1e-300)
+    assert np.abs(rhs).sum() > 0
+
+
+def _launch_on_card(cache_dir, primal, wrt, n, **planes):
+    """``_launch`` over the card: the bound reverse derivative after one launch, its planes cupy arrays."""
+    import cupy
+
+    derived = Kernel("g", vjp(primal, wrt=wrt, primal_unit="0" * 64))
+    given = {k: (cupy.asarray(v) if isinstance(v, np.ndarray) else v) for k, v in planes.items()}
+    bars = {f"bar_{w}": cupy.zeros(n) for w in wrt}
+    bound = hawk.deploy(derived, targets=("cuda",), cache_dir=cache_dir).bind(bar_y=cupy.ones(n), **bars, **given)
+    bound.launch()
+    hawk.synchronize()
+    return bound
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("form", ("fixed", "param", "auto"))
+@pytest.mark.parametrize("n", (50, 5000))
+def test_the_card_report_equals_the_host_runs_report_of_the_same_kernel(cache_dir, form, n):
+    """The rows the card reports for a launch (rule, samples, near, width) equal those of the host run over the same arrays,
+    and ``near`` equals numpy's count of ``|x - t| < sqrt(5) h``."""
+    primal, extra = {"fixed": (k_lt, {}), "param": (k_param, {"h": H}), "auto": (k_auto, {})}[form]
+    x = _data(n, 7)
+    planes = dict(x=x, t=T, a=A, b=B, **extra)
+    card = _launch_on_card(cache_dir, primal, ("t",), n, **planes).jump_report()
+    host = _launch(cache_dir, primal, ("t",), n, **planes)[0].jump_report()
+    assert len(card) == len(host) == 1
+    assert (card[0].rule, card[0].samples, card[0].near) == (host[0].rule, host[0].samples, host[0].near)
+    assert _rel(card[0].width, host[0].width) <= 1e-12
+    assert card[0].near == _near(x - T, card[0].width) > 0
+
+
+@pytest.mark.gpu
+def test_the_card_report_of_two_switches_and_of_a_vector_comparison_equals_the_hosts(cache_dir):
+    n = 300
+    rng = np.random.default_rng(5)
+    x, u = rng.uniform(-1, 1, n), rng.uniform(-1, 1, n)
+    t, v = np.full(n, T), np.full(n, -0.2)
+    card = _launch_on_card(cache_dir, k_and, ("t", "u", "v"), n, x=x, t=t, u=u, v=v).jump_report()
+    host = _launch(cache_dir, k_and, ("t", "u", "v"), n, x=x, t=t, u=u, v=v)[0].jump_report()
+    assert [(r.rule, r.samples, r.near) for r in card] == [(r.rule, r.samples, r.near) for r in host]
+    assert [r.near for r in card] == [_near(x - t, H), _near(u - v, H)]
+
