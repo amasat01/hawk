@@ -79,6 +79,27 @@ def test_forcing_the_device_structure_over_host_arrays_is_refused_by_the_library
         forced.bind(x=np.arange(4.0), a=3.0, y=np.zeros(4))
 
 
+@pytest.mark.gpu
+def test_a_deployed_plan_forced_onto_the_device_runs_forward_over_card_arrays():
+    """Oracle: NumPy's ``3 x`` for the call, the run and the bound launch; the forced plan keeps its structure and, run over
+    card arrays, leaves the host-array refusal behind."""
+    cupy = pytest.importorskip("cupy")
+    forced = hawk.deploy(_scaled).on(hawk.DeviceKernel)
+    assert forced.structure is hawk.DeviceKernel
+    x = cupy.arange(1, N + 1, dtype=cupy.float64)
+    want = 3.0 * x.get()
+    np.testing.assert_array_equal(cupy.asnumpy(forced(x, a=3.0)), want)
+    y = cupy.zeros(N)
+    forced.run(x=x, a=3.0, y=y)
+    hawk.synchronize()
+    np.testing.assert_array_equal(y.get(), want)
+    z = cupy.zeros(N)
+    forced.bind(x=x, a=3.0, y=z).launch()
+    hawk.synchronize()
+    np.testing.assert_array_equal(z.get(), want)
+    assert want.any()
+
+
 def test_a_structure_that_is_none_is_refused_by_name():
     with pytest.raises(
         HawkError,
