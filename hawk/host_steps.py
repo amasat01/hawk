@@ -26,6 +26,7 @@ from .trace.decl import Mutable, Plane
 __all__ = ["host_step"]
 
 _READ = _aerie.EG_ACCESS_READ
+_NOT_BITWISE = _aerie.EG_HOST_NODE_NOT_BITWISE
 _READ_WRITE = _aerie.EG_ACCESS_READ | _aerie.EG_ACCESS_WRITE
 
 
@@ -112,22 +113,26 @@ class HostStep:
         else:
             self.arguments = tuple(_Argument(*stated) for stated in writes.items())
         self.reverse_function: Callable | None = None
+        self.reverse_bitwise = True
 
     @property
     def reverses(self) -> bool:
         """Whether a gradient was given to this step."""
         return self.reverse_function is not None
 
-    def reverse(self, function: Callable) -> Callable:
+    def reverse(self, function: Callable, *, bitwise: bool = True) -> Callable:
         """Give the step its gradient: ``function(value, cotangent, gradient)`` adds to ``gradient.<argument>`` for every
         argument the step may read (``value.<argument>`` holds the arrays as the step saw them, ``cotangent.<argument>`` the
         adjoint of each ``Mutable`` argument). The library hands zeroed ``gradient`` arrays and accumulates them itself.
+        ``bitwise=False`` states that the reverse is not bit-reproducible (it sums in an order that varies, say): the
+        report of a reverse marks every gradient fed through the step not bitwise, and ``strict=True`` refuses it.
         Returns ``function``."""
         if self.reverse_function is not None:
             raise HawkError(
                 f"host_step {self.name}: it has a reverse already; give one"
             )
         self.reverse_function = function
+        self.reverse_bitwise = bitwise
         return function
 
     def __call__(self, *positional, **named):
@@ -206,6 +211,7 @@ class BoundHostStep:
             step.name,
             self._run,
             self._reverse if step.reverses else None,
+            0 if step.reverse_bitwise else _NOT_BITWISE,
         )
         try:
             through_door(

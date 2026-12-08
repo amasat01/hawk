@@ -409,3 +409,52 @@ def test_rebinding_a_builder_parameter_a_step_holds_is_refused_by_name():
         match="Graph.bind: 'x' is an argument of a host step, recorded at build",
     ):
         graph.bind(x=X.copy())
+
+
+# -- a reverse that is not bit-reproducible --
+
+
+@hawk.kernel
+def product(a: Scalar, b: Scalar, c: Mutable[Scalar]):
+    c = a * b
+
+
+def tainted_chain(step, arrays: dict) -> hawk.Graph:
+    """The chain of :func:`chain` and, beside it, one product no step touches, recorded for reverse."""
+    graph = hawk.Graph(record=True)
+    graph.add(hawk.deploy(scale, reverse=True).bind(x=arrays["x"], w=arrays["w"], y=arrays["y"]))
+    graph.add(step(y=arrays["y"], t=arrays["z"]))
+    graph.add(hawk.deploy(square, reverse=True).bind(y=arrays["z"], z=arrays["q"]))
+    graph.add(hawk.deploy(product, reverse=True).bind(a=arrays["a"], b=arrays["b"], c=arrays["c"]))
+    return graph.build()
+
+
+def _not_bitwise_step(bitwise: bool):
+    """A copy of ``triple_square`` whose reverse states ``bitwise``."""
+
+    @hawk.host_step
+    def step(y, t: Mutable):
+        t[...] = 3.0 * y * y
+
+    step.reverse(triple_square_reverse, bitwise=bitwise)
+    return step
+
+
+@pytest.mark.parametrize("bitwise", [True, False])
+def test_a_reverse_states_whether_it_is_bit_reproducible_and_only_the_gradients_through_it_follow(bitwise):
+    arrays = {k: np.zeros(N) for k in "yzqc"} | {"x": X.copy(), "w": W.copy(), "a": X.copy(), "b": W.copy()}
+    graph = tainted_chain(_not_bitwise_step(bitwise), arrays)
+    graph()
+    gradients = hawk.reverse(graph.record, {"square.z": np.ones(N), "product.c": np.ones(N)})
+    np.testing.assert_allclose(gradients["x"], 36.0 * (W * X) ** 3 * W, rtol=1e-12)  # the closed form, either way
+    np.testing.assert_allclose(gradients["a"], W, rtol=1e-12)
+    report = gradients.report.bitwise
+    assert {name: report[name] for name in "xwab"} == {"x": bitwise, "w": bitwise, "a": True, "b": True}
+
+
+def test_a_strict_reverse_through_a_step_that_is_not_bit_reproducible_is_refused_naming_the_step():
+    arrays = {k: np.zeros(N) for k in "yzqc"} | {"x": X.copy(), "w": W.copy(), "a": X.copy(), "b": W.copy()}
+    graph = tainted_chain(_not_bitwise_step(False), arrays)
+    graph()
+    with pytest.raises(HawkError, match="not bit-reproducible"):
+        hawk.reverse(graph.record, {"square.z": np.ones(N)}, strict=True)
