@@ -128,6 +128,48 @@ def test_a_host_plan_has_no_device_capacity(loaded):
         bound.device_capacity()
 
 
+@pytest.mark.gpu
+def test_a_device_plan_reports_the_samples_the_card_keeps_resident_and_launches_at_once():
+    """``resident`` is held against the card's own properties: ``multiProcessorCount * blocks_per_sm * block``, where ``block`` is
+    the most threads per block the plan reports and ``blocks_per_sm`` is the smaller of ``maxThreadsPerMultiProcessor // block``
+    and ``regsPerMultiprocessor // (regs * block)`` at the plan's register count. A wave is whole blocks, no wider than what is
+    resident, and does not depend on how many samples the plan is bound over. The card's launch width is no property the driver
+    states, so the wave is bounded and not pinned to a figure."""
+    cupy = pytest.importorskip("cupy")
+    props = cupy.cuda.runtime.getDeviceProperties(cupy.cuda.Device().id)
+    waves = set()
+    for n in (100, 1 << 16):
+        x = cupy.arange(1, n + 1, dtype=cupy.float64)
+        y = cupy.zeros(n)
+        bound = hawk.deploy(_scaled).bind(x=x, a=3.0, y=y)
+        reports = bound.entry_reports()
+        block = reports["max_threads"]
+        per_sm = min(props["maxThreadsPerMultiProcessor"] // block, props["regsPerMultiprocessor"] // (reports["regs"] * block))
+        resident, wave = bound.device_capacity()
+        assert resident == props["multiProcessorCount"] * per_sm * block
+        assert 0 < wave <= resident and wave % block == 0
+        waves.add(wave)
+        bound.launch()
+        bound.wait()
+        np.testing.assert_array_equal(y.get(), 3.0 * x.get())
+    assert len(waves) == 1
+
+
+@pytest.mark.gpu
+def test_a_device_plan_has_blocks_and_no_tile_count():
+    """A device launch is blocks, not tiles, so the library refuses the read by its reason where a host plan states the tiles its
+    launch then runs; the launch itself returns and leaves the closed-form values."""
+    cupy = pytest.importorskip("cupy")
+    x = cupy.arange(1, N + 1, dtype=cupy.float64)
+    y = cupy.zeros(N)
+    bound = hawk.deploy(_scaled).bind(x=x, a=3.0, y=y)
+    with pytest.raises(HawkError, match=r"a device launch has blocks, not tiles"):
+        bound.tile_count()
+    bound.launch()
+    bound.wait()
+    np.testing.assert_array_equal(y.get(), 3.0 * x.get())
+
+
 def test_a_closed_plan_refuses_the_reads(loaded):
     bound = hawk.plan(loaded).bind(**_planes())
     bound.close()
