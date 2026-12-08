@@ -206,11 +206,6 @@ class Walk(NamedTuple):
         return gather_mats(self)
 
     @property
-    def reduces(self) -> bool:
-        """Whether the kernel reduces over samples (a node with the ``reduces_samples`` feather); its access class stays ``sample_local``."""
-        return any(has_feather(node, "reduces_samples") for node in walk_order(self))
-
-    @property
     def dispatches(self) -> tuple:
         """The walk's dispatch groups in its order (:func:`dispatch_groups`): each has a ``name`` and a ``strategy``."""
         return dispatch_groups(self)
@@ -1420,6 +1415,12 @@ def wide_is_tiled(node: Any) -> bool:
 def accum_companions(walk: Walk) -> dict:
     """Return ``{companion plane: target plane}`` of the compensated keyed sums of the walk, in walk order."""
     return dict(walk.context.walk_accum_companions(walk.number))
+
+
+@_as_hawk_error
+def reduces_over_samples(walk: Walk) -> bool:
+    """Whether the walk holds a reduction over samples, stored, kept per key or read in the body."""
+    return walk.context.walk_reduces_over_samples(walk.number)
 
 
 @_as_hawk_error

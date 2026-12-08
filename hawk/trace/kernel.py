@@ -180,6 +180,13 @@ class Kernel:
         return _ir.digest(self.walk)
 
     @property
+    def reduces_over_samples(self) -> bool:
+        """Whether the kernel reduces over samples: it holds a sum, minimum, maximum or block sum over the samples of a run,
+        whether the result is stored as a cell, kept per key (``over=``) or read back in the body. A scatter by key
+        (``hawk.scatter(p)[k] += v``) is not a reduction."""
+        return _ir.reduces_over_samples(self.walk)
+
+    @property
     def arg_spec(self) -> tuple[tuple[str, str], ...]:
         """The walk's ``(role, name)`` slot order — every consumer's source."""
         return _ir.arg_spec(self.walk)
@@ -545,12 +552,26 @@ def _bound_planes(fn: Callable[..., Any], params: list[str], own: dict[str, Any]
                 and plane.form == "terminated"):
             planes[name] = plane
     _check_grid(fn.__name__, params, planes)
-    args = {name: _bind(name, planes[name]) for name in params}
+    _check_broadcast(fn.__name__, params, planes, kind)
+    args = {name: _bind(name, planes[name], name in kind.output.broadcast) for name in params}
     sink_names = frozenset(n for n in params if _is_sink(planes[n]))
     mutables = frozenset(n for n in sink_names
                          if planes[n].form in ("mutable", "wide_out"))
     finishes = _finish_names(params, planes)
     return planes, args, sink_names, mutables, finishes
+
+
+def _check_broadcast(name: str, params: list[str], planes: dict[str, Any], kind: Any) -> None:
+    """Refuse a name the kind states as a broadcast output that is no ``Mutable`` parameter of the kernel (the slot
+    ``Output.returned`` synthesises is no parameter and is not asked)."""
+    output = kind.output
+    synthesised = output.slot if output.returned_ttype is not None else None
+    for output_name in output.broadcast:
+        if output_name != synthesised and (
+                output_name not in params or getattr(planes[output_name], "form", None) != "mutable"):
+            raise HawkError(
+                f"kernel {name!r}: kind {kind.slug!r} states {output_name!r} as a broadcast output, and the kernel "
+                f"has no Mutable parameter of that name; declare `{output_name}: Mutable[...]`")
 
 
 def _check_grid(name: str, params: list[str], planes: dict[str, Any]) -> None:
@@ -632,7 +653,7 @@ def _commit_returns(fn: Callable[..., Any], out: Any, shape: Any, forced: Any,
             ref.write(leaf.value)
             planes[leaf.name] = Plane("accum", ttype, axes=axes)
         else:
-            ref = MutableRef(leaf.name, ttype)
+            ref = MutableRef(leaf.name, ttype, broadcast=leaf.name in kind.output.broadcast)
             ref.write(leaf.value)
             planes[leaf.name] = Plane("mutable", ttype)
         refs.append(ref)
@@ -1059,8 +1080,9 @@ def _group_views(planes: dict[str, Any], args: dict[str, Any]) -> dict[str, Any]
     }
 
 
-def _bind(name: str, plane: Plane | _ir.Quantity) -> Any:
-    """The traced argument one declaration binds to (its leaves live in the context being traced)."""
+def _bind(name: str, plane: Plane | _ir.Quantity, broadcast: bool = False) -> Any:
+    """The traced argument one declaration binds to (its leaves live in the context being traced). ``broadcast`` states
+    the output a kind keeps per sample (:class:`hawk.ext.Output`): a ``Mutable`` then repeats a whole reduction in every lane."""
     context = current_context()
     if isinstance(plane, _ir.Quantity):
         return plane.read_with(context, Value)
@@ -1068,7 +1090,7 @@ def _bind(name: str, plane: Plane | _ir.Quantity) -> Any:
     if plane.grid:
         return LaneAxes(plane.grid)
     if plane.form == "mutable":
-        return MutableRef(name, plane.ttype, plane.axes)
+        return MutableRef(name, plane.ttype, plane.axes, broadcast=broadcast)
     if plane.form == "wide_out":
         return WideOutRef(name, plane.ttype, plane.axes)
     if plane.form == "terminated":

@@ -110,7 +110,7 @@ def _layout(so):
 def test_the_nsamples_role_is_spelled_at_the_abi_index_width(built):
     refuse_device_row()
     cu = (built["fraction"].directory / "fraction.cu").read_text()
-    entry = cu.split('extern "C" __global__ void fraction(')[1].split(")")[0]
+    entry = cu.split('extern "C" __global__ void fraction_device(')[1].split(")")[0]
     assert "EAGLE_ABI_INDEX_T p_nsm_n_samples" in entry, entry
     assert "long long p_nsm" not in entry and "std::int64_t p_nsm" not in entry, (
         "int64 is the TRIPLE only; emitting the nsamples ROLE at 64 "

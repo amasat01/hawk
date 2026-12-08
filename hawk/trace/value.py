@@ -1223,9 +1223,14 @@ class _SinkRef:
 
 
 class MutableRef(_SinkRef):
-    """A ``Mutable[...]`` parameter, assigned with ``out[...] = value``."""
+    """A ``Mutable[...]`` parameter, assigned with ``out[...] = value``. ``broadcast`` states the output a kind keeps per
+    sample (:class:`hawk.ext.Output`): a reduction over every lane written whole is then repeated in every lane."""
 
-    __slots__ = ()
+    __slots__ = ("broadcast",)
+
+    def __init__(self, name: str, ttype: _ir.TensorType, axes: tuple = (), *, broadcast: bool = False) -> None:
+        super().__init__(name, ttype, axes)
+        self.broadcast = broadcast
 
     @property
     def prior(self) -> Value:
@@ -1267,8 +1272,10 @@ class MutableRef(_SinkRef):
 
     def write(self, value: Any) -> None:
         """Commit ``value`` to this plane (the ``assign``); a reduction over
-        every lane (``hawk.sum(x)``) commits a cell, one over some lane axes
-        (``hawk.sum(x, over=...)``) adds into the sink by the kept coordinates."""
+        every lane (``hawk.sum(x)``) commits a cell, or, into a broadcast
+        output, is read back in every lane; one over some lane axes
+        (``hawk.sum(x, over=...)``) adds into the sink by the kept coordinates
+        and is refused by a broadcast output."""
         from .group import open_scope
         from .reduce import Reduced
 
@@ -1283,10 +1290,16 @@ class MutableRef(_SinkRef):
             scope.commit(self, value)
             return
         if isinstance(value, Reduced):
+            if self.broadcast:
+                raise HawkError(
+                    f"{self.name!r} is an output the kind keeps per sample, and hawk.sum(x, over=...) keeps the lane "
+                    f"axes: write the whole reduction, `{self.name} = hawk.sum(x)`, or declare a plane with the kept axes")
             self._reduced(value)
             return
         node = self._typed(value)
-        if _ir.is_a(node, "reduce_samples"):
+        if self.broadcast:
+            self.sinks = [_ir.make_node("Assign", self.ttype, [node], name=self.name, axes=tuple(self.axes))]
+        elif _ir.is_a(node, "reduce_samples"):
             self.sinks = list(_ir.cells_stored(node, self.name))
         elif _ir.is_a(node, "block_sum"):
             self.sinks = [_block_write(self, node)]

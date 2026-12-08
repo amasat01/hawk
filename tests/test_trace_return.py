@@ -175,14 +175,6 @@ def test_buffer_is_a_reserved_parameter_name():
         _define("y = x", "x: Scalar, buffer: Mutable[Scalar]")
 
 
-def test_walk_reduces_sees_a_reduction_over_samples():
-    plain = _define("return x * 2.0", "x: Scalar")
-    reducing = _define("flag = hawk.math.uint32(hawk.sum(x > 1.0))",
-                       "x: Scalar, flag: Mutable[UInt32]")
-    assert plain.walk.reduces is False
-    assert reducing.walk.reduces is True
-
-
 def test_return_annotation_mismatch_reads_as_written():
     with pytest.raises(HawkError) as exc:
         _define("return x * 2.0, v * 2.0", ret=" -> tuple[Scalar, Vector[3], Scalar]")

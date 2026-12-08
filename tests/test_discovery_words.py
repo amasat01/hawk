@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import tomllib
+from fnmatch import fnmatch
 from pathlib import Path
 import pytest
 
@@ -19,8 +20,9 @@ GROUPS = {"raptor.wings", "aether.wings", "eagle.wings", "hawk.backends"}
 
 
 def _files(name_or_glob: str):
-    return sorted(p for p in REPO.rglob(name_or_glob) if ".git" not in p.parts and "__pycache__" not in p.parts
-                  and "node_modules" not in p.parts)
+    """The tracked files whose name matches; a build tree inside the checkout (the gate's venv, other tests' scratch folders) is not
+    the repository's."""
+    return sorted(REPO / p for p in _tracked() if fnmatch(p.rsplit("/", 1)[-1], name_or_glob))
 
 
 def _groups():

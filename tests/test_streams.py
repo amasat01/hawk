@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import contextvars
 import ctypes
+import sys
 import threading
 
 import _aerie
@@ -178,11 +179,14 @@ def test_two_threads_each_in_their_own_scope_launch_on_their_own_stream(monkeypa
     assert sorted(launches) == sorted((idents[h], h) for h in (11, 12))
 
 
-def test_a_thread_started_inside_a_scope_is_in_no_scope_unless_it_is_given_the_context(
+def test_a_thread_started_inside_a_scope_follows_the_interpreters_rule_for_the_context(
     monkeypatch,
 ):
-    """A new thread starts with an empty context: it launches on the default stream. A thread that runs inside a copy of the
-    starter's context is in the starter's scope and states that stream on itself."""
+    """A scope is a context variable, so a new thread follows the interpreter's own rule. Where threads start
+    with an empty context (``sys.flags.thread_inherit_context`` is 0) the thread is in no scope and launches on the
+    default stream; where they start with a copy of the starter's context (the flag is 1, the default of a
+    free-threaded build) it is in the starter's scope. A thread that runs inside a copy of the starter's context is in
+    the starter's scope either way and states that stream on itself."""
     calls = _count_stream_use(monkeypatch)
     door = _FakeDoor()
     seen = []
@@ -191,6 +195,7 @@ def test_a_thread_started_inside_a_scope_is_in_no_scope_unless_it_is_given_the_c
         seen.append(streams._SCOPE.get())
         streams.apply(door)
 
+    inherits = bool(sys.flags.thread_inherit_context)
     with hawk.Stream(21) as starter:
         plain = threading.Thread(target=launch)
         plain.start()
@@ -198,9 +203,10 @@ def test_a_thread_started_inside_a_scope_is_in_no_scope_unless_it_is_given_the_c
         shared = threading.Thread(target=contextvars.copy_context().run, args=(launch,))
         shared.start()
         shared.join()
-    assert seen[0] is None and seen[1][0] is starter
-    assert [handle for _, _, handle in calls] == [21]
-    assert calls[0][0] != threading.get_ident()
+    assert (seen[0] is not None and seen[0][0] is starter) == inherits
+    assert seen[1][0] is starter
+    assert [handle for _, _, handle in calls] == [21] * (2 if inherits else 1)
+    assert all(thread != threading.get_ident() for thread, _, _ in calls)
 
 
 def test_a_scope_puts_back_only_the_doors_its_own_thread_stated(monkeypatch):

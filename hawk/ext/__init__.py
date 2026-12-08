@@ -264,7 +264,17 @@ class Output:
             return (-k * norm(velocity)) * velocity  # then the returned slot
 
     A ``compensated`` sink's target then resolves from the ``returned``
-    slot alone."""
+    slot alone.
+
+    ``broadcast`` names the outputs the kind keeps per sample: a kernel that
+    writes a whole reduction over the samples into one (``value = hawk.sum(x)``,
+    or ``return hawk.sum(x)`` into the returned slot) gets the total in every
+    lane, as a plane the caller binds, where a standalone kernel stores it as
+    a cell. A name that is no ``Mutable`` parameter of the kernel is refused
+    at trace by name, and so is a reduction kept per key (``over=``)::
+
+        Kind("action", output=Output.named("value", broadcast=("value",)))
+        Kind("total", output=Output.returned(Scalar, slot="value", broadcast=True))"""
 
     names: tuple[str, ...] = ()
     #: The synthesised slot's ttype, or ``None`` for the ordinary
@@ -273,23 +283,30 @@ class Output:
     #: the method definition below would overwrite the field's default.
     returned_ttype: _ir.TensorType | None = None
     slot: str | None = None
+    #: The outputs kept per sample (see the class docstring).
+    broadcast: tuple[str, ...] = ()
 
     @classmethod
-    def named(cls, *names: str) -> Output:
+    def named(cls, *names: str, broadcast: tuple[str, ...] = ()) -> Output:
         """Every name given is a Mutable/WideOut parameter the
-        body commits; no names (the default) means every sink parameter."""
-        return cls(names=tuple(names))
+        body commits; no names (the default) means every sink parameter.
+        ``broadcast`` names the outputs kept per sample; with names given,
+        each must be one of them."""
+        if names and not set(broadcast) <= set(names):
+            raise HawkError(
+                f"Output.named(): broadcast {tuple(broadcast)} names outputs that are not among {names}")
+        return cls(names=tuple(names), broadcast=tuple(broadcast))
 
     @classmethod
-    def returned(cls, ttype: _ir.TensorType, *, slot: str) -> Output:
+    def returned(cls, ttype: _ir.TensorType, *, slot: str, broadcast: bool = False) -> Output:
         """The body ends ``return <expr>``; ``slot`` names the synthesised
-        Mutable the returned value commits to."""
+        Mutable the returned value commits to, kept per sample when ``broadcast``."""
         if not slot:
             raise HawkError(
                 "Output.returned(): `slot` names the synthesised Mutable the "
                 "returned value commits to — it cannot be empty"
             )
-        return cls(returned_ttype=ttype, slot=slot)
+        return cls(returned_ttype=ttype, slot=slot, broadcast=(slot,) if broadcast else ())
 
 
 @dataclass(frozen=True)

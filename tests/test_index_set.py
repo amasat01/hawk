@@ -80,8 +80,8 @@ def test_emit_source_is_the_text_build_publishes_with_the_exports_block_and_the_
     sidecar["launch"] = {key: v for key, v in sidecar["launch"].items() if not key.startswith("local_") and key != "wide"}
     assert {key: v for key, v in emitted.sidecar.items() if key != "format"} == sidecar     # format: the row's, not the object's
     assert "launch_bounds" not in emitted.sources["cuda"].text
-    # was match="no compiler" (the old writer's words for a target without one); the C target is now refused by name
-    with pytest.raises(HawkError, match="embedded C target is not available"):
+    # the retired spelling of the embedded C target is refused by name, with the one to write
+    with pytest.raises(HawkError, match='the target "c" is spelled "embedded-c"'):
         hawk.artifact.emit_source(k, targets=("c",))
 
 

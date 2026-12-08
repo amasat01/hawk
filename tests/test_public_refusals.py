@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
 import hawk
@@ -75,9 +77,11 @@ def test_a_build_for_no_target_is_refused_naming_the_served_targets_and_publishe
     def scaled(x: Scalar) -> Scalar:
         return x * 2.0
 
+    # the targets the installed backends serve, as the binding lists them: the machine decides how many there are
+    served = re.escape(str(tuple(sorted(backends.targets()))))
     with pytest.raises(
         HawkError,
-        match=r"'scaled': no target to build; the served targets are \('cuda', 'host'\)",
+        match=rf"'scaled': no target to build; the served targets are {served}",
     ):
         build_bundle(
             [scaled], tmp_path / "bundle", targets=(), cache_dir=tmp_path / "cache"

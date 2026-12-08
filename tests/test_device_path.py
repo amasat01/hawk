@@ -111,8 +111,9 @@ def test_only_an_array_in_device_memory_is_wrapped_behind_the_doors_stream():
 
 
 def test_an_array_on_a_device_no_library_runs_on_is_refused_with_each_librarys_reason(plan):
-    # DLPack device type 7 (Vulkan) is one no library serves, whatever the machine holds
-    with pytest.raises(HawkError, match=r"no library serves the DLPack device \(7, 0\): library \d+: ."):
+    # DLPack device type 7 (Vulkan) is one no library serves, whatever the machine holds; each reason is led by the library's own
+    # name, or by its position when it could not state one (a library that does not run here)
+    with pytest.raises(HawkError, match=r"no library serves the DLPack device \(7, 0\): (library \d+|\w+): ."):
         plan.run(x=_Elsewhere(np.arange(N, dtype=np.float64), device=(7, 0)), a=1.0, b=0.0)
 
 

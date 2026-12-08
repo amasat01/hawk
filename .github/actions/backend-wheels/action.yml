@@ -1,7 +1,7 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 name: Backend wheels
-description: Build the four backend wheels (raptor-backend, raptor-backend-cpu, raptor-backend-cuda, raptor-backend-embedded-c) from the backends repository with its own gate leg, into one folder.
+description: Build the four backend wheels (raptor-backend, raptor-backend-cpu, raptor-backend-cuda, raptor-backend-embedded-c) from the backends repository with its own gate leg, into one folder. The binding wheel is built for the interpreter on PATH (a stable-ABI wheel for a regular one, a wheel of its own tag for a free-threaded one).
 inputs:
   aerie:
     description: The checkout of the backends repository (its root holds contract/, binding/, backends/ and ci/).

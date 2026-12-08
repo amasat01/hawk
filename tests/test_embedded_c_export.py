@@ -6,8 +6,10 @@
 from __future__ import annotations
 
 import json
+import shutil
 
 import _kernels as K
+import pytest
 
 import hawk
 from hawk.embedded import export, render
@@ -102,10 +104,19 @@ def test_a_profile_cap_the_unit_exceeds_is_refused_by_name(tmp_path, cache_dir):
         export(K.drag, tmp_path / "stack", profile=EmbeddedProfile(max_stack_bytes=8), cache_dir=cache_dir)
     with pytest.raises(HawkError, match="fp.domain.*sqrt"):
         export(_rooted, tmp_path / "fp", profile=EmbeddedProfile(fp_domain="refuse"), cache_dir=cache_dir)
-    with pytest.raises(HawkError, match="require_cppcheck: cppcheck is not on this machine"):
-        export(K.drag, tmp_path / "cpp", profile=EmbeddedProfile(require_cppcheck=True), cache_dir=cache_dir)
     with pytest.raises(HawkError, match="max_ops"):
         EmbeddedProfile(max_ops=-1)
+
+
+def test_require_cppcheck_is_refused_naming_whether_cppcheck_is_on_the_path(tmp_path, cache_dir):
+    """The library never runs the MISRA pass, so it refuses ``require_cppcheck``; the reason it gives depends on whether the
+    ``PATH`` holds a cppcheck, which ``shutil.which`` answers independently."""
+    from hawk.embedded import EmbeddedProfile
+    from hawk.errors import HawkError
+
+    said = "not wired into this library" if shutil.which("cppcheck") else "cppcheck is not on this machine"
+    with pytest.raises(HawkError, match=f"require_cppcheck: {said}"):
+        export(K.drag, tmp_path / "cpp", profile=EmbeddedProfile(require_cppcheck=True), cache_dir=cache_dir)
 
 
 def test_stats_count_the_kept_headers_and_reset_removes_them(tmp_path, cache_dir):
