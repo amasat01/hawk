@@ -101,11 +101,11 @@ _EXPECTED_MANIFEST = {
     "hawk.graph": ["ArrayInfo", "Edge", "Graph", "GraphPipeline", "GraphRecord", "RepeatWhile", "SkipGuard", "Skippable", "repeat_while", "reverse", "skippable"],
     "hawk.ext": [
         "ATOMIC", "DEFAULT_GUARD", "DEFAULT_KIND", "Guard", "IndexSet",
-        "KernelKind", "Kind", "Output", "PLAIN",
-        "compensated", "sink_policy",
+        "KernelKind", "Kind", "Output", "PLAIN", "PlaneType",
+        "compensated", "operands", "operation", "sink_policy",
     ],
     "hawk.diff": [
-        "ADJOINT_PREFIX", "CELL_PLANE", "Derived", "TANGENT_PREFIX", "jvp", "param_planes",
+        "ADJOINT_PREFIX", "CELL_PLANE", "Derived", "TANGENT_PREFIX", "event_jvp", "event_vjp", "jvp", "param_planes",
         "refine_entry", "step_function", "step_jvp", "step_vjp", "tape",
         "vjp", "with_derivative",
     ],

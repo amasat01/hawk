@@ -510,8 +510,8 @@ def test_a_compensated_keyed_add_beside_a_group_adds_every_lane_to_what_the_plan
     np.testing.assert_allclose(acc, want, rtol=0, atol=1e-12)
 
 
-#: The groups one tile of a launch holds: a group's working set is small enough for the largest tile the host library cuts (4096
-#: samples, here groups), so a launch of more groups than this is cut into several tiles.
+#: The most groups one tile of a launch holds: the largest tile the host library cuts is 4096 samples (here groups), and a
+#: machine with a smaller cache cuts smaller ones, so a launch of more groups than this is cut into several tiles.
 GROUPS_PER_TILE = 4096
 
 
@@ -539,12 +539,13 @@ def _determinism_cases():
 def test_the_same_launch_gives_the_same_bytes_on_one_four_and_seven_threads_over_many_tiles(
     bundle, case
 ):
-    """Oracle: the NumPy slices; the launch is cut into ``ceil(groups / 4096)`` tiles (a launch reports how many ran), more than
-    the seven threads, so the groups really are split among the threads, and every thread count gives the same bytes."""
+    """Oracle: the NumPy slices; the launch is cut into at least ``ceil(groups / 4096)`` tiles (a launch reports how many ran;
+    the tile size follows the machine's cache up to 4096), more than the seven threads, so the groups really are split among
+    the threads; every thread count cuts the same tiles and gives the same bytes."""
     name, x, want, groups = _determinism_cases()[case]
-    tiles_expected = -(-groups // GROUPS_PER_TILE)
-    assert tiles_expected > 7
-    results = []
+    fewest_tiles = -(-groups // GROUPS_PER_TILE)
+    assert fewest_tiles > 7
+    results, tile_counts = [], set()
     try:
         for threads in (1, 4, 7):
             hawk.set_host_threads(threads)
@@ -552,10 +553,12 @@ def test_the_same_launch_gives_the_same_bytes_on_one_four_and_seven_threads_over
             tiles = (
                 hawk.plan(_loaded(bundle, name), hawk.HostTeam).bind(x=x, y=y).launch()
             )
-            assert tiles == tiles_expected
+            assert tiles >= fewest_tiles
+            tile_counts.add(tiles)
             results.append(y.tobytes())
     finally:
         hawk.set_host_threads(None)
+    assert len(tile_counts) == 1
     assert results[0] == results[1] == results[2]
     np.testing.assert_array_equal(np.frombuffer(results[0]).reshape(want.shape), want)
 

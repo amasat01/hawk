@@ -46,6 +46,16 @@ def test_free_fall_matches_the_closed_form():
     _within(hawk.reverse(_fall(y0, record=True).record, {"v": np.ones(N)})["y"], -1.0 / t_star, rtol * 16)
 
 
+def test_a_refined_runner_reverses_itself_to_the_closed_form():
+    """Oracle: free fall to the ground, t* = sqrt(2 y0 / g), so dt*/dy0 = 1 / (g t*); the runner is reversed directly."""
+    y0 = np.linspace(1.0, 20.0, N)
+    runner = hawk.until_done(fall, dt=0.1, g=GRAVITY, y=y0.copy(), v=np.zeros(N), t=np.zeros(N), max_steps=200,
+                             events="refine", record=True)
+    runner.run()
+    t_star = np.sqrt(2.0 * y0 / GRAVITY)
+    _within(runner.reverse({"t": np.ones(N)})["y"], 1.0 / (GRAVITY * t_star), np.finfo(float).eps * 2048)
+
+
 def test_the_time_plane_of_a_finished_sample_holds_its_located_stop():
     res = _fall(np.linspace(1.0, 20.0, N))
     np.testing.assert_array_equal(res.t, res.t_stop)

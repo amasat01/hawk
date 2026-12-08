@@ -13,12 +13,14 @@ planes, so a recorded launch can change them without re-capture;
 :func:`~hawk.diff.tape.refine_entry` build
 the kernels a launching runtime needs to reverse a whole rollout of a step
 kernel and to refine its stop time; :mod:`hawk.diff.event` reads a stop rule
-as a smooth guard.
+as a smooth guard, and :func:`~hawk.diff.event_jvp` / :func:`~hawk.diff.event_vjp` build the
+sensitivity block of one located event.
 """
 
+from .event_block import event_jvp, event_vjp
 from .params import CELL_PLANE, param_planes
 from .tape import refine_entry, step_function, step_jvp, step_vjp, tape
 from .transform import ADJOINT_PREFIX, TANGENT_PREFIX, Derived, jvp, vjp, with_derivative
 
-__all__ = ["vjp", "jvp", "with_derivative", "tape", "step_vjp", "step_jvp", "step_function", "refine_entry", "param_planes", "ADJOINT_PREFIX",
+__all__ = ["vjp", "jvp", "with_derivative", "event_jvp", "event_vjp", "tape", "step_vjp", "step_jvp", "step_function", "refine_entry", "param_planes", "ADJOINT_PREFIX",
            "CELL_PLANE", "TANGENT_PREFIX", "Derived"]

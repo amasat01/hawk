@@ -562,7 +562,7 @@ def test_auto_is_two_stages_and_its_sidecar_says_so(rig):
     side = rig.sidecar(k_auto, "vjp", ("t", "a", "b"))
     assert [s["kernel"] for s in side["stages"]] == ["g", "g_2"]
     assert side["stages"][0]["cells_out"] == ["jump_sd0_0", "jump_sd0_1", "jump_sd0_2"]
-    assert side["stages"][1]["cells_out"] == ["jump_h0"]
+    assert side["stages"][1]["cells_out"] == ["jump_near0", "jump_h0"]
     jump = side["derivative"]["jump"]
     assert (jump["rule"], jump["h"], jump["constant"], jump["param"]) == \
         ("spread_v1", None, SPREAD, None)
@@ -711,6 +711,98 @@ def test_auto_host_run_equals_the_deployed_plan_run(rig, cache_dir):
 
 
 # --------------------------------------------------------------------------- #
+# -- the report of a launch: where the switch has no sample near it
+# --------------------------------------------------------------------------- #
+def _launch(cache_dir, primal, wrt, n, **planes):
+    """The bound reverse derivative of ``primal`` after one launch, its gradient planes zeroed and its cotangent ones."""
+    derived = Kernel("g", vjp(primal, wrt=wrt, primal_unit="0" * 64))
+    bars = {f"bar_{w}": np.zeros(n) for w in wrt}
+    bound = hawk.deploy(derived, targets=("host",), cache_dir=cache_dir).bind(
+        bar_y=np.ones(n), **bars, **planes)
+    bound.launch()
+    return bound, bars
+
+
+def _near(d, h):
+    """The numpy count of ``|d| < sqrt(5) h``: the oracle of ``near``."""
+    return int(np.count_nonzero(np.abs(d) < math.sqrt(5.0) * h))
+
+
+@pytest.mark.parametrize("n", (1, 50, 5000))
+@pytest.mark.parametrize("form", ("fixed", "param", "auto"))
+def test_the_report_counts_the_samples_inside_the_width(cache_dir, form, n):
+    primal, extra = {"fixed": (k_lt, {}), "param": (k_param, {"h": H}), "auto": (k_auto, {})}[form]
+    x = _data(n, 7)
+    bound, _ = _launch(cache_dir, primal, ("t",), n, x=x, t=T, a=A, b=B, **extra)
+    h = SPREAD * _sd(x - T) if form == "auto" and n > 1 else H
+    (row,) = bound.jump_report()
+    assert row.rule == "(x < t)" and row.samples == n
+    if form == "auto" and n == 1:
+        assert row.near == 0       # a single sample has no spread: the width is 0 and no value is inside it
+        return
+    assert row.near == _near(x - T, h)
+    assert _rel(row.width, h) <= 1e-12
+
+
+def test_no_sample_near_the_switch_reports_zero_and_contributes_nothing(cache_dir):
+    n = 200
+    x = np.random.default_rng(3).uniform(T + 2 * W, T + 1.0, n)     # every sample beyond the support
+    bound, bars = _launch(cache_dir, k_lt, ("t",), n, x=x, t=T, a=A, b=B)
+    (row,) = bound.jump_report()
+    assert (row.samples, row.near) == (n, 0)
+    assert not bars["bar_t"].any()             # numpy: K(d) is zero for |d| >= w, so the sum is empty
+
+
+def test_two_switches_give_two_rows_in_the_order_of_the_kernel(cache_dir):
+    n = 300
+    rng = np.random.default_rng(5)
+    x, u = rng.uniform(-1, 1, n), rng.uniform(-1, 1, n)
+    t, v = np.full(n, T), np.full(n, -0.2)
+    bound, _ = _launch(cache_dir, k_and, ("t", "u", "v"), n, x=x, t=t, u=u, v=v)
+    first, second = bound.jump_report()
+    assert (first.rule, second.rule) == ("(x < t)", "(u < v)")
+    assert (first.samples, second.samples) == (n, n)
+    assert (first.near, second.near) == (_near(x - t, H), _near(u - v, H))
+
+
+def test_a_vector_comparison_counts_each_entry(cache_dir):
+    n = 100
+    x = np.random.default_rng(11).uniform(-1, 1, (3, n))
+    derived = Kernel("g", vjp(k_vec, wrt=("t",), primal_unit="0" * 64))
+    bound = hawk.deploy(derived, targets=("host",), cache_dir=cache_dir).bind(
+        bar_y=np.ones((3, n)), bar_t=np.zeros(n), x=x, t=0.05)
+    bound.launch()
+    rows = bound.jump_report()
+    assert len(rows) == 3         # one row per entry; the entries of one comparison share their numbers
+    assert {(row.samples, row.near) for row in rows} == {(3 * n, _near(x - 0.05, H))}
+
+
+def test_the_report_after_a_second_launch_is_the_second_launchs(cache_dir):
+    n = 400
+    x = _data(n, 9)
+    bound, _ = _launch(cache_dir, k_lt, ("t",), n, x=x, t=T, a=A, b=B)
+    assert bound.jump_report()[0].near == _near(x - T, H) > 0
+    x[:] = T + 1.0
+    bound.launch()
+    assert bound.jump_report()[0].near == 0
+
+
+def test_a_switch_in_a_loop_has_no_per_sample_count(cache_dir):
+    n = 64
+    x = np.random.default_rng(12).uniform(-1.5, 0.5, n)
+    bound, _ = _launch(cache_dir, k_loop_param, ("t",), n, x=x, t=T, h=H)
+    (row,) = bound.jump_report()
+    assert (row.samples, row.near, row.width) == (None, None, H)
+
+
+def test_a_kernel_without_a_switch_reports_nothing(cache_dir):
+    n = 8
+    derived = Kernel("g", vjp(k_lt_off, wrt=("t",), primal_unit="0" * 64))
+    bound = hawk.deploy(derived, targets=("host",), cache_dir=cache_dir).bind(bar_t=np.zeros(n))
+    assert bound.jump_report() == ()
+
+
+# --------------------------------------------------------------------------- #
 # -- off by default
 # --------------------------------------------------------------------------- #
 def test_jump_leaves_the_primal_digest_alone():
@@ -729,7 +821,7 @@ def test_a_comparison_off_every_wrt_path_derives_as_without_jump():
 def test_sidecar_jump_block_on_the_derived_unit_only(rig):
     jump = rig.sidecar(k_lt, "vjp", ("t", "a", "b"))["derivative"]["jump"]
     assert jump == {"kernel": "epanechnikov", "rule": "fixed", "h": H,
-                    "constant": None, "param": None,
+                    "constant": None, "param": None, "cells": ["jump_sd0_2", "jump_near0"],
                     "sites": [{"name": "jump0", "cond": "(x < t)", "reaches": ["t"],
                                "group": 0}]}
     assert "jump" not in rig.sidecar(k_lt_off, "vjp", ("t",))["derivative"]
@@ -748,7 +840,7 @@ def test_width_param_is_bitwise_the_fixed_width(rig):
     assert side["derivative"]["jump"]["rule"] == "param"
     assert side["derivative"]["jump"]["param"] == "h"
     assert side["derivative"]["wrt"] == ["t"]
-    assert sorted(side["cells"]) == ["jump_sd0_0", "jump_sd0_1", "jump_sd0_2"]
+    assert sorted(side["cells"]) == ["jump_near0", "jump_sd0_0", "jump_sd0_1", "jump_sd0_2"]
     for h in (H, 0.01):
         bar_t = np.zeros(n)
         cells = {name: np.zeros(1) for name in side["cells"]}
@@ -883,10 +975,11 @@ def test_a_finishing_step_with_jump_builds():
 # --------------------------------------------------------------------------- #
 def test_the_jump_term_is_emitted_inside_one_support_switch(rig):
     text = rig.text(k_three, "vjp", ("t",))
-    assert text.count("switch (") == 1
-    body = text[text.index("switch ("):]
+    dispatch = "switch (hawk_disp"      # the support switch; the cells' column store has its own
+    assert text.count(dispatch) == 1
+    body = text[text.index(dispatch):]
     case, rest = body.split("default:", 1)
-    before = text[:text.index("switch (")]
+    before = text[:text.index(dispatch)]
     for const in (0.75 / W, 0.75 / W / (W * W)):     # K = 3/(4w) - 3/(4w^3) d^2
         assert repr(const) in case
         assert repr(const) not in rest and repr(const) not in before

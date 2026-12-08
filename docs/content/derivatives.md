@@ -27,6 +27,19 @@ The reverse derivative is the one mechanism `hawk.reverse` uses, so the two give
 
 `hawk.diff.with_derivative(k, wrt=("x",))` is one kernel that computes `k`'s outputs and their forward derivatives along `wrt`, in one launch. Pass `dot_x` (the direction) beside `k`'s own inputs; it writes `k`'s outputs and `dot_<output>`. It is a plain kernel, so it is a step of a `hawk.Graph` builder like any other. A `hawk.steps(k, K)` kernel is refused: take `jvp` of it instead.
 
+## Sensitivities at an event
+
+A program that integrates for itself, finds an event `g(x, t, p) = 0` at a time `t*`, may reset the state there (`x+ = R(x-, t, p)`) and continues with another rate `f+`, needs at the event the correction of the derivatives it carries along each smooth piece. `hawk.diff.event_jvp(condition, state={"h": "dh", "v": "dv"}, reset=bounce, rate_switches=True)` is ONE kernel computing it for the tangents `dot_<name>` of the incoming state and parameters; `event_vjp` takes the same arguments and is its transpose, reading `bar_<state>` and `bar_t_event` and writing `bar_<name>`. Call the block once per fired event, in time order; it carries nothing between launches.
+
+`condition` is a kernel stating `terminated = <one comparison>`, read as `events="refine"` reads a stop rule; a condition with `or` is refused by name. `state` maps each state plane to the plane holding its rate; `time` names the time plane (its rate is one); `reset` is a kernel committing the state after the event (a state plane it does not commit is unchanged). The rates are read from those planes, or from `<rate>_before` and `<rate>_after` with `rate_switches=True`; `rate_before=` and `rate_after=` take kernels that commit exactly those planes, which the block then evaluates itself. With `gdot = g_x . f- + g_t`:
+
+```
+dot_t_event = -(g_x . dot_x- + g_t dot_t- + g_p . dot_p) / gdot
+dot_x+      = R_x dot_x- + R_t dot_t- + R_p dot_p + (R_x f- + R_t - f+) dot_t_event
+```
+
+The block writes `dot_<state>` after the event, `dot_<time>` plus the event time's tangent when the time plane is in `wrt`, `dot_t_event` and `event_grazing`. Where `gdot` is zero to within a few units in the last place the correction is singular: the block sets `event_grazing` for that sample and writes zero corrections there, so read the flag. The block evaluates at the state it is given and does not check that `g` is zero.
+
 ## jump=
 
 `@hawk.kernel(jump=<width>)` differentiates an `if`, a conditional expression or `where` that compares a differentiated value (`x < t`, `<=`, `>`, `>=`, combined with `&`, `|`, `~` or `and`, `or`, `not`) as a smoothed switch. A sample within `sqrt(5) * width` of the switch passes on the jump between the two branches, weighted by an Epanechnikov kernel of standard deviation `width`; farther samples cost one comparison.
@@ -34,6 +47,14 @@ The reverse derivative is the one mechanism `hawk.reverse` uses, so the two give
 - `jump="h"` reads the width from a `Param[Scalar]`, so changing it needs no rebuild.
 - `jump="auto"` picks each comparison's width from the batch.
 - `jvp` and `vjp` run the other side of one drawn switch, chosen by the integer input `jump_seed` (default `0`), so a switched value that reaches another comparison, a `break` or a nonlinear function is differentiated correctly.
+- A switch no sample lies near contributes exactly zero, and the gradient says nothing of it; `jump_report()` of the bound plan returns one row per switch after a launch, with the compared values it held (`samples`), how many lay within `sqrt(5) * width` (`near`) and the `width` used (`samples` and `near` are `None` for a switch inside a `for`):
+
+  ```python
+  bound = hawk.deploy(derived).bind(**planes)
+  bound.launch()
+  print(bound.jump_report())  # (JumpSwitch(rule='(x < t)', samples=5000, near=0, width=0.04),)
+  ```
+
 - Refused by name with `jump=`: `==` and `!=` on a differentiated value, a `break` that depends on one, a rounding or integer cast before the comparison, `step_vjp` and rollouts over launches, and a nested `for`.
 
 A kernel without `jump=` derives as before. The glossary has a line for each term: [jump width](glossary), [step vjp](glossary).

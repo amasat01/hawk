@@ -47,7 +47,55 @@ from .. import _ir
 from ..errors import HawkError
 
 __all__ = ["Guard", "IndexSet", "Kind", "Output", "PLAIN", "ATOMIC", "DEFAULT_GUARD",
-           "sink_policy", "compensated"]
+           "PlaneType", "sink_policy", "compensated", "operation", "operands"]
+
+#: The type of a plane or a traced value: ``PlaneType(shape, dtype, tag=None)``, read as ``.shape``, ``.dtype`` and
+#: ``.tag`` (``None`` for a plain number, the tag a quaternion or an index declares otherwise). It is the type
+#: :meth:`Output.returned` takes and ``Value.ttype`` returns: one class.
+PlaneType = _ir.TensorType
+
+
+def _traced(value: Any, caller: str) -> Any:
+    """The node behind a traced value; any other argument, a Python number included, is refused by name."""
+    from ..trace.value import Value
+
+    if not isinstance(value, Value):
+        raise HawkError(f"{caller}: {value!r} is not a traced value; pass a value a kernel body computed")
+    return value.node
+
+
+#: The contract words a user would have to look up, and the plain word :func:`operation` answers for each.
+_PLAIN_WORDS = {"vocab_read": "input", "at": "table_read", "table_read": "table"}
+
+
+def operation(value: Any) -> str:
+    """The operation that computed a traced value, as one word.
+
+    The words are stable for the comparisons ``lt le gt ge eq ne``, ``abs``, ``add sub mul div neg``, an input read
+    (``input``), a table read (``table_read``, over the table itself, whose word is ``table``) and a constant
+    (``constant``); any other value answers the contract's own word for it (what the graph text prints).
+
+    A host that lets its users write a condition (``r < r_min``, ``abs(x) < tol``) takes it apart with this and
+    :func:`operands` into a signed function for its own root finder or constraint handler, for example::
+
+        lhs, rhs = hawk.ext.operands(condition)   # condition = r < r_min
+        residual = lhs - rhs                      # zero where the condition changes
+
+    and, for ``abs(x) < tol``, the ``x`` of the ``abs`` side is ``operands(lhs)[0]`` when ``operation(lhs)`` is
+    ``"abs"``.
+    """
+    word = _traced(value, "operation").field_text("kind")
+    return _PLAIN_WORDS.get(word, word)
+
+
+def operands(value: Any) -> tuple:
+    """The values a traced value was computed from, in order, as traced values (``()`` for an input or a constant).
+
+    The operands of a table read are the table itself (``operation`` of it is ``table``) and its index.
+    Read-only: nothing is rebuilt."""
+    from ..trace.value import Value
+
+    return tuple(Value(operand) for operand in _traced(value, "operands").operands)
 
 
 @dataclass(frozen=True)

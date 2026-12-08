@@ -29,8 +29,8 @@ comparison and nothing else.
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
-from typing import Any
+from collections.abc import Callable, Sequence
+from typing import Any, NamedTuple
 
 from .. import _ir
 from ..errors import HawkError
@@ -574,6 +574,32 @@ class JumpPlan:
         lhs, rhs = node.operands
         return _ir.make("sub", (lhs, rhs))
 
+    def _half_width(self, node: Any) -> Any:
+        """The half-width ``w = sqrt(5) h`` of ``node``'s comparison: the plan's own, or for ``"auto"`` that of the
+        comparison's group."""
+        if self.width is not None:
+            return self.width
+        return self.root._auto_width(self.root._group_of(node))[1]
+
+    def _near(self, site: Any) -> Any:
+        """How many of the compared values of ``site`` lie inside ``|d| < w``, for one sample: the test ``_supported``
+        switches on, summed over the entries of a vector comparison."""
+        d = self._d(site)
+        shape = _ir.type_of(d).shape
+        w = self._half_width(site)
+        if _ir.is_a(w, "const"):
+            w2 = _ir.const(d.ctx, w.field_real("literal") ** 2, _F64)
+        else:
+            w2 = _ir.make("mul", (w, w))
+        if shape:
+            w2 = _ir.make("splat", (w2,), shape)
+        one = _ir.const(d.ctx, 1.0, _F64)
+        inside = _ir.make("lt", (_ir.make("mul", (d, d)), w2))
+        if shape:
+            ones = _ir.make("splat", (one,), shape)
+            return _ir.make("sum", (_select(inside, ones, _zero(ones)),))
+        return _select(inside, one, _zero(one))
+
     def _supported(self, node: Any, product, sign: float) -> Any:
         """``product(sign * K(d))`` under the ``switch`` on ``d^2 < w^2``.
 
@@ -581,10 +607,7 @@ class JumpPlan:
         subtraction's order, so no negation is emitted."""
         d = self._d(node)
         dd = _ir.make("mul", (d, d))
-        w = self.width
-        if w is None:  # "auto": the width of this site's group
-            group = self.root._group_of(node)
-            w = self.root._auto_width(group)[1]
+        w = self._half_width(node)
         if _ir.is_a(w, "const"):
             width = w.field_real("literal")
             scale = 0.75 / width
@@ -612,24 +635,38 @@ class JumpPlan:
         return _switch(selector, (value, zero))
 
     # -- the record ---------------------------------------------------------
+    def _cell_terms(self) -> dict:
+        """``cell name -> its per-sample term``: for each comparison group ``g`` outside a loop, the count of compared
+        values ``jump_sd<g>_2``, the number of them inside the width ``jump_near<g>``, and, for a width Param a
+        controller normalises and for ``"auto"``, the other two spread sums ``jump_sd<g>_0/1`` (sum d, sum d^2);
+        ``"auto"`` also stores the width it picked, ``jump_h<g>``. Built once, so the record and the cells name the
+        same nodes."""
+        got = getattr(self, "_terms", None)
+        if got is None:
+            got = self._terms = {}
+            spread = isinstance(self.jump, str)
+            for g, terms in self._spreads().items():
+                for j, term in enumerate(terms):
+                    if spread or j == 2:
+                        got[f"jump_sd{g}_{j}"] = term
+                sites = [s for s, i in zip(self.sites, self.info) if i["group"] == g and i["loop"] is None]
+                near = self._near(sites[0])
+                for site in sites[1:]:
+                    near = _ir.make("add", (near, self._near(site)))
+                got[f"jump_near{g}"] = near
+                if self.jump == AUTO:
+                    # the mean of the one width every sample holds, as a sum cell
+                    # (the op a gradient's own cells use, so one stage stores
+                    # both): each sample adds h * its count / the count cell
+                    h, _, count = self._auto_width(g)
+                    got[f"jump_h{g}"] = _ir.make("div", (_ir.make("mul", (h, terms[2])), count))
+        return got
+
     def spread_cells(self) -> tuple:
-        """``jump_sd<g>_0/1/2`` = ``(sum d, sum d^2, count)`` per comparison
-        group, for a width Param a controller normalises and for ``"auto"``,
-        which also stores the width it picked, ``jump_h<g>``; none for a
-        fixed width."""
-        if self.jump is None or not isinstance(self.jump, str):
-            return ()
+        """The cells of :meth:`_cell_terms`, each stored as the sum over the samples of a launch."""
         out: list = []
-        for g, terms in self._spreads().items():
-            for j, term in enumerate(terms):
-                out.extend(_ir.cells_stored(_reduce_samples(term), f"jump_sd{g}_{j}"))
-            if self.jump == AUTO:
-                # the mean of the one width every sample holds, as a sum cell
-                # (the op a gradient's own cells use, so one stage stores
-                # both): each sample adds h * its count / the count cell
-                h, _, count = self._auto_width(g)
-                share = _ir.make("div", (_ir.make("mul", (h, self._spreads()[g][2])), count))
-                out.extend(_ir.cells_stored(_reduce_samples(share), f"jump_h{g}"))
+        for name, term in self._cell_terms().items():
+            out.extend(_ir.cells_stored(_reduce_samples(term), name))
         return tuple(out)
 
     def record(self, wrt: Sequence[str]) -> dict | None:
@@ -663,11 +700,50 @@ class JumpPlan:
             "h": None if param or auto else self.jump,
             "constant": SPREAD if auto else None,
             "param": param,
+            "cells": list(self._cell_terms()),
             "sites": sites,
         }
         if self.engaged:
             record.update(rule="altpath_v1", seed_param=SEED, engaged=True, width_rule=rule)
         return record
+
+
+class JumpSwitch(NamedTuple):
+    """One switch of a ``jump=`` derivative, as one launch left it: ``rule`` is the comparison as written, ``samples`` how
+    many compared values the launch held and ``near`` how many of them lay inside ``|d| < sqrt(5) * width``. With ``near``
+    zero the derivative knows nothing of this switch. ``width`` is the ``h`` the launch used. A vector comparison counts each
+    entry, and the entries of one comparison share their numbers. A switch inside a ``for`` has no per-sample count:
+    ``samples`` and ``near`` are ``None``."""
+
+    rule: str
+    samples: int | None
+    near: int | None
+    width: float
+
+
+def switch_report(record: dict | None, value: Callable[[str], float]) -> tuple:
+    """The :class:`JumpSwitch` rows of a derivative's sidecar ``jump`` record, in the order of the record's sites; ``value(name)``
+    reads a stored cell or the width Param by name. Empty for a kernel without a switch."""
+    if record is None:
+        return ()
+    rule = record.get("width_rule", record["rule"])
+    rows = []
+    for site in record["sites"]:
+        group = site["group"]
+        if rule == "spread_v1":
+            width = value(f"jump_h{group}")
+        else:
+            width = value(record["param"]) if rule == "param" else record["h"]
+        counted = "loop" not in site
+        rows.append(
+            JumpSwitch(
+                site["cond"],
+                int(value(f"jump_sd{group}_2")) if counted else None,
+                int(value(f"jump_near{group}")) if counted else None,
+                float(width),
+            )
+        )
+    return tuple(rows)
 
 
 def _runtime_indices(node: Any) -> tuple:

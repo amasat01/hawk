@@ -339,6 +339,9 @@ class LoadedKernel:
         made = self._made_counts(arrays, make)
         given |= made
         arrays = {**arrays, **made}
+        made = self._made_jump_cells(arrays, make)
+        given |= made
+        arrays = {**arrays, **made}
         made = self._made_winners(arrays, make)
         given |= made
         arrays = {**arrays, **made}
@@ -407,6 +410,12 @@ class LoadedKernel:
         counts into them and :meth:`BoundPlan.count` reads them."""
         counts = self.declared.get("counts") or {}
         return {name: make.zeros((1,), self.declared["arg_dtypes"][name]) for name in counts if name not in arrays}
+
+    def _made_jump_cells(self, arrays: dict, make: Maker) -> dict:
+        """The cells of a ``jump=`` derivative's switch counts that the caller did not bind, zeroed, one value each:
+        :meth:`BoundPlan.jump_report` reads them."""
+        record = (self.declared.get("derivative") or {}).get("jump") or {}
+        return {name: make.zeros((1,), self.scalar_type) for name in record.get("cells", ()) if name not in arrays}
 
     def _made_winners(self, arrays: dict, make: Maker) -> dict:
         """The planes of winner lanes that the caller did not bind, each as large as the plane it ranks and all ones (no winner):
@@ -871,6 +880,22 @@ class BoundPlan:
         plane = self.planes[found[0]]
         return (plane if isinstance(plane, numpy.ndarray) else _place.to_host(plane)).view(numpy.int32)
 
+    def jump_report(self) -> tuple:
+        """One :class:`~hawk.diff.jump.JumpSwitch` per switch of a ``jump=`` derivative, in the order the kernel states them,
+        read from the last launch (``samples``, ``near``, ``width``; see there). Empty for a kernel with no switch.
+        A cell the caller bound is read as bound."""
+        import numpy
+
+        from .diff.jump import switch_report
+
+        def value(name: str) -> float:
+            plane = self.planes[name]
+            if hasattr(plane, "__dlpack__") and not isinstance(plane, numpy.ndarray):
+                plane = _place.to_host(plane)
+            return float(numpy.ravel(plane)[0])
+
+        return switch_report((self._kernel.derivative or {}).get("jump"), value)
+
     @property
     def door(self):
         """The runtime door this plan and its planes belong to: the door of the place the planes live in."""
@@ -918,6 +943,20 @@ class BoundPlan:
         tiles = through_door(self._door.launch, self._plan)
         self.settle_counters()
         return tiles
+
+    def tile_count(self) -> int:
+        """The tiles one launch of this plan will run, read before it runs: equal to what :meth:`launch` then returns. A
+        serial plan runs each non-empty partition whole, as one tile. A plan whose tiles are known only when it runs (a kernel
+        run in stages, segments or groups, or over a live count) and a plan on a device are refused by the library's reason."""
+        self._check_open()
+        return through_door(self._door.plan_tiles, self._plan)[0]
+
+    def device_capacity(self) -> tuple:
+        """``(resident, wave)``: the samples this plan's device function keeps resident on the card at its register count, and
+        the samples one run launches at once (the smaller of that and the card's width). A plan on the host is refused by the
+        library's reason."""
+        self._check_open()
+        return tuple(through_door(self._door.plan_device_capacity, self._plan))
 
     def entry_reports(self) -> dict:
         """What the library chose for this plan's device function, as it reported at load: ``regs`` and ``max_threads``

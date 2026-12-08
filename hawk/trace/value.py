@@ -838,6 +838,31 @@ class TableRef:
                 f"{labels or '(none: this plane has one axis, read t[i])'}, got {len(i)}")
         return self.at(**dict(zip(labels, i)))
 
+    def extent(self, axis: str | None = None) -> Value:
+        """The number of positions along one axis of this plane, as a traced integer value.
+
+        A constant when the axis is declared with a size, the extent the caller binds at run time otherwise
+        (a ``Table`` of one run-time axis, the ``sample`` axis of ``Staged[..., n_samples]``, the ``edge`` axis of
+        ``Wide``). ``extent()`` names no axis and so serves a plane with one axis; a plane with several is asked
+        ``extent("row")`` by the label it declares. Refused by name: a label the plane does not declare, and no
+        label on a plane with several axes. Python's ``len`` cannot serve: it must return a Python integer."""
+        declared = self._declared_axes()
+        labels = [label for label, _extent in declared]
+        if axis is None:
+            if len(declared) > 1:
+                raise HawkError(f"{self.name!r}: extent() needs the axis label on a plane with several axes {labels}")
+            position = 0
+        elif axis in labels:
+            position = labels.index(axis)
+        else:
+            raise HawkError(f"{self.name!r}: extent({axis!r}) names an axis the plane does not declare "
+                            f"(declared {labels or '(none: a plane of one unnamed axis takes extent())'})")
+        size = declared[position][1]
+        scalar = _ir.TensorType((), "i32")
+        if size is not None:
+            return Value(_ir.const(self.leaf.ctx, size, scalar))
+        return Value(_ir.make_node("AxisExtent", scalar, [self.leaf], axis=position))
+
     def _unflattened(self, flat: Any) -> list:
         """One index per axis for the one-index read ``t[flat]`` of a plane with several axes: ``flat`` is the position in
         storage order (last axis fastest), clamped to ``[0, elements - 1]``, then split by floor division and remainder over

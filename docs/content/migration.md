@@ -19,7 +19,7 @@ script written against the old package can be moved line by line.
 | `eagle.exec.set_host_threads(n)`, `host_threads()` | `hawk.set_host_threads(n)`, `hawk.host_threads()` | |
 | `eagle.device_props()` | `hawk.device_props()` | returns `hawk.DeviceProps` |
 | `eagle.AutoPlan.host()`, `.device()`, `.select(...)` | `plan.on(hawk.HostSerial)`, `plan.on(hawk.DeviceKernel)` | |
-| `eagle.Busy` | none | a second thread on a busy object waits |
+| `eagle.Busy`, `eagle.BusyGuard` | none | a second thread on a busy object waits |
 
 ## Plans and arrays
 

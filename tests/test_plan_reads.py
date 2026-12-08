@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+import threading
+
 import numpy as np
 import pytest
 
@@ -102,3 +104,70 @@ def test_load_and_plan_attach_the_stages_of_a_split_kernel_themselves(
     y = np.zeros(7)
     hawk.plan(hawk.load(bundle.directory, "_share")).bind(x=x, y=y).launch()
     np.testing.assert_allclose(y, x / x.sum(), rtol=1e-14)
+
+
+def test_the_tile_count_read_before_a_launch_is_what_the_launch_then_runs(loaded):
+    n = 1 << 20
+    planes = {"x": np.arange(n, dtype=np.float64), "y": np.zeros(n)}
+    for structure in (hawk.HostTeam, hawk.HostSerial):
+        bound = hawk.plan(loaded, structure).bind(**planes)
+        assert bound.tile_count() == bound.launch()
+    assert hawk.plan(loaded, hawk.HostSerial).bind(**_planes()).tile_count() == 1
+
+
+def test_a_plan_whose_tiles_are_known_only_when_it_runs_refuses_the_count_by_name(tmp_path, cache_dir):
+    bundle = build_bundle([_share], tmp_path, targets=("host",), cache_dir=cache_dir, host_profile="native")
+    bound = hawk.plan(hawk.load(bundle.directory, "_share")).bind(x=np.arange(1.0, 8.0), y=np.zeros(7))
+    with pytest.raises(HawkError, match=r"known only when it runs"):
+        bound.tile_count()
+
+
+def test_a_host_plan_has_no_device_capacity(loaded):
+    bound = hawk.plan(loaded).bind(**_planes())
+    with pytest.raises(HawkError, match=r"host plan"):
+        bound.device_capacity()
+
+
+def test_a_closed_plan_refuses_the_reads(loaded):
+    bound = hawk.plan(loaded).bind(**_planes())
+    bound.close()
+    for read in (bound.tile_count, bound.device_capacity):
+        with pytest.raises(HawkError, match=r"this plan is closed"):
+            read()
+
+
+def test_deploy_runs_both_stages_of_a_split_kernel_without_the_caller_wiring_them():
+    """Oracle: NumPy's ``x / x.sum()``; the sum over samples is read back in the body, so the kernel is built as two units."""
+    x = np.arange(1.0, 8.0)
+    deployed = hawk.deploy(_share)
+    np.testing.assert_allclose(deployed(x), x / x.sum(), rtol=1e-14)
+    np.testing.assert_allclose(deployed.on(hawk.HostSerial)(x), x / x.sum(), rtol=1e-14)
+    y = np.zeros(7)
+    deployed.run(x=x, y=y)
+    np.testing.assert_allclose(y, x / x.sum(), rtol=1e-14)
+
+
+def test_a_second_thread_on_a_busy_plan_waits_and_both_results_are_right(loaded):
+    """Eight threads launch one bound plan together: none is refused, and each launch leaves the closed-form values."""
+    bound = hawk.plan(loaded).bind(**_planes())
+    want = 2.0 * np.arange(N) + 1.0
+    results, errors = [], []
+    barrier = threading.Barrier(8)
+
+    def launch_many():
+        barrier.wait()
+        try:
+            for _ in range(20):
+                bound.launch()
+                results.append(bound.planes["y"].copy())
+        except Exception as error:  # noqa: BLE001 - any refusal is the failure under test
+            errors.append(error)
+
+    threads = [threading.Thread(target=launch_many) for _ in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert errors == [] and len(results) == 160
+    for seen in results:
+        np.testing.assert_array_equal(seen, want)

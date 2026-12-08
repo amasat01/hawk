@@ -116,7 +116,9 @@ def _folded(kernel, name, ufunc, tmp_path, cache_dir):
     O.run(tmp_path / "h", name, N, x=x, lane=lane, acc=host)
     reference = start.copy()
     inside = (lane >= 0) & (lane < N)
-    ufunc.at(reference, lane[inside], x[inside])
+    # The row feeds a NaN on purpose; NumPy may flag it as an invalid operation while it computes the reference.
+    with np.errstate(invalid="ignore"):
+        ufunc.at(reference, lane[inside], x[inside])
     return status, cells, host, reference
 
 

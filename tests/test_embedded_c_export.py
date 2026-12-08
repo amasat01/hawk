@@ -114,7 +114,7 @@ def test_require_cppcheck_is_refused_naming_whether_cppcheck_is_on_the_path(tmp_
     from hawk.embedded import EmbeddedProfile
     from hawk.errors import HawkError
 
-    said = "not wired into this library" if shutil.which("cppcheck") else "cppcheck is not on this machine"
+    said = "the MISRA pass is not wired into this library" if shutil.which("cppcheck") else "cppcheck is not on this machine"
     with pytest.raises(HawkError, match=f"require_cppcheck: {said}"):
         export(K.drag, tmp_path / "cpp", profile=EmbeddedProfile(require_cppcheck=True), cache_dir=cache_dir)
 

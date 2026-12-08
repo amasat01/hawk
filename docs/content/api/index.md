@@ -68,6 +68,30 @@ The declarations a kernel is written in, and the top-level functions. Each has i
    hawk.HawkError
 ```
 
+## Reading what a kernel body computes
+
+Three things serve a host that builds kernels from conditions its users write. `hawk.ext.PlaneType(shape, dtype, tag=None)`
+is the type of a plane or a value (`.shape`, `.dtype`, `.tag`; `None` for a plain number), the one `Output.returned` takes and
+`Value.ttype` returns. `table.extent()` (`table.extent("row")` when the axes are named) is a traced integer: the declared size
+of the axis, or the extent bound at run time. `hawk.ext.operation(v)` names the operation that computed a traced value
+(`"lt"`, `"abs"`, `"sub"`, `"input"`, ...) and `hawk.ext.operands(v)` gives the values it was computed from; both only read.
+
+A condition `r < r_min` becomes the signed function `r - r_min`, and `abs(x) < tol` the `x` inside the `abs`:
+
+```python
+@kernel(kind=Kind("residual", output=Output.returned(PlaneType((), "f64"), slot="out")))
+def signed(r: Scalar, r_min: Scalar):
+    lhs, rhs = hawk.ext.operands(r < r_min)
+    return lhs - rhs
+
+
+@kernel(kind=Kind("inner", output=Output.returned(PlaneType((), "f64"), slot="out")))
+def inner(x: Scalar, tol: Scalar):
+    lhs, _ = hawk.ext.operands(abs(x) < tol)
+    (argument,) = hawk.ext.operands(lhs)   # hawk.ext.operation(lhs) == "abs"
+    return argument
+```
+
 ## Kernels written in C++
 
 `hawk.raise_kernel(request, name)` raises the C++ kernel `name` into a hawk kernel that differentiates, builds and runs like one written in hawk. `request` is the path of a compiler response file or a mapping of the build: `entry`, `roots`, `include`, `define` and `std`. The library of the target does the raising and states what it refuses.

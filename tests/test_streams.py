@@ -195,7 +195,8 @@ def test_a_thread_started_inside_a_scope_follows_the_interpreters_rule_for_the_c
         seen.append(streams._SCOPE.get())
         streams.apply(door)
 
-    inherits = bool(sys.flags.thread_inherit_context)
+    # An interpreter older than the flag starts every thread with an empty context.
+    inherits = bool(getattr(sys.flags, "thread_inherit_context", 0))
     with hawk.Stream(21) as starter:
         plain = threading.Thread(target=launch)
         plain.start()
