@@ -29,10 +29,23 @@ def _close(got, want, scale):
     assert (err <= ULPS * EPS * np.asarray(scale)).all(), f"worst error {err.max():.3g}"
 
 
-def _launch(block, **planes):
-    """Run ``block`` on the planes it declares (a block reads only what its formulas need)."""
+def _launch(place, block, **planes):
+    """Run ``block`` on the planes it declares (a block reads only what its formulas need), where ``place`` keeps its arrays.
+    The caller's NumPy arrays are the planes on the host; on the card they are copied over, and each comes back into the
+    caller's array, so a row reads its results the same way in both places."""
     declared = {name for _, name in block.arg_spec}
-    hawk.deploy(block).run(**{k: v for k, v in planes.items() if k in declared})
+    given = {k: v for k, v in planes.items() if k in declared}
+    if place.library is np:
+        hawk.deploy(block).run(**given)
+        return
+    place.library.cuda.Device().synchronize()
+    moved = {k: place.array(v) if isinstance(v, np.ndarray) else v for k, v in given.items()}
+    place.library.cuda.Device().synchronize()
+    hawk.deploy(block).run(**moved)
+    hawk.synchronize()
+    for k, v in given.items():
+        if isinstance(v, np.ndarray):
+            v[...] = place.host(moved[k])
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -87,7 +100,7 @@ def _directions(n, seed):
 # the stop: a linear flow reaching a threshold
 
 
-def test_a_terminal_event_gives_the_event_time_and_the_state_at_the_event():
+def test_a_terminal_event_gives_the_event_time_and_the_state_at_the_event(place):
     """Oracle: x(t) = x0 + v t reaches x = a at t* = (a - x0) / v, so
     dt* = (da - dx0) / v - (a - x0) dv / v^2; the state at the event is a, so its total derivative is da."""
     x0, v, a = np.array([0.0, -1.0, 1.0]), np.array([2.0, 0.5, 4.0]), 3.0
@@ -97,7 +110,7 @@ def test_a_terminal_event_gives_the_event_time_and_the_state_at_the_event():
         dot_x = dx0 + t_star * dv  # the incoming tangent at the fixed time t*
         out, flag = np.zeros(3), np.zeros(3, dtype=bool)
         _launch(
-            block, dx_before=v, dx_after=np.zeros(3), dot_x=dot_x, dot_a=da, dot_t_event=out, event_grazing=flag
+            place, block, dx_before=v, dx_after=np.zeros(3), dot_x=dot_x, dot_a=da, dot_t_event=out, event_grazing=flag
         )
         want = (da - dx0) / v - (a - x0) * dv / v**2
         _close(out, want, np.abs(da / v) + np.abs(dx0 / v) + np.abs((a - x0) * dv / v**2))
@@ -105,7 +118,7 @@ def test_a_terminal_event_gives_the_event_time_and_the_state_at_the_event():
         _close(dot_x, da, np.abs(dx0) + np.abs(t_star * dv) + np.abs(v * want))
 
 
-def test_a_moving_threshold_reads_the_time_plane_and_advances_its_tangent():
+def test_a_moving_threshold_reads_the_time_plane_and_advances_its_tangent(place):
     """Oracle: x = x0 + v t meets s0 + w t at t* = (s0 - x0) / (v - w), whose partials are the closed forms below;
     the tangent of the time plane after the event is its tangent before plus the event time's."""
     x0, v, s0, w = np.array([0.0, -1.0, 1.0]), np.array([2.0, 0.5, 4.0]), 3.0, 0.25
@@ -115,7 +128,7 @@ def test_a_moving_threshold_reads_the_time_plane_and_advances_its_tangent():
         dot_x, dot_t = dx0 + t_star * dv, np.zeros(3)
         out = np.zeros(3)
         _launch(
-            block,
+            place, block,
             x=x0 + v * t_star,
             t=t_star,
             s0=s0,
@@ -181,7 +194,7 @@ H0, V0 = np.array([2.0, 1.5, 3.0]), np.array([-1.0, 2.0, 0.5])
 LATER = 1.2  # after the three bounces (they are at 0.55, 0.79 and 0.84)
 
 
-def test_a_bounce_applies_the_analytic_jump_to_the_state_tangent():
+def test_a_bounce_applies_the_analytic_jump_to_the_state_tangent(place):
     """Oracle: g = h, R = diag(1, -e) (v+ = -e v-), f- = (v-, -G), f+ = (-e v-, -G). With gdot = v-,
     dt = -dh- / v-, R_x f- + R_t - f+ = ((1+e) v-, (1+e) G), so
     dh+ = dh- + (1+e) v- dt = -e dh-,  dv+ = -e dv- - v- de + (1+e) G dt = -e dv- - v- de - (1+e) G dh- / v-."""
@@ -190,7 +203,7 @@ def test_a_bounce_applies_the_analytic_jump_to_the_state_tangent():
     t, planes = _ball_planes(H0, V0, e, np.zeros(3), direction)
     dot_h, dot_v = planes["dot_h"].copy(), planes["dot_v"].copy()
     dot_t, flag = np.zeros(3), np.zeros(3, dtype=bool)
-    _launch(_bounce_block(), **planes, dot_t_event=dot_t, event_grazing=flag)
+    _launch(place, _bounce_block(), **planes, dot_t_event=dot_t, event_grazing=flag)
     v = planes["v"]
     _close(dot_t, -dot_h / v, np.abs(dot_h / v))
     _close(planes["dot_h"], -e * dot_h, np.abs(e * dot_h) + np.abs(dot_h))
@@ -199,12 +212,12 @@ def test_a_bounce_applies_the_analytic_jump_to_the_state_tangent():
     assert not flag.any()
 
 
-def _after_the_bounce(block, h0, v0, e, p, direction):
+def _after_the_bounce(place, block, h0, v0, e, p, direction):
     """The block's tangent of the state at ``LATER``, the host's part being the trivial linear flow after the event
     (``dh/dt = v``, ``dv/dt = -G``, whose rate does not depend on the state)."""
     t, planes = _ball_planes(h0, v0, e, p, direction)
     launched = {k: np.copy(v) if isinstance(v, np.ndarray) else v for k, v in planes.items()}
-    _launch(block, **launched, dot_t_event=np.zeros(len(h0)), event_grazing=np.zeros(len(h0), dtype=bool))
+    _launch(place, block, **launched, dot_t_event=np.zeros(len(h0)), event_grazing=np.zeros(len(h0), dtype=bool))
     dt = LATER - t
     return launched["dot_h"] + dt * launched["dot_v"], launched["dot_v"]
 
@@ -224,22 +237,22 @@ FD_BOUND = 1e-8
 
 
 @pytest.mark.parametrize("seed", [3, 4])
-def test_a_bounce_matches_a_central_difference_of_the_closed_form_arc(seed):
+def test_a_bounce_matches_a_central_difference_of_the_closed_form_arc(seed, place):
     e = 0.7
     direction = (_directions(3, seed), _directions(3, seed + 10), 0.4, np.zeros(3))
-    got = _after_the_bounce(_bounce_block(), H0, V0, e, np.zeros(3), direction)
+    got = _after_the_bounce(place, _bounce_block(), H0, V0, e, np.zeros(3), direction)
     want = _central_difference(H0, V0, e, 0.0, direction)
     for g, w in zip(got, want):
         assert np.abs(g - w).max() <= FD_BOUND
 
 
-def test_a_parameter_inside_the_condition_and_the_reset_matches_a_central_difference():
+def test_a_parameter_inside_the_condition_and_the_reset_matches_a_central_difference(place):
     """The surface height ``p`` enters the condition (g_p = -1) and ``e`` the reset (R_p = (0, -v-))."""
     e, p = 0.6, np.array([0.1, -0.2, 0.3])
     block = _bounce_block(surface_reached)
     for direction in [(np.zeros(3), np.zeros(3), 0.0, np.ones(3)), (np.zeros(3), np.zeros(3), 1.0, np.zeros(3)),
                       (_directions(3, 5), _directions(3, 6), 0.3, _directions(3, 7))]:
-        got = _after_the_bounce(block, H0, V0, e, p, direction)
+        got = _after_the_bounce(place, block, H0, V0, e, p, direction)
         want = _central_difference(H0, V0, e, p, direction)
         for g, w in zip(got, want):
             assert np.abs(g - w).max() <= FD_BOUND
@@ -263,13 +276,13 @@ def _switch_planes(direction):
     return t, dict(dx_before=A, dx_after=B, a=C0, dot_x=dx0 + t * da, dot_a=dc)
 
 
-def test_a_switch_of_the_rate_gives_the_derivative_of_the_piecewise_linear_solution():
+def test_a_switch_of_the_rate_gives_the_derivative_of_the_piecewise_linear_solution(place):
     """Oracle: x(T) = c + b (T - t*) with t* = (c - x0) / a, so
     dx(T) = dc + db (T - t*) - b dt*,  dt* = (dc - dx0) / a - (c - x0) da / a^2.
     The block gives the tangent at the event; the host's trivial flow adds db (T - t*)."""
     direction = (_directions(3, 8), _directions(3, 9), _directions(3, 10), 0.35)
     t, planes = _switch_planes(direction)
-    _launch(_switch_block(), **planes, dot_t_event=np.zeros(3), event_grazing=np.zeros(3, dtype=bool))
+    _launch(place, _switch_block(), **planes, dot_t_event=np.zeros(3), event_grazing=np.zeros(3, dtype=bool))
     got = planes["dot_x"] + (LATE - t) * direction[2]
     dx0, da, db, dc = direction
     dt = (dc - dx0) / A - (C0 - X0) * da / A**2
@@ -277,16 +290,16 @@ def test_a_switch_of_the_rate_gives_the_derivative_of_the_piecewise_linear_solut
     _close(got, want, np.abs(dc) + np.abs(db * (LATE - t)) + np.abs(B * dt) + np.abs(dx0) + np.abs(t * da))
 
 
-def test_the_rate_kernels_give_what_the_rate_planes_give():
+def test_the_rate_kernels_give_what_the_rate_planes_give(place):
     """The kernels are evaluated inside the block with the expressions the planes stand for, so the two forms run the
     same operations: equal to within 4 eps."""
     direction = (_directions(3, 11), _directions(3, 12), _directions(3, 13), 0.35)
     t, planes = _switch_planes(direction)
     by_planes = {k: np.copy(v) if isinstance(v, np.ndarray) else v for k, v in planes.items()}
     by_kernels = {k: np.copy(v) if isinstance(v, np.ndarray) else v for k, v in planes.items()}
-    _launch(_switch_block(), **by_planes, dot_t_event=np.zeros(3), event_grazing=np.zeros(3, dtype=bool))
+    _launch(place, _switch_block(), **by_planes, dot_t_event=np.zeros(3), event_grazing=np.zeros(3, dtype=bool))
     kernels = _switch_block(rate_before=slope_rate, rate_after=slope_rate_after)
-    _launch(kernels, **by_kernels, slope_before=A, slope_after=B, dot_t_event=np.zeros(3), event_grazing=np.zeros(3, dtype=bool))
+    _launch(place, kernels, **by_kernels, slope_before=A, slope_after=B, dot_t_event=np.zeros(3), event_grazing=np.zeros(3, dtype=bool))
     np.testing.assert_allclose(by_kernels["dot_x"], by_planes["dot_x"], rtol=4 * EPS, atol=4 * EPS)
 
 
@@ -298,7 +311,7 @@ def _copies(planes):
     return {k: np.copy(v) if isinstance(v, np.ndarray) else v for k, v in planes.items()}
 
 
-def _transpose_gap(forward, reverse, planes, tracked, uniforms, seed):
+def _transpose_gap(place, forward, reverse, planes, tracked, uniforms, seed):
     """``w . J u`` of the forward block against ``(J^T w) . u`` of the reverse block over the samples, for random
     cotangents ``w`` of the planes in ``tracked`` and of the event time; the uniform inputs in ``uniforms`` get their
     per-sample gradients summed. Returns the gap and the sum of the magnitudes of the terms."""
@@ -307,37 +320,37 @@ def _transpose_gap(forward, reverse, planes, tracked, uniforms, seed):
     cotangent = {k: rng.uniform(-1, 1, n) for k in tracked}
     cot_t = rng.uniform(-1, 1, n)
     fwd, t_event = _copies(planes), np.zeros(n)
-    _launch(forward, **fwd, dot_t_event=t_event, event_grazing=np.zeros(n, dtype=bool))
+    _launch(place, forward, **fwd, dot_t_event=t_event, event_grazing=np.zeros(n, dtype=bool))
     lhs = (cot_t * t_event).sum() + sum((cotangent[k] * fwd[f"dot_{k}"]).sum() for k in tracked)
     seeds = {f"bar_{k}": np.copy(v) for k, v in cotangent.items()}
     gradients = {f"bar_{w}": np.zeros(n) for w in uniforms}
-    _launch(reverse, **planes, **seeds, **gradients, bar_t_event=cot_t, event_grazing=np.zeros(n, dtype=bool))
+    _launch(place, reverse, **planes, **seeds, **gradients, bar_t_event=cot_t, event_grazing=np.zeros(n, dtype=bool))
     terms = [seeds[f"bar_{k}"] * planes[f"dot_{k}"] for k in tracked]
     terms += [gradients[f"bar_{w}"] * planes[f"dot_{w}"] for w in uniforms]
     rhs = sum(t.sum() for t in terms)
     return abs(lhs - rhs), abs(lhs) + sum(np.abs(t).sum() for t in terms)
 
 
-def test_forward_and_reverse_of_a_bounce_are_transposes():
+def test_forward_and_reverse_of_a_bounce_are_transposes(place):
     direction = (_directions(3, 14), _directions(3, 15), 0.4, np.zeros(3))
     _, planes = _ball_planes(H0, V0, 0.7, np.zeros(3), direction)
     both = dict(state={"h": "dh", "v": "dv"}, reset=restitution, rate_switches=True)
     gap, scale = _transpose_gap(
-        event_jvp(floor_reached, **both), event_vjp(floor_reached, **both), planes, ("h", "v"), ("e",), 20
+        place, event_jvp(floor_reached, **both), event_vjp(floor_reached, **both), planes, ("h", "v"), ("e",), 20
     )
     assert gap <= ULPS * EPS * scale
 
 
-def test_forward_and_reverse_of_a_switch_are_transposes():
+def test_forward_and_reverse_of_a_switch_are_transposes(place):
     _, planes = _switch_planes((_directions(3, 16), _directions(3, 17), _directions(3, 18), 0.35))
     both = dict(state={"x": "dx"}, rate_switches=True)
     gap, scale = _transpose_gap(
-        event_jvp(line_reaches, **both), event_vjp(line_reaches, **both), planes, ("x",), ("a",), 21
+        place, event_jvp(line_reaches, **both), event_vjp(line_reaches, **both), planes, ("x",), ("a",), 21
     )
     assert gap <= ULPS * EPS * scale
 
 
-def test_forward_and_reverse_with_a_time_plane_are_transposes():
+def test_forward_and_reverse_with_a_time_plane_are_transposes(place):
     x0, v = np.array([0.0, -1.0, 1.0]), np.array([2.0, 0.5, 4.0])
     planes = dict(
         x=x0, t=np.array([0.3, 0.4, 0.5]), s0=3.0, w=0.25, dx_before=v, dx_after=np.zeros(3),
@@ -345,7 +358,7 @@ def test_forward_and_reverse_with_a_time_plane_are_transposes():
     )
     both = dict(state={"x": "dx"}, time="t", rate_switches=True)
     gap, scale = _transpose_gap(
-        event_jvp(moving_surface, **both), event_vjp(moving_surface, **both), planes, ("x", "t"), ("s0", "w"), 24
+        place, event_jvp(moving_surface, **both), event_vjp(moving_surface, **both), planes, ("x", "t"), ("s0", "w"), 24
     )
     assert gap <= ULPS * EPS * scale
 
@@ -354,7 +367,7 @@ def test_forward_and_reverse_with_a_time_plane_are_transposes():
 # grazing
 
 
-def test_a_sample_whose_condition_does_not_move_is_flagged_and_gets_no_correction():
+def test_a_sample_whose_condition_does_not_move_is_flagged_and_gets_no_correction(place):
     """gdot = v- is exactly zero for the second sample: flagged, event time and corrections zero (the tangent of the
     reset's own dependence stays); the transversal samples of the same launch are those of a launch without it."""
     v = np.array([-1.0, 0.0, -2.0])
@@ -366,7 +379,7 @@ def test_a_sample_whose_condition_does_not_move_is_flagged_and_gets_no_correctio
         got = dict(v=v, e=0.7, dh_before=v, dv_before=np.full(len(v), -GRAVITY), dh_after=-0.7 * v,
                    dv_after=np.full(len(v), -GRAVITY), dot_h=dot_h[keep], dot_v=dot_v[keep], dot_e=0.0)
         t_event, flag = np.zeros(len(v)), np.zeros(len(v), dtype=bool)
-        _launch(_bounce_block(), **got, dot_t_event=t_event, event_grazing=flag)
+        _launch(place, _bounce_block(), **got, dot_t_event=t_event, event_grazing=flag)
         return got, t_event, flag
 
     got, t_event, flag = run(v, [0, 1, 2])
@@ -410,7 +423,7 @@ def _flight(T, r0, u0, n, e, c):
     return t, r_hit + u_after * dt + 0.5 * g * dt * dt, u_after + g * dt
 
 
-def test_a_vector_state_is_differentiated_over_its_components_and_planes():
+def test_a_vector_state_is_differentiated_over_its_components_and_planes(place):
     """Oracle: central difference of ``_flight`` along random directions of r0, u0, e and c (the plane's normal
     ``n`` is held, with a zero direction). Error bound as for the ball: (step^2 / 6) |F'''| + eps |F| / step."""
     rng = np.random.default_rng(30)
@@ -429,7 +442,7 @@ def test_a_vector_state_is_differentiated_over_its_components_and_planes():
         dot_r=one(d_r0 + t * d_u0), dot_u=one(d_u0.copy()), dot_e=d_e, dot_c=d_c, dot_n=one(np.zeros(3)),
     )
     t_event, flag = np.zeros(1), np.zeros(1, dtype=bool)
-    _launch(block, **planes, dot_t_event=t_event, event_grazing=flag)
+    _launch(place, block, **planes, dot_t_event=t_event, event_grazing=flag)
     dt = T - t
     got_r = planes["dot_r"][0] + dt * planes["dot_u"][0]
     step = 1e-5
