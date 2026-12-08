@@ -271,3 +271,21 @@ def test_the_shared_gradient_sums_over_the_lanes_on_the_device():
     got = hawk.deploy(d)(x=cp.asarray(x), w=cp.asarray(w), bar_y=cp.asarray(cot))
     np.testing.assert_allclose(_read(got["bar_w"]), [np.sum(cot * x), np.sum(cot * x * x)],
                                rtol=1e-13)
+
+
+# --------------------------------------------------------------------------- #
+# In a graph.
+# --------------------------------------------------------------------------- #
+def test_a_shared_matrix_and_a_shared_vector_pass_through_a_built_graph(place):
+    """Two launches of one graph, each over a value its lanes share, in the host's and the card's memory. Oracle: NumPy's products,
+    within the rounding of a k-term dot product."""
+    weights = RNG.random(6)
+    x2, x6 = _lanes(w=2), _lanes(w=6)
+    y2, y6 = place.zeros((2, LANES)), place.zeros(LANES)
+    graph = hawk.Graph()
+    graph.add(hawk.deploy(rotate).bind(x=place.array(x2), A=place.array(A22), y=y2))
+    graph.add(hawk.deploy(dot_whole).bind(x=place.array(x6), w=place.array(weights), y=y6))
+    graph.build().launch()
+    hawk.synchronize()
+    np.testing.assert_allclose(place.host(y2), A22 @ x2, rtol=1e-14)
+    np.testing.assert_allclose(place.host(y6), weights @ x6, rtol=1e-14)
