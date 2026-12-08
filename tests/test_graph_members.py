@@ -103,7 +103,7 @@ def test_a_replay_waits_for_an_event_recorded_on_another_stream():
 @pytest.mark.parametrize("pattern", [(True, False), (False, True), (False, False), (True, True)])
 def test_a_launch_switched_off_between_replays_leaves_its_outputs_alone_and_the_others_equal_the_plain_run(pattern):
     outs = [np.full(N, UNTOUCHED), np.full(N, UNTOUCHED)]
-    graph = two_members(outs, parallel=True)
+    graph = two_members(outs, X, parallel=True)
     assert graph.is_member_toggleable("a") and graph.is_member_toggleable("b")
     for member, on in zip("ab", pattern):
         graph.set_member_enabled(member, on)
