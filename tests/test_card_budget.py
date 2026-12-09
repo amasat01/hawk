@@ -17,8 +17,15 @@ built for every arch below the toolkit supports, and ``ptxas -v`` plus the SASS 
 * the fused entries stay within 2 registers of their pinned counts (no cap reaches them spill-free).
 
 The pins are keyed by the release of the compiler the build uses (``hawk.targets.machine``), which need not be the ``nvcc`` on
-``PATH``; a release without pins is skipped. The kernel is the card's attempt (``eagle/benchmarks/perf_card``): ``UInt32``
-step counters, so their increments are integer adds and carry no DADD.
+``PATH``; a release without pins is skipped.
+
+The kernel mirrors the card's attempt (``eagle/benchmarks/perf_card``), which this suite cannot import: the same
+scheme with the card's signature, ``Param`` ``t_final`` and ``UInt32`` step counters (integer adds, no DADD). The signature
+matters: with a per-sample ``Scalar`` ``t_final`` the persistent entry takes 168 registers on sm_61 under CUDA 12.9, not the
+pinned 166. The two copies can drift; they close into one when the card kernel has a home this suite can read.
+
+The pins of CUDA 12.9 are measured here. Those of 12.6 and 13.4 are CARRIED from the card's earlier gate, not measured by
+this suite: a red on those releases is first a question about the pin.
 """
 
 from __future__ import annotations
@@ -42,7 +49,7 @@ from hawk.errors import ToolchainAbsent
 ARCHS = ("sm_61", "sm_80", "sm_89", "sm_90")
 ARITH = ("DFMA", "DMUL", "DADD", "MUFU")
 
-#: The most registers each persistent entry may use, by CUDA release, then arch. An arch missing under a release has no pin there.
+#: The most registers each persistent entry may use, by CUDA release (12.9 measured; 12.6 and 13.4 carried), then arch. An arch missing under a release has no pin there.
 PERSIST_REGS = {
     "12.6": {"sm_61": 162, "sm_80": 164, "sm_89": 164, "sm_90": 164},
     "12.9": {"sm_61": 166, "sm_80": 164, "sm_89": 164, "sm_90": 164},
