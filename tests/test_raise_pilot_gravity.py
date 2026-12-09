@@ -4,7 +4,8 @@
 """The derivative of a gravity model raised from C++ is written back as C++ that raises again and runs.
 
 The kernels are the numerics library's pilot kernels (J2 with the axis along z, J2 in body axes, spherical harmonics to
-degree and order 4, and the same with the degree read from a table header); their folder is named by ``AETHER_PILOT``.
+degree and order 4, and the same with the degree read from a table header), read from the numerics library's source checkout
+(``HAWK_AETHER_INCLUDE``, the root hawk builds against).
 Per kernel a row checks the forward derivative with respect to the position: its written text raises again to the
 digest of the derivative it was written from; built natively it gives hawk's own run of that derivative within a
 rounding bound; and it agrees within a truncation bound with an independent derivative, central differences of NumPy
@@ -25,14 +26,13 @@ from _written import raised_from_text, rounding_bound, run_lanes
 
 import hawk
 from hawk import _ir
-from hawk.diff import jvp
-from hawk.errors import HawkError
+from hawk.diff import jvp, step_jvp
 from hawk.trace.kernel import Kernel
 
-PILOT = pathlib.Path(os.environ.get("AETHER_PILOT", "/nonexistent"))
+PILOT = pathlib.Path(os.environ.get("HAWK_AETHER_INCLUDE", "/nonexistent")) / "tests" / "raise" / "pilot"
 pytestmark = pytest.mark.skipif(
     not (PILOT / "reference.py").is_file(),
-    reason="AETHER_PILOT does not name the pilot folder of the numerics library",
+    reason="HAWK_AETHER_INCLUDE names no source checkout of the numerics library with its pilot kernels",
 )
 
 N = 16
@@ -56,9 +56,11 @@ def _reference():
     return module
 
 
-def _raised(name: str, define: list[str] | None = None) -> Kernel:
+def _raised(
+    name: str, define: list[str] | None = None, entry: str = "entry.cpp"
+) -> Kernel:
     build = {
-        "entry": str(PILOT / "entry.cpp"),
+        "entry": str(PILOT / entry),
         "roots": [str(PILOT)],
         "include": [str(PILOT)],
         "define": define or [],
@@ -87,13 +89,15 @@ def _operations(text: str) -> int:
     return len(re.findall(r" [-+*/] ", body)) + len(re.findall(r"math::\w+\(", body))
 
 
-def _written(kernel: Kernel, folder: pathlib.Path):
-    """The forward derivative with respect to the position, its written text, and the digest check of the text raised again."""
-    derived = jvp(kernel, wrt=("position",))
+def _written(kernel: Kernel, folder: pathlib.Path, derive=jvp):
+    """The forward derivative with respect to the position (made by ``derive``), its written text, and the digest check of the text raised again."""
+    derived = derive(kernel, wrt=("position",))
     text = hawk.write_kernel(derived, name="forward")
     again = raised_from_text(text, "forward", folder)
-    assert _ir.digest(again.walk) == _ir.digest(Kernel("forward", derived).walk)
-    return Kernel("forward", derived), text
+    # a step derivative is a kernel already; the derivative of one launch is a set of sinks
+    twin = derived if isinstance(derived, Kernel) else Kernel("forward", derived)
+    assert _ir.digest(again.walk) == _ir.digest(twin.walk)
+    return twin, text
 
 
 def _agree(got, want, bound, what):
@@ -115,14 +119,24 @@ def _truncation(factor: float) -> float:
     return H**2 / 6 * third + 2 * 2.0**-53 * factor * MU / NEAREST**2 / H
 
 
-def _check_row(kernel, inputs, shift, folder, truncation, central, closed=None):
+def _check_row(
+    kernel, inputs, shift, folder, truncation, central, closed=None, derive=jvp
+):
     """The three checks of one row; ``central(shifted)`` is the independent primal, ``closed`` an independent derivative."""
-    derived, text = _written(kernel, folder)
+    derived, text = _written(kernel, folder, derive)
     native = run_lanes(
         text, "forward", {**inputs, "dot_acceleration": np.zeros((3, N))}, N, folder
     )
-    ran = derived(**inputs)
-    ran = ran["dot_acceleration"] if isinstance(ran, dict) else ran
+    # a step derivative reads its tangent plane at the launch start: it starts at zero and is updated in place
+    carried = {"dot_acceleration": np.zeros((3, N))} if derive is step_jvp else {}
+    ran = derived(**inputs, **carried)
+    ran = (
+        ran["dot_acceleration"]
+        if isinstance(ran, dict)
+        else carried["dot_acceleration"]
+        if carried
+        else ran
+    )
     # Every binary operator of the text rounds by at most 2**-53 of a term of at most 100 gradient scales.
     bound = rounding_bound(_operations(text), 100 * GRADIENT)
     _agree(native["dot_acceleration"].reshape(3, N), ran, bound, "native against hawk")
@@ -168,6 +182,36 @@ def test_the_forward_derivative_of_j2_gravity_is_written_and_runs(tmp_path):
     # Reference of the derivative: the closed-form gravity gradient of J2 times the shift, in NumPy.
     closed = np.einsum("nij,jn->in", ref.j2_gradient(p, MU, RADIUS, J2), shift)
     _check_row(kernel, inputs, shift, tmp_path, _truncation(1.01), primal, closed)
+
+
+def test_the_forward_derivative_of_j2_gravity_added_to_a_plane_is_written_and_runs(
+    tmp_path,
+):
+    ref = _reference()
+    kernel = _raised("j2GravityAdded", entry="probes/j2GravityAdded.cpp")
+    p, shift, inputs = _j2_inputs()
+    # The plane other models wrote is carried state: it holds values before the kernel adds the J2 term.
+    inputs["acceleration"] = RNG.normal(size=(3, N))
+
+    def primal(given):
+        return given["acceleration"] + _planes(
+            ref.j2_acceleration(given["position"].T, MU, RADIUS, J2)
+        )
+
+    # Reference of the derivative: the closed-form gravity gradient of J2 times the shift; the plane's own
+    # contents do not depend on the position. The kernel reads the plane before it writes it, so hawk
+    # differentiates it as a step: the tangent plane is carried beside the plane and starts at zero.
+    closed = np.einsum("nij,jn->in", ref.j2_gradient(p, MU, RADIUS, J2), shift)
+    _check_row(
+        kernel,
+        inputs,
+        shift,
+        tmp_path,
+        _truncation(1.01),
+        primal,
+        closed,
+        derive=step_jvp,
+    )
 
 
 def test_the_forward_derivative_of_j2_gravity_in_body_axes_is_written_and_runs(
@@ -262,20 +306,19 @@ def test_the_degree_two_zonal_table_gives_the_gradient_of_j2(tmp_path):
     )
 
 
-def test_a_derivative_of_a_kernel_with_a_table_header_is_not_written_yet(tmp_path):
-    """The derivative runs in hawk but its text cannot be written while an integer table is read: the refusal is pinned."""
+def test_the_forward_derivative_of_a_kernel_with_a_table_header_is_written_and_runs(
+    tmp_path,
+):
+    """The header of integers is read by the derivative, so its text declares the integer table."""
     ref = _reference()
     kernel = _raised("harmonicGravityLoaded", ["PILOT_MAX_DEGREE=8"])
     c, s, q, shift, inputs = _harmonic_inputs(
         ref, 8, {"header": np.array([5, 3], dtype=np.int32)}
     )
-    derived = jvp(kernel, wrt=("position",))
-    ran = Kernel("forward", derived)(**inputs)
-    ran = ran["dot_acceleration"] if isinstance(ran, dict) else ran
     turn = ref.rotation_matrices(q)
 
-    def primal(position):
-        body = np.einsum("nji,nj->ni", turn, position.T)
+    def primal(given):
+        body = np.einsum("nji,nj->ni", turn, given["position"].T)
         return _planes(
             np.einsum(
                 "nij,nj->ni",
@@ -285,13 +328,21 @@ def test_a_derivative_of_a_kernel_with_a_table_header_is_not_written_yet(tmp_pat
         )
 
     # Reference: central differences of the spherical sum truncated to degree 5 and order 3, as the header asks.
-    plus = primal(inputs["position"] + H * shift)
-    minus = primal(inputs["position"] - H * shift)
-    _agree(
-        ran,
-        (plus - minus) / (2 * H),
-        _truncation(2.0),
-        "hawk against central differences",
+    _check_row(kernel, inputs, shift, tmp_path, _truncation(2.0), primal)
+
+
+def test_the_derivative_of_a_nested_loop_that_leaves_early_is_refused_by_name():
+    """The harmonic sum with the order outside and the degree inside, both leaving on the loaded values.
+
+    The kernel raises (its values are the pilot's legs); the forward derivative refuses the inner loop's exit, and the
+    sentence is pinned so that a derivative that learns the form shows here.
+    """
+    kernel = _raised("harmonicGravityBounded", ["PILOT_MAX_DEGREE=8"])
+    with pytest.raises(hawk.errors.HawkError) as refusal:
+        jvp(kernel, wrt=("position",))
+    assert " ".join(str(refusal.value).split()) == (
+        "loop over 'it' cannot be differentiated: its body contains a nested `for` over 'it' with a `break`. "
+        "A nested loop differentiates, but one that leaves early would need its per-sample trip count threaded "
+        "through every outer iteration, which is not built. Move the `break` to the outer loop, or run the inner "
+        "loop to its bound and mask"
     )
-    with pytest.raises(HawkError, match="has no author spelling"):
-        hawk.write_kernel(derived, name="forward")

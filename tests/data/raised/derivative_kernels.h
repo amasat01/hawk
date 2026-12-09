@@ -12,6 +12,7 @@
 #include "aether/expr/Operations.h"
 #include "aether/expr/nodes/Geometric.h"
 #include "aether/view/Edge.h"
+#include "aether/view/Filter.h"
 #include "aether/view/Item.h"
 #include "aether/view/View.h"
 
@@ -44,6 +45,16 @@ inline void tableClamped(const View<const std::int32_t, extents<dyn>> row, const
                          PerSample<Real> x, Mutable<Real> y, SampleIndex i) {
     aether::Int r = row[i].eval<>();
     y = table.at(r, aether::edge::clamp) * x + table.at(r + 1, aether::edge::clamp);
+}
+
+/// A table read at a real position, interpolated linearly under the wrap rule; and the same read under the clamp and zero
+/// rules, and at the nearest element.
+inline void tableSample(PerSample<Real> position, const View<const double, extents<dyn>> table, Mutable<Real> wrapped,
+                        Mutable<Real> clamped, Mutable<Real> zeroed, Mutable<Real> nearest) {
+    wrapped = table.sample(position, aether::filter::linear, aether::edge::wrap);
+    clamped = table.sample(position, aether::filter::linear, aether::edge::clamp);
+    zeroed = table.sample(position, aether::filter::linear, aether::edge::zero);
+    nearest = table.sample(position, aether::filter::nearest, aether::edge::clamp);
 }
 
 /// The gain times a cross-product component of two 3-vectors, plus the product of their last components.

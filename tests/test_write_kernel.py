@@ -103,6 +103,26 @@ def test_a_kernel_authored_in_hawk_is_written_as_cxx_and_raised_to_its_digest(
     assert _ir.digest(again.walk) == _ir.digest(kernel.walk)
 
 
+def test_a_sampled_table_read_is_written_as_the_sample_member_and_raised_to_its_digest(
+    tmp_path,
+):
+    build = {**BUILD, "entry": str(SOURCES / "derivative_entry.cpp")}
+    original = hawk.raise_kernel(build, "tests::tableSample")
+    text = hawk.write_kernel(original)
+    for filter_, edge in (
+        ("linear", "wrap"),
+        ("linear", "clamp"),
+        ("linear", "zero"),
+        ("nearest", "clamp"),
+    ):
+        assert (
+            f"table.sample(position, aether::filter::{filter_}, aether::edge::{edge})"
+            in text
+        )
+    again = _raised_from_text(text, original.name, tmp_path)
+    assert _ir.digest(again.walk) == _ir.digest(original.walk)
+
+
 def test_only_a_kernel_is_written():
     with pytest.raises(HawkError, match="a kernel is required, not str"):
         hawk.write_kernel("tests::magnitude")

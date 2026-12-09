@@ -213,6 +213,21 @@ def table_clamped(row: Index, table: Table[Scalar], x: Scalar, y: Mutable[Scalar
 
 
 @hawk.kernel
+def table_sample(
+    position: Scalar,
+    table: Table[Scalar],
+    wrapped: Mutable[Scalar],
+    clamped: Mutable[Scalar],
+    zeroed: Mutable[Scalar],
+    nearest: Mutable[Scalar],
+):
+    wrapped = table.sample(position, filter="linear", edge="wrap")
+    clamped = table.sample(position, filter="linear", edge="clamp")
+    zeroed = table.sample(position, filter="linear", edge="zero")
+    nearest = table.sample(position, filter="nearest", edge="clamp")
+
+
+@hawk.kernel
 def dot_and_gap(a: Vector[3], b: Vector[3], gain: Param, y: Mutable[Scalar]):
     y = gain * m.dot(a, b) + m.norm(a - b)
 
@@ -231,6 +246,42 @@ def test_a_kernel_with_a_lookup_table_is_raised_to_the_digest_of_its_authored_tw
         table[np.clip(row, 0, length - 1)] * x + table[np.clip(row + 1, 0, length - 1)]
     )
     np.testing.assert_allclose(got, reference, rtol=1e-14, atol=1e-14)
+
+
+def test_a_sampled_table_read_is_raised_to_the_digest_of_its_authored_twin_and_runs_to_numpy():
+    build = {**BUILD, "entry": str(SOURCES / "derivative_entry.cpp")}
+    raised = hawk.raise_kernel(build, "tests::tableSample")
+    assert _ir.digest(raised.walk) == _ir.digest(table_sample.walk)
+    length = 12
+    nodes = np.arange(length)
+    # Inside the table, on its nodes and on the halves between them, and past both ends.
+    position = np.concatenate(
+        [
+            RNG.uniform(-4.0, length + 3.0, 100),
+            np.arange(-3, length + 3),
+            np.arange(-3, length + 3) + 0.5,
+        ]
+    )
+    table = RNG.uniform(-1.0, 1.0, length)
+    got = raised(position=position, table=table)
+    assert got.keys() == table_sample(position=position, table=table).keys()
+    for plane, value in got.items():
+        assert np.array_equal(
+            value, table_sample(position=position, table=table)[plane]
+        )
+    # The oracle is NumPy's own interpolation. Each result is two products and a sum of table entries under 1 in
+    # magnitude, 4 roundings at most, so 4 * 2**-53 < 1e-15 off it, taken as 1e-14.
+    padded = np.concatenate([[0.0], table, [0.0]])
+    reference = {
+        "clamped": np.interp(position, nodes, table),
+        "wrapped": np.interp(position, nodes, table, period=length),
+        "zeroed": np.interp(
+            position, np.arange(-1, length + 1), padded, left=0.0, right=0.0
+        ),
+        "nearest": table[np.clip(np.floor(position + 0.5).astype(int), 0, length - 1)],
+    }
+    for plane, want in reference.items():
+        np.testing.assert_allclose(got[plane], want, rtol=1e-14, atol=1e-14)
 
 
 def test_a_kernel_with_vector_planes_is_raised_to_the_digest_of_its_authored_twin():

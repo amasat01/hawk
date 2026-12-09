@@ -394,3 +394,85 @@ def test_the_reverse_derivative_of_a_vector_kernel_is_written_and_runs(tmp_path)
                 1e-8,
                 f"{plane}[{k}]: native against central differences",
             )
+
+
+# Family 5: a table read at a real position, `tableSample` (linear under wrap, clamp and zero, and the nearest element).
+SAMPLE_LENGTH = 12
+SAMPLE_TABLE = RNG.uniform(-1.0, 1.0, SAMPLE_LENGTH)
+#: Each position is a third of the way into a cell, so it is 0.3 from the nearest node and a step of 1e-5 never
+#: crosses one; the three end cells and the two cells past the ends are inside.
+SAMPLE_POSITION = np.concatenate(
+    [
+        np.arange(-2, SAMPLE_LENGTH + 2) + 1 / 3,
+        RNG.integers(0, SAMPLE_LENGTH, 20) + 1 / 3,
+    ]
+)
+SAMPLE_PRIMAL = {"position": SAMPLE_POSITION, "table": SAMPLE_TABLE}
+
+
+def _slope(table, cell, edge):
+    """The slope of the linear interpolant in the cell starting at the whole index ``cell`` (its two end
+    elements under the edge rule): the analytic derivative of the read with respect to the position."""
+    length = len(table)
+    if edge == "wrap":
+        low, high = table[cell % length], table[(cell + 1) % length]
+    elif edge == "clamp":
+        low, high = (
+            table[np.clip(cell, 0, length - 1)],
+            table[np.clip(cell + 1, 0, length - 1)],
+        )
+    else:
+        low, high = (
+            np.where((i >= 0) & (i < length), table[np.clip(i, 0, length - 1)], 0.0)
+            for i in (cell, cell + 1)
+        )
+    return high - low
+
+
+def test_the_forward_derivative_of_a_sampled_read_is_the_local_slope():
+    sampled = _raised("derivative_entry.cpp", "tableSample")
+    derived = Kernel("sample_forward", jvp(sampled, wrt=("position",)))
+    ones = np.ones(len(SAMPLE_POSITION))
+    run = derived(**SAMPLE_PRIMAL, dot_position=ones)
+    cell = np.floor(SAMPLE_POSITION).astype(int)
+    # The slope is a difference of two table entries under 1, one rounding, so under 2 * 2**-53 off the analytic value;
+    # the tangent is 1. The nearest element is a step function: its derivative is zero.
+    for plane, edge in (
+        ("dot_wrapped", "wrap"),
+        ("dot_clamped", "clamp"),
+        ("dot_zeroed", "zero"),
+    ):
+        _agree(
+            run[plane],
+            _slope(SAMPLE_TABLE, cell, edge),
+            1e-15,
+            f"{plane}: against the local slope",
+        )
+    assert not np.any(run["dot_nearest"])
+    # Central differences of the primal, away from the nodes: the interpolant is linear in each cell, so they
+    # have no truncation term and err by rounding only, 2**-53 * |f| / h <= 1.1e-16 * 1 / 1e-5 = 1.1e-11.
+    for plane, name in (
+        ("dot_wrapped", "wrapped"),
+        ("dot_clamped", "clamped"),
+        ("dot_zeroed", "zeroed"),
+    ):
+        plus, minus = (
+            sampled(**{**SAMPLE_PRIMAL, "position": SAMPLE_POSITION + sign * H})[name]
+            for sign in (1, -1)
+        )
+        _agree(
+            run[plane],
+            (plus - minus) / (2 * H),
+            1e-9,
+            f"{plane}: against central differences",
+        )
+
+
+def test_the_forward_derivative_of_a_sampled_read_is_refused_by_name_when_written():
+    # The derivative still reads the table at the whole index of the position, and the library has no spelling for
+    # the conversion of a real to a whole index.
+    sampled = _raised("derivative_entry.cpp", "tableSample")
+    with pytest.raises(
+        hawk.HawkError, match="a conversion to i32 has no author spelling"
+    ):
+        hawk.write_kernel(jvp(sampled, wrt=("position",)), name="sample_forward")

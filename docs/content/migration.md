@@ -51,6 +51,10 @@ script written against the old package can be moved line by line.
 | none | `g.arrays()`, `g.node_kinds()` | what a built graph carries and the kind of each node |
 | `eagle.GraphPipeline`, `eagle.GraphComposer` | `hawk.GraphPipeline`, `hawk.GraphComposer` | |
 | `eagle.diff.reverse(g.record, ...)` | `hawk.reverse(g.record, ...)` | |
+| `eagle.diff.Reverse(graph, vjps={label: fn})` | `hawk.host_step(...).reverse(fn)`, `hawk.function(jvp=, vjp=)` | a host step's reverse is called as `fn(value, cotangent, gradient)`; a derivative is overridden per function, not per launch label; call `hawk.reverse(record, ...)` per record |
+| `eagle.diff.phase(...)` | `graph.add(runner)` | a recorded runner, refined events included, reverses inside the graph; its forward derivative inside a graph is refused by name |
+| `register_node_kind(..., transpose=)` with `ReverseCtx` | none | a graph records launches; write the step as a kernel or as a host step with a reverse function; a host reverse cannot launch a plan |
+| `eagle.diff.reverse(..., policy="ordered")` | none | refused by name; the default order is the supported one |
 | `eagle.copy(src, into=dst)` | `dst = hawk.copy(src, dst)` | |
 | `eagle.reduce(x, out, op=, policy="ordered")` | `hawk.reduce(x, "sum", contract="fixed")` | `contract=` is `"compensated"` or `"fixed"` |
 
