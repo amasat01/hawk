@@ -384,3 +384,31 @@ def test_the_reverse_derivative_with_both_loops_leaving_early_is_the_transpose_o
     )
     scale = float(np.sum(np.abs(bar * pushed)))
     assert abs(float(np.sum(bar * pushed)) - float(np.sum(pulled * shift))) <= 1e-12 * scale
+
+
+def test_the_bounded_pilot_kernel_and_its_forward_derivative_run_where_the_arrays_live(place):
+    """The raised kernel and its forward derivative, called on arrays of the host or the card, give the primal of the NumPy
+    reference and the derivative of the same call on the host, each within the rounding of its written text."""
+    degree, order = 5, 3
+    ref = _reference()
+    kernel = _raised("harmonicGravityBounded", ["PILOT_MAX_DEGREE=8"])
+    c, s, q, _shift, inputs = _harmonic_inputs(ref, 8, {"header": np.array([degree, order], dtype=np.int32)})
+    turn = ref.rotation_matrices(q)
+    body = np.einsum("nji,nj->ni", turn, inputs["position"].T)
+    want = _planes(
+        np.einsum("nij,nj->ni", turn, ref.harmonic_acceleration(body, c, s, MU, RADIUS, degree, order))
+    )
+
+    def on(arrays):
+        return {name: place.array(value) if isinstance(value, np.ndarray) else value for name, value in arrays.items()}
+
+    primal_inputs = {name: value for name, value in inputs.items() if name != "dot_position"}
+    got = place.host(kernel(**on(primal_inputs)))
+    magnitude = 2 * MU / NEAREST**2
+    _agree(got, want, rounding_bound(_operations(hawk.write_kernel(kernel, name="primal")), magnitude), "primal")
+    derived = jvp(kernel, wrt=("position",))
+    text = hawk.write_kernel(derived, name="forward")
+    twin = derived if isinstance(derived, Kernel) else Kernel("forward", derived)
+    derivative = place.host(twin(**on(inputs)))
+    on_host = twin(**inputs)
+    _agree(derivative, on_host, rounding_bound(_operations(text), 100 * GRADIENT), "derivative")

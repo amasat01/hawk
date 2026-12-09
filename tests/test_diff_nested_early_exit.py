@@ -447,3 +447,25 @@ def test_a_loop_that_leaves_early_is_written_raised_to_its_digest_and_run_native
         bound = rounding_bound(12 * CAP, scale)
         assert abs(native[lane] - hawk_run) <= bound, (point, native[lane], hawk_run)
         assert abs(hawk_run - want) <= bound, (point, hawk_run, want)
+
+
+def test_the_derivatives_of_a_nested_early_exit_run_where_the_arrays_live(place):
+    """The built forward and reverse derivatives, called on arrays of the host or the card, equal the closed forms of every
+    sample within the rounding bound, so the device compiler keeps the exits and the carried levels."""
+    from hawk.trace.kernel import Kernel
+
+    kernel, reference, names, wrt = CASES["level_driven"]
+    x, g, count = (np.ascontiguousarray(column) for column in np.array(SAMPLES["level_driven"]).T)
+    wants = [reference(*point) for point in SAMPLES["level_driven"]]
+    bounds = np.array([_rounding(want[3]) for want in wants])
+
+    def arrays(**more):
+        return {name: place.array(value) for name, value in {"x": x, "g": g, "count": count, **more}.items()}
+
+    for slot, held in enumerate(wrt):
+        tangents = {f"dot_{w}": np.full_like(x, float(w == held)) for w in wrt}
+        got = place.host(Kernel("fwd", jvp(kernel, wrt=wrt))(**arrays(**tangents)))
+        assert np.all(np.abs(got - [want[1 + slot] for want in wants]) <= bounds), held
+    reverse = place.host(Kernel("rev", vjp(kernel, wrt=wrt))(**arrays(bar_out=np.ones_like(x))))
+    for slot, held in enumerate(wrt):
+        assert np.all(np.abs(reverse[f"bar_{held}"] - [want[1 + slot] for want in wants]) <= bounds), held
