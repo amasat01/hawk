@@ -96,6 +96,16 @@ def test_a_hand_written_compensated_loop_on_the_host_build_is_within_its_bound_a
         assert _worst(O.run(tmp_path, "plain_sum", N, table=terms), terms) > bound
 
 
+def test_a_hand_written_compensated_loop_called_on_arrays_keeps_its_compensation_where_they_live(place):
+    """The call runs the build of the arrays' own place, the card's through the device compiler with its default contraction
+    on: a compensation folded away there turns the row red, and the plain sum over the same terms stays outside the bound."""
+    for kernel, terms, bound in CASES:
+        got = place.host(kernel(table=place.array(terms), y=place.zeros(N)))
+        plain = place.host(plain_sum(table=place.array(terms), y=place.zeros(N)))
+        assert _worst(got, terms) <= bound
+        assert _worst(plain, terms) > bound
+
+
 def test_the_same_loop_on_the_c_target_keeps_its_compensation(tmp_path, cache_dir):
     for kernel, terms, bound in (*CASES, (plain_sum, SMALL, -1.0)):
         art = export(kernel, tmp_path / kernel.name, cache_dir=cache_dir)
