@@ -67,7 +67,7 @@ A plane filled element by element (`out[0] = ...`, `out[3 * i + d] = ...` in loo
 
 ## Groups of lanes
 
-`g.scan(x)` is the inclusive running sum of `x` over the lanes of a group in rank order, beside `g.sum(x)`; `g.scan(x, exclusive=True)` is refused by name.
+`g.scan(x)` is the inclusive running sum of `x` over the lanes of a group in rank order, beside `g.sum(x)`; `g.scan(x, exclusive=True)` leaves each lane's own value out, so lane 0 gets zero.
 
 ```python
 @hawk.kernel

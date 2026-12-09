@@ -8,6 +8,7 @@ form ``hawk.run`` is the reference a plan's launch must equal."""
 from __future__ import annotations
 
 import re
+import threading
 
 import numpy as np
 import pytest
@@ -178,6 +179,48 @@ def test_rebind_changes_a_uniform_and_checks_what_it_is_given(loaded):
     np.testing.assert_array_equal(planes["y"], 5.0 * np.arange(N) - 2.0)
     with pytest.raises(HawkError, match="'x'"):
         bound.rebind(x=np.zeros(N, dtype=np.float32))
+
+
+def test_a_rebind_refuses_a_name_the_kernel_does_not_declare(loaded):
+    bound = hawk.plan(loaded["axpb"]).bind(**_axpb_planes())
+    with pytest.raises(HawkError, match=re.escape("['zzz'] are not planes it declares (declared: ['a', 'b', 'x', 'y'])")):
+        bound.rebind(zzz=np.zeros(N))
+
+
+def test_a_plan_launched_while_another_thread_rebinds_reads_one_whole_argument_set(loaded):
+    """Two threads share one bound plan: one launches, the other moves it between ``(xa, a=2)`` and ``(xb, a=-3)``. Every
+    launch must equal ``a * x + b`` of one of the two sets (NumPy); a plane of one set with the uniform of the other is a tear.
+    The calls into the library are serialised, so this holds by construction; the row fails if a launch ever sees half a
+    rebind, but a tear that needs a narrow window may pass on any one run."""
+    xa, xb = np.arange(1, N + 1, dtype=np.float64), 100.0 + 2.0 * np.arange(N)
+    sets = [(xa, 2.0), (xb, -3.0)]
+    wants = [a * x - 2.0 for x, a in sets]
+    y = np.zeros(N)
+    bound = hawk.plan(loaded["axpb"]).bind(x=xa, a=2.0, b=-2.0, y=y)
+    done, failures = threading.Event(), []
+
+    def rebinder():
+        i = 0
+        try:
+            while not done.is_set():
+                x, a = sets[i & 1]
+                bound.rebind(x=x, a=a)
+                i += 1
+        except HawkError as refusal:
+            failures.append(str(refusal))
+
+    thread = threading.Thread(target=rebinder)
+    thread.start()
+    torn = 0
+    try:
+        for _ in range(2000):
+            bound.launch()
+            torn += not any(np.array_equal(y, want) for want in wants)
+    finally:
+        done.set()
+        thread.join()
+    assert failures == []
+    assert torn == 0, f"{torn} of 2000 launches read planes of one argument set with the uniform of the other"
 
 
 def test_a_rebind_cannot_change_the_sample_count(loaded):

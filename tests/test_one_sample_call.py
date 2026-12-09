@@ -22,7 +22,7 @@ import pytest
 
 import hawk
 import hawk.math as hm
-from hawk import HawkError, Matrix, Mutable, Param, Scalar, Terminated, Vector
+from hawk import HawkError, Int32, Matrix, Mutable, Param, Scalar, Terminated, Vector
 
 N = 7
 HEADS = {"x": (3,), "s": (), "m": (2, 3)}
@@ -47,6 +47,11 @@ def oscillator(omega: Scalar, nstop: Scalar, dt: Param, terminated: Terminated,
     k1 = k + hm.min(1.0, nstop)
     k = k1
     terminated = k1 >= nstop
+
+
+@hawk.kernel
+def counted(n: Int32, s: Scalar, y: Mutable[Scalar]):
+    y = s * hm.real(n) + 1.0
 
 
 def _batch():
@@ -113,6 +118,46 @@ def test_a_number_under_an_output_name_is_refused():
     with pytest.raises(HawkError, match=r"argument 'z' was given a Python float, which cannot be bound by address or receive "
                                         r"a write; pass a writable 0-d array \(np\.array\(z\)\)"):
         mix(x=np.ones(3), s=np.array(1.0), m=np.ones((2, 3)), a=0.0, z=0.0)
+
+
+def test_a_number_for_a_one_cell_plane_the_kernel_reads_is_that_sample():
+    x, m = np.array([1.0, 2.0, 3.0]), np.ones((2, 3))
+    got = mix(x=x, s=2.0, m=m, a=A)
+    assert float(got["z"][0]) == 2.0 * np.dot(x, x) + A       # NumPy
+    np.testing.assert_array_equal(got["y"][:, 0], 2.0 * (m @ x))
+    same = mix(x=x, s=np.float32(2.0), m=m, a=A)
+    assert same["z"].tobytes() == got["z"].tobytes()
+
+
+def test_a_number_goes_through_a_plan_bind_and_a_rebind_the_same_way():
+    plan = hawk.deploy(counted)
+    y = np.zeros(())
+    bound = plan.bind(n=3, s=2.0, y=y)
+    bound.launch()
+    assert y == 2.0 * 3 + 1.0
+    bound.rebind(s=5.0, n=np.int32(4))
+    bound.launch()
+    assert y == 5.0 * 4 + 1.0
+
+
+@pytest.mark.parametrize("value", [3.5, 2**40, True])
+def test_a_number_the_plane_dtype_cannot_hold_is_refused_by_name(value):
+    with pytest.raises(HawkError, match=r"argument 'n': the Python \w+ .* does not fit the plane's dtype int32"):
+        hawk.deploy(counted).run(n=value, s=2.0)
+
+
+def test_a_number_for_a_read_plane_runs_a_runner_and_a_graph_as_a_0d_array_does():
+    omega, nstop = 2.0, 5.0
+    state = {"x": 1.0, "v": 0.0, "k": 0.0}
+    with_numbers = hawk.simulate(oscillator, max_steps=500, dt=1e-2, omega=omega, nstop=nstop,
+                                 **{k: np.array(v) for k, v in state.items()})
+    with_cells = hawk.simulate(oscillator, max_steps=500, dt=1e-2, omega=np.array(omega), nstop=np.array(nstop),
+                               **{k: np.array(v) for k, v in state.items()})
+    assert with_numbers.x.tobytes() == with_cells.x.tobytes() and with_numbers.k == with_cells.k == nstop
+    y = np.zeros(())
+    graph = hawk.Graph().add(hawk.deploy(counted).bind(n=2, s=1.5, y=y)).build()
+    graph()
+    assert y == 1.5 * 2 + 1.0
 
 
 def _oscillator_inputs():

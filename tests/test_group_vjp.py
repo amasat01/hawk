@@ -30,6 +30,7 @@ from test_group_jvp import (
     group_min,
     over_rows,
     scanned,
+    scanned_before,
     two_planes,
 )
 
@@ -148,6 +149,7 @@ FAMILIES = [
     own_read_twice_in_a_phase,
     own_read_in_two_phases,
     scanned,
+    scanned_before,
     over_rows,
 ]
 
@@ -265,6 +267,16 @@ def test_the_reverse_of_a_scan_is_the_reverse_running_sum_of_the_adjoints(bundle
     x, w = RNG.normal(size=LANES), RNG.normal(size=LANES)
     got = _gradients(bundle, "scanned", w, x=x)["bar_x"]
     suffix = _per_group(w, 8, lambda g: np.cumsum(g[::-1])[::-1])
+    np.testing.assert_allclose(got, 2.0 * x * suffix, **EXACT)
+
+
+def test_the_reverse_of_an_exclusive_scan_is_the_reverse_running_sum_without_the_lanes_own_adjoint(
+    bundle,
+):
+    """Oracle: ``numpy.cumsum`` of the adjoints from the last lane of each slice, minus the lane's own, times ``2 x``."""
+    x, w = RNG.normal(size=LANES), RNG.normal(size=LANES)
+    got = _gradients(bundle, "scanned_before", w, x=x)["bar_x"]
+    suffix = _per_group(w, 8, lambda g: np.cumsum(g[::-1])[::-1] - g)
     np.testing.assert_allclose(got, 2.0 * x * suffix, **EXACT)
 
 

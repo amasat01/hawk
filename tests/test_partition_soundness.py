@@ -65,6 +65,7 @@ import _deployable as D
 import _oracle as O
 import numpy as np
 import pytest
+from _planted import build_planted, count_reading
 from conftest import sidecar_of
 from test_serial_oracle import band
 
@@ -254,6 +255,30 @@ def _tuple(value):
     return value if isinstance(value, tuple) else (value,)
 
 
+
+
+def test_the_invariance_comparison_can_fail(built, tmp_path, cache_dir, monkeypatch):
+    """NON-VACUITY for the row above (a gate builds its own inputs). The planted ``count``-reading unit declares
+    ``sample_local`` - truthfully, its DAG is elementwise - and is therefore permitted to split; its body is nevertheless
+    not partition-invariant, and the same comparison must say so."""
+    sidecar = sidecar_of(built["fraction"], "fraction")
+    assert sidecar["exec_access"] == "sample_local"
+    planted = build_planted(monkeypatch, [D.fraction], tmp_path / "planted", count_reading, cache_dir=cache_dir,
+                            host_profile="native")
+    assert sidecar_of(planted, "fraction")["exec_access"] == "sample_local"
+    kw = {"x": D.plane(N, w=1)[0]}
+    loaded = hawk.load(planted.directory, "fraction")
+    whole = hawk.plan(loaded, hawk.HostTeam, npartitions=1).run(**kw)
+    split = hawk.plan(loaded, hawk.HostTeam, npartitions=K).run(**kw)
+    assert np.asarray(whole).tobytes() != np.asarray(split).tobytes(), (
+        "the planted body - which divides by the partition's own count - came out "
+        f"bit-identical whole and over {K} partitions; the invariance comparison "
+        "above cannot detect the defect it exists for"
+    )
+    # ... and the un-planted artifact, through the identical comparison, agrees:
+    real = hawk.load(built["fraction"].directory, "fraction")
+    assert (np.asarray(hawk.plan(real, hawk.HostTeam, npartitions=1).run(**kw)).tobytes()
+            == np.asarray(hawk.plan(real, hawk.HostTeam, npartitions=K).run(**kw)).tobytes())
 
 
 def test_every_access_class_the_contract_names_is_covered_by_a_fixture(built):

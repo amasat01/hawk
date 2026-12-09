@@ -25,6 +25,13 @@ def ramp(rate: Scalar, goal: Param, terminated: Terminated, x: Mutable[Scalar]):
     terminated = xn >= goal
 
 
+@hawk.kernel(kind=LISTED, group=32, steps=1)
+def grouped(rate: Scalar, goal: Param, terminated: Terminated, x: Mutable[Scalar]):
+    xn = x + rate
+    x = xn
+    terminated = xn >= goal
+
+
 def _planes():
     return {"rate": RATE, "goal": 1e9, "x": np.zeros(N), "terminated": np.zeros(N, dtype=bool)}
 
@@ -62,3 +69,41 @@ def test_a_map_made_from_a_mask_and_the_same_map_by_hand_run_alike():
     np.testing.assert_allclose(by_hand["x"], _loop_over(live, STEPS), rtol=1e-15)
     from_mask.close()
     from_hand.close()
+
+
+def test_a_count_below_the_map_runs_its_first_entries_and_a_larger_count_runs_more():
+    """The count plane is read at every launch: the listed samples up to it step, the rest of the map waits."""
+    listed = np.array([40, 3, 17, 55, 0, 9], dtype=np.int32)
+    count = np.array([2], dtype=np.uint32)
+    planes = _planes()
+    bound = hawk.deploy(ramp).bind(**planes, active_map=listed.copy(), active_count=count)
+    bound.launch()
+    np.testing.assert_allclose(planes["x"], _loop_over(listed[:2], 1), rtol=1e-15)
+    count[0] = 5
+    bound.launch()
+    want = _loop_over(listed[:2], 2) + _loop_over(listed[2:5], 1)
+    np.testing.assert_allclose(planes["x"], want, rtol=1e-15)
+    bound.close()
+
+
+def test_a_listed_sample_the_mask_marks_finished_does_not_step():
+    """The map names the lanes a launch visits and the mask still decides whether one steps: a finished lane rests."""
+    listed = np.array([5, 6, 7, 8], dtype=np.int32)
+    planes = _planes()
+    planes["terminated"][[6, 8]] = True
+    bound = hawk.deploy(ramp).bind(**planes, active_map=listed.copy(), active_count=np.array([listed.size], dtype=np.uint32))
+    for _ in range(STEPS):
+        bound.launch()
+    np.testing.assert_allclose(planes["x"], _loop_over(np.array([5, 7]), STEPS), rtol=1e-15)
+    bound.close()
+
+
+def test_a_hand_made_map_of_a_group_kernel_lists_group_indices_and_counts_lanes():
+    """A kernel emitted for groups of 32 lanes reads group indices; the count is in lanes, so one entry is 32 of them, and the
+    map is as long as the lanes, whatever it lists."""
+    plan = hawk.deploy(grouped)
+    planes = _planes()
+    bound = plan.bind(**planes, active_map=np.r_[1, np.zeros(N - 1)].astype(np.int32), active_count=np.array([32], dtype=np.uint32))
+    bound.launch()
+    np.testing.assert_allclose(planes["x"], _loop_over(np.arange(32, 64), 1), rtol=1e-15)
+    bound.close()

@@ -101,3 +101,17 @@ def test_a_served_target_answers_whether_its_tools_are_present():
 def test_an_unserved_target_is_refused_by_name_when_asked_if_buildable():
     with pytest.raises(HawkError, match="target 'tpu' is served by no backend"):
         buildable("tpu")
+
+
+def test_the_key_changes_when_the_lane_group_changes():
+    """The lane group sets how an active map is read (lanes, or groups of lanes): two groups of one kernel never share a build folder."""
+    from hawk.ext import Guard, Kind
+
+    def grouped(group):
+        @kernel(kind=Kind("group_rows", guard=Guard(active_set=True)), group=group)
+        def rows(x: Scalar, y: Mutable[Scalar]):
+            y = x * 2.0
+
+        return rows
+
+    assert build_key([grouped(1)], targets=HOST) != build_key([grouped(32)], targets=HOST)

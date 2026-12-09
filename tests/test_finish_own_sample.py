@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+from _planted import build_planted
 from conftest import sidecar_of
 
 import hawk
@@ -298,6 +299,22 @@ def test_a_stop_only_kernel_finishes_and_counts(bundles, target):
 # --------------------------------------------------------------------------- #
 # -- non-vacuity: drop the count, the counter row goes red.
 # --------------------------------------------------------------------------- #
+
+
+def test_dropping_the_count_from_the_epilogue_is_caught(tmp_path, cache_dir, monkeypatch):
+    """The finish epilogue of the unit, written without its count, leaves the counter at zero while the mask still sets:
+    the counter row above is what would catch a guard that never fires."""
+    counted = "hawk_abi::finish_count(lut_finished_count);"
+
+    def uncounted(text):
+        assert text.count(counted) == 1, "the unit text does not count a finished sample as expected"
+        return text.replace(counted, "")
+
+    stripped = build_planted(monkeypatch, [osc_finish], tmp_path / "stripped", uncounted, cache_dir=cache_dir)
+    got, counted_samples, launches, _ = _step_until_done(stripped, "host")
+    assert got["terminated"].all(), "the mask still sets"
+    assert counted_samples == 0 and launches == MAX_LAUNCHES, (
+        "with no count the guard never fires: the loop runs to its cap")
 
 
 def test_an_active_set_build_of_a_finishing_kernel_keeps_the_finish(tmp_path,

@@ -468,11 +468,83 @@ def test_the_forward_derivative_of_a_sampled_read_is_the_local_slope():
         )
 
 
-def test_the_forward_derivative_of_a_sampled_read_is_refused_by_name_when_written():
-    # The derivative still reads the table at the whole index of the position, and the library has no spelling for
-    # the conversion of a real to a whole index.
+SAMPLE_OUTPUTS = (
+    ("dot_wrapped", "wrapped", "wrap"),
+    ("dot_clamped", "clamped", "clamp"),
+    ("dot_zeroed", "zeroed", "zero"),
+    ("dot_nearest", "nearest", None),
+)
+
+
+def test_the_forward_derivative_of_a_sampled_read_is_written_and_runs(tmp_path):
     sampled = _raised("derivative_entry.cpp", "tableSample")
-    with pytest.raises(
-        hawk.HawkError, match="a conversion to i32 has no author spelling"
-    ):
-        hawk.write_kernel(jvp(sampled, wrt=("position",)), name="sample_forward")
+    derived, text = _written(sampled, jvp, ("position",), "sample_forward", tmp_path)
+    # The whole index of the position is the library's own conversion of the floor of the position.
+    assert "aether::Int(aether::math::floor(position))" in text
+    ones = np.ones(len(SAMPLE_POSITION))
+    run = derived(**SAMPLE_PRIMAL, dot_position=ones)
+    native = run_lanes(
+        text,
+        "sample_forward",
+        {**SAMPLE_PRIMAL, "dot_position": ones},
+        len(SAMPLE_POSITION),
+        tmp_path,
+    )
+    cell = np.floor(SAMPLE_POSITION).astype(int)
+    for plane, name, edge in SAMPLE_OUTPUTS:
+        # Two products and a sum of terms under 2, and the negated tangent.
+        _agree(native[plane], run[plane], rounding_bound(4, 2.0), f"{plane}: native against hawk")
+        if edge is None:
+            # The nearest element is a step function of the position: its derivative is zero everywhere.
+            assert not np.any(native[plane]), f"{plane}: not zero"
+            continue
+        _agree(
+            native[plane],
+            _slope(SAMPLE_TABLE, cell, edge),
+            1e-15,
+            f"{plane}: native against the local slope",
+        )
+        plus, minus = (
+            sampled(**{**SAMPLE_PRIMAL, "position": SAMPLE_POSITION + sign * H})[name]
+            for sign in (1, -1)
+        )
+        # Linear in each cell, so rounding only: 2**-53 * 1 / 1e-5 = 1.1e-11.
+        _agree(
+            native[plane],
+            (plus - minus) / (2 * H),
+            1e-9,
+            f"{plane}: native against central differences",
+        )
+
+
+def test_the_forward_derivative_of_a_sampled_read_along_the_table_is_written_and_runs(tmp_path):
+    sampled = _raised("derivative_entry.cpp", "tableSample")
+    derived, text = _written(sampled, jvp, ("table",), "sample_along_table", tmp_path)
+    direction = RNG.uniform(-1.0, 1.0, SAMPLE_LENGTH)
+    # The read is linear in the table, so its derivative along the table does not take the table itself.
+    inputs = {"position": SAMPLE_POSITION, "dot_table": direction}
+    run = derived(**inputs)
+    native = run_lanes(text, "sample_along_table", inputs, len(SAMPLE_POSITION), tmp_path)
+    for plane, name, _ in SAMPLE_OUTPUTS:
+        _agree(native[plane], run[plane], rounding_bound(4, 2.0), f"{plane}: native against hawk")
+        # Every read is linear in the table, so the central difference along the direction has no truncation
+        # term; rounding only: 2**-53 * 2 / 1e-5 = 2.3e-11.
+        plus, minus = (
+            sampled(**{**SAMPLE_PRIMAL, "table": SAMPLE_TABLE + sign * H * direction})[name]
+            for sign in (1, -1)
+        )
+        _agree(native[plane], (plus - minus) / (2 * H), 1e-9, f"{plane}: against central differences")
+    # NumPy's clamped interpolation of the direction is the tangent of the clamped read.
+    _agree(
+        native["dot_clamped"],
+        np.interp(SAMPLE_POSITION, np.arange(SAMPLE_LENGTH), direction),
+        rounding_bound(4, 2.0),
+        "dot_clamped: against np.interp of the direction",
+    )
+
+
+@pytest.mark.parametrize("wrt", [("position",), ("table",), ("position", "table")])
+def test_the_reverse_derivative_of_a_sampled_read_is_written_and_raises_to_its_own_digest(
+    wrt, tmp_path
+):
+    _written(_raised("derivative_entry.cpp", "tableSample"), vjp, wrt, "sample_reverse", tmp_path)

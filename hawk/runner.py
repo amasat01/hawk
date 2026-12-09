@@ -140,7 +140,9 @@ class RunReport:
     count is exact), the ``compactions`` and ``reorders`` of the set, the samples ``mapped`` over all launches, ``done``
     (every sample finished) and the wall clock ``wall_s`` of the call. ``build_s`` is the seconds the library spent building
     what the loop needed, ``slot_fill`` the share of launch slots that held a live sample, and ``mode`` the loop's kind as the
-    library numbers it (the same number :meth:`Runner.figures` states).
+    library numbers it (the same number :meth:`Runner.figures` states). ``launches_by_k`` counts the launches by the steps they
+    ran, as ``{lower bound: count}`` over the non-empty power-of-two bins the library keeps: a launch of 10000 steps counts under
+    8192, one of 64 under 64, and the counts sum to ``launches``.
     """
 
     n: int
@@ -156,6 +158,7 @@ class RunReport:
     build_s: float
     slot_fill: float
     mode: int
+    launches_by_k: dict
 
 
 class GradientReport(NamedTuple):
@@ -313,7 +316,8 @@ class Runner:
                          compactions=report["compactions"], reorders=report["reorders"], mapped=report["mapped"],
                          done=bool(report["flags"] & _aerie.EG_REPORT_DONE),
                          exact_steps=bool(report["flags"] & _aerie.EG_REPORT_EXACT_STEPS), wall_s=wall,
-                         build_s=report["build_s"], slot_fill=report["slot_fill"], mode=report["mode"])
+                         build_s=report["build_s"], slot_fill=report["slot_fill"], mode=report["mode"],
+                         launches_by_k={1 << i: count for i, count in enumerate(report["launches_by_k"]) if count})
 
     def reset(self) -> None:
         """Put the loop back as the library made it: the done mask and the counters cleared, every sample live. The caller rewrites
@@ -633,7 +637,7 @@ def until_done(model, *, max_steps: int, active: ActiveSet | None = None, n_samp
 
 
 #: The names a result states itself; a state plane of one of them is reached through ``state``.
-_RESULT_FIELDS = ("state", "report", "record", "history", "t_stop", "event_status", "n", "finished", "done", "steps", "status", "wall_s")
+_RESULT_FIELDS = ("state", "report", "record", "history", "t_stop", "event_status", "n", "finished", "terminated", "done", "steps", "status", "wall_s")
 
 
 @dataclass(frozen=True)
@@ -641,7 +645,7 @@ class SimResult:
     """What :func:`simulate` returns: the state planes and the report of the run.
 
     A state plane is an attribute of the result by its name (``result.x``) and an item of ``state``. ``finished`` samples
-    of ``n``, ``steps`` the loop ran, ``wall_s`` seconds; ``status`` is ``"done"``, or ``"max_steps"`` when the cap is
+    of ``n``, ``terminated`` the per-sample mask of them (the ``terminated`` array you bound, or the one the run made), ``steps`` the loop ran, ``wall_s`` seconds; ``status`` is ``"done"``, or ``"max_steps"`` when the cap is
     reached first (a result, not an error). ``record`` is the :class:`RunRecord` of a run made with ``record=True``, else
     ``None``. ``history`` is, for a run made with ``history=``, the state planes as ``(rows, ...)`` arrays by name: row 0 is
     the start and row ``i`` the state after ``i * stride`` steps; else ``None``. ``t_stop`` and ``event_status`` are, for a run
@@ -654,6 +658,7 @@ class SimResult:
     history: dict | None = None
     t_stop: Any = None
     event_status: Any = None
+    terminated: Any = None
 
     def __getattr__(self, name: str):
         """A state plane by its name."""
@@ -667,7 +672,8 @@ class SimResult:
         does), ``None`` keeps them as they are."""
         check_returns(returns)
         return self if returns is None else replace(self, state=numpy_tree(self.state), t_stop=numpy_tree(self.t_stop),
-                                                    event_status=numpy_tree(self.event_status))
+                                                    event_status=numpy_tree(self.event_status),
+                                                    terminated=numpy_tree(self.terminated))
 
     @property
     def n(self) -> int:
@@ -780,4 +786,5 @@ def simulate(model, *, max_steps: int, active: ActiveSet | None = None, n_sample
     if clash:
         raise HawkError(f"hawk.simulate: the planes {clash} are names of the result; read them from the arrays you bound")
     return SimResult(state=state, report=report, record=runner.record, history=kept,
-                     t_stop=located[0], event_status=located[1]).returned(returns)
+                     t_stop=located[0], event_status=located[1],
+                     terminated=bound["terminated"]).returned(returns)

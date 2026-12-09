@@ -143,6 +143,14 @@ def test_twin_plan_memoised_per_pattern(cache_dir, rng, deploys):
         assert kernel is B.twin(daffine, dict(kernel.broadcast))
 
 
+def test_a_forced_plan_runs_the_twin_of_a_broadcast_input_under_its_own_structure(plans, rng):
+    """Oracle: NumPy's broadcast; the twin built for the pattern is forced to the structure the plan was forced to."""
+    forced = plans["daffine"].on(hawk.HostSerial)
+    x = rng.random((A, 1, NC))
+    np.testing.assert_array_equal(np.asarray(forced(x, a=A)), 2.0 * _full(x) + 1.0)
+    assert forced._twins and all(twin.structure is hawk.HostSerial for twin in forced._twins.values())
+
+
 # 3. the plan's build options reach the twin
 
 def test_deploy_options_reach_the_twin(tmp_path, rng, deploys):

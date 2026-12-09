@@ -143,3 +143,14 @@ def test_a_numpy_dtype_is_taken_as_its_word(dtype):
     got = hawk.zeros((2, 3), dtype)
     want = np.zeros((2, 3), dtype)
     assert got.dtype == want.dtype and np.array_equal(got, want)
+
+
+@pytest.mark.parametrize("make", [hawk.zeros, hawk.empty])
+@pytest.mark.parametrize(
+    "dtype", ["bool", bool, np.bool_, np.dtype(bool), "float64", float, np.float64, np.dtype("float64")]
+)
+def test_a_maker_takes_a_dtype_as_a_word_a_scalar_type_or_a_numpy_dtype(make, dtype):
+    made = make((2, 3), dtype)
+    reference = np.zeros((2, 3), dtype=dtype)
+    assert hawk.to_numpy(made).dtype == reference.dtype
+    assert np.array_equal(hawk.to_numpy(made), reference)

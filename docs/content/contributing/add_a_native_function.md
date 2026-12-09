@@ -48,14 +48,10 @@ point of a native op over a function with rules is that *no caller* has to suppl
 exports it as a free function; `hawk/math.py` — add `"foo"` to `__all__`
 so `from hawk.math import foo` works.
 
-## 6. Regenerate the sealed payload, and let the gate prove it
+## 6. Let the gate prove it
 
-```bash
-python -m aether_dsc.seal
-```
-
-reseals the aether payload hawk compiles against. `tests/test_math_namespace.py`
-then traces and emits *every* name in `hawk.math.__all__` — `foo` lands in
+`tests/test_math_namespace.py`
+traces and emits *every* name in `hawk.math.__all__` — `foo` lands in
 its coverage automatically, and the gate fails loudly if any of the five
 steps above was missed (traces but has no aether spelling, has a spelling
 but no rule, and so on).

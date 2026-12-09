@@ -98,12 +98,18 @@ def inner(x: Scalar, tol: Scalar):
 
 `hawk.write_kernel(kernel, name=None)` is the way back: it returns the C++ text of a kernel, or of what `hawk.diff.jvp` and `hawk.diff.vjp` return for one, as an author would write it, in a function called `name` (the kernel's own name, or `<primal>_jvp` / `<primal>_vjp` for a derivative), which `hawk.raise_kernel` raises into a kernel of the same IR digest. The library of the target writes the text and refuses, by name, a construct it has no C++ spelling for.
 
+`hawk.write_derivative(source, kernel, wrt=..., direction="forward")` does the whole way for a build: `source` is C++ text, a file path or a list of them (one translation unit), `direction` is `"forward"` or `"reverse"`, and the result is the derivative as C++ text led by one record line (the kernel, direction, inputs, the IR digest of the raised kernel and the function name). `hawk.derivative_record(text)` reads the record and `hawk.derivative_is_current(text, source)` raises the kernel again and tells whether the digest still matches, so an edit of a comment or the layout leaves a derivative current. The same is on the command line, `python -m hawk derive <source file>... <kernel> --wrt a,b [--direction reverse] [-I dir] [-D N=V] [-o out.h]` (rewriting `out.h` only when its bytes change) and `python -m hawk derive --check <derivative file> <source file>...` (exit 1 with the command that regenerates a stale one), and in CMake: `include("$(python -m hawk cmake-dir)/HawkDerive.cmake")` gives `hawk_derive(TARGET t SOURCE file KERNEL name WRT a;b)`, which writes the derivative into the build tree before `t` compiles. The headers a source includes are not tracked as dependencies: after editing one, touch the source file.
+
 ```{eval-rst}
 .. autosummary::
    :toctree: generated
 
    hawk.raise_kernel
    hawk.write_kernel
+   hawk.write_derivative
+   hawk.derivative_record
+   hawk.derivative_is_current
+   hawk.DerivativeRecord
 ```
 
 ## Running a kernel on the host

@@ -52,7 +52,7 @@ uniform                         a Python number or a 0-d array              its 
 The library makes and the caller does not bind: the sample count, the finished counter, a dispatch group's branch counters, compensation planes, a cell's rows and the planes between the stages of a split kernel.
 
 Threading. The door's context admits one calling thread at a time: a second thread calling while another is
-inside the door is refused by the door, with its reason.
+inside the door waits for it and then runs, so threads may share one plan and each call returns its own correct result.
 """
 
 from __future__ import annotations
@@ -70,7 +70,7 @@ import _aerie
 from . import _broadcast, _ir, _lane_bind, _place, backends
 from ._bind_checks import _PER_SAMPLE_ROLES, _check_bind, _n_from, narrow_index, refuse_index_width, widen_index
 from ._place import Maker
-from ._plane_layout import LayoutChoice, describe, is_ndarray, samples_last, split_marks
+from ._plane_layout import LayoutChoice, describe, is_ndarray, is_real_number, number_as_cell, samples_last, split_marks
 from .errors import HawkError
 from .targets import ENTRY_KINDS, TARGETS, host_target
 
@@ -313,6 +313,7 @@ class LoadedKernel:
         """
         sidecar = self.declared
         spec = self.bind_spec
+        arrays = self._numbers_as_cells(arrays)
         arrays = _shared_shapes_checked(sidecar, arrays)
         stated = _lane_bind.stated_extents(sidecar, arrays)
         given = {name: value for name, value in {**arrays, **(shown or {})}.items() if name not in stated}   # not lane or compact views
@@ -347,6 +348,22 @@ class LoadedKernel:
         arrays = {**arrays, **made}
         _refuse_unbound_names(self, arrays, self._plane_names())
         return self._checked(arrays, n_samples, layout, keep=keep, running=running, make=make)._replace(given=given, extents=stated)
+
+    def _numbers_as_cells(self, arrays: dict) -> dict:
+        """``arrays`` with each Python number bound to a plane the kernel only reads, and whose slot is one cell, made a 0-d
+        array of the slot's dtype. A number for any other plane (one the kernel writes, or a vector or per-sample slot) is
+        left for the bind checks to refuse."""
+        sidecar = self.declared
+        widths, payloads = sidecar.get("arg_shapes") or {}, sidecar.get("slot_shapes") or {}
+        read_only = {name for role, name in self.bind_spec if role == "plane_in"}
+        converted = {}
+        for name, value in arrays.items():
+            one_cell = int(widths.get(name) or 1) == 1 and not payloads.get(name)
+            if name in read_only and one_cell and is_real_number(value):
+                converted[name] = number_as_cell(name, value, sidecar["arg_dtypes"][name])
+            else:
+                converted[name] = value
+        return converted
 
     def output_names(self) -> tuple:
         """The names of the output planes a caller sees, in slot order: the sinks the library does not make, a cell by its own
@@ -1091,7 +1108,13 @@ def load(directory, kernel: str, sidecar: dict | None = None) -> LoadedKernel:
     """Load ``<directory>/<kernel>.so``, reading its sidecar JSON if omitted."""
     directory = Path(directory)
     if sidecar is None:
-        sidecar = json.loads((directory / f"{kernel}.json").read_text())
+        path = directory / f"{kernel}.json"
+        if not path.is_file():
+            built = sorted(p.stem for p in directory.glob("*.json") if p.stem != "manifest")
+            raise HawkError(
+                f"{directory}: no built kernel {kernel!r} (built: {built}); a tape made with events='refine' is "
+                "'<kernel>_tape_refine', and `.name` of the kernel you built states the name to load")
+        sidecar = json.loads(path.read_text())
     return LoadedKernel(directory / f"{kernel}.so", sidecar)
 
 
@@ -1204,4 +1227,17 @@ def _refuse_unbound_names(kernel_artifact: LoadedKernel, arrays: dict, declared:
             + (f"; {stray} are not declared at all" if stray else ""))
     raise HawkError(
         f"kernel {name!r}: {stray} are not planes it declares "
-        f"(declared: {sorted(declared)})")
+        f"(declared: {sorted(declared)}){_way_out(stray)}")
+
+
+def _way_out(stray: list) -> str:
+    """The sentence that names the way out for a stray name that was a spelling of an earlier release, else ``""``: a
+    ``buffer=`` label, and a cotangent plane of an output that has none (an integer one)."""
+    if "buffer" in stray:
+        return ("; `buffer=` labels no array: make the array and pass it as the plane the kernel writes (`y=np.zeros(n)`), "
+                "and key a gradient by that plane's name")
+    cotangents = [n for n in stray if n.startswith("bar_")]
+    if cotangents:
+        return (f"; a cotangent plane exists for a float output only: omit {cotangents} for an integer output "
+                "(it has no gradient), and check the spelling otherwise")
+    return ""

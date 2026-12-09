@@ -229,11 +229,17 @@ def test_a_mix_of_one_sample_and_a_batch_is_refused_naming_both(built):
         rt.run(_vec3(built), x=np.ones(3), a=1.0, y=np.zeros((3, N)))
 
 
-def test_a_python_number_bound_to_a_plane_is_refused(built):
+def test_a_python_number_bound_to_a_plane_the_kernel_writes_is_refused(built):
     with pytest.raises(HawkError, match=(
-            r"argument 'x' was given a Python float, which cannot be bound by "
-            r"address or receive a write; pass a writable 0-d array \(np.array\(x\)\)")):
-        rt.run(_scalar(built), x=2.0, a=1.0, b=0.0, y=np.zeros(()))
+            r"argument 'y' was given a Python float, which cannot be bound by "
+            r"address or receive a write; pass a writable 0-d array \(np.array\(y\)\)")):
+        rt.run(_scalar(built), x=np.array(2.0), a=1.0, b=0.0, y=0.0)
+
+
+def test_a_python_number_for_a_plane_the_kernel_reads_is_that_one_sample(built):
+    y = np.zeros(())
+    rt.run(_scalar(built), x=2.0, a=3.0, b=0.5, y=y)
+    assert y == 3.0 * 2.0 + 0.5
 
 
 def test_a_plane_longer_than_n_samples_is_refused_with_the_slice_to_pass(built):

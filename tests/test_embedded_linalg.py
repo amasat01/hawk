@@ -317,3 +317,76 @@ def test_a_larger_matrix_runs_its_own_count_of_sweeps_like_the_host_build(tmp_pa
     _same_bytes(held, host, ("w", "status"))
     values = np.linalg.eigvalsh((a[:-1] + a[:-1].transpose(0, 2, 1)) / 2)
     assert np.all(np.abs(held["mut_w"][:, :-1].T - values).max(axis=1) <= 10 * 5 * EPS * np.abs(values).max(axis=1))
+
+
+@hawk.kernel
+def triangle_factor(lower: Matrix[3, 3], l: Mutable[Matrix[3, 3]], status: Mutable[Int32]):
+    factor, status = hm.chol_from(lower)
+    l = factor
+
+
+def _triangles(seed):
+    """``N`` lower triangles that are Cholesky factors, half of a well-conditioned matrix and half of one whose smallest eigenvalue is
+    1e-6, with garbage above each diagonal that the operation must ignore."""
+    rng = np.random.default_rng(seed)
+    g = rng.normal(size=(N, 3, 3))
+    spd = g @ g.transpose(0, 2, 1) + 3.0 * np.eye(3)
+    q, _ = np.linalg.qr(rng.normal(size=(3, 3)))
+    edge = q @ np.diag([2.0, 0.5, 1e-6]) @ q.T
+    spd[N // 2 :] = edge
+    lower = np.linalg.cholesky(spd)
+    return lower, lower + np.triu(rng.normal(size=(N, 3, 3)), 1)
+
+
+def _factor_of(triangle):
+    """The reference factor of one triangle: the Cholesky factor of the matrix its lower part multiplies out to."""
+    lower = np.tril(triangle)
+    return np.linalg.cholesky(lower @ lower.T)
+
+
+def _factor_error(lower):
+    """What one evaluation of the reference may be off by: the factor of a matrix of condition number cond moves by about n * eps * cond
+    of its size, and the matrix here is the product of the triangle with itself (cond of the triangle squared)."""
+    return np.array([3 * 3 * EPS * np.linalg.cond(m) ** 2 * np.abs(m).max() for m in lower])
+
+
+def test_the_derivatives_of_a_factor_taken_from_a_triangle_match_central_differences_of_numpys_cholesky(tmp_path, cache_dir):
+    lower, given = _triangles(16)
+    flat = given.reshape(N, 9).T
+    rng = np.random.default_rng(17)
+    tangent = rng.normal(size=(N, 3, 3))
+    cotangent = rng.normal(size=(N, 3, 3))
+    # the step keeps every diagonal entry positive under the perturbation; the factor is linear in the triangle, so the central
+    # difference has no truncation error and is off only by the two evaluations' rounding over the step
+    step = 1e-2 * np.array([np.diag(m).min() for m in lower]) / np.abs(tangent).max(axis=(1, 2))
+    bound = _factor_error(lower) / step + 8 * EPS * np.abs(tangent).max(axis=(1, 2))
+
+    forward = hawk.Kernel("triangle_forward", hawk.diff.jvp(triangle_factor, wrt=("lower",)))
+    art = export(forward, tmp_path / "fc", cache_dir=cache_dir)
+    status, held = E.run_c(art, tmp_path, N, mtx_lower=flat, mtx_dot_lower=tangent.reshape(N, 9).T)
+    host = _host_run(tmp_path / "fh", forward, triangle_factor, {"lower": flat, "dot_lower": tangent.reshape(N, 9).T, "status": np.zeros(N, dtype=np.int32)}, cache_dir)
+    assert status == 0
+    _same_bytes(held, host, ("dot_l",))
+    difference = np.stack(
+        [(_factor_of(m + h * t) - _factor_of(m - h * t)) / (2 * h) for m, t, h in zip(given, tangent, step, strict=True)]
+    )
+    assert np.all(np.abs(held["mut_dot_l"].T.reshape(N, 3, 3) - difference).max(axis=(1, 2)) <= bound)
+
+    reverse = hawk.Kernel("triangle_reverse", hawk.diff.vjp(triangle_factor, wrt=("lower",)))
+    art = export(reverse, tmp_path / "rc", cache_dir=cache_dir)
+    status, held = E.run_c(art, tmp_path, N, mtx_lower=flat, mtx_bar_l=cotangent.reshape(N, 9).T, mtx_bar_lower=np.zeros((9, N)))
+    host = _host_run(tmp_path / "rh", reverse, triangle_factor, {"lower": flat, "bar_l": cotangent.reshape(N, 9).T, "bar_lower": np.zeros((9, N)), "status": np.zeros(N, dtype=np.int32)}, cache_dir)
+    assert status == 0
+    _same_bytes(held, host, ("bar_lower",))
+    # the gradient of the weighted sum of the factor's entries, one unit direction per entry of the triangle
+    gradient = np.zeros((N, 3, 3))
+    for k in range(9):
+        unit = np.zeros(9)
+        unit[k] = 1.0
+        unit = unit.reshape(3, 3)
+        for s in range(N):
+            h = 1e-2 * np.diag(lower[s]).min()
+            ahead, behind = (_factor_of(given[s] + h * unit), _factor_of(given[s] - h * unit))
+            gradient[s].flat[k] = np.sum(cotangent[s] * (ahead - behind)) / (2 * h)
+    sums = np.abs(cotangent).sum(axis=(1, 2)) * _factor_error(lower) / (1e-2 * np.array([np.diag(m).min() for m in lower]))
+    assert np.all(np.abs(held["mut_bar_lower"].T.reshape(N, 3, 3) - gradient).max(axis=(1, 2)) <= sums + 8 * EPS * np.abs(cotangent).sum(axis=(1, 2)))

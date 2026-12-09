@@ -699,22 +699,48 @@ def _reverse_recurrence(
     )
     nexts, scatters = _slotwise_body(nexts, scatters)
     start, step, trip = (loop.field_int(key) for key in ("start", "step", "trip"))
-    derived = _ir.loop(
-        index,
-        bars + accums,
-        starts,
-        nexts,
-        start=start + (trip - 1) * step,
-        stop=start - step,
-        step=-step,
-        body_sinks=scatters,
-        count=count,
-        count_tail=True,
+    every = bars + accums
+    # A slot whose next value is itself holds its start on every turn: it is read as that value and not carried
+    # (a counted loop that runs its turns in full; a loop that leaves early or commits sinks keeps its shape).
+    fixed = (
+        ()
+        if count is not None or scatters
+        else tuple(k for k in range(len(every)) if nexts[k] == every[k])
     )
+    still = tuple(k for k in range(len(every)) if k not in fixed)
+    slots, begins, bodies = every, starts, nexts
+    if fixed:
+        fresh = {
+            k: _loop_carry(loop, at, every[k].field_text("name"), _ir.type_of(every[k]))
+            for at, k in enumerate(still)
+        }
+        mapping = {every[k]: fresh[k] for k in still} | {every[k]: starts[k] for k in fixed}
+        slots = tuple(fresh[k] for k in still)
+        begins = tuple(starts[k] for k in still)
+        bodies = _ir.substitute([nexts[k] for k in still], mapping)
+    derived = None
+    if still or scatters:
+        derived = _ir.loop(
+            index,
+            slots,
+            begins,
+            bodies,
+            start=start + (trip - 1) * step,
+            stop=start - step,
+            step=-step,
+            body_sinks=scatters,
+            count=count,
+            count_tail=True,
+        )
     inits = _inits(loop)
-    contributions = [(inits[j], _ir.loop_value(derived, j)) for j in range(m)]
+
+    def final(k: int) -> Any:
+        """The value slot ``k`` leaves the derived loop with."""
+        return starts[k] if k in fixed else _ir.loop_value(derived, still.index(k))
+
+    contributions = [(inits[j], final(j)) for j in range(m)]
     for j, target in enumerate(carried):
-        contributions.append((target, _ir.loop_value(derived, m + j)))
+        contributions.append((target, final(m + j)))
     roots = (derived,) if scatters else ()
     return LoopReverse(tuple(contributions), roots, scattered, accumulated)
 

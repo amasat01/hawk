@@ -19,7 +19,7 @@ from typing import Any, Iterator
 from .. import _ir
 from ..errors import HawkError
 from .lane_axes import EDGES, _trace, current_context
-from .value import Value, index_node, node_of
+from .value import Value, index_node, node_of, vec
 
 _REDUCE_ORDERS = ("tree", "lane", "any")
 
@@ -296,13 +296,24 @@ class GroupScope:
 
     def _reduce(self, op: str, value: Any, order: str) -> Value:
         self._live(f"g.{op}")
+        return self._by_component(value, lambda node: _ir.group_reduce(op, node, order))
+
+    @staticmethod
+    def _by_component(value: Any, combine: Any) -> Value:
+        """``combine`` of ``value``, a vector taken one component at a time: the group combines scalars, so a vector
+        value is the vector of its components' results. A matrix is left to the library, which refuses it by name."""
         with _library():
-            return Value(_ir.group_reduce(op, node_of(value), order))
+            node = node_of(value)
+            shape = _ir.type_of(node).shape
+            if len(shape) != 1:
+                return Value(combine(node))
+            return vec(*[Value(combine(node_of(Value(node)[k]))) for k in range(shape[0])])
 
     def sum(self, value: Any, order: str = "tree") -> Value:
         """The sum of ``value`` over the lanes of the group, the same value on every lane, added in ``order``: ``"tree"``
         (a fixed tree, the same bits on every run), ``"lane"`` (one by one in rank order) or ``"any"`` (the library's choice).
-        The result is available after the end of the phase that evaluates ``value``."""
+        A vector value is summed component by component. The result is available after the end of the phase that evaluates
+        ``value``."""
         if order not in _REDUCE_ORDERS:
             raise _named(
                 HawkError(
@@ -313,17 +324,10 @@ class GroupScope:
 
     def scan(self, value: Any, exclusive: bool = False) -> Value:
         """The running sum of ``value`` over the lanes of the group in rank order: lane ``r`` gets the sum of the values of
-        lanes ``0..r``, itself included. Only that inclusive form is built; ``exclusive=True`` is refused. Like a reduce,
+        lanes ``0..r``, itself included; with ``exclusive=True`` lanes ``0..r-1``, so lane 0 gets zero. Like a reduce,
         the result is available after the end of the phase that evaluates ``value``."""
         self._live("g.scan")
-        if exclusive:
-            raise _named(
-                HawkError(
-                    "g.scan(exclusive=True): only the inclusive running sum is built; subtract the lane's own value"
-                )
-            )
-        with _library():
-            return Value(_ir.group_scan("sum", node_of(value), True))
+        return self._by_component(value, lambda node: _ir.group_scan("sum", node, not exclusive))
 
     def min(self, value: Any) -> Value:
         """The minimum of ``value`` over the lanes of the group (exact; no order to state)."""

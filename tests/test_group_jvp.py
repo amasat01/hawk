@@ -122,6 +122,13 @@ def scanned(x: Scalar, y: Mutable[Scalar]):
 
 
 @hawk.kernel
+def scanned_before(x: Scalar, y: Mutable[Scalar]):
+    """The running sum of the squares over the group, each lane's own square left out."""
+    with hawk.group(lanes=8) as g:
+        y = g.scan(x * x, exclusive=True)
+
+
+@hawk.kernel
 def over_rows(lane: Grid["row":3, "col":5], x: Scalar, y: Mutable[Scalar]):  # noqa: F821 axis labels
     with hawk.group(over="row") as g:
         t = g.scratch("t", Scalar)
@@ -138,6 +145,7 @@ PRIMALS = [
     group_max,
     group_flags,
     scanned,
+    scanned_before,
     over_rows,
 ]
 
@@ -265,6 +273,17 @@ def test_the_tangent_of_a_scan_is_the_scan_of_the_tangents(bundle):
         {"x": x},
         lambda d: _per_group(2.0 * x * d["x"], 8, np.cumsum),
     )
+
+
+def test_the_tangent_of_an_exclusive_scan_is_the_shifted_scan_of_the_tangents(bundle):
+    """Oracle: ``numpy.cumsum`` of ``2 x dx`` per slice of 8 lanes, minus the lane's own term (19 lanes)."""
+    x = RNG.normal(size=19)
+
+    def closed(d):
+        dt = 2.0 * x * d["x"]
+        return _per_group(dt, 8, np.cumsum) - dt
+
+    _check(bundle, "scanned_before", {"x": x}, closed)
 
 
 def test_the_tangent_of_a_group_over_an_axis_follows_the_ring_and_the_sum_along_that_axis(

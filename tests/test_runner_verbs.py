@@ -341,3 +341,11 @@ def test_a_state_plane_named_as_a_field_of_the_result_is_refused(tmp_path, cache
     bundle = build_bundle([odd], tmp_path, targets=("host",), cache_dir=cache_dir)
     with pytest.raises(HawkError, match=r"\['steps'\]"):
         hawk.simulate(hawk.plan(hawk.load(bundle.directory, "odd")), rate=RATE, goal=GOAL, max_steps=10)
+
+
+@pytest.mark.parametrize("active", [None, hawk.ActiveSet(every=4)], ids=["no_cadence", "every_4"])
+def test_a_recorded_run_of_a_kernel_over_an_active_set_is_refused_by_the_library(active):
+    """Recording is not built for an active-set kernel: the library refuses the step's vjp for want of the mask a set
+    follows, so the run is refused before it starts, whatever cadence is stated."""
+    with pytest.raises(HawkError, match="an active set needs the kernel to bind the mask the map follows"):
+        hawk.simulate(mapped, max_steps=8, record=True, active=active, rate=RATE, goal=GOAL, x=np.zeros(N))

@@ -25,16 +25,17 @@ from typing import NamedTuple
 
 import _aerie
 
-from . import _place, graph_builder, streams
+from . import _place, backends, graph_builder, streams
 from ._plane_layout import describe
 from .errors import HawkError
 from .collectives import Collective
 from .runner import GradientReport, Gradients, RunRecord, Runner, check_reverse_options
 from .host_steps import BoundHostStep
 from .runtime import BoundPlan, PlaneStore, through_door
+from .targets import host_target
 
-__all__ = ["ArrayInfo", "Edge", "Graph", "GraphPipeline", "GraphRecord", "RepeatWhile", "SkipGuard", "Skippable", "repeat_while", "reverse",
-           "skippable"]
+__all__ = ["ArrayInfo", "Edge", "Graph", "GraphPipeline", "GraphRecord", "HostTable", "RepeatWhile", "SkipGuard", "Skippable",
+           "repeat_while", "reverse", "skippable"]
 
 #: The conditional kinds of the library's door.
 _IF, _IF_ELSE, _WHILE, _SWITCH = _aerie.EG_COND_IF, _aerie.EG_COND_IF_ELSE, _aerie.EG_COND_WHILE, _aerie.EG_COND_SWITCH
@@ -51,14 +52,15 @@ class _Launch:
 
 @dataclass
 class _HostCall:
-    """One call of a host step, which the library runs where a launch would run."""
+    """One call of a host step, which the library runs where a launch would run; ``label`` is the name the caller gave it."""
 
     bound: BoundHostStep
+    label: str | None = None
 
     @property
     def name(self) -> str:
-        """The step's function name, which is also the library's name for the node."""
-        return self.bound.step.name
+        """The label the caller gave, else the step's own name; it is also the library's name for the node."""
+        return self.label or self.bound.step.name
 
 
 @dataclass
@@ -138,6 +140,21 @@ _MERMAID_ARROWS = MappingProxyType({"RAW": "-->", "WAR": "-.->", "WAW": "-.->", 
 _DOT_STYLES = MappingProxyType({"RAW": "solid", "WAR": "dashed", "WAW": "dashed", "WAIT": "bold", "JOIN": "solid",
                                 "ORDER": "dotted"})
 _ACCESS_WORDS = MappingProxyType({1: "r", 2: "w", 3: "rw"})
+
+
+class HostTable:
+    """A built graph's stages as plain data for a runtime of the caller's: ``handle`` is the address of the library's table, and
+    ``stale`` says that a later :meth:`~hawk.Graph.bind` made the graph give a newer one. It holds the graph alive."""
+
+    __slots__ = ("_graph", "handle")
+
+    def __init__(self, graph: GraphPipeline, handle: int):
+        self._graph, self.handle = graph, handle
+
+    @property
+    def stale(self) -> bool:
+        """Whether the graph now gives another table than this one."""
+        return through_door(self._graph._door.graph_host_table, self._graph._handles[0]) != self.handle
 
 
 class ArrayInfo(NamedTuple):
@@ -382,7 +399,7 @@ class GraphPipeline:
                 if not under_condition:
                     self._counting.append(item.bound)
             elif isinstance(item, _HostCall):
-                item.bound.record(door, self._store)
+                item.bound.record(door, self._store, item.name)
                 self._recorded.append(item)
             elif isinstance(item, _Run):
                 through_door(door.run, item.runner._handle)
@@ -463,6 +480,14 @@ class GraphPipeline:
         names = [first.get(PlaneStore.region(view), f"cell{i}") for i, (_plane, view) in enumerate(entries)]
         return description, names
 
+    @property
+    def backend(self) -> str | None:
+        """The name of the backend (as :func:`hawk.backends.found` lists it) whose library runs this graph, which is where
+        its arrays live; ``None`` before :meth:`build`."""
+        if not self._handles:
+            return None
+        return _backend_of(self._door)
+
     def node_labels(self) -> list:
         """The label of every node of the built graph, in recording order: a launch by its name, the rest by what it is (``fork``,
         ``branch``, ``join``, ``wait y``, ``if flag[0]``, ``while c[0] (at most 4)``, ``else``). The indices of :meth:`edges` and
@@ -533,6 +558,14 @@ class GraphPipeline:
         for node in self.member_nodes(member):
             through_door(self._door.graph_node_enable, self._handles[0], node, bool(on))
         return self
+
+    def host_table(self) -> HostTable:
+        """The built graph as a table of its stages that another runtime runs from its own parallel region: the result's
+        ``handle`` is the address of the library's ``const eagle_host_table*`` (``plugin/graph_handoff.h``). The result holds
+        this graph, and so its bound arrays, alive. It is a snapshot: a new :meth:`bind` makes it ``stale``. The library refuses
+        a graph that has no such table (a serial launch, a graph over a device), with its reason."""
+        self._described()
+        return HostTable(self, through_door(self._door.graph_host_table, self._handles[0]))
 
     def to_mermaid(self) -> str:
         """The built graph as Mermaid ``flowchart TD`` text: a node per recorded node, an arrow per edge, drawn by kind."""
@@ -650,6 +683,18 @@ class GraphPipeline:
         """Free the recorded graph at once; the bound plans stay the caller's. Closing twice is harmless."""
         if self._finalizer is not None:
             self._finalizer()
+
+
+def _backend_of(door) -> str:
+    """The name of the backend whose library made ``door``: the host backend's for a door with no stream, else the device
+    backend whose door for the device ``door`` is on is this one (a library keeps one door for each device)."""
+    if _is_host_door(door):
+        return backends.serving(host_target().id).name
+    ordinal = door.ctx_info()["device"]
+    for backend in backends.found().values():
+        if backend.serves_a_device() and backend.runtime_door(ordinal) is door:
+            return backend.name
+    raise HawkError("Graph.backend: no installed backend owns the door this graph runs on")
 
 
 def _quoted(label: str) -> str:
@@ -802,7 +847,7 @@ class Graph(GraphPipeline):
         """Append ``step`` and return the graph. A step is a :class:`~hawk.runtime.BoundPlan`, a built :class:`Graph` (its
         launches run here, as they were recorded), a bound :func:`hawk.host_step`, a :class:`~hawk.runner.Runner` (:func:`hawk.until_done`: a phase, run to completion
         at every replay), a :func:`skippable` or :func:`repeat_while`, or a
-        list of these in order. ``name`` labels the launch of a bound plan. Any other function is refused: the library records
+        list of these in order. ``name`` labels the launch of a bound plan, or names a bound host step in place of its function's name. Any other function is refused: the library records
         launches, never Python."""
         self._check_handle(self, "add")
         self._add_step(step, name)
@@ -819,10 +864,8 @@ class Graph(GraphPipeline):
             step.join(self._store_over(step.door, launch=True))
             return [_Launch(step, name)]
         if isinstance(step, BoundHostStep):
-            if name is not None:
-                raise HawkError(f"Graph.add: a host step is named by its function ({step.step.name}); name= labels a launch")
             self._store_over(step.door)
-            return [_HostCall(step)]
+            return [_HostCall(step, name)]
         if isinstance(step, Runner):
             step._check_open("add")
             store = self._store_over(step._door, launch=True)
@@ -1148,10 +1191,11 @@ def _out_shape(grad, plane: _Plane):
     return grad.reshape(shape)
 
 
-def _inputs(graph: Graph, planes: list) -> dict:
-    """``{memory key: plane}`` of the planes the graph reads before it writes them and differentiates: the inputs a gradient can
-    be asked of, by the first launch that reads each."""
-    written, inputs = set(), {}
+def _inputs(graph: Graph, planes: list) -> tuple:
+    """``(inputs, written)``: ``{memory key: plane}`` of the planes the graph reads before it writes them and differentiates (the
+    inputs a gradient can be asked of, by the first launch that reads each), and of every plane it writes, by the last launch
+    that writes it: a gradient asked of one that is no input is the cotangent at that last write."""
+    written, inputs, last_writer = set(), {}, {}
     for ordinal, launch in enumerate(graph._recorded):
         mine = {p.name: p for p in planes if p.launch == ordinal}
         if isinstance(launch, _HostCall):
@@ -1170,7 +1214,8 @@ def _inputs(graph: Graph, planes: list) -> dict:
             if plane is not None and PlaneStore.region(plane.view) not in written:
                 inputs.setdefault(PlaneStore.region(plane.view), plane)
         written |= {PlaneStore.region(mine[name].view) for name in writes if name in mine}
-    return inputs
+        last_writer.update({PlaneStore.region(mine[name].view): mine[name] for name in writes if name in mine})
+    return inputs, last_writer
 
 
 def _gradient_keys(inputs: dict, planes: list) -> dict:
@@ -1201,7 +1246,7 @@ def _reverse_graph(graph: Graph, cotangents: dict, wrt, strict: bool, loose: tup
     if graph._finalizer is None or not graph._finalizer.alive:
         raise HawkError("hawk.reverse: the graph is closed")
     planes, values = _planes_of(graph)
-    inputs = _inputs(graph, planes)
+    inputs, written = _inputs(graph, planes)
     names = _gradient_keys(inputs, planes)
     if wrt is None:
         wanted = dict(inputs)
@@ -1212,10 +1257,15 @@ def _reverse_graph(graph: Graph, cotangents: dict, wrt, strict: bool, loose: tup
             if plane.view.dtype.kind != "f":
                 continue                                    # an integer plane has no gradient and is left out
             memory = PlaneStore.region(plane.view)
-            if memory not in inputs:
-                raise HawkError(f"hawk.reverse: wrt {key!r} is written by the graph before anything reads it, so it is no "
-                                f"input; the inputs are {sorted(names.values())}")
-            wanted[memory] = inputs[memory]
+            if memory in inputs:
+                wanted[memory] = inputs[memory]
+            elif memory in written:
+                # the graph writes it before anything reads it: the cotangent of the value the launches after its last write read
+                wanted[memory] = written[memory]
+                names[memory] = key
+            else:
+                raise HawkError(f"hawk.reverse: wrt {key!r} is neither read nor written by the graph; the inputs are "
+                                f"{sorted(names.values())}")
     for name, array in loose_inputs:
         memory = PlaneStore.region(array)
         inputs[memory] = wanted[memory] = _Plane(-1, "", name, array, array)
@@ -1261,7 +1311,8 @@ def reverse(record, cotangents: dict, wrt=None, strict: bool = False, policy: st
     the graph reads before it writes it) in the shape the caller bound it. A name is a plane's name, or
     ``<launch label>.<plane>`` where two launches bind different arrays under one name, which an ambiguous bare name is refused
     with. The gradient goes through forks, conditionals and loops as they ran at that replay. ``wrt`` (a name or a sequence of
-    names) asks for those inputs only: an unknown name is refused, an integer plane is left out, and a plane bound by a Python
+    names) asks for those inputs, and for any float plane the graph writes before anything reads it, whose gradient is the cotangent
+    of the value the launches after its last write read: an unknown name is refused, an integer plane is left out, and a plane bound by a Python
     number is refused by name, since a one-element array has a gradient and a number has none.
 
     The result is a :class:`~hawk.runner.Gradients` (a read-only mapping by plane name) whose ``report`` says, for each gradient,

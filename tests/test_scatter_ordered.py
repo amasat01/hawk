@@ -115,6 +115,33 @@ def test_ordered_scatter_equals_add_at_and_replays_bitwise(bundles, target, n, c
     np.testing.assert_allclose(more - base, seen[0], rtol=1e-9, atol=1e-9 * np.abs(seen[0]).max())
 
 
+def _chunked_reference(key, x, cells, chunks):
+    """The ordered scatter written out in NumPy: the lanes cut into ``chunks`` runs of ``ceil(N / chunks)`` lanes, each run
+    adding its lanes in order into its own partial sums, the partials added per cell in chunk order."""
+    run = -(-len(x) // chunks)
+    partial = np.zeros((chunks, cells))
+    for lane in range(len(x)):
+        partial[min(lane // run, chunks - 1), key[lane]] += x[lane]
+    out = np.zeros(cells)
+    for chunk in range(chunks):
+        out += partial[chunk]
+    return out
+
+
+@pytest.mark.parametrize("n, cells", [(20000, 7), (3000, 1), (700, 3), (5000, 40), (50, 200), (1000, 1000)],
+                         ids=["capped", "one_cell", "few_cells", "mid", "one_chunk_cells_exceed_lanes", "one_chunk_equal"])
+def test_the_chunks_are_chosen_from_the_lanes_and_the_cells(bundles, n, cells):
+    """The chunk count ``clamp(N // T, 1, 256)`` is seen in the bits: the result equals the chunked sum written out in NumPy
+    bit for bit, and that sum differs from the sums of one chunk, of half the chunks and of the uncapped count (so the row can
+    tell the rule from the nearby ones)."""
+    key, x = _case(n, cells, seed=n, heavy=n == 20000)
+    chunks = min(256, max(1, n // cells))
+    got = _run(bundles["add"], "add", "host", key, x, cells)
+    assert got.tobytes() == _chunked_reference(key, x, cells, chunks).tobytes()
+    for other in {1, max(1, chunks // 2), max(1, n // cells)} - {chunks}:
+        assert _chunked_reference(key, x, cells, other).tobytes() != got.tobytes(), f"{other} chunks give the same bits"
+
+
 @pytest.mark.gpu
 @pytest.mark.parametrize("n, cells, heavy", [(20000, 7, True), (1000, 1000, False)])
 def test_the_ordered_scatter_is_bit_identical_on_the_host_and_the_device(bundles, n, cells, heavy):

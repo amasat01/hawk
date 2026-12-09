@@ -57,6 +57,19 @@ def test_a_launch_is_a_member_by_the_name_it_was_added_with(place):
     assert set(graph.member_nodes("a")).isdisjoint(graph.member_nodes("b"))
 
 
+def test_a_graph_states_the_backend_it_runs_on_once_built_and_none_before():
+    graph = hawk.Graph().add(hawk.deploy(twice).bind(x=X.copy(), y=np.zeros(N)))
+    assert graph.backend is None
+    graph.build()
+    host_backend = hawk.backends.serving(hawk.targets.host_target().id).name      # the backend that serves host memory
+    assert graph.backend == host_backend
+    assert host_backend in hawk.backends.found()
+    graph.close()
+    assert graph.backend is None
+    with pytest.raises(AttributeError):
+        graph.backend = "other"
+
+
 def test_a_member_nobody_named_is_refused_with_the_launches_listed(place):
     graph = two_members([place.zeros(N), place.zeros(N)], place.array(X), parallel=False)
     with pytest.raises(HawkError, match=r"no launch is named 'c'; the launches are \['a', 'b'\]"):
@@ -111,6 +124,20 @@ def test_a_launch_switched_off_between_replays_leaves_its_outputs_alone_and_the_
     graph.synchronize()
     for out, expected, on in zip(outs, (2.0 * X, X + 3.0), pattern):
         np.testing.assert_array_equal(out, expected if on else np.full(N, UNTOUCHED))
+
+
+def test_a_member_stays_switched_off_over_every_replay_until_it_is_switched_on_again():
+    outs = [np.full(N, UNTOUCHED), np.full(N, UNTOUCHED)]
+    graph = two_members(outs, X, parallel=True)
+    assert graph.set_member_enabled("a", False) is graph
+    for _ in range(2):
+        graph.launch()
+        graph.synchronize()
+        np.testing.assert_array_equal(outs[0], np.full(N, UNTOUCHED))
+        np.testing.assert_array_equal(outs[1], X + 3.0)
+    graph.set_member_enabled("a", True).launch()
+    graph.synchronize()
+    np.testing.assert_array_equal(outs[0], 2.0 * X)
 
 
 #: kernels named as keywords of C++ and CUDA, each a distinct multiple of ``X``

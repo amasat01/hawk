@@ -56,3 +56,10 @@ def test_an_index_output_is_refused_naming_its_role_and_element(tmp_path, cache_
 
 def test_an_integer_uniform_is_refused_naming_its_role_and_element(tmp_path, cache_dir):
     assert "the C target has no argument of role uniform and element int32" in _refused(integer_uniform, tmp_path, cache_dir)
+
+
+def test_the_reverse_of_a_loop_reading_a_vector_by_its_index_is_refused_naming_the_op_kind_it_needs(tmp_path, cache_dir):
+    import hawk.diff
+
+    reverse = hawk.Kernel("component_sum_reverse", hawk.diff.vjp(component_sum, wrt=("v",)))
+    assert "does not write the op kind add_at" in _refused(reverse, tmp_path, cache_dir)

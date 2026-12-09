@@ -384,10 +384,17 @@ def test_a_step_refuses_what_it_cannot_bind_by_name_and_a_second_reverse():
         triple_square.reverse(triple_square_reverse)
 
 
-def test_a_step_is_named_by_its_function_and_a_label_is_refused():
-    graph = hawk.Graph()
-    with pytest.raises(HawkError, match="a host step is named by its function"):
-        graph.add(double(x=X.copy(), y=np.zeros(N)), name="again")
+def test_a_step_is_named_by_its_function_unless_the_graph_is_given_a_name():
+    x, y, z = X.copy(), np.zeros(N), np.zeros(N)
+    graph = hawk.Graph().add(double(x=x, y=y)).add(double(x=y, y=z), name="again").build()
+    assert graph.node_labels() == ["double", "again"]
+    graph()
+    np.testing.assert_array_equal(z, 4.0 * X)
+
+
+def test_a_named_step_shows_its_name_in_the_picture_of_the_graph():
+    graph = hawk.Graph().add(double(x=X.copy(), y=np.zeros(N)), name="reset").build()
+    assert "reset" in graph.to_mermaid()
 
 
 def test_two_calls_of_one_step_in_a_graph_both_run():

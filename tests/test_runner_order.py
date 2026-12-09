@@ -44,3 +44,18 @@ def test_the_runner_hands_back_its_captured_loop_as_a_graph_that_launches():
     graph = runner.pipeline
     graph.launch().synchronize()
     runner.close()
+
+
+def test_a_launch_of_the_captured_loop_repeats_the_steps_the_run_took():
+    """Oracle: NumPy's ``rate * steps``; no sample finishes (the goal is far), so each launch of the graph adds the run's own
+    step count to every sample, and the report states that count."""
+    rate = np.linspace(0.05, 1.0, N)
+    runner = hawk.until_done(ramp, max_steps=16, active=hawk.ActiveSet(every=4), rate=rate, goal=1e9, x=np.zeros(N))
+    steps = runner.run().steps
+    graph = runner.pipeline
+    assert steps > 0
+    np.testing.assert_allclose(runner.planes["x"], rate * steps, rtol=1e-14)
+    for launches in (1, 2):
+        graph.launch().synchronize()
+        np.testing.assert_allclose(runner.planes["x"], rate * steps * (1 + launches), rtol=1e-14)
+    runner.close()

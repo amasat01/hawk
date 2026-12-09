@@ -59,6 +59,7 @@ import _deployable as D
 import _oracle as O
 import numpy as np
 import pytest
+from _planted import build_planted, count_reading
 from conftest import sidecar_of
 
 import hawk
@@ -194,6 +195,25 @@ def test_the_oracle_agrees_with_the_numpy_reference(built, bundle_name, kernel,
             f"{kernel}: the serial oracle differs from its numpy reference by "
             f"{worst}, band {limit}"
         )
+
+
+def test_the_comparison_can_detect_a_body_that_is_not_partition_invariant(built, tmp_path, cache_dir, monkeypatch):
+    """NON-VACUITY (a gate builds its own inputs). The planted unit divides by the partition's own ``count`` instead of
+    the number of samples - the failure verbatim - and the SAME comparison the rows above run must catch it.
+
+    Whole-view the plant AGREES (one partition's count IS the total), which is what makes it the right plant: it is
+    invisible to any check that only ever runs the whole view."""
+    planted = build_planted(monkeypatch, [D.fraction], tmp_path / "planted", count_reading, cache_dir=cache_dir,
+                            host_profile="native")
+    kw = {"x": D.plane(N, w=1)[0]}
+    oracle = _oracle_run(planted, "fraction", kw)
+    _assert_bit_identical(_host_plan(planted, "fraction", kw, 1), oracle, "the plant, whole-view")
+    split = _host_plan(planted, "fraction", kw, K)
+    assert np.asarray(split).tobytes() != np.asarray(oracle).tobytes(), (
+        "the planted count-reading body agreed with the oracle under "
+        f"{K} partitions; this row cannot detect a body that is not "
+        "partition-invariant, and every bit-identity assertion above is vacuous"
+    )
 
 
 def test_the_oracle_runs_a_sub_range_when_asked(built):

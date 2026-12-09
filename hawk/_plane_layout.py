@@ -289,3 +289,31 @@ def layout_refusal(kind: str, name: str, shape: tuple, width: int, axis=None) ->
     if kind == "conflict":
         return conflict_refusal(name, shape, width, axis)
     return sample_major_refusal(name, shape, width)
+
+
+def is_real_number(value) -> bool:
+    """Whether ``value`` is a Python ``bool``, ``int`` or ``float``, or a NumPy scalar of a real or boolean dtype."""
+    if isinstance(value, (bool, int, float)):
+        return True
+    numpy = sys.modules.get("numpy")
+    return numpy is not None and isinstance(value, numpy.generic) and value.dtype.kind in "biuf"
+
+
+def number_as_cell(name: str, value, dtype: str):
+    """The Python number ``value`` for the one-cell plane ``name`` as a 0-d array of the slot's ``dtype`` (``float64``, ``int32``,
+    ...), made once. A value the dtype cannot hold (a fraction for an integer slot, a number out of the integer range or
+    beyond the float width, a bool for a number slot or the reverse) is refused by name."""
+    import numpy
+
+    target = numpy.dtype(dtype)
+    kind = numpy.asarray(value).dtype.kind
+    if target.kind == "b":
+        fits = kind == "b"
+    elif target.kind in "iu":
+        limits = numpy.iinfo(target)
+        fits = kind in "iu" and limits.min <= int(value) <= limits.max
+    else:
+        fits = kind in "iuf" and (not numpy.isfinite(value) or bool(numpy.isfinite(numpy.array(value, dtype=target))))
+    if not fits:
+        raise HawkError(f"argument {name!r}: the Python {type(value).__name__} {value!r} does not fit the plane's dtype {dtype}")
+    return numpy.array(value, dtype=target)

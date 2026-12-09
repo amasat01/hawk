@@ -151,7 +151,7 @@ def reduce_adjoint(node: Any, adjoint: Any) -> list[tuple[Any, Any]]:
     The result of a sum is the same on every lane, so each lane's operand gets the group sum of the adjoints of all lanes. A
     minimum or maximum sends that sum to the winner lane alone (:func:`winner_lane`). A running sum sends lane ``s`` the sum
     of the adjoints of the lanes that read it: the total minus the inclusive running sum, plus lane ``s``'s own adjoint when
-    the scan includes it (the host writes no exclusive scan, so only the inclusive one is used). ``any`` and ``all`` are decisions and send nothing.
+    the scan includes it. ``any`` and ``all`` are decisions and send nothing.
     """
     (operand,) = node.operands
     op = node.field_text("op")

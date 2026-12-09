@@ -202,13 +202,13 @@ class BoundHostStep:
         """The arrays the library reads, by argument name: the bound arrays themselves."""
         return self.planes
 
-    def record(self, door, store) -> None:
-        """Record the step into the recording ``door`` has open, over the planes of ``store``. The recording keeps the node
-        alive, so the handle is freed at once."""
+    def record(self, door, store, name: str) -> None:
+        """Record the step, as the node ``name``, into the recording ``door`` has open, over the planes of ``store``. The
+        recording keeps the node alive, so the handle is freed at once."""
         step = self.step
         node = through_door(
             door.host_node,
-            step.name,
+            name,
             self._run,
             self._reverse if step.reverses else None,
             0 if step.reverse_bitwise else _NOT_BITWISE,

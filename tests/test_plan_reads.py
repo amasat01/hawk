@@ -234,3 +234,46 @@ def test_a_second_thread_on_a_busy_plan_waits_and_both_results_are_right(loaded)
     assert errors == [] and len(results) == 160
     for seen in results:
         np.testing.assert_array_equal(seen, want)
+
+
+def test_two_threads_run_one_plan_over_their_own_arrays_and_each_result_is_right(loaded):
+    """Oracle: NumPy's ``2 x + 1`` of each thread's own input; the one plan is called by both at once, the second thread
+    waiting for the first inside the library rather than being refused."""
+    plan = hawk.plan(loaded)
+    barrier = threading.Barrier(2)
+    outputs, errors = {}, []
+
+    def call(label, scale):
+        x = scale * np.arange(N, dtype=np.float64)
+        y = np.zeros(N)
+        barrier.wait()
+        try:
+            for _ in range(50):
+                plan.run(x=x, y=y)
+                np.testing.assert_array_equal(y, 2.0 * x + 1.0)
+            outputs[label] = y
+        except Exception as error:  # noqa: BLE001 - any refusal or wrong value is the failure under test
+            errors.append(error)
+
+    threads = [threading.Thread(target=call, args=(label, scale)) for label, scale in (("one", 1.0), ("three", 3.0))]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert errors == [] and set(outputs) == {"one", "three"}
+
+
+@pytest.mark.gpu
+def test_a_split_kernel_over_card_arrays_attaches_its_stages_and_loads_for_the_device():
+    """Oracle: NumPy's ``x / x.sum()``; the deployed plan, the plan forced onto the device and a bound run each load the stage
+    units for the card the arrays live on, with nothing wired by the caller."""
+    cupy = pytest.importorskip("cupy")
+    x = cupy.arange(1.0, 8.0)
+    want = x.get() / x.get().sum()
+    deployed = hawk.deploy(_share)
+    np.testing.assert_allclose(cupy.asnumpy(deployed(x)), want, rtol=1e-14)
+    np.testing.assert_allclose(cupy.asnumpy(deployed.on(hawk.DeviceKernel)(x)), want, rtol=1e-14)
+    y = cupy.zeros(7)
+    deployed.run(x=x, y=y)
+    hawk.synchronize()
+    np.testing.assert_allclose(y.get(), want, rtol=1e-14)

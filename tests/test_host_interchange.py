@@ -45,9 +45,12 @@ fuse each shape.
 from __future__ import annotations
 
 import ctypes
+import platform
+import re
 
 import numpy as np
 import pytest
+from _planted import build_planted
 from conftest import sidecar_of
 
 import hawk
@@ -401,12 +404,87 @@ def test_a_loop_beside_the_fused_loop_interchanges_both_byte_identically(
 
 
 _COUNTED = 'extern "C" long long hawk_lane_trips = 0;\n'
+#: Where a lane-trip is counted: just before the unit's live flag of a chunk trip is set, once per trip.
+_TRIP_MARKER = "    std::int64_t hawk_live = 0;"
 
 
+def _counting(text: str) -> str:
+    """``text`` of a unit with a counter of lane-trips added: ``hawk_w`` lanes per chunk trip."""
+    assert text.count(_TRIP_MARKER) == 1
+    bump = "    __atomic_fetch_add(&hawk_lane_trips, (long long)hawk_w, __ATOMIC_RELAXED);\n"
+    return _COUNTED + text.replace(_TRIP_MARKER, bump + _TRIP_MARKER)
 
 
+def _trips(bundle, name, planes, words):
+    """What every launch of ``words`` leaves in the planes, and the counter of lane-trips the unit ran in all."""
+    library = ctypes.CDLL(str(bundle.directory / f"{name}.so"))
+    return _launches(bundle, name, planes, words), ctypes.c_longlong.in_dll(library, "hawk_lane_trips")
 
 
+def _assert_same_bytes(got, want):
+    """Every plane, the mask and the counter equal byte for byte after every launch."""
+    assert len(got) == len(want)
+    for launch, (a, b) in enumerate(zip(got, want)):
+        for key in b:
+            assert a[key].tobytes() == b[key].tobytes(), (key, launch)
+
+
+@pytest.mark.parametrize("profile", ["native", None])
+def test_compaction_runs_fewer_lane_trips_with_the_same_bytes(tmp_path, monkeypatch, profile):
+    """Live-lane compaction against the same unit with the identity permutation: lanes of very different lengths,
+    a few trips per launch, give the same planes, bit for bit, in fewer lane-trips (a counter the unit bumps per chunk
+    trip, no timing)."""
+    kernel = KERNELS["rkf78_attempt"]
+    live = "if (hawk_on[hawk_t] != 0.0) hawk_perm[hawk_nlive++] = hawk_t;"
+    dead = "if (hawk_on[hawk_t] == 0.0) hawk_perm[hawk_o++] = hawk_t;"
+
+    def identity(text):
+        assert text.count(live) == text.count(dead) == 1
+        return text.replace(live, "hawk_perm[hawk_nlive++] = hawk_t;").replace(dead, "{}")
+
+    planes = _planes("rkf78_attempt", 200, "spread", seed=20261004)
+    # lanes of very different lengths: every 7th sample ends at once, a few run long
+    planes["t_final"][::7] = 1e-3
+    planes["t_final"][3::50] = 4.0
+    runs = {}
+    for tag, edit in (("compact", _counting), ("identity", lambda text: _counting(identity(text)))):
+        built = build_planted(monkeypatch, [kernel], tmp_path / tag, edit, cache_dir=str(tmp_path / f"cache_{tag}"),
+                              defines=INTERCHANGED, host_profile=profile)
+        runs[tag] = _trips(built, kernel.name, planes, (4,) * 40)
+    _assert_same_bytes(runs["compact"][0], runs["identity"][0])
+    assert runs["compact"][0][-1]["terminated"].all()
+    assert 0 < runs["compact"][1].value < runs["identity"][1].value
+
+
+@pytest.mark.skipif(platform.machine() not in ("arm64", "aarch64"), reason="the lanes are sorted on aarch64 only")
+@pytest.mark.parametrize("profile,nan", [("native", False), (None, False), ("native", True)])
+def test_packing_runs_fewer_lane_trips_with_the_same_bytes(tmp_path, monkeypatch, profile, nan):
+    """The sorted lanes against the same unit in plain compacted order: lanes of very different lengths give the same
+    planes, bit for bit, in fewer lane-trips."""
+    kernel = hawk.steps(ramp, 16)
+    sort = re.compile(r"    std::sort\(hawk_perm.*?\}\);\n", re.S)
+
+    def plain(text):
+        assert sort.search(text) is not None
+        return sort.sub("", text, count=1)
+
+    rng = np.random.default_rng(20261109)
+    n = 300
+    planes = {"rate": rng.choice([1.0, 2.0, 10.0, 50.0], n), "x": np.zeros(n),
+              "terminated": np.zeros(n, dtype=bool)}
+    if nan:     # diverged lanes: a NaN carry must sort last without faulting, the planes unchanged
+        planes["x"][::5] = np.nan
+    runs = {}
+    for tag, edit in (("sorted", _counting), ("plain", lambda text: _counting(plain(text)))):
+        built = build_planted(monkeypatch, [kernel], tmp_path / tag, edit, cache_dir=str(tmp_path / f"cache_{tag}"),
+                              defines=INTERCHANGED, host_profile=profile)
+        runs[tag] = _trips(built, kernel.name, planes, (1,) * 8)
+    _assert_same_bytes(runs["sorted"][0], runs["plain"][0])
+    last = runs["sorted"][0][-1]
+    assert nan or last["terminated"].all()
+    assert not nan or np.isnan(last["x"][::5]).all()
+    assert 0 < runs["sorted"][1].value <= runs["plain"][1].value
+    assert nan or runs["sorted"][1].value < runs["plain"][1].value
 @hawk.kernel
 def ramp(rate: Scalar, goal: Param, terminated: Terminated, x: Mutable[Scalar]):
     """Rises by its own rate each step; finishes once it reaches the shared goal."""

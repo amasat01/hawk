@@ -65,13 +65,13 @@ def _sum_kernel(lanes, order):
     return summed
 
 
-def _scan_kernel(lanes):
+def _scan_kernel(lanes, exclusive=False):
     @hawk.kernel
     def scanned(x: Scalar, y: Mutable[Scalar]):
         with hawk.group(lanes=lanes) as g:
-            y = g.scan(x)
+            y = g.scan(x, exclusive=exclusive)
 
-    scanned.name = f"scan_{lanes}"
+    scanned.name = f"scan_{'before_' if exclusive else ''}{lanes}"
     return scanned
 
 
@@ -207,6 +207,7 @@ def scratch_over_max(x: Scalar, y: Mutable[Scalar]):
 KERNELS = (
     [_sum_kernel(n, order) for n in SIZES for order in ("tree", "lane", "any")]
     + [_scan_kernel(n) for n in (1, 3, 8, 100)]
+    + [_scan_kernel(n, exclusive=True) for n in (1, 3, 8, 100)]
     + [
         group_min,
         group_max,
@@ -454,6 +455,21 @@ def test_a_scan_is_numpys_cumulative_sum_of_each_group_with_a_short_last_group(
     _run(bundle, f"scan_{lanes}", x=x, y=y)
     np.testing.assert_array_equal(
         y, np.concatenate([np.cumsum(g) for g in _groups(x, lanes)])
+    )
+
+
+@pytest.mark.parametrize("lanes", (1, 3, 8, 100))
+def test_an_exclusive_scan_is_numpys_cumulative_sum_shifted_by_one_in_each_group(
+    bundle, lanes
+):
+    x = RNG.normal(size=107)
+    y = np.ones(107)
+    _run(bundle, f"scan_before_{lanes}", x=x, y=y)
+    np.testing.assert_array_equal(
+        y,
+        np.concatenate(
+            [np.concatenate([[0.0], np.cumsum(g)[:-1]]) for g in _groups(x, lanes)]
+        ),
     )
 
 

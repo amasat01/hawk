@@ -344,16 +344,14 @@ def test_a_kernel_with_a_count_group_is_built_for_the_host(tmp_path, cache_dir):
     assert hawk.load(bundle.directory, "ring") is not None
 
 
-def test_an_exclusive_scan_is_refused_by_name():
-    with pytest.raises(
-        HawkError,
-        match=r"g\.scan\(exclusive=True\): only the inclusive running sum is built",
-    ):
+def test_an_exclusive_scan_traces_the_group_scan_without_its_own_lane():
+    @hawk.kernel
+    def before(x: Scalar, y: Mutable[Scalar]):
+        with hawk.group(lanes=8) as g:
+            y = g.scan(x, exclusive=True)
 
-        @hawk.kernel
-        def exclusive(x: Scalar, y: Mutable[Scalar]):
-            with hawk.group(lanes=8) as g:
-                y = g.scan(x, exclusive=True)
+    text = _ir.dump_text(_ir.walk_order(before.walk))
+    assert "GroupScan|f64|()|None|(#0,)|(('op', 'sum'), ('inclusive', False))" in text
 
 
 def test_a_key_group_states_its_key_bound_and_the_other_groups_state_none():

@@ -43,6 +43,11 @@ def law(x: Scalar, k: Param, b: Param, y: Mutable[Scalar]):
     y = k * x * x + b * hawk.math.sin(x)
 
 
+@kernel
+def scale_only(x: Scalar, k: Param, y: Mutable[Scalar]):
+    y = k * x
+
+
 PROMOTED = param_planes(law)
 VJP = vjp(PROMOTED, wrt=("x", "k", "b"))
 COEFFS = ("a0", "a1", "a2", "a3", "a4", "a5", "b1", "b2", "b3", "b4")
@@ -344,3 +349,22 @@ def test_the_companion_plane_is_a_slot_of_the_walk():
     def one(x: Scalar, t: Mutable[Scalar]):
         t = hawk.sum(x * x)
     assert ("plane_out", "t_comp") in _ir.arg_spec(one.walk)
+
+
+# ---- one value per input name through a deployed call ----
+
+def test_a_parameter_gradient_summed_over_samples_is_one_value_and_the_compensated_total():
+    """``bar_k`` comes back alone (its compensation row is the library's), and equals the exact sum of the terms where a plain
+    float sum loses them: the oracle is ``math.fsum``."""
+    import math
+
+    x = np.tile([1e16, 1.0, -1e16, 1.0], 50)
+    terms = x * 1.0                                           # d(k * x) / dk, with a cotangent of one
+    assert float(np.sum(terms)) != math.fsum(terms)           # the case: a plain float sum is visibly off
+    derivative = Kernel("law_one", vjp(param_planes(scale_only), wrt=("k", "x")))
+    got = derivative(x=x, k=np.array([2.0]), bar_y=np.ones(x.size))
+    assert set(got) == {"bar_k", "bar_x"}                    # the compensation row is not a result
+    np.testing.assert_array_equal(got["bar_k"], [math.fsum(terms)])
+    mine = np.zeros(1)
+    derivative(x=x, k=np.array([2.0]), bar_y=np.ones(x.size), bar_k=mine)
+    np.testing.assert_array_equal(mine, [math.fsum(terms)])

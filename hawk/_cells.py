@@ -9,12 +9,6 @@ A kernel that stores ``hawk.sum(x)`` (or ``hawk.mean``, ``hawk.max``, ``hawk.min
 
 from __future__ import annotations
 
-from . import _ir
-
-
-def comp_name(name: str) -> str:
-    """The companion plane a summing sample sum keeps beside its target ``name``."""
-    return f"{name}{_ir.SAMPLE_SUM_COMP_SUFFIX}"
 
 
 def fold_entry_name(kernel: str, target: str) -> str:
