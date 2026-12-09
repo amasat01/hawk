@@ -17,13 +17,17 @@ no outer turn, one, a few, the full bound and beyond it; no inner turn and the f
 
 from __future__ import annotations
 
+import re
+
 import numpy as np
 import pytest
 from _eval import evaluate
+from _written import raised_from_text, rounding_bound, run_lanes, signature
 from test_loop_early_exit import _traced
 
 import hawk
 import hawk.math as m
+from hawk import _ir
 from hawk.diff import jvp, step_jvp, step_vjp, vjp
 from hawk.errors import HawkError
 
@@ -293,3 +297,153 @@ def test_what_a_loop_may_not_do_stays_refused_inside_a_nested_loop(case):
     with pytest.raises((HawkError, SyntaxError)) as refusal:
         _traced(source)
     assert needle in str(refusal.value), str(refusal.value)
+
+
+@hawk.kernel
+def one_variable(x: S, y: S, out: OUT):
+    total = 0.0
+    for n in range(CAP):
+        for k in range(CAP):
+            total = total * x + y
+    out = total
+
+
+def test_two_nested_loops_updating_one_variable_keep_their_digest_through_write_and_raise(tmp_path):
+    # The written text names the inner copy of the variable differently, which is a label and not part of the identity.
+    text = hawk.write_kernel(one_variable, name="forward")
+    again = raised_from_text(text, "forward", tmp_path)
+    assert _ir.digest(again.walk) == _ir.digest(one_variable.walk)
+
+
+# A written loop that leaves early is a counted `for` holding one `if (condition) break;`: raised again it
+# has the digest of the loop it was written from, and built natively it runs as hawk does.
+
+
+@hawk.kernel
+def top_exit(x: S, count: S, out: OUT):
+    total = 0.0
+    term = 1.0
+    for n in range(CAP):
+        if n >= count:
+            break
+        term = term * x
+        total = total + term * (n + 1.0)
+    out = total
+
+
+@hawk.kernel
+def mid_exit(x: S, limit: S, out: OUT):
+    total = 0.0
+    term = 1.0
+    late = 0.0
+    for n in range(CAP):
+        term = term * x
+        total = total + term
+        if total > limit:
+            break
+        late = late + total * (n + 1.0)
+    out = total + 0.5 * late
+
+
+@hawk.kernel
+def inner_exit(x: S, count: S, out: OUT):
+    total = 0.0
+    for n in range(CAP):
+        if n >= count:
+            break
+        row = 0.0
+        for k in range(CAP):
+            row = row + x * (k + 1.0)
+            if k >= n:
+                break
+            row = row + 0.5
+        total = total + row
+    out = total
+
+
+def top_exit_reference(x, count):
+    """``(value, d/dx, scale)`` of ``sum_n (n + 1) x**(n + 1)`` over the turns before ``n >= count``, in closed form."""
+    turns = range(_turns(count))
+    value = sum((n + 1) * x ** (n + 1) for n in turns)
+    slope = sum((n + 1) ** 2 * x**n for n in turns)
+    return value, slope, value + slope
+
+
+def mid_exit_reference(x, limit):
+    """``(value, d/dx, scale)``: the powers ``x**(n + 1)`` add up until their sum passes ``limit``.
+
+    On the turn that passes it the later statement is skipped: the rest ``late`` adds ``total * (n + 1)`` only on the
+    turns before it. The sums are written with their closed-form terms, not by the recurrence of the kernel.
+    """
+    late = dlate = 0.0
+    for n in range(CAP):
+        total = sum(x ** (j + 1) for j in range(n + 1))
+        dtotal = sum((j + 1) * x**j for j in range(n + 1))
+        if total > limit:
+            break
+        late += total * (n + 1)
+        dlate += dtotal * (n + 1)
+    value, slope = total + 0.5 * late, dtotal + 0.5 * dlate
+    return value, slope, total + 0.5 * late + dtotal + 0.5 * dlate
+
+
+def inner_exit_reference(x, count):
+    """``(value, d/dx, scale)``: turn ``n`` of the outer loop adds ``x (n + 1)(n + 2) / 2 + n / 2``."""
+    turns = range(_turns(count))
+    value = sum(x * (n + 1) * (n + 2) / 2 + n / 2 for n in turns)
+    slope = sum((n + 1) * (n + 2) / 2 for n in turns)
+    return value, slope, value + slope
+
+
+# name: kernel, reference, the planes of a sample; the samples stay clear of a value at which an exit changes
+EXIT_CASES = {
+    "top_exit": (
+        top_exit,
+        top_exit_reference,
+        ("x", "count"),
+        [(0.9, 0.0), (0.8, 1.0), (1.1, 2.5), (0.7, 5.0), (1.2, 7.0)],
+    ),
+    "mid_exit": (
+        mid_exit,
+        mid_exit_reference,
+        ("x", "limit"),
+        [(0.9, 0.5), (0.9, 1.7), (0.9, 2.45), (1.1, 3.0), (0.5, 9.0)],
+    ),
+    "inner_exit": (
+        inner_exit,
+        inner_exit_reference,
+        ("x", "count"),
+        [(0.9, 0.0), (0.8, 1.0), (1.1, 2.5), (0.7, 5.0), (1.2, 7.0)],
+    ),
+}
+EXIT_ROWS = [(name, direction) for name in EXIT_CASES for direction in ("primal", "jvp")]
+
+
+@pytest.mark.parametrize("name,direction", EXIT_ROWS, ids=[f"{n}-{d}" for n, d in EXIT_ROWS])
+def test_a_loop_that_leaves_early_is_written_raised_to_its_digest_and_run_natively(name, direction, tmp_path):
+    kernel, reference, planes, samples = EXIT_CASES[name]
+    forward = direction == "jvp"
+    derived = jvp(kernel, wrt=("x",)) if forward else kernel
+    text = hawk.write_kernel(derived, name="written")
+    assert re.search(r"if \([^\n]*\) break;", text), text
+    twin = hawk.Kernel("written", derived) if forward else kernel
+    again = raised_from_text(text, "written", tmp_path)
+    assert _ir.digest(again.walk) == _ir.digest(twin.walk)
+
+    lanes = len(samples)
+    columns = {plane: np.array([point[i] for point in samples]) for i, plane in enumerate(planes)}
+    if forward:
+        columns["dot_x"] = np.ones(lanes)
+    sinks = derived if forward else kernel.sinks
+    plane = "dot_out" if forward else "out"
+    assert [p for role, p, _ in signature(text, "written") if role == "out"] == [plane]
+    native = run_lanes(text, "written", columns, lanes, tmp_path)[plane]
+    for lane, point in enumerate(samples):
+        env = {**{p: float(columns[p][lane]) for p in columns}}
+        hawk_run = float(evaluate(sinks, env)[plane])
+        value, slope, scale = reference(*point)
+        want = slope if forward else value
+        # every turn rounds a few operations of terms at most the scale of the sum: 12 operations a turn
+        bound = rounding_bound(12 * CAP, scale)
+        assert abs(native[lane] - hawk_run) <= bound, (point, native[lane], hawk_run)
+        assert abs(hawk_run - want) <= bound, (point, hawk_run, want)

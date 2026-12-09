@@ -348,8 +348,8 @@ PINNED = {
     "k_param/vjp": "4f172b6eb19ba98241188c50080c43b3ac8a80253308f054c9764581632c6f19",
     "k_const_cmp/jvp": "b2c72d9d6f3b433e10f9d6ef8c92598f194f2e0f700461d5be87c57485ace876",
     "k_const_cmp/vjp": "5aa1c4f38456c77c1da5441518f1eaf62628bd11109c56993881aa78318fdb88",
-    # these two lost the loop's self-move of an unchanged carry (`const n = v; v = n;`): nothing else differs
-    "k_loop_carried/jvp": "bda978f19ee1303c9219f553719d1220b9ed0c22619080fe4139be624bc396b8",
+    # these two lost the loop's self-move of an unchanged carry (`const n = v; v = n;`): nothing else differs; the forward one also has no tangent carry for the position `xs`, which no differentiated input reaches
+    "k_loop_carried/jvp": "03c7be9fe746c46a40a68534e743ded352979f4b35d3d6d297c4f2b53e248d37",
     "k_loop_carried/vjp": "6e6292cacca44fef5ca05f14ac07314b909067e4405698ed55044eae6f625d87",
     "k_loop_sum/jvp": "a29cc373d502c37ae729cde8bd5fbf51fbd9fa71d8474682783e3d1d156c9443",
     "k_loop_sum/vjp": "5a37e189898cb3ed07286deb690ac0e11a6b53a74b2acae2035a86256499ce6e",

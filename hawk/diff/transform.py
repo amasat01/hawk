@@ -919,10 +919,9 @@ def _jvp(
         if _ir.is_a(node, "loop_value"):
             loop, slot = _ir.loop_value_of(node)
             augmented = loop_tangent.get(key(loop))
-            if augmented is not None:
-                tangent[key(node)] = _ir.loop_value(
-                    augmented, len(loop.field_nodes("carries")) + slot
-                )
+            got = None if augmented is None else augmented.tangent_value(slot)
+            if got is not None:
+                tangent[key(node)] = got
             continue
         if _ir.is_a(node, "call"):
             supplied = [tangent.get(key(c)) for c in node.operands]

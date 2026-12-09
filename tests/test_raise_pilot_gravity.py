@@ -89,24 +89,17 @@ def _operations(text: str) -> int:
     return len(re.findall(r" [-+*/] ", body)) + len(re.findall(r"math::\w+\(", body))
 
 
-def _written(kernel: Kernel, folder: pathlib.Path, derive=jvp, settled: bool = False):
+def _written(kernel: Kernel, folder: pathlib.Path, derive=jvp):
     """The forward derivative with respect to the position (made by ``derive``), its written text, and the check of the text raised again.
 
-    The text raises to the digest of the derivative. ``settled`` is for a kernel whose own text does not raise to its digest
-    (the loops that leave early, here the pilot's own primal does not): the text must then raise, and what it raises to must
-    write back to a text that raises and writes back to itself.
+    The text raises to the digest of the derivative.
     """
     derived = derive(kernel, wrt=("position",))
     text = hawk.write_kernel(derived, name="forward")
     again = raised_from_text(text, "forward", folder)
     # a step derivative is a kernel already; the derivative of one launch is a set of sinks
     twin = derived if isinstance(derived, Kernel) else Kernel("forward", derived)
-    if settled:
-        rewritten = hawk.write_kernel(again, name="forward")
-        raised_twice = raised_from_text(rewritten, "forward", folder)
-        assert hawk.write_kernel(raised_twice, name="forward") == rewritten
-    else:
-        assert _ir.digest(again.walk) == _ir.digest(twin.walk)
+    assert _ir.digest(again.walk) == _ir.digest(twin.walk)
     return twin, text
 
 
@@ -130,10 +123,10 @@ def _truncation(factor: float) -> float:
 
 
 def _check_row(
-    kernel, inputs, shift, folder, truncation, central, closed=None, derive=jvp, settled=False
+    kernel, inputs, shift, folder, truncation, central, closed=None, derive=jvp
 ):
     """The three checks of one row; ``central(shifted)`` is the independent primal, ``closed`` an independent derivative."""
-    derived, text = _written(kernel, folder, derive, settled)
+    derived, text = _written(kernel, folder, derive)
     native = run_lanes(
         text, "forward", {**inputs, "dot_acceleration": np.zeros((3, N))}, N, folder
     )
@@ -366,7 +359,7 @@ def test_the_forward_derivative_of_harmonic_gravity_with_both_loops_leaving_earl
     # Reference: central differences of the spherical sum truncated to the loaded degree and order. The terms of
     # degree n are 1e-3 / n^2 of the point mass at most per standard deviation, so the sum over n = 2..8 of
     # (n + 1)(n + 2)(n + 3) / n^2 = 99 keeps the factor of the truncation bound under the 2 of the degree-4 row.
-    _check_row(kernel, inputs, shift, tmp_path, _truncation(2.0), primal, settled=True)
+    _check_row(kernel, inputs, shift, tmp_path, _truncation(2.0), primal)
 
 
 @pytest.mark.parametrize("degree, order", [(8, 8), (5, 3), (0, 0)])
@@ -391,15 +384,3 @@ def test_the_reverse_derivative_with_both_loops_leaving_early_is_the_transpose_o
     )
     scale = float(np.sum(np.abs(bar * pushed)))
     assert abs(float(np.sum(bar * pushed)) - float(np.sum(pulled * shift))) <= 1e-12 * scale
-
-
-@pytest.mark.xfail(
-    strict=True,
-    reason="the written text of a kernel whose two loops leave early raises to another digest once, then is stable",
-)
-def test_the_written_derivative_with_both_loops_leaving_early_raises_to_its_digest(tmp_path):
-    """The strict form of the first check, which every other row of this file passes: the written text raises to the
-    digest of the derivative it was written from. It fails today for this one kernel; this test turns green, and so
-    fails as an unexpected pass, the day the writer and the reader agree, and ``settled`` then goes."""
-    kernel = _raised("harmonicGravityBounded", ["PILOT_MAX_DEGREE=8"])
-    _written(kernel, tmp_path)

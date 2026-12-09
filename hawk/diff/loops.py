@@ -62,7 +62,7 @@ from typing import Any
 
 from .. import _ir
 from ..errors import HawkError
-from .functions import call_adjoints, call_tangent
+from .functions import FLOATS, call_adjoints, call_tangent
 from ..trace.value import dispatch_node, dispatch_strategy
 from . import rules
 from .tape import _carry
@@ -772,40 +772,59 @@ def _bar_name(target: Any, j: int) -> str:
 # forward mode
 
 
+@dataclass(frozen=True)
+class AugmentedLoop:
+    """The forward-mode twin of a lowered ``for``: the loop carrying the primal slots and, after them, a tangent for
+    each primal slot whose tangent is not structurally zero."""
+
+    loop: Any
+    #: for each primal slot ``j``, the slot of ``loop`` carrying its tangent, ``None`` when that tangent is zero
+    slots: tuple
+
+    def tangent_value(self, slot: int) -> Any:
+        """The tangent of the result in primal slot ``slot``, or ``None`` when it is structurally zero."""
+        at = self.slots[slot]
+        return None if at is None else _ir.loop_value(self.loop, at)
+
+
 def _tape_tangent(node: Any, augmented_of) -> Any:
     """The tangent of one ``TapeRead`` — the rule
     that makes forward-over-reverse work through a recurrence.
 
     A reverse loop over a recurrence reads the forward loop's carried value
     at iteration ``k`` from that loop's tape; its tangent is the same row
-    of the forward loop's augmented twin, whose slot ``m + j`` IS the
-    tangent of slot ``j``: ``TapeRead(F, j, k)``'s tangent is
-    ``TapeRead(F', m + j, k)``.
+    of the forward loop's augmented twin, in the slot that carries the
+    tangent of slot ``j``.
 
     ``augmented_of`` returns ``None`` when the forward loop carries no
     tangent at all, meaning the taped value's tangent is genuinely absent
-    rather than zero."""
+    rather than zero; a slot of the twin with no tangent slot is a zero."""
     if augmented_of is None:
         raise HawkError(
             "a lowered loop's TAPE was read inside a body being differentiated "
             "forwards, but this transform supplied no augmented-loop lookup: "
             "forward-over-reverse needs the AUGMENTED twin of the taped forward "
-            "loop, whose slot m+j carries the tangent of slot j"
+            "loop, which carries the tangent of the taped slot"
         )
     owner, index = node.operands
     augmented = augmented_of(owner)
     if augmented is None:
         return None
-    return _tape_read(augmented, owner.field_int("carry_count") + node.field_int("slot"), index)
+    at = augmented.slots[node.field_int("slot")]
+    return None if at is None else _tape_read(augmented.loop, at, index)
 
 
-def forward_loop(loop: Any, tangent_of, name, augmented_of=None, jump=None, alt=None) -> Any:
+def forward_loop(loop: Any, tangent_of, name, augmented_of=None, jump=None, alt=None) -> AugmentedLoop:
     """The forward-mode derivative of one lowered ``for``: one loop carrying
-    the primal slots and their tangents side by side.
+    the primal slots and the tangents side by side.
 
     ``tangent_of(node)`` returns the tangent of a value outside the loop,
-    or ``None``; the result is the augmented loop, whose slot ``m + j`` is
-    the tangent of the primal loop's slot ``j``. ``augmented_of(loop)``
+    or ``None`` (a structural zero); the result is the :class:`AugmentedLoop`.
+    A carried value gets a tangent slot only when it is ACTIVE: real, and
+    its start has a tangent or its update reads a tangent (a differentiated
+    input, an active carry of this loop or of an enclosing one). The other
+    carries have the structural zero as tangent wherever they are read,
+    which folds away at trace time as outside a loop; ``augmented_of(loop)``
     returns the augmented twin of another loop this one's body reads a
     tape of, or ``None`` — needed only for forward-over-reverse (see
     :func:`_tape_tangent`).
@@ -834,138 +853,165 @@ def forward_loop(loop: Any, tangent_of, name, augmented_of=None, jump=None, alt=
     # slots, so the primal half of the body needs no substitution and stays
     # structurally shared with the loop it mirrors.
     carries = _carries(loop)
-    dots = tuple(
-        _loop_carry(
-            loop, m + j, f"dot_{_clean(carries[j].field_text('name'))}", _ir.type_of(carries[j])
-        )
-        for j in range(m)
-    )
     body = tuple(loop.field_nodes("nexts"))
     extra = _ir.exit_kwargs(loop)
     exits = tuple(extra["exit_values"])
-    tangent: dict = {}
-    for j in range(m):
-        tangent[carries[j]] = dots[j]
-    for operand in loop.operands:
-        got = tangent_of(operand)
-        if got is not None:
-            tangent[operand] = got
     stop = set(loop.operands) | {index} | set(carries)
     plan = None if jump is None else jump.body(loop, body + exits)
+    start_tangents = [tangent_of(c) for c in _inits(loop)]
+    real = [_ir.type_of(c).dtype in FLOATS for c in carries]
 
-    def t(c: Any) -> Any:
-        return tangent.get(c)
-
-    nested: dict = {}
-    #: A result of a nested loop as the body reads it, and the same slot of that loop's twin.
-    twin_values: dict = {}
-    derived: dict = {}  # the functions this body's calls were derived into, one each
-
-    def twin(lp):
-        """The augmented twin of a loop this body reads the tape of: a loop NESTED in
-        the body is augmented here, any other one is the caller's."""
-        if lp in nested:
-            return nested[lp]
-        return None if augmented_of is None else augmented_of(lp)
-
-    for node in _post_order(body + exits, stop):
-        if _ir.is_a(node, "loop") and node not in stop:
-            # a NESTED loop: its augmented twin carries the inner tangents; this
-            # body's tangent of one of its results is the twin's slot m + j
-            if plan is not None:
-                raise HawkError(
-                    f"the nested loop over {_index_name(node)!r} of a `jump=` kernel "
-                    "differentiated FORWARD: the switching comparisons of the plan "
-                    "are not applied through a nested loop; this is not built"
-                )
-            nested[node] = forward_loop(node, t, None, twin)
-            continue
-        if _ir.is_a(node, "loop_value") and node.operands[0] in nested:
-            owner, slot = _ir.loop_value_of(node)
-            tangent[node] = _ir.loop_value(nested[owner], owner.field_int("carry_count") + slot)
-            twin_values[node] = _ir.loop_value(nested[owner], slot)
-            continue
-        if _ir.is_a(node, *_TERMINALS) or node in stop:
-            continue
-        if plan is not None:
-            handled, got = plan.apply_jvp(node, t, lambda n: rules.rule_of(n).jvp(n, t))
+    def trace(active: tuple) -> tuple:
+        """One walk of the body with a tangent carry for each slot of ``active``: the tangent table, the
+        nested loops' twins and the nested results as read from their twins."""
+        dots = {
+            j: _loop_carry(
+                loop, m + rank, f"dot_{_clean(carries[j].field_text('name'))}", _ir.type_of(carries[j])
+            )
+            for rank, j in enumerate(active)
+        }
+        tangent: dict = {carries[j]: dot for j, dot in dots.items()}
+        for operand in loop.operands:
+            got = tangent_of(operand)
             if got is not None:
-                tangent[node] = got
-            if handled:
+                tangent[operand] = got
+
+        def t(c: Any) -> Any:
+            return tangent.get(c)
+
+        nested: dict = {}
+        #: A result of a nested loop as the body reads it, and the same slot of that loop's twin.
+        twin_values: dict = {}
+        derived: dict = {}  # the functions this body's calls were derived into, one each
+
+        def twin(lp):
+            """The augmented twin of a loop this body reads the tape of: a loop NESTED in
+            the body is augmented here, any other one is the caller's."""
+            if lp in nested:
+                return nested[lp]
+            return None if augmented_of is None else augmented_of(lp)
+
+        for node in _post_order(body + exits, stop):
+            if _ir.is_a(node, "loop") and node not in stop:
+                # a NESTED loop: its augmented twin carries the inner tangents; this
+                # body's tangent of one of its results is the twin's slot m + j
+                if plan is not None:
+                    raise HawkError(
+                        f"the nested loop over {_index_name(node)!r} of a `jump=` kernel "
+                        "differentiated FORWARD: the switching comparisons of the plan "
+                        "are not applied through a nested loop; this is not built"
+                    )
+                nested[node] = forward_loop(node, t, None, twin)
                 continue
-        if _ir.is_a(node, "at"):
-            plane, *indices = node.operands
-            plane_tangent = tangent.get(plane)
-            if plane_tangent is not None:
-                tangent[node] = _ir.make_node(
-                    "At", _ir.type_of(node), [plane_tangent, *indices], edge=node.field_text("edge")
+            if _ir.is_a(node, "loop_value") and node.operands[0] in nested:
+                owner, slot = _ir.loop_value_of(node)
+                got = nested[owner].tangent_value(slot)
+                if got is not None:
+                    tangent[node] = got
+                twin_values[node] = _ir.loop_value(nested[owner].loop, slot)
+                continue
+            if _ir.is_a(node, *_TERMINALS) or node in stop:
+                continue
+            if plan is not None:
+                handled, got = plan.apply_jvp(node, t, lambda n: rules.rule_of(n).jvp(n, t))
+                if got is not None:
+                    tangent[node] = got
+                if handled:
+                    continue
+            if _ir.is_a(node, "at"):
+                plane, *indices = node.operands
+                plane_tangent = tangent.get(plane)
+                if plane_tangent is not None:
+                    tangent[node] = _ir.make_node(
+                        "At", _ir.type_of(node), [plane_tangent, *indices], edge=node.field_text("edge")
+                    )
+                continue
+            if _ir.is_a(node, "tape_read"):
+                owner = node.operands[0]
+                got = _tape_tangent(
+                    node, twin if (owner in nested or augmented_of is not None) else None
                 )
-            continue
-        if _ir.is_a(node, "tape_read"):
-            owner = node.operands[0]
-            got = _tape_tangent(
-                node, twin if (owner in nested or augmented_of is not None) else None
-            )
-            if got is not None:
-                tangent[node] = got
-            continue
-        if _ir.is_a(node, "loop_value"):  # pragma: no cover - structurally dead
-            # Loop-invariant projections are cut from the body by the loop's
-            # boundary computation; reaching one here means that
-            # computation and this traversal disagree.
-            raise HawkError(
-                f"the loop over {_index_name(loop)!r} reads another loop's result "
-                "as a BODY node rather than as a boundary operand — the boundary "
-                "computation and the forward traversal disagree"
-            )
-        if _ir.is_a(node, "call"):
-            supplied = [tangent.get(c) for c in node.operands]
-            if any(s is not None for s in supplied):
-                tangent[node] = call_tangent(node, supplied, derived)
-            continue
-        if _ir.is_a(node, "dispatch"):
-            # the straight-line rule (hawk.diff.transform.jvp): the same
-            # selector picks among the branch tangents, a tangent-free
-            # branch contributing the structural zero
-            selector, *branches = node.operands
-            branch_tangents = [tangent.get(b) for b in branches]
-            if any(s is not None for s in branch_tangents):
-                filled = [
-                    s if s is not None else _ir.zero_like(b.ctx, _ir.type_of(b))
-                    for s, b in zip(branch_tangents, branches)
-                ]
-                tangent[node] = dispatch_node(
-                    selector, filled, dispatch_strategy(node), _ir.type_of(node)
+                if got is not None:
+                    tangent[node] = got
+                continue
+            if _ir.is_a(node, "loop_value"):  # pragma: no cover - structurally dead
+                # Loop-invariant projections are cut from the body by the loop's
+                # boundary computation; reaching one here means that
+                # computation and this traversal disagree.
+                raise HawkError(
+                    f"the loop over {_index_name(loop)!r} reads another loop's result "
+                    "as a BODY node rather than as a boundary operand — the boundary "
+                    "computation and the forward traversal disagree"
                 )
-            continue
-        if any(tangent.get(c) is not None for c in node.operands):
-            got = rules.rule_of(node).jvp(node, lambda c: tangent.get(c))
-            if got is not None:
-                tangent[node] = got
-    inits = tuple(_inits(loop)) + tuple(
-        _seed_or_zero(tangent_of(_inits(loop)[j]), carries[j]) for j in range(m)
-    )
-    dot_nexts = tuple(_seed_or_zero(tangent.get(body[j]), carries[j]) for j in range(m))
+            if _ir.is_a(node, "call"):
+                supplied = [tangent.get(c) for c in node.operands]
+                if any(s is not None for s in supplied):
+                    tangent[node] = call_tangent(node, supplied, derived)
+                continue
+            if _ir.is_a(node, "dispatch"):
+                # the straight-line rule (hawk.diff.transform.jvp): the same
+                # selector picks among the branch tangents, a tangent-free
+                # branch contributing the structural zero
+                selector, *branches = node.operands
+                branch_tangents = [tangent.get(b) for b in branches]
+                if any(s is not None for s in branch_tangents):
+                    filled = [
+                        s if s is not None else _ir.zero_like(b.ctx, _ir.type_of(b))
+                        for s, b in zip(branch_tangents, branches)
+                    ]
+                    tangent[node] = dispatch_node(
+                        selector, filled, dispatch_strategy(node), _ir.type_of(node)
+                    )
+                continue
+            if any(tangent.get(c) is not None for c in node.operands):
+                got = rules.rule_of(node).jvp(node, lambda c: tangent.get(c))
+                if got is not None:
+                    tangent[node] = got
+        return dots, tangent, nested, twin_values, t
+
+    # The active slots are the least fixed point of "its start or its update has a tangent": a slot joins
+    # when the walk with the current set gives it one, and a joined slot can wake others, so walk until
+    # a walk adds none. That last walk already carries exactly the final set.
+    def leaves(j: int) -> tuple:
+        """The values slot ``j`` takes: its next value and, for a loop that leaves early, its exit value."""
+        return (body[j], exits[j]) if exits else (body[j],)
+
+    active = tuple(j for j in range(m) if real[j] and start_tangents[j] is not None)
+    while True:
+        dots, tangent, nested, twin_values, t = trace(active)
+        grown = tuple(
+            j
+            for j in range(m)
+            if real[j]
+            and (j in dots or any(tangent.get(v) is not None for v in leaves(j)))
+        )
+        if grown == active:
+            break
+        active = grown
+    slots = tuple(m + active.index(j) if j in dots else None for j in range(m))
+    dot_carries = tuple(dots.values())
+    inits = tuple(_inits(loop)) + tuple(_seed_or_zero(start_tangents[j], carries[j]) for j in active)
+    dot_nexts = tuple(_seed_or_zero(tangent.get(body[j]), carries[j]) for j in active)
     nexts = tuple(body) + dot_nexts
     if extra["exit_cond"] is not None:
         # The augmented loop leaves where the primal does, over the same
         # condition, so tangents are carried along exactly the iterations
         # the sample ran.
         dot_exits = tuple(
-            dot_nexts[j]
+            dot_next
             if exits[j] == body[j]
             else _seed_or_zero(tangent.get(exits[j]), carries[j])
-            for j in range(m)
+            for j, dot_next in zip(active, dot_nexts)
         )
         extra["exit_values"] = exits + dot_exits
     if alt is not None and alt.affects(loop):
         from .altpath import Parts
 
-        return alt.joint(
+        joint = alt.joint(
             loop,
             Parts(
                 carries,
-                dots,
+                dot_carries,
                 tuple(inits),
                 body,
                 dot_nexts,
@@ -974,6 +1020,7 @@ def forward_loop(loop: Any, tangent_of, name, augmented_of=None, jump=None, alt=
                 t,
             ),
         )
+        return AugmentedLoop(joint, slots)
     n_next, n_exit = len(nexts), len(extra["exit_values"])
     exits_now = tuple(extra["exit_values"])
     roots = (*nexts, *exits_now, *([extra["exit_cond"]] if n_exit else []))
@@ -985,4 +1032,5 @@ def forward_loop(loop: Any, tangent_of, name, augmented_of=None, jump=None, alt=
     nexts = rooted[:n_next]
     if n_exit:
         extra.update(exit_values=rooted[n_next : n_next + n_exit], exit_cond=rooted[-1])
-    return _ir.loop(index, carries + dots, inits, nexts, **_bounds(loop), **extra)
+    built = _ir.loop(index, carries + dot_carries, inits, nexts, **_bounds(loop), **extra)
+    return AugmentedLoop(built, slots)

@@ -13,6 +13,8 @@ reverse, ``jump=``."""
 
 from __future__ import annotations
 
+import re
+
 import numpy as np
 from conftest import declared
 import pytest
@@ -20,7 +22,9 @@ from _eval import evaluate
 
 import hawk
 import hawk.math as m
+from hawk import _ir
 from hawk.diff import jvp, vjp
+from hawk.trace.kernel import Kernel
 from hawk.errors import HawkError
 
 S = hawk.Scalar
@@ -289,3 +293,71 @@ def test_the_compiled_host_kernels_equal_the_twin(tmp_path_factory, cache_dir):
         np.testing.assert_allclose([bx[s], bg[s]], [want["bar_x"], want["bar_g"]], rtol=1e-12, atol=1e-13)
         wf = evaluate(fwd, {**env, "dot_x": dx[s], "dot_g": dg[s]})
         np.testing.assert_allclose(dout[s], wf["dot_out"], rtol=1e-12, atol=1e-13)
+
+
+@hawk.kernel
+def counters_in_one_loop(x: S, out: OUT):
+    turns = 0
+    level = 0.0
+    acc = 1.0
+    for _n in range(4):
+        turns = turns + 1
+        level = level + 1.5
+        acc = acc * x + level
+    out = acc + level + turns
+
+
+@hawk.kernel
+def counters_in_nested_loops(x: S, out: OUT):
+    turns = 0
+    level = 0.0
+    acc = 1.0
+    for _n in range(3):
+        inner_turns = 0
+        inner_level = 0.0
+        for _k in range(3):
+            inner_turns = inner_turns + 1
+            inner_level = inner_level + 0.5
+            acc = acc * x + inner_level
+        turns = turns + inner_turns
+        level = level + inner_level
+    out = acc + level + turns
+
+
+@hawk.kernel
+def counters_in_nested_loops_that_leave(x: S, count: S, out: OUT):
+    turns = 0
+    level = 0.0
+    acc = 1.0
+    for n in range(4):
+        if n >= count:
+            break
+        inner_turns = 0
+        inner_level = 0.0
+        for k in range(4):
+            if k >= count:
+                break
+            inner_turns = inner_turns + 1
+            inner_level = inner_level + 0.5
+            acc = acc * x + inner_level
+        turns = turns + inner_turns
+        level = level + inner_level
+    out = acc + level + turns
+
+
+@pytest.mark.parametrize(
+    ("kernel", "loops"),
+    [
+        (counters_in_one_loop, 1),
+        (counters_in_nested_loops, 2),
+        (counters_in_nested_loops_that_leave, 2),
+    ],
+)
+def test_the_forward_derivative_of_a_loop_carries_a_tangent_only_for_carried_values_that_depend_on_a_differentiated_input(
+    kernel, loops
+):
+    """Only ``acc`` reads ``x``: the integer counters and the real counters with a constant step carry no tangent."""
+    derived = Kernel("derivative", jvp(kernel, wrt=("x",)))
+    carries = _ir.dump_text(_ir.walk_order(derived.walk)).splitlines()
+    names = [re.search(r"'name', '(\w+)'", line)[1] for line in carries if "|LoopCarry|" in line]
+    assert sorted(n for n in names if n.startswith("dot_")) == ["dot_acc"] * loops
