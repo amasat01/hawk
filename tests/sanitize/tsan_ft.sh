@@ -64,11 +64,17 @@ ln -sf "$(command -v "$CC")" "$work/bin/clang"
 nm_tool="$(command -v llvm-nm || ls /usr/lib/llvm-*/bin/llvm-nm | tail -n 1)"
 cd "$aerie"
 rm -rf dist/wheels
-# The cuda library of the repository is not under test here (no device, and its objects are not instrumented): HAWK_DEVICE_COMPILER=nvrtc
-# makes its build leave the device runtime out (the rule in backends/cuda/build.rs), so nvcc, which the ft rows use later for their
-# compile-only bundles, is not asked to build the door with this job's TSan compiler as its host compiler.
+# The cuda library of the repository is not under test here (no device, and its objects are not instrumented): the gate runs on a
+# machine without a device toolkit, as the repository's own CI does, so the library is built without the device runtime (the rule
+# in backends/cuda/build.rs) and its tests expect the absent-tool answer. nvcc, which the ft rows use later for their compile-only
+# bundles, is not asked to build the door with this job's TSan compiler as its host compiler.
+gate_path=""
+IFS=: read -r -a path_dirs <<< "$work/bin:$PATH"
+for dir in "${path_dirs[@]}"; do
+    [ -x "$dir/nvcc" ] || gate_path="${gate_path:+$gate_path:}$dir"
+done
 set +e
-PATH="$work/bin:$PATH" NM="$nm_tool" PYTHON="$venv_py" AERIE_SANITIZE=thread HAWK_DEVICE_COMPILER=nvrtc \
+env -u HAWK_NVCC PATH="$gate_path" NM="$nm_tool" PYTHON="$venv_py" AERIE_SANITIZE=thread \
     AERIE_AETHER_SRC="$HAWK_AETHER_INCLUDE" AERIE_EAGLE_SRC="$HAWK_EAGLE_INCLUDE" \
     TSAN_OPTIONS="suppressions=$work/all.supp second_deadlock_stack=1 log_path=$work/reports/binding" \
     sh ci/gate.sh binding
