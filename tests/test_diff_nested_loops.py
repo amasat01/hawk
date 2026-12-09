@@ -8,7 +8,7 @@ history in a local tape of the inner trip count; forward carries the inner tange
 in the inner loop. Rows: central finite differences, the forward/reverse duality
 ``<bar, J t> == <J^T bar, t>``, a vector carry, a triple nest, an inner gather of an
 input that is not differentiated, an outer ``break``; and the shapes that stay
-refused BY NAME: an inner ``break``, an inner gather of a differentiated plane in
+refused BY NAME: an inner gather of a differentiated plane in
 reverse, ``jump=``."""
 
 from __future__ import annotations
@@ -208,23 +208,6 @@ def test_an_inner_gather_of_a_differentiated_plane_is_refused_in_reverse_by_name
 
 
 # -- the shapes that stay refused ----------------------------------------------
-
-
-@hawk.kernel
-def inner_break(x: S, out: OUT):
-    acc = x
-    for _r in range(3):
-        for _c in range(3):
-            acc = acc * 1.3
-            if acc > 2.0:
-                break
-    out = acc
-
-
-def test_an_inner_break_is_refused_by_name_in_both_directions():
-    for f in (vjp, jvp):
-        with pytest.raises(HawkError, match="nested `for` over '_c' with a `break`"):
-            f(inner_break, wrt=("x",))
 
 
 @hawk.kernel(jump=0.04)

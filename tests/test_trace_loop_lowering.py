@@ -434,7 +434,7 @@ def test_a_nested_loop_differentiates_where_it_used_to_be_refused():
     """Emission is fine, and so is the derivative: reverse recomputes the inner loop
     inside each reversed outer iteration (a local tape of the inner trip count),
     forward carries the inner tangents. Exactness rows: tests/test_diff_nested_loops.py;
-    what stays refused (an inner `break`, `jump=`, an inner gather of a differentiated
+    what stays refused (`jump=`, an inner gather of a differentiated
     plane in reverse) is named there."""
     @hawk.kernel
     def grid(x: hawk.Scalar, out: hawk.Mutable[hawk.Scalar]):

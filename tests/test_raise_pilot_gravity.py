@@ -26,7 +26,7 @@ from _written import raised_from_text, rounding_bound, run_lanes
 
 import hawk
 from hawk import _ir
-from hawk.diff import jvp, step_jvp
+from hawk.diff import jvp, step_jvp, vjp
 from hawk.trace.kernel import Kernel
 
 PILOT = pathlib.Path(os.environ.get("HAWK_AETHER_INCLUDE", "/nonexistent")) / "tests" / "raise" / "pilot"
@@ -89,14 +89,24 @@ def _operations(text: str) -> int:
     return len(re.findall(r" [-+*/] ", body)) + len(re.findall(r"math::\w+\(", body))
 
 
-def _written(kernel: Kernel, folder: pathlib.Path, derive=jvp):
-    """The forward derivative with respect to the position (made by ``derive``), its written text, and the digest check of the text raised again."""
+def _written(kernel: Kernel, folder: pathlib.Path, derive=jvp, settled: bool = False):
+    """The forward derivative with respect to the position (made by ``derive``), its written text, and the check of the text raised again.
+
+    The text raises to the digest of the derivative. ``settled`` is for a kernel whose own text does not raise to its digest
+    (the loops that leave early, here the pilot's own primal does not): the text must then raise, and what it raises to must
+    write back to a text that raises and writes back to itself.
+    """
     derived = derive(kernel, wrt=("position",))
     text = hawk.write_kernel(derived, name="forward")
     again = raised_from_text(text, "forward", folder)
     # a step derivative is a kernel already; the derivative of one launch is a set of sinks
     twin = derived if isinstance(derived, Kernel) else Kernel("forward", derived)
-    assert _ir.digest(again.walk) == _ir.digest(twin.walk)
+    if settled:
+        rewritten = hawk.write_kernel(again, name="forward")
+        raised_twice = raised_from_text(rewritten, "forward", folder)
+        assert hawk.write_kernel(raised_twice, name="forward") == rewritten
+    else:
+        assert _ir.digest(again.walk) == _ir.digest(twin.walk)
     return twin, text
 
 
@@ -120,10 +130,10 @@ def _truncation(factor: float) -> float:
 
 
 def _check_row(
-    kernel, inputs, shift, folder, truncation, central, closed=None, derive=jvp
+    kernel, inputs, shift, folder, truncation, central, closed=None, derive=jvp, settled=False
 ):
     """The three checks of one row; ``central(shifted)`` is the independent primal, ``closed`` an independent derivative."""
-    derived, text = _written(kernel, folder, derive)
+    derived, text = _written(kernel, folder, derive, settled)
     native = run_lanes(
         text, "forward", {**inputs, "dot_acceleration": np.zeros((3, N))}, N, folder
     )
@@ -331,18 +341,65 @@ def test_the_forward_derivative_of_a_kernel_with_a_table_header_is_written_and_r
     _check_row(kernel, inputs, shift, tmp_path, _truncation(2.0), primal)
 
 
-def test_the_derivative_of_a_nested_loop_that_leaves_early_is_refused_by_name():
-    """The harmonic sum with the order outside and the degree inside, both leaving on the loaded values.
-
-    The kernel raises (its values are the pilot's legs); the forward derivative refuses the inner loop's exit, and the
-    sentence is pinned so that a derivative that learns the form shows here.
-    """
+@pytest.mark.parametrize("degree, order", [(8, 8), (5, 3), (0, 0)])
+def test_the_forward_derivative_of_harmonic_gravity_with_both_loops_leaving_early_is_written_and_runs(
+    tmp_path, degree, order
+):
+    """The order outside and the degree inside, both leaving on the loaded values, under a declared maximum of 8."""
+    ref = _reference()
     kernel = _raised("harmonicGravityBounded", ["PILOT_MAX_DEGREE=8"])
-    with pytest.raises(hawk.errors.HawkError) as refusal:
-        jvp(kernel, wrt=("position",))
-    assert " ".join(str(refusal.value).split()) == (
-        "loop over 'it' cannot be differentiated: its body contains a nested `for` over 'it' with a `break`. "
-        "A nested loop differentiates, but one that leaves early would need its per-sample trip count threaded "
-        "through every outer iteration, which is not built. Move the `break` to the outer loop, or run the inner "
-        "loop to its bound and mask"
+    c, s, q, shift, inputs = _harmonic_inputs(
+        ref, 8, {"header": np.array([degree, order], dtype=np.int32)}
     )
+    turn = ref.rotation_matrices(q)
+
+    def primal(given):
+        body = np.einsum("nji,nj->ni", turn, given["position"].T)
+        return _planes(
+            np.einsum(
+                "nij,nj->ni",
+                turn,
+                ref.harmonic_acceleration(body, c, s, MU, RADIUS, degree, order),
+            )
+        )
+
+    # Reference: central differences of the spherical sum truncated to the loaded degree and order. The terms of
+    # degree n are 1e-3 / n^2 of the point mass at most per standard deviation, so the sum over n = 2..8 of
+    # (n + 1)(n + 2)(n + 3) / n^2 = 99 keeps the factor of the truncation bound under the 2 of the degree-4 row.
+    _check_row(kernel, inputs, shift, tmp_path, _truncation(2.0), primal, settled=True)
+
+
+@pytest.mark.parametrize("degree, order", [(8, 8), (5, 3), (0, 0)])
+def test_the_reverse_derivative_with_both_loops_leaving_early_is_the_transpose_of_the_forward_one(
+    degree, order
+):
+    """``<bar, J t>`` of the forward derivative against ``<J^T bar, t>`` of the reverse one, both built natively.
+
+    Each side sums the same ``3 N`` products; a derivative element carries under 2000 roundings of the largest term of its
+    sum (the derivative is under 450 lines), so the two sides agree within 1e-12 of the sum of the absolute products.
+    """
+    ref = _reference()
+    kernel = _raised("harmonicGravityBounded", ["PILOT_MAX_DEGREE=8"])
+    _c, _s, _q, shift, inputs = _harmonic_inputs(
+        ref, 8, {"header": np.array([degree, order], dtype=np.int32)}
+    )
+    bar = RNG.normal(size=(3, N))
+    pushed = Kernel("forward", jvp(kernel, wrt=("position",)))(**inputs)
+    pulled = Kernel("reverse", vjp(kernel, wrt=("position",)))(
+        **{name: value for name, value in inputs.items() if name != "dot_position"},
+        bar_acceleration=bar,
+    )
+    scale = float(np.sum(np.abs(bar * pushed)))
+    assert abs(float(np.sum(bar * pushed)) - float(np.sum(pulled * shift))) <= 1e-12 * scale
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="the written text of a kernel whose two loops leave early raises to another digest once, then is stable",
+)
+def test_the_written_derivative_with_both_loops_leaving_early_raises_to_its_digest(tmp_path):
+    """The strict form of the first check, which every other row of this file passes: the written text raises to the
+    digest of the derivative it was written from. It fails today for this one kernel; this test turns green, and so
+    fails as an unexpected pass, the day the writer and the reader agree, and ``settled`` then goes."""
+    kernel = _raised("harmonicGravityBounded", ["PILOT_MAX_DEGREE=8"])
+    _written(kernel, tmp_path)

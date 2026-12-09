@@ -26,6 +26,29 @@ carried value's adjoint depends on the carry itself:
 Forward mode needs no such split: one loop carries both the primal slots
 and their tangents side by side.
 
+A loop that leaves early (``if cond: break``) is differentiated by the same
+code. Its exit condition is part of the loop, so the forward twin leaves where
+the primal does and its tangents are carried along exactly the turns the
+sample ran. In reverse the sample's own trip count is read, not recorded in
+a plane: ``LoopCount`` of the loop, or the ``count`` of the derived loop, and
+the derived loop runs that many turns backwards over the tape of the carried
+values.
+
+A loop that leaves early INSIDE a loop that may leave early adds one
+quantity, the inner trip count of each outer turn of each sample. Nothing
+records it. The reverse of a nested loop is rebuilt inside the reversed outer
+turn (:func:`_nested_pullback`): the inner forward loop runs again from the
+values of that outer turn, which the outer tape holds, and the inner
+``LoopCount`` is the count of that rerun. So a sample pays the inner loop once
+more per outer turn and no memory proportional to the outer bound times the
+inner count: its memory is the outer tape (the outer bound times the outer
+carried slots) plus ONE inner tape (the inner bound times the inner carried
+slots), reused by every outer turn. Both bounds are the declared ones, so
+nothing is sized by a run-time value. In forward mode nothing is stored: the
+twin of the inner loop carries the primal slots beside the tangents, and the
+outer body reads the inner results from the twin, so the nested loop runs once
+per outer turn, not once for its values and once for its tangents.
+
 A loop neither class fits refuses by name — a :class:`~hawk.HawkError`
 naming the index variable and the reason — never a silent zero or a
 derivative taken as if the carry did not exist.
@@ -834,6 +857,8 @@ def forward_loop(loop: Any, tangent_of, name, augmented_of=None, jump=None, alt=
         return tangent.get(c)
 
     nested: dict = {}
+    #: A result of a nested loop as the body reads it, and the same slot of that loop's twin.
+    twin_values: dict = {}
     derived: dict = {}  # the functions this body's calls were derived into, one each
 
     def twin(lp):
@@ -858,6 +883,7 @@ def forward_loop(loop: Any, tangent_of, name, augmented_of=None, jump=None, alt=
         if _ir.is_a(node, "loop_value") and node.operands[0] in nested:
             owner, slot = _ir.loop_value_of(node)
             tangent[node] = _ir.loop_value(nested[owner], owner.field_int("carry_count") + slot)
+            twin_values[node] = _ir.loop_value(nested[owner], slot)
             continue
         if _ir.is_a(node, *_TERMINALS) or node in stop:
             continue
@@ -950,7 +976,12 @@ def forward_loop(loop: Any, tangent_of, name, augmented_of=None, jump=None, alt=
         )
     n_next, n_exit = len(nexts), len(extra["exit_values"])
     exits_now = tuple(extra["exit_values"])
-    rooted = _ir.slotwise((*nexts, *exits_now, *([extra["exit_cond"]] if n_exit else [])))
+    roots = (*nexts, *exits_now, *([extra["exit_cond"]] if n_exit else []))
+    if twin_values:
+        # the twin of a nested loop runs the primal slots too: reading them from it leaves one inner loop
+        # per outer iteration, not the primal loop beside its twin
+        roots = _ir.substitute(roots, twin_values)
+    rooted = _ir.slotwise(roots)
     nexts = rooted[:n_next]
     if n_exit:
         extra.update(exit_values=rooted[n_next : n_next + n_exit], exit_cond=rooted[-1])
