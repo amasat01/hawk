@@ -41,6 +41,33 @@ def dlpack_dtype(name: str) -> tuple:
     return _KINDS[parsed[1]], int(parsed[2])
 
 
+class Release:
+    """Frees the door handles in ``handles`` with ``free`` when called, or when the object that holds it is collected.
+
+    It is held by its owner alone, never by a registry: a graph's or runner's handles reach the host functions a caller wrote,
+    and a function that refers back to its graph would be kept alive for ever by a registry that holds the handles
+    (``weakref.finalize`` does). Held only by its owner, the cycle through the handles is collected and this runs then.
+    """
+
+    def __init__(self, free, handles: list) -> None:
+        """Free each of ``handles`` with ``free``, once."""
+        self._free = free
+        self._handles = handles
+        self.alive = True
+
+    def __call__(self) -> None:
+        """Free the handles now; a second call does nothing."""
+        if self.alive:
+            self.alive = False
+            for handle in self._handles:
+                self._free(handle)
+            self._handles.clear()
+
+    def __del__(self) -> None:
+        """Free the handles of an owner that was collected without being closed."""
+        self()
+
+
 class _Exported:
     """A plane the door made, as an object that exports DLPack: every ask gets an export of its own from the door, so the array
     can be described, wrapped and read any number of times. It holds the caller's reference of the plane and gives it back when

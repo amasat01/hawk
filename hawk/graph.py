@@ -18,7 +18,6 @@ the way out). Or by :meth:`Graph.builder`, which runs a function once and record
 
 from __future__ import annotations
 
-import weakref
 from dataclasses import dataclass, field
 from math import prod
 from types import MappingProxyType
@@ -267,13 +266,6 @@ def _cond_of(guard: SkipGuard, kind: int, arms: list, max_iters: int = 0) -> _Co
 
 
 # -- graphs ---------------------------------------------------------------------------------------------------------------- #
-def _release(door, handles: list) -> None:
-    """Free the graph handles in ``handles``."""
-    for handle in handles:
-        door.graph_free(handle)
-    handles.clear()
-
-
 class GraphPipeline:
     """A sequence of plan launches recorded once and replayed: ``add`` each :class:`~hawk.runtime.BoundPlan`, ``build``,
     then ``launch`` as often as needed.
@@ -632,7 +624,7 @@ class GraphPipeline:
         except BaseException:
             self._abandon()
             raise
-        self._finalizer = weakref.finalize(self, _release, self._door, self._handles)
+        self._finalizer = _place.Release(self._door.graph_free, self._handles)
         self._producers = _place.foreign(view for _plane, view in self._store.entries())
         return self
 
@@ -885,7 +877,7 @@ class Graph(GraphPipeline):
         graph = cls()
         graph._door, graph._store = door, PlaneStore(door)
         graph._handles.append(handle)
-        graph._finalizer = weakref.finalize(graph, _release, door, graph._handles)
+        graph._finalizer = _place.Release(door.graph_free, graph._handles)
         return graph
 
     def build(self, **options) -> Graph:

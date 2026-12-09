@@ -18,7 +18,6 @@ stop inside its stop step (:class:`Runner` ``t_stop`` and ``event_status``).
 from __future__ import annotations
 
 import time
-import weakref
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from types import MappingProxyType
@@ -219,13 +218,6 @@ def _difference(latest: dict, earlier: dict) -> dict:
     return {"finished": finished, "steps": latest["steps"], "mix": mix}
 
 
-def _release(door, handles: list) -> None:
-    """Free the runner handles in ``handles``."""
-    for handle in handles:
-        door.runner_free(handle)
-    handles.clear()
-
-
 class Runner:
     """A loop that runs bound plans until every sample is done or ``max_steps`` is reached: what :func:`until_done` returns.
 
@@ -287,7 +279,7 @@ class Runner:
         self._handle = through_door(self._door.runner_new, [bound.handle for bound in bounds], max_steps, **options)
         #: the handle in a list the finalizer frees without holding this object
         self._handles = [self._handle]
-        self._finalizer = weakref.finalize(self, _release, self._door, self._handles)
+        self._finalizer = _place.Release(self._door.runner_free, self._handles)
 
     def _check_open(self, verb: str) -> None:
         """Refuse ``verb`` on a runner that was closed: the library's handle is gone."""
