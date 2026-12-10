@@ -1,0 +1,219 @@
+{
+  "_about": "What hawk tests against, per upstream: its runtime dependency, the frameworks of its extras and the build tools its wheels need. Floors and tested latest come from pyproject.toml, ci/constraints.txt and the release workflow (see sources). The weekly job (tools/upstream_watch.py) reads PyPI and reports differences; it never changes this file.",
+  "upstreams": {
+    "numpy": {
+      "pypi": "numpy",
+      "floor": "2.2.5",
+      "tested_latest": null,
+      "wheel_tags": [
+        "cp312",
+        "cp313",
+        "cp314",
+        "cp314t",
+        "cp315",
+        "cp315t"
+      ],
+      "known_gaps": [],
+      "mechanisms": [
+        "array protocol",
+        "__dlpack__",
+        "ctypes data pointer"
+      ],
+      "changelog": "https://numpy.org/doc/stable/release.html",
+      "sources": "floor: pyproject.toml dependencies (numpy>=2.2.5); tags: the interpreters release.yml builds and tests; no exact version is pinned",
+      "unverified_gaps": {}
+    },
+    "cupy": {
+      "pypi": "cupy-cuda13x",
+      "floor": "14.0.0",
+      "tested_latest": null,
+      "wheel_tags": [
+        "cp312",
+        "cp313",
+        "cp314",
+        "cp314t",
+        "cp315",
+        "cp315t"
+      ],
+      "known_gaps": [
+        "cp315",
+        "cp315t"
+      ],
+      "mechanisms": [
+        "__cuda_array_interface__",
+        "__dlpack__",
+        "cuda stream protocol (Stream.from_external)",
+        "NVRTC kernel compile"
+      ],
+      "changelog": "https://github.com/cupy/cupy/releases",
+      "sources": "floor: pyproject.toml extra test-gpu (cupy-cuda12x>=14; the CUDA 13 build is cupy-cuda13x); no exact version is pinned; gaps: checked against PyPI on the day the manifest moved (cupy-cuda13x 14.2.0 ships no cp315 or cp315t wheel)",
+      "unverified_gaps": {}
+    },
+    "torch": {
+      "pypi": "torch",
+      "floor": "2.14.1",
+      "tested_latest": "2.14.1",
+      "wheel_tags": [
+        "cp312",
+        "cp313",
+        "cp314",
+        "cp314t",
+        "cp315",
+        "cp315t"
+      ],
+      "known_gaps": [],
+      "mechanisms": [
+        "__dlpack__",
+        "__cuda_array_interface__",
+        "torch.cuda.Stream raw handle",
+        "autograd.Function"
+      ],
+      "changelog": "https://github.com/pytorch/pytorch/releases",
+      "sources": "floor and tested: ci/constraints.txt (torch==2.14.1); no lower bound is declared, so the pinned version is the floor",
+      "unverified_gaps": {}
+    },
+    "jax": {
+      "pypi": "jaxlib",
+      "floor": "0.12.0",
+      "tested_latest": null,
+      "wheel_tags": [
+        "cp312",
+        "cp313",
+        "cp314",
+        "cp314t",
+        "cp315"
+      ],
+      "known_gaps": [],
+      "mechanisms": [
+        "XLA foreign-call interface (the launch handler)",
+        "__dlpack__",
+        "jit/vmap/scan invariance"
+      ],
+      "changelog": "https://docs.jax.dev/en/latest/changelog.html",
+      "sources": "floor: pyproject.toml extra jax (jax>=0.12.0); the PyPI name is jaxlib, the package that carries the wheels; tags: the Python 3.12 floor and the free-threaded 3.14 leg",
+      "unverified_gaps": {}
+    },
+    "warp": {
+      "pypi": "warp-lang",
+      "floor": "1.16.0",
+      "tested_latest": null,
+      "wheel_tags": [
+        "py3"
+      ],
+      "known_gaps": [],
+      "mechanisms": [
+        "__cuda_array_interface__",
+        "__dlpack__",
+        "wp.Stream external handle"
+      ],
+      "changelog": "https://github.com/NVIDIA/warp/blob/main/CHANGELOG.md",
+      "sources": "pyproject.toml extra docs names warp-lang without a bound, so the floor is the oldest version the notebooks were last run with",
+      "unverified_gaps": {}
+    },
+    "cuda-bindings": {
+      "pypi": "cuda-bindings",
+      "floor": "12.6",
+      "tested_latest": null,
+      "ceiling": "14",
+      "wheel_tags": [
+        "cp312",
+        "cp313",
+        "cp314",
+        "cp314t"
+      ],
+      "known_gaps": [],
+      "mechanisms": [
+        "driver API (cuModule, cuLaunchKernel, graphs)",
+        "NVRTC"
+      ],
+      "changelog": "https://nvidia.github.io/cuda-python/cuda-bindings/latest/release.html",
+      "sources": "floor and ceiling: pyproject.toml extras cuda12 (>=12.6,<13) and cuda13 (>=13,<14); no exact version is pinned",
+      "unverified_gaps": {}
+    },
+    "nanobind": {
+      "pypi": "nanobind",
+      "floor": "3.1",
+      "tested_latest": null,
+      "ceiling": "4",
+      "wheel_tags": [
+        "py3"
+      ],
+      "known_gaps": [],
+      "mechanisms": [
+        "extension modules on the stable ABI",
+        "free-threaded builds"
+      ],
+      "changelog": "https://nanobind.readthedocs.io/en/latest/changelog.html",
+      "sources": "pyproject.toml build requires (nanobind>=3.1,<4); no exact version is pinned",
+      "unverified_gaps": {}
+    },
+    "scikit-build-core": {
+      "pypi": "scikit-build-core",
+      "floor": "0.10",
+      "tested_latest": null,
+      "wheel_tags": [
+        "py3"
+      ],
+      "known_gaps": [],
+      "mechanisms": [
+        "CMake build backend",
+        "setuptools-scm metadata provider"
+      ],
+      "changelog": "https://scikit-build-core.readthedocs.io/en/latest/changelog.html",
+      "sources": "pyproject.toml build requires (scikit-build-core>=0.10); no exact version is pinned",
+      "unverified_gaps": {}
+    },
+    "setuptools-scm": {
+      "pypi": "setuptools-scm",
+      "floor": "8",
+      "tested_latest": null,
+      "wheel_tags": [
+        "py3"
+      ],
+      "known_gaps": [],
+      "mechanisms": [
+        "version from the newest v*.*.* tag"
+      ],
+      "changelog": "https://github.com/pypa/setuptools-scm/releases",
+      "sources": "pyproject.toml build requires (setuptools-scm>=8); no exact version is pinned",
+      "unverified_gaps": {}
+    },
+    "cibuildwheel": {
+      "pypi": "cibuildwheel",
+      "floor": "3.4.1",
+      "tested_latest": "4.3.3",
+      "ceiling": "5",
+      "wheel_tags": [
+        "py3"
+      ],
+      "known_gaps": [],
+      "mechanisms": [
+        "CIBW_BUILD identifiers cp312 to cp315 and the free-threaded cp314t / cp315t",
+        "manylinux images"
+      ],
+      "changelog": "https://cibuildwheel.pypa.io/en/stable/changelog/",
+      "sources": ".github/workflows/release.yml: v3.4.1 builds the interpreters through 3.14, v4.3.3 builds 3.15 and 3.15t",
+      "unverified_gaps": {}
+    },
+    "cpython": {
+      "pypi": null,
+      "floor": "3.12",
+      "tested_latest": "3.15",
+      "wheel_tags": [
+        "cp312",
+        "cp313",
+        "cp314",
+        "cp314t",
+        "cp315",
+        "cp315t"
+      ],
+      "known_gaps": [],
+      "mechanisms": [
+        "free-threaded build (3.14t, 3.15t)"
+      ],
+      "changelog": "https://docs.python.org/3/whatsnew/index.html",
+      "sources": "pyproject.toml requires-python (>=3.12) and the interpreters of release.yml (3.12 to 3.15, 3.14t, 3.15t); the weekly run takes the newest cpXY that numpy ships",
+      "unverified_gaps": {}
+    }
+  }
+}
