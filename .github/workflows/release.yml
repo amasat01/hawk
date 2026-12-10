@@ -292,6 +292,10 @@ jobs:
           gh run download "$RUN" --repo amasat01/aerie --pattern 'dist-*' --dir run-download
           mkdir backend-source
           mv run-download/*/*.whl backend-source/
+          # the fixture libraries of the same run, for the tests' loader rows
+          gh run download "$RUN" --repo amasat01/aerie --pattern 'aerie-fixtures-*' --dir fixtures-download
+          mkdir fixtures-source
+          mv fixtures-download/*/* fixtures-source/
       - id: resolve
         env:
           PROBE: ${{ steps.probe.outputs.probe }}
@@ -315,6 +319,12 @@ jobs:
           name: backend-source
           retention-days: 7
           path: backend-pinned/
+      - if: steps.probe.outputs.probe == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: fixtures-source
+          retention-days: 7
+          path: fixtures-source/
 
   # test-wheel-shard: the whole non-GPU suite against the wheel built above and the backends of the `backends` job, per
   # interpreter, in shards (the same shard action and verdict as ci.yml). A free-threaded interpreter runs it with the GIL-warning
@@ -388,6 +398,8 @@ jobs:
         with:
           pins: ${{ needs.backends.outputs.pins }}
           probe: ${{ needs.backends.outputs.probe }}
+          fixtures: "true"
+          token: ${{ secrets.SIBLING_READ_TOKEN || github.token }}
         if: steps.memo.outputs.run == 'true'
 
       # the backends first, exactly the releases the `backends` job resolved; then hawk from THIS run's dist only (never an index
@@ -450,6 +462,10 @@ jobs:
           memo-name: release-test-wheel-${{ matrix.python-version }}-shard-${{ matrix.shard }}
           memo-digest: ${{ steps.memo.outputs.digest }}
           run: |
+            # the loader rows must run, none skipped: the fixture libraries are there or the shard fails
+            for lib in abi1 contract0 fixture_unit; do
+              ls "${AERIE_FIXTURES:?AERIE_FIXTURES is unset}"/lib"$lib".* > /dev/null 2>&1 || { echo "::error::AERIE_FIXTURES=$AERIE_FIXTURES holds no lib$lib"; exit 1; }
+            done
             . venv/bin/activate
             cd suite
             python -m pytest -q -p no:cacheprovider $PYTEST_WARN -m "not gpu and not repo_local" -n auto --dist loadfile --junitxml="$JUNIT" $FILES

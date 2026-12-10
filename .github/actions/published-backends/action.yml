@@ -12,6 +12,14 @@ inputs:
   probe:
     description: "'true' when the wheels come from the `backend-source` artifact and not from PyPI."
     required: true
+  fixtures:
+    description: "'true' to also fetch the loader's fixture libraries of the same backend release and export AERIE_FIXTURES (a folder with libabi1, libcontract0 and libfixture_unit)."
+    required: false
+    default: "false"
+  token:
+    description: Read token for the backends repository's releases.
+    required: false
+    default: ""
   out:
     description: Folder that receives the wheels.
     required: false
@@ -24,6 +32,11 @@ runs:
       with:
         name: backend-source
         path: backend-source
+    - if: inputs.probe == 'true' && inputs.fixtures == 'true'
+      uses: actions/download-artifact@v8
+      with:
+        name: fixtures-source
+        path: fixtures-source
     - shell: bash
       env:
         PINS: ${{ inputs.pins }}
@@ -36,3 +49,36 @@ runs:
         # shellcheck disable=SC2086  # the pins are separate arguments
         python -m pip download --quiet --no-deps --only-binary=:all: "${source_args[@]}" -d "$OUT" $PINS
         ls "$OUT"
+    # The fixture libraries: the tarball of this runner's platform from the release v<version of the raptor-backend pin> of the
+    # backends repository (a probe: from the run's artifact, handed on by the `backends` job), checked against the sums file. A
+    # missing release, asset or sum fails here, by name.
+    - if: inputs.fixtures == 'true'
+      shell: bash
+      env:
+        PINS: ${{ inputs.pins }}
+        PROBE: ${{ inputs.probe }}
+        GH_TOKEN: ${{ inputs.token }}
+      run: |
+        set -euo pipefail
+        case "$RUNNER_OS-$RUNNER_ARCH" in
+          Linux-X64) platform=linux-x86_64 ;;
+          Linux-ARM64) platform=linux-aarch64 ;;
+          macOS-ARM64) platform=macos-arm64 ;;
+          *) echo "::error::no fixture bundle for $RUNNER_OS $RUNNER_ARCH"; exit 1 ;;
+        esac
+        version=$(echo "$PINS" | tr ' ' '\n' | sed -n 's/^raptor-backend==//p')
+        [ -n "$version" ] || { echo "::error::the pins name no raptor-backend: $PINS"; exit 1; }
+        if [ "$PROBE" = true ]; then
+          from=fixtures-source
+        else
+          from=fixtures-release
+          gh release download "v$version" --repo amasat01/aerie --dir "$from" \
+            --pattern "aerie-fixtures-$version-$platform.tar.gz" --pattern "aerie-fixtures-$version-sums.txt" \
+            || { echo "::error::the release v$version of amasat01/aerie lacks aerie-fixtures-$version-$platform.tar.gz or the sums file"; exit 1; }
+        fi
+        cd "$from"
+        bundle=$(ls aerie-fixtures-*-"$platform".tar.gz)
+        sums=$(ls aerie-fixtures-*-sums.txt)
+        grep -F " $bundle" "$sums" | shasum -a 256 -c - || { echo "::error::$bundle does not match $sums"; exit 1; }
+        tar -xzf "$bundle"
+        echo "AERIE_FIXTURES=$PWD/${bundle%.tar.gz}" >> "$GITHUB_ENV"
