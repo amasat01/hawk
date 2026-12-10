@@ -88,7 +88,8 @@ runs:
         FILES=$(cd hawk && python ci/shard.py files "$SHARDS" "$SHARD" | tr '\n' ' ')
         JUNIT="$GITHUB_WORKSPACE/shard-out/junit.xml"
         export FILES JUNIT
-        eval "$RUN"
+        # in a subshell: the command may change directory
+        ( eval "$RUN" )
     - if: always() && inputs.remembered != 'true'
       shell: bash
       run: du -sh "$HAWK_CACHE_DIR" | tee -a "$GITHUB_STEP_SUMMARY"
@@ -101,8 +102,9 @@ runs:
       run: |
         set -euo pipefail
         FILES=$(cd hawk && python ci/shard.py files "$SHARDS" "$SHARD" | tr '\n' ' ')
-        ARGS=tests; eval "$COLLECT" > shard-out/ids-all.txt
-        ARGS="$FILES"; eval "$COLLECT" > shard-out/ids-shard.txt
+        # each in a subshell: the command may change directory, and the id files are relative to the workspace
+        ( ARGS=tests; eval "$COLLECT" ) > shard-out/ids-all.txt
+        ( ARGS="$FILES"; eval "$COLLECT" ) > shard-out/ids-shard.txt
         # the memo-save step at the end of the job stores this folder as the pass record
         mkdir -p ci-pass && cp shard-out/ids-all.txt shard-out/ids-shard.txt ci-pass/
     - if: always()
