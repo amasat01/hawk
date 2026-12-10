@@ -1,0 +1,113 @@
+# Copyright 2026 Alessandro Masat
+# SPDX-License-Identifier: Apache-2.0
+name: Shard of the suite
+description: >-
+  Run one shard of the test suite (ci/shard.py: every SHARDS-th test file of the sorted list, SHARDS from the workflow's env),
+  list the ids it collects and the ids of the whole suite, and upload them with the junit report for the verdict job
+  (shard-verdict). Used by every job that runs the suite, whatever its build configuration. A shard whose pass was remembered
+  runs nothing: it restores the id files its earlier pass stored beside the memo's pass record and uploads them, marked remembered.
+inputs:
+  name:
+    description: The build configuration, as the artifact names carry it (shard-<name>-<index>).
+    required: true
+  shard:
+    description: The index of this shard, 0-based.
+    required: true
+  remembered:
+    description: "'true' when the memo found an identical run that passed: nothing is run."
+    required: true
+  memo-name:
+    description: The name given to the memo action (the pass record is stored under it).
+    required: true
+  memo-digest:
+    description: The memo action's digest output.
+    required: true
+  unit-cache:
+    description: Folder, relative to the workspace, that holds the units hawk compiles; it is kept between runs and made hawk's HAWK_CACHE_DIR.
+    required: true
+  run:
+    description: Shell command that runs the shard from the workspace root; it reads $FILES (the shard's test files, relative to hawk/), $JUNIT (where the junit report goes) and $SHARD.
+    required: true
+  collect:
+    description: Shell command that lists, without running, the ids pytest collects over $ARGS (relative to hawk/), one per line on its output.
+    required: true
+runs:
+  using: composite
+  steps:
+    # A pass is stored with the ids that run saw (see the collect step): a remembered shard hands the verdict the same
+    # evidence a shard that ran does. All shards of a configuration share one digest, so a mix of remembered and run shards
+    # comes from the same sources: the same test files, hence the same split (ci/shard.py takes every SHARDS-th file of the
+    # sorted list), hence a consistent partition. The verdict fails if a remembered whole collection differs from a collected one.
+    - if: inputs.remembered == 'true'
+      uses: actions/cache/restore@v6
+      with:
+        path: ci-pass
+        key: ci-pass-v3-${{ inputs.memo-name }}-${{ inputs.memo-digest }}
+        fail-on-cache-miss: true
+    - if: inputs.remembered == 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        mkdir -p shard-out
+        cp ci-pass/ids-all.txt ci-pass/ids-shard.txt shard-out/
+        touch shard-out/memo-hit
+    # The units hawk compiled, kept between runs. hawk names a unit by a key over the generated source, the compile command with
+    # its flags and defines, the identity of each tool and of the machine, the headers and the library of the backend, the
+    # optimisation level and the options, so an entry is only ever served to the request it was made for. The key of this cache
+    # adds what that does not name: the image of the runner, the compilers and the assembler and linker they call, the build
+    # configuration (the name: compiler or interpreter) and the sources the backend libraries are built from. It keeps entries
+    # from outliving the toolchain that made them; the fallback keeps the toolchain and the configuration and drops the backend
+    # sources, whose entries hawk's own key then tells apart.
+    - id: toolchain
+      if: inputs.remembered != 'true'
+      shell: bash
+      run: |
+        {
+          echo "$RUNNER_OS $RUNNER_ARCH ${ImageVersion:-}"
+          "${HAWK_CXX:-$CXX}" --version | head -n 1
+          "$HAWK_NVCC" --version | tail -n 1
+          as --version | head -n 1
+          ld --version | head -n 1
+        } | sha256sum | cut -c1-16 | sed 's/^/digest=/' >> "$GITHUB_OUTPUT"
+        echo "HAWK_CACHE_DIR=$GITHUB_WORKSPACE/${{ inputs.unit-cache }}" >> "$GITHUB_ENV"
+    - if: inputs.remembered != 'true'
+      uses: actions/cache@v6
+      with:
+        path: ${{ inputs.unit-cache }}
+        key: hawk-units-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.digest }}-${{ inputs.name }}-shard-${{ inputs.shard }}-${{ hashFiles('aerie/**/*.rs', 'aerie/**/Cargo.lock', 'aerie/**/*.h', 'aerie/**/*.hpp', 'aether/**/*.h', 'aether/**/*.hpp', 'aether/**/*.rs', 'eagle/**/*.h', 'eagle/**/*.hpp', 'raptor/**/*.h', 'raptor/**/*.rs') }}
+        restore-keys: |
+          hawk-units-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.digest }}-${{ inputs.name }}-shard-${{ inputs.shard }}-
+    - if: inputs.remembered != 'true'
+      shell: bash
+      env:
+        SHARD: ${{ inputs.shard }}
+        RUN: ${{ inputs.run }}
+      run: |
+        set -euo pipefail
+        mkdir -p shard-out
+        FILES=$(cd hawk && python ci/shard.py files "$SHARDS" "$SHARD" | tr '\n' ' ')
+        JUNIT="$GITHUB_WORKSPACE/shard-out/junit.xml"
+        export FILES JUNIT
+        eval "$RUN"
+    - if: always() && inputs.remembered != 'true'
+      shell: bash
+      run: du -sh "$HAWK_CACHE_DIR" | tee -a "$GITHUB_STEP_SUMMARY"
+    # what the shard saw, for the check in the verdict job: the ids of the whole suite and of this shard's files
+    - if: success() && inputs.remembered != 'true'
+      shell: bash
+      env:
+        SHARD: ${{ inputs.shard }}
+        COLLECT: ${{ inputs.collect }}
+      run: |
+        set -euo pipefail
+        FILES=$(cd hawk && python ci/shard.py files "$SHARDS" "$SHARD" | tr '\n' ' ')
+        ARGS=tests; eval "$COLLECT" > shard-out/ids-all.txt
+        ARGS="$FILES"; eval "$COLLECT" > shard-out/ids-shard.txt
+        # the memo-save step at the end of the job stores this folder as the pass record
+        mkdir -p ci-pass && cp shard-out/ids-all.txt shard-out/ids-shard.txt ci-pass/
+    - if: always()
+      uses: actions/upload-artifact@v7
+      with:
+        name: shard-${{ inputs.name }}-${{ inputs.shard }}
+        path: shard-out
+        if-no-files-found: error

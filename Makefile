@@ -82,7 +82,7 @@ export HAWK_EAGLE_INCLUDE = $(abspath $(EAGLE_SRC))
 export RAPTOR_EAGLE_ROOT = $(abspath $(EAGLE_SRC))
 endif
 
-.PHONY: gate-bridges gate-bridges-gpu bridge-check-host bridge-check-gpu gate-gpu-notebooks gate gate-names gate-lint gate-test gate-docs gate-gpu gate-all compare-0.7.2 gate-tools gate-venv gate-fixtures
+.PHONY: gate-bridges gate-bridges-gpu bridge-check-host bridge-check-gpu gate-gpu-notebooks gate gate-names gate-lint gate-test gate-collect gate-docs gate-gpu gate-all compare-0.7.2 gate-tools gate-venv gate-fixtures
 
 gate: gate-lint gate-test gate-names gate-docs
 gate-all: gate gate-gpu
@@ -130,6 +130,11 @@ gate-fixtures:
 gate-test: export AERIE_FIXTURES := $(abspath $(AERIE_FIXTURES))
 gate-test: gate-fixtures gate-venv
 	$(VPY) -m pytest -q -m "not gpu" -p no:cacheprovider -n $(PYTEST_JOBS) --dist loadfile $(PYTEST_ARGS)
+
+# collect: the ids of the rows gate-test would run over PYTEST_ARGS, listed and not run (CI's shards report them); needs the venv gate-test made
+gate-collect: export AERIE_FIXTURES := $(abspath $(AERIE_FIXTURES))
+gate-collect: gate-fixtures
+	@$(VPY) -m pytest --collect-only -q -m "not gpu" -p no:cacheprovider $(PYTEST_ARGS)
 
 # coverage: every public name has a test that mentions it (static, seconds); the untested ones are in the allowlist, which only shrinks
 gate-names: gate-venv
