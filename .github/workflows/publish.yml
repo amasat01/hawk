@@ -11,6 +11,7 @@
 # fetches that artifact for the tagged tree, verifies its checksums and
 # uploads it. A tag `v*` publishes: pushed by hand, or dispatched on the tag by tag.yml.
 # A dispatch on a branch runs the same fetch and verification but never uploads (a dry run).
+# Before the upload the backend wheels of the range these wheels state must be on PyPI (job `upstream`).
 
 name: Publish
 
@@ -58,39 +59,24 @@ jobs:
           retention-days: 7
           path: dist/
 
-  # Wait until every family requirement of the built wheels is on PyPI; only then ask for the PyPI approval.
+  # Before anything is uploaded: PyPI must hold the backends these wheels require, in the range their own METADATA states and
+  # for the tag of every wheel (tools/backend_range.py; no version equality, no copy of the range here). The backends are
+  # released first, from their own repository; a missing one stops this release and the log names it.
   upstream:
     needs: fetch
     runs-on: ubuntu-24.04
-    timeout-minutes: 310
     steps:
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
           name: raptor-hawk-dist
           path: dist
-      - name: Wait for the family packages this release requires
+      - name: The backends this release requires are on PyPI
         run: |
-          python3 - <<'PY' > reqs.txt
-          import glob, re, zipfile
-          fam = re.compile(r"^(raptor-core|aether-dsc|raptor-hawk|raptor-eagle)\b", re.I)
-          for whl in glob.glob("dist/*.whl"):
-              with zipfile.ZipFile(whl) as z:
-                  meta = next(n for n in z.namelist() if n.endswith(".dist-info/METADATA"))
-                  for line in z.read(meta).decode().splitlines():
-                      # an optional extra's requirement does not gate the release: the family's extras name
-                      # each other (eagle[jax] -> hawk, hawk[test] -> eagle), and waiting on them never ends
-                      if (line.startswith("Requires-Dist:") and "extra ==" not in line
-                              and fam.match(line.split(":", 1)[1].strip())):
-                          print(line.split(":", 1)[1].split(";")[0].strip())
-          PY
-          sort -u reqs.txt -o reqs.txt
-          [ -s reqs.txt ] || { echo "no family requirements"; exit 0; }
-          while read -r req; do
-            until python3 -m pip download --no-deps --quiet -d "$RUNNER_TEMP/up" "$req"; do
-              echo "waiting for $req"; sleep 120
-            done
-            echo "$req: on PyPI"
-          done < reqs.txt
+          if ! python3 tools/backend_range.py dist 2> findings.txt; then
+            sed 's/^/::error::/' findings.txt
+            exit 1
+          fi
 
   publish:
     if: github.ref_type == 'tag'

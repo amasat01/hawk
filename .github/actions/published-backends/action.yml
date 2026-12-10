@@ -1,0 +1,38 @@
+# Copyright 2026 Alessandro Masat
+# SPDX-License-Identifier: Apache-2.0
+name: Published backends
+description: >-
+  Put the backend wheels the release gate tests against into one folder, for the interpreter on PATH: the exact releases of PyPI
+  that tools/backend_range.py resolved (`pins`), or, for a probe of the workflow, the same pins read from the wheels of the
+  `backend-source` artifact. pip chooses the wheel that fits this interpreter and platform.
+inputs:
+  pins:
+    description: Whitespace-separated `name==version` pins, the output of the `backends` job.
+    required: true
+  probe:
+    description: "'true' when the wheels come from the `backend-source` artifact and not from PyPI."
+    required: true
+  out:
+    description: Folder that receives the wheels.
+    required: false
+    default: backend-wheels
+runs:
+  using: composite
+  steps:
+    - if: inputs.probe == 'true'
+      uses: actions/download-artifact@v8
+      with:
+        name: backend-source
+        path: backend-source
+    - shell: bash
+      env:
+        PINS: ${{ inputs.pins }}
+        PROBE: ${{ inputs.probe }}
+        OUT: ${{ inputs.out }}
+      run: |
+        set -euo pipefail
+        source_args=()
+        [ "$PROBE" != true ] || source_args=(--no-index --find-links backend-source)
+        # shellcheck disable=SC2086  # the pins are separate arguments
+        python -m pip download --quiet --no-deps --only-binary=:all: "${source_args[@]}" -d "$OUT" $PINS
+        ls "$OUT"

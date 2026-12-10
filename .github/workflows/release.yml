@@ -12,10 +12,11 @@
 # against source checkouts), so the manylinux container is given the two
 # sibling checkouts as extra bind mounts (`CIBW_CONTAINER_ENGINE` create_args).
 #
-# Release order across the family: hawk needs the AERIE wheels. test-wheel
-# installs the three wheels built from the library checkout, so this workflow
-# works before AND after the family's first release. The sibling repositories are public:
-# the default GITHUB_TOKEN checks them out.
+# Release order: the backends first (the backends repository's own release), then hawk. The backends are never
+# built here: the `backends` job reads the range the built wheels require (tools/backend_range.py), refuses unless PyPI holds
+# a release in that range for the tag of every wheel, and the tests install exactly those releases. Before the first backend
+# release, a dispatch on a branch other than main may take them from the artifact of a named run of the backends repository's
+# Release workflow instead (input `aerie_run`); a pull request or a tag cannot reach that path.
 
 name: Release
 
@@ -26,6 +27,13 @@ on:
   pull_request:
     branches: [main]
     types: [opened, synchronize, reopened]
+  # a probe of this workflow on a branch before the backends are on PyPI
+  workflow_dispatch:
+    inputs:
+      aerie_run:
+        description: Id of a successful Release run of amasat01/aerie; its wheels stand in for PyPI. Refused on main.
+        required: false
+        default: ""
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -33,6 +41,10 @@ concurrency:
 
 permissions:
   contents: read
+
+env:
+  # The suite runs in this many shards in every build configuration (ci/shard.py): the one place the count is stated.
+  SHARDS: "5"
 
 jobs:
   # One leg per architecture; `build` below assembles them. The extension is host-only C++, so both legs are the same
@@ -61,8 +73,7 @@ jobs:
       CIBW_BUILD_FRONTEND: "build; args: --no-isolation"
       CIBW_BEFORE_BUILD: >-
         python -m pip install 'scikit-build-core>=0.10' 'setuptools-scm>=8' 'ninja>=1.5'
-        'nanobind>=3.1,<4; python_version >= "3.10"'
-        'nanobind>=2.2,<3; python_version < "3.10"'
+        'nanobind>=3.1,<4'
       # Extra bind mounts: the sibling header trees are not inside
       # package-dir, so cibuildwheel's default per-package-dir copy
       # never sees them without this.
@@ -107,7 +118,7 @@ jobs:
         env:
           PLAT: ${{ matrix.plat }}
         run: |
-          args=(--tree hawk --skip docs/ --skip .github/ --tree aether --skip docs/ --skip tests/ --skip ci/ --skip dsc/tests/ --skip CHANGELOG.md --skip README.md --skip CONTRIBUTING.md --skip CITATION.cff --skip Makefile --skip ruff.toml --skip .github/ --tree eagle --skip docs/ --skip tests/ --skip benchmarks/ --skip examples/ --skip ci/ --skip tools/ --skip python/tests/ --skip python/benchmarks/ --skip CHANGELOG.md --skip README.md --skip CONTRIBUTING.md --skip CITATION.cff --skip Makefile --skip ruff.toml --skip environment-light.yml --skip .github/
+          args=(--tree hawk --skip docs/ --skip .github/ --tree aether --skip docs/ --skip tests/ --skip ci/ --skip CHANGELOG.md --skip README.md --skip CONTRIBUTING.md --skip CITATION.cff --skip Makefile --skip ruff.toml --skip .github/ --tree eagle --skip docs/ --skip tests/ --skip benchmarks/ --skip examples/ --skip ci/ --skip tools/ --skip CHANGELOG.md --skip README.md --skip CONTRIBUTING.md --skip CITATION.cff --skip Makefile --skip ruff.toml --skip environment-light.yml --skip .github/
                 --version hawk --file hawk/.github/workflows/release.yml --str "$PLAT $RUNNER_OS $RUNNER_ARCH")
           if [ "$RUNNER_OS" = Linux ]; then
             args+=(--str "manylinux_2_28 $(docker buildx imagetools inspect "quay.io/pypa/manylinux_2_28_$(uname -m)" --format '{{.Manifest.Digest}}' 2>/dev/null || true)")
@@ -136,14 +147,14 @@ jobs:
           restore-keys: |
             ccache-v2-${{ runner.os }}-${{ runner.arch }}-cibw-
 
-      - name: Build wheels (cibuildwheel 3.x; CPython 3.9-3.14 plus free-threaded 3.14t)
+      - name: Build wheels (cibuildwheel 3.x; CPython 3.12-3.14 plus free-threaded 3.14t)
         if: steps.wh.outputs.cache-hit != 'true'
         uses: pypa/cibuildwheel@v3.4.1
         with:
           package-dir: hawk
           output-dir: dist
         env:
-          CIBW_BUILD: "cp39-${{ matrix.plat }} cp310-${{ matrix.plat }} cp311-${{ matrix.plat }} cp312-${{ matrix.plat }} cp313-${{ matrix.plat }} cp314-${{ matrix.plat }} cp314t-${{ matrix.plat }}"
+          CIBW_BUILD: "cp312-${{ matrix.plat }} cp313-${{ matrix.plat }} cp314-${{ matrix.plat }} cp314t-${{ matrix.plat }}"
       # 3.15 needs cibuildwheel 4.x: a second pass for the 3.15 tags only
       - name: Build the CPython 3.15 and 3.15t wheels (cibuildwheel 4.x)
         if: steps.wh.outputs.cache-hit != 'true'
@@ -212,14 +223,14 @@ jobs:
           merge-multiple: true
           path: dist
 
-      - name: Nine wheels per platform (3.9-3.15 plus 3.14t, 3.15t), none unrepaired
+      - name: Six wheels per platform (3.12-3.15 plus 3.14t, 3.15t), none unrepaired
         run: |
           for plat in manylinux*_x86_64 manylinux*_aarch64 macosx_*_arm64; do
             n=$(find dist -name "*-${plat}.whl" | wc -l)
-            [ "$n" -eq 9 ] || { echo "::error::$n wheels for $plat, expected 9"; exit 1; }
+            [ "$n" -eq 6 ] || { echo "::error::$n wheels for $plat, expected 6"; exit 1; }
           done
-          [ "$(find dist -name '*.whl' | wc -l)" -eq 27 ] || { echo "::error::unexpected wheel in dist"; ls dist; exit 1; }
-          echo "OK: 9 wheels each for x86_64, aarch64 and macOS arm64"
+          [ "$(find dist -name '*.whl' | wc -l)" -eq 18 ] || { echo "::error::unexpected wheel in dist"; ls dist; exit 1; }
+          echo "OK: 6 wheels each for x86_64, aarch64 and macOS arm64"
 
       - run: python -m twine check --strict dist/*
 
@@ -235,25 +246,104 @@ jobs:
           retention-days: 90
           path: dist/
 
-  test-wheel:
+  # plan: the shard indices as a list, from SHARDS, for the matrix of the sharded test job below
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      shards: ${{ steps.indices.outputs.shards }}
+    steps:
+      - id: indices
+        run: echo "shards=$(python3 -c 'import json, os; print(json.dumps(list(range(int(os.environ["SHARDS"])))))')" >> "$GITHUB_OUTPUT"
+
+  # backends: the backends this gate tests the built wheels against. The range is the one the wheels state (their METADATA);
+  # tools/backend_range.py fails, naming what is missing, unless PyPI holds a release in it for the tag of every wheel (so
+  # it fails today, with no backend released yet). `pins` are the releases pip resolved, for the digests and the installs below.
+  # A dispatch on a branch other than main may name a run of the backends repository's Release workflow (`aerie_run`): its
+  # wheels are read instead of PyPI, through the same tool, for probing this workflow before the first backend release.
+  backends:
     needs: build
     runs-on: ubuntu-24.04
-    timeout-minutes: 90   # a green leg takes ~35; a hang stops here, after its stacks are printed
+    outputs:
+      pins: ${{ steps.resolve.outputs.pins }}
+      probe: ${{ steps.probe.outputs.probe }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist-${{ needs.build.outputs.tree }}
+          path: dist
+      # an id of a run is honoured only on a dispatch off main: on a pull request, a tag or main the input does not exist or is refused
+      - id: probe
+        env:
+          RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.aerie_run || '' }}
+          ON_MAIN: ${{ github.ref == 'refs/heads/main' }}
+        run: |
+          [ -z "$RUN" ] || [ "$ON_MAIN" != true ] || { echo "::error::aerie_run stands in for PyPI on a probe branch only, never on main"; exit 1; }
+          echo "probe=$([ -n "$RUN" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "run=$RUN" >> "$GITHUB_OUTPUT"
+      - if: steps.probe.outputs.probe == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.SIBLING_READ_TOKEN || github.token }}
+          RUN: ${{ steps.probe.outputs.run }}
+        run: |
+          gh run download "$RUN" --repo amasat01/aerie --pattern 'dist-*' --dir run-download
+          mkdir backend-source
+          mv run-download/*/*.whl backend-source/
+      - id: resolve
+        env:
+          PROBE: ${{ steps.probe.outputs.probe }}
+        run: |
+          source_args=()
+          [ "$PROBE" != true ] || source_args=(--find-links backend-source)
+          if ! pins=$(python3 tools/backend_range.py dist "${source_args[@]}" 2> findings.txt); then
+            sed 's/^/::error::/' findings.txt
+            exit 1
+          fi
+          echo "$pins"
+          echo "pins=$(echo "$pins" | tr '\n' ' ')" >> "$GITHUB_OUTPUT"
+          # a probe hands the jobs below the wheels of the pins only
+          if [ "$PROBE" = true ]; then
+            mkdir backend-pinned
+            for pin in $pins; do cp backend-source/"$(echo "${pin%%==*}" | tr - _)"-*.whl backend-pinned/; done
+          fi
+      - if: steps.probe.outputs.probe == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: backend-source
+          retention-days: 7
+          path: backend-pinned/
+
+  # test-wheel-shard: the whole non-GPU suite against the wheel built above and the backends of the `backends` job, per
+  # interpreter, in shards (the same shard action and verdict as ci.yml). A free-threaded interpreter runs it with the GIL-warning
+  # as an error and, in shard 0, the ft rows first. The suite's toolchain is ci.yml's: the fixture kernels build for BOTH the host and
+  # the cuda target (nvcc AOT compile only, never executed), so a compile-only CUDA toolchain and g++-13 are installed below.
+  test-wheel-shard:
+    name: test-wheel-shard (${{ matrix.python-version }}, ${{ matrix.shard }})
+    needs: [build, plan, backends]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90   # a hang stops here, after its stacks are printed
     strategy:
       # every Python version reports, even when one fails
       fail-fast: false
       matrix:
-        python-version: ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14", "3.15", "3.14t", "3.15t"]
-    # The suite's toolchain, exactly as ci.yml's test job sets it: the
-    # fixture kernels build for BOTH the host and the cuda target (nvcc AOT
-    # compile only, never executed), so a compile-only CUDA 12.6 toolchain
-    # and g++-13 are installed below.
+        python-version: ["3.12", "3.13", "3.14", "3.15", "3.14t", "3.15t"]
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
     env:
       CC: gcc-13
       CXX: g++-13
       HAWK_CXX: g++-13
       HAWK_NVCC: /usr/local/cuda-12.9/bin/nvcc
       HAWK_NVCC_CCBIN: /usr/bin/g++-13
+      # the sibling checkouts the tests read
+      HAWK_AETHER_INCLUDE: ${{ github.workspace }}/aether
+      HAWK_EAGLE_INCLUDE: ${{ github.workspace }}/eagle
+      HAWK_RAPTOR_SRC: ${{ github.workspace }}/raptor
+      RAPTOR_EAGLE_ROOT: ${{ github.workspace }}/eagle
+      # a re-enabled GIL is the RuntimeWarning of a free-threaded interpreter
+      PYTEST_WARN: ${{ endsWith(matrix.python-version, 't') && '-W error::RuntimeWarning' || '' }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -268,15 +358,13 @@ jobs:
         with: {repo: eagle, path: eagle, pins: hawk/.github/companions, token: "${{ secrets.SIBLING_READ_TOKEN || github.token }}"}
       - uses: ./hawk/.github/actions/companion
         with: {repo: raptor, path: raptor, pins: hawk/.github/companions, token: "${{ secrets.SIBLING_READ_TOKEN || github.token }}"}
-      - uses: ./hawk/.github/actions/companion
-        with: {repo: hawk, path: aerie-src, pins: hawk/.github/companions, token: "${{ secrets.SIBLING_READ_TOKEN || github.token }}"}
       - id: memo
         uses: ./hawk/.github/actions/memo
         with:
-          name: release-test-wheel
+          name: release-test-wheel-${{ matrix.python-version }}-shard-${{ matrix.shard }}
           args: >-
-            --tree hawk --skip docs/ --skip CHANGELOG.md --skip .github/ --skip-ext .ipynb --tree aether --skip docs/ --skip tests/ --skip ci/ --skip dsc/tests/ --skip CHANGELOG.md --skip README.md --skip CONTRIBUTING.md --skip CITATION.cff --skip Makefile --skip ruff.toml --skip .github/ --tree eagle --skip docs/ --skip tests/ --skip benchmarks/ --skip examples/ --skip ci/ --skip tools/ --skip python/tests/ --skip python/benchmarks/ --skip CHANGELOG.md --skip README.md --skip CONTRIBUTING.md --skip CITATION.cff --skip Makefile --skip ruff.toml --skip environment-light.yml --skip .github/ --tree raptor --skip docs/ --skip tests/ --skip ci/ --skip tools/ --skip goldens/ --skip RELEASING.md --skip CHANGELOG.md --skip README.md --skip CONTRIBUTING.md --skip CITATION.cff --skip Makefile --skip .github/ --tree aerie-src --only aerie_host/ --tree hawk --only .github/actions/ --only .github/ci_digest.sh --only .github/cuda_redist.sh --only .github/companions --file hawk/.github/workflows/release.yml
-          extra: ${{ toJSON(matrix) }}
+            --tree hawk --skip docs/ --skip CHANGELOG.md --skip .github/ --skip-ext .ipynb --tree aether --skip docs/ --skip tests/ --skip ci/ --skip CHANGELOG.md --skip README.md --skip CONTRIBUTING.md --skip CITATION.cff --skip Makefile --skip ruff.toml --skip .github/ --tree eagle --skip docs/ --skip tests/ --skip benchmarks/ --skip examples/ --skip ci/ --skip tools/ --skip CHANGELOG.md --skip README.md --skip CONTRIBUTING.md --skip CITATION.cff --skip Makefile --skip ruff.toml --skip environment-light.yml --skip .github/ --tree raptor --skip docs/ --skip tests/ --skip ci/ --skip tools/ --skip goldens/ --skip RELEASING.md --skip CHANGELOG.md --skip README.md --skip CONTRIBUTING.md --skip CITATION.cff --skip Makefile --skip .github/ --tree hawk --only .github/actions/ --only .github/ci_digest.sh --only .github/cuda_redist.sh --only .github/companions --file hawk/.github/workflows/release.yml
+          extra: ${{ toJSON(matrix) }} ${{ needs.backends.outputs.pins }}
       - uses: actions/download-artifact@v8
         with:
           name: dist-${{ needs.build.outputs.tree }}
@@ -287,9 +375,7 @@ jobs:
           python-version: ${{ matrix.python-version }}
           allow-prereleases: true  # 3.15 until its release is on the runner image
           cache: pip
-          cache-dependency-path: |
-            hawk/pyproject.toml
-            eagle/python/pyproject.toml
+          cache-dependency-path: hawk/pyproject.toml
         if: steps.memo.outputs.run == 'true'
 
       - run: sudo apt-get update && sudo apt-get install -y g++-13 cppcheck
@@ -298,39 +384,25 @@ jobs:
       - uses: ./hawk/.github/actions/cuda
         if: steps.memo.outputs.run == 'true'
 
-      # the three AERIE wheels, built from the library checkout by its own gate leg
-      - uses: ./hawk/.github/actions/aerie-wheels
+      - uses: ./hawk/.github/actions/published-backends
         with:
-          aerie: aerie-src/aerie_host
-          eagle: eagle
-          out: aerie-wheels
+          pins: ${{ needs.backends.outputs.pins }}
+          probe: ${{ needs.backends.outputs.probe }}
         if: steps.memo.outputs.run == 'true'
 
-      # the test-only eagle, and raptor-core beside it because eagle's Python declares it (an entry that goes with that
-      # declaration): each from PyPI when
-      # its checkout's version is released, else built from the checkout. The exact version matters: an
-      # older eagle on PyPI cannot load what this hawk emits during a release.
-      - id: sib
-        uses: ./hawk/.github/actions/install-siblings
-        with:
-          siblings: raptor-core=raptor raptor-eagle=eagle/python
-        if: steps.memo.outputs.run == 'true'
-
-      # The siblings first (PyPI or built above; eagle builds from its sdist here), then raptor-hawk from
-      # THIS run's dist only (never an index copy of the same version), then the [test] extras.
-      - name: Fresh venv, install hawk + the AERIE wheels, pip check
-        env:
-          SIB_DIR: ${{ steps.sib.outputs.dir }}
-          SIB_PINS: ${{ steps.sib.outputs.pins }}
+      # the backends first, exactly the releases the `backends` job resolved; then hawk from THIS run's dist only (never an index
+      # copy of the same version), then the [test] extras. The environment must end with the backend wheels that were given.
+      - name: Fresh venv, install the backends and hawk, pip check
         run: |
           set -euo pipefail
           python -m venv venv
           . venv/bin/activate
-          export SKBUILD_CMAKE_ARGS="-DCMAKE_CUDA_COMPILER=$(which nvcc);-DCMAKE_CUDA_ARCHITECTURES=70"
           # newest NumPy/SciPy ship no free-threaded wheel for the newest tags: prefer a wheel over an sdist build
-          pip install --quiet --prefer-binary --find-links "$SIB_DIR" $SIB_PINS numpy
-          pip install --quiet --no-index --only-binary=raptor-hawk --find-links dist --find-links aerie-wheels raptor-hawk
-          pip install --quiet --prefer-binary --find-links dist --find-links aerie-wheels --find-links "$SIB_DIR" "raptor-hawk[test]" $SIB_PINS
+          pip install --quiet --prefer-binary numpy
+          pip install --quiet --no-index --no-deps backend-wheels/*.whl
+          pip install --quiet --no-index --only-binary=raptor-hawk --find-links dist raptor-hawk
+          pip install --quiet --prefer-binary --find-links dist "raptor-hawk[test]"
+          python hawk/tools/check_siblings.py --wheels backend-wheels
           pip check
         if: steps.memo.outputs.run == 'true'
 
@@ -346,61 +418,83 @@ jobs:
           EOF
         if: steps.memo.outputs.run == 'true'
 
-      - name: The repo's own non-GPU suite (a copy outside the repo, against the installed wheel)
-        env:
-          HAWK_AETHER_INCLUDE: ${{ github.workspace }}/aether
-          HAWK_EAGLE_INCLUDE: ${{ github.workspace }}/eagle
-        run: |
-          . venv/bin/activate
-          mkdir -p suite
-          cp -r hawk/tests suite/tests
-          cp hawk/pyproject.toml suite/pyproject.toml
-          cd suite
-          python -m pytest tests -q -m "not gpu and not repo_local" -n auto --dist loadfile
+      # The tests run from a copy outside the repo, against the installed wheel.
+      - run: mkdir suite && cp -r hawk/tests suite/tests && cp hawk/pyproject.toml suite/pyproject.toml
         if: steps.memo.outputs.run == 'true'
 
-      # Free-threaded legs only (3.14t / 3.15t): the ft rows against the INSTALLED
-      # wheel, then the whole suite with RuntimeWarning as an error (a re-enabled
-      # GIL is that warning). Zero collected ft rows fails the leg, and the
-      # interpreter must be GIL-off by default with no override set.
-      - name: ft-stress (ft rows + full suite, -W error::RuntimeWarning)
-        if: steps.memo.outputs.run == 'true' && (endsWith(matrix.python-version, 't'))
-        env:
-          HAWK_AETHER_INCLUDE: ${{ github.workspace }}/aether
-          HAWK_EAGLE_INCLUDE: ${{ github.workspace }}/eagle
+      # Free-threaded legs only: the interpreter must be GIL-off by default with no override, and shard 0 runs the ft rows first
+      # (they are rows of the suite too): zero collected rows fails the leg, never a green no-op.
+      - name: Interpreter is free-threaded, GIL off, no override
+        if: steps.memo.outputs.run == 'true' && endsWith(matrix.python-version, 't')
         run: |
-          set -euo pipefail
           . venv/bin/activate
           [ -z "${PYTHON_GIL:-}" ] || { echo "PYTHON_GIL is set"; exit 1; }
           python -c "import sys; assert sys._is_gil_enabled() is False, 'GIL is enabled'"
-          mkdir -p suite-ft
-          cp -r hawk/tests suite-ft/tests
-          cp hawk/pyproject.toml suite-ft/pyproject.toml
-          cd suite-ft
+      - name: ft rows (collected count must be > 0)
+        if: steps.memo.outputs.run == 'true' && endsWith(matrix.python-version, 't') && matrix.shard == 0
+        run: |
+          set -euo pipefail
+          . venv/bin/activate
+          cd suite
           N="$(python -m pytest tests -m "ft and not repo_local" --collect-only -q -p no:cacheprovider | grep -c '::' || true)"
           echo "ft rows collected: $N"
           [ "$N" -gt 0 ] || { echo "ft selection collected zero tests"; exit 1; }
           python -m pytest tests -m "ft and not repo_local" -q -rs -p no:cacheprovider -W error::RuntimeWarning
-          python -m pytest tests -q -p no:cacheprovider -W error::RuntimeWarning -m "not gpu and not repo_local" -n auto --dist loadfile
+
+      - uses: ./hawk/.github/actions/shard
+        with:
+          name: test-wheel-${{ matrix.python-version }}
+          unit-cache: hawk-units
+          shard: ${{ matrix.shard }}
+          remembered: ${{ steps.memo.outputs.run != 'true' }}
+          memo-name: release-test-wheel-${{ matrix.python-version }}-shard-${{ matrix.shard }}
+          memo-digest: ${{ steps.memo.outputs.digest }}
+          run: |
+            . venv/bin/activate
+            cd suite
+            python -m pytest -q -p no:cacheprovider $PYTEST_WARN -m "not gpu and not repo_local" -n auto --dist loadfile --junitxml="$JUNIT" $FILES
+          collect: |
+            . venv/bin/activate
+            cd suite
+            python -m pytest --collect-only -q -p no:cacheprovider -m "not gpu and not repo_local" $ARGS
       - if: success() && steps.memo.outputs.run == 'true'
         uses: ./hawk/.github/actions/memo-save
         with:
-          name: release-test-wheel
+          name: release-test-wheel-${{ matrix.python-version }}-shard-${{ matrix.shard }}
           digest: ${{ steps.memo.outputs.digest }}
 
+  # test-wheel: the verdict of the shards of each interpreter, under the name its whole run had (the one ci.yml's verdicts follow).
+  test-wheel:
+    name: test-wheel (${{ matrix.python-version }})
+    needs: test-wheel-shard
+    if: always()
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12", "3.13", "3.14", "3.15", "3.14t", "3.15t"]
+    steps:
+      # a shard job that failed, was cancelled or was skipped by GitHub leaves no green verdict, whatever its artifacts say
+      - env:
+          SHARDS_RESULT: ${{ needs.test-wheel-shard.result }}
+        run: '[ "$SHARDS_RESULT" = success ] || { echo "::error::test-wheel-shard: $SHARDS_RESULT"; exit 1; }'
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/shard-verdict
+        with:
+          name: test-wheel-${{ matrix.python-version }}
+
   # The aarch64 and macOS arm64 wheels, installed and run on native runners: host build and run of the README example,
-  # forward and vjp. The x86_64 test-wheel above also needs the compile-only CUDA toolchain, which is x86_64 only.
+  # forward and vjp, and the Arm-only host loop rows. Not the whole suite: that needs the compile-only CUDA toolchain
+  # (nvcc), which is x86_64 only, so test-wheel-shard above runs it.
   test-wheel-cpu:
-    needs: build
+    needs: [build, backends]
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04-arm, macos-15]
-        python-version: ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14", "3.15", "3.14t", "3.15t"]
+        python-version: ["3.12", "3.13", "3.14", "3.15", "3.14t", "3.15t"]
     env:
-      # the runner's bundled pip (22.x on 3.9) nags about a newer release on every call
-      PIP_DISABLE_PIP_VERSION_CHECK: "1"
       # macOS: Homebrew's LLVM clang (C++23-complete); Apple's clang 15 rejects -std=c++23 (Apple clang support: a later release)
       HAWK_CXX: ${{ matrix.os == 'macos-15' && '/opt/homebrew/opt/llvm/bin/clang++' || 'g++-13' }}
     steps:
@@ -415,17 +509,13 @@ jobs:
         with: {repo: aether, path: aether, pins: hawk/.github/companions, token: "${{ secrets.SIBLING_READ_TOKEN || github.token }}"}
       - uses: ./hawk/.github/actions/companion
         with: {repo: eagle, path: eagle, pins: hawk/.github/companions, token: "${{ secrets.SIBLING_READ_TOKEN || github.token }}"}
-      - uses: ./hawk/.github/actions/companion
-        with: {repo: raptor, path: raptor, pins: hawk/.github/companions, token: "${{ secrets.SIBLING_READ_TOKEN || github.token }}"}
-      - uses: ./hawk/.github/actions/companion
-        with: {repo: hawk, path: aerie-src, pins: hawk/.github/companions, token: "${{ secrets.SIBLING_READ_TOKEN || github.token }}"}
       - id: memo
         uses: ./hawk/.github/actions/memo
         with:
           name: release-test-wheel-cpu
           args: >-
-            --tree hawk --skip docs/ --skip CHANGELOG.md --skip .github/ --skip-ext .ipynb --tree aether --skip docs/ --skip tests/ --skip ci/ --skip dsc/tests/ --skip CHANGELOG.md --skip README.md --skip CONTRIBUTING.md --skip CITATION.cff --skip Makefile --skip ruff.toml --skip .github/ --tree eagle --skip docs/ --skip tests/ --skip benchmarks/ --skip examples/ --skip ci/ --skip tools/ --skip python/tests/ --skip python/benchmarks/ --skip CHANGELOG.md --skip README.md --skip CONTRIBUTING.md --skip CITATION.cff --skip Makefile --skip ruff.toml --skip environment-light.yml --skip .github/ --tree raptor --skip docs/ --skip tests/ --skip ci/ --skip tools/ --skip goldens/ --skip RELEASING.md --skip CHANGELOG.md --skip README.md --skip CONTRIBUTING.md --skip CITATION.cff --skip Makefile --skip .github/ --tree aerie-src --only aerie_host/ --tree hawk --only .github/actions/ --only .github/ci_digest.sh --only .github/cuda_redist.sh --only .github/companions --file hawk/.github/workflows/release.yml
-          extra: ${{ toJSON(matrix) }}
+            --tree hawk --skip docs/ --skip CHANGELOG.md --skip .github/ --skip-ext .ipynb --tree aether --skip docs/ --skip tests/ --skip ci/ --skip CHANGELOG.md --skip README.md --skip CONTRIBUTING.md --skip CITATION.cff --skip Makefile --skip ruff.toml --skip .github/ --tree eagle --skip docs/ --skip tests/ --skip benchmarks/ --skip examples/ --skip ci/ --skip tools/ --skip CHANGELOG.md --skip README.md --skip CONTRIBUTING.md --skip CITATION.cff --skip Makefile --skip ruff.toml --skip environment-light.yml --skip .github/ --tree hawk --only .github/actions/ --only .github/ci_digest.sh --only .github/cuda_redist.sh --only .github/companions --file hawk/.github/workflows/release.yml
+          extra: ${{ toJSON(matrix) }} ${{ needs.backends.outputs.pins }}
       - uses: actions/download-artifact@v8
         with:
           name: dist-${{ needs.build.outputs.tree }}
@@ -436,40 +526,28 @@ jobs:
           python-version: ${{ matrix.python-version }}
           allow-prereleases: true  # 3.15 until its release is on the runner image
           cache: pip
-          cache-dependency-path: |
-            hawk/pyproject.toml
-            eagle/python/pyproject.toml
+          cache-dependency-path: hawk/pyproject.toml
         if: steps.memo.outputs.run == 'true'
       - run: sudo apt-get update && sudo apt-get install -y g++-13
         if: steps.memo.outputs.run == 'true' && (runner.os == 'Linux')
-      # libomp: eagle builds from its sdist here until 0.6.x is on PyPI, and its host core needs OpenMP; llvm: HAWK_CXX above
-      - run: brew install libomp llvm && { echo "OpenMP_ROOT=$(brew --prefix libomp)"; echo "CMAKE_PREFIX_PATH=$(brew --prefix libomp)"; } >> "$GITHUB_ENV"
+      # llvm: HAWK_CXX above
+      - run: brew install llvm
         if: steps.memo.outputs.run == 'true' && (runner.os == 'macOS')
-      # the three AERIE wheels, built from the library checkout by its own gate leg
-      - uses: ./hawk/.github/actions/aerie-wheels
+      - uses: ./hawk/.github/actions/published-backends
         with:
-          aerie: aerie-src/aerie_host
-          eagle: eagle
-          out: aerie-wheels
+          pins: ${{ needs.backends.outputs.pins }}
+          probe: ${{ needs.backends.outputs.probe }}
         if: steps.memo.outputs.run == 'true'
 
-      # eagle is the test-only sibling: PyPI when released, else built from its sdist here (CPU-only on ARM)
-      - id: sib
-        uses: ./hawk/.github/actions/install-siblings
-        with:
-          siblings: raptor-core=raptor raptor-eagle=eagle/python
-        if: steps.memo.outputs.run == 'true'
-      - name: Fresh venv, install the aarch64 wheel, pip check
-        env:
-          SIB_DIR: ${{ steps.sib.outputs.dir }}
-          SIB_PINS: ${{ steps.sib.outputs.pins }}
+      - name: Fresh venv, install the backends and the arm wheel, pip check
         run: |
           set -euo pipefail
           python -m venv venv
           . venv/bin/activate
-          # shellcheck disable=SC2086  # the pins are separate arguments
-          pip install --quiet --prefer-binary --find-links "$SIB_DIR" $SIB_PINS numpy
-          pip install --quiet --no-index --only-binary=raptor-hawk --find-links dist --find-links aerie-wheels raptor-hawk
+          pip install --quiet --prefer-binary numpy
+          pip install --quiet --no-index --no-deps backend-wheels/*.whl
+          pip install --quiet --no-index --only-binary=raptor-hawk --find-links dist raptor-hawk
+          python hawk/tools/check_siblings.py --wheels backend-wheels
           pip check
         if: steps.memo.outputs.run == 'true'
       - name: The README host example (forward + vjp) on the installed wheel
@@ -543,6 +621,7 @@ jobs:
           digest: ${{ steps.memo.outputs.digest }}
 
   docs:
+    needs: backends
     runs-on: ubuntu-24.04
     env:
       CC: gcc-13
@@ -574,16 +653,16 @@ jobs:
 
       - uses: ./hawk/.github/actions/companion
         with: {repo: raptor, path: raptor, pins: hawk/.github/companions, token: "${{ secrets.SIBLING_READ_TOKEN || github.token }}"}
-      - uses: ./hawk/.github/actions/companion
-        with: {repo: hawk, path: aerie-src, pins: hawk/.github/companions, token: "${{ secrets.SIBLING_READ_TOKEN || github.token }}"}
 
       - uses: ./hawk/.github/actions/companion
         with: {repo: amasat01.github.io, path: site, pins: hawk/.github/companions, token: "${{ secrets.SIBLING_READ_TOKEN || github.token }}"}
 
       # The built site is remembered under a digest of what it is rendered from; a hit restores it and skips the build.
       - id: dk
+        env:
+          PINS: ${{ needs.backends.outputs.pins }}
         run: |
-          digest=$(hawk/.github/ci_digest.sh --tree hawk --skip .github/ --tree aether --skip docs/ --skip tests/ --skip ci/ --skip dsc/tests/ --skip CHANGELOG.md --skip README.md --skip CONTRIBUTING.md --skip CITATION.cff --skip Makefile --skip ruff.toml --skip .github/ --tree eagle --skip tests/ --skip benchmarks/reproduce/ --skip examples/ --skip ci/ --skip python/tests/ --skip python/benchmarks/ --skip CONTRIBUTING.md --skip CITATION.cff --skip Makefile --skip ruff.toml --skip .github/ --tree raptor --skip docs/ --skip tests/ --skip ci/ --skip tools/ --skip goldens/ --skip RELEASING.md --skip CHANGELOG.md --skip README.md --skip CONTRIBUTING.md --skip CITATION.cff --skip Makefile --skip .github/ --tree site --skip tests/ --skip .github/ --tree aerie-src --only aerie_host/ --tree hawk --only .github/actions/ --only .github/ci_digest.sh --only .github/cuda_redist.sh --only .github/companions --version hawk --file hawk/.github/workflows/release.yml --str "$RUNNER_OS $RUNNER_ARCH ${ImageVersion:-}") || exit 1
+          digest=$(hawk/.github/ci_digest.sh --tree hawk --skip .github/ --tree aether --skip docs/ --skip tests/ --skip ci/ --skip CHANGELOG.md --skip README.md --skip CONTRIBUTING.md --skip CITATION.cff --skip Makefile --skip ruff.toml --skip .github/ --tree eagle --skip tests/ --skip benchmarks/reproduce/ --skip examples/ --skip ci/ --skip CONTRIBUTING.md --skip CITATION.cff --skip Makefile --skip ruff.toml --skip .github/ --tree raptor --skip docs/ --skip tests/ --skip ci/ --skip tools/ --skip goldens/ --skip RELEASING.md --skip CHANGELOG.md --skip README.md --skip CONTRIBUTING.md --skip CITATION.cff --skip Makefile --skip .github/ --tree site --skip tests/ --skip .github/ --tree hawk --only .github/actions/ --only .github/ci_digest.sh --only .github/cuda_redist.sh --only .github/companions --version hawk --file hawk/.github/workflows/release.yml --str "$RUNNER_OS $RUNNER_ARCH ${ImageVersion:-}" --str "$PINS") || exit 1
           [ -n "$digest" ] || { echo "::error::empty digest"; exit 1; }
           echo "key=site-v1-$digest" >> "$GITHUB_OUTPUT"
       - id: dh
@@ -597,7 +676,6 @@ jobs:
           cache: pip
           cache-dependency-path: |
             hawk/pyproject.toml
-            eagle/python/pyproject.toml
             hawk/docs/requirements.txt
         if: steps.dh.outputs.cache-hit != 'true'
 
@@ -618,21 +696,19 @@ jobs:
       - uses: ./hawk/.github/actions/cuda
         if: steps.dh.outputs.cache-hit != 'true'
 
-      # the three AERIE wheels, built from the library checkout by its own gate leg
-      - uses: ./hawk/.github/actions/aerie-wheels
+      - uses: ./hawk/.github/actions/published-backends
         with:
-          aerie: aerie-src/aerie_host
-          eagle: eagle
-          out: aerie-wheels
+          pins: ${{ needs.backends.outputs.pins }}
+          probe: ${{ needs.backends.outputs.probe }}
         if: steps.dh.outputs.cache-hit != 'true'
 
-      # the gate's venv carries the sibling checkouts as before; it runs every notebook on the CPU, the strict (-W) Sphinx build
+      # the gate's venv carries the backend wheels and the sibling checkouts; it runs every notebook on the CPU, the strict (-W) Sphinx build
       # and the public-name page check: the commands are in the Makefile
       - env:
           GATE_JOBS: "4"
         run: |
           make -C hawk gate-docs SITE_SRC="$GITHUB_WORKSPACE/site" \
-            AERIE_WHEELS="$GITHUB_WORKSPACE/aerie-wheels" RAPTOR_SRC="$GITHUB_WORKSPACE/raptor" AETHER_SRC="$GITHUB_WORKSPACE/aether" EAGLE_SRC="$GITHUB_WORKSPACE/eagle"
+            AERIE_WHEELS="$GITHUB_WORKSPACE/backend-wheels" RAPTOR_SRC="$GITHUB_WORKSPACE/raptor" AETHER_SRC="$GITHUB_WORKSPACE/aether" EAGLE_SRC="$GITHUB_WORKSPACE/eagle"
         if: steps.dh.outputs.cache-hit != 'true'
 
       - id: tree
