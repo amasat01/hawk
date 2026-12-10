@@ -13,9 +13,14 @@ tag's ``--python-version``, ``--abi`` and ``--platform``; pip alone decides what
 included). No version equality is asked: any release inside the range does. With ``--find-links`` the wheels of that folder
 stand in for PyPI (a probe of the workflow before the first release): pip then reads that folder alone.
 
-Exit 0: prints one ``name==version`` line for each distinct pair found (what an installer would resolve), sorted.
+The backend requirements of the wheel's extras (``Requires-Dist`` lines with an ``extra ==`` marker) are read the same way, so
+the gate can install what the suite needs (the device and embedded-C backends). An extra's project need not ship a wheel for
+every platform: it fails only when no tag at all finds one; a tag without one is a note.
+
+Exit 0: prints, as JSON on standard output, ``{"required": [...], "extras": [...]}``: the distinct ``name==version`` pairs an
+installer would resolve, sorted. Notes go to standard error.
 Exit 1: prints, on standard error, one sentence per finding: a project that PyPI does not know, or a requirement with no
-wheel for a tag. A tag with a missing project is not asked again for the same project.
+wheel for a tag (an extra: for any tag). A tag with a missing project is not asked again for the same project.
 """
 
 import argparse
@@ -37,24 +42,29 @@ CPYTHON_TAG = re.compile(r"^cp(?P<major>\d)(?P<minor>\d+)t?$")
 
 
 def backend_requirements(wheel):
-    """The ``(name, requirement)`` pairs of ``wheel``'s unconditional backend requirements."""
+    """``(required, extras)``: the ``(name, requirement)`` pairs of ``wheel``'s backend requirements, unconditional and of its extras."""
     with zipfile.ZipFile(wheel) as archive:
         member = next(n for n in archive.namelist() if n.endswith(".dist-info/METADATA"))
         lines = archive.read(member).decode().splitlines()
-    found = []
+    found, extras = [], []
     for line in lines:
         if not line.startswith("Requires-Dist:"):
             continue
         text = line.split(":", 1)[1].strip()
         name = REQUIREMENT.match(text).group("name")
-        if not name.lower().startswith(BACKEND_PREFIX) or "extra ==" in text:
+        if not name.lower().startswith(BACKEND_PREFIX):
             continue
-        if ";" in text:
+        requirement, _, marker = text.partition(";")
+        pair = (name, requirement.replace(" ", "").replace("(", "").replace(")", ""))
+        if "extra ==" in marker:
+            extras.append(pair)
+        elif marker:
             raise SystemExit(f"{wheel.name}: the requirement '{text}' carries a marker; this check reads none")
-        found.append((name, text.replace(" ", "").replace("(", "").replace(")", "")))
+        else:
+            found.append(pair)
     if not found:
         raise SystemExit(f"{wheel.name} states no requirement on a {BACKEND_PREFIX} project")
-    return found
+    return found, extras
 
 
 def tag_arguments(wheel):
@@ -104,26 +114,36 @@ def main():
     wheels = sorted(arguments.dist.glob("*.whl"))
     if not wheels:
         raise SystemExit("no wheel in the folder")
-    pins, findings, missing = set(), [], set()
+    pins, extra_pins, findings, missing, reached = set(), set(), [], set(), set()
     with tempfile.TemporaryDirectory() as scratch:
         for wheel in wheels:
             tag = wheel.stem.rsplit("-", 3)[1:]
-            for name, requirement in backend_requirements(wheel):
-                if name in missing:
-                    continue
-                found = resolved(requirement, tag_arguments(wheel), scratch, arguments.find_links)
-                if found is not None:
-                    pins.add(f"{found[0]}=={found[1]}")
-                elif arguments.find_links is None and not on_pypi(name):
-                    missing.add(name)
-                    findings.append(f"{name} is not on PyPI, and raptor-hawk needs {requirement}")
-                else:
-                    where = "PyPI" if arguments.find_links is None else str(arguments.find_links)
-                    findings.append(f"{where} has no wheel of {requirement} for {'-'.join(tag)}")
+            required, extras = backend_requirements(wheel)
+            for is_extra, pairs in ((False, required), (True, extras)):
+                for name, requirement in pairs:
+                    if name in missing:
+                        continue
+                    found = resolved(requirement, tag_arguments(wheel), scratch, arguments.find_links)
+                    if found is not None:
+                        (extra_pins if is_extra else pins).add(f"{found[0]}=={found[1]}")
+                        reached.add(name)
+                    elif arguments.find_links is None and not on_pypi(name):
+                        missing.add(name)
+                        findings.append(f"{name} is not on PyPI, and raptor-hawk needs {requirement}")
+                    else:
+                        where = "PyPI" if arguments.find_links is None else str(arguments.find_links)
+                        sentence = f"{where} has no wheel of {requirement} for {'-'.join(tag)}"
+                        if is_extra:
+                            print(f"note: {sentence}", file=sys.stderr)
+                        else:
+                            findings.append(sentence)
+    # an extra's project must reach at least one tag
+    for name, requirement in backend_requirements(wheels[0])[1]:
+        if name not in reached and name not in missing:
+            findings.append(f"no wheel of {requirement} for any tag of raptor-hawk")
     for line in findings:
         print(line, file=sys.stderr)
-    for pin in sorted(pins):
-        print(pin)
+    print(json.dumps({"required": sorted(pins), "extras": sorted(extra_pins - pins)}))
     return 1 if findings else 0
 
 

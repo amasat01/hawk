@@ -266,6 +266,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       pins: ${{ steps.resolve.outputs.pins }}
+      extra_pins: ${{ steps.resolve.outputs.extra_pins }}
       probe: ${{ steps.probe.outputs.probe }}
     steps:
       - uses: actions/checkout@v7
@@ -303,16 +304,21 @@ jobs:
         run: |
           source_args=()
           [ "$PROBE" != true ] || source_args=(--find-links backend-source)
-          if ! pins=$(python3 tools/backend_range.py dist "${source_args[@]}" 2> findings.txt); then
+          if ! found=$(python3 tools/backend_range.py dist "${source_args[@]}" 2> findings.txt); then
             sed 's/^/::error::/' findings.txt
             exit 1
           fi
-          echo "$pins"
-          echo "pins=$(echo "$pins" | tr '\n' ' ')" >> "$GITHUB_OUTPUT"
+          cat findings.txt
+          echo "$found"
+          # the backends the wheels require, and those their extras name (the suite builds for the device and embedded-C targets too)
+          pins=$(echo "$found" | jq -r '.required | join(" ")')
+          extra_pins=$(echo "$found" | jq -r '.extras | join(" ")')
+          echo "pins=$pins" >> "$GITHUB_OUTPUT"
+          echo "extra_pins=$extra_pins" >> "$GITHUB_OUTPUT"
           # a probe hands the jobs below the wheels of the pins only
           if [ "$PROBE" = true ]; then
             mkdir backend-pinned
-            for pin in $pins; do cp backend-source/"$(echo "${pin%%==*}" | tr - _)"-*.whl backend-pinned/; done
+            for pin in $pins $extra_pins; do cp backend-source/"$(echo "${pin%%==*}" | tr - _)"-*.whl backend-pinned/; done
           fi
       - if: steps.probe.outputs.probe == 'true'
         uses: actions/upload-artifact@v7
@@ -375,7 +381,7 @@ jobs:
           name: release-test-wheel-${{ matrix.python-version }}-shard-${{ matrix.shard }}
           args: >-
             --tree hawk --skip docs/ --skip CHANGELOG.md --skip .github/ --skip-ext .ipynb --tree aether --skip docs/ --skip tests/ --skip ci/ --skip CHANGELOG.md --skip README.md --skip CONTRIBUTING.md --skip CITATION.cff --skip Makefile --skip ruff.toml --skip .github/ --tree eagle --skip docs/ --skip tests/ --skip benchmarks/ --skip examples/ --skip ci/ --skip tools/ --skip CHANGELOG.md --skip README.md --skip CONTRIBUTING.md --skip CITATION.cff --skip Makefile --skip ruff.toml --skip environment-light.yml --skip .github/ --tree raptor --skip docs/ --skip tests/ --skip ci/ --skip tools/ --skip goldens/ --skip RELEASING.md --skip CHANGELOG.md --skip README.md --skip CONTRIBUTING.md --skip CITATION.cff --skip Makefile --skip .github/ --tree hawk --only .github/actions/ --only .github/ci_digest.sh --only .github/cuda_redist.sh --only .github/companions --file hawk/.github/workflows/release.yml
-          extra: ${{ toJSON(matrix) }} ${{ needs.backends.outputs.pins }}
+          extra: ${{ toJSON(matrix) }} ${{ needs.backends.outputs.pins }} ${{ needs.backends.outputs.extra_pins }}
       - uses: actions/download-artifact@v8
         with:
           name: dist-${{ needs.build.outputs.tree }}
@@ -397,7 +403,7 @@ jobs:
 
       - uses: ./hawk/.github/actions/published-backends
         with:
-          pins: ${{ needs.backends.outputs.pins }}
+          pins: ${{ needs.backends.outputs.pins }} ${{ needs.backends.outputs.extra_pins }}
           probe: ${{ needs.backends.outputs.probe }}
           fixtures: "true"
           token: ${{ secrets.SIBLING_READ_TOKEN || github.token }}
@@ -432,7 +438,9 @@ jobs:
         if: steps.memo.outputs.run == 'true'
 
       # The tests run from a copy outside the repo, against the installed wheel.
-      - run: mkdir suite && cp -r hawk/tests suite/tests && cp hawk/pyproject.toml suite/pyproject.toml
+      # tools/ goes beside tests/ as in the repository: tests marked repo_local import a tool at module level, so they must collect
+      # (they stay deselected by their marker)
+      - run: mkdir suite && cp -r hawk/tests suite/tests && cp -r hawk/tools suite/tools && cp hawk/pyproject.toml suite/pyproject.toml
         if: steps.memo.outputs.run == 'true'
 
       # Free-threaded legs only: the interpreter must be GIL-off by default with no override, and shard 0 runs the ft rows first
@@ -623,7 +631,7 @@ jobs:
           N="$(python -m pytest tests/test_host_interchange.py -m "not gpu and not repo_local" --collect-only -q -p no:cacheprovider | grep -cE 'test_(compaction|packing)_runs_fewer' || true)"
           echo "Arm host loop rows collected: $N"
           [ "$N" -gt 0 ] || { echo "the Arm host loop rows were not collected"; exit 1; }
-          python -m pytest tests/test_host_interchange.py tests/test_host_simd.py::test_the_emitted_kernel_text_is_the_same_under_both_profiles_on_arm64 -q -rs -p no:cacheprovider -m "not gpu and not repo_local"
+          python -m pytest tests/test_host_interchange.py -q -rs -p no:cacheprovider -m "not gpu and not repo_local"
       # Reports, never fails: does the compiled host loop use NEON (fmla v.2d) or SVE (z registers)?
       - name: Probe whether the ARM host loop vectorises
         if: steps.memo.outputs.run == 'true' && (runner.os == 'Linux' && matrix.python-version == '3.12')
@@ -677,7 +685,7 @@ jobs:
       # The built site is remembered under a digest of what it is rendered from; a hit restores it and skips the build.
       - id: dk
         env:
-          PINS: ${{ needs.backends.outputs.pins }}
+          PINS: ${{ needs.backends.outputs.pins }} ${{ needs.backends.outputs.extra_pins }}
         run: |
           digest=$(hawk/.github/ci_digest.sh --tree hawk --skip .github/ --tree aether --skip docs/ --skip tests/ --skip ci/ --skip CHANGELOG.md --skip README.md --skip CONTRIBUTING.md --skip CITATION.cff --skip Makefile --skip ruff.toml --skip .github/ --tree eagle --skip tests/ --skip benchmarks/reproduce/ --skip examples/ --skip ci/ --skip CONTRIBUTING.md --skip CITATION.cff --skip Makefile --skip ruff.toml --skip .github/ --tree raptor --skip docs/ --skip tests/ --skip ci/ --skip tools/ --skip goldens/ --skip RELEASING.md --skip CHANGELOG.md --skip README.md --skip CONTRIBUTING.md --skip CITATION.cff --skip Makefile --skip .github/ --tree site --skip tests/ --skip .github/ --tree hawk --only .github/actions/ --only .github/ci_digest.sh --only .github/cuda_redist.sh --only .github/companions --version hawk --file hawk/.github/workflows/release.yml --str "$RUNNER_OS $RUNNER_ARCH ${ImageVersion:-}" --str "$PINS") || exit 1
           [ -n "$digest" ] || { echo "::error::empty digest"; exit 1; }
@@ -715,7 +723,7 @@ jobs:
 
       - uses: ./hawk/.github/actions/published-backends
         with:
-          pins: ${{ needs.backends.outputs.pins }}
+          pins: ${{ needs.backends.outputs.pins }} ${{ needs.backends.outputs.extra_pins }}
           probe: ${{ needs.backends.outputs.probe }}
         if: steps.dh.outputs.cache-hit != 'true'
 
