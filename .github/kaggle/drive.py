@@ -24,7 +24,8 @@ POLL_SECONDS = 30
 START_SECONDS = 10 * 60  # a kernel still QUEUED after this is deleted and pushed again
 START_ATTEMPTS = 3
 UNRUN = 3  # exit code when Kaggle never ran the kernel (inconclusive, not a failure)
-LIMITS = {"tests": 2 * 3600, "notebooks": 180 * 60}  # per kernel, by mode
+# per kernel, by mode; the gpu rows take about 115 minutes on two T4 cards, then the wide-value placement checks run
+LIMITS = {"tests": 180 * 60, "notebooks": 180 * 60}
 NOT_PORTED = "card script not ported: the card scripts still live in eagle (benchmarks/) and import hawk modules that no longer exist; port them to hawk first"
 # PEP 440 (the public version grammar of packaging's VERSION_PATTERN, lower case): 0.6.2, 0.6.2rc1, 1!2.0.post1.dev3
 PEP440 = re.compile(r"^(?:\d+!)?\d+(?:\.\d+)*(?:(?:a|b|rc)\d+)?(?:\.post\d+)?(?:\.dev\d+)?$")
