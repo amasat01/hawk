@@ -31,6 +31,7 @@ from .host_steps import BoundHostStep
 from ._plane_layout import describe
 from .plans import Plan, check_returns, deploy, numpy_tree
 from .runtime import BoundPlan, LoadedKernel, through_door
+from . import _ir
 from .trace import Kernel
 
 __all__ = ["ActiveSet", "GradientReport", "Gradients", "RunRecord", "RunReport", "Runner", "SimResult", "simulate", "until_done"]
@@ -142,7 +143,10 @@ class RunReport:
     what the loop needed, ``slot_fill`` the share of launch slots that held a live sample, and ``mode`` the loop's kind as the
     library numbers it (the same number :meth:`Runner.figures` states). ``launches_by_k`` counts the launches by the steps they
     ran, as ``{lower bound: count}`` over the non-empty power-of-two bins the library keeps: a launch of 10000 steps counts under
-    8192, one of 64 under 64, and the counts sum to ``launches``.
+    8192, one of 64 under 64, and the counts sum to ``launches``. ``dispatch`` is ``None`` unless the run decided an automatic
+    dispatch group (:func:`until_done`'s ``dispatch=``): ``{group: (policy, mix, gain)}`` with the policy in force at the end
+    (``"switch"`` or ``"segmented"``), the samples live in each branch at the last look and the predicted gain of splitting
+    (above 1 the split wins); ``class_sorts`` counts the sorts of samples by branch a split run made.
     """
 
     n: int
@@ -159,6 +163,8 @@ class RunReport:
     slot_fill: float
     mode: int
     launches_by_k: dict
+    class_sorts: int
+    dispatch: dict | None
 
 
 class GradientReport(NamedTuple):
@@ -245,6 +251,9 @@ class Runner:
             raise HawkError("Runner: the plans of one model run on one door, and their planes are in more than one memory; "
                             "bind them all in the same place")
         self._counted = [{"finished": 0, "steps": None, "mix": ()} for _ in bounds]
+        #: ``(name, branches)`` of the automatic dispatch group the library decides as the run goes, if the unit has one
+        self._group = next(((entry["name"], int(entry["K"])) for entry in plans[0].kernel.declared.get("dispatch", ())
+                            if entry.get("strategy") == "auto"), None)
         options = {}
         if active is not None:
             options["every"] = active.every or 0
@@ -317,7 +326,17 @@ class Runner:
                          done=bool(report["flags"] & _aerie.EG_REPORT_DONE),
                          exact_steps=bool(report["flags"] & _aerie.EG_REPORT_EXACT_STEPS), wall_s=wall,
                          build_s=report["build_s"], slot_fill=report["slot_fill"], mode=report["mode"],
-                         launches_by_k={1 << i: count for i, count in enumerate(report["launches_by_k"]) if count})
+                         launches_by_k={1 << i: count for i, count in enumerate(report["launches_by_k"]) if count},
+                         class_sorts=report["class_sorts"], dispatch=self._decided(report))
+
+    def _decided(self, report: dict) -> dict | None:
+        """``{group: (policy, mix, gain)}`` of the dispatch group the run decided, as :attr:`RunReport.dispatch` states it; ``None``
+        when the library did not look at the group."""
+        if not report["flags"] & _aerie.EG_REPORT_DISPATCH:
+            return None
+        name, branches = self._group
+        policy = "segmented" if report["dispatch_policy"] == _aerie.EG_DISPATCH_POLICY_SEGMENTED else "switch"
+        return {name: (policy, tuple(report["dispatch_mix"][:branches]), report["dispatch_gain"])}
 
     def reset(self) -> None:
         """Put the loop back as the library made it: the done mask and the counters cleared, every sample live. The caller rewrites
@@ -493,13 +512,39 @@ def _split_model(model) -> tuple:
     return groups, kernels
 
 
-def _plans_of(kernels: list, record: bool = False, window: int | None = None, refine: bool = False) -> list[Plan]:
+def _plans_of(kernels: list, record: bool = False, window: int | None = None, refine: bool = False,
+              dispatch=None) -> list[Plan]:
     """The plans of ``kernels`` in order: a :class:`~hawk.plans.Plan` as it is, a kernel deployed with the others in one
-    bundle (recordable, with ``window`` steps, when ``record``; with the units of a refined run when ``refine``)."""
+    bundle (recordable, with ``window`` steps, when ``record``; with the units of a refined run when ``refine``; with the
+    ``dispatch`` of :func:`until_done`)."""
     unbuilt = [item for item in kernels if not isinstance(item, Plan)]
     options = {"refine": True} if refine else {}
+    if dispatch is not None:
+        options["dispatch"] = dispatch
     deployed = iter(deploy(unbuilt, record=record, window=window if record else None, **options) if unbuilt else ())
     return [item if isinstance(item, Plan) else next(deployed) for item in kernels]
+
+
+def _reads_active_set(kernel: Kernel) -> bool:
+    """Whether ``kernel`` is built for an active set, whose index map the units of a segmented form cannot read."""
+    return bool(kernel.kind.guard.active_set)
+
+
+def _runner_dispatch(dispatch, kernels: list, *, record: bool, refine: bool, reorders: bool):
+    """The ``dispatch`` the runner's kernels are deployed with. ``None`` asks the library to re-decide an automatic dispatch group
+    as the run goes (what a kernel with such a group does by default) wherever the library takes that: the model is one kernel of
+    fixed steps per launch, not recorded, refined or reordered, and not built for an active set. Anywhere else it leaves the group as built,
+    which runs fused. A stated ``dispatch`` is the caller's and goes as it is, except that a recorded run takes none: it runs
+    every step fused."""
+    if dispatch is not None:
+        if record:
+            raise HawkError("record=True runs each step fused, so dispatch= cannot be combined with it; drop dispatch= to "
+                            "record this run")
+        return dispatch
+    if record or refine or reorders or len(kernels) != 1 or not isinstance(kernels[0], Kernel) or kernels[0].steps == "auto" or _reads_active_set(kernels[0]):
+        return None
+    step = kernels[0].step if kernels[0].step is not None else kernels[0]
+    return "auto" if any(group.strategy == "auto" for group in _ir.dispatch_groups(step.walk)) else None
 
 
 def run_once(model, arrays: dict, n_samples: int | None, layout: str | None) -> None:
@@ -592,7 +637,7 @@ def _event_options(events, on_no_event) -> None:
 def until_done(model, *, max_steps: int, active: ActiveSet | None = None, n_samples: int | None = None,
                layout: str | None = None, record: bool = False, window: int | None = None,
                memory_budget: int | None = None, steps_reverse: str = "per_step", events: str = "step",
-               on_no_event: str = "raise", **planes) -> Runner:
+               on_no_event: str = "raise", dispatch=None, **planes) -> Runner:
     """Bind ``model`` and make the loop that runs it until every sample is done; ``.run()`` of the result runs it.
 
     ``model`` is a plan, a kernel, a bound :func:`hawk.host_step` or a built :class:`hawk.Graph`, alone or in any iterable of them
@@ -616,6 +661,13 @@ def until_done(model, *, max_steps: int, active: ActiveSet | None = None, n_samp
     recorded run reverses through it. ``on_no_event`` says what a sample with no crossing in its stop step does: ``"raise"`` refuses
     the run by name, ``"zero"`` keeps the stepped stop with no event sensitivity. The step must be one kernel, built with
     ``steps=1``.
+
+    ``dispatch`` is what :func:`hawk.deploy` takes (``"switch"``, ``"segmented"``, ``"predicated"`` or a ``{group: strategy}``
+    dict) for the automatic dispatch groups of a kernel the call deploys, and ``"auto"`` (or ``None``, the default) has the
+    library re-decide such a group as the run goes: it starts from the live branch mix, runs the split form while that is
+    predicted faster, and looks again every 16 steps (:attr:`RunReport.dispatch`). It does so for a model of one kernel built
+    with a fixed step count per launch; for any other model ``None`` runs the group as built, fused, and ``"auto"`` is refused
+    by the library by name. A recorded run takes no ``dispatch=``.
     """
     _recording_options(record, window, memory_budget, steps_reverse)
     _event_options(events, on_no_event)
@@ -624,7 +676,9 @@ def until_done(model, *, max_steps: int, active: ActiveSet | None = None, n_samp
         raise HawkError("until_done: a runner makes its own active set; pass ActiveSet(every=, reorder=), or bind "
                         "ActiveSet(mask=...).planes(kernel) to a plain plan")
     groups, kernels = _split_model(model)
-    plans = _plans_of(kernels, record or refine, window, refine)
+    plans = _plans_of(kernels, record or refine, window, refine,
+                      _runner_dispatch(dispatch, kernels, record=record, refine=refine,
+                                       reorders=active is not None and active.reorder is not None))
     bounds = _bind_model(plans, planes, n_samples, layout)
     try:
         return Runner(plans, bounds, max_steps, active, layout=layout, record=record, window=window,
@@ -754,7 +808,8 @@ def _run_history(runner: Runner, max_steps: int, stride: int) -> tuple[RunReport
 def simulate(model, *, max_steps: int, active: ActiveSet | None = None, n_samples: int | None = None,
              layout: str | None = None, record: bool = False, window: int | None = None,
              memory_budget: int | None = None, steps_reverse: str = "per_step", history: bool | int = False,
-             events: str = "step", on_no_event: str = "raise", returns: str | None = None, **planes) -> SimResult:
+             events: str = "step", on_no_event: str = "raise", dispatch=None, returns: str | None = None,
+             **planes) -> SimResult:
     """Run ``model`` until every sample is done or ``max_steps`` is reached and return the state.
 
     The model, the planes, ``active`` and the recording options are those of :func:`until_done`. The state is every output
@@ -771,7 +826,7 @@ def simulate(model, *, max_steps: int, active: ActiveSet | None = None, n_sample
     stride = _history_stride(history, record, active, events)
     runner = until_done(model, max_steps=1 if stride else max_steps, active=active, n_samples=n_samples, layout=layout,
                         record=record, window=window, memory_budget=memory_budget, steps_reverse=steps_reverse,
-                        events=events, on_no_event=on_no_event, **planes)
+                        events=events, on_no_event=on_no_event, dispatch=dispatch, **planes)
     try:
         report, kept = _run_history(runner, max_steps, stride) if stride else (runner.run(), None)
         bound = runner.planes

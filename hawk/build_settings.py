@@ -25,7 +25,9 @@ class Settings:
     ``launch_bounds`` ``(threads, blocks_per_sm)`` or ``None``; ``warps`` the warps of a block of the warp-per-lane kernel;
     ``fold_rows`` the rows per warp forced in every cell-sum kernel (0: the library's own value); ``fast_entries`` whether a
     device unit builds its fast entry points; ``team_threads`` the threads of every team stage when forced (0: the stage's own
-    size). The library refuses a value outside what its target allows."""
+    size); ``auto_segmented_set`` whether a kernel with an automatic dispatch group is built with the units of its segmented
+    form beside the fused one, which a runner needs to choose between them as the run goes. The library refuses a value
+    outside what its target allows."""
 
     form: str = "auto"
     linalg_form: str = "auto"
@@ -35,6 +37,7 @@ class Settings:
     fold_rows: int = 0
     fast_entries: bool = False
     team_threads: int = 0
+    auto_segmented_set: bool = False
 
 
 #: The forms a build may ask for: ``auto`` picks per site by the threshold below, ``static``
@@ -95,7 +98,8 @@ class BuildSettings:
     algebra is worked (``auto``, ``thread``, ``team``); ``wide_form`` where a per-lane value wider than a thread's registers
     lives (``auto``, ``thread``, ``team``); ``contraction`` is refused by name (see :data:`CONTRACTION_REFUSAL`); ``launch_bounds``
     ``(threads, blocks_per_sm)`` for a device kernel; ``fold_rows`` the rows per warp forced in every cell-sum kernel;
-    ``fast_entries`` (a bool) builds the device unit's fast entry points."""
+    ``fast_entries`` (a bool) builds the device unit's fast entry points; ``auto_segmented_set`` (a bool) builds the units of the
+    segmented form of every automatic dispatch group beside the fused unit."""
 
     emit_form: str | None = None
     linalg_form: str | None = None
@@ -104,6 +108,7 @@ class BuildSettings:
     launch_bounds: tuple | None = None
     fold_rows: int | None = None
     fast_entries: bool | None = None
+    auto_segmented_set: bool | None = None
 
     def __post_init__(self):
         for key in CHOICES:
@@ -112,8 +117,10 @@ class BuildSettings:
                 refuse_choice(key, value)
         if self.contraction is not None:
             raise SettingError(CONTRACTION_REFUSAL)
-        if self.fast_entries is not None and not isinstance(self.fast_entries, bool):
-            raise SettingError(f"fast_entries must be a bool, got {self.fast_entries!r}")
+        for key in ("fast_entries", "auto_segmented_set"):
+            value = getattr(self, key)
+            if value is not None and not isinstance(value, bool):
+                raise SettingError(f"{key} must be a bool, got {value!r}")
 
     def keys(self) -> tuple:
         """The names of the fields these settings set."""
@@ -123,7 +130,8 @@ class BuildSettings:
 #: field -> the :class:`Settings` field it becomes.
 _SETTING = MappingProxyType({"emit_form": "form", "linalg_form": "linalg_form", "wide_form": "wide_form",
                              "launch_bounds": "launch_bounds", "fold_rows": "fold_rows",
-                             "fast_entries": "fast_entries"})
+                             "fast_entries": "fast_entries",
+                             "auto_segmented_set": "auto_segmented_set"})
 
 
 def settings_of(build_settings: BuildSettings | None, base):

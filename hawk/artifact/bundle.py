@@ -268,7 +268,7 @@ def reset(cache_dir=None) -> None:
 
 def build_key(kernels, *, targets, mode: str = "float64", options: Mapping | None = None, opt_level: str = "",
               record: int | None = None, derivative: Mapping | None = None, reverse: bool = False,
-              refine: bool = False) -> str:
+              refine: bool = False, settings: BuildSettings | None = None) -> str:
     """One opaque text naming everything a build of ``kernels`` for ``targets`` is made of.
 
     Per kernel: its name, the text of its traced nodes, the request the lowering is asked (declarations, kind, sinks, settings)
@@ -276,7 +276,7 @@ def build_key(kernels, *, targets, mode: str = "float64", options: Mapping | Non
     as it resolves them (a default stated and a default left out are one key); and ``mode``. Equal requests give equal texts, and a change in any of these gives another. A caller that has choices of its
     own (a folder name, say) hashes this text together with them. ``record``, ``derivative``, ``reverse`` and ``refine`` are those of :func:`build_bundle`: the
     window whose derived units are part of what is built, the primal each derivative names, and whether each kernel is built
-    with its vjp for a graph.
+    with its vjp for a graph. ``settings`` are the build settings of the build the key names.
     """
     options = _user_options(options, False, None, "", "")
     kernels, targets = list(kernels), _target_ids(targets)
@@ -285,7 +285,7 @@ def build_key(kernels, *, targets, mode: str = "float64", options: Mapping | Non
     explicit = False
     kind = _resolve_bundle_kind(names, kernels, None)
     kinds = [_member_kind(k, kind, explicit) for k in kernels]
-    cfg = _resolved_settings(None, targets)
+    cfg = _resolved_settings(settings, targets)
     machines = _machines(targets, options, opt_level, default_cache_dir())
     keyed = {t: {"key": machines[t]["key"]} for t in targets}
     plans = _plans(kernels, names, kinds, mode=mode, targets=targets, settings=cfg, machines=keyed, sizes=None,

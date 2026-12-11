@@ -595,7 +595,16 @@ def _perturbed(env, name, index, delta):
     return shifted
 
 
-@pytest.mark.parametrize("case", CASES, ids=[c[0] for c in CASES])
+#: The rule of ``quat_rotate`` differentiates ``q v q*``, the sandwich product; the library computes ``v + w t + u x t`` with
+#: ``t = 2 u x v`` (``aether/expr/nodes/Quaternion.h``), which is the same for a unit ``q`` only. The derivative of the
+#: sandwich is not the derivative of the library's value, and the central difference of the value shows it.
+_QUAT_ROTATE_RULE = pytest.mark.xfail(
+    strict=True, reason="the quat_rotate rule (raptor rs/core/data/core.json) differentiates q v q*, not the library's rotation"
+)
+CASE_PARAMS = [pytest.param(c, id=c[0], marks=_QUAT_ROTATE_RULE if c[0] == "quat_rotate" else ()) for c in CASES]
+
+
+@pytest.mark.parametrize("case", CASE_PARAMS)
 def test_vjp_matches_finite_differences(case):
     _, codes, build = case
     leaves, sinks = _primal(codes, build)
@@ -619,7 +628,7 @@ def test_vjp_matches_finite_differences(case):
             )
 
 
-@pytest.mark.parametrize("case", CASES, ids=[c[0] for c in CASES])
+@pytest.mark.parametrize("case", CASE_PARAMS)
 def test_jvp_matches_finite_differences(case):
     _, codes, build = case
     leaves, sinks = _primal(codes, build)

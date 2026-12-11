@@ -219,6 +219,21 @@ def test_an_automatic_run_counts_its_launches_by_power_of_two_bins_that_sum_to_t
     runner.close()
 
 
+# the 0.7 report members of an automatic dispatch group: {group: (policy, mix, gain)} and the sorts a split run made
+
+def test_the_report_states_the_decided_group_as_0_7_did():
+    @hawk.kernel(steps=1)
+    def pick(k: hawk.Index, bs: hawk.Vector[2], limit: Param, terminated: Terminated, y: Mutable[Scalar]):
+        total = y + hm.dispatch(k, [bs[0], bs[1] * 2.0], strategy="auto")
+        y = total
+        terminated = total >= limit
+
+    classes = np.arange(8, dtype=np.int32) % 2
+    report = hawk.simulate(pick, max_steps=50, k=classes, bs=np.ones((2, 8)), limit=5.0, y=np.zeros(8)).report
+    (group, (policy, mix, gain)), = report.dispatch.items()
+    assert (group, policy, mix) == ("dispatch0", "switch", (4, 4)) and isinstance(gain, float) and report.class_sorts == 0
+
+
 # i. the refined tape is named <kernel>_tape_refine
 
 def test_the_refined_tape_has_its_own_name_and_the_old_name_is_refused_with_the_built_names(tmp_path):

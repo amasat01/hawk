@@ -404,8 +404,11 @@ def deploy(kernels, *, targets=None, scalar_type: str = "float64", cache_dir=Non
     ``events="refine"`` (:func:`hawk.until_done`) for a kernel declaring ``time_step=`` and a smooth stop rule.
 
     ``dispatch`` (``"switch"``, ``"segmented"`` or ``"predicated"``) is the strategy of every dispatch group a kernel left
-    ``"auto"``; a group whose author stated a strategy keeps it, and a kernel with no automatic group is refused. ``None``
-    leaves the kernels as they are. A kernel whose group is segmented builds as one unit per branch and one for the sweep; its
+    ``"auto"``; a group whose author stated a strategy keeps it, and a kernel with no automatic group is refused. A
+    ``{group: strategy}`` dict states them per group. ``"auto"`` (alone or as a group's value) leaves the group automatic and
+    builds the units of its segmented form beside the fused unit, so that a runner (:func:`hawk.until_done`,
+    :func:`hawk.simulate`) can choose between them as the run goes; the plan alone runs fused. ``None`` leaves the kernels as
+    they are. A kernel whose group is segmented builds as one unit per branch and one for the sweep; its
     plan is that of the group, loaded through the branch unit the build's own records name first.
 
     ``options`` are the target options of the build entries (``{"<target id>.<key>": value}``, :mod:`hawk.options`), handed as
@@ -417,12 +420,15 @@ def deploy(kernels, *, targets=None, scalar_type: str = "float64", cache_dir=Non
 
     single = not isinstance(kernels, (list, tuple))
     kernels = [kernels] if single else list(kernels)
+    asks = dispatch == "auto" or (isinstance(dispatch, dict) and "auto" in dispatch.values())
     if dispatch is not None:
+        _check_dispatch(kernels, dispatch)
         kernels = [_with_dispatch(kernel, dispatch) for kernel in kernels]
     if len(kernels) > 1 and any(_has_segmented_group(kernel) for kernel in kernels):
         # the units of a segmented group are told apart by their own records, which is a bundle of one kernel
         settings = {"targets": targets, "scalar_type": scalar_type, "cache_dir": cache_dir, "contraction": contraction,
-                    "record": record, "window": window, "reverse": reverse, "options": options, "refine": refine}
+                    "record": record, "window": window, "reverse": reverse, "options": options, "refine": refine,
+                    "dispatch": "auto" if asks else None}
         return tuple(deploy(kernel, **settings) for kernel in kernels)
     ids = _targets_here(targets)
     root = Path(cache_dir) if cache_dir else default_cache_dir()
@@ -432,13 +438,15 @@ def deploy(kernels, *, targets=None, scalar_type: str = "float64", cache_dir=Non
     if refine and not record:
         raise HawkError("deploy: refine= builds the units of a refined run beside a recorded one, so it goes with record=True")
     settings = {"targets": ids, "scalar_type": scalar_type, "cache_dir": cache_dir, "contraction": contraction,
-                "record": record, "window": window, "reverse": reverse, "options": options, "refine": refine}
+                "record": record, "window": window, "reverse": reverse, "options": options, "refine": refine,
+                "dispatch": "auto" if asks else None}
+    build_settings = BuildSettings(contraction=contraction, auto_segmented_set=True if asks else None)
     primals = _primal_units(kernels, settings) or None
     key = build_key(kernels, targets=ids, mode=scalar_type, options=options, record=asked, derivative=primals,
-                    reverse=reverse, refine=refine)
+                    reverse=reverse, refine=refine, settings=build_settings)
     directory = root / "deploy" / hashlib.sha256(key.encode()).hexdigest()
     bundle = build_bundle(kernels, directory, mode=scalar_type, targets=ids, cache_dir=cache_dir,
-                          settings=BuildSettings(contraction=contraction), record=asked, derivative=primals, reverse=reverse,
+                          settings=build_settings, record=asked, derivative=primals, reverse=reverse,
                           options=options, refine=refine)
     built = {artifact.name for artifact in bundle.artifacts}
     plans = []
@@ -449,17 +457,40 @@ def deploy(kernels, *, targets=None, scalar_type: str = "float64", cache_dir=Non
     return plans[0] if single else tuple(plans)
 
 
-def _with_dispatch(kernel: Kernel, strategy: str) -> Kernel:
-    """``kernel`` with every dispatch group its author left ``"auto"`` lowered as ``strategy``. The checks of the strategy word
-    and of the groups are those of :func:`hawk.resolve_dispatch`; a kernel with no automatic group is refused by name."""
+def _check_dispatch(kernels: list, dispatch) -> None:
+    """Refuse a ``dispatch=`` that is not ``"auto"``, a strategy word or a ``{group: strategy}`` dict of the groups some kernel
+    of ``kernels`` has, by name."""
+    if isinstance(dispatch, str):
+        return
+    if not isinstance(dispatch, dict):
+        raise HawkError(f"deploy: dispatch= is None, 'auto', a strategy word or a {{group: strategy}} dict, got "
+                        f"{type(dispatch).__name__}")
+    names = {group.name for kernel in kernels for group in _ir.dispatch_groups((kernel.step if kernel.step is not None else kernel).walk)}
+    unknown = sorted(set(dispatch) - names)
+    if unknown:
+        raise HawkError(f"deploy: dispatch= names {unknown}, which no kernel has as a dispatch group; its groups are {sorted(names)}")
+
+
+def _with_dispatch(kernel: Kernel, wanted) -> Kernel:
+    """``kernel`` with the dispatch groups its author left ``"auto"`` lowered as ``wanted`` states: one strategy word for all of
+    them, or a ``{group: strategy}`` dict for the groups this kernel has. ``"auto"`` leaves a group as it is. The checks of the
+    strategy word and of the groups are those of :func:`hawk.resolve_dispatch`; a strategy word for a kernel with no automatic
+    group is refused by name."""
     step = kernel.step if kernel.step is not None else kernel
     groups = _ir.dispatch_groups(step.walk)
     automatic = [group.name for group in groups if group.strategy == "auto"]
-    if not automatic:
+    if isinstance(wanted, dict):
+        chosen = {group: strategy for group, strategy in wanted.items() if group in {found.name for found in groups}}
+    elif wanted == "auto":
+        chosen = {}
+    elif automatic:
+        chosen = dict.fromkeys(automatic, wanted)
+    else:
         stated = ", ".join(f"{group.name}={group.strategy!r}" for group in groups) or "no dispatch group"
-        raise HawkError(f"deploy: dispatch={strategy!r} needs a dispatch group the author left automatic, and {kernel.name!r} "
+        raise HawkError(f"deploy: dispatch={wanted!r} needs a dispatch group the author left automatic, and {kernel.name!r} "
                         f"has {stated}; drop dispatch= or declare the group strategy='auto'")
-    return resolve_dispatch(kernel, dict.fromkeys(automatic, strategy))
+    resolved = {group: strategy for group, strategy in chosen.items() if strategy != "auto"}
+    return resolve_dispatch(kernel, resolved) if resolved else kernel
 
 
 def _has_segmented_group(kernel: Kernel) -> bool:

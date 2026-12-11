@@ -283,7 +283,8 @@ def _joined_names(walk) -> dict:
 
 def _dispatches(infos) -> list:
     """The per-kernel dispatch listing: ``{name, K, strategy,
-    static_selector, selector_reads}`` (the kernel-scoped classification and
+    static_selector, selector_reads}`` (and, for a group built with its segmented set, its ``units``, ``classify`` and
+    ``group_units``) (the kernel-scoped classification and
     the selector's read slots a launching runtime re-scopes to a whole
     step), straight off the dispatch records of :func:`_unit_walk`. A SEGMENTED unit's own walk
     carries no Dispatch node (the per-unit split replaced it), which is why the records come from the kernel's walk."""
@@ -299,9 +300,11 @@ def _dispatches(infos) -> list:
             entry["class"], entry["stale"], entry["offsets"] = planes.cls, planes.stale, planes.offsets
             if d.classify is not None:
                 entry["classify"] = d.classify
+        if d.strategy == "auto" and d.classify is not None:
+            entry["classify"] = d.classify      # a group built with its segmented set
         if d.units:
             entry["units"] = list(d.units)
-        if d.strategy == "segmented" and d.group_units:
+        if d.strategy in ("segmented", "auto") and d.group_units:
             entry["group_units"] = [dict(ref) for ref in d.group_units]
         out.append(entry)
     return out

@@ -153,6 +153,8 @@ def _settings(settings, sizes) -> dict:
         out["team_threads"] = settings.team_threads
     if settings.fast_entries:
         out["fast_entries"] = True
+    if settings.auto_segmented_set:
+        out["auto_segmented_set"] = True
     if sizes is not None:
         out["exports"] = [int(n) for n in sizes]
     return out

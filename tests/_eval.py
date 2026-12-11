@@ -71,6 +71,14 @@ def c_round(x):
     return np.where(np.isfinite(x) & (bump != 0), r + bump, r)
 
 
+def _quat_rotate(q, v):
+    """What the library computes (``QuatRotate`` in ``aether/expr/nodes/Quaternion.h``): ``v + w t + u x t`` with
+    ``t = 2 u x v``, which is ``q v q*`` for a unit ``q`` and its own, scale-free, value for any other."""
+    w, u = q[0], np.asarray(q[1:])
+    t = 2.0 * np.cross(u, v)
+    return np.asarray(v) + w * t + np.cross(u, t)
+
+
 def _quat_mul(a, b):
     aw, ax, ay, az = a
     bw, bx, by, bz = b
@@ -90,8 +98,7 @@ _QUAT = {
     "quat_mul": _quat_mul,
     "quat_conj": _quat_conj,
     "quat_recip": lambda q: _quat_conj(q) / float(np.dot(q, q)),
-    "quat_rotate": lambda q, v: _quat_mul(_quat_mul(q, np.array([0.0, *v])),
-                                          _quat_conj(q))[1:],
+    "quat_rotate": lambda q, v: _quat_rotate(q, v),
     "as_pure": lambda v: np.array([0.0, *v]),
     "as_vec3": lambda q: np.asarray(q)[1:],
 }

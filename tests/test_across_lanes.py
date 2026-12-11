@@ -27,7 +27,7 @@ from hawk import (Grid, HawkError, Index, Kernel, Matrix, Mutable, Param, Scalar
                   Table, Vector, kernel)
 from hawk import _lane_bind as LB
 from hawk.artifact import build_bundle
-from hawk.diff import vjp
+from hawk.diff import jvp, vjp
 from hawk import _ir
 
 
@@ -364,6 +364,149 @@ def test_contraction_backward_sums_over_the_sample_axis(built, target):
     np.testing.assert_allclose(got["out"], want, rtol=TOL[mode] * 100)
 
 
+
+
+NT_D, B_D, NC_D, W_D = 4, 64, 3, 2
+
+
+@kernel
+def deployed_sum(lane: Grid["channel", "term":NT_D, "sample":B_D],
+                 feat: Table["slot":W_D, "term":NT_D, "sample":B_D],
+                 resid: Table["channel":NC_D, "sample":B_D]) -> Vector[W_D]:
+    g = resid.at(channel=lane.channel, sample=lane.sample)
+    f = m.vec(feat.at(slot=0, term=lane.term, sample=lane.sample), feat.at(slot=1, term=lane.term, sample=lane.sample))
+    return hawk.sum(f * g, over="sample")
+
+
+@kernel
+def deployed_sum_swapped(lane: Grid["channel", "term":NT_D, "sample":B_D],
+                         feat: Table["slot":W_D, "term":NT_D, "sample":B_D],
+                         resid: Table["channel":NC_D, "sample":B_D]) -> Vector[W_D]:
+    g = resid.at(channel=lane.channel, sample=lane.sample)
+    f = m.vec(feat.at(slot=0, term=lane.term, sample=lane.sample), feat.at(slot=1, term=lane.term, sample=lane.sample))
+    return hawk.sum(g * f, over="sample")
+
+
+@kernel
+def deployed_sum_over_term(lane: Grid["channel", "term":NT_D, "sample":B_D],
+                           feat: Table["slot":W_D, "term":NT_D, "sample":B_D],
+                           resid: Table["channel":NC_D, "sample":B_D]) -> Vector[W_D]:
+    g = resid.at(channel=lane.channel, sample=lane.sample)
+    f = m.vec(feat.at(slot=0, term=lane.term, sample=lane.sample), feat.at(slot=1, term=lane.term, sample=lane.sample))
+    return hawk.sum(f * g, over="term")
+
+
+@kernel
+def deployed_sum_matrix(lane: Grid["channel", "term":NT_D, "sample":B_D],
+                        feat: Table["slot":W_D, "term":NT_D, "sample":B_D],
+                        resid: Table["channel":NC_D, "sample":B_D]) -> Matrix[W_D, W_D]:
+    g = resid.at(channel=lane.channel, sample=lane.sample)
+    f = m.vec(feat.at(slot=0, term=lane.term, sample=lane.sample), feat.at(slot=1, term=lane.term, sample=lane.sample))
+    return hawk.sum(m.outer(f, f) * g, over="sample")
+
+
+@kernel
+def deployed_sum_broadcast(lane: Grid["channel", "term":NT_D, "sample":B_D], w: Vector[W_D],
+                           resid: Table["channel":NC_D, "sample":B_D]) -> Vector[W_D]:
+    return hawk.sum(w * resid.at(channel=lane.channel, sample=lane.sample), over="sample")
+
+
+@kernel
+def deployed_sum_ordered(lane: Grid["channel", "term":NT_D, "sample":B_D],
+                         feat: Table["slot":W_D, "term":NT_D, "sample":B_D],
+                         resid: Table["channel":NC_D, "sample":B_D]) -> Vector[W_D]:
+    g = resid.at(channel=lane.channel, sample=lane.sample)
+    f = m.vec(feat.at(slot=0, term=lane.term, sample=lane.sample), feat.at(slot=1, term=lane.term, sample=lane.sample))
+    return hawk.sum(f * g, over="sample", contract="ordered")
+
+
+@kernel
+def deployed_sum_ordered_over_term(lane: Grid["channel", "term":NT_D, "sample":B_D],
+                                   feat: Table["slot":W_D, "term":NT_D, "sample":B_D],
+                                   resid: Table["channel":NC_D, "sample":B_D]) -> Vector[W_D]:
+    g = resid.at(channel=lane.channel, sample=lane.sample)
+    f = m.vec(feat.at(slot=0, term=lane.term, sample=lane.sample), feat.at(slot=1, term=lane.term, sample=lane.sample))
+    return hawk.sum(f * g, over="term", contract="ordered")
+
+
+def _deployed(kern, cache_dir):
+    return hawk.deploy(kern, targets=("host",), cache_dir=cache_dir)
+
+
+def _feat_resid():
+    rng = np.random.default_rng(3)
+    return rng.random((W_D, NT_D, B_D)), rng.random((NC_D, B_D))
+
+
+def test_a_deployed_vector_sum_over_samples_is_payload_first_and_reduced(cache_dir):
+    """The made output plane of ``hawk.sum(vector, over=...)`` is ``(W_D, channel, term)``, the reduced result, not the lane grid."""
+    feat, resid = _feat_resid()
+    got = np.asarray(_deployed(deployed_sum, cache_dir).run(feat=feat, resid=resid, channel=NC_D))
+    assert got.shape == (W_D, NC_D, NT_D)
+    np.testing.assert_allclose(got, np.einsum("ktb,cb->kct", feat, resid), rtol=1e-13)
+
+
+def test_operand_order_of_the_product_does_not_change_the_deployed_sum(cache_dir):
+    feat, resid = _feat_resid()
+    got = np.asarray(_deployed(deployed_sum_swapped, cache_dir).run(feat=feat, resid=resid, channel=NC_D))
+    assert got.shape == (W_D, NC_D, NT_D)
+    np.testing.assert_allclose(got, np.einsum("ktb,cb->kct", feat, resid), rtol=1e-13)
+
+
+def test_a_deployed_vector_sum_over_one_axis_keeps_the_others(cache_dir):
+    feat, resid = _feat_resid()
+    got = np.asarray(_deployed(deployed_sum_over_term, cache_dir).run(feat=feat, resid=resid, channel=NC_D))
+    assert got.shape == (W_D, NC_D, B_D)
+    np.testing.assert_allclose(got, np.einsum("ktb,cb->kcb", feat, resid), rtol=1e-13)
+
+
+def test_an_ordered_deployed_vector_sum_is_reduced_and_replays_bitwise(cache_dir):
+    """The ordered contract fixes the order of the adds, so two runs agree bit for bit; the value is the einsum to rounding."""
+    feat, resid = _feat_resid()
+    plan = _deployed(deployed_sum_ordered, cache_dir)
+    first = np.asarray(plan.run(feat=feat, resid=resid, channel=NC_D)).copy()
+    again = np.asarray(plan.run(feat=feat, resid=resid, channel=NC_D))
+    assert first.shape == (W_D, NC_D, NT_D)
+    np.testing.assert_array_equal(first, again)
+    np.testing.assert_allclose(first, np.einsum("ktb,cb->kct", feat, resid), rtol=1e-13)
+
+
+def test_an_ordered_deployed_vector_sum_over_one_axis_keeps_the_others(cache_dir):
+    feat, resid = _feat_resid()
+    got = np.asarray(_deployed(deployed_sum_ordered_over_term, cache_dir).run(feat=feat, resid=resid, channel=NC_D))
+    assert got.shape == (W_D, NC_D, B_D)
+    np.testing.assert_allclose(got, np.einsum("ktb,cb->kcb", feat, resid), rtol=1e-13)
+
+
+def test_a_deployed_matrix_sum_over_samples_is_payload_first(cache_dir):
+    feat, resid = _feat_resid()
+    got = np.asarray(_deployed(deployed_sum_matrix, cache_dir).run(feat=feat, resid=resid, channel=NC_D))
+    assert got.shape == (W_D, W_D, NC_D, NT_D)
+    np.testing.assert_allclose(got, np.einsum("ktb,ltb,cb->klct", feat, feat, resid), rtol=1e-13)
+
+
+def test_the_deployed_sum_of_a_broadcast_vector_input_is_reduced(cache_dir):
+    """The broadcast twin of the kernel states the same output plane."""
+    _, resid = _feat_resid()
+    w = np.random.default_rng(5).random((W_D, 1, NT_D, 1))
+    got = np.asarray(_deployed(deployed_sum_broadcast, cache_dir).run(w=w, resid=resid, channel=NC_D))
+    assert got.shape == (W_D, NC_D, NT_D)
+    np.testing.assert_allclose(got, w[:, 0, :, 0][:, None, :] * resid.sum(axis=1)[None, :, None], rtol=1e-13)
+
+
+def test_the_derivatives_of_a_deployed_vector_sum_are_the_einsums(cache_dir):
+    """Forward: ``dout = sum_b dfeat * resid``; reverse: ``bar_feat = sum_c bar_out * resid`` (the sum is linear in feat)."""
+    feat, resid = _feat_resid()
+    rng = np.random.default_rng(6)
+    tangent, seed = rng.random(feat.shape), rng.random((W_D, NC_D, NT_D))
+    forward = _deployed(Kernel("sum_jvp", jvp(deployed_sum, wrt=("feat",))), cache_dir)
+    got = np.asarray(forward.run(dot_feat=tangent, resid=resid, channel=NC_D))
+    assert got.shape == (W_D, NC_D, NT_D)
+    np.testing.assert_allclose(got, np.einsum("ktb,cb->kct", tangent, resid), rtol=1e-13)
+    reverse = _deployed(Kernel("sum_vjp", vjp(deployed_sum, wrt=("feat",))), cache_dir)
+    got = np.asarray(reverse.run(bar_out=seed, resid=resid, channel=NC_D))
+    assert got.shape == feat.shape
+    np.testing.assert_allclose(got, np.einsum("kct,cb->ktb", seed, resid), rtol=1e-13)
 
 
 @pytest.mark.parametrize("target", TARGETS)

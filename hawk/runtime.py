@@ -192,12 +192,19 @@ class LoadedKernel:
         record = self.sidecar.get("derivative")
         return None if record is None else MappingProxyType(dict(record))
 
+    def _with_segmented_set(self) -> bool:
+        """Whether this is the fused unit of an automatic dispatch group built with the units of its segmented form."""
+        return any(entry.get("strategy") == "auto" and entry.get("group_units") for entry in self.sidecar.get("dispatch", ()))
+
     def unit_on(self, door):
         """The unit loaded through ``door``, once for each door: a plan runs on the door of the place its planes live in. A unit
         the library built for the other kind of memory is refused by the door, by name."""
         held = self._units.get(door)
         if held is None:
             deps = [_load_unit(door, self.path, member) for member in self._members]
+            if self._with_segmented_set():
+                # the first branch plans the group over the other units, which the fused unit then names beside it
+                deps = [_load_unit(door, self.path, self._members[0], deps=deps[1:]), *deps[1:]]
             held = _load_unit(door, self.path, self.sidecar, deps=deps)
             if self._source is not None:
                 # a split kernel runs as the unit that lists its stages: the stage units are loaded first and named as its deps
@@ -279,11 +286,12 @@ class LoadedKernel:
 
     def _group_members(self, sidecar: dict) -> list:
         """The sidecars of the other units of the segmented dispatch group this unit is a branch of: its other branches and
-        its selector, which the library plans together with it (the sidecar's ``group_units`` names them)."""
+        its selector, which the library plans together with it (the sidecar's ``group_units`` names them). The fused unit of an
+        automatic group built with its segmented set names the units of that set in the same way, and takes all of them."""
         members = []
         for entry in sidecar.get("dispatch", ()):
             group = entry.get("group_units") or ()
-            if any(member["name"] == sidecar["kernel"] for member in group):
+            if entry.get("strategy") == "auto" or any(member["name"] == sidecar["kernel"] for member in group):
                 members += [
                     json.loads((self.path.parent / f"{member['name']}.json").read_text())
                     for member in group

@@ -171,7 +171,33 @@ def test_an_ordered_sum_of_an_outer_product_over_a_leading_or_a_middle_axis_adds
     """Oracle: ``j j^T`` of every lane, added left to right along the summed axis of the (2, 3, 4) grid."""
     j = np.random.default_rng(5).standard_normal((3, 24))
     terms = np.einsum("pl,ql->pql", j, j).reshape(3, 3, 2, 3, 4)
-    want = left_to_right(terms, axis + 2).reshape(9, -1)
+    want = left_to_right(terms, axis + 2)    # payload first, then the kept axes, the plane's declared axes
     got = np.zeros_like(want)
     make(j, out=got)
     np.testing.assert_array_equal(got, want)
+
+
+LONG, ROWS, KEYS = 4100, 5, 3
+
+
+@kernel
+def long_ordered_over_row(lane: Grid["key", "row":ROWS], j: Vector[LONG], r: Scalar) -> Vector[LONG]:
+    return hawk.sum(j * r, over="row", contract="ordered")
+
+
+@kernel
+def long_default_over_row(lane: Grid["key", "row":ROWS], j: Vector[LONG], r: Scalar) -> Vector[LONG]:
+    return hawk.sum(j * r, over="row")
+
+
+@pytest.mark.parametrize("make", [long_ordered_over_row, long_default_over_row])
+def test_a_vector_sum_over_a_lane_axis_keeping_a_key_axis_of_run_time_length_has_the_numpy_values(make, cache_dir):
+    """The kept axis ``key`` is as long as the run, so the plane ``(LONG, KEYS)`` has no literal extent for it.
+
+    Oracle: every key adds ``ROWS`` copies of the same term ``j * r``, so the plane is ``ROWS * j * r`` along the payload and
+    repeated along the keys."""
+    j = np.random.default_rng(11).standard_normal(LONG)
+    r = 1.25
+    got = np.asarray(hawk.deploy(make, targets=("host",), cache_dir=cache_dir).run(j=j, r=r, key=KEYS))
+    assert got.shape == (LONG, KEYS)
+    np.testing.assert_allclose(got, np.repeat((ROWS * j * r)[:, None], KEYS, axis=1), rtol=1e-13)
