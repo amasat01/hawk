@@ -208,11 +208,13 @@ def clone(repo, ref, dest):
 def install(cfg, py, use_uv, work, hawk_src):
     purge_cuda13(cfg, py, use_uv)
     cu = f"cuda{cfg.cuda}"
+    # the extras of hawk state what it needs: the CUDA packages, the JAX floor of its bridge, the embedded-c backend
+    extras = f"{cu},jax,embedded-c"
     others = [f"jax[{cu}]", "torch", "warp-lang", "numpy", "scipy", f"cupy-cuda{cfg.cuda}x",
               "pytest", "nbclient", "ipykernel", "nbformat", "matplotlib"]
     if cfg.source == "pypi":
         pin = f"=={cfg.version}" if cfg.version else ""
-        rc = pip(py, use_uv, *torch_index(cfg), f"raptor-hawk[{cu}]{pin}", *others)
+        rc = pip(py, use_uv, *torch_index(cfg), f"raptor-hawk[{extras}]{pin}", *others)
     else:
         release = backend_release(cfg.aerie_ref)
         tag = release["tag_name"]
@@ -225,7 +227,7 @@ def install(cfg, py, use_uv, work, hawk_src):
         for name, var in (("aether", "HAWK_AETHER_INCLUDE"), ("eagle", "HAWK_EAGLE_INCLUDE")):
             clone(name, pins[name], work / "src" / name)
             os.environ[var] = str(work / "src" / name)
-        rc = pip(py, use_uv, "--find-links", wheels, *torch_index(cfg), f"{hawk_src}[{cu}]", *others)
+        rc = pip(py, use_uv, "--find-links", wheels, *torch_index(cfg), f"{hawk_src}[{extras}]", *others)
     if rc != 0:
         raise SystemExit("install failed (see the pip output above)")
 
