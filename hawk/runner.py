@@ -176,19 +176,35 @@ class GradientReport(NamedTuple):
     chunks: int = 1
 
 
+#: What a refusal says of a gradient asked for a name that a recorded graph binds by value: the one sentence of the reverse's
+#: ``wrt=`` and of a lookup in :class:`Gradients`. It is a plane that has a gradient, and it is made with a ``Scalar`` input.
+BY_VALUE_GRADIENT = (
+    "{name!r} is bound by value, which has no gradient: gradients through a recorded graph are with respect to arrays, so "
+    "declare it as a Scalar input and bind an array with one value per sample; its gradient is one row per sample, and "
+    "their sum is the parameter's"
+)
+
+
 class Gradients(Mapping):
     """The gradients of one reverse pass, read-only, by plane name: one row per sample for a per-sample plane, in sample order,
     and a 0-d array, the sum over samples, for a shared parameter. :attr:`report` is the :class:`GradientReport`."""
 
-    __slots__ = ("_values", "report")
+    __slots__ = ("_by_value", "_values", "report")
 
-    def __init__(self, values: dict, report: GradientReport) -> None:
-        """Hold ``values`` (``{plane name: array}``) and the ``report`` of how they were made."""
+    def __init__(self, values: dict, report: GradientReport, by_value: frozenset = frozenset()) -> None:
+        """Hold ``values`` (``{plane name: array}``) and the ``report`` of how they were made; ``by_value`` are the names the
+        recorded graph binds by value, whose lookup is refused by name instead of being a bare missing key."""
         self._values = dict(values)
+        self._by_value = by_value
         self.report = report
 
     def __getitem__(self, name):
-        return self._values[name]
+        try:
+            return self._values[name]
+        except KeyError:
+            if name in self._by_value:
+                raise KeyError(BY_VALUE_GRADIENT.format(name=name)) from None
+            raise
 
     def __iter__(self):
         return iter(self._values)

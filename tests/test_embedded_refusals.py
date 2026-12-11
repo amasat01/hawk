@@ -77,3 +77,13 @@ def test_the_old_word_c_is_refused_naming_the_new_one(tmp_path, cache_dir):
 def test_an_option_the_c_backend_does_not_declare_is_refused_by_name(tmp_path, cache_dir):
     with pytest.raises(HawkError, match=r'the option "opt_level" .*its options are \["profile"\]'):
         export(K.drag, tmp_path, options={"embedded-c.opt_level": "x"}, cache_dir=cache_dir)
+
+
+@hawk.kernel
+def _once(x: hawk.Scalar, f: hawk.Mutable[hawk.Scalar]):
+    f = hawk.sum(x) + 1.0
+
+
+def test_a_value_stored_once_per_run_is_refused_naming_what_to_do_instead(tmp_path, cache_dir):
+    with pytest.raises(HawkError, match=r"stores a per-run value once.*commit the value in the caller after the fold"):
+        export(_once, tmp_path, cache_dir=cache_dir)

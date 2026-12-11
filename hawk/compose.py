@@ -152,6 +152,26 @@ class GraphComposer:
         self._built = True
         return self
 
+    def _recorded_graph(self, who: str) -> Graph:
+        """The one graph a built ``"conditional"`` composer recorded; refused before build and for ``"sequenced"``, whose
+        members are separate launches with no single graph to ask."""
+        if not self._built:
+            raise HawkError(f"GraphComposer.{who}: build the composer first")
+        if self._graph is None:
+            raise HawkError(
+                f"GraphComposer.{who}: mode='sequenced' has no single graph to introspect, it is a list of independent "
+                f"members; call {who}() on each registered member instead"
+            )
+        return self._graph
+
+    def node_labels(self) -> list:
+        """The labels of the nodes of the recorded graph of a built ``"conditional"`` composer, as :meth:`Graph.node_labels`."""
+        return self._recorded_graph("node_labels").node_labels()
+
+    def num_nodes(self) -> int:
+        """The node count of the recorded graph of a built ``"conditional"`` composer, as :meth:`Graph.num_nodes`."""
+        return self._recorded_graph("num_nodes").num_nodes()
+
     def _check_cells(self) -> None:
         """Refuse flags that are not an ``int32`` or ``uint32`` array of one cell per member."""
         dtype = str(getattr(self._flags, "dtype", None))

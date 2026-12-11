@@ -191,3 +191,20 @@ def test_the_flags_of_a_conditional_composer_are_checked_at_build(pair, place):
             made.register(graph)
         with pytest.raises(HawkError, match=match):
             made.build()
+
+
+def test_a_conditional_composer_answers_node_labels_and_num_nodes_as_its_recorded_graph(pair, place):
+    made = composer("conditional", pair[0], (1, 1), place)
+    labels = made.node_labels()
+    assert made.num_nodes() == len(labels)
+    assert [label for label in labels if label in ("a", "b")] == ["a", "b"]
+
+
+def test_a_sequenced_composer_has_no_single_graph_to_ask_and_is_refused_by_name(pair, place):
+    made = composer("sequenced", pair[0], (1, 1), place)
+    for ask in (made.node_labels, made.num_nodes):
+        with pytest.raises(HawkError, match=r"mode='sequenced' has no single graph.*on each registered member"):
+            ask()
+    unbuilt = hawk.GraphComposer([1], mode="sequenced")
+    with pytest.raises(HawkError, match="build the composer first"):
+        unbuilt.num_nodes()

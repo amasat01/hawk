@@ -27,9 +27,9 @@ import _aerie
 
 from . import _place, backends, graph_builder, streams
 from ._plane_layout import describe
-from .errors import HawkError
+from .errors import HawkError, refuse_moved_keywords
 from .collectives import Collective
-from .runner import GradientReport, Gradients, RunRecord, Runner, check_reverse_options
+from .runner import BY_VALUE_GRADIENT, GradientReport, Gradients, RunRecord, Runner, check_reverse_options
 from .host_steps import BoundHostStep
 from .runtime import BoundPlan, PlaneStore, through_door
 from .targets import host_target
@@ -645,7 +645,7 @@ class GraphPipeline:
     def build(self, **options) -> GraphPipeline:
         """Record the added launches into one graph and return the pipeline, ready to :meth:`launch`. A graph runs where its
         arrays live, so ``backend=``, ``device=`` and ``dispatch=`` are refused by name."""
-        _refuse_target_options(type(self).__name__, options)
+        refuse_moved_keywords(f"{type(self).__name__}.build", options, _TARGET_OPTIONS_MOVED)
         self._check_open("build")
         if not self._items:
             raise HawkError(f"{type(self).__name__}.build: nothing has been added")
@@ -1064,17 +1064,11 @@ def _is_host_door(door) -> bool:
     return _place.stream_of(door) is None
 
 
-_TARGET_OPTIONS = ("backend", "device", "dispatch")
-
-
-def _refuse_target_options(owner: str, options: dict) -> None:
-    """Refuse a keyword ``build`` takes no more: a graph runs where its arrays live, and a target is chosen per kernel."""
-    named = [name for name in _TARGET_OPTIONS if name in options]
-    if named:
-        raise HawkError(f"{owner}.build: {', '.join(named)}= is not taken; a graph runs where its arrays live: place them "
-                        "with hawk.asarray(device=), or choose targets and dispatch per kernel with hawk.deploy(targets=, dispatch=)")
-    if options:
-        raise TypeError(f"{owner}.build() got an unexpected keyword argument {next(iter(options))!r}")
+_TARGET_OPTIONS_MOVED = dict.fromkeys(
+    ("backend", "device", "dispatch"),
+    "a graph runs where its arrays live: place them with hawk.asarray(device=), or choose targets and dispatch per kernel "
+    "with hawk.deploy(targets=, dispatch=)",
+)
 
 
 def _leaves(tree) -> list:
@@ -1137,7 +1131,7 @@ def _resolve(key: str, planes: list, values: list, what: str) -> _Plane:
     found = qualified or named
     if not found:
         if any(key in (name, f"{label}.{name}") for label, name in values):
-            raise HawkError(f"hawk.reverse: {what} {key!r} is bound by value, which has no gradient: pass a one-element array")
+            raise HawkError(f"hawk.reverse: {what} " + BY_VALUE_GRADIENT.format(name=key))
         shown = sorted({p.name for p in planes})
         raise HawkError(f"hawk.reverse: {what} {key!r} is not a plane of the graph; its planes are {shown}")
     if len({PlaneStore.region(p.view) for p in found}) > 1:
@@ -1297,10 +1291,17 @@ def _reverse_graph(graph: Graph, cotangents: dict, wrt, strict: bool, loose: tup
         for handle in temporary:
             door.plane_free(handle)
     return Gradients({name: _out_shape(grad, plane) for name, (grad, plane) in gradients.items()},
-                     GradientReport(dict(zip(gradients, map(bool, bitwise))), max(passes, 1)))
+                     GradientReport(dict(zip(gradients, map(bool, bitwise))), max(passes, 1)),
+                     frozenset(key for label, name in values for key in (name, f"{label}.{name}")))
 
 
-def reverse(record, cotangents: dict, wrt=None, strict: bool = False, policy: str = "compensated") -> Gradients:
+_REVERSE_MOVED = MappingProxyType(
+    {"returns": "gradients are NumPy arrays on the host: convert one with hawk.to_numpy(gradient)"}
+)
+
+
+def reverse(record, cotangents: dict, wrt=None, strict: bool = False, policy: str = "compensated",
+            **moved) -> Gradients:
     """Reverse a recorded run: the gradients of ``cotangents`` (by plane name) through ``record``.
 
     ``record`` is the ``record`` of a runner made by :func:`hawk.until_done` or of a result of :func:`hawk.simulate`, with
@@ -1322,6 +1323,7 @@ def reverse(record, cotangents: dict, wrt=None, strict: bool = False, policy: st
     sums over samples are made: the library makes them in one deterministic compensated order, which ``"compensated"`` (the
     default) and ``"auto"`` ask for; ``"ordered"`` (a plain sum in sample order) and any other word are refused by name.
     """
+    refuse_moved_keywords("hawk.reverse", moved, _REVERSE_MOVED)
     strict = check_reverse_options(strict, policy, "hawk.reverse")
     if isinstance(record, RunRecord):
         if wrt is not None:

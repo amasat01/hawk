@@ -1182,6 +1182,14 @@ def retired_sink_method(name: str, method: str) -> str:
             f"key) or hawk.scatter({name})[key] = v (store by key)")
 
 
+def _per_run_store(ref: Any, value: Any) -> Any:
+    """The store of a value that is one per run (an expression around whole-run reductions) into the one cell of the plane of
+    ``ref``. The library cuts it into a stage of its own that runs once, so no lane stores it and the plane holds one cell."""
+    cell = _ir.const(value.ctx, 0, _ir.TensorType((), "i32"))
+    return _ir.make_node("Update", ref.ttype, [value, cell], name=ref.name, op="store", returns_old=False, reduced=None,
+                         edge="unchecked", axes=())
+
+
 def _block_write(ref: Any, block: Any) -> Any:
     """The store of a block-shaped keyed sum to the plane of ``ref``: the plane's axes are the payload's, labelled, then the
     declared ones (``(*payload, *kept)``, payload first)."""
@@ -1328,6 +1336,8 @@ class MutableRef(_SinkRef):
             self.sinks = list(_ir.cells_stored(node, self.name))
         elif _ir.is_a(node, "block_sum"):
             self.sinks = [_block_write(self, node)]
+        elif not self.ttype.shape and not self.axes and _ir.is_per_run(node):
+            self.sinks = [_per_run_store(self, node)]
         else:
             self.sinks = [_ir.make_node("Assign", self.ttype, [node], name=self.name, axes=tuple(self.axes))]
 

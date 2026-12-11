@@ -537,3 +537,15 @@ def test_a_copy_over_device_memory_equals_the_source():
     dst = cupy.zeros((3, 17))
     hawk.copy(cupy.asarray(src), dst)
     np.testing.assert_array_equal(cupy.asnumpy(dst), src)
+
+
+@pytest.mark.parametrize(
+    ("word", "way"),
+    [("policy", r'contract=.*"fixed" for the old "ordered"'), ("comp", r"no companion plane.*contract=")],
+)
+def test_a_reduce_keyword_of_an_earlier_release_is_refused_by_name_with_its_replacement(word, way):
+    plane = hawk.asarray(np.arange(6.0))
+    with pytest.raises(HawkError, match=rf"hawk.reduce: {word}= is not taken; .*{way}"):
+        hawk.reduce(plane, "sum", **{word: "ordered"})
+    with pytest.raises(TypeError, match="unexpected keyword argument 'speed'"):
+        hawk.reduce(plane, "sum", speed=1)

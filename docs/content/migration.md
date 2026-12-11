@@ -14,6 +14,11 @@ script written against the old package can be moved line by line.
 |---|---|---|
 | `eagle.deploy(k)`, `eagle.plan.auto([k], ...)` | `hawk.deploy(k)` | a list of kernels is one bundle: `hawk.deploy([k, k_jvp])` |
 | `eagle.deploy(k).run(x=...)` | `hawk.deploy(k).run(x=...)` | or call the plan: `plan(x=...)` |
+| `run(returns="cupy")`, `run(returns="torch")`, `run(returns="jax")`, `simulate(returns=...)` | `hawk.deploy(k)` returns NumPy | only `"numpy"` is taken, and another word is refused by name; for a framework array use `cupy.from_dlpack(hawk.asarray(x, device=))`, or `hawk.frameworks.jax.function(k)(x)`, which returns a JAX array |
+| `eagle.simulate(k, scalar_type=, dispatch="segmented")` | `hawk.deploy(k, scalar_type="float32", dispatch="segmented")` | `simulate` takes planes only and refuses both keywords by name |
+| a one-sample run, `float(one)` | `one.item()`, or `float(one[0])` | the result has shape `(1,)`, not `()` |
+| `Mutable[Matrix]` outputs read as `out["gram_0"]` | `out["gram"][k]` | one key holds all the matrices of the output |
+| binding a plane the kernel declares but never reads | the same, it is accepted and ignored | a name the kernel does not declare is refused by name |
 | `eagle.plan(plugin, structure=HostTeam)` | `hawk.plan(hawk.load(directory, name), structure=hawk.HostTeam)` | |
 | `eagle.exec.HostTeam`, `HostSerial`, `DeviceKernel`, `eagle.Partition` | `hawk.HostTeam`, `hawk.HostSerial`, `hawk.DeviceKernel`, `hawk.Partition` | |
 | `eagle.exec.set_host_threads(n)`, `host_threads()` | `hawk.set_host_threads(n)`, `hawk.host_threads()` | |
@@ -34,6 +39,8 @@ script written against the old package can be moved line by line.
 | `eagle.pinned(shape, dtype)` | `hawk.pinned(shape, "float64", device=)` | page-locked host memory of a device |
 | `eagle.to_numpy(x)` | `hawk.to_numpy(x)` | |
 | `eagle.import_buffer`, `eagle.Requirements`, `eagle.BufferRefused` | `hawk.import_buffer`, `hawk.Requirements`, `hawk.BufferRefused` | |
+| `import_buffer(obj, stream=, assume_writable=)`, `BufferView.access` | `hawk.import_buffer(obj, Requirements(...))` | it returns the array, which shares the memory, not a view; there is no `stream=`, `assume_writable=` or `access`: a buffer that does not meet the requirements is refused by name |
+| `eagle.to_cupy(x)` | `cupy.from_dlpack(hawk.asarray(x, device="cuda:0"))` | the array crosses by DLPack |
 | `eagle.banded_pack(x)`, `eagle.banded_unpack(cells)` | `hawk.banded_pack(x)`, `hawk.banded_unpack(cells)` | |
 | `eagle.samples_first(x)`, `eagle.samples_last(x)` | `hawk.samples_first(x)`, `hawk.samples_last(x)` | |
 
@@ -45,18 +52,31 @@ script written against the old package can be moved line by line.
 | `g.add_node(step)` | `g.add(step)` | |
 | `g.add_group([a, b], names)` | `with g.parallel() as p:` and one `p.branch()` per member | |
 | `eagle.skippable`, `eagle.repeat_while`, `eagle.SkipGuard` | `hawk.skippable`, `hawk.repeat_while`, `hawk.SkipGuard` | |
-| `eagle.opaque(fn, reads=, writes=)` | `@hawk.host_step` | |
-| `g.show()`, `str(g)`, `g.edges()`, `g.schedule`, `g.to_mermaid()`, `g.to_dot()` | the same members of `hawk.Graph` | |
+| `eagle.opaque(fn, reads=, writes=, stream=, eager=)` | `@hawk.host_step` | a host step runs where a launch runs, in stream order; the captured closure, the `stream=` and the `eager=` tiers of a device graph have no spelling |
+| `g.enqueue(n)` | `g.launch(n)` | a launch is queued; `g.synchronize()` returns when it has run |
+| `g.update(...)` on a graph kept for reverse | build the graph again | a graph kept for reverse holds the values it was recorded with |
+| `print(g)`, `g.edges()`, `g.show()`, `g.to_dot()` on a graph not yet built | `g.build()` first | they are refused until it is built |
+| `composer.node_labels()`, `composer.num_nodes()` | the same on a `"conditional"` composer | a `"sequenced"` composer has no single graph: ask each member |
+| `register_node_kind(...)` | `@hawk.host_step` | a graph records launches and host steps; to add a kind of kernel see `hawk.ext` |
+| `Graph.build(backend=, device=, dispatch=)` | `hawk.asarray(device=)`, `hawk.deploy(targets=, dispatch=)` | a graph runs where its arrays live; the keywords are refused by name |
+| `g.show()`, `str(g)`, `g.edges()`, `g.schedule[0]`, `g.to_mermaid()`, `g.to_dot()` | the same members of `hawk.Graph` | `g.schedule()` is a method |
 | `g.plot()` | `g.plot(ax)` | draws with matplotlib |
 | none | `g.arrays()`, `g.node_kinds()` | what a built graph carries and the kind of each node |
 | `eagle.GraphPipeline`, `eagle.GraphComposer` | `hawk.GraphPipeline`, `hawk.GraphComposer` | |
 | `eagle.diff.reverse(g.record, ...)` | `hawk.reverse(g.record, ...)` | |
+| `reverse(record, seeds, returns="numpy")` | `hawk.reverse(record, seeds)`, then `hawk.to_numpy(grad)` | gradients are NumPy arrays on the host; the keyword is refused by name |
+| `reverse(wrt=["x"])` where `x` names the arrays of two launches | `wrt=["square.x"]` | the launch's name qualifies the plane; a bare name that is ambiguous is refused with the choices |
+| a plan bound by hand in a recorded graph | `hawk.deploy(k, reverse=True)` | a plan made without it has no vjp and the reverse refuses it by name |
+| gradient of a graph with respect to a `Param` bound by value (`grads["a"]`) | pass the parameter as a plane | gradients through a recorded graph are with respect to arrays; asking for a number's is refused by name |
+| `record.keep()` | none | a record has no private copy |
 | `eagle.diff.Reverse(graph, vjps={label: fn})` | `hawk.host_step(...).reverse(fn)`, `hawk.function(jvp=, vjp=)` | a host step's reverse is called as `fn(value, cotangent, gradient)`; a derivative is overridden per function, not per launch label; call `hawk.reverse(record, ...)` per record |
 | `eagle.diff.phase(...)` | `graph.add(runner)` | a recorded runner, refined events included, reverses inside the graph; its forward derivative inside a graph is refused by name |
 | `register_node_kind(..., transpose=)` with `ReverseCtx` | none | a graph records launches; write the step as a kernel or as a host step with a reverse function; a host reverse cannot launch a plan |
 | `eagle.diff.reverse(..., policy="ordered")` | none | refused by name; the default order is the supported one |
 | `eagle.copy(src, into=dst)` | `dst = hawk.copy(src, dst)` | |
-| `eagle.reduce(x, out, op=, policy="ordered")` | `hawk.reduce(x, "sum", contract="fixed")` | `contract=` is `"compensated"` or `"fixed"` |
+| `eagle.reduce(x, out, op=, policy="ordered")` | `hawk.reduce(x, "sum", contract="fixed")` | `contract=` is `"compensated"` or `"fixed"`; `policy="compensated"` and `"auto"` are `contract="compensated"`, and `policy=` is refused by name |
+| `eagle.reduce(x, out, comp=)` | `hawk.reduce(x, "sum")` | there is no companion plane; `contract="compensated"` keeps the partial error inside the reduction, and `comp=` is refused by name |
+| `KernelRegistry([k1, k2])["name"](...)` | `hawk.load(directory, "name")`, or `{k.name: hawk.deploy(k) for k in ks}` | |
 
 ## Runners and events
 

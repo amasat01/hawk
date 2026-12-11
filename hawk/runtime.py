@@ -354,6 +354,7 @@ class LoadedKernel:
         made = self._made_winners(arrays, make)
         given |= made
         arrays = {**arrays, **made}
+        arrays = _without_unused_planes(self, arrays)
         _refuse_unbound_names(self, arrays, self._plane_names())
         return self._checked(arrays, n_samples, layout, keep=keep, running=running, make=make)._replace(given=given, extents=stated)
 
@@ -475,7 +476,7 @@ class LoadedKernel:
 
     def declared_names(self) -> set:
         """The names of every plane, cell and runtime axis a call to this kernel may state."""
-        return self._plane_names() | _lane_bind.free_labels(self.declared)
+        return self._plane_names() | (set(self.declared.get("unused_planes") or ()) - self._plane_names()) | _lane_bind.free_labels(self.declared)
 
     def _checked(self, arrays: dict, n_samples: int, layout, *, keep: bool, running: bool, make: Maker) -> _Arguments:
         """Validate ``arrays`` and return the views and uniform values a plan binds.
@@ -1218,6 +1219,13 @@ def _shared_shapes_checked(sidecar: dict, arrays: dict) -> dict:
     return arrays
 
 
+def _without_unused_planes(kernel_artifact: LoadedKernel, arrays: dict) -> dict:
+    """``arrays`` without the planes the kernel declares but its body never reads or writes (a plane of a later stage of a split
+    kernel is no such plane): the compiled kernel has no slot for them, so a caller that binds one shared dict to several kernels is accepted and the plane is ignored."""
+    unused = set(kernel_artifact.declared.get("unused_planes") or ()) - kernel_artifact._plane_names()
+    return {name: value for name, value in arrays.items() if name not in unused}
+
+
 def _refuse_unbound_names(kernel_artifact: LoadedKernel, arrays: dict, declared: set) -> None:
     """Refuse a bound name the kernel declares no slot for, as ``Plan.bind`` does: a plane passed
     under a wrong name is otherwise never written, and its zeros read as a result."""
@@ -1225,17 +1233,9 @@ def _refuse_unbound_names(kernel_artifact: LoadedKernel, arrays: dict, declared:
     if not unknown:
         return
     name = kernel_artifact.sidecar.get("kernel", "?")
-    pruned = [n for n in unknown if n in (kernel_artifact.declared.get("unused_planes") or ())]
-    stray = [n for n in unknown if n not in pruned]
-    if pruned:
-        raise HawkError(
-            f"kernel {name!r}: {pruned} are declared but unused (the body never reads or writes "
-            f"them, so the compiled kernel has no slot for them); do not bind them "
-            f"(declared and used: {sorted(declared)})"
-            + (f"; {stray} are not declared at all" if stray else ""))
     raise HawkError(
-        f"kernel {name!r}: {stray} are not planes it declares "
-        f"(declared: {sorted(declared)}){_way_out(stray)}")
+        f"kernel {name!r}: {unknown} are not planes it declares "
+        f"(declared: {sorted(declared)}){_way_out(unknown)}")
 
 
 def _way_out(stray: list) -> str:

@@ -383,3 +383,8 @@ def test_a_kernel_names_the_slot_and_the_plane_a_cotangent_binds_to(plan):
     seed = np.ones(N)
     assert np.shares_memory(loaded.plane_view("x", seed), seed)
     assert isinstance(loaded, rt.LoadedKernel)
+
+
+def test_a_returns_keyword_of_an_earlier_release_is_refused_by_name_with_the_conversion():
+    with pytest.raises(HawkError, match=r"hawk.reverse: returns= is not taken; gradients are NumPy arrays.*hawk.to_numpy"):
+        hawk.reverse({}, {}, returns="numpy")

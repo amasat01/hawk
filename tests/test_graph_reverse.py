@@ -11,7 +11,7 @@ import pytest
 from _own_views import OwnViews
 
 import hawk
-from hawk import HawkError, Index, Mutable, Scalar, Table, UInt32, Vector
+from hawk import HawkError, Index, Mutable, Param, Scalar, Table, UInt32, Vector
 from hawk.math import where
 
 N = 9
@@ -128,6 +128,9 @@ def test_wrt_selects_inputs_refuses_the_unknown_and_leaves_an_integer_plane_out(
         hawk.reverse(hawk.until_done.__self__ if False else _run_record(), {}, wrt="x")
 
 
+BY_VALUE_REFUSAL = "wrt '%s' is bound by value, which has no gradient: gradients through a recorded graph are with respect to arrays"
+
+
 def _run_record():
     """The record of a recorded run, for the row that a runner's reverse takes no wrt."""
     from hawk.runner import RunRecord
@@ -150,8 +153,45 @@ def test_a_plane_bound_by_a_number_is_refused_by_name_and_an_integer_plane_is_sk
     np.testing.assert_allclose(hawk.reverse(graph.record, seed)["x"], 3.0, rtol=RTOL)
     assert sorted(hawk.reverse(graph.record, seed)) == ["x"]                    # a number is no input
     assert hawk.reverse(graph.record, seed, wrt="c") == {}                      # an integer plane is left out
-    with pytest.raises(HawkError, match="wrt 'a' is bound by value, which has no gradient: pass a one-element array"):
+    with pytest.raises(HawkError, match=BY_VALUE_REFUSAL % "a"):
         hawk.reverse(graph.record, seed, wrt="a")
+
+
+def test_a_gradient_asked_of_a_parameter_bound_by_value_is_refused_and_the_plane_it_names_gives_the_gradient():
+    """The gradient of a recorded graph with respect to a ``Param`` bound by value is not built yet: asking for it, in ``wrt=``
+    or by key in the result, is refused by name, and the way out the refusal gives is held here against the closed form. The
+    test becomes a value row for the parameter itself when the ability is built."""
+
+    @hawk.kernel
+    def scaled(x: Scalar, a: Param, y: Mutable[Scalar]):
+        y = a * x * x
+
+    @hawk.kernel
+    def scaled_by_plane(x: Scalar, a: Scalar, y: Mutable[Scalar]):
+        y = a * x * x
+
+    def recorded(kernel, a):
+        out = np.zeros(N)
+        graph = hawk.Graph(record=True).add(hawk.deploy(kernel, reverse=True).bind(x=X.copy(), a=a, y=out), name="s").build()
+        graph.launch()
+        return hawk.reverse(graph.record, {"s.y": np.ones(N)})
+
+    x = X.copy()
+    graph = hawk.Graph(record=True).add(hawk.deploy(scaled, reverse=True).bind(x=x, a=0.5, y=np.zeros(N)), name="s").build()
+    graph.launch()
+    with pytest.raises(HawkError, match=BY_VALUE_REFUSAL % "a"):
+        hawk.reverse(graph.record, {"s.y": np.ones(N)}, wrt=["x", "a"])
+    grads = hawk.reverse(graph.record, {"s.y": np.ones(N)})
+    assert sorted(grads) == ["x"] and "a" not in grads
+    with pytest.raises(KeyError, match="'a' is bound by value, which has no gradient.*one value per sample"):
+        grads["a"]
+    with pytest.raises(KeyError):
+        grads["nope"]
+
+    plane_grads = recorded(scaled_by_plane, np.full(N, 0.5))
+    np.testing.assert_allclose(plane_grads["a"], x * x, rtol=RTOL)             # d(a x^2)/da per sample
+    np.testing.assert_allclose(plane_grads["a"].sum(), (x * x).sum(), rtol=RTOL)
+    np.testing.assert_allclose(plane_grads["x"], 2 * 0.5 * x, rtol=RTOL)
 
 
 def test_a_kernel_that_reads_an_integer_plane_is_reversed_and_the_integer_plane_has_no_gradient():

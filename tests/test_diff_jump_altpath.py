@@ -349,12 +349,12 @@ PINNED = {
     "k_const_cmp/jvp": "b2c72d9d6f3b433e10f9d6ef8c92598f194f2e0f700461d5be87c57485ace876",
     "k_const_cmp/vjp": "5aa1c4f38456c77c1da5441518f1eaf62628bd11109c56993881aa78318fdb88",
     # these two lost the loop's self-move of an unchanged carry (`const n = v; v = n;`): nothing else differs; the forward one also has no tangent carry for the position `xs`, which no differentiated input reaches
-    "k_loop_carried/jvp": "03c7be9fe746c46a40a68534e743ded352979f4b35d3d6d297c4f2b53e248d37",
-    "k_loop_carried/vjp": "3c374cc5a27d7276224bdcb0b5a23094d2792efc8a1a702dc2b5611a1e7c812d",
-    "k_loop_sum/jvp": "a29cc373d502c37ae729cde8bd5fbf51fbd9fa71d8474682783e3d1d156c9443",
-    "k_loop_sum/vjp": "5a37e189898cb3ed07286deb690ac0e11a6b53a74b2acae2035a86256499ce6e",
-    "k_loop_param/jvp": "0bdbf2b85ce5a87252ada76056ca94bae348888d8ec25b0f757ec024673235ed",
-    "k_loop_param/vjp": "c3218a9f284aece87c82145cafebe119d3524de2637c07cd9fce30cb04f0eef5",
+    "k_loop_carried/jvp": "b963f3601d934c2f9308ecf66d01ecea75d90e84071659958204282b6144b448",
+    "k_loop_carried/vjp": "4a2cb701fe38e86400543c1c30a393afd4b4b22eb14e5fec33195cc2cc90cb49",
+    "k_loop_sum/jvp": "46899741a0c42e35656a184391863ffd0fef9c32d81345c3dfc924780aea317b",
+    "k_loop_sum/vjp": "b8df11b349fb374c19d1b0e47b052dbbc3d562f11619ba2de503ce0958987ff0",
+    "k_loop_param/jvp": "5b0a0f24d166283849afed983021b740a06e9556420ea4c2d3529d8dd45de454",
+    "k_loop_param/vjp": "229ee64470996d4b441942c8b81d221fc7df422aa04a4b0b58a0ae0207a7ac1b",
     "step/jvp": "53b9676ec6097c21ebd7a7866378f861fe3d3ebe084374ced1e2286e5994cb81",
     "step/vjp": "5cc349c5ab87334461cffd740473f40432bb011c6fa0ab9d573ee47909177720",
 }

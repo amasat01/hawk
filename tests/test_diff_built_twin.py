@@ -16,7 +16,11 @@ import importlib
 import inspect
 
 import _built
+import numpy as np
 import pytest
+from test_diff_element_fills import nested_index
+
+from hawk.diff import jvp
 
 FILES = (
     "test_diff_cross_sample", "test_diff_dispatch_table_vjp", "test_diff_element_fills", "test_diff_finite_differences",
@@ -24,15 +28,7 @@ FILES = (
     "test_diff_rays", "test_diff_second_order_loops", "test_diff_terminated",
 )
 #: ``{file::row id: what the built kernel does instead}`` of the rows that find a defect. Each is a finding, not a tolerance.
-FINDINGS: dict[str, str] = {
-    "test_diff_element_fills::test_a_nested_index_fill": (
-        "the built forward derivative is 0 in every element where the interpreter gives 0.24 ... 0.48 (the reverse derivative "
-        "and the primal match): with a plane read at an index of both loop indices of two nested loops, "
-        "`out[3 * i + d] = x[3 * i + d] * g`, the written text stores the tangent but the host build with the lane interchange "
-        "(HAWK_HOST_INTERCHANGE=1, rs/writers/src/lanes/host_interchange.rs) returns 0 at -O3 with loop unrolling; "
-        "the same text is right at -O0 and -O1, at -O3 with -fno-unroll-loops, and without the interchange"
-    ),
-}
+FINDINGS: dict[str, str] = {}
 
 
 def _twin_class(file: str) -> type:
@@ -57,3 +53,25 @@ def _twin_class(file: str) -> type:
 
 for _file in FILES:
     globals()["Test" + _file.removeprefix("test_").title().replace("_", "")] = _twin_class(_file)
+
+
+def test_the_built_forward_derivative_of_a_nested_index_fill_matches_central_differences():
+    """The tangent of a plane filled at an index of two loop indices, built and called, against central differences of the
+    built primal in the same direction. The kernel is bilinear in ``(x, g)``, so the second-order term cancels and the
+    difference is exact up to rounding: each of the two primal values is off by at most four roundings of the largest
+    magnitude met, and the quotient divides the pair's gap by ``2 h``."""
+    step = 1e-6
+    env = {"x": np.linspace(-0.3, 0.5, 6), "g": 1.1, "terminated": False}
+    direction = {"x": np.full(6, 0.3), "g": 0.3}
+
+    def primal(shift: float) -> np.ndarray:
+        moved = {name: np.asarray(env[name], dtype=float) + shift * direction[name] for name in direction}
+        return np.ravel(_built.run(_built.kernel_of(nested_index.sinks), {**env, **moved}, {"out": np.zeros(6)})["out"])
+
+    tangent = jvp(nested_index, wrt=("x", "g"))
+    given = {"dot_x": direction["x"], "dot_g": direction["g"]}
+    built = _built.run(_built.kernel_of(tangent), {**env, **given}, {"dot_out": np.zeros(6), "out": np.zeros(6)})
+    low, high = primal(-step), primal(step)
+    largest = max(np.max(np.abs(low)), np.max(np.abs(high)), np.max(np.abs(env["x"])), env["g"])
+    bound = 4 * _built.EPS * largest / step
+    np.testing.assert_allclose(np.ravel(built["dot_out"]), (high - low) / (2 * step), rtol=0, atol=bound)

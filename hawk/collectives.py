@@ -20,7 +20,7 @@ from typing import Any, Callable
 import _aerie
 
 from . import _place, graph_builder, streams
-from .errors import HawkError
+from .errors import HawkError, refuse_moved_keywords
 from .runtime import through_door
 
 __all__ = ["compact", "copy", "fft", "matmul", "reduce", "reorder", "scan", "sort"]
@@ -148,12 +148,21 @@ def _result(out: Any, like: Any, shape: tuple, dtype: tuple) -> Any:
     return out if out is not None else _made(like, shape, dtype)
 
 
+_REDUCE_MOVED = MappingProxyType(
+    {
+        "policy": 'choose how a sum is added with contract=: "compensated" for the old "compensated" and "auto", "fixed" for the old "ordered"',
+        "comp": "there is no companion plane; contract=\"compensated\" (the default) keeps the partial error inside the reduction",
+    }
+)
+
+
 def reduce(
     p: Any,
     op: str,
     contract: str = "compensated",
     out: Any = None,
     with_index: bool = False,
+    **moved: Any,
 ) -> Any:
     """Reduce the plane ``p`` over its samples (its last axis) with ``op``: ``"sum"``, ``"min"``, ``"max"``, ``"all"`` or ``"any"``.
 
@@ -165,7 +174,10 @@ def reduce(
 
     ``with_index=True`` (``"min"`` and ``"max"`` only) returns ``(value, where)``: ``where`` is an int32 plane with the lane of
     each column's winner. A tie goes to the lowest lane, a NaN never wins, and a column of nothing but NaN has the value NaN and
-    the lane ``n`` (no lane). Typing is the runtime's, and its reason for a refusal is shown as given."""
+    the lane ``n`` (no lane). Typing is the runtime's, and its reason for a refusal is shown as given.
+
+    ``policy=`` and ``comp=`` of an earlier release are refused by name: see ``contract``."""
+    refuse_moved_keywords("hawk.reduce", moved, _REDUCE_MOVED)
     if op not in _OPS:
         raise HawkError(f"hawk.reduce: op={op!r} is not one of {tuple(_OPS)}")
     if contract not in _CONTRACTS:

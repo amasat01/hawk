@@ -588,6 +588,12 @@ def has_feather(node: Any, name: str) -> bool:
 
 
 @_as_hawk_error
+def is_per_run(node: Any) -> bool:
+    """Whether the value of ``node`` is one value per run, the same in every sample (the library's rule)."""
+    return node.ctx.is_per_run(node)
+
+
+@_as_hawk_error
 def is_param_cell(node: Any) -> bool:
     """Whether ``node`` is the read of a parameter cell."""
     return node.ctx.is_param_cell(node)

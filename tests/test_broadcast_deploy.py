@@ -308,7 +308,7 @@ def test_recorded_reverse_sums_the_broadcast_axes(plans, rng, shape):
 
 def test_recorded_reverse_of_a_number_is_refused_by_name_and_a_one_element_array_has_a_gradient(plans, rng):
     x, g = 0.7, rng.random(LANE) - 0.5
-    with pytest.raises(HawkError, match="wrt 'x' is bound by value, which has no gradient: pass a one-element array"):
+    with pytest.raises(HawkError, match="wrt 'x' is bound by value, which has no gradient: gradients through a recorded graph are with respect to arrays"):
         _reverse(plans["dcube"], "x", x, g, wrt="x")
     got = _reverse(plans["dcube"], "x", np.array([x]), g)
     np.testing.assert_allclose(got, [np.sum(3.0 * x**2 * g)], rtol=1e-12)

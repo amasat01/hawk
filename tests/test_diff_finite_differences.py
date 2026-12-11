@@ -595,16 +595,7 @@ def _perturbed(env, name, index, delta):
     return shifted
 
 
-#: The rule of ``quat_rotate`` differentiates ``q v q*``, the sandwich product; the library computes ``v + w t + u x t`` with
-#: ``t = 2 u x v`` (``aether/expr/nodes/Quaternion.h``), which is the same for a unit ``q`` only. The derivative of the
-#: sandwich is not the derivative of the library's value, and the central difference of the value shows it.
-_QUAT_ROTATE_RULE = pytest.mark.xfail(
-    strict=True, reason="the quat_rotate rule (raptor rs/core/data/core.json) differentiates q v q*, not the library's rotation"
-)
-CASE_PARAMS = [pytest.param(c, id=c[0], marks=_QUAT_ROTATE_RULE if c[0] == "quat_rotate" else ()) for c in CASES]
-
-
-@pytest.mark.parametrize("case", CASE_PARAMS)
+@pytest.mark.parametrize("case", CASES, ids=[c[0] for c in CASES])
 def test_vjp_matches_finite_differences(case):
     _, codes, build = case
     leaves, sinks = _primal(codes, build)
@@ -628,7 +619,7 @@ def test_vjp_matches_finite_differences(case):
             )
 
 
-@pytest.mark.parametrize("case", CASE_PARAMS)
+@pytest.mark.parametrize("case", CASES, ids=[c[0] for c in CASES])
 def test_jvp_matches_finite_differences(case):
     _, codes, build = case
     leaves, sinks = _primal(codes, build)
@@ -655,6 +646,53 @@ def test_jvp_matches_finite_differences(case):
     assert got == pytest.approx(expect, rel=1e-6, abs=1e-7), (
         f"JVP disagrees with the central difference: {got} vs {expect}"
     )
+
+
+#: ``quat_rotate`` at a quaternion of norm about 2.4 and at one of norm 1, and a vector. The library's rotation
+#: ``v + w t + u x t`` (``t = 2 u x v``) is quadratic in ``q`` and linear in ``v``, so the central difference at step
+#: ``1e-5`` has no truncation error and only its round-off, about ``eps * |f| / h`` = 1e-10; ``1e-8`` leaves a wide margin.
+_ROTATE_QUATERNIONS = {
+    "non_unit": np.array([1.3, -0.8, 1.7, 0.6]),
+    "unit": np.array([0.5, -0.5, 0.5, 0.5]),
+}
+_ROTATE_VECTOR = np.array([0.7, -1.2, 0.4])
+_ROTATE_TOLERANCE = 1e-8
+
+
+def _rotate_sinks():
+    leaves, sinks = _primal(("q", "v3"), _b("quat_rotate"))
+    return [_name(leaf) for leaf in leaves], sinks
+
+
+@pytest.mark.parametrize("quaternion", _ROTATE_QUATERNIONS)
+def test_a_rotation_by_a_quaternion_has_the_reverse_derivative_of_its_value(quaternion):
+    names, sinks = _rotate_sinks()
+    env = {names[0]: _ROTATE_QUATERNIONS[quaternion], names[1]: _ROTATE_VECTOR}
+    seed = np.array([0.3, -1.1, 0.8])
+    got = evaluate(vjp(sinks), {**env, "bar_out": seed})
+    for name in names:
+        for index in np.ndindex(env[name].shape):
+            plus = _objective(sinks, _perturbed(env, name, index, H), seed)
+            minus = _objective(sinks, _perturbed(env, name, index, -H), seed)
+            assert float(np.asarray(got[f"bar_{name}"])[index]) == pytest.approx(
+                (plus - minus) / (2 * H), abs=_ROTATE_TOLERANCE
+            ), f"{quaternion}: reverse derivative with respect to {name}{list(index)}"
+
+
+@pytest.mark.parametrize("moved", ["q", "v", "both"])
+@pytest.mark.parametrize("quaternion", _ROTATE_QUATERNIONS)
+def test_a_rotation_by_a_quaternion_has_the_forward_derivative_of_its_value(quaternion, moved):
+    names, sinks = _rotate_sinks()
+    env = {names[0]: _ROTATE_QUATERNIONS[quaternion], names[1]: _ROTATE_VECTOR}
+    direction = {
+        names[0]: np.array([0.4, 1.0, -0.6, 0.9]) * (moved != "v"),
+        names[1]: np.array([-0.5, 0.2, 1.3]) * (moved != "q"),
+    }
+    got = evaluate(jvp(sinks), {**env, **{f"dot_{k}": d for k, d in direction.items()}})["dot_out"]
+    plus = {k: env[k] + H * direction[k] for k in env}
+    minus = {k: env[k] - H * direction[k] for k in env}
+    expect = (np.asarray(evaluate(sinks, plus)["out"]) - np.asarray(evaluate(sinks, minus)["out"])) / (2 * H)
+    assert np.asarray(got) == pytest.approx(expect, abs=_ROTATE_TOLERANCE), f"{quaternion}, {moved} moved"
 
 
 def test_every_op_kind_is_numerically_checked():

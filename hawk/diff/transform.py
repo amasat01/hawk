@@ -457,6 +457,8 @@ def _vjp(
             )
         if _ir.is_a(sink, "group") or _ir.type_of(sink).dtype in _ir.INT_PLANE_DTYPES:
             continue  # an integer plane takes no adjoint; a group seeds its own sinks
+        if _is_run_store(sink):
+            continue  # its adjoint is one per run, not one per lane: see :func:`_run_contributions`
         _accumulate(adjoint, key, sink.operands[0], _seed(sink, name))
     if alt is not None:
         alt.g = alt.seed_gain(sinks, lambda s: _seed(s, name))
@@ -468,6 +470,9 @@ def _vjp(
     scattered: set[str] = set()
     accumulated: set[str] = set()
     exclusive = _loop_exclusive(seq, inputs)
+    run_leaves = _run_contributions(
+        sinks, seq, key, adjoint, dict(inputs=inputs, name=name, overrides=overrides, exclusive=exclusive)
+    )
 
     def reverse_pass(seeded: dict) -> None:
         _reverse_pass(
@@ -496,7 +501,9 @@ def _vjp(
                     "inside a loop AND reaches a contribution outside that loop"
                 )
         gradients = [
-            _gradient_sink(
+            _run_gradient_sink(leaf, name(leaf.field_text("name")), adjoint.get(key(leaf)), run_leaves[key(leaf)])
+            if key(leaf) in run_leaves
+            else _gradient_sink(
                 leaf,
                 name(leaf.field_text("name")),
                 summed,
@@ -581,7 +588,7 @@ def _cleared_stores(sinks: tuple, primal: Any, context: Any, name: _Namer) -> tu
         if ttype.dtype not in _DIFFERENTIABLE or _ir.is_accumulate(sink) or _ir.is_a(sink, "sample_sum"):
             continue
         indices = _indices_of(sink) if _ir.is_a(sink, "update") else ()
-        if not (masked or indices):
+        if not (masked or indices) or _is_run_store(sink):
             continue
         stored = sink.field_text("name")
         plane = "prior_" + name(stored)
@@ -1407,6 +1414,63 @@ def _where(test: Any, index: Any) -> Any:
     return _ir.make_node("Select", kind, [test, index, _ir.const(test.ctx, -1, kind)])
 
 
+def _is_run_store(sink: Any) -> bool:
+    """Whether ``sink`` stores a value that is one per run (the library's rule) at constant keys: the library stores it once, so
+    no lane wins the cell and its tangent is the same store of the tangent."""
+    return (_ir.is_a(sink, "update") and _ir.is_store(sink) and _ir.is_per_run(sink.operands[0])
+            and all(_ir.is_a(index, "const") for index in _indices_of(sink)))
+
+
+def _run_contributions(
+    sinks: Sequence[Any], seq: Sequence[Any], key, adjoint: dict, reverse: dict
+) -> dict:
+    """Adds to ``adjoint`` what the stores of per-run values give the operands of the whole-run sums they read.
+
+    A per-run value is stored once, so the adjoint of the sums it reads is one value for the run, never one per lane. It is
+    carried back through the operations of the value alone (the reductions stop it), and a sum then gives its operand that
+    value in every sample: the transpose of a sum over all samples of a run-wide cotangent, where a lane-wise adjoint is
+    summed over the lanes. Returns what the run gives each input leaf directly, ``{key of the leaf: its adjoint}``: one
+    value for the run, committed by :func:`_run_gradient_sink`. ``reverse`` holds the reverse pass's own inputs, ``inputs``, ``name``, ``overrides`` and ``exclusive``."""
+    stores = [sink for sink in sinks if _is_run_store(sink) and _ir.type_of(sink).dtype not in _ir.INT_PLANE_DTYPES]
+    if not stores:
+        return {}
+    inputs, name = reverse["inputs"], reverse["name"]
+    run: dict[Any, Any] = {}
+    for sink in stores:
+        _accumulate(run, key, sink.operands[0], _seed(sink, name))
+    sums = [node for node in seq if _ir.is_a(node, "reduce_samples")]
+    _reverse_pass(
+        seq, key, run, inputs, name, [], set(), overrides=reverse["overrides"],
+        cut=frozenset(key(node) for node in sums), exclusive=reverse["exclusive"],
+    )
+    for node in sums:
+        if run.get(key(node)) is not None:
+            child, _ = _ir.reduce_vjp(node, run[key(node)])[0]
+            _accumulate(adjoint, key, child, _reduce_to(run[key(node)], child))
+    return {key(leaf): run[key(leaf)] for leaf in inputs if run.get(key(leaf)) is not None}
+
+
+def _run_gradient_sink(leaf: Any, name: str, lane: Any, run: Any) -> Any:
+    """The gradient sink of a run-wide input leaf that a per-run value reads: the sum over samples of its per-sample adjoint
+    (when it has one) plus what the run gives it, stored once into a one-cell plane. The caller sums a plane of per-sample
+    gradients, so the one cell is that sum."""
+    ttype = _ir.type_of(leaf)
+    if ttype.shape:
+        raise HawkError(
+            f"the gradient of {leaf.field_text('name')!r} through a value that is one per run cannot be stored once: "
+            f"only a scalar leaf is, and it has shape {ttype.shape}"
+        )
+    total = run
+    if lane is not None:
+        reduction = _ir.make_node(
+            "ReduceSamples", ttype, [lane], op="sum", contract="auto", key=None, count=None, kept=None
+        )
+        total = _ir.make("add", (reduction, run))
+    cell = _ir.const(leaf.ctx, 0, _ir.TensorType((), "i32"))
+    return _ir.make_node("Update", ttype, [total, cell], name=name, op="store", returns_old=False, reduced=None,
+                         edge="unchecked", axes=())
+
+
 def _is_shared_store(sink: Any, appended: dict) -> bool:
     """Whether ``sink`` is a keyed store of a differentiable value into a plane of the caller's: lanes may share a key, the
     element keeps the value of one of them, and the derivative belongs to that lane alone. A key outside the plane must be
@@ -1414,6 +1478,7 @@ def _is_shared_store(sink: Any, appended: dict) -> bool:
     return (_ir.is_a(sink, "update") and _ir.is_store(sink) and bool(_indices_of(sink))
             and sink.field_text("edge") in ("zero", "unchecked")
             and sink.field_text("role") != "scratch" and sink.field_text("conflict") == "unique"
+            and not _is_run_store(sink)
             and not sink.field_flag("returns_old") and sink.field_text("name") not in {*appended, *appended.values()}
             and _ir.type_of(sink).dtype in _DIFFERENTIABLE)
 
@@ -1674,6 +1739,9 @@ def _seed(sink: Any, name: _Namer) -> Any:
     """The incoming adjoint plane of one primal sink (the four sink kinds)."""
     derived, t = name(sink.field_text("name")), _ir.type_of(sink)
     context = sink.ctx
+    if _is_run_store(sink):
+        # the cotangent of a value stored once is one number for the run
+        return _ir.leaf(context, "uniform", "uniform", derived, t)
     if _ir.is_a(sink, "sample_sum"):
         # the reverse of a sum over samples is a broadcast of its adjoint
         seed = _ir.leaf(context, "uniform", "uniform", derived, t)
