@@ -73,7 +73,7 @@ class Recorder:
         count = self._labels[kernel] = self._labels.get(kernel, 0) + 1
         from .graph import _Launch  # graph imports this module first
 
-        bound.join(graph._store_over(bound.door, launch=True))
+        bound.join(graph._store_over(bound.door))
         graph._append(_Launch(bound, kernel if count == 1 else f"{kernel}#{count}"))
 
     def record_step(self, bound) -> None:
@@ -86,8 +86,9 @@ class Recorder:
 
     def store(self, door):
         """The plane store of the graph being written, which the plans of its launches are bound through, over ``door``: the
-        door of the memory the launch's planes live in, which becomes the graph's door at the first launch."""
-        return self._graph()._store_over(door, launch=True)
+        door of the memory the launch's planes live in when the graph has none yet, else the graph's own: a kernel over host
+        arrays is made through the door of a graph of a device."""
+        return self._graph()._store_over(door)
 
     def _graph(self):
         """The graph being written, or a refusal: a kernel call comes after ``g = hawk.Graph()``."""

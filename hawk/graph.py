@@ -29,7 +29,7 @@ from . import _place, backends, graph_builder, streams
 from ._plane_layout import describe
 from .errors import HawkError, refuse_moved_keywords
 from .collectives import Collective
-from .runner import BY_VALUE_GRADIENT, GradientReport, Gradients, RunRecord, Runner, check_reverse_options
+from .runner import GradientReport, Gradients, RunRecord, Runner, check_reverse_options
 from .host_steps import BoundHostStep
 from .runtime import BoundPlan, PlaneStore, through_door
 from .targets import host_target
@@ -305,7 +305,6 @@ class GraphPipeline:
         self._collectives: list = []
         self._counting: list[BoundPlan] = []
         self._params: dict | None = None
-        self._launch_door = None
         self._handles: list = []
         self._finalizer = None
         #: the arrays of other libraries the built graph reads or writes, which a replay is ordered behind
@@ -314,31 +313,22 @@ class GraphPipeline:
     def _share_planes(self, other: "GraphPipeline") -> None:
         """Bind this graph's planes through those of ``other``, which has launches: the two then name one plane per region of
         memory, as the graphs of one stepping run must."""
-        self._door, self._store, self._launch_door = other._door, other._store, other._launch_door
+        self._door, self._store = other._door, other._store
 
-    def _store_over(self, door, *, launch: bool = False) -> PlaneStore:
-        """The plane store of this graph over ``door``. A graph runs on one door: the door of its device when it has work there.
-        Host memory and pinned memory are planes of a device door too, so a host step, or a copy of host memory, joins a graph
-        whose door is a device's, and the graph moves to the device door when that comes after them. A ``launch`` is a kernel
-        and runs on the door of its own memory: a host kernel in a device graph, a device kernel in a host graph and two
-        devices in one graph are refused by name."""
+    def _store_over(self, door) -> PlaneStore:
+        """The plane store of this graph over ``door``. A graph runs on one door: the door of its device when any item is
+        device work, else the host's. Host memory and pinned memory are planes of a device door too, so an item over them joins a
+        graph whose door is a device's (a kernel over them is made again through that door when the graph is recorded), and the
+        graph moves to the device door when device work comes after host work. Planes in two devices are refused by name."""
         if self._door is None:
             self._door, self._store = door, PlaneStore(door)
-            self._launch_door = door if launch else None
         elif door is not self._door:
-            host_graph, host_item = _is_host_door(self._door), _is_host_door(door)
-            moves = host_graph and not host_item and self._launch_door is None
-            joins = host_item and not host_graph and not launch
-            if not (moves or joins):
-                where = "a host kernel in a device graph" if host_item != host_graph else "planes in two devices"
-                raise HawkError(f"{type(self).__name__}: a graph runs on one door, and this launch's planes are in another "
-                                f"memory than the graph's ({where}); a device graph holds host work as a host_step and moves "
-                                "data with hawk.copy and hawk.pinned; the device library offers no host-entry unit for a "
-                                "kernel")
-            if moves:
+            if not (_is_host_door(self._door) or _is_host_door(door)):
+                raise HawkError(f"{type(self).__name__}: a graph runs on one door, and this item's planes are in a second "
+                                "device's memory; a graph holds one device's memory and the host's, and moves data "
+                                "between them with hawk.copy")
+            if _is_host_door(self._door):
                 self._door, self._store = door, PlaneStore(door)
-        if launch and self._launch_door is None:
-            self._launch_door = door
         return self._store
 
     def _check_open(self, verb: str) -> None:
@@ -361,15 +351,18 @@ class GraphPipeline:
         if not isinstance(step, BoundPlan):
             raise HawkError(f"{type(self).__name__}.add takes a bound plan (hawk.plan(...).bind(...)), got "
                             f"{type(step).__name__}: a graph records launches and never Python; write the step as a kernel")
-        step.join(self._store_over(step.door, launch=True))
+        step.join(self._store_over(step.door))
         self._append(_Launch(step))
         return self
 
     def _make_planes(self, items: list) -> None:
         """Make the plane of every array ``items`` name before the recording opens: an array of device memory hands itself over
-        with a wait on a stream, which an open capture refuses."""
+        with a wait on a stream, which an open capture refuses. A kernel bound over host arrays before the graph moved to a
+        device's door is made again through that door first."""
         for item in items:
-            if isinstance(item, _HostCall):
+            if isinstance(item, _Launch):
+                item.bound.join(self._store)       # a kernel over host arrays is made through the door of a device graph here
+            elif isinstance(item, _HostCall):
                 for argument in item.bound.step.arguments:
                     self._store.plane(item.bound.planes[argument.name])
             elif isinstance(item, Collective):
@@ -402,6 +395,9 @@ class GraphPipeline:
                 item.bound.record(door, self._store, item.name)
                 self._recorded.append(item)
             elif isinstance(item, _Run):
+                if item.runner._door is not door:
+                    raise HawkError(f"{type(self).__name__}: a runner runs through the door of its own memory, which is not the "
+                                    "door of this graph; keep the runner's arrays and the graph's in one memory")
                 through_door(door.run, item.runner._handle)
                 self._recorded += item.phases()
             elif isinstance(item, Collective):
@@ -861,14 +857,14 @@ class Graph(GraphPipeline):
     def _items_of(self, step, name: str | None = None) -> list:
         """The items ``step`` stands for."""
         if isinstance(step, BoundPlan):
-            step.join(self._store_over(step.door, launch=True))
+            step.join(self._store_over(step.door))
             return [_Launch(step, name)]
         if isinstance(step, BoundHostStep):
             self._store_over(step.door)
             return [_HostCall(step, name)]
         if isinstance(step, Runner):
             step._check_open("add")
-            store = self._store_over(step._door, launch=True)
+            store = self._store_over(step._door)
             for bound in step._bounds:
                 bound.join(store)          # one plane per region of memory: the graph's reverse refuses two over one
             return [_Run(step)]
@@ -906,6 +902,9 @@ class Graph(GraphPipeline):
         """The graph the recording ends in; a graph kept for :func:`reverse` names the vjp of each launch that has one."""
         if not self._records:
             return super()._end_recording()
+        if not _is_host_door(self._door) and any(launch.bound.in_host_memory for launch in self._launches):
+            raise HawkError("Graph: a kernel over host arrays in a graph of a device cannot be reversed yet: its reverse is not "
+                            "built in this pre-release; keep it out of a graph recorded for hawk.reverse")
         vjps = [(ordinal, unit) for ordinal, launch in enumerate(self._launches)
                 if (unit := launch.bound.kernel.graph_vjp(self._door)) is not None]
         return through_door(self._door.record_end, vjps)
@@ -1107,37 +1106,80 @@ class _Plane(NamedTuple):
     given: object
 
 
+class _Value(NamedTuple):
+    """One value a launch of a graph binds by number: ``ordinal`` is the launch's place among the kernel launches (the library's
+    count), ``None`` for a host step or a run, whose values have no gradient."""
+
+    ordinal: int | None
+    label: str
+    name: str
+    given: object
+    launch: object
+    #: whether the library's reverse of the launch states a gradient of the value: a float value of a kernel deployed with its reverse
+    differentiated: bool
+
+
 def _planes_of(graph: Graph) -> tuple:
-    """``(planes, values)`` of the graph's launches: every array plane bound (:class:`_Plane`) and every plane bound by value
-    (``(label, name)``), in launch order."""
+    """``(planes, values)`` of the graph's launches: every array plane bound (:class:`_Plane`) and every value bound by number
+    (:class:`_Value`), in launch order."""
     planes, values = [], []
     launch_labels = iter(graph._labels())
+    kernel_launches = iter(range(len(graph._launches)))
     for ordinal, launch in enumerate(graph._recorded):
-        label = launch.name if isinstance(launch, (_HostCall, _RunPhase)) else next(launch_labels)
+        on_door = not isinstance(launch, (_HostCall, _RunPhase))
+        label = next(launch_labels) if on_door else launch.name
+        at = next(kernel_launches) if on_door else None
         bound = launch.bound
         for name, given in bound.planes.items():
             if name in bound.views:
                 planes.append(_Plane(ordinal, label, name, bound.views[name], given))
             else:
-                values.append((label, name))
+                states = on_door and bound.kernel.graph_vjp(graph._door) is not None and name in bound.kernel.gradient_names()
+                values.append(_Value(at, label, name, given, launch, states))
     return planes, values
 
 
 def _resolve(key: str, planes: list, values: list, what: str) -> _Plane:
     """The plane ``key`` names: a plane name, or ``<launch label>.<plane name>`` when two launches bind different arrays under
-    one name. A plane bound by value, an unknown name and an ambiguous one are refused by name."""
+    one name. A value bound by number, an unknown name and an ambiguous one are refused by name."""
     qualified = [p for p in planes if f"{p.label}.{p.name}" == key]
     named = [p for p in planes if p.name == key]
     found = qualified or named
     if not found:
-        if any(key in (name, f"{label}.{name}") for label, name in values):
-            raise HawkError(f"hawk.reverse: {what} " + BY_VALUE_GRADIENT.format(name=key))
+        if any(key in (v.name, f"{v.label}.{v.name}") for v in values):
+            raise HawkError(f"hawk.reverse: {what} {key!r} is bound by number, which no launch writes: it is the seed of an array "
+                            "the graph writes")
         shown = sorted({p.name for p in planes})
         raise HawkError(f"hawk.reverse: {what} {key!r} is not a plane of the graph; its planes are {shown}")
     if len({PlaneStore.region(p.view) for p in found}) > 1:
         options = list(dict.fromkeys(f"{p.label}.{p.name}" for p in found))
         raise HawkError(f"hawk.reverse: {what} {key!r} names different arrays in different launches; use one of {options}")
     return found[0]
+
+
+def _parameters(values: list, taken: set) -> dict:
+    """``{key: [_Value]}``, the values the library gives a gradient of, as ``hawk.reverse`` returns them: one key for a name whose
+    launches all bind one number (their gradients add), else one ``<launch label>.<name>`` key per launch. A key an array already
+    uses is qualified too."""
+    wanted = [v for v in values if v.differentiated]
+    out: dict = {}
+    for v in wanted:
+        same = [w for w in wanted if w.name == v.name]
+        one_value = len({float(w.given) for w in same}) == 1
+        key = v.name if one_value and v.name not in taken else f"{v.label}.{v.name}"
+        out.setdefault(key, []).append(v)
+    return out
+
+
+def _parameter_named(key: str, values: list) -> list:
+    """The ``values`` the key ``key`` of ``wrt`` names: the launches that bind the name by number, or the one launch of
+    ``<launch label>.<name>``. Several numbers under one name are refused with the choices."""
+    qualified = [v for v in values if f"{v.label}.{v.name}" == key]
+    found = qualified or [v for v in values if v.name == key]
+    if len({float(v.given) for v in found}) > 1:
+        options = [f"{v.label}.{v.name}" for v in found]
+        raise HawkError(f"hawk.reverse: wrt {key!r} names different numbers in different launches; use one of {options}")
+    return found
 
 
 def _contiguous(array, like, maker: _place.Maker, key: str):
@@ -1183,6 +1225,18 @@ def _out_shape(grad, plane: _Plane):
     if tuple(grad.T.shape) == shape:
         return grad.T
     return grad.reshape(shape)
+
+
+def _asked_parameter(key: str, values: list, door) -> list:
+    """The values whose gradient ``wrt`` asks under ``key`` (see :func:`_parameter_named`). A value of a host step or a run, or of a
+    kernel deployed with no reverse, is refused by name; an integer value has no gradient and is left out, as an integer plane is."""
+    found = _parameter_named(key, values)
+    if any(v.ordinal is None for v in found):
+        raise HawkError(f"hawk.reverse: wrt {key!r} is bound by number in a host step or a run, whose values have no gradient")
+    if any(v.launch.bound.kernel.graph_vjp(door) is None for v in found):
+        raise HawkError(f"hawk.reverse: wrt {key!r} is bound by number in a launch whose kernel was deployed with no reverse; "
+                        "deploy it with hawk.deploy(kernel, reverse=True)")
+    return [v for v in found if v.differentiated]
 
 
 def _inputs(graph: Graph, planes: list) -> tuple:
@@ -1242,11 +1296,19 @@ def _reverse_graph(graph: Graph, cotangents: dict, wrt, strict: bool, loose: tup
     planes, values = _planes_of(graph)
     inputs, written = _inputs(graph, planes)
     names = _gradient_keys(inputs, planes)
+    parameters = {}
     if wrt is None:
         wanted = dict(inputs)
+        parameters = _parameters(values, set(names.values()))
     else:
         wanted = {}
         for key in ([wrt] if isinstance(wrt, str) else wrt):
+            if not any(key in (p.name, f"{p.label}.{p.name}") for p in planes) and any(
+                    key in (v.name, f"{v.label}.{v.name}") for v in values):
+                entries = _asked_parameter(key, values, graph._door)
+                if entries:
+                    parameters[key] = entries
+                continue
             plane = _resolve(key, planes, values, "wrt")
             if plane.view.dtype.kind != "f":
                 continue                                    # an integer plane has no gradient and is left out
@@ -1286,13 +1348,22 @@ def _reverse_graph(graph: Graph, cotangents: dict, wrt, strict: bool, loose: tup
             temporary.append(handle)
             pairs.append((store.plane(plane.view), handle))
             gradients[names[memory]] = (grad, plane)
-        bitwise, passes = through_door(door.graph_reverse, graph._handles[0], seeds, pairs, strict=strict)
+        cells, triples = {}, []                             # a parameter's gradient: one cell, filled by every launch that reads it
+        for key, entries in parameters.items():
+            cells[key] = maker.zeros((1,), entries[0].launch.bound.kernel.declared["arg_dtypes"][entries[0].name])
+            handle = _place.wrap(door, cells[key])
+            temporary.append(handle)
+            triples += [(v.ordinal, v.launch.bound.kernel.slot(v.name), handle) for v in entries]
+        bitwise, passes = through_door(door.graph_reverse, graph._handles[0], seeds, pairs, strict=strict, values=triples)
     finally:
         for handle in temporary:
             door.plane_free(handle)
-    return Gradients({name: _out_shape(grad, plane) for name, (grad, plane) in gradients.items()},
-                     GradientReport(dict(zip(gradients, map(bool, bitwise))), max(passes, 1)),
-                     frozenset(key for label, name in values for key in (name, f"{label}.{name}")))
+    flags = dict(zip(gradients, map(bool, bitwise)))
+    reported = iter(bitwise[len(gradients):])
+    flags.update({key: all([bool(next(reported)) for _ in entries]) for key, entries in parameters.items()})
+    return Gradients({**{name: _out_shape(grad, plane) for name, (grad, plane) in gradients.items()},
+                      **{key: cell.reshape(()) for key, cell in cells.items()}},
+                     GradientReport(flags, max(passes, 1)))
 
 
 _REVERSE_MOVED = MappingProxyType(
@@ -1309,12 +1380,13 @@ def reverse(record, cotangents: dict, wrt=None, strict: bool = False, policy: st
 
     ``record`` may be the ``record`` of a built :class:`Graph` made with ``record=True`` and replayed: ``cotangents`` are the
     arrays ``dJ/d(plane)`` of the planes the graph writes, by name, and the result holds the gradient of every float input (a plane
-    the graph reads before it writes it) in the shape the caller bound it. A name is a plane's name, or
+    the graph reads before it writes it) in the shape the caller bound it, and of every float value a launch takes by number (a
+    ``Param``) as a 0-d array, the sum over samples and over every launch that reads it. A name is a plane's name, or
     ``<launch label>.<plane>`` where two launches bind different arrays under one name, which an ambiguous bare name is refused
-    with. The gradient goes through forks, conditionals and loops as they ran at that replay. ``wrt`` (a name or a sequence of
-    names) asks for those inputs, and for any float plane the graph writes before anything reads it, whose gradient is the cotangent
-    of the value the launches after its last write read: an unknown name is refused, an integer plane is left out, and a plane bound by a Python
-    number is refused by name, since a one-element array has a gradient and a number has none.
+    with; a value is named alike, and two launches that bind one name to different numbers are told apart by label. The gradient
+    goes through forks, conditionals and loops as they ran at that replay. ``wrt`` (a name or a sequence of names) asks for
+    those inputs and values, and for any float plane the graph writes before anything reads it, whose gradient is the cotangent
+    of the value the launches after its last write read: an unknown name is refused and an integer plane or value is left out.
 
     The result is a :class:`~hawk.runner.Gradients` (a read-only mapping by plane name) whose ``report`` says, for each gradient,
     whether it is bit-reproducible (``report.bitwise``: ``False`` for one fed by a cross-sample scatter-add, whose summing order

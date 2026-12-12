@@ -249,11 +249,15 @@ def test_every_stage_of_a_reverse_cut_into_stages_is_the_reverse_kernels_unit():
     recorded = (graph_reverse_unit(put),)
     name = recorded[0].kernel.name
 
-    def unit(unit_name, stages=(), texts=("text",)):
+    def unit(unit_name, stages=(), texts=("text",), derived=None):
         meta = {"name": unit_name, "digest": unit_name, "stages": [{"unit": {"name": s}} for s in stages]}
+        if derived:
+            meta["derived"] = derived
         return {"meta": meta, "texts": list(texts)}
 
-    answer = {"units": [unit("put"), unit(f"{name}_source", (name, f"{name}_2"), texts=()), unit(name), unit(f"{name}_2")]}
+    # the unit that lists the stages carries the derived record, which starts the run of units the reverse kernel owns
+    lister = unit(f"{name}_source", (name, f"{name}_2"), texts=(), derived={"role": "step_vjp"})
+    answer = {"units": [unit("put"), lister, unit(name), unit(f"{name}_2")]}
     owners = _owners(put, None, answer, recorded)
     assert [own.name for own, _, _ in owners] == ["put", name, name]
     assert owners[0][2] == [{"role": "step_vjp", "kernel": name, "digest": name}]

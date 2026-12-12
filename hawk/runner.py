@@ -144,9 +144,15 @@ class RunReport:
     library numbers it (the same number :meth:`Runner.figures` states). ``launches_by_k`` counts the launches by the steps they
     ran, as ``{lower bound: count}`` over the non-empty power-of-two bins the library keeps: a launch of 10000 steps counts under
     8192, one of 64 under 64, and the counts sum to ``launches``. ``dispatch`` is ``None`` unless the run decided an automatic
-    dispatch group (:func:`until_done`'s ``dispatch=``): ``{group: (policy, mix, gain)}`` with the policy in force at the end
-    (``"switch"`` or ``"segmented"``), the samples live in each branch at the last look and the predicted gain of splitting
-    (above 1 the split wins); ``class_sorts`` counts the sorts of samples by branch a split run made.
+    dispatch group (:func:`until_done`'s ``dispatch=``): ``{group: (policy, mix, gain, entries, leaves)}``. The ``policy`` is
+    the one in force at the end (``"switch"``, ``"segmented"`` or ``"unpriced"``); the ``mix`` (the samples live in each
+    branch) and the ``gain`` (the predicted gain of splitting, above 1 the split wins) are those of the last look only, so a
+    run that split and went back reads as fused; ``entries`` and ``leaves`` count how many times the run changed into the split
+    form and out of it. Read them with ``policy, mix, gain, entries, leaves = report.dispatch["<group>"]``. The policy
+    ``"unpriced"`` says the group stayed in the switch form because a branch holds a ``range(n)`` with no ``max=``, whose trips
+    cannot be priced: the run did not look, so ``mix``, ``gain``, ``entries`` and ``leaves`` are zeros; give the loop
+    ``max=K`` to have the branch priced at ``K`` trips. ``class_sorts`` counts the sorts of samples by branch a split run
+    made.
     """
 
     n: int
@@ -176,35 +182,19 @@ class GradientReport(NamedTuple):
     chunks: int = 1
 
 
-#: What a refusal says of a gradient asked for a name that a recorded graph binds by value: the one sentence of the reverse's
-#: ``wrt=`` and of a lookup in :class:`Gradients`. It is a plane that has a gradient, and it is made with a ``Scalar`` input.
-BY_VALUE_GRADIENT = (
-    "{name!r} is bound by value, which has no gradient: gradients through a recorded graph are with respect to arrays, so "
-    "declare it as a Scalar input and bind an array with one value per sample; its gradient is one row per sample, and "
-    "their sum is the parameter's"
-)
-
-
 class Gradients(Mapping):
     """The gradients of one reverse pass, read-only, by plane name: one row per sample for a per-sample plane, in sample order,
     and a 0-d array, the sum over samples, for a shared parameter. :attr:`report` is the :class:`GradientReport`."""
 
-    __slots__ = ("_by_value", "_values", "report")
+    __slots__ = ("_values", "report")
 
-    def __init__(self, values: dict, report: GradientReport, by_value: frozenset = frozenset()) -> None:
-        """Hold ``values`` (``{plane name: array}``) and the ``report`` of how they were made; ``by_value`` are the names the
-        recorded graph binds by value, whose lookup is refused by name instead of being a bare missing key."""
+    def __init__(self, values: dict, report: GradientReport) -> None:
+        """Hold ``values`` (``{plane name: array}``) and the ``report`` of how they were made."""
         self._values = dict(values)
-        self._by_value = by_value
         self.report = report
 
     def __getitem__(self, name):
-        try:
-            return self._values[name]
-        except KeyError:
-            if name in self._by_value:
-                raise KeyError(BY_VALUE_GRADIENT.format(name=name)) from None
-            raise
+        return self._values[name]
 
     def __iter__(self):
         return iter(self._values)
@@ -345,14 +335,24 @@ class Runner:
                          launches_by_k={1 << i: count for i, count in enumerate(report["launches_by_k"]) if count},
                          class_sorts=report["class_sorts"], dispatch=self._decided(report))
 
+    @staticmethod
+    def _policy_word(policy: int) -> str:
+        """The word of the library's policy number, as :attr:`RunReport.dispatch` states it."""
+        if policy == _aerie.EG_DISPATCH_POLICY_SEGMENTED:
+            return "segmented"
+        if policy == _aerie.EG_DISPATCH_POLICY_UNPRICED:
+            return "unpriced"
+        return "switch"
+
     def _decided(self, report: dict) -> dict | None:
-        """``{group: (policy, mix, gain)}`` of the dispatch group the run decided, as :attr:`RunReport.dispatch` states it; ``None``
-        when the library did not look at the group."""
+        """``{group: (policy, mix, gain, entries, leaves)}`` of the dispatch group the run decided or found unpriced, as
+        :attr:`RunReport.dispatch` states it; ``None`` when the library reports no decision for the group."""
         if not report["flags"] & _aerie.EG_REPORT_DISPATCH:
             return None
         name, branches = self._group
-        policy = "segmented" if report["dispatch_policy"] == _aerie.EG_DISPATCH_POLICY_SEGMENTED else "switch"
-        return {name: (policy, tuple(report["dispatch_mix"][:branches]), report["dispatch_gain"])}
+        policy = self._policy_word(report["dispatch_policy"])
+        return {name: (policy, tuple(report["dispatch_mix"][:branches]), report["dispatch_gain"],
+                       report["dispatch_entries"], report["dispatch_leaves"])}
 
     def reset(self) -> None:
         """Put the loop back as the library made it: the done mask and the counters cleared, every sample live. The caller rewrites

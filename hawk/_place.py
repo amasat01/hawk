@@ -155,7 +155,7 @@ def place_of(arrays: dict, where: str) -> tuple | None:
     if len(found) > 1:
         (first, (a, _)), (second, (b, _)) = list(found.items())[:2]
         raise HawkError(f"{where}: the planes of one launch live in one place; {a!r} is on the DLPack device {first} and "
-                        f"{b!r} is on {second}")
+                        f"{b!r} is on {second}; put a hawk.copy before the launch, so that its planes are in one memory")
     for device, (_, array) in found.items():
         return device, array
     return None
@@ -241,8 +241,10 @@ def order_behind(door, producers: tuple) -> None:
 
 
 def reader(like):
-    """The ``from_dlpack`` of the array library ``like`` comes from."""
-    library = sys.modules.get(type(like).__module__.partition(".")[0])
+    """The ``from_dlpack`` of the array library ``like`` comes from: its array namespace states it (``__array_namespace__``);
+    an array that states none is read by the library its type is defined in."""
+    ask = getattr(like, "__array_namespace__", None)
+    library = ask() if ask is not None else sys.modules.get(type(like).__module__.partition(".")[0])
     from_dlpack = getattr(library, "from_dlpack", None)
     if from_dlpack is None:
         raise HawkError(f"{type(like).__name__} comes from a library with no from_dlpack, so arrays cannot be made for it from the "
@@ -303,14 +305,27 @@ class Maker:
         stated = layout(self.door, array)
         return self._made(stated["shape"], stated["dtype"][:2])
 
-    def _made(self, shape, dtype: tuple):
-        """The zeroed plane of ``shape`` and DLPack ``dtype`` the door makes, as an array of this place (:func:`read`)."""
+    def owned(self, shape, dtype: str):
+        """A zeroed plane of ``shape`` and ``dtype`` (a sidecar word) that stays hawk's own writable object, whatever library
+        the caller's arrays are of, until :meth:`returned` hands it to the caller. The host's is NumPy's."""
+        return self._made(shape, dlpack_dtype(dtype), converted=False)
+
+    def returned(self, array):
+        """``array`` as the caller's library holds it: a plane made by :meth:`owned` is turned into that library's array, over
+        the same memory; anything else is as it is."""
+        if isinstance(array, _Exported) and self._like is not None and not isinstance(self._like, _Exported):
+            return reader(self._like)(array)
+        return array
+
+    def _made(self, shape, dtype: tuple, converted: bool = True):
+        """The zeroed plane of ``shape`` and DLPack ``dtype`` the door makes, as an array of this place (:func:`read`), or
+        its own exported object when not ``converted``."""
         if self.device == HOST:
             kind, member = _aerie.EG_MEM_HOST, _aerie.EG_DEVICE_DEFAULT
         else:
             kind, member = _aerie.EG_MEM_DEVICE, self.device[1]
         plane = self.door.plane_new([int(n) for n in shape], *dtype, kind=kind, flags=_aerie.EG_PLANE_ZERO, device=member)
-        return read(self.door, plane, self.device, self._like)
+        return read(self.door, plane, self.device, self._like if converted else None)
 
 
 def read(door, plane, device: tuple, like=None):

@@ -814,27 +814,31 @@ _VJP_ROLES = ("step_vjp", "fused_vjp", "refine_vjp", "state_guard_vjp")
 
 def _owners(kernel, derivative, answer, recorded) -> list:
     """``(kernel, derivative block, derived list)`` of each written unit of an answer, in order: the units of ``kernel`` itself and
-    then each derived unit, whose own kernel declares it. The primal's derived list names every derived unit with the digest the
-    answer states for it; a vjp is tagged the derivative of ``kernel``."""
-    written = [unit["meta"] for unit in answer["units"] if unit["texts"]]
-    by_name = {unit.kernel.name: unit for unit in recorded}
-    listed = [{"role": unit.role, "kernel": unit.kernel.name,
-               "digest": next(m["digest"] for m in written if m["name"] == unit.kernel.name),
+    then those of each derived kernel, whose own kernel declares them. The units of a derived kernel run from the unit that carries
+    its derived record to the next such unit, and the first of them is the one the runtime loads for it: the primal's derived list
+    names that unit and its digest. A vjp is tagged the derivative of ``kernel``."""
+    owner_of, owner = [], None
+    for unit in answer["units"]:
+        if unit["meta"].get("derived"):
+            owner = 0 if owner is None else owner + 1
+        owner_of.append(owner)
+    written = [(owner, unit["meta"]) for owner, unit in zip(owner_of, answer["units"]) if unit["texts"]]
+    first = {}
+    for owner, meta in written:
+        first.setdefault(owner, meta)
+    listed = [{"role": unit.role, "kernel": first[at]["name"], "digest": first[at]["digest"],
                **({} if unit.window is None else {"window": unit.window}),
-               **({} if unit.events == "step" else {"events": unit.events})} for unit in recorded]
-    # a derived unit cut into stages is the first stage's kernel: the later stages, which the entry-less unit listing them names, are its too
-    stage_of = {st["unit"]["name"]: lister["meta"]["stages"][0]["unit"]["name"]
-                for lister in answer["units"] for st in lister["meta"]["stages"]}
+               **({} if unit.events == "step" else {"events": unit.events})} for at, unit in enumerate(recorded)]
     out = []
-    for meta in written:
-        unit = by_name.get(meta["name"]) or by_name.get(stage_of.get(meta["name"]))
-        if unit is None:
-            out.append((kernel, derivative, listed or None if meta["name"] == kernel.name else None))
-        elif unit.role in _VJP_ROLES:
+    for owner, meta in written:
+        if owner is None:
+            out.append((kernel, derivative, listed or None if meta is first[None] else None))
+        elif recorded[owner].role in _VJP_ROLES:
+            unit = recorded[owner]
             block = _per_kernel_derivative([kernel, unit.kernel], [kernel.name, unit.kernel.name], {unit.kernel.name: kernel.name})[1]
             out.append((unit.kernel, block, None))
         else:
-            out.append((unit.kernel, None, None))
+            out.append((recorded[owner].kernel, None, None))
     return out
 
 

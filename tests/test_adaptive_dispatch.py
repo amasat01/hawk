@@ -19,6 +19,7 @@ from hawk.ext import Guard, Kind
 
 N = 256
 K = 3
+LOOP_MAX = 4
 RNG = np.random.default_rng(5)
 CLASSES = RNG.integers(0, K, N).astype(np.int32)
 BRANCH = RNG.uniform(0.5, 2.0, (K, N))
@@ -33,6 +34,26 @@ def _heavy(x, rounds):
 @hawk.kernel(steps=1)
 def grow(k: Index, bs: Vector[K], limit: Param, terminated: Terminated, y: Mutable[Scalar]):
     total = y + M.dispatch(k, [bs[0], _heavy(bs[1], 16), bs[2] * 3.0], strategy="auto")
+    y = total
+    terminated = total >= limit
+
+
+@hawk.kernel(steps=1)
+def grow_open(k: Index, n: Index, bs: Vector[K], limit: Param, terminated: Terminated, y: Mutable[Scalar]):
+    heavy = bs[1]
+    for _ in range(n):
+        heavy = M.sin(heavy) * 1.0001 + 0.5
+    total = y + M.dispatch(k, [bs[0], heavy, bs[2] * 3.0], strategy="auto")
+    y = total
+    terminated = total >= limit
+
+
+@hawk.kernel(steps=1)
+def grow_stated(k: Index, n: Index, bs: Vector[K], limit: Param, terminated: Terminated, y: Mutable[Scalar]):
+    heavy = bs[1]
+    for _ in range(n, max=LOOP_MAX):
+        heavy = M.sin(heavy) * 1.0001 + 0.5
+    total = y + M.dispatch(k, [bs[0], heavy, bs[2] * 3.0], strategy="auto")
     y = total
     terminated = total >= limit
 
@@ -68,16 +89,25 @@ def _run(model=grow, classes=CLASSES, **options):
 
 def test_a_runner_over_an_automatic_group_reports_what_the_library_decided():
     report = _run().report
-    (group, (policy, mix, gain)), = report.dispatch.items()
+    (group, (policy, mix, gain, entries, leaves)), = report.dispatch.items()
     assert group == "dispatch0" and policy in ("switch", "segmented") and gain > 0.0
     assert report.class_sorts >= 0 and report.launches > 0
 
 
 def test_the_mix_of_a_run_that_stays_fused_is_the_count_of_the_live_classes_at_its_one_look():
     """Oracle: every sample is live at the first look, so the mix is NumPy's bincount of the classes."""
-    (policy, mix, gain), = _run().report.dispatch.values()
+    (policy, mix, gain, entries, leaves), = _run().report.dispatch.values()
     assert policy == "switch"
     assert mix == tuple(np.bincount(CLASSES, minlength=K))
+
+
+def test_a_run_whose_split_never_pays_counts_no_entry_and_no_leave():
+    """On the host the group has no vectorisation verdicts, so its predicted gain stays under 1 (0.44 for 8 heavy samples of 256, 0.86
+    for half of them, measured) and no run enters the split form from cost alone: the entering rows are the ``gpu`` ones below and the
+    door's own (``door_test.c``, the AUTO runs of its recorded decisions)."""
+    for heavy_share in (0.03, 0.5):
+        (policy, mix, gain, entries, leaves), = _run(classes=_skewed(np.random.default_rng(1), heavy_share)).report.dispatch.values()
+        assert (policy, entries, leaves) == ("switch", 0, 0) and gain < 1.0
 
 
 def test_a_run_that_stays_fused_sorts_nothing_and_its_planes_equal_the_switch_run_bit_for_bit():
@@ -115,6 +145,40 @@ def test_an_active_set_runs_the_group_fused_by_default_and_the_library_refuses_i
     np.testing.assert_array_equal(adaptive.y, fixed.y)
     with pytest.raises(HawkError, match="an active set cannot read an index map in a segmented unit"):
         _run(grow_compacting, dispatch="auto", active=hawk.ActiveSet(every=8))
+
+
+# a branch holding a loop with a run-time bound: priced only when the loop states its maximum
+
+def _run_loop(model, **options):
+    """``_run`` for the kernels with a count ``n`` of three trips per sample."""
+    return _run(model, n=np.full(N, 3, dtype=np.int32), **options)
+
+
+def test_a_group_with_a_range_of_no_maximum_in_a_branch_stays_a_switch_and_says_unpriced():
+    report = _run_loop(grow_open).report
+    (group, (policy, mix, gain, entries, leaves)), = report.dispatch.items()
+    assert group == "dispatch0"
+    assert (policy, mix, gain, entries, leaves) == ("unpriced", (0,) * K, 0.0, 0, 0)
+    assert report.class_sorts == 0 and report.launches > 0
+
+
+def test_an_unpriced_group_runs_the_fused_plan_and_its_planes_equal_the_switch_run_bit_for_bit():
+    unpriced, fixed = _run_loop(grow_open), _run_loop(grow_open, dispatch="switch")
+    assert fixed.report.dispatch is None
+    np.testing.assert_array_equal(unpriced.y, fixed.y)
+    np.testing.assert_array_equal(unpriced.terminated, fixed.terminated)
+
+
+def test_a_stated_maximum_prices_the_branch_and_the_library_looks_at_the_group():
+    """Oracle: the same kernel with ``max=`` is looked at, so its report is a decision with a gain and the mix of its one look."""
+    (policy, mix, gain, entries, leaves), = _run_loop(grow_stated).report.dispatch.values()
+    assert policy in ("switch", "segmented") and gain > 0.0
+    assert mix == tuple(np.bincount(CLASSES, minlength=K))
+
+
+def test_a_forced_strategy_is_not_affected_by_the_loop_being_unpriced():
+    for strategy in ("switch", "predicated"):
+        assert _run_loop(grow_open, dispatch=strategy).report.dispatch is None
 
 
 # what a run is asked to do and what it takes as written
@@ -185,8 +249,9 @@ def test_on_a_card_a_skewed_mix_is_split_and_its_planes_equal_the_switch_run_bit
     split = hawk.simulate(grow, max_steps=200, k=cp.asarray(classes), bs=cp.asarray(BRANCH), limit=20.0, y=cp.zeros(N))
     fixed = hawk.simulate(grow, max_steps=200, dispatch="switch", k=cp.asarray(classes), bs=cp.asarray(BRANCH), limit=20.0,
                           y=cp.zeros(N))
-    (policy, mix, gain), = split.report.dispatch.values()
+    (policy, mix, gain, entries, leaves), = split.report.dispatch.values()
     assert policy == "segmented" and gain > 1.0 and split.report.class_sorts > 0
+    assert (entries, leaves) == (1, 0)                   # it split at the first look and was still split at the end
     np.testing.assert_array_equal(cp.asnumpy(split.y), cp.asnumpy(fixed.y))
 
 
@@ -195,8 +260,9 @@ def test_on_a_card_a_uniform_mix_stays_fused_and_sorts_nothing():
     import cupy as cp
 
     result = hawk.simulate(grow, max_steps=200, k=cp.asarray(CLASSES), bs=cp.asarray(BRANCH), limit=20.0, y=cp.zeros(N))
-    (policy, mix, gain), = result.report.dispatch.values()
+    (policy, mix, gain, entries, leaves), = result.report.dispatch.values()
     assert policy == "switch" and result.report.class_sorts == 0
+    assert (entries, leaves) == (0, 0)
 
 
 @pytest.mark.gpu
@@ -210,6 +276,33 @@ def test_on_a_card_a_mix_that_changes_mid_run_switches_once_to_fused():
     split = hawk.simulate(grow, max_steps=400, k=cp.asarray(classes), bs=cp.asarray(bs), limit=20.0, y=cp.zeros(N))
     fixed = hawk.simulate(grow, max_steps=400, dispatch="switch", k=cp.asarray(classes), bs=cp.asarray(bs), limit=20.0,
                           y=cp.zeros(N))
-    (policy, mix, gain), = split.report.dispatch.values()
+    (policy, mix, gain, entries, leaves), = split.report.dispatch.values()
     assert policy == "switch" and split.report.class_sorts > 0
+    assert (entries, leaves) == (1, 1)                   # the report reads fused at the end; the counts say it split first
     np.testing.assert_array_equal(cp.asnumpy(split.y), cp.asnumpy(fixed.y))
+
+
+@pytest.mark.gpu
+def test_on_a_card_a_group_with_an_unpriced_branch_stays_fused_and_says_unpriced():
+    import cupy as cp
+
+    classes = _skewed(np.random.default_rng(1), 0.03)
+    count = cp.full(N, 3, dtype=cp.int32)
+    result = hawk.simulate(grow_open, max_steps=200, k=cp.asarray(classes), n=count, bs=cp.asarray(BRANCH), limit=20.0,
+                           y=cp.zeros(N))
+    fixed = hawk.simulate(grow_open, max_steps=200, dispatch="switch", k=cp.asarray(classes), n=count,
+                          bs=cp.asarray(BRANCH), limit=20.0, y=cp.zeros(N))
+    (policy, mix, gain, entries, leaves), = result.report.dispatch.values()
+    assert (policy, gain, entries, leaves) == ("unpriced", 0.0, 0, 0) and result.report.class_sorts == 0
+    np.testing.assert_array_equal(cp.asnumpy(result.y), cp.asnumpy(fixed.y))
+
+
+@pytest.mark.gpu
+def test_on_a_card_the_same_group_with_a_stated_maximum_is_looked_at():
+    import cupy as cp
+
+    classes = _skewed(np.random.default_rng(1), 0.03)
+    result = hawk.simulate(grow_stated, max_steps=200, k=cp.asarray(classes), n=cp.full(N, 3, dtype=cp.int32),
+                           bs=cp.asarray(BRANCH), limit=20.0, y=cp.zeros(N))
+    (policy, mix, gain, entries, leaves), = result.report.dispatch.values()
+    assert policy in ("switch", "segmented") and gain > 0.0

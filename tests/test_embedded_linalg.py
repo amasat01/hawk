@@ -12,6 +12,7 @@ from __future__ import annotations
 import _embedded as E
 import _oracle as O
 import numpy as np
+import pytest
 
 import hawk
 import hawk.diff
@@ -347,46 +348,69 @@ def _factor_of(triangle):
 def _factor_error(lower):
     """What one evaluation of the reference may be off by: the factor of a matrix of condition number cond moves by about n * eps * cond
     of its size, and the matrix here is the product of the triangle with itself (cond of the triangle squared)."""
-    return np.array([3 * 3 * EPS * np.linalg.cond(m) ** 2 * np.abs(m).max() for m in lower])
+    n = lower.shape[-1]
+    return np.array([n * n * EPS * np.linalg.cond(m) ** 2 * np.abs(m).max() for m in lower])
 
 
-def test_the_derivatives_of_a_factor_taken_from_a_triangle_match_central_differences_of_numpys_cholesky(tmp_path, cache_dir):
-    lower, given = _triangles(16)
-    flat = given.reshape(N, 9).T
+def _check_triangle_derivatives(kernel, lower, given, tmp_path, cache_dir):
+    """The jvp and the vjp of ``kernel`` (a factor taken from a triangle) over the triangles ``given``, whose factors are ``lower``: each
+    equals the host build's byte for byte and the central differences of NumPy's Cholesky to the bound derived below."""
+    n = lower.shape[-1]
+    flat = given.reshape(N, n * n).T
     rng = np.random.default_rng(17)
-    tangent = rng.normal(size=(N, 3, 3))
-    cotangent = rng.normal(size=(N, 3, 3))
+    tangent = rng.normal(size=(N, n, n))
+    cotangent = rng.normal(size=(N, n, n))
     # the step keeps every diagonal entry positive under the perturbation; the factor is linear in the triangle, so the central
     # difference has no truncation error and is off only by the two evaluations' rounding over the step
     step = 1e-2 * np.array([np.diag(m).min() for m in lower]) / np.abs(tangent).max(axis=(1, 2))
     bound = _factor_error(lower) / step + 8 * EPS * np.abs(tangent).max(axis=(1, 2))
 
-    forward = hawk.Kernel("triangle_forward", hawk.diff.jvp(triangle_factor, wrt=("lower",)))
+    forward = hawk.Kernel("triangle_forward", hawk.diff.jvp(kernel, wrt=("lower",)))
     art = export(forward, tmp_path / "fc", cache_dir=cache_dir)
-    status, held = E.run_c(art, tmp_path, N, mtx_lower=flat, mtx_dot_lower=tangent.reshape(N, 9).T)
-    host = _host_run(tmp_path / "fh", forward, triangle_factor, {"lower": flat, "dot_lower": tangent.reshape(N, 9).T, "status": np.zeros(N, dtype=np.int32)}, cache_dir)
+    status, held = E.run_c(art, tmp_path, N, mtx_lower=flat, mtx_dot_lower=tangent.reshape(N, n * n).T)
+    host = _host_run(tmp_path / "fh", forward, kernel, {"lower": flat, "dot_lower": tangent.reshape(N, n * n).T, "status": np.zeros(N, dtype=np.int32)}, cache_dir)
     assert status == 0
     _same_bytes(held, host, ("dot_l",))
     difference = np.stack(
         [(_factor_of(m + h * t) - _factor_of(m - h * t)) / (2 * h) for m, t, h in zip(given, tangent, step, strict=True)]
     )
-    assert np.all(np.abs(held["mut_dot_l"].T.reshape(N, 3, 3) - difference).max(axis=(1, 2)) <= bound)
+    assert np.all(np.abs(held["mut_dot_l"].T.reshape(N, n, n) - difference).max(axis=(1, 2)) <= bound)
 
-    reverse = hawk.Kernel("triangle_reverse", hawk.diff.vjp(triangle_factor, wrt=("lower",)))
+    reverse = hawk.Kernel("triangle_reverse", hawk.diff.vjp(kernel, wrt=("lower",)))
     art = export(reverse, tmp_path / "rc", cache_dir=cache_dir)
-    status, held = E.run_c(art, tmp_path, N, mtx_lower=flat, mtx_bar_l=cotangent.reshape(N, 9).T, mtx_bar_lower=np.zeros((9, N)))
-    host = _host_run(tmp_path / "rh", reverse, triangle_factor, {"lower": flat, "bar_l": cotangent.reshape(N, 9).T, "bar_lower": np.zeros((9, N)), "status": np.zeros(N, dtype=np.int32)}, cache_dir)
+    status, held = E.run_c(art, tmp_path, N, mtx_lower=flat, mtx_bar_l=cotangent.reshape(N, n * n).T, mtx_bar_lower=np.zeros((n * n, N)))
+    host = _host_run(tmp_path / "rh", reverse, kernel, {"lower": flat, "bar_l": cotangent.reshape(N, n * n).T, "bar_lower": np.zeros((n * n, N)), "status": np.zeros(N, dtype=np.int32)}, cache_dir)
     assert status == 0
     _same_bytes(held, host, ("bar_lower",))
     # the gradient of the weighted sum of the factor's entries, one unit direction per entry of the triangle
-    gradient = np.zeros((N, 3, 3))
-    for k in range(9):
-        unit = np.zeros(9)
+    gradient = np.zeros((N, n, n))
+    for k in range(n * n):
+        unit = np.zeros(n * n)
         unit[k] = 1.0
-        unit = unit.reshape(3, 3)
+        unit = unit.reshape(n, n)
         for s in range(N):
             h = 1e-2 * np.diag(lower[s]).min()
             ahead, behind = (_factor_of(given[s] + h * unit), _factor_of(given[s] - h * unit))
             gradient[s].flat[k] = np.sum(cotangent[s] * (ahead - behind)) / (2 * h)
     sums = np.abs(cotangent).sum(axis=(1, 2)) * _factor_error(lower) / (1e-2 * np.array([np.diag(m).min() for m in lower]))
-    assert np.all(np.abs(held["mut_bar_lower"].T.reshape(N, 3, 3) - gradient).max(axis=(1, 2)) <= sums + 8 * EPS * np.abs(cotangent).sum(axis=(1, 2)))
+    assert np.all(np.abs(held["mut_bar_lower"].T.reshape(N, n, n) - gradient).max(axis=(1, 2)) <= sums + 8 * EPS * np.abs(cotangent).sum(axis=(1, 2)))
+
+
+def test_the_derivatives_of_a_factor_taken_from_a_triangle_match_central_differences_of_numpys_cholesky(tmp_path, cache_dir):
+    lower, given = _triangles(16)
+    _check_triangle_derivatives(triangle_factor, lower, given, tmp_path, cache_dir)
+
+
+@hawk.kernel
+def triangle_factor_6(lower: Matrix[6, 6], l: Mutable[Matrix[6, 6]], status: Mutable[Int32]):
+    factor, status = hm.chol_from(lower)
+    l = factor
+
+
+@pytest.mark.parametrize("order, kernel", [(3, triangle_factor), (6, triangle_factor_6)])
+def test_the_derivatives_of_a_factor_of_a_well_conditioned_matrix_match_central_differences_and_the_host_build(order, kernel, tmp_path, cache_dir):
+    rng = np.random.default_rng(18 + order)
+    g = rng.normal(size=(N, order, order))
+    lower = np.linalg.cholesky(g @ g.transpose(0, 2, 1) + order * np.eye(order))
+    given = lower + np.triu(rng.normal(size=(N, order, order)), 1)
+    _check_triangle_derivatives(kernel, lower, given, tmp_path, cache_dir)

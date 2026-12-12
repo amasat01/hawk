@@ -67,7 +67,7 @@ script written against the old package can be moved line by line.
 | `reverse(record, seeds, returns="numpy")` | `hawk.reverse(record, seeds)`, then `hawk.to_numpy(grad)` | gradients are NumPy arrays on the host; the keyword is refused by name |
 | `reverse(wrt=["x"])` where `x` names the arrays of two launches | `wrt=["square.x"]` | the launch's name qualifies the plane; a bare name that is ambiguous is refused with the choices |
 | a plan bound by hand in a recorded graph | `hawk.deploy(k, reverse=True)` | a plan made without it has no vjp and the reverse refuses it by name |
-| gradient of a graph with respect to a `Param` bound by value (`grads["a"]`) | pass the parameter as a plane | gradients through a recorded graph are with respect to arrays; asking for a number's is refused by name |
+| gradient of a graph with respect to a `Param` bound by value (`grads["a"]`) | `hawk.reverse(record, seeds)["a"]` | a 0-d array, the sum over samples and over every launch that binds the name to that number; two numbers under one name are told apart as `"<launch>.a"` |
 | `record.keep()` | none | a record has no private copy |
 | `eagle.diff.Reverse(graph, vjps={label: fn})` | `hawk.host_step(...).reverse(fn)`, `hawk.function(jvp=, vjp=)` | a host step's reverse is called as `fn(value, cotangent, gradient)`; a derivative is overridden per function, not per launch label; call `hawk.reverse(record, ...)` per record |
 | `eagle.diff.phase(...)` | `graph.add(runner)` | a recorded runner, refined events included, reverses inside the graph; its forward derivative inside a graph is refused by name |

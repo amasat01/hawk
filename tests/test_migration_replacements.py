@@ -230,7 +230,7 @@ def test_the_report_states_the_decided_group_as_0_7_did():
 
     classes = np.arange(8, dtype=np.int32) % 2
     report = hawk.simulate(pick, max_steps=50, k=classes, bs=np.ones((2, 8)), limit=5.0, y=np.zeros(8)).report
-    (group, (policy, mix, gain)), = report.dispatch.items()
+    (group, (policy, mix, gain, entries, leaves)), = report.dispatch.items()
     assert (group, policy, mix) == ("dispatch0", "switch", (4, 4)) and isinstance(gain, float) and report.class_sorts == 0
 
 

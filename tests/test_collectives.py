@@ -98,6 +98,12 @@ def test_an_eager_all_equals_numpy_all_of_a_bool_plane(fraction):
     np.testing.assert_array_equal(hawk.reduce(p, "all"), p.all(axis=1))
 
 
+@pytest.mark.parametrize("fraction", [0.0, 0.99, 1.0])
+def test_an_eager_any_equals_numpy_any_of_a_bool_plane(fraction):
+    p = RNG.random((2, 50)) >= fraction
+    np.testing.assert_array_equal(hawk.reduce(p, "any"), p.any(axis=1))
+
+
 def test_reduce_into_the_callers_plane_writes_there():
     p, out = planes((3, 20)), np.zeros(3)
     assert hawk.reduce(p, "max", out=out) is out
@@ -145,6 +151,15 @@ def test_an_eager_matmul_equals_numpy_with_and_without_the_transposes(
     np.testing.assert_allclose(got, a @ b, rtol=1e-13, atol=1e-13)
 
 
+def test_a_float32_matmul_is_within_the_rounding_bound_of_the_float64_product():
+    """Oracle: ``a @ b`` in float64; each entry sums five products, so it is within ``5 * eps * sum |a_ik b_kj|`` of it."""
+    a, b = planes((4, 5), np.float32), planes((5, 6), np.float32)
+    got = hawk.matmul(a, b)
+    assert got.dtype == np.float32
+    bound = 5 * np.finfo(np.float32).eps * (np.abs(a.astype(np.float64)) @ np.abs(b.astype(np.float64)))
+    assert np.all(np.abs(got - a.astype(np.float64) @ b.astype(np.float64)) <= bound)
+
+
 def test_a_matmul_that_accumulates_adds_to_the_callers_plane():
     a, b, out = planes((4, 5)), planes((5, 6)), planes((4, 6))
     start = out.copy()
@@ -161,6 +176,15 @@ def test_an_eager_c2c_equals_numpy_fftn(axes, norm):
     z = RNG.normal(size=(4, 6)) + 1j * RNG.normal(size=(4, 6))
     got = as_complex(hawk.fft.c2c(complex_plane(z), axes=axes, norm=norm))
     np.testing.assert_allclose(got, np.fft.fftn(z, axes=axes, norm=norm), atol=1e-12)
+
+
+def test_a_float32_c2c_is_within_the_rounding_bound_of_the_float64_transform():
+    """Oracle: ``np.fft.fftn`` in float64; every output sums 24 inputs through ``log2(24) + 2`` roundings of ``eps``."""
+    z = RNG.normal(size=(4, 6)) + 1j * RNG.normal(size=(4, 6))
+    got = hawk.fft.c2c(complex_plane(z).astype(np.float32))
+    assert got.dtype == np.float32
+    bound = (math.log2(24) + 2) * np.finfo(np.float32).eps * np.abs(z).sum()
+    assert np.all(np.abs(as_complex(got) - np.fft.fftn(z)) <= bound)
 
 
 def test_an_eager_inverse_c2c_equals_numpy_ifftn():
@@ -296,6 +320,19 @@ def test_a_recorded_all_equals_numpy_all():
     mask = RNG.random((2, 30)) >= 0.01
     graph = run_program(build, mask)
     np.testing.assert_array_equal(graph.everything, mask.all(axis=1))
+    graph.close()
+
+
+def test_a_recorded_any_equals_numpy_any():
+    def build(mask) -> hawk.Graph:
+        g = hawk.Graph()
+        g.something = hawk.reduce(mask, "any")
+        return g
+
+    mask = np.zeros((2, 30), dtype=bool)
+    mask[0, 17] = True  # one set lane in the first column, none in the second
+    graph = run_program(build, mask)
+    np.testing.assert_array_equal(graph.something, mask.any(axis=1))
     graph.close()
 
 

@@ -77,6 +77,7 @@ Releases after 0.6.5 are on [GitHub](https://github.com/amasat01/hawk/releases):
 - `hawk.backends.refused()` and `hawk.backends.forget()`.
 - The sidecar states `contractions` (each dense contraction a unit is, with its products and the `route` the library chose) and, for a kernel with `time_step=`, `refine_planes`. `hawk.targets.machine("host")` states `exact`: whether the resolved profile gives bit-exact values.
 - The sidecar of a host build states `index_bytes`, the width in bytes of the index type its unit was compiled with; `describe` states the library's default. It is the width the unit's own layout table exports.
+- **The gradient of a `Param` through a recorded graph.** `hawk.reverse(record, seeds)` returns the gradient of every float value a launch takes by number as a 0-d array, under the value's name, summed over samples and over every launch that binds the name to that number; `wrt=["a"]` asks for it and `"<launch>.a"` for one launch. It was refused by name before.
 - `Kernel.body_digest`: a read-only property, the digest of the traced body alone (no name, kind or guard).
 - `hawk.runtime.check_scatter_status` and `hawk.diff.CELL_PLANE`.
 - `hawk.diff.step_function(kernel)`: one step of a time-stepping kernel as a pure map, named `<kernel>_step`, which `jvp` and `vjp` differentiate.

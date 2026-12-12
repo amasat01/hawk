@@ -129,9 +129,6 @@ def test_wrt_selects_inputs_refuses_the_unknown_and_leaves_an_integer_plane_out(
         hawk.reverse(hawk.until_done.__self__ if False else _run_record(), {}, wrt="x")
 
 
-BY_VALUE_REFUSAL = "wrt '%s' is bound by value, which has no gradient: gradients through a recorded graph are with respect to arrays"
-
-
 def _run_record():
     """The record of a recorded run, for the row that a runner's reverse takes no wrt."""
     from hawk.runner import RunRecord
@@ -139,7 +136,43 @@ def _run_record():
     return RunRecord(None)
 
 
-def test_a_plane_bound_by_a_number_is_refused_by_name_and_an_integer_plane_is_skipped():
+# 11. the gradient of a value a launch takes by number (a ``Param``)
+
+PARAMETER = 0.5
+SEED = 1.0 + 0.1 * np.arange(N)
+
+
+@hawk.kernel
+def scaled(x: Scalar, a: Param, y: Mutable[Scalar]):
+    y = a * x * x
+
+
+def _scaled_graph(a: float, reverse: bool = True):
+    """The recorded and replayed graph of one launch of ``scaled`` with the parameter ``a`` bound by number, and its output."""
+    y = np.zeros(N)
+    graph = hawk.Graph(record=True).add(hawk.deploy(scaled, reverse=reverse).bind(x=X.copy(), a=a, y=y), name="s").build()
+    graph.launch()
+    return graph, y
+
+
+def test_the_gradient_of_a_parameter_bound_by_number_is_the_closed_form_and_the_slope_of_the_replay():
+    graph, _ = _scaled_graph(PARAMETER)
+    gradients = hawk.reverse(graph.record, {"s.y": SEED})
+    assert sorted(gradients) == ["a", "x"]
+    assert gradients["a"].shape == ()                                         # a parameter's gradient is one number
+    np.testing.assert_allclose(gradients["a"], np.sum(SEED * X * X), rtol=RTOL)
+    np.testing.assert_allclose(gradients["x"], 2.0 * PARAMETER * X * SEED, rtol=RTOL)
+    assert gradients.report.bitwise["a"] is True
+
+    def forward(a):
+        return float(SEED @ _scaled_graph(a)[1])
+
+    step = 1e-4
+    slope = (forward(PARAMETER + step) - forward(PARAMETER - step)) / (2.0 * step)
+    np.testing.assert_allclose(gradients["a"], slope, rtol=1e-8)
+
+
+def test_a_parameter_and_an_array_are_asked_in_one_call_and_an_integer_value_is_left_out():
     @hawk.Graph.builder
     def with_number(x, y, c) -> hawk.Graph:
         g = hawk.Graph(record=True)
@@ -147,52 +180,122 @@ def test_a_plane_bound_by_a_number_is_refused_by_name_and_an_integer_plane_is_sk
         tick(c)
         return g
 
-    x, y, c = X.copy(), np.zeros(N), cell(2)
-    graph = with_number(x, y, c)
+    graph = with_number(X.copy(), np.zeros(N), cell(2))
     graph()
-    seed = {"y": np.ones(N)}
-    np.testing.assert_allclose(hawk.reverse(graph.record, seed)["x"], 3.0, rtol=RTOL)
-    assert sorted(hawk.reverse(graph.record, seed)) == ["x"]                    # a number is no input
-    assert hawk.reverse(graph.record, seed, wrt="c") == {}                      # an integer plane is left out
-    with pytest.raises(HawkError, match=BY_VALUE_REFUSAL % "a"):
-        hawk.reverse(graph.record, seed, wrt="a")
-
-
-def test_a_gradient_asked_of_a_parameter_bound_by_value_is_refused_and_the_plane_it_names_gives_the_gradient():
-    """The gradient of a recorded graph with respect to a ``Param`` bound by value is not built yet: asking for it, in ``wrt=``
-    or by key in the result, is refused by name, and the way out the refusal gives is held here against the closed form. The
-    test becomes a value row for the parameter itself when the ability is built."""
-
-    @hawk.kernel
-    def scaled(x: Scalar, a: Param, y: Mutable[Scalar]):
-        y = a * x * x
+    seed = {"y": SEED}
+    everything = hawk.reverse(graph.record, seed)
+    assert sorted(everything) == ["a", "b", "x"]                              # y is written first; the counter is an integer plane
+    np.testing.assert_allclose(everything["x"], 3.0 * SEED, rtol=RTOL)
+    np.testing.assert_allclose(everything["a"], SEED @ X, rtol=RTOL)          # dy/da = x, dy/db = 1
+    np.testing.assert_allclose(everything["b"], SEED.sum(), rtol=RTOL)
+    mixed = hawk.reverse(graph.record, seed, wrt=["x", "b"])
+    assert sorted(mixed) == ["b", "x"]
+    np.testing.assert_array_equal(mixed["b"], everything["b"])
+    assert sorted(hawk.reverse(graph.record, seed, wrt="a")) == ["a"]
+    assert hawk.reverse(graph.record, seed, wrt="c") == {}                    # an integer plane is left out
 
     @hawk.kernel
-    def scaled_by_plane(x: Scalar, a: Scalar, y: Mutable[Scalar]):
-        y = a * x * x
+    def gated(x: Scalar, a: Param, n: Param[hawk.Int32], y: Mutable[Scalar]):
+        y = where(n > 0, a * x, x)
 
-    def recorded(kernel, a):
-        out = np.zeros(N)
-        graph = hawk.Graph(record=True).add(hawk.deploy(kernel, reverse=True).bind(x=X.copy(), a=a, y=out), name="s").build()
-        graph.launch()
-        return hawk.reverse(graph.record, {"s.y": np.ones(N)})
+    @hawk.Graph.builder
+    def with_integer(x, y) -> hawk.Graph:
+        g = hawk.Graph(record=True)
+        gated(x, a=3.0, n=2, y=y)
+        return g
 
-    x = X.copy()
-    graph = hawk.Graph(record=True).add(hawk.deploy(scaled, reverse=True).bind(x=x, a=0.5, y=np.zeros(N)), name="s").build()
+    graph = with_integer(X.copy(), np.zeros(N))
+    graph()
+    assert sorted(hawk.reverse(graph.record, seed)) == ["a", "x"]             # n, bound by number and integer, has none
+    assert hawk.reverse(graph.record, seed, wrt="n") == {}
+
+
+@hawk.kernel
+def doubled_parameter(a: Param, y: Mutable[Scalar]):
+    y = a * 2.0
+
+
+def test_a_kernel_whose_only_input_is_a_parameter_has_its_gradient():
+    y = np.zeros(N)
+    graph = hawk.Graph(record=True).add(hawk.deploy(doubled_parameter, reverse=True).bind(a=PARAMETER, y=y), name="d").build()
     graph.launch()
-    with pytest.raises(HawkError, match=BY_VALUE_REFUSAL % "a"):
-        hawk.reverse(graph.record, {"s.y": np.ones(N)}, wrt=["x", "a"])
-    grads = hawk.reverse(graph.record, {"s.y": np.ones(N)})
-    assert sorted(grads) == ["x"] and "a" not in grads
-    with pytest.raises(KeyError, match="'a' is bound by value, which has no gradient.*one value per sample"):
-        grads["a"]
-    with pytest.raises(KeyError):
-        grads["nope"]
+    gradients = hawk.reverse(graph.record, {"d.y": SEED})
+    assert sorted(gradients) == ["a"]
+    np.testing.assert_allclose(gradients["a"], 2.0 * SEED.sum(), rtol=RTOL)               # y = 2 a in every sample
 
-    plane_grads = recorded(scaled_by_plane, np.full(N, 0.5))
-    np.testing.assert_allclose(plane_grads["a"], x * x, rtol=RTOL)             # d(a x^2)/da per sample
-    np.testing.assert_allclose(plane_grads["a"].sum(), (x * x).sum(), rtol=RTOL)
-    np.testing.assert_allclose(plane_grads["x"], 2 * 0.5 * x, rtol=RTOL)
+
+def test_a_parameter_that_two_launches_read_gets_the_sum_of_their_gradients():
+    x2 = X[::-1].copy()
+
+    def two_launches(first: float, second: float):
+        y1, y2 = np.zeros(N), np.zeros(N)
+        plan = hawk.deploy(scaled, reverse=True)
+        graph = hawk.Graph(record=True)
+        graph.add(plan.bind(x=X.copy(), a=first, y=y1), name="first").add(plan.bind(x=x2.copy(), a=second, y=y2), name="second")
+        graph = graph.build()
+        graph.launch()
+        return graph
+
+    seeds = {"first.y": SEED, "second.y": 2.0 * SEED}
+    together = hawk.reverse(two_launches(PARAMETER, PARAMETER).record, seeds)
+    first, second = np.sum(SEED * X * X), np.sum(2.0 * SEED * x2 * x2)
+    np.testing.assert_allclose(together["a"], first + second, rtol=RTOL)       # one number: the contributions add
+    only_second = hawk.reverse(two_launches(PARAMETER, PARAMETER).record, seeds, wrt="second.a")
+    np.testing.assert_allclose(only_second["second.a"], second, rtol=RTOL)
+
+    apart = hawk.reverse(two_launches(PARAMETER, 0.7).record, seeds)           # two numbers: two parameters
+    assert sorted(k for k in apart if k.endswith(".a")) == ["first.a", "second.a"]
+    np.testing.assert_allclose(apart["first.a"], first, rtol=RTOL)
+    np.testing.assert_allclose(apart["second.a"], second, rtol=RTOL)
+    with pytest.raises(HawkError, match=r"wrt 'a' names different numbers in different launches; use one of \['first.a', 'second.a'\]"):
+        hawk.reverse(two_launches(PARAMETER, 0.7).record, seeds, wrt="a")
+
+
+@pytest.mark.parametrize("strategy", ("switch", "predicated", "auto"))
+def test_a_parameter_read_inside_a_dispatch_branch_has_the_slope_of_the_arm_each_sample_takes(strategy):
+    @hawk.kernel
+    def pick(x: Scalar, k: Scalar, a: Param, y: Mutable[Scalar]):
+        y = dispatch(int32(k), [a * x, a * x * x, x + a], strategy=strategy)
+
+    def replay(a):
+        y = np.zeros(N)
+        graph = hawk.Graph(record=True).add(hawk.deploy(pick, reverse=True).bind(x=X - 2.0, k=SELECTOR, a=a, y=y), name="p").build()
+        graph.launch()
+        return graph, y
+
+    graph, _ = replay(0.8)
+    gradients = hawk.reverse(graph.record, {"p.y": SEED})
+    arms = np.stack([X - 2.0, (X - 2.0) ** 2, np.ones(N)])                    # d(arm)/da, by arm
+    np.testing.assert_allclose(gradients["a"], SEED @ arms[SELECTOR.astype(int), np.arange(N)], rtol=RTOL)
+    step = 1e-5
+    slope = (SEED @ replay(0.8 + step)[1] - SEED @ replay(0.8 - step)[1]) / (2.0 * step)
+    np.testing.assert_allclose(gradients["a"], slope, rtol=1e-7)
+
+
+@hawk.kernel
+def scaled_and_summed(x: Scalar, a: Param, y: Mutable[Scalar], total: Mutable[Scalar]):
+    y = a * x
+    total = hawk.sum(a * x * x)
+
+
+def test_a_parameter_read_by_a_kernel_with_a_whole_run_sum_adds_the_gradients_of_both_outputs():
+    y, total = np.zeros(N), np.zeros(1)
+    plan = hawk.deploy(scaled_and_summed, reverse=True)
+    graph = hawk.Graph(record=True).add(plan.bind(x=X.copy(), a=PARAMETER, y=y, total=total), name="s").build()
+    graph.launch()
+    np.testing.assert_allclose(total, [PARAMETER * np.sum(X * X)], rtol=1e-14)
+    gradients = hawk.reverse(graph.record, {"s.y": SEED, "s.total": np.array([3.0])})
+    np.testing.assert_allclose(gradients["a"], SEED @ X + 3.0 * np.sum(X * X), rtol=RTOL)
+    np.testing.assert_allclose(gradients["x"], PARAMETER * SEED + 2.0 * 3.0 * PARAMETER * X, rtol=RTOL)
+
+
+def test_a_value_that_has_no_gradient_to_give_is_refused_by_name():
+    graph, _ = _scaled_graph(PARAMETER, reverse=False)
+    with pytest.raises(HawkError, match="wrt 'a' is bound by number in a launch whose kernel was deployed with no reverse"):
+        hawk.reverse(graph.record, {"s.y": SEED}, wrt="a")
+    graph, _ = _scaled_graph(PARAMETER)
+    with pytest.raises(HawkError, match="cotangent 'a' is bound by number, which no launch writes"):
+        hawk.reverse(graph.record, {"a": SEED})
 
 
 def test_a_kernel_that_reads_an_integer_plane_is_reversed_and_the_integer_plane_has_no_gradient():
@@ -756,8 +859,9 @@ def test_a_recorded_graph_over_a_segmented_dispatch_group_replays_on_the_host():
     _replays_like_the_unrecorded_graph(Place(np), "segmented")
 
 
-@pytest.mark.parametrize("strategy", ("switch", "predicated", "auto"))
-def test_the_gradient_through_a_dispatch_group_is_the_slope_of_the_arm_each_sample_takes(place, strategy):
+def _gradient_is_the_slope_of_the_arm_each_sample_takes(place, strategy: str) -> None:
+    """The gradient of a recorded launch of ``_picker(strategy)`` is the closed-form slope of the arm each sample takes, and each
+    element of it is the central difference of the recorded graph's own output."""
     x0 = X - 2.0
     x, k, y = place.array(x0), place.array(SELECTOR), place.zeros(N)
     graph = _picker_graph(strategy)(x, k, y)
@@ -774,10 +878,48 @@ def test_the_gradient_through_a_dispatch_group_is_the_slope_of_the_arm_each_samp
         np.testing.assert_allclose(float(gradients["x"][index]), central(forward, x, index), rtol=1e-6)
 
 
-def test_the_gradient_through_a_segmented_dispatch_group_is_refused_by_name():
-    x, k, y = X - 2.0, SELECTOR.copy(), np.zeros(N)
-    with pytest.raises(HawkError, match=r"derived kernel pick: a set over a kernel that lowers to \d+ units"):
-        _picker_graph("segmented")(x, k, y)()
+@pytest.mark.parametrize("strategy", ("switch", "predicated", "auto"))
+def test_the_gradient_through_a_dispatch_group_is_the_slope_of_the_arm_each_sample_takes(place, strategy):
+    _gradient_is_the_slope_of_the_arm_each_sample_takes(place, strategy)
+
+
+def test_the_gradient_through_a_segmented_dispatch_group_is_the_slope_of_the_arm_each_sample_takes_on_the_host():
+    _gradient_is_the_slope_of_the_arm_each_sample_takes(Place(np), "segmented")
+
+
+@hawk.Graph.builder
+def picked_then_squared(x, k, y, z) -> hawk.Graph:
+    g = hawk.Graph(record=True)
+    _picker("segmented")(x, k, y=y)
+    square(y, z=z)
+    return g
+
+
+def test_a_gradient_flows_through_a_segmented_dispatch_group_and_the_launch_after_it_on_the_host():
+    place = Place(np)
+    x0 = X - 2.0
+    x, k, y, z = place.array(x0), place.array(SELECTOR), place.zeros(N), place.zeros(N)
+    graph = picked_then_squared(x, k, y, z)
+    graph()
+    gradients = hawk.reverse(graph.record, {"z": place.array(np.ones(N))})
+    values = np.array([ARMS[int(a)](v) for a, v in zip(SELECTOR, x0)])
+    slopes = np.array([ARM_SLOPES[int(a)](np.array([v]))[0] for a, v in zip(SELECTOR, x0)])
+    np.testing.assert_allclose(place.host(gradients["x"]), 2.0 * values * slopes, rtol=RTOL)
+
+    def forward():
+        graph()
+        return float(z.sum())
+
+    for index in range(N):
+        np.testing.assert_allclose(float(gradients["x"][index]), central(forward, x, index), rtol=1e-6)
+
+
+def test_a_reverse_build_of_an_automatic_dispatch_group_that_may_run_segmented_is_refused_by_the_lowering():
+    """``deploy(dispatch="auto", reverse=True)`` builds the units of the segmented form beside the fused one, and the lowering
+    refuses the vjp of a kernel with those units; the refusal is the user's text until the reverse of that form is written."""
+    pick = _picker("auto")
+    with pytest.raises(HawkError, match=r"refuses 'pick': lower: derived kernel pick: a set over a kernel that lowers to \d+ units"):
+        hawk.deploy(pick, reverse=True, dispatch="auto")
 
 
 @hawk.kernel

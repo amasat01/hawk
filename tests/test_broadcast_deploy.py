@@ -306,12 +306,13 @@ def test_recorded_reverse_sums_the_broadcast_axes(plans, rng, shape):
     np.testing.assert_allclose(got, want, rtol=1e-12, atol=1e-13)
 
 
-def test_recorded_reverse_of_a_number_is_refused_by_name_and_a_one_element_array_has_a_gradient(plans, rng):
+def test_recorded_reverse_of_a_number_is_the_sum_over_every_lane_and_a_one_element_array_gives_the_same(plans, rng):
     x, g = 0.7, rng.random(LANE) - 0.5
-    with pytest.raises(HawkError, match="wrt 'x' is bound by value, which has no gradient: gradients through a recorded graph are with respect to arrays"):
-        _reverse(plans["dcube"], "x", x, g, wrt="x")
-    got = _reverse(plans["dcube"], "x", np.array([x]), g)
-    np.testing.assert_allclose(got, [np.sum(3.0 * x**2 * g)], rtol=1e-12)
+    want = np.sum(3.0 * x**2 * g)                                # d(x^3)/dx summed over the lanes the number is read by
+    number = _reverse(plans["dcube"], "x", x, g, wrt="x")
+    assert number.shape == ()
+    np.testing.assert_allclose(number, want, rtol=1e-12)
+    np.testing.assert_allclose(_reverse(plans["dcube"], "x", np.array([x]), g), [want], rtol=1e-12)
 
 
 def test_recorded_reverse_of_a_broadcast_vector(plans, rng):

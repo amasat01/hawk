@@ -245,9 +245,10 @@ def graph_reverse_unit(kernel: Any) -> DerivedUnit | None:
     that writes no float plane (a counter, a flag) or reads none through a plane, through which no gradient flows.
 
     The unit takes the kernel's own planes as values, the cotangent of each plane the kernel writes, and writes the gradient of
-    each float plane it reads. A value passed by number (a ``Param``) is bound by value in a launch and has no plane to write
-    its gradient to, so the vjp is taken with respect to the planes only. A kernel that reads a plane and writes it back, or a time
-    step, is a step of a recorded run and is refused by :func:`~hawk.diff.transform.vjp`'s own reasons.
+    each float plane it reads. A value passed by number (a ``Param``) has no plane to write its gradient to: the unit writes one
+    row per sample for it, linked ``reduced``, and the library sums the rows into the parameter's gradient when the reverse asks
+    for it. A kernel that reads a plane and writes it back, or a time step, is a step of a recorded run and is refused by
+    :func:`~hawk.diff.transform.vjp`'s own reasons.
     """
     from ..trace.kernel import Kernel
     from .transform import _DIFFERENTIABLE
@@ -255,7 +256,7 @@ def graph_reverse_unit(kernel: Any) -> DerivedUnit | None:
     if not any(_ir.type_of(sink).dtype in _DIFFERENTIABLE for sink in kernel.sinks):
         return None
     role_of = {name: role for role, name in _ir.arg_spec(kernel.walk)}
-    wrt = tuple(name for name in _vjp(kernel).gradients.values() if role_of.get(name) != "uniform")
+    wrt = tuple(_vjp(kernel).gradients.values())
     if not wrt:
         return None
     vjp = Kernel(f"{kernel.name}_vjp", _graph_vjp(kernel, wrt=wrt))
@@ -265,7 +266,8 @@ def graph_reverse_unit(kernel: Any) -> DerivedUnit | None:
         if name in vjp.cotangents:
             links.append(_link(name, "PrimalSlot", "AdjointIn", vjp.cotangents[name]))
         elif name in vjp.gradients:
-            links.append(_link(name, "PrimalSlot", "Grad", vjp.gradients[name]))
+            of = vjp.gradients[name]
+            links.append(_link(name, "PrimalSlot", "Grad", of, reduced=role_of[of] == "uniform"))
         elif name in vjp.priors:
             links.append(_link(name, "PrimalSlot", "AdjointOut", vjp.priors[name]))
         elif name in finished:

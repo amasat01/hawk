@@ -17,13 +17,15 @@ the set text, the link) is real."""
 from __future__ import annotations
 
 import ctypes
+import shutil
 
 import _deployable as D
 import pytest
 from conftest import sidecar_of
 
+import hawk
+from hawk import _core, _ir
 from hawk.artifact import build, build_bundle, describe, emit_source
-from hawk import _ir
 from hawk.errors import HawkError
 
 KERNELS = (D.axpb, D.vec3_scale, D.fraction)
@@ -72,6 +74,17 @@ def test_a_single_kernel_build_is_a_library_named_for_its_unit(tmp_path, cache_d
     artifact = build(D.axpb, tmp_path, targets=("host",), cache_dir=cache_dir)
     assert artifact.entries["host"].artifact == tmp_path / "axpb.so"
     assert not (tmp_path / "axpb.so").is_symlink() and not (tmp_path / "units.so").exists()
+
+
+def test_a_unit_library_of_the_previous_release_line_is_refused_naming_the_file_and_the_entry_it_lacks(tmp_path, cache_dir):
+    """A unit library built by the previous release line has no ``eg_unit_library_meta`` entry, the one the runtime reads first.
+    Any shared library without it stands in for one: this is the binding's own."""
+    build(D.axpb, tmp_path, targets=("host",), cache_dir=cache_dir)
+    unit = tmp_path / "axpb.so"
+    unit.unlink()
+    shutil.copyfile(_core.__file__, unit)
+    with pytest.raises(HawkError, match=rf"the unit library '{unit}' lacks eg_unit_library_meta: it was built by an earlier release; build it again with this release"):
+        hawk.load(tmp_path, "axpb")
 
 
 @pytest.mark.parametrize("first_is_the_bundle", [True, False])

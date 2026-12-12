@@ -464,6 +464,16 @@ class _Recipes:
         return bound.door, spec["key"], convention
 
 
+def _register_handler(door) -> None:
+    """Register the launch handler with JAX for the platform of ``door``'s memory. Registering it again is harmless: the name
+    and the capsule are the same."""
+    try:
+        platform = _aerie.launch_platform(door.ctx_info()["device_type"])
+    except ValueError as refusal:
+        raise HawkError(f"{_WHO}: {refusal}") from refusal
+    jax.ffi.register_ffi_target(TARGET, _aerie.launch_target(), platform=platform)
+
+
 def preload(cache_dir) -> list:
     """Register every recipe that a function lowered with ``cache_dir`` as its ``cache_dir=`` left there, so a module that
     names them (a ``jax.export`` artifact, or a compilation-cache hit in a fresh process) runs without the function being
@@ -476,7 +486,9 @@ def preload(cache_dir) -> list:
             device = tuple(spec["device"])
             structure = hawk.HostTeam if device == _place.HOST else hawk.DeviceKernel
             plan = hawk.plan(hawk.load(path.parent, spec["kernel"]), structure)
-            _register(spec, _bind_placeholders(plan, device, spec))
+            bound = _bind_placeholders(plan, device, spec)
+            _register_handler(bound.door)  # a process that never traced the function has not registered the handler either
+            _register(spec, bound)
             keys.append(spec["key"])
     return keys
 
@@ -643,12 +655,7 @@ class _Prim:
         door, number, convention = level.slots["recipes"].number(
             level, device, mode, n, cells
         )
-        try:
-            platform = _aerie.launch_platform(door.ctx_info()["device_type"])
-        except ValueError as refusal:
-            raise HawkError(f"{_WHO}: {refusal}") from refusal
-        # registering the one handler again is harmless: the name and capsule are the same
-        jax.ffi.register_ffi_target(TARGET, _aerie.launch_target(), platform=platform)
+        _register_handler(door)
         shapes = [
             jax.ShapeDtypeStruct(
                 sig.shape(o, n, cells) if o not in sig.cells else (1,),

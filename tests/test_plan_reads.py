@@ -136,6 +136,17 @@ def test_the_tile_count_read_before_a_launch_is_what_the_launch_then_runs(loaded
     assert hawk.plan(loaded, hawk.HostSerial).bind(**_planes()).tile_count() == 1
 
 
+def test_a_serial_plan_counts_one_tile_for_each_stated_partition_and_the_read_runs_nothing(loaded):
+    """Oracle: the stated cut itself; a serial plan runs each partition whole, so three partitions are three tiles."""
+    cut = [hawk.Partition(0, 10, N), hawk.Partition(10, 10, N), hawk.Partition(20, N - 20, N)]
+    planes = _planes()
+    bound = hawk.plan(loaded, hawk.HostSerial, partitions=cut).bind(**planes)
+    assert bound.tile_count() == len(cut)
+    np.testing.assert_array_equal(planes["y"], np.zeros(N))
+    assert bound.launch() == len(cut)
+    np.testing.assert_array_equal(planes["y"], 2.0 * planes["x"] + 1.0)
+
+
 def test_a_plan_whose_tiles_are_known_only_when_it_runs_refuses_the_count_by_name(tmp_path, cache_dir):
     bundle = build_bundle([_share], tmp_path, targets=("host",), cache_dir=cache_dir, host_profile="native")
     bound = hawk.plan(hawk.load(bundle.directory, "_share")).bind(x=np.arange(1.0, 8.0), y=np.zeros(7))

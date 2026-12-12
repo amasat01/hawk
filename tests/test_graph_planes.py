@@ -79,14 +79,19 @@ def test_a_kernel_built_with_reverse_carries_its_vjp_and_one_without_has_none():
     assert hawk.deploy(tick, reverse=True).kernel.graph_vjp() is None            # no float plane is written: nothing flows
 
 
-def test_the_vjp_unit_of_a_kernel_states_the_links_and_leaves_a_number_out():
+def test_the_vjp_unit_of_a_kernel_states_the_links_and_a_number_s_gradient_is_one_row_per_sample_summed():
     unit = graph_reverse_unit(scale)
     assert isinstance(unit, DerivedUnit) and unit.role == "step_vjp" and unit.kernel.name == "scale_vjp"
     links = {link["slot"]: (link["form"], link["of"]) for link in unit.facts["links"]}
     assert links == {"x": ("Value", "x"), "w": ("Value", "w"), "bar_y": ("AdjointIn", "y"), "bar_x": ("Grad", "x"),
                      "bar_w": ("Grad", "w")}
-    assert [link["of"] for link in graph_reverse_unit(by_number).facts["links"] if link["form"] == "Grad"] == ["x"]
-    assert graph_reverse_unit(tick) is None and graph_reverse_unit(only_number) is None
+    def grads(kernel):
+        """``{(input, summed)}``: what the vjp of ``kernel`` writes a gradient of, and whether its rows are summed over samples."""
+        return {(link["of"], link["reduced"]) for link in graph_reverse_unit(kernel).facts["links"] if link["form"] == "Grad"}
+
+    assert grads(by_number) == {("x", False), ("a", True)}                   # a number is summed over samples by the library
+    assert grads(only_number) == {("a", True)}
+    assert graph_reverse_unit(tick) is None
 
 
 def test_the_recorder_is_there_only_while_a_builder_runs_and_states_whether_the_graph_is_reversed():

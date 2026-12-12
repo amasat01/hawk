@@ -9,6 +9,7 @@ from __future__ import annotations
 import hawk
 from hawk import Mutable, Param, Scalar, Terminated
 from hawk import math as hm
+from hawk.ext import Guard, Kind
 
 GRAVITY = 9.81
 
@@ -36,6 +37,15 @@ def oscillator(dt: Param, w: Param, a: Param, terminated: Terminated,
 
 @hawk.kernel(steps=1, time="t", time_step="dt")
 def fall(dt: Param, g: Param, terminated: Terminated, y: Mutable[Scalar], v: Mutable[Scalar], t: Mutable[Scalar]):
+    yn = y + dt * v - 0.5 * g * dt * dt
+    v = v - g * dt
+    y = yn
+    t = t + dt
+    terminated = yn < 0.0
+
+
+@hawk.kernel(kind=Kind("fall_over_a_set", guard=Guard(active_set=True)), steps=1, time="t", time_step="dt")
+def fall_over_a_set(dt: Param, g: Param, terminated: Terminated, y: Mutable[Scalar], v: Mutable[Scalar], t: Mutable[Scalar]):
     yn = y + dt * v - 0.5 * g * dt * dt
     v = v - g * dt
     y = yn

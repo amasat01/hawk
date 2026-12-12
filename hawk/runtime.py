@@ -266,11 +266,9 @@ class LoadedKernel:
             records = [record for record in self.sidecar.get("derived") or () if record["role"] == "step_vjp"]
             if not records:
                 self._vjps[door] = None
-            elif "source" in json.loads((self.path.parent / f"{records[0]['kernel']}.json").read_text()):
-                # a vjp cut into stages runs as the unit that lists them, which loads its stages as its deps
-                self._vjps[door] = load(self.path.parent, records[0]["kernel"]).unit_on(door)
             else:
-                self._vjps[door] = _load_unit(door, self.path, records[0])
+                # a vjp of several units (cut into stages, or one per branch of a dispatch group) is loaded with the units it names
+                self._vjps[door] = load(self.path.parent, records[0]["kernel"]).unit_on(door)
         return self._vjps[door]
 
     def gradient_names(self, events: str = "step") -> tuple:
@@ -338,7 +336,7 @@ class LoadedKernel:
         if outputs:
             made = self._made_outputs(plain, n_samples, make)
             given |= made
-            arrays = {**arrays, **self._lane_views(made)}
+            arrays = {**arrays, **self._lane_views(made, make)}
             plain, axes = split_marks(arrays, layout)
             choice = LayoutChoice(layout, axes)
         if running:
@@ -399,10 +397,10 @@ class LoadedKernel:
             if name in arrays or name in winners:
                 continue
             if name in cells:
-                made[name] = make.zeros((cells[name]["columns"],), self.scalar_type)
+                made[name] = make.owned((cells[name]["columns"],), self.scalar_type)
                 continue
             if adjoint.get(name) in arrays:     # the gradient of a lookup plane is as large as that plane
-                made[name] = make.zeros(describe(arrays[adjoint[name]]).shape, sidecar["arg_dtypes"][name])
+                made[name] = make.owned(describe(arrays[adjoint[name]]).shape, sidecar["arg_dtypes"][name])
                 continue
             if (roles[name] == "plane_out" and name not in sidecar["zeroed_outputs"]
                     and name not in (sidecar.get("plane_axes") or {})):
@@ -410,11 +408,11 @@ class LoadedKernel:
                                 "caller's, so it is not made; bind it")
             width = int(sidecar.get("arg_shapes", {}).get(name) or 1)
             shape = _lane_bind.output_shape(sidecar, name, width, n_samples, extents)
-            plane = make.zeros(shape, sidecar["arg_dtypes"][name])
+            plane = make.owned(shape, sidecar["arg_dtypes"][name])
             made[name] = samples_last(plane) if width > 1 and shape[0] == width else plane
         return made
 
-    def _lane_views(self, made: dict) -> dict:
+    def _lane_views(self, made: dict, make: Maker) -> dict:
         """``made`` (:meth:`_made_outputs`) as the unit binds it: each plane of a kernel that declares a ``Grid`` flattened to
         ``(*component axis, lanes)``, a view of the same memory; a plane the unit declares the axes of, a cell and the gradient of
         a lookup plane stay as they are."""
@@ -425,7 +423,7 @@ class LoadedKernel:
         views = {}
         for name, plane in made.items():
             marked = hasattr(plane, "array")
-            array = plane.array if marked else plane
+            array = make.returned(plane.array if marked else plane)     # a view needs the library's array
             width = int(sidecar.get("arg_shapes", {}).get(name) or 1)
             view = array if name in kept else array.reshape((*array.shape[:1][:width > 1], -1))
             views[name] = samples_last(view) if marked else view
@@ -435,13 +433,13 @@ class LoadedKernel:
         """The count planes of the lists ``hawk.append`` fills, one zeroed element each, that the caller did not bind: the run
         counts into them and :meth:`BoundPlan.count` reads them."""
         counts = self.declared.get("counts") or {}
-        return {name: make.zeros((1,), self.declared["arg_dtypes"][name]) for name in counts if name not in arrays}
+        return {name: make.owned((1,), self.declared["arg_dtypes"][name]) for name in counts if name not in arrays}
 
     def _made_jump_cells(self, arrays: dict, make: Maker) -> dict:
         """The cells of a ``jump=`` derivative's switch counts that the caller did not bind, zeroed, one value each:
         :meth:`BoundPlan.jump_report` reads them."""
         record = (self.declared.get("derivative") or {}).get("jump") or {}
-        return {name: make.zeros((1,), self.scalar_type) for name in record.get("cells", ()) if name not in arrays}
+        return {name: make.owned((1,), self.scalar_type) for name in record.get("cells", ()) if name not in arrays}
 
     def _made_winners(self, arrays: dict, make: Maker) -> dict:
         """The planes of winner lanes that the caller did not bind, each as large as the plane it ranks and all ones (no winner):
@@ -465,7 +463,7 @@ class LoadedKernel:
 
     def _made_for_running(self, arrays: dict, n_samples: int, make: Maker) -> dict:
         """What a runner starts from when the caller left it out: an all-false ``terminated`` mask."""
-        return {name: make.zeros((n_samples,), "bool")
+        return {name: make.owned((n_samples,), "bool")
                 for role, name in self.bind_spec if role == "terminated" and name not in arrays}
 
     def _plane_names(self) -> set:
@@ -749,6 +747,11 @@ class PlaneStore:
         stated = _place.layout(self._door, view)
         return self._views.setdefault((id(given), stated["shape"], stated["strides"]), (given, view))[1]
 
+    @property
+    def door(self):
+        """The door the store's planes are made by."""
+        return self._door
+
     def entries(self) -> list:
         """The ``(plane, view)`` pairs the store holds, in the order the planes were made."""
         return list(self._held.values())
@@ -786,18 +789,24 @@ class BoundPlan:
         self._broadcast = broadcast
         self._settings = settings
         self._place = place
-        self._door = place.door
+        self._held: dict = {}
+        self._structure = structure
         self._store = store
         self._stated = (n_samples, layout)
         self._n = arguments.n_samples
         self._ranges = ranges
-        #: the handles the door made, kept in lists the finalizer frees without holding this object
+        self._open(place.door if store is None else store.door, arguments)
+
+    def _open(self, door, arguments: _Arguments) -> None:
+        """Make the library's plan through ``door`` and bind ``arguments``' planes. The door's handles are kept in lists the
+        finalizer frees without holding this object. A refusal closes the plan."""
+        self._door = door
         self._plans: list = []
         self._planes: list = []
-        self._finalizer = weakref.finalize(self, _release, self._door, self._plans, self._planes)
+        self._finalizer = weakref.finalize(self, _release, door, self._plans, self._planes)
         try:
-            self._plan = through_door(self._door.plan_new, kernel.unit_on(self._door), structure, _aerie.EG_REDUCE_COMPENSATED, self._n,
-                                       **ranges)
+            self._plan = through_door(door.plan_new, self._kernel.unit_on(door), self._structure, _aerie.EG_REDUCE_COMPENSATED,
+                                      self._n, **self._ranges)
             self._plans.append(self._plan)
             self._wire(arguments)
         except BaseException:
@@ -844,10 +853,23 @@ class BoundPlan:
 
     def join(self, store: PlaneStore) -> None:
         """Bind this plan's planes through ``store`` from now on, so that a graph over it shares one plane per region of memory
-        with the other launches of the graph. The caller's arrays and what a launch reads and writes do not change."""
-        if self._store is not store:
-            self._store = store
+        with the other launches of the graph. The caller's arrays and what a launch reads and writes do not change.
+
+        A store over another door takes the plan there: it is made again through that door under the structure it had, which
+        is what lets a kernel over host arrays run inside a graph of a device. Its planes stay the caller's host memory."""
+        if self._store is store:
+            return
+        self._store = store
+        if store.door is self._door:
             self._wire(self._arguments)
+            return
+        self._finalizer()
+        self._open(store.door, self._arguments)
+
+    @property
+    def in_host_memory(self) -> bool:
+        """Whether the planes of this plan live in host memory, whichever door it runs through."""
+        return self._place.device == _place.HOST
 
     @property
     def names(self) -> tuple:
@@ -878,7 +900,14 @@ class BoundPlan:
     @property
     def planes(self) -> MappingProxyType:
         """The arrays bound, by name, as the caller gave them (a plane made for an output left out included), read-only."""
-        return MappingProxyType({name: getattr(value, "array", value) for name, value in self._arguments.given.items()})
+        return MappingProxyType({name: self._returned(name, getattr(value, "array", value))
+                                 for name, value in self._arguments.given.items()})
+
+    def _returned(self, name: str, array):
+        """``array`` as the caller's library holds it, the same object at every ask (:meth:`~hawk._place.Maker.returned`)."""
+        if name not in self._held:
+            self._held[name] = self._place.returned(array)
+        return self._held[name]
 
     def count(self, appended: str) -> int:
         """The number of lanes that asked to append to the list ``appended`` in the launches since its count was zeroed

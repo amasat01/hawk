@@ -501,12 +501,13 @@ def _has_segmented_group(kernel: Kernel) -> bool:
 
 def _group_unit(kernel: Kernel, bundle) -> str:
     """The unit to load for ``kernel``, which the bundle holds as the units of one segmented dispatch group: the first branch
-    unit its records list, the one that names the group's other units. Any other kernel that builds as several units is
-    refused."""
+    unit its records list, the one that names the group's other units; a group of a derived unit (a vjp built beside the
+    kernel) is not the kernel's. Any other kernel that builds as several units is refused."""
+    derived = {record["kernel"] for artifact in bundle.artifacts for record in artifact.sidecar.get("derived") or ()}
     groups = {}
     for artifact in bundle.artifacts:
         for record in artifact.sidecar.get("dispatch") or ():
-            if record["strategy"] == "segmented" and record.get("units"):
+            if record["strategy"] == "segmented" and record.get("units") and record["units"][0] not in derived:
                 groups[record["name"]] = record["units"]
     if len(groups) != 1:
         raise HawkError(f"{kernel.name!r} builds as several units ({sorted(a.name for a in bundle.artifacts)}); build it with "
