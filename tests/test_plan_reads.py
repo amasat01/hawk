@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import threading
+import time
 
 import numpy as np
 import pytest
@@ -54,6 +55,12 @@ def test_the_partitions_of_a_split_the_library_cuts_are_refused_by_name(loaded):
         match=r"made with npartitions=3, so the library cuts the range and does not report where",
     ):
         bound.partitions
+
+
+def test_a_bound_plan_states_the_backend_it_runs_on_by_the_name_backends_lists(loaded):
+    backend = hawk.plan(loaded).bind(**_planes()).backend
+    assert backend == hawk.backends.serving(hawk.targets.host_target().id).name
+    assert backend in hawk.backends.found()
 
 
 @hawk.kernel
@@ -156,8 +163,13 @@ def test_a_plan_whose_tiles_are_known_only_when_it_runs_refuses_the_count_by_nam
 
 def test_a_host_plan_has_no_device_capacity(loaded):
     bound = hawk.plan(loaded).bind(**_planes())
-    with pytest.raises(HawkError, match=r"host plan"):
+    with pytest.raises(HawkError) as refusal:
         bound.device_capacity()
+    assert str(refusal.value) == (
+        "a host plan has no device capacity, which is a read of a device plan; a host plan is sized by the samples it was "
+        "bound over, its partitions and the tiles one launch runs"
+    )
+    assert bound.n == N and len(bound.partitions) == 1 and bound.tile_count() >= 1
 
 
 @pytest.mark.gpu
@@ -200,6 +212,44 @@ def test_a_device_plan_has_blocks_and_no_tile_count():
     bound.launch()
     bound.wait()
     np.testing.assert_array_equal(y.get(), 3.0 * x.get())
+
+
+def test_a_host_launch_has_no_block_and_the_refusal_says_what_to_do(loaded):
+    bound = hawk.plan(loaded).bind(**_planes())
+    with pytest.raises(HawkError) as refusal:
+        bound.launch(block=64)
+    assert str(refusal.value) == (
+        "launch of unit '_axpb' with a block of its own: a host launch has no block: it runs in tiles the library sizes, so there "
+        "is nothing to set; the partitions it runs over are stated when the plan is made"
+    )
+    assert bound.launch() >= 1
+
+
+@pytest.mark.parametrize("block", [0, -1, 2.5, True, "64"])
+def test_a_block_that_is_no_positive_integer_is_refused_before_the_library(loaded, block):
+    bound = hawk.plan(loaded).bind(**_planes())
+    with pytest.raises(HawkError, match=r"block must be a positive integer"):
+        bound.launch(block=block)
+
+
+@pytest.mark.gpu
+def test_a_device_launch_with_a_block_of_its_own_writes_the_values_of_the_default_launch():
+    """Oracle: the closed form ``3 x`` the default launch also gives; ``block`` is half the most threads the plan reports, so it
+    differs from the plan's own. The library refuses a block of 0 or above that most."""
+    cupy = pytest.importorskip("cupy")
+    x = cupy.arange(1, N + 1, dtype=cupy.float64)
+    default, own = cupy.zeros(N), cupy.zeros(N)
+    bound = hawk.deploy(_scaled).bind(x=x, a=3.0, y=default)
+    most = bound.entry_reports()["max_threads"]
+    bound.launch()
+    bound.wait()
+    other = hawk.deploy(_scaled).bind(x=x, a=3.0, y=own)
+    other.launch(block=max(1, most // 2))
+    other.wait()
+    np.testing.assert_array_equal(own.get(), default.get())
+    np.testing.assert_array_equal(own.get(), 3.0 * x.get())
+    with pytest.raises(HawkError, match=r"most threads"):
+        other.launch(block=most + 1)
 
 
 def test_a_closed_plan_refuses_the_reads(loaded):
@@ -288,3 +338,54 @@ def test_a_split_kernel_over_card_arrays_attaches_its_stages_and_loads_for_the_d
     deployed.run(x=x, y=y)
     hawk.synchronize()
     np.testing.assert_allclose(y.get(), want, rtol=1e-14)
+
+
+def test_a_launch_that_enters_while_another_thread_is_inside_the_plan_waits_and_both_are_whole(loaded):
+    """Two threads on one bound plan: ``first`` launches until ``second`` has finished its launches, ``second`` starts once
+    ``first`` has begun. Oracle: the closed form ``2x + 1`` after every launch, and the launches' own entry and exit times
+    (one clock), which must overlap at least once, so the second thread really entered while the first was inside the plan."""
+    bound = hawk.plan(loaded).bind(**_planes())
+    want = 2.0 * np.arange(N) + 1.0
+    begun, second_done = threading.Event(), threading.Event()
+    spans = {"first": [], "second": []}
+    seen, errors = [], []
+
+    def launches(name, stop):
+        try:
+            while True:
+                entered = time.perf_counter()
+                bound.launch()
+                spans[name].append((entered, time.perf_counter()))
+                seen.append(bound.planes["y"].copy())
+                begun.set()
+                if stop():
+                    return
+        except Exception as error:  # noqa: BLE001 - any refusal is the failure under test
+            errors.append(error)
+            begun.set()
+
+    def first_stop():
+        return second_done.is_set()
+
+    def second_stop():
+        return len(spans["second"]) == 50
+
+    first = threading.Thread(target=launches, args=("first", first_stop))
+    def second_runs():
+        begun.wait()
+        launches("second", second_stop)
+        second_done.set()
+
+    second = threading.Thread(target=second_runs)
+    first.start()
+    second.start()
+    second.join()
+    first.join()
+    assert errors == []
+    for image in seen:
+        np.testing.assert_array_equal(image, want)
+    assert any(
+        a_start < b_end and b_start < a_end
+        for a_start, a_end in spans["first"]
+        for b_start, b_end in spans["second"]
+    )

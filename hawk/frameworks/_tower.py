@@ -25,7 +25,9 @@ take it.
 
 from __future__ import annotations
 
+import copy
 import threading
+from dataclasses import replace
 
 from ._kernel_planes import Signature, promote
 
@@ -126,7 +128,7 @@ class Level:
         from hawk.diff import jvp, step_vjp, vjp
 
         return {"jvp": jvp, "vjp": vjp, "step_vjp": step_vjp}[which](
-            self.kernel, wrt=wrt
+            _over_every_sample(self.kernel), wrt=wrt
         )
 
     def derived(self, which) -> Level:
@@ -383,3 +385,14 @@ def plane_names(who, name, wrt, outputs, derived) -> dict:
             f"(its tangents: {sorted(tangent)})"
         )
     return {p: tangent[p] for p in list(wrt) + list(outputs) if p in tangent}
+
+
+def _over_every_sample(kernel):
+    """``kernel`` as a bridge serves it: over every sample, so its derivatives are those of that function and not of one
+    over a listed set (the bridge binds the identity map to a kernel that reads one)."""
+    kind = kernel.kind
+    if not kind.guard.active_set:
+        return kernel
+    plain = copy.copy(kernel)
+    plain.kind = replace(kind, guard=replace(kind.guard, active_set=False))
+    return plain

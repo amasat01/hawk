@@ -7,7 +7,10 @@ form ``hawk.run`` is the reference a plan's launch must equal."""
 
 from __future__ import annotations
 
+import os
 import re
+import shlex
+import shutil
 import threading
 
 import numpy as np
@@ -379,6 +382,32 @@ def test_a_second_deploy_of_the_same_kernel_reuses_the_bundle(cache_dir):
     first = hawk.deploy(axpb, cache_dir=cache_dir)
     second = hawk.deploy(axpb, cache_dir=cache_dir)
     assert first.kernel.path == second.kernel.path
+
+
+def _counting_compiler(folder):
+    """A compiler in ``folder`` that appends a line to ``folder/runs`` for each invocation that writes an output file, then runs
+    the real one: the count of compiler runs, kept by something the build does not control."""
+    real = shutil.which(shlex.split(os.environ.get("HAWK_CXX") or os.environ.get("CXX") or "c++")[0])
+    wrapper = folder / "counting_cxx"
+    wrapper.write_text(
+        f'#!/bin/sh\ncase " $* " in *" -o "*) echo run >> "{folder}/runs" ;; esac\nexec "{real}" "$@"\n'
+    )
+    wrapper.chmod(0o755)
+    return wrapper, folder / "runs"
+
+
+def test_a_second_build_of_the_same_set_runs_no_compiler(tmp_path, monkeypatch):
+    """Oracle: the compiler's own invocation count, from a wrapper around it; the first build of the set runs it, the second
+    of the same set into another folder runs it no more, and every entry the second build states is a store answer."""
+    wrapper, runs = _counting_compiler(tmp_path)
+    monkeypatch.setenv("HAWK_CXX", str(wrapper))
+    cache = str(tmp_path / "cache")
+    first = hawk.build([axpb, two_outputs], tmp_path / "first", targets=("host",), cache_dir=cache)
+    after_first = len(runs.read_text().split())
+    assert after_first > 0 and not all(a.entries["host"].hit for a in first.artifacts)
+    again = hawk.build([axpb, two_outputs], tmp_path / "second", targets=("host",), cache_dir=cache)
+    assert len(runs.read_text().split()) == after_first
+    assert all(a.entries["host"].hit for a in again.artifacts)
 
 
 def test_a_deployed_plan_takes_no_structure(cache_dir):

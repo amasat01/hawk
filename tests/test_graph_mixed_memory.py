@@ -383,3 +383,13 @@ def test_a_host_kernel_in_a_while_body_of_a_device_graph_runs_once_per_iteration
         graph.synchronize()
         np.testing.assert_array_equal(total, count * X)
         assert loop.iterations() == count
+
+
+@pytest.mark.gpu
+def test_a_plan_over_device_arrays_states_the_device_backend_and_one_over_host_arrays_the_host_backend():
+    cupy = pytest.importorskip("cupy")
+    on_device = TWICE.bind(x=cupy.asarray(X), y=cupy.zeros(N))
+    on_host = TWICE.bind(x=X.copy(), y=np.zeros(N))
+    assert on_device.backend != on_host.backend
+    assert on_device.backend in backends.found() and on_host.backend == backends.serving(host_target().id).name
+    assert backends.found()[on_device.backend].serves_a_device()

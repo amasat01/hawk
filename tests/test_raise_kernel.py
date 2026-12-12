@@ -318,6 +318,42 @@ def test_a_kernel_that_scatters_is_raised_to_the_digest_of_its_authored_twin():
 
 
 @hawk.kernel
+def run_total_shifted(x: Scalar, f: Mutable[Scalar]):
+    f = hawk.sum(x) + 1.0
+
+
+def test_a_per_run_value_is_raised_to_the_digest_of_its_authored_twin_and_runs_to_numpy():
+    build = {**BUILD, "entry": str(SOURCES / "derivative_entry.cpp")}
+    raised = hawk.raise_kernel(build, "tests::runTotalShifted")
+    assert _ir.digest(raised.walk) == _ir.digest(run_total_shifted.walk)
+    got, twin = np.zeros(1), np.zeros(1)
+    hawk.deploy(raised).run(x=X, f=got)
+    hawk.deploy(run_total_shifted).run(x=X, f=twin)
+    assert np.array_equal(got, twin)
+    # one sum of N values between one and two, rounded in the library's pairwise order: within N * 2**-53 relative of NumPy's
+    np.testing.assert_allclose(got, X.sum() + 1.0, rtol=N * 2.0**-53, atol=0)
+
+
+def test_a_written_per_run_value_raises_back_to_the_digest_of_its_kernel(tmp_path):
+    text = hawk.write_kernel(run_total_shifted)
+    (tmp_path / "written.h").write_text(text)
+    (tmp_path / "entry.cpp").write_text('#include "written.h"\n')
+    build = {"entry": str(tmp_path / "entry.cpp"), "roots": [str(tmp_path)], "include": [str(tmp_path)]}
+    again = hawk.raise_kernel(build, run_total_shifted.name)
+    assert _ir.digest(again.walk) == _ir.digest(run_total_shifted.walk)
+
+
+@hawk.kernel
+def run_vector_shifted(v: Vector[3], f: Mutable[Vector[3]]):
+    f = hawk.sum(v) * 2.0
+
+
+def test_a_per_run_value_of_rank_one_is_refused_by_name_where_it_is_written():
+    with pytest.raises(HawkError, match="stores a value of rank above zero, which the author text has no spelling for"):
+        hawk.write_kernel(run_vector_shifted)
+
+
+@hawk.kernel
 def group_along_axis(lane: Grid["row", "col":4], x: Scalar, y: Mutable[Scalar]):  # noqa: F821 axis labels
     with hawk.group(over=("col",)) as g:
         y = m.where(g.any(x > 0.5), g.max(x), 0.0)

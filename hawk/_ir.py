@@ -32,7 +32,7 @@ _CONTEXT_OF_CONSTANTS = _aerie.Ctx()
 # constant as a tuple).
 _STRING_CONSTANTS = (
     "NAMESPACE_SEP", "PARAM_CELL", "CELL_PLANE",
-    "COMPANION_SUFFIX", "ADJOINT_PREFIX", "REDUCE_KIND", "SAMPLE_SUM_COMP_SUFFIX",
+    "ADJOINT_PREFIX", "REDUCE_KIND", "SAMPLE_SUM_COMP_SUFFIX",
 )  # fmt: skip
 _TUPLE_CONSTANTS = (
     "COMPARE", "LOGICAL", "PREDICATE", "CONTRACTS", "LEAF_ROLES",
@@ -47,7 +47,7 @@ COMPARE, LOGICAL, PREDICATE, CONTRACTS = (
  LINALG_FACTORISATIONS) = (
     _CONTEXT_OF_CONSTANTS.const_names(name) for name in _TUPLE_CONSTANTS[4:]
 )  # fmt: skip
-(NAMESPACE_SEP, PARAM_CELL, CELL_PLANE, COMPANION_SUFFIX,
+(NAMESPACE_SEP, PARAM_CELL, CELL_PLANE,
  ADJOINT_PREFIX, REDUCE_KIND, SAMPLE_SUM_COMP_SUFFIX) = (
     _CONTEXT_OF_CONSTANTS.const_names(name)[0] for name in _STRING_CONSTANTS
 )  # fmt: skip
@@ -147,11 +147,14 @@ class QuantityRecord(NamedTuple):
 
 
 class Slot(NamedTuple):
-    """One argument slot of a kernel: its role, its name and its type."""
+    """One argument slot of a kernel: its role, its name and its type, and the plane it holds the correction of when it is the
+    correction plane of a compensated add."""
 
     role: str
     name: str
     ttype: TensorType
+    companion_of: str = ""
+    axes: tuple = ()
 
 
 class LoopClass(NamedTuple):
@@ -250,9 +253,11 @@ def _optional_node(node: Any, name: str) -> Any:
 def _slot_text(slot: Slot) -> str:
     """Write a slot as the record text the library reads for a declared slot."""
     shape, dtype, tag = slot.ttype
+    corrected = f", companion_of={slot.companion_of!r}" if slot.companion_of else ""
+    axes = f", axes={_text(tuple(tuple(axis[:2]) for axis in slot.axes))}" if slot.axes else ""
     return (
         f"Slot(role={slot.role!r}, name={slot.name!r}, "
-        f"ttype=TensorType(shape={_text(tuple(shape))}, dtype={dtype!r}, tag={tag!r}))"
+        f"ttype=TensorType(shape={_text(tuple(shape))}, dtype={dtype!r}, tag={tag!r}{axes}){corrected})"
     )
 
 
@@ -591,6 +596,20 @@ def has_feather(node: Any, name: str) -> bool:
 def is_per_run(node: Any) -> bool:
     """Whether the value of ``node`` is one value per run, the same in every sample (the library's rule)."""
     return node.ctx.is_per_run(node)
+
+
+def is_run_store(sink: Any) -> bool:
+    """Whether ``sink`` stores a value that is one per run at constant keys: the library stores it once, so no sample wins the
+    cell and the plane holds one value."""
+    return (is_a(sink, "update") and is_store(sink) and is_per_run(sink.operands[0])
+            and all(is_a(index, "const") for index in sink.operands[1:]))
+
+
+@_as_hawk_error
+def is_per_key(node: Any) -> tuple | None:
+    """The ``(label, extent)`` lane axes over which the value of ``node`` is one value per key (no axis: one per run), or ``None``
+    when it is one value per lane (the library's rule)."""
+    return node.ctx.is_per_key(node)
 
 
 @_as_hawk_error
@@ -965,12 +984,13 @@ def _with_group_parts(sinks: Sequence[Any]) -> list:
 
 
 @_as_hawk_error
-def canonical_nodes(sinks: Sequence[Any]) -> tuple:
+def canonical_nodes(sinks: Sequence[Any], declared: Sequence[Slot] = ()) -> tuple:
     """Return the walk's node order and ``{node: position}`` of every node it reached.
 
-    Nodes inside loop bodies have no position and are left out.
+    Nodes inside loop bodies have no position and are left out. ``declared`` are the slots that state the correction planes of
+    the sinks' compensated accumulates.
     """
-    walk = canonical(sinks)
+    walk = canonical(sinks, declared)
     context = walk.context
     positions = {
         node: context.walk_position(walk.number, node)

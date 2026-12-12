@@ -120,3 +120,10 @@ def test_the_forward_derivative_of_a_graph_holding_a_runner_is_refused_by_name()
 
     with pytest.raises(hawk.HawkError, match="a runner inside a graph has no tangent"):
         hawk.diff.jvp(program)(y, v, t, tangents={"y": np.ones(N)})
+
+
+def test_a_name_given_with_a_runner_is_refused_by_name():
+    """A runner is the node, so ``name=`` has nothing to label: the old ``add(phase(run), name=...)`` is refused, not ignored."""
+    _y, falling, _rising = _runners(Y0, np.zeros(N), np.zeros(N))
+    with pytest.raises(hawk.HawkError, match=r"Graph\.add: name='fall' was given with a runner; .*write g\.add\(runner\)"):
+        hawk.Graph(record=True).add(falling, name="fall")

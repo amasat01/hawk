@@ -19,8 +19,8 @@ The call binds the plan once (the caller passes every plane but the counter,
 the active-set planes and, optionally, the mask, which the runner allocates)
 and builds the loop above: a :func:`hawk.repeat_while` guarded by
 ``finished_count != n``, and, for an artifact built with
-``Guard(active_set=True)``, the :func:`hawk.compaction_body` cadence over an
-:class:`hawk.ActiveSet`, with ``reorder=theta`` for the physical reorder.
+``Guard(active_set=True)``, the compaction cadence of the :class:`hawk.ActiveSet`
+given as ``active=`` (``every=`` steps, ``reorder=theta`` for the physical reorder).
 Whether it compacts is read off the artifact, never a flag. On the device the
 loop is one CUDA graph (one WHILE node that reads the counter on the device),
 captured on the first run and replayed after; a reordering run ends with the

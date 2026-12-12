@@ -35,10 +35,11 @@ def _substitute(order: Sequence, swap) -> dict:
     return rebuilt
 
 
-def with_strategies(sinks: Sequence, chosen: dict) -> tuple:
+def with_strategies(sinks: Sequence, chosen: dict, declared: Sequence = ()) -> tuple:
     """``sinks`` with each Dispatch node in ``chosen`` lowered under
-    the strategy ``chosen`` maps it to (same selector, branches and type)."""
-    order, _ = _ir.canonical_nodes(tuple(sinks))
+    the strategy ``chosen`` maps it to (same selector, branches and type). ``declared`` are the slots that state the correction
+    planes of the sinks' compensated accumulates."""
+    order, _ = _ir.canonical_nodes(tuple(sinks), declared)
 
     def swap(node, rebuilt):
         if node not in chosen:

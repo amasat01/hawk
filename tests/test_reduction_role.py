@@ -19,7 +19,7 @@ import pytest
 
 import hawk
 import hawk.math as m
-from hawk import Grid, HawkError, Index, Kernel, Mutable, Param, Scalar, UInt32, Vector, kernel, runtime
+from hawk import Grid, HawkError, Index, Kernel, Matrix, Mutable, Param, Scalar, UInt32, Vector, kernel, runtime
 from hawk import _ir
 from hawk.artifact import build_bundle, describe
 from hawk.diff import jvp, vjp
@@ -281,6 +281,38 @@ def test_an_expression_around_whole_run_reductions_is_stored_once_in_a_one_cell_
     assert out[0] == pytest.approx(want, rel=N * np.finfo(np.float64).eps, abs=0.0), k.name
 
 
+def test_a_vector_value_around_whole_run_reductions_is_stored_once_one_cell_per_component():
+    """Oracle: NumPy over the same values, within the bound of re-associating N positive terms. A per-run vector is bound as the
+    ``(width,)`` array of its one element, whose components lie one after another."""
+
+    @kernel
+    def shifted(v: Vector[3], f: Mutable[Vector[3]]):
+        f = hawk.sum(v) * 2.0 + 1.0
+
+    @kernel
+    def mean_direction(v: Vector[3], w: Scalar, f: Mutable[Vector[3]]):
+        f = hawk.sum(v) / hawk.sum(w)
+
+    v = np.random.default_rng(8).uniform(0.0, 1.0, (3, N))
+    w = np.random.default_rng(9).uniform(1.0, 2.0, N)
+    bound = 4 * N * np.finfo(np.float64).eps
+    f = np.zeros(3)
+    hawk.deploy(shifted).run(v=v, f=f)
+    assert ("plane_out", "f") in shifted.arg_spec
+    assert f == pytest.approx(2.0 * v.sum(axis=1) + 1.0, rel=bound)
+    hawk.deploy(mean_direction).run(v=v, w=w, f=f)
+    assert f == pytest.approx(v.sum(axis=1) / w.sum(), rel=bound)
+
+
+def test_a_matrix_value_around_a_sum_is_refused_by_name():
+    @kernel
+    def shifted(a: Matrix[2, 2], f: Mutable[Matrix[2, 2]]):
+        f = hawk.sum(a) * 2.0
+
+    with pytest.raises(HawkError, match="a matrix or higher-rank value reduced over samples is not read back whole"):
+        hawk.deploy(shifted)
+
+
 def test_the_reduction_inside_an_expression_has_the_bits_of_the_bare_form():
     """The bare ``t = hawk.sum(x * y)`` is the reference: the wrapped form adds one to exactly that sum."""
 
@@ -327,11 +359,8 @@ def test_a_value_with_one_per_sample_leaf_stays_per_sample():
 
 
 def test_an_expression_around_a_sum_over_some_lane_axes_is_not_a_per_run_value():
-    """A value of one per key is stored per lane (the per-lane read of the key) or refused by the declared axes, never stored once."""
-    with pytest.raises(HawkError, match="is written by key"):
-        @kernel
-        def assigned(lane: Grid["a", "b":4], x: Scalar, v: Mutable[Scalar, "a"]):  # noqa: F821  axis labels are strings the declaration resolves
-            v = hawk.sum(x, over="b") + 1.0
+    """A value of one per key is stored once per key (tests/test_per_key_store.py), never once for the run: a plane with no axes
+    takes it per lane, the read of the key."""
 
     @kernel
     def per_lane(lane: Grid["a", "b":4], x: Scalar, v: Mutable[Scalar]):  # noqa: F821  axis labels are strings the declaration resolves

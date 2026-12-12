@@ -725,6 +725,9 @@ def import_buffer(obj, requirements: Requirements | None = None):
     want = requirements or Requirements()
     if not hasattr(obj, "__dlpack__"):
         raise BufferRefused(f"hawk.import_buffer: {type(obj).__name__} exports no DLPack, so it is not a buffer")
+    if _place.device_of(obj) is None:
+        raise BufferRefused(f"hawk.import_buffer: {type(obj).__name__} exports DLPack but states no __dlpack_device__, "
+                            "so the memory it lives in is unknown; pass an array that states one")
     where = _place.device_of(obj)
     stated = through_door(_place.layout, through_door(_place.door_of, where), obj)
     refused = _unmet(want, stated, where)
@@ -735,7 +738,7 @@ def import_buffer(obj, requirements: Requirements | None = None):
 
 def _unmet(want: Requirements, stated: dict, where: tuple) -> list:
     """One ``"<check>: required <want>, got <have>"`` clause for each check of ``want`` the buffer ``stated`` fails."""
-    shape, strides = tuple(stated["shape"]), tuple(stated["strides"])
+    shape, strides = tuple(stated["shape"]), stated["strides"]
     code, bits, _lanes = stated["dtype"]
     cells = 1
     for extent in shape:
@@ -747,7 +750,8 @@ def _unmet(want: Requirements, stated: dict, where: tuple) -> list:
         refused.append(f"count: required {want.count}, got {cells}")
     if want.shape is not None and tuple(want.shape) != shape:
         refused.append(f"shape: required {tuple(want.shape)}, got {shape}")
-    if want.contiguous and not _row_major(shape, strides):
+    # DLPack lets an exporter state no strides for a compact row-major tensor (Warp does), which is contiguous by that statement.
+    if want.contiguous and strides is not None and not _row_major(shape, tuple(strides)):
         refused.append(f"contiguous: required a row-major contiguous buffer, got strides {strides} for shape {shape}")
     if want.alignment and stated["data"] % want.alignment:
         refused.append(f"alignment: required {want.alignment} bytes, got address {stated['data']:#x}")

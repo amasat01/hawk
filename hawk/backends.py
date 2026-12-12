@@ -25,6 +25,7 @@ import json
 import os
 import sys
 import threading
+from collections.abc import Sequence
 from importlib import metadata
 from pathlib import Path
 
@@ -198,14 +199,15 @@ class Backend:
         """Return the library's raise of the kernels ``request`` names: ``{"kernels": [{"name", "ir", "planes"}, ...]}``."""
         return self._call("raise", json.dumps(request))
 
-    def author(self, roots: tuple, name: str) -> str:
+    def author(self, roots: tuple, name: str, corrections: Sequence[tuple[str, str]] = ()) -> str:
         """Return the C++ text of the kernel whose statements are the nodes ``roots``, as a function called ``name``.
 
-        The library writes the kernel as an author would; a construct it has no spelling for is refused by name.
+        ``corrections`` are the correction planes the kernel declares, each as (correction plane, plane it corrects). The
+        library writes the kernel as an author would; a construct it has no spelling for is refused by name.
         """
         module, _context, library = self._opened()
         try:
-            return roots[0].ctx.backend_author(library, roots, name)
+            return roots[0].ctx.backend_author(library, roots, name, json.dumps([list(pair) for pair in corrections]))
         except (module.NotWritten, module.BadRequest, module.Fault) as refusal:
             raise self._refused(f"the kernel {name!r}", refusal) from refusal
 
@@ -217,10 +219,13 @@ class Backend:
         """Link the units' ``parts`` into the set library ``name``; return ``{"library": path}``."""
         return self._call("link", json.dumps(parts), set_text, name, str(root))
 
-    def set_text(self, units: list, exports=None) -> str:
-        """Return the text of a set of units built into one library, from their records."""
+    def set_text(self, units: list, exports=None, answers=None) -> str:
+        """Return the text of a set of units built into one library, from their records. ``answers`` is how many of the units
+        each lowering answer holds, in order (default: all of them are one answer)."""
         module, context, library = self._opened()
         asked = {"v": 1, "units": units}
+        if answers is not None:
+            asked["answers"] = list(answers)
         if exports is not None:
             asked["exports"] = [int(n) for n in exports]
         try:

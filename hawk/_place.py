@@ -188,6 +188,19 @@ def door_of(device: tuple):
         raise HawkError("; ".join([str(refusal), *_absent(serving)])) from refusal
 
 
+def backend_of(door) -> str:
+    """The name of the backend whose library made ``door`` (as :func:`hawk.backends.found` lists it): the host backend's for a
+    door with no stream, else the device backend whose door for the device ``door`` is on is this one (a library keeps one door
+    for each device)."""
+    if stream_of(door) is None:
+        return backends.serving(host_target().id).name
+    ordinal = door.ctx_info()["device"]
+    for backend in backends.found().values():
+        if backend.serves_a_device() and backend.runtime_door(ordinal) is door:
+            return backend.name
+    raise HawkError("no installed backend owns this door")
+
+
 def _absent(serving) -> list:
     """What each of the ``serving`` libraries that does not run on this machine says about it, in its own words: the reason
     a user needs when no door could be made for a place."""
@@ -326,6 +339,13 @@ class Maker:
             kind, member = _aerie.EG_MEM_DEVICE, self.device[1]
         plane = self.door.plane_new([int(n) for n in shape], *dtype, kind=kind, flags=_aerie.EG_PLANE_ZERO, device=member)
         return read(self.door, plane, self.device, self._like if converted else None)
+
+
+def shared_gradient(maker: Maker, dtype: str) -> tuple:
+    """``(plane, number)`` for the gradient of a by-value parameter: the one-element plane the library writes the sum over samples
+    into, and the 0-d view of the same memory the caller receives. ``dtype`` is a sidecar word."""
+    plane = maker.zeros((1,), dtype)
+    return plane, plane.reshape(())
 
 
 def read(door, plane, device: tuple, like=None):

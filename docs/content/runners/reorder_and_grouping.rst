@@ -92,7 +92,7 @@ other per-sample planes to move (the same arrays the plan binds; a
 ``(D, n)`` C-contiguous array is ``D`` planes), and
 :meth:`hawk.ActiveSet.indirect` declares bound planes the caller keeps in
 sample order and reads through ``perm``. ``plan.bind`` refuses a bound
-per-sample plane that is neither. :func:`hawk.compaction_body` then appends
+per-sample plane that is neither. The runner then appends
 :meth:`hawk.ActiveSet.reorder_if_degraded` — the reorder under one
 conditional node guarded by ``fire`` — after the compaction, so a captured
 loop reorders only when it pays (``eagle_backend_reorder_device``).

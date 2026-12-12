@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-from _event_models import GRAVITY, fall, fall_over_a_set, oscillator, pendulum, stepwise, tangent, two_rules, untimed
+from _event_models import GRAVITY, fall, oscillator, pendulum, stepwise, tangent, two_rules, untimed
 
 import hawk
 from hawk import HawkError
@@ -145,13 +145,3 @@ def test_the_options_are_checked_by_name():
         hawk.simulate(oscillator, on_no_event="zero", **start)
     with pytest.raises(HawkError, match="time_step="):
         hawk.simulate(untimed, dt=0.1, y=np.ones(4), max_steps=50, events="refine")
-
-
-@pytest.mark.parametrize("active", [hawk.ActiveSet(every=4), hawk.ActiveSet(every=4, reorder=0.5)], ids=["compacting", "reordering"])
-def test_a_refined_run_over_an_active_set_is_refused_by_the_library_naming_the_step_it_cannot_reverse(active):
-    """The refine locates a stop with the step's reverse, and the reverse of an active-set kernel does not bind the mask the
-    set follows: the run is refused before it starts, whatever the cadence and the reordering."""
-    n = 64
-    with pytest.raises(HawkError, match='"fall_over_a_set_step_vjp": an active set needs the kernel to bind the mask the map follows'):
-        hawk.until_done(fall_over_a_set, dt=0.1, g=GRAVITY, y=np.linspace(1.0, 20.0, n), v=np.zeros(n), t=np.zeros(n), max_steps=200,
-                        events="refine", active=active)

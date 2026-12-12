@@ -17,7 +17,7 @@ from __future__ import annotations
 import re
 import tempfile
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from os import PathLike
 from pathlib import Path
 
@@ -29,7 +29,7 @@ from .diff.transform import Derived, jvp, vjp
 from .errors import HawkError
 from .targets import host_target
 from .trace import decl
-from .trace.kernel import Kernel
+from .trace.kernel import Kernel, correction_slots
 
 
 #: The element types a plane report states, by name: the scalar types of a plane taken by value and the types of a view
@@ -54,9 +54,13 @@ def _declaration(line: str):
 
     A line is ``role plane type`` for a plane taken by value, or ``role plane type shape extent`` for a view, where
     ``shape`` is ``-`` or the extents of an element (``3``, ``3x3``) and ``extent`` is ``dyn`` for a lookup table and
-    ``-`` otherwise. A terminated mask is ``terminated plane bool``.
+    ``-`` otherwise. A terminated mask is ``terminated plane bool``. A written plane that holds the correction of a compensated
+    add ends its line with ``corrects <plane>``.
     """
     fields = line.split()
+    corrects = ""
+    if len(fields) > 2 and fields[-2] == "corrects":
+        *fields, _, corrects = fields
     if len(fields) == 3 and fields[0] == "terminated" and fields[2] == "bool":
         return fields[1], decl.Terminated
     if len(fields) not in (3, 5) or fields[0] not in _ROLES:
@@ -79,8 +83,10 @@ def _declaration(line: str):
         return plane, decl.Table[payload]
     if role == "mutable":
         return plane, decl.Mutable[payload]
+    if corrects and role != "plane_out":
+        raise HawkError(f"raise_kernel: the plane {plane!r} is a {role}, which holds no correction of {corrects!r}")
     if role == "plane_out":
-        return plane, decl.WideOut[payload]
+        return plane, replace(decl.WideOut[payload], companion_of=corrects)
     return plane, decl.Param if role == "uniform" else decl.Plane("in", payload)
 
 
@@ -181,7 +187,9 @@ def write_kernel(
     if not named.isidentifier():
         raise HawkError(f"write_kernel: {named!r} is not a C++ identifier; pass name=")
     backend = backends.serving(host_target().id if target is None else target)
-    return backend.author(sinks, named)
+    found = correction_slots(getattr(kernel, "planes", None) or {}, kernel.companions, sinks)
+    corrections = [(slot.name, slot.companion_of) for slot, _ in found]
+    return backend.author(sinks, named, corrections)
 
 
 #: The first line of a derivative written by :func:`write_derivative`: what it was derived from, in a fixed form.

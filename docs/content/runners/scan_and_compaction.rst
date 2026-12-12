@@ -90,8 +90,9 @@ replays.
 
 From Python the same step is :class:`hawk.ActiveSet` (through the CUDA
 backend's ``filtering`` capability group, ``eagle_backend_compact_device``),
-and :func:`hawk.compaction_body` builds the loop body that compacts every
-few steps inside :func:`hawk.repeat_while`.
+and a runner compacts every few steps when it is given
+``active=hawk.ActiveSet(every=)``; a graph built by hand records
+:func:`hawk.compact` as a plain node.
 
 Compacting by groups
 ~~~~~~~~~~~~~~~~~~~~

@@ -105,3 +105,29 @@ def test_a_jax_array_is_not_written_and_the_refusal_names_the_way_out(cache_dir)
     deployed = hawk.deploy(axpb, targets=("host",), cache_dir=cache_dir)
     with pytest.raises(hawk.HawkError, match="must be writable.*pass a writable array"):
         deployed.run(x=jnp.asarray(X), a=3.0, b=-2.0, y=jnp.zeros(N))
+
+
+def _warp_on_the_host(values):
+    """A Warp array of ``values`` in host memory; Warp states no strides for it, as DLPack allows for a compact tensor."""
+    wp = pytest.importorskip("warp")
+    wp.init()
+    return wp.array(values, dtype=wp.float64, device="cpu")
+
+
+def test_a_warp_host_array_is_imported_over_its_own_memory():
+    """Warp's host array states no strides; it is contiguous by that statement and shares memory with the NumPy view."""
+    w = _warp_on_the_host(X)
+    got = hawk.import_buffer(w, hawk.Requirements(dtype="float64", shape=(N,), contiguous=True))
+    np.testing.assert_array_equal(got, X)
+    w.numpy()[0] = -1.0
+    assert got[0] == -1.0
+
+
+def test_a_launch_bound_to_warp_host_arrays_equals_the_numpy_result_bit_for_bit(cache_dir):
+    deployed = hawk.deploy(axpb, targets=("host",), cache_dir=cache_dir)
+    want = deployed.run(x=X, a=3.0, b=-2.0)
+    out = _warp_on_the_host(np.zeros(N))
+    bound = deployed.bind(x=_warp_on_the_host(X), a=3.0, b=-2.0, y=out)
+    bound.launch()
+    bound.wait()
+    np.testing.assert_array_equal(out.numpy(), want)

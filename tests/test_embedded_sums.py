@@ -13,6 +13,7 @@ from __future__ import annotations
 import _embedded as E
 import _oracle as O
 import numpy as np
+import pytest
 
 import hawk
 from hawk import Mutable, Scalar, Vector
@@ -104,3 +105,10 @@ def test_the_row_cells_of_the_positions_of_an_extreme_are_numpys_winners_with_th
         assert np.array_equal(held[f"wout_{name}_comp"][:ROWS], lanes)
         assert np.array_equal(held[f"wout_{name}_at"][:ROWS], values, equal_nan=True)
         assert np.array_equal(held[f"wout_{name}_at_comp"][:ROWS], lanes)
+
+
+@pytest.mark.parametrize("kernel", [energy, widest, both_ends], ids=lambda k: k.name)
+def test_the_row_folds_of_sums_extremes_and_their_positions_build_strictly_as_c11(kernel, tmp_path, cache_dir):
+    """The text of each row fold compiles under ``-std=c11 -Wall -Wextra -Werror -pedantic``; the compiler is the oracle."""
+    art = export(kernel, tmp_path / "c", cache_dir=cache_dir)
+    assert E.cc_shared(art, tmp_path, strict=True).is_file()

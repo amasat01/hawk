@@ -248,7 +248,8 @@ class IndexSet:
     value) and a keyed sum add the live lanes only.
 
     A derivative (:func:`hawk.diff.vjp`, :func:`hawk.diff.jvp`, :func:`hawk.diff.step_vjp`) of a kernel
-    with a lane set runs the same set, so its kernel binds the same ``active_map`` / ``active_count``.
+    with a lane set, or built under ``Guard(active_set=True)``, runs the same set, so its kernel binds the same
+    ``active_map`` / ``active_count``.
     A lane outside the set does not run and writes nothing: a derivative output hawk makes holds zero
     there, one the caller binds keeps what it held, and it adds nothing to a keyed or summed gradient.
     A kind given for the derivative's kernel must declare lanes of the same form."""
@@ -274,11 +275,21 @@ class IndexSet:
                 else "IndexSet(width=64)" if self.width == 64 else "IndexSet()")
 
 
+def listed_lanes(kind: Kind) -> IndexSet | None:
+    """The lanes a unit of ``kind`` runs when a caller lists them: the kind's own set, else, for a kind reading an active-set
+    map, the map form (the same ``active_map`` and ``active_count`` planes, with no mask to follow). ``None``: it runs every lane.
+    A derivative of a kernel over a set runs the lanes of this set."""
+    if kind.lanes is not None:
+        return kind.lanes
+    return IndexSet() if kind.guard.active_set else None
+
+
 def check_lane_set(name: str, lanes: IndexSet, kind: Kind) -> None:
     """Refuse, for the kernel ``name`` that runs the lanes of ``lanes`` as the kernel it differentiates does, a ``kind``
     that runs every lane or the other form of set: its derivatives would be those of another function. The map word may
     differ, the bind checks the map against it."""
-    if kind.lanes is None or kind.lanes.prefix != lanes.prefix:
+    held = listed_lanes(kind)
+    if held is None or held.prefix != lanes.prefix:
         raise HawkError(
             f"{name!r} runs the lanes of {lanes!r}, as the kernel it differentiates does, and kind {kind.slug!r} "
             f"declares lanes={kind.lanes!r}; drop kind=, or give a kind with lanes={lanes!r}")

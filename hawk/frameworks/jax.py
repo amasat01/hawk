@@ -378,7 +378,7 @@ def _bind_placeholders(plan, device: tuple, spec: dict):
         # sample ``i`` reads cell ``i % cells``
         index = np.tile(np.arange(spec["cells"], dtype=np.int64), spec["n"] // spec["cells"])
         planes[spec["cell_plane"]] = maker.copy_of(index)
-    if plan.kernel.active_set:
+    if plan.kernel.active_set or plan.kernel.lane_set:
         # every sample live, in order: the map and count the plan owns for this shape
         every = ActiveSet(mask=np.zeros(spec["n"], dtype=bool)).planes(plan)
         planes |= {name: maker.copy_of(array) for name, array in every.items()}

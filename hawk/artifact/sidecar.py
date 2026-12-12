@@ -445,6 +445,8 @@ def sidecar_meta(name: str, walk, *, fmt: str, scalar_type: str, steps: int | st
         **({"winners": walk.winners} if getattr(walk, "winners", None) else {}),
         # a reverse derivative's gradient planes, each with the input it is the gradient of
         **({"gradient_of": walk.gradient_of} if walk.gradient_of else {}),
+        # the planes the kernel stores once, one value for the run (a parameter's gradient): no sample owns them
+        **({"run_stores": list(walk.run_stored)} if walk.run_stored else {}),
         # the gradients accumulated at lookup indices: an adjoint plane is its lookup plane's size, not the lane count
         **({"adjoint_like": walk.adjoint_like} if walk.adjoint_like else {}),
         # a reverse derivative's cotangent plane: the forward output it seeds
@@ -533,7 +535,9 @@ def _unit_walk(unit: dict, planes: dict, kernel, family: list) -> SimpleNamespac
                       tuple(s["shape"]), _RECORD_DTYPES[s["dtype"]],
                       _ir.slot_type(kernel.walk, _snake(s["role"]), s["name"]).tag if (_snake(s["role"]), s["name"]) in held_slots else None)
                   for s in slots}
-    reads = {n for r, n in arg_spec if r in ("lookup", "wide_in")}
+    # a stage that only stores a result (the gradient of a parameter, stored once) holds no slot of the lookup plane it is the
+    # gradient of: the kernel's own walk states every plane the kernel reads
+    reads = {n for r, n in (*arg_spec, *held_slots) if r in ("lookup", "wide_in")}
     finish = meta.get("finish")
     held = {group.name: (index, group) for index, group in enumerate(_ir.dispatch_groups(kernel.walk))}
     mixes = _ir.mix_slots(kernel.walk)
@@ -552,6 +556,7 @@ def _unit_walk(unit: dict, planes: dict, kernel, family: list) -> SimpleNamespac
         counts={names[c["slot"]]: names[c["of_slot"]] for c in body["counts"]},
         winners={names[c["slot"]]: names[c["of_slot"]] for c in body["winners"]},
         gradient_of={g: x for g, x in kernel.gradients.items() if g in names},
+        run_stored=tuple(sorted({s.field_text("name") for s in kernel.sinks if _ir.is_run_store(s)} & set(names))),
         adjoint_like={g: x for g, x in kernel.gradients.items() if ("plane_out", g) in arg_spec and x in reads},
         zeroed=frozenset(s["name"] for s in slots if s["flags"] & _SLOT_ZEROED),
         cotangent_of=cotangent_of,

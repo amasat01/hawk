@@ -178,22 +178,21 @@ graph.replay()
 A compiled device artifact (`.ptx`/`.cubin`, from
 `hawk.artifact.build(..., targets=("cuda",))`) is loaded and launched through `hawk.deploy`, which is where
 `cupy`, CUDA `torch` tensors, Warp arrays and JAX arrays cross — through the same
-DLPack contract raptor's matrix certifies. The gradients of a hawk-derived kernel
-cross too: `jax.grad`, torch autograd and `wp.Tape` each read one
-(`JX-GRAD-TRANSFORMS`, `T-GRAD-AUTOGRAD`, `T-GRAD-FUNC`, `WP-GRAD-TAPE`). See:
+DLPack contract `hawk.frameworks.BRIDGES` lists as certified. The gradients of a hawk-derived kernel
+cross too: `jax.grad`, torch autograd and `wp.Tape` each read one (the evidence files of each bridge are in
+`hawk.frameworks.BRIDGES`). See:
 
 - `hawk.asarray(x, device=...)` and `hawk.to_numpy(x)` move an array across by DLPack, and a plan
   accepts NumPy, CuPy, torch, Warp and JAX arrays where they live.
 - A hawk bundle also carries a `host` build (a `.so` with the same sidecar). `hawk.load` runs it on a
   CPU, and a C++ program with no Python can load it.
-- [raptor's interoperability certification matrix](https://amasat01.github.io/raptor/content/interop_protocols.html)
-  for the family-wide, row-cited statement of what is certified — the
-  authority this page defers to for anything about the device side.
+- `hawk.frameworks.BRIDGES` for the statement of what is certified, bridge by bridge, with the test files
+  that are its evidence — the authority this page defers to for anything about the device side.
 
 :::{admonition} JAX and other frameworks
 :class: note
 
-JAX arrays are certified for the device crossings (raptor's `JX-*` rows,
+JAX arrays are certified for the device crossings (`hawk.frameworks.BRIDGES`,
 Python 3.12 and newer). `tensorflow`/`keras` is DLPack-capable and foreseen,
 not certified today: treat a claim that it works now as a documentation bug,
 here or upstream.

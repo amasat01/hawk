@@ -1336,10 +1336,34 @@ class MutableRef(_SinkRef):
             self.sinks = list(_ir.cells_stored(node, self.name))
         elif _ir.is_a(node, "block_sum"):
             self.sinks = [_block_write(self, node)]
-        elif not self.ttype.shape and not self.axes and _ir.is_per_run(node):
+        elif not self.axes and _ir.is_per_run(node):
             self.sinks = [_per_run_store(self, node)]
+        elif self.axes and _ir.is_per_key(node):
+            self._store_per_key(node, _ir.is_per_key(node))
         else:
             self.sinks = [_ir.make_node("Assign", self.ttype, [node], name=self.name, axes=tuple(self.axes))]
+
+    def _store_per_key(self, node: Any, kept: tuple) -> None:
+        """Commit ``node``, a value that is one per key over the lane axes ``kept`` (an expression around ``hawk.sum(x, over=...)``),
+        as the store by key ``hawk.scatter(plane)[coordinates] = value`` at the plane's kept coordinates. The library cuts it into a
+        stage of its own over the keys, so no lane stores it and each key is stored once."""
+        from .lane_axes import LaneAxes, _trace
+
+        labels = [label for label, _ in kept]
+        if labels != [label for label, _ in self.axes]:
+            want = ", ".join(f'"{label}"' for label in labels)
+            raise HawkError(f"{self.name!r} is declared with the axes {[label for label, _ in self.axes]}, and the value written is "
+                            f"one per key over [{want}] (it reads hawk.sum(x, over=...) keeping those lane axes): declare "
+                            f"Mutable[..., {want}]")
+        if self.ttype.shape:
+            raise HawkError(f"{self.name!r}: a value of rank above zero that is one per key is not stored; write each component "
+                            "into a plane of its own, or the whole sum, "
+                            f"`{self.name} = hawk.sum(x, over=...)`")
+        grid = getattr(_trace, "axes", ((None, None),))
+        lane = LaneAxes(grid)
+        place = [label for label, _ in grid]
+        coordinates = [node_of(lane[place.index(label)]) for label in labels]
+        by_key(self, coordinates, node, "store", edge="unchecked")
 
     def _addressed(self, sinks: list, coordinates: tuple, reduction: Any) -> list:
         """The accumulates ``sinks`` of a sum over some lane axes at the lane's coordinate on each kept axis, as the scatter

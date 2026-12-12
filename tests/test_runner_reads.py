@@ -1,7 +1,7 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-"""What a runner reads back after a run: the report's build time, slot fill and mode, and the figures of the loop."""
+"""What a runner reads back after a run: the report's build time, mode and the slot fill it leaves unstated, and the figures of the loop."""
 
 from __future__ import annotations
 
@@ -27,7 +27,7 @@ def test_the_report_carries_the_librarys_build_time_slot_fill_and_mode(place):
     runner = hawk.until_done(ramp, max_steps=100, rate=place.array(RATE), goal=3.0, x=place.zeros(N))
     report = runner.run()
     assert report.build_s >= 0.0
-    assert 0.0 <= report.slot_fill <= 1.0
+    assert report.slot_fill is None   # the library counts it only when asked (``slot_fill=True``)
     assert report.mode == runner.figures()["mode"]
     runner.close()
 

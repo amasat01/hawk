@@ -238,6 +238,9 @@ class Plane:
     counts: str = ""
     #: The name of the plane a plane of winner lanes ranks (``hawk.scatter(y, contract="ordered")[k].min(v)`` makes one), else empty.
     winner_of: str = ""
+    #: The name of the plane a correction plane compensates (the correction a ``contract="compensated"`` add into that plane
+    #: commits), else empty.
+    companion_of: str = ""
 
     def __call__(self, *args: object, **kwargs: object) -> object:
         """Never called: a declaration is only annotated. Defined so that ``typing.Annotated``
@@ -257,6 +260,12 @@ class Plane:
         raise HawkError(
             f"a `{self.form}` DECLARATION is assigned to; commit through the "
             "kernel's own parameter instead")
+
+
+def correction_name(plane: str) -> str:
+    """The name a kernel gives the correction plane of a compensated add into ``plane``. The name carries no meaning: the plane
+    states what it corrects (:attr:`Plane.companion_of`) and no reader takes it from the name."""
+    return f"{plane}_c"
 
 
 class Mutable:

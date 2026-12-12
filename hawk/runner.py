@@ -83,11 +83,12 @@ class ActiveSet:
         import numpy as np
 
         loaded = kernel.kernel if isinstance(kernel, Plan) else kernel
-        if not isinstance(loaded, LoadedKernel) or not loaded.active_set:
+        names = loaded.active_set or loaded.lane_set if isinstance(loaded, LoadedKernel) else ()
+        if not names:
             raise HawkError("ActiveSet.planes: the kernel reads no active set (build it under Guard(active_set=True))")
         if self.mask is None and self.positions is None:
             raise HawkError("ActiveSet.planes: this set states a runner's compaction; give mask= or positions= to make planes")
-        map_name, count_name = loaded.active_set
+        map_name, count_name = names
         group = int(loaded.declared["launch"]["lane_space"]["group"])
         entries = self._entries(group)
         capacity = max(entries.size * group, self._capacity(group))
@@ -140,8 +141,9 @@ class RunReport:
     ``n`` samples, ``finished`` of them done, ``launches`` of the loop and ``steps`` the loop ran (``exact_steps``: the
     count is exact), the ``compactions`` and ``reorders`` of the set, the samples ``mapped`` over all launches, ``done``
     (every sample finished) and the wall clock ``wall_s`` of the call. ``build_s`` is the seconds the library spent building
-    what the loop needed, ``slot_fill`` the share of launch slots that held a live sample, and ``mode`` the loop's kind as the
-    library numbers it (the same number :meth:`Runner.figures` states). ``launches_by_k`` counts the launches by the steps they
+    what the loop needed, ``slot_fill`` the share of launch slots that held a live sample (``None`` unless the runner was made
+    with ``slot_fill=True`` and the run launched the persistent entry), and ``mode`` the loop's kind as the library numbers it
+    (the same number :meth:`Runner.figures` states). ``launches_by_k`` counts the launches by the steps they
     ran, as ``{lower bound: count}`` over the non-empty power-of-two bins the library keeps: a launch of 10000 steps counts under
     8192, one of 64 under 64, and the counts sum to ``launches``. ``dispatch`` is ``None`` unless the run decided an automatic
     dispatch group (:func:`until_done`'s ``dispatch=``): ``{group: (policy, mix, gain, entries, leaves)}``. The ``policy`` is
@@ -166,7 +168,7 @@ class RunReport:
     exact_steps: bool
     wall_s: float
     build_s: float
-    slot_fill: float
+    slot_fill: float | None
     mode: int
     launches_by_k: dict
     class_sorts: int
@@ -184,7 +186,13 @@ class GradientReport(NamedTuple):
 
 class Gradients(Mapping):
     """The gradients of one reverse pass, read-only, by plane name: one row per sample for a per-sample plane, in sample order,
-    and a 0-d array, the sum over samples, for a shared parameter. :attr:`report` is the :class:`GradientReport`."""
+    and, for a by-value parameter ``p``, a 0-d array of its dtype under the key ``p``.
+
+    That number is the sum, over every sample of every launch that reads ``p``, of the per-sample derivative, made in one
+    order whichever call produced it: per launch the library's canonical compensated pair over the samples in sample order,
+    the launches added in launch order. Where two launches bind different numbers to one name, the key is
+    ``<launch label>.p``; so it is where an array of the graph already uses the name. A float parameter no launch reads has no
+    gradient and is refused by name when asked for; an integer one is left out. :attr:`report` is the :class:`GradientReport`."""
 
     __slots__ = ("_values", "report")
 
@@ -244,11 +252,11 @@ class Runner:
     def __init__(self, plans: list[Plan], bounds: list[BoundPlan], max_steps: int, active: ActiveSet | None, *,
                  layout: str | None = None, record: bool = False, window: int | None = None,
                  memory_budget: int | None = None, steps_reverse: str = "per_step", events: str = "step",
-                 on_no_event: str = "raise", step_graphs=()) -> None:
+                 on_no_event: str = "raise", step_graphs=(), slot_fill: bool = False) -> None:
         """Make the library's runner over ``bounds``, the plans of one step in order, bound from ``plans``; ``layout`` is the
-        call's, which a reverse reads its planes by; ``record``, ``window``, ``memory_budget``, ``steps_reverse``, ``events`` and
-        ``on_no_event`` are those of :func:`until_done`. ``step_graphs`` are pairs of a built :class:`~hawk.graph.Graph` and the
-        count of plans it runs after, in the order written: the library runs each once per step at that place."""
+        call's, which a reverse reads its planes by; ``record``, ``window``, ``memory_budget``, ``steps_reverse``, ``events``,
+        ``on_no_event`` and ``slot_fill`` are those of :func:`until_done`. ``step_graphs`` are pairs of a built
+        :class:`~hawk.graph.Graph` and the count of plans it runs after, in the order written: the library runs each once per step at that place."""
         self._plans = plans
         self._bounds = bounds
         self._layout = layout
@@ -268,6 +276,8 @@ class Runner:
                 options["reorder_theta"] = float(active.reorder)
         if record:
             options["flags"] = options.get("flags", 0) | _aerie.EG_RUN_RECORD
+        if slot_fill:
+            options["flags"] = options.get("flags", 0) | _aerie.EG_RUN_SLOT_FILL
         refine = events == "refine"
         if refine:
             options["events"] = _EVENTS[events]
@@ -331,7 +341,8 @@ class Runner:
                          compactions=report["compactions"], reorders=report["reorders"], mapped=report["mapped"],
                          done=bool(report["flags"] & _aerie.EG_REPORT_DONE),
                          exact_steps=bool(report["flags"] & _aerie.EG_REPORT_EXACT_STEPS), wall_s=wall,
-                         build_s=report["build_s"], slot_fill=report["slot_fill"], mode=report["mode"],
+                         build_s=report["build_s"], mode=report["mode"],
+                         slot_fill=report["slot_fill"] if report["flags"] & _aerie.EG_REPORT_SLOT_FILL else None,
                          launches_by_k={1 << i: count for i, count in enumerate(report["launches_by_k"]) if count},
                          class_sorts=report["class_sorts"], dispatch=self._decided(report))
 
@@ -424,7 +435,7 @@ class Runner:
 
         A cotangent has the layout of the state plane it belongs to. The result maps each plane the step's vjp differentiates
         with respect to (its ``wrt``) to its gradient: an array like the plane for a per-sample plane, in sample order, and a
-        0-d array, the sum over samples, for a shared parameter. A runner that was not made with ``record=True``, or that has
+        0-d array for a by-value parameter (see :class:`Gradients`). A runner that was not made with ``record=True``, or that has
         not run, is refused by the library by name. The report states, for each gradient, the library's one answer for the run:
         its sums over samples are the canonical compensated pair, so bitwise, in the passes it states; ``strict=True`` therefore
         refuses nothing here.
@@ -447,9 +458,7 @@ class Runner:
         place = _place.Maker(self._door, *(found or (_place.HOST, None)))
         for name in names:
             if roles[name] == "uniform":
-                gradients[name] = place.zeros((1,), kernel.declared["arg_dtypes"][name])
-                grad_views[name] = gradients[name]
-                gradients[name] = gradients[name].reshape(())
+                grad_views[name], gradients[name] = _place.shared_gradient(place, kernel.declared["arg_dtypes"][name])
             else:
                 gradients[name] = place.zeros(tuple(describe(given[name]).shape), kernel.declared["arg_dtypes"][name])
                 grad_views[name] = kernel.plane_view(name, gradients[name], self._layout)
@@ -653,7 +662,7 @@ def _event_options(events, on_no_event) -> None:
 def until_done(model, *, max_steps: int, active: ActiveSet | None = None, n_samples: int | None = None,
                layout: str | None = None, record: bool = False, window: int | None = None,
                memory_budget: int | None = None, steps_reverse: str = "per_step", events: str = "step",
-               on_no_event: str = "raise", dispatch=None, **planes) -> Runner:
+               on_no_event: str = "raise", dispatch=None, slot_fill: bool = False, **planes) -> Runner:
     """Bind ``model`` and make the loop that runs it until every sample is done; ``.run()`` of the result runs it.
 
     ``model`` is a plan, a kernel, a bound :func:`hawk.host_step` or a built :class:`hawk.Graph`, alone or in any iterable of them
@@ -684,8 +693,14 @@ def until_done(model, *, max_steps: int, active: ActiveSet | None = None, n_samp
     predicted faster, and looks again every 16 steps (:attr:`RunReport.dispatch`). It does so for a model of one kernel built
     with a fixed step count per launch; for any other model ``None`` runs the group as built, fused, and ``"auto"`` is refused
     by the library by name. A recorded run takes no ``dispatch=``.
+
+    ``slot_fill=True`` has the library count the share of launch slots that held a live sample, which :attr:`RunReport.slot_fill`
+    then reports; the library takes it for a device loop of a kernel of automatic steps that is not recorded, and refuses any
+    other by name.
     """
     _recording_options(record, window, memory_budget, steps_reverse)
+    if not isinstance(slot_fill, bool):
+        raise HawkError(f"slot_fill= is True or False, got {slot_fill!r}")
     _event_options(events, on_no_event)
     refine = events == "refine"
     if active is not None and (active.mask is not None or active.positions is not None):
@@ -699,7 +714,7 @@ def until_done(model, *, max_steps: int, active: ActiveSet | None = None, n_samp
     try:
         return Runner(plans, bounds, max_steps, active, layout=layout, record=record, window=window,
                       memory_budget=memory_budget, steps_reverse=steps_reverse, events=events, on_no_event=on_no_event,
-                      step_graphs=_step_graphs(groups, record, bounds) if groups else ())
+                      step_graphs=_step_graphs(groups, record, bounds) if groups else (), slot_fill=slot_fill)
     except BaseException:
         for bound in bounds:
             bound.close()

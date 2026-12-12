@@ -244,6 +244,20 @@ def conditional_arms(place):
 __all__ = ["BOTH", "sidecar_of"]
 
 
+def one_cell_outputs(built, kernel) -> set:
+    """The planes of ``kernel`` that hold one number the launch makes: a sample sum the library folds its rows into, or the stored
+    gradient of a parameter. The library's own scratch (a cut, a compensation plane) is not one."""
+    sidecar = sidecar_of(built, kernel.name)
+    cells = sidecar.get("cells", {})
+    return {
+        name
+        for role, name in kernel.arg_spec
+        if role == "plane_out"
+        and not cells.get(name, {}).get("internal")
+        and (name in cells or name not in sidecar["zeroed_outputs"])
+    }
+
+
 def sum_bound(terms, dtype=np.float64) -> float:
     """Largest gap between two orderings of one sum of ``terms`` in ``dtype``.
 

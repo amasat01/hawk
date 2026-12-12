@@ -30,7 +30,7 @@ from collections import Counter
 
 import numpy as np
 import pytest
-from conftest import refuse_device_row, sidecar_of
+from conftest import one_cell_outputs, refuse_device_row, sidecar_of
 
 import hawk
 import hawk.math as hm
@@ -161,20 +161,19 @@ def bundle64(tmp_path_factory, cache_dir):
 
 
 def _run(built, kernel, target, values: dict, dtype) -> dict:
-    """One launch of ``kernel`` over ``values``; every mutable plane back as numpy,
-    and every sample_sum plane as the one cell the library folds its rows into."""
+    """One launch of ``kernel`` over ``values``; every mutable plane and every one-element output back as numpy."""
     xp = np
     if target == "cuda":
         import cupy as xp
     sidecar = sidecar_of(built, kernel.name)
     widths = sidecar.get("arg_widths", {})
     bound, outs = {}, {}
-    summed = set(sidecar.get("cells", ()))
+    one_cell = one_cell_outputs(built, kernel)
     for role, name in kernel.arg_spec:
         if role == "mutable":
             outs[name] = bound[name] = xp.zeros(_shape(widths, name), dtype=dtype)
-        elif role == "plane_out" and name in sidecar["zeroed_outputs"]:
-            if name in summed:       # the library folds the rows into the one cell and makes the compensation plane
+        elif role == "plane_out":
+            if name in one_cell:
                 outs[name] = bound[name] = xp.full(1, np.nan, dtype=dtype)
         elif role == "terminated":
             bound[name] = xp.zeros(N, dtype=bool)
@@ -254,7 +253,7 @@ def _against_a_difference(built, parent, child, chain, target):
     widths = sidecar_of(built, child.name).get("arg_widths", {})
     roles = _roles(child)
     base = _draw(child, 7 + len(chain), widths)
-    summed = set(sidecar_of(built, parent.name).get("cells", ()))
+    summed = one_cell_outputs(built, parent)
     sinks = [n for r, n in parent.arg_spec if r == "mutable" or n in summed]
     wanted = _floats(parent)
     cell = lambda n: roles[n] in ("uniform", "lookup")
@@ -520,3 +519,4 @@ def test_the_float32_source_of_a_vector_derivative_names_no_double(vbundle):
         for suffix in (".cu", ".cpp"):
             hits = _doubles((built.directory / (kernel.name + suffix)).read_text())
             assert hits == [], (kernel.name, suffix, hits[:5])
+

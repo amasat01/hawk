@@ -172,8 +172,10 @@ class LoadedKernel:
         #: ``{(role, name): slot}``: a slot is the index of the plane in the unit's slot table.
         self.slot_of = {pair: self._slot_named[pair[1]] for pair in self.bind_spec}
         #: the names of the active map and count when the unit reads an active set the caller or a runner makes, else ()
-        self.active_set = (() if self.declared.get("launch", {}).get("index_set") is not None
-                           else tuple(name for name in ACTIVE_SET_PLANES if name in self._slot_named))
+        names = tuple(name for name in ACTIVE_SET_PLANES if name in self._slot_named)
+        self.active_set = () if self.declared.get("launch", {}).get("index_set") is not None else names
+        #: the same names for a unit that reads them as a lane set (a derivative of a kernel over an active set), else ()
+        self.lane_set = names if self.declared.get("launch", {}).get("index_set") is not None else ()
         self._one_step_words: dict = {}
         self._vjps: dict = {}
         #: the names of the slots the loaded unit says its library makes; the caller need not bind them
@@ -399,6 +401,9 @@ class LoadedKernel:
             if name in cells:
                 made[name] = make.owned((cells[name]["columns"],), self.scalar_type)
                 continue
+            if name in (sidecar.get("run_stores") or ()):    # one value for the run, stored once
+                made[name] = make.owned((math.prod(sidecar["slot_shapes"][name]),), sidecar["arg_dtypes"][name])
+                continue
             if adjoint.get(name) in arrays:     # the gradient of a lookup plane is as large as that plane
                 made[name] = make.owned(describe(arrays[adjoint[name]]).shape, sidecar["arg_dtypes"][name])
                 continue
@@ -409,6 +414,8 @@ class LoadedKernel:
             width = int(sidecar.get("arg_shapes", {}).get(name) or 1)
             shape = _lane_bind.output_shape(sidecar, name, width, n_samples, extents)
             plane = make.owned(shape, sidecar["arg_dtypes"][name])
+            if (sidecar.get("slot_shapes") or {}).get(name):
+                plane = make.returned(plane)    # a plane of payload axes is bound as ``(*payload, samples)`` by the library array's own reshape
             made[name] = samples_last(plane) if width > 1 and shape[0] == width else plane
         return made
 
@@ -872,6 +879,12 @@ class BoundPlan:
         return self._place.device == _place.HOST
 
     @property
+    def backend(self) -> str:
+        """The name of the backend (as :func:`hawk.backends.found` lists it) whose library runs this plan: the one that owns its
+        door, which is where a launch goes whatever memory the planes are in."""
+        return _place.backend_of(self._door)
+
+    @property
     def names(self) -> tuple:
         """The names of the kernel's planes and values, in the order the kernel declares them."""
         return tuple(name for role, name in self._kernel.arg_spec if role != "extent")
@@ -990,14 +1003,23 @@ class BoundPlan:
         if not self._finalizer.alive:
             raise HawkError(f"{self._kernel.path.name}: this plan is closed; bind a new one")
 
-    def launch(self) -> int:
+    def launch(self, *, block: int | None = None) -> int:
         """Run the plan once over the bound planes and return the host tiles the library ran (0 on a device). A launch over device
         memory is queued: :meth:`wait` or :func:`hawk.synchronize` returns when it has run. A counter array the caller bound
-        (``finished_count``, a dispatch group's branch counters) is filled from the plan's counters."""
+        (``finished_count``, a dispatch group's branch counters) is filled from the plan's counters.
+
+        ``block=N`` runs this launch of a device plan with ``N`` threads per block in place of the plan's own, over the same
+        samples; the library refuses an ``N`` the plan's kernel cannot launch with, and a plan that has no block to set (a
+        plan of tiles, a split kernel) by its reason."""
         self._check_open()
+        if block is not None and (isinstance(block, bool) or not isinstance(block, int) or block < 1):
+            raise HawkError(f"block must be a positive integer, got {block!r}")
         _streams().apply(self._door)
         _place.order_behind(self._door, self._producers)
-        tiles = through_door(self._door.launch, self._plan)
+        if block is None:
+            tiles = through_door(self._door.launch, self._plan)
+        else:
+            tiles = through_door(self._door.launch_block, self._plan, block)
         self.settle_counters()
         return tiles
 
@@ -1110,7 +1132,7 @@ def _load_unit(door, path: Path, sidecar: dict, deps=()):
 _DICT_DECLARATIONS = ("arg_dtypes", "arg_shapes", "arg_widths", "slot_shapes", "param_shapes",
                       "plane_axes", "gather_mats", "adjoint_like", "companions", "counts", "winners")
 _RECORD_DECLARATIONS = ("mutables", "params")
-_NAME_DECLARATIONS = ("index_planes", "sorted_inputs", "unused_planes")
+_NAME_DECLARATIONS = ("index_planes", "sorted_inputs", "unused_planes", "run_stores")
 
 
 def declared_over(sidecars: list) -> dict:

@@ -39,6 +39,11 @@ def tick(c: Mutable[UInt32]):
     c = where(c > 0, c - 1, c)
 
 
+@hawk.kernel
+def add_index(i: UInt32, total: Mutable[UInt32]):
+    total = total + i
+
+
 def close(got, want) -> None:
     """``got`` against ``want`` to the rounding of a fused multiply-add, which the kernels contract and NumPy does not."""
     got = got.get() if hasattr(got, "get") else got
@@ -388,7 +393,7 @@ def test_a_name_assigned_from_a_call_in_an_arm_and_read_after_it_is_refused_by_n
         leak(X, cell(1))
 
 
-def test_a_break_continue_or_return_in_a_recorded_body_is_refused_by_name():
+def test_a_return_in_a_recorded_body_is_refused_by_name():
     @hawk.Graph.builder
     def leaves(x, flag) -> hawk.Graph:
         g = hawk.Graph()
@@ -397,7 +402,7 @@ def test_a_break_continue_or_return_in_a_recorded_body_is_refused_by_name():
             return g
         return g
 
-    with pytest.raises(HawkError, match="`break`, `continue` and `return` cannot be recorded"):
+    with pytest.raises(HawkError, match="`return` cannot be recorded"):
         leaves(X, cell(1))
     assert repr(leaves(X, 1)) == "<hawk.Graph built: axpb>"      # a Python condition keeps `return` as Python has it
 
@@ -455,6 +460,55 @@ def test_a_while_on_a_cell_repeats_until_the_cell_clears_and_a_for_with_a_break_
     with pytest.warns(UserWarning, match="a graph loop with no cap"):
         graph = uncapped(place.array(X), place.cell(3), place.zeros(N))
     np.testing.assert_allclose(place.host(graph()), 3 * X, rtol=1e-14)
+
+
+def test_a_for_over_range_of_a_cell_runs_the_cells_trips_and_reads_its_index(place):
+    @hawk.Graph.builder
+    def counted(x, n, y, total) -> hawk.Graph:
+        g = hawk.Graph()
+        for i in range(n):
+            grow(x, y=y)
+            add_index(i, total=total)
+        g.result = y
+        return g
+
+    n, y, total = place.cell(1), place.zeros(N), place.zeros(1, np.uint32)
+    graph = counted(place.array(X), n, y, total)
+    for trips in (0, 1, 5, 3):                       # the cell changes between replays, with no rebuild
+        n[0], y[:], total[:] = trips, 0.0, 0
+        graph()
+        expect, indices = np.zeros(N), 0
+        for i in range(trips):
+            expect, indices = expect + X, indices + i
+        close(place.host(y), expect)
+        assert int(place.host(total)[0]) == indices
+
+
+def test_a_for_over_range_of_a_python_integer_stays_a_python_loop(place):
+    @hawk.Graph.builder
+    def repeated(x, y) -> hawk.Graph:
+        g = hawk.Graph()
+        for _ in range(3):
+            grow(x, y=y)
+        g.result = y
+        return g
+
+    close(place.host(repeated(place.array(X), place.zeros(N))()), 3 * X)
+
+
+def test_a_for_over_range_of_a_cell_that_is_not_a_uint32_cell_is_refused_by_name(place):
+    @hawk.Graph.builder
+    def counted(x, n, y) -> hawk.Graph:
+        g = hawk.Graph()
+        for _ in range(n):
+            grow(x, y=y)
+        g.result = y
+        return g
+
+    with pytest.raises(HawkError, match="trip count of a graph loop is a one-element uint32 array, got int32"):
+        counted(place.array(X), place.array([2], np.int32), place.zeros(N))
+    with pytest.raises(HawkError, match="a graph condition is a one-element"):
+        counted(place.array(X), place.array([2, 2], np.uint32), place.zeros(N))
 
 
 MATCH_SOURCE = """

@@ -116,7 +116,7 @@ def test_wrt_selects_inputs_refuses_the_unknown_and_leaves_an_integer_plane_out(
     record = graph.record
     assert sorted(hawk.reverse(record, {"z": np.ones(N)}, wrt="x")) == ["x"]
     assert sorted(hawk.reverse(record, {"z": np.ones(N)}, wrt=["w", "x"])) == ["w", "x"]
-    with pytest.raises(HawkError, match=r"wrt 'nope' is not a plane of the graph; its planes are \['w', 'x', 'y', 'z'\]"):
+    with pytest.raises(HawkError, match=r"wrt 'nope' is not a plane of the graph and is bound by no launch as a value; its planes are \['w', 'x', 'y', 'z'\]"):
         hawk.reverse(record, {"z": np.ones(N)}, wrt="nope")
     at_y = hawk.reverse(record, {"z": np.ones(N)}, wrt="y")    # written before anything reads it: the cotangent at its write
     assert sorted(at_y) == ["y"]
@@ -950,3 +950,105 @@ def test_the_gradient_of_a_whole_run_sum_in_a_recorded_graph_is_the_closed_form_
 
     for index in (0, 4, N - 1):
         np.testing.assert_allclose(float(gradients["x"][index]), central(forward, x, index), rtol=1e-6)
+
+
+# 12. several kernels deployed together
+
+BUNDLE_STEP = 1e-6
+
+
+@hawk.kernel
+def squared(x: Scalar, y: Mutable[Scalar]):
+    y = x * x
+
+
+@hawk.kernel
+def shifted(y: Scalar, z: Mutable[Scalar]):
+    z = y + 1.0
+
+
+@hawk.kernel
+def picked(z: Scalar, k: Scalar, w: Mutable[Scalar]):
+    w = dispatch(int32(k), [z * 2.0, z * z * z, z + 1.0], strategy="segmented")   # lowers to a segmented group
+
+
+def _bundle_run(plans, x):
+    """``(graph, last)``: the plans (a square, a shift and, as a third, a segmented dispatch) recorded in one graph and run once."""
+    y, z, w = np.zeros(N), np.zeros(N), np.zeros(N)
+    graph = hawk.Graph(record=True).add(plans[0].bind(x=x, y=y), name="squared").add(plans[1].bind(y=y, z=z), name="shifted")
+    if len(plans) == 3:
+        graph.add(plans[2].bind(z=z, k=np.arange(N) % 3 * 1.0, w=w), name="picked")
+    graph = graph.build()
+    graph.launch()
+    return graph, w if len(plans) == 3 else z
+
+
+@pytest.mark.parametrize("kernels", [(squared, shifted), (squared, shifted, picked)], ids=["two", "three_with_a_segmented_group"])
+def test_kernels_deployed_in_one_list_give_the_gradients_of_separate_deploys_and_central_differences(kernels):
+    x = np.linspace(0.4, 2.0, N)
+    seed = np.linspace(1.0, 2.0, N)
+    last = "picked.w" if len(kernels) == 3 else "shifted.z"
+    together = hawk.deploy(list(kernels), reverse=True, targets=("host",))
+    apart = [hawk.deploy(kernel, reverse=True, targets=("host",)) for kernel in kernels]
+    gradients = [hawk.reverse(_bundle_run(plans, x)[0].record, {last: seed})["x"] for plans in (together, apart)]
+    # a unit is the same text and the same compiler input in a library of one kernel and of several: the same machine code
+    np.testing.assert_array_equal(gradients[0], gradients[1])
+
+    def value(held):
+        return float(seed @ _bundle_run(together, held)[1])
+
+    for at in (0, N // 2, N - 1):
+        up, down = x.copy(), x.copy()
+        up[at] += BUNDLE_STEP
+        down[at] -= BUNDLE_STEP
+        np.testing.assert_allclose(gradients[0][at], (value(up) - value(down)) / (2.0 * BUNDLE_STEP), rtol=1e-6)
+
+
+# 7. a record is of one launch: the library keeps the tape of the latest launch only
+
+def _two_launches(place, first_input, second_input):
+    """``(graph, record_of_first, x)``: the chain launched over ``first_input``, its record read, then launched over ``second_input``."""
+    x, w, y, z = place.array(first_input), place.array(W), place.zeros(N), place.zeros(N)
+    graph = chain(x, w, y, z)
+    graph()
+    first = graph.record
+    x[...] = second_input
+    graph()
+    return graph, first, x
+
+
+def test_the_record_of_a_launch_is_refused_after_the_graph_launched_again_by_name(place):
+    graph, first, _x = _two_launches(place, X, 2.0 * X)
+    with pytest.raises(HawkError, match=r"hawk\.reverse: this record is of launch 1 of the graph, which has launched 2 times.*"
+                                        r"take the gradient before the graph launches again"):
+        hawk.reverse(first, {"z": np.ones(N)})
+    # the library's tape is the second launch's: the closed form of 2 w^2 x at the second input is what the current record gives
+    gradients = hawk.reverse(graph.record, {"z": place.array(np.ones(N))})
+    np.testing.assert_allclose(place.host(gradients["x"]), 2.0 * W * W * (2.0 * X), rtol=RTOL)
+
+
+def test_a_record_read_before_any_launch_is_of_the_first_launch_and_one_read_between_launches_of_the_latest(place):
+    x, w, y, z = place.array(X), place.array(W), place.zeros(N), place.zeros(N)
+    graph = chain(x, w, y, z)
+    before = graph.record                                       # no launch yet: it is of the first
+    graph()
+    seed = {"z": place.array(np.ones(N))}
+    np.testing.assert_allclose(place.host(hawk.reverse(before, seed)["x"]), 2.0 * W * W * X, rtol=RTOL)
+    between = graph.record                                      # read after launch 1: of launch 1
+    graph()
+    for stale in (before, between):
+        with pytest.raises(HawkError, match="this record is of launch 1 of the graph, which has launched 2 times"):
+            hawk.reverse(stale, seed)
+    graph.launch(3)                                             # one launch call of three replays is one launch
+    assert graph.record._launch == 3
+    hawk.reverse(graph.record, seed)
+
+
+def test_the_loop_launch_reverse_launch_reverse_is_never_refused(place):
+    x, w, y, z = place.array(X), place.array(W), place.zeros(N), place.zeros(N)
+    graph = chain(x, w, y, z)
+    for step in (1.0, 2.0, 3.0):
+        x[...] = step * X
+        graph()
+        gradients = hawk.reverse(graph.record, {"z": place.array(np.ones(N))})
+        np.testing.assert_allclose(place.host(gradients["x"]), 2.0 * W * W * step * X, rtol=RTOL)

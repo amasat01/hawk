@@ -34,13 +34,17 @@ class DerivedUnit:
     """One kernel of a recording: ``role`` is ``"tape"``, ``"tape_fused"``, ``"step_vjp"`` or ``"fused_vjp"``, ``kernel`` the
     kernel to build and ``facts`` what is stated of it (the members of the request's derived entry, by their request names).
     ``window`` is the steps a taping twin keeps, ``None`` for a vjp. ``events`` is ``"refine"`` for a unit of a refined run
-    (its twin has the closed stop test and keeps one step), ``"step"`` for the units of a plain recorded run."""
+    (its twin has the closed stop test and keeps one step), ``"step"`` for the units of a plain recorded run. ``over`` is the
+    samples the unit runs when its primal reads a set: ``"primal"``, the primal's own set, which the runner makes (a taping twin);
+    ``"listed"``, the lanes the launch ran, which the caller listed (the vjp of a launch in a recorded graph); ``"picked"``, the
+    samples the runner picks for each step, so the unit reads no set (the units a runner reverses with)."""
 
     role: str
     kernel: Any
     facts: dict
     window: int | None = None
     events: str = "step"
+    over: str = "primal"
 
 
 def _link(slot: str, what: str, form: str, of: str | None, reduced: bool = False) -> dict:
@@ -211,9 +215,9 @@ def refine_recording(kernel: Any) -> tuple:
     guard_vjp = Kernel(f"{guard.name}_vjp", guard_vjp_sinks)
     return (
         DerivedUnit("tape_fused" if fused else "tape", twin, _twin_facts(step, twin, fused), 1, "refine"),
-        DerivedUnit("refine_newton", newton, {"links": _refine_links(entry, along_tau, step, tuple(entry.sinks))}, None, "refine"),
-        DerivedUnit("state_guard_vjp", guard_vjp, {"links": _guard_vjp_links(guard_vjp_sinks, step)}, None, "refine"),
-        DerivedUnit("refine_vjp", entry_vjp, {"links": _refine_links(entry, entry_vjp_sinks, step)}, None, "refine"),
+        DerivedUnit("refine_newton", newton, {"links": _refine_links(entry, along_tau, step, tuple(entry.sinks))}, None, "refine", "picked"),
+        DerivedUnit("state_guard_vjp", guard_vjp, {"links": _guard_vjp_links(guard_vjp_sinks, step)}, None, "refine", "picked"),
+        DerivedUnit("refine_vjp", entry_vjp, {"links": _refine_links(entry, entry_vjp_sinks, step)}, None, "refine", "picked"),
     )
 
 
@@ -233,10 +237,10 @@ def recording(kernel: Any, window: int, refine: bool = False) -> tuple:
     fused = step is not kernel
     units = [DerivedUnit("tape_fused" if fused else "tape", twin, _twin_facts(step, twin, fused), window)]
     vjp = Kernel(f"{kernel.name}_step_vjp", step_vjp(kernel))
-    units.append(DerivedUnit("step_vjp", vjp, _vjp_facts(kernel, step, vjp)))
+    units.append(DerivedUnit("step_vjp", vjp, _vjp_facts(kernel, step, vjp), over="picked"))
     if _fused_steps_of(kernel) is not None:
         many = Kernel(f"{kernel.name}_fused_vjp", step_vjp(kernel, steps_reverse="fused"))
-        units.append(DerivedUnit("fused_vjp", many, _vjp_facts(kernel, step, many)))
+        units.append(DerivedUnit("fused_vjp", many, _vjp_facts(kernel, step, many), over="picked"))
     return tuple(units) + (refine_recording(kernel) if refine else ())
 
 
@@ -274,4 +278,4 @@ def graph_reverse_unit(kernel: Any) -> DerivedUnit | None:
             links.append(_link(name, "PrimalSlot", "Finished", name))
         elif name in role_of:                      # a plane of the vjp that is no slot of the kernel (a sum's companion) is the library's
             links.append(_link(name, "PrimalSlot", "Value", name))
-    return DerivedUnit("step_vjp", vjp, {"links": links})
+    return DerivedUnit("step_vjp", vjp, {"links": links}, over="listed")

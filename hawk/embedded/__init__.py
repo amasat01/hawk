@@ -51,7 +51,8 @@ class EmbeddedProfile:
 @dataclass(frozen=True)
 class EmbeddedArtifact:
     """One exported C unit: the kernel name, the directory it was written to, the three file paths and the report as the backend
-    wrote it."""
+    wrote it. A kernel that reads a value reduced over samples runs as several units, one per launch, which the caller runs in
+    sequence: ``later`` holds the units after this one, in run order."""
 
     name: str
     directory: Path
@@ -59,6 +60,7 @@ class EmbeddedArtifact:
     h_path: Path
     report_path: Path
     report: dict
+    later: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -109,7 +111,12 @@ def export(
         opt_level=opt_level,
         cache_dir=cache_dir,
     )
-    entry = artifact.entries[backends.target_id(target)]
+    return _unit_of(artifact, backends.target_id(target))
+
+
+def _unit_of(artifact, target_id: str) -> EmbeddedArtifact:
+    """The C unit of a built artifact, with the units of its later launches."""
+    entry = artifact.entries[target_id]
     return EmbeddedArtifact(
         artifact.name,
         artifact.directory,
@@ -117,6 +124,7 @@ def export(
         entry.source,
         artifact.sidecar_path,
         artifact.sidecar,
+        tuple(_unit_of(later, target_id) for later in artifact.later),
     )
 
 

@@ -162,6 +162,9 @@ class Signature:
         self.cells = {name: cell["op"] for name, cell in cells.items()}
         self._columns = {name: cell["columns"] for name, cell in cells.items()}
         self.per_cell = ("plane_in", CELL_PLANE) in self.arg_spec
+        # what the kernel stores once for the run (the gradient of a promoted Param) the bridge reads as a finished cell
+        for stored in description.get("run_stores") or ():
+            self.cells[stored], self._columns[stored] = "sum", self._widths[stored]
         self.cell_plane = CELL_PLANE if self.per_cell else None
         finish = description.get("finish") or {}
         door_made = {

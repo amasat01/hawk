@@ -719,6 +719,7 @@ def _step_vjp(kernel: Any, *, wrt, primal_unit, steps_reverse) -> Any:
         jump=out.jump,
         gradients=out.gradients,
         cotangents=out.cotangents,
+        companions=out.companions,
         next_values=function.next_values,
     )
     if fused:

@@ -11,15 +11,16 @@ positions in the dump come from :func:`hawk._ir.dump_numbers`."""
 
 from __future__ import annotations
 
+from dataclasses import replace
 from types import MappingProxyType
 
 from .. import _ir
 from ..errors import HawkError
-from ..ext import PLAIN, DEFAULT_GUARD, DATA_ONLY, DEFAULT_KIND
+from ..ext import PLAIN, DEFAULT_GUARD, DATA_ONLY, DEFAULT_KIND, listed_lanes
 from ..trace import steps as _steps
 from ..trace.decl import Plane
 from ..targets import TARGETS
-from ..trace.kernel import _declared
+from ..trace.kernel import _declared, correction_slots
 
 
 def _camel(word: str) -> str:
@@ -34,6 +35,8 @@ def _slot(slot, axes=()) -> dict:
         out["tag"] = slot.ttype.tag
     if axes:
         out["axes"] = _axes(axes)
+    if slot.companion_of:
+        out["companion_of"] = slot.companion_of
     return out
 
 
@@ -65,6 +68,12 @@ def _own_planes(walk, claims: dict) -> list:
     return out
 
 
+def _corrections(body) -> list:
+    """The slots of the correction planes a body declares, each stating the plane it corrects."""
+    found = correction_slots(getattr(body, "planes", None) or {}, getattr(body, "companions", None) or {}, body.sinks)
+    return [_slot(slot, axes) for slot, axes in found]
+
+
 def _mixes(body) -> tuple:
     """The branch-mix plane of each ``auto`` dispatch the body's walk binds."""
     bound = _ir.slot_of(body.walk)
@@ -74,8 +83,8 @@ def _mixes(body) -> tuple:
 
 def _member(body, name: str, position: dict) -> dict:
     """A body of the request: the nodes it writes and how its walk is taken. A kernel declares its terminated planes and the
-    branch-mix plane of each ``auto`` dispatch (the library derives the companion plane of a compensated sum from the walk); a
-    body with no planes of its own declares the slots its walk binds."""
+    branch-mix plane of each ``auto`` dispatch and the correction plane of each compensated add (the library derives the
+    companion plane of a compensated sum over samples from the walk); a body with no planes of its own declares the slots its walk binds."""
     planes = getattr(body, "planes", None)
     if planes is not None:
         declared = [_slot(slot) for slot in _declared(planes)]
@@ -88,6 +97,7 @@ def _member(body, name: str, position: dict) -> dict:
         axes = _leaf_axes(body.walk)
         declared = [_slot(_ir.Slot(role, slot, _ir.slot_type(body.walk, role, slot)), axes.get((role, slot), ()))
                     for role, slot in _ir.arg_spec(body.walk) if role in _ir.LEAF_ROLES]
+    declared += _corrections(body)
     claims = getattr(body, "winner_planes", None)
     if claims:
         own = _own_planes(body.walk, claims)
@@ -239,8 +249,18 @@ def request(kernel, *, name: str, scalar: str, kind, targets, settings, position
     return out
 
 
+def _unit_kind(unit, kind):
+    """The kind a derived unit is built under, given its primal's ``kind``: with the set it runs (:attr:`DerivedUnit.over`)."""
+    if unit.over == "primal" or (kind.lanes is None and not kind.guard.active_set):
+        return kind
+    guard = replace(kind.guard, active_set=False)
+    return replace(kind, lanes=listed_lanes(kind) if unit.over == "listed" else None, guard=guard)
+
+
 def _derived_entry(unit, *, kind, settings, sizes, position: dict) -> dict:
-    """One entry of the request's ``derived`` list: the unit's own body and kernel members, its role and its facts."""
+    """One entry of the request's ``derived`` list: the unit's own body and kernel members, its role and its facts, under the
+    primal's kind, as far as the set it runs is concerned."""
+    kind = _unit_kind(unit, kind)
     entry = {"member": _member(unit.kernel, unit.kernel.name, position), "role": _ROLE_WORDS[unit.role], "kind": _kind(kind)}
     entry |= _part(unit.kernel, settings=settings, sizes=sizes, position=position)
     return entry | {key: value for key, value in unit.facts.items() if value is not None}

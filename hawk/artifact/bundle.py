@@ -34,7 +34,7 @@ from .. import options as _options_mod
 from .. import backends
 from ..build_settings import BuildSettings, check as _check_settings, default_settings, refuse_choice, settings_of as _settings_of
 from ..errors import HawkError
-from ..ext import DEFAULT_KIND, check_lane_set
+from ..ext import DEFAULT_KIND, check_lane_set, listed_lanes
 from ..targets import DEFAULT_TARGETS, TARGETS
 from . import manifest as _manifest
 from . import request as _request
@@ -61,7 +61,8 @@ class Artifact:
     library of the build call (every unit of the call is in it); the ``entries`` of the host target
     name it, and those of a device target name the unit's image file, which the library also holds.
     ``links`` are the files named for this unit that resolve to the library (none when it is itself
-    named for the unit)."""
+    named for the unit). ``later`` are the artifacts of the launches after the first, in run order, of a kernel built for a source
+    target that runs as several (a value reduced over samples is read by a later launch)."""
 
     name: str
     directory: Path
@@ -70,6 +71,7 @@ class Artifact:
     entries: dict
     links: tuple = ()
     library: Path | None = None
+    later: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -305,14 +307,15 @@ def _split_source(targets) -> tuple:
 
 
 def _source_unit(kernel, name, *, mode, kind, target, options, opt_level, cfg, root: Path) -> tuple:
-    """``(files, answer)`` of ONE kernel built for a source target: the backend's files as unit files and its build answer."""
-    answer, unit, kind, machines = _emitted(kernel, name, mode, kind, (target,), "a source target publishes", "build_bundle", cfg,
-                                            options, opt_level, None, root, exports_block=False)
+    """``(files, builds)`` of ONE kernel built for a source target: the files of every launch of it, in run order, and the build
+    answer of each launch (a kernel that reads a value reduced over samples runs as several)."""
+    answer, units, kind, machines = _emitted_units(kernel, name, mode, kind, (target,), "a source target publishes", "build_bundle",
+                                                   cfg, options, opt_level, None, root, exports_block=False)
     _require_tools(machines)
-    built = _build_one(target, _texts(unit, (target,)), unit, machines=machines, options=options, defines=(), opt_level=opt_level,
-                       block=None, kind=kind, root=root)
-    files = tuple(UnitFile(file, _digest_file(Path(path)), source_path=Path(path)) for file, path in built["files"].items())
-    return files, built
+    builds = [_build_one(target, _texts(unit, (target,)), unit, machines=machines, options=options, defines=(), opt_level=opt_level,
+                         block=None, kind=kind, root=root) for unit in units]
+    files = tuple(UnitFile(file, _digest_file(Path(path)), source_path=Path(path)) for built in builds for file, path in built["files"].items())
+    return files, builds
 
 
 def _source_entry(directory: Path, target: str, built: dict) -> Entry:
@@ -320,12 +323,33 @@ def _source_entry(directory: Path, target: str, built: dict) -> Entry:
     return Entry(target, directory / built["artifact"], directory / built["source"], built["key"], built["hit"], built["seconds"] or 0.0)
 
 
+def _report_path(directory: Path, built: dict) -> Path:
+    """The report file the backend wrote beside the unit of one build answer."""
+    return directory / next(f for f in built["files"] if f.endswith(".json"))
+
+
+def _source_launches(directory: Path, builds: dict) -> tuple:
+    """``(entries, report, later)`` of a kernel built for source targets: the entries and the backend's report of the first launch,
+    and an artifact for each later launch (the report of a launch stands in the sidecar's place). ``builds`` maps a target to the
+    build answers of the launches, in run order."""
+    launches = next(iter(builds.values()))
+
+    def entries_of(position: int) -> dict:
+        return {t: _source_entry(directory, t, b[position]) for t, b in builds.items()}
+
+    later = []
+    for position in range(1, len(launches)):
+        path = _report_path(directory, launches[position])
+        report = json.loads(path.read_text())
+        later.append(Artifact(report["kernel"], directory, path, report, entries_of(position)))
+    return entries_of(0), json.loads(_report_path(directory, launches[0]).read_text()), tuple(later)
+
+
 def _source_artifact(name: str, directory: Path, builds: dict) -> Artifact:
     """The artifact of a kernel built for source targets alone: no library and no sidecar of a loadable unit; the report the
     backend wrote of the unit stands in the sidecar's place."""
-    report_name = next(f for f in next(iter(builds.values()))["files"] if f.endswith(".json"))
-    report = json.loads((directory / report_name).read_text())
-    return Artifact(name, directory, directory / report_name, report, {t: _source_entry(directory, t, b) for t, b in builds.items()})
+    entries, report, later = _source_launches(directory, builds)
+    return Artifact(name, directory, _report_path(directory, next(iter(builds.values()))[0]), report, entries, later=later)
 
 
 # -- The calls to the AERIEs. ------------------------------------------------------------------------------------------------ #
@@ -517,7 +541,7 @@ def _link_set(drafts, answers, built, *, targets, stem: str, exports, root: Path
     name = f"{stem}.so"
     # The store keys a link by what it links, never by the name asked: another build's name may be the one its file carries, so the
     # published file is named here, from the name this call asked for.
-    path = Path(linker.link(parts, linker.set_text(metas, exports), name, root)["library"])
+    path = Path(linker.link(parts, linker.set_text(metas, exports, [len(answer["units"]) for answer in answers]), name, root)["library"])
     digest = _digest_file(path)
     links = tuple(UnitFile(f"{d.name}.so", digest, link_to=name) for d in drafts if f"{d.name}.so" != name)
     return _Library(name, host, (UnitFile(name, digest, source_path=path), *links))
@@ -605,7 +629,7 @@ def _resolve_bundle_kind(names: list, kernels: list, explicit_kind):
     with no explicit ``kind`` the members may not disagree among
     themselves either — a bundle renders under one kind. A kind that
     declares a lane set alone agrees with another member's kind that
-    declares the same set."""
+    declares the same set, or that an active-set kind reads as a map."""
     tagged = [(n, getattr(k, "kind", None) or DEFAULT_KIND)
              for n, k in zip(names, kernels)]
     tagged = [(n, k) for n, k in tagged if k is not DEFAULT_KIND]
@@ -625,7 +649,7 @@ def _resolve_bundle_kind(names: list, kernels: list, explicit_kind):
     whole = [k for _n, k in tagged if not _only_lanes(k)]
     distinct: list = []
     for _n, k in tagged:
-        if _only_lanes(k) and any(w.lanes == k.lanes for w in whole):
+        if _only_lanes(k) and any(listed_lanes(w) == k.lanes for w in whole):
             continue
         if not any(k == d for d in distinct):
             distinct.append(k)
@@ -641,10 +665,16 @@ def _resolve_bundle_kind(names: list, kernels: list, explicit_kind):
 def _member_kind(kernel, kind, explicit: bool):
     """The kind one bundle member renders under: the bundle's, except that a
     member traced without a kind of its own skips the active-set index map
-    from another member's guard unless ``kind=`` was given explicitly."""
+    from another member's guard unless ``kind=`` was given explicitly, and a
+    member that is a derivative of a kernel over the map lists its lanes."""
     own = getattr(kernel, "kind", None) or DEFAULT_KIND
     guard = getattr(kind, "guard", None)
-    if explicit or own is not DEFAULT_KIND or not _reads_map(kind):
+    if explicit or not _reads_map(kind):
+        return kind
+    if _only_lanes(own):
+        # a derivative of a kernel over the map runs the map's lanes as a listed set: there is no mask to follow
+        return replace(kind, lanes=own.lanes, guard=replace(guard, active_set=False))
+    if own is not DEFAULT_KIND:
         return kind
     return replace(kind, lanes=None, guard=replace(guard, active_set=False))
 
@@ -726,10 +756,10 @@ def _user_options(options, literal_table, embedded_profile, device_arch, host_pr
     return merged
 
 
-def _emitted(kernel, name, mode, kind, targets, does, instead, settings, options, opt_level, sizes, root: Path, exports_block: bool) -> tuple:
-    """``(answer, unit, kind, machines)`` of ONE kernel: the lowering half of :func:`build` and :func:`emit_source`.
-    A kernel that needs several launches (a segmented dispatch, a value reduced over samples) is refused: ``does`` says what the
-    caller publishes and ``instead`` what to call."""
+def _emitted_units(kernel, name, mode, kind, targets, does, instead, settings, options, opt_level, sizes, root: Path,
+                   exports_block: bool) -> tuple:
+    """``(answer, units, kind, machines)`` of ONE kernel: the lowering of it, with every unit that carries a text, in run order.
+    A segmented dispatch is refused: ``does`` says what the caller publishes and ``instead`` what to call."""
     _refuse_targets(name, targets)
     if any(d.strategy == "segmented" for d in _ir.dispatch_groups(kernel.walk)):
         raise HawkError(f"{name!r} carries a segmented dispatch: {does} ONE artifact, and a segmented kernel needs K "
@@ -739,7 +769,15 @@ def _emitted(kernel, name, mode, kind, targets, does, instead, settings, options
     plan = _plans([kernel], [name], [kind], mode=mode, targets=targets, settings=settings, machines=machines,
                   sizes=sizes, exports_block=exports_block)[0]
     answer = _lower(plan, targets)
-    written = [u for u in answer["units"] if u["texts"]]
+    return answer, [u for u in answer["units"] if u["texts"]], kind, machines
+
+
+def _emitted(kernel, name, mode, kind, targets, does, instead, settings, options, opt_level, sizes, root: Path, exports_block: bool) -> tuple:
+    """``(answer, unit, kind, machines)`` of ONE kernel that is published as ONE artifact: the lowering half of :func:`build` and
+    :func:`emit_source`. A kernel that needs several launches (a segmented dispatch, a value reduced over samples) is refused:
+    ``does`` says what the caller publishes and ``instead`` what to call."""
+    answer, written, kind, machines = _emitted_units(kernel, name, mode, kind, targets, does, instead, settings, options, opt_level,
+                                                     sizes, root, exports_block)
     if len(written) != 1:
         # what the answer is decides the cause: a split with a team stage is a team kernel, any other split a reduction over samples
         teams = any(stage["team"] is not None for unit in answer["units"] for stage in unit["meta"]["stages"])
@@ -869,7 +907,7 @@ def build(kernel, directory, *, mode: str = "float64", targets=DEFAULT_TARGETS,
     source_files = tuple(f for files, _ in written.values() for f in files)
     if sourced and not targets:
         _publish(source_files, Path(directory))
-        return _source_artifact(name, Path(directory), {t: built for t, (_, built) in written.items()})
+        return _source_artifact(name, Path(directory), {t: builds for t, (_, builds) in written.items()})
     answer, unit, kind, machines = _emitted(kernel, name, mode, kind, targets, "build() publishes", "build_bundle", cfg, options,
                                             opt_level, layout_sizes_override, root, exports_block=False)
     _require_tools(machines)
@@ -881,7 +919,8 @@ def build(kernel, directory, *, mode: str = "float64", targets=DEFAULT_TARGETS,
     library = _link_set([draft], [answer], [built], targets=targets, stem=name, exports=layout_sizes_override, root=root)
     _publish((*draft.files, *library.files, *source_files), Path(directory))
     artifact = _artifact_of(draft, Path(directory), library)
-    return replace(artifact, entries={**artifact.entries, **{t: _source_entry(Path(directory), t, b) for t, (_, b) in written.items()}})
+    entries, _, later = _source_launches(Path(directory), {t: builds for t, (_, builds) in written.items()}) if written else ({}, None, ())
+    return replace(artifact, entries={**artifact.entries, **entries}, later=later)
 
 
 @dataclass(frozen=True)
@@ -1019,7 +1058,7 @@ def build_bundle(kernels, directory, *, mode: str = "float64",
     if sourced and not targets:
         _publish(source_files, directory)
         return Bundle(directory, None, None,
-                      tuple(_source_artifact(n, directory, {t: built for t, (_, built) in each.items()}) for n, each in zip(names, written)),
+                      tuple(_source_artifact(n, directory, {t: builds for t, (_, builds) in each.items()}) for n, each in zip(names, written)),
                       digest=_unit_digest(source_files))
     kinds, machines, answers = _lowered(kernels, names, kind, mode=mode, targets=targets, cfg=cfg, options=options, opt_level=opt_level,
                                         root=root, sizes=layout_sizes_override, tools_needed=True, recordings=recordings)
@@ -1038,9 +1077,10 @@ def build_bundle(kernels, directory, *, mode: str = "float64",
     manifest_blob = text_blob(json.dumps(doc, indent=2) + "\n")
     files += (UnitFile("manifest.json", digest_bytes(manifest_blob), blob=manifest_blob),)
     _publish(files, directory)
-    sourced_entries = {n: {t: _source_entry(directory, t, b) for t, (_, b) in each.items()} for n, each in zip(names, written)}
+    sourced = {n: _source_launches(directory, {t: builds for t, (_, builds) in each.items()}) for n, each in zip(names, written) if each}
     artifacts = []
     for d in drafts:
         artifact = _artifact_of(d, directory, library)
-        artifacts.append(replace(artifact, entries={**artifact.entries, **sourced_entries.get(d.name, {})}))
+        entries, _, later = sourced.get(d.name, ({}, None, ()))
+        artifacts.append(replace(artifact, entries={**artifact.entries, **entries}, later=later))
     return Bundle(directory, directory / "manifest.json", doc, tuple(artifacts), digest=_unit_digest(files))

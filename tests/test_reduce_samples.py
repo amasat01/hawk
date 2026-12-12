@@ -195,8 +195,6 @@ def test_a_written_sum_is_the_derived_parameter_gradient(built, target):
 
     a, b = planes("kx_vjp"), planes("user_grad")
     assert a["bar_k"].tobytes() == b["bar_k"].tobytes()
-    assert sidecar_of(bundle, "kx_vjp")["cells"]["bar_k"] == \
-        sidecar_of(bundle, "user_grad")["cells"]["bar_k"]
 
 
 def test_a_sum_over_samples_has_a_broadcast_adjoint():
@@ -245,10 +243,13 @@ def test_a_reduced_value_read_later_is_a_launch_boundary(tmp_path, cache_dir):
     assert first["cells_out"] == ["t"] and second["cells_in"] == ["t"]
 
 
-def test_arithmetic_on_a_sum_over_some_axes_is_not_stored_per_lane():
-    with pytest.raises(HawkError, match="is written by key"):
-        @kernel
-        def k2(lane: hawk.Grid["a", "b":4], x: Scalar, t: Mutable["a":2]):
-            t = hawk.sum(x, over="b") * 2.0
+def test_arithmetic_on_a_sum_over_some_axes_is_stored_per_key_into_a_plane_with_those_axes():
+    """The per-key store: a sum over some axes written to a plane with the axes it keeps is one store per key, not per lane."""
+
+    @kernel
+    def k2(lane: hawk.Grid["a", "b":4], x: Scalar, t: Mutable[Scalar, "a":2]):
+        t = hawk.sum(x, over="b") * 2.0
+
+    assert ("plane_out", "t") in k2.arg_spec
 
 

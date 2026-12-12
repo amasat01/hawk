@@ -143,7 +143,7 @@ def bind(level, mode, planes, stream) -> BoundSet:
     known = plan.kernel.declared_names()
     given = {name: array for name, array in planes.items() if name in known}
     device = _place.device_of(next(iter(given.values())))
-    if plan.kernel.active_set:
+    if plan.kernel.active_set or plan.kernel.lane_set:
         # every sample live, in order: the map and count this bound set owns
         n = max(a.shape[-1] for a in given.values())
         every = ActiveSet(mask=np.zeros(n, dtype=bool)).planes(plan)

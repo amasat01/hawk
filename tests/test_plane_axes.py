@@ -21,6 +21,7 @@ import hawk
 from hawk import Index, Mutable, Scalar, Table, Vector, _ir
 from hawk.diff import jvp, vjp
 from hawk.errors import HawkError
+from hawk.trace.kernel import correction_declarations
 
 F64 = _ir.TensorType((), "f64")
 I32 = _ir.TensorType((), "i32")
@@ -84,7 +85,7 @@ def _env(table, where):
 
 
 def _elements(kernel):
-    seq, _ = _ir.canonical_nodes(kernel.sinks)
+    seq, _ = _ir.canonical_nodes(kernel.sinks, correction_declarations(kernel))
     return seq
 
 

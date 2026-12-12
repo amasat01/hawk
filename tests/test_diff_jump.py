@@ -646,9 +646,10 @@ def test_auto_trains_the_switch_on_concentrated_data(rig, seed):
 
 def test_auto_with_parameter_planes_sums_the_gradient_beside_the_width(tmp_path,
                                                                         cache_dir):
-    """A trainable Param's gradient (a sum cell) and the width (a mean cell) are
-    stored by one stage; ``bar_t`` matches numpy, and the width, a mean of one
-    value repeated n times, is within 4 ULP of ``0.02 sqrt(12) sd``."""
+    """A trainable Param's gradient (the sum of the cut stage, stored once into the
+    one-element plane ``bar_t``) is made beside the width (a mean cell); ``bar_t``
+    matches numpy, and the width, a mean of one value repeated n times, is within
+    4 ULP of ``0.02 sqrt(12) sd``."""
     from hawk.diff import param_planes
 
     planes = param_planes(k_auto)
@@ -656,12 +657,14 @@ def test_auto_with_parameter_planes_sums_the_gradient_beside_the_width(tmp_path,
     hawk.build([derived], tmp_path, targets=("host",), cache_dir=cache_dir)
     side = json.loads((tmp_path / "g.json").read_text())
     stage2 = side["stages"][1]["cells_out"]
-    assert {"bar_t", "jump_h0"} <= set(stage2)
+    assert {"cut0", "jump_h0"} <= set(stage2)
+    assert "bar_t" not in side["cells"]                     # one stored number, not a cell the runtime finishes
     assert side["cells"]["jump_h0"]["op"] == "sum"          # a mean: the sum of h / n
     n = 4096
     x = _data(n, 21)
     ybar = _ybar(np.where(x < T, A, B), x, n)
     cells = {c: np.zeros(1) for c in side["cells"] if not c.startswith("cut")}
+    cells["bar_t"] = np.zeros(1)
     hawk.run(hawk.load(tmp_path, "g"), bar_y=ybar, x=x, t=np.full(1, T),
              a=np.full(1, A), b=np.full(1, B), **cells)
     h = SPREAD * _sd(x - T)

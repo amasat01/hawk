@@ -4,8 +4,8 @@
 """A derivative of a kernel over a lane set (``Kind(..., lanes=IndexSet())`` or ``IndexSet(prefix=True)``) runs that set.
 
 Every truth is the closed form of the derivative on the listed lanes, written here by hand; a lane outside the set does
-not run, so an output keeps what it held there. The recorded reverses of such a kernel are refused by name. Rows run on
-the host and (``gpu`` mark) the device."""
+not run, so an output keeps what it held there. A recorded graph over one reverses the lanes that run; a recorded run over one is
+refused by name. Rows run on the host and (``gpu`` mark) the device."""
 
 from __future__ import annotations
 
@@ -278,25 +278,36 @@ def test_the_forward_derivative_of_a_builder_runs_the_lane_set(target, cache_dir
     np.testing.assert_allclose(_read(tangents["y"]), _on_set("map", 2.0 * X * SEED), rtol=1e-14)
 
 
-#: The door's refusal of a launch over a lane set in a recorded graph.
-GRAPH_REFUSAL = (r"eg_record_end: launch 0 \(unit '_square'\): (an index set|an active set) is not written in EG_RECORD_DIFF "
-                 r"\(its live count is not kept by the tape\); launch the unit outside the recorded graph")
+#: The door's refusal of a launch over a lane set in a recorded device graph.
+DEVICE_GRAPH_REFUSAL = (r"eg_record_end: launch 0 \(unit '_square'\): an index set or an active set is not written in a DEVICE "
+                        r"EG_RECORD_DIFF graph; launch the unit outside the recorded graph")
 
 
-@pytest.mark.parametrize("target", TARGETS)
 @pytest.mark.parametrize("form", FORMS)
-def test_a_recorded_graph_over_a_lane_set_is_refused_by_name(form, target, cache_dir):
-    square = hawk.deploy(hawk.kernel(_square, kind=KINDS[form]), targets=(target,), cache_dir=cache_dir, reverse=True)
-    bound = square.bind(x=_array(target, X), y=_array(target, np.zeros(4)), **_set_planes(target, form))
+def test_a_recorded_graph_over_a_lane_set_reverses_the_listed_lanes_only(form, cache_dir):
+    """Oracle: the closed form of ``y = x * x`` on the lanes that run, ``2 x seed`` there and zero elsewhere."""
+    square = hawk.deploy(hawk.kernel(_square, kind=KINDS[form]), targets=("host",), cache_dir=cache_dir, reverse=True)
+    x, y = X.copy(), np.zeros(4)
+    graph = hawk.Graph(record=True).add(square.bind(x=x, y=y, **_set_planes("host", form)), name="square")
+    graph.build().launch()
+    gradients = hawk.reverse(graph.record, {"y": SEED.copy()})
+    np.testing.assert_allclose(y, np.where(RUNS[form], X * X, 0.0), rtol=1e-14)
+    np.testing.assert_allclose(gradients["x"], np.where(RUNS[form], 2.0 * X * SEED, 0.0), rtol=1e-14)
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("form", FORMS)
+def test_a_recorded_device_graph_over_a_lane_set_is_refused_by_name(form, cache_dir):
+    square = hawk.deploy(hawk.kernel(_square, kind=KINDS[form]), targets=("cuda",), cache_dir=cache_dir, reverse=True)
+    bound = square.bind(x=_array("cuda", X), y=_array("cuda", np.zeros(4)), **_set_planes("cuda", form))
     graph = hawk.Graph(record=True).add(bound, name="square")
-    with pytest.raises(HawkError, match=GRAPH_REFUSAL):
+    with pytest.raises(HawkError, match=DEVICE_GRAPH_REFUSAL):
         graph.build()
         graph.launch()
 
 
-@pytest.mark.parametrize("target", TARGETS)
-def test_the_reverse_of_a_builder_over_a_lane_set_is_refused_by_name(target, cache_dir):
-    square = hawk.deploy(hawk.kernel(_square, kind=SET), targets=(target,), cache_dir=cache_dir, reverse=True)
+def test_the_reverse_of_a_builder_over_a_lane_set_runs_the_listed_lanes_only(cache_dir):
+    square = hawk.deploy(hawk.kernel(_square, kind=SET), targets=("host",), cache_dir=cache_dir, reverse=True)
 
     @hawk.Graph.builder
     def program(x, y, active_map, active_count) -> hawk.Graph:
@@ -304,9 +315,8 @@ def test_the_reverse_of_a_builder_over_a_lane_set_is_refused_by_name(target, cac
         square(x=x, y=y, active_map=active_map, active_count=active_count)
         return graph
 
-    with pytest.raises(HawkError, match=GRAPH_REFUSAL):
-        hawk.diff.vjp(program)(_array(target, X), _array(target, np.zeros(4)),
-                               cotangents={"y": _array(target, SEED)}, **_set_planes(target, "map"))
+    gradients = hawk.diff.vjp(program)(X.copy(), np.zeros(4), cotangents={"y": SEED.copy()}, **_set_planes("host", "map"))
+    np.testing.assert_allclose(gradients["x"], np.where(RUNS["map"], 2.0 * X * SEED, 0.0), rtol=1e-14)
 
 
 #: The door's refusal of a recorded run over a lane set: on the host its taping twin, on a device its runner loop.

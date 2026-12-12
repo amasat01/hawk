@@ -316,7 +316,8 @@ def test_the_vjp_is_split_and_matches_central_differences(tmp_path, cache_dir, p
     fwd = _bundle([wave], tmp_path / "f", "float64", cache_dir)
     grad = Kernel(primal.name + "_vjp", hawk.diff.vjp(primal, primal_unit=fwd.digest))
     bundle = _bundle([grad], tmp_path / "g", "float64", cache_dir)
-    assert len(sidecar_of(bundle, grad.name)["stages"]) == 3
+    # a promoted gradient is stored once by a stage of its own after the cut that sums it
+    assert len(sidecar_of(bundle, grad.name)["stages"]) == (4 if promoted else 3)
     n, k = 1000, 0.7
     x = _x(n, "float64", lo=-2.0)
     w = np.random.default_rng(7).uniform(-1.0, 1.0, n)

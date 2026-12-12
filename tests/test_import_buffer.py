@@ -127,3 +127,12 @@ def test_a_requirement_that_names_no_dtype_or_device_is_refused_when_made():
 
 def test_the_names_are_the_ones_hawk_exports():
     assert hawk.import_buffer is import_buffer and hawk.Requirements is Requirements
+
+
+def test_an_object_that_exports_dlpack_but_states_no_device_is_refused_by_name():
+    class NoDevice:
+        def __dlpack__(self, **_):
+            raise AssertionError("the memory is not read once its place is unknown")
+
+    with pytest.raises(BufferRefused, match=r"NoDevice exports DLPack but states no __dlpack_device__.*pass an array"):
+        import_buffer(NoDevice())

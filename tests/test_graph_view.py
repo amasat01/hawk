@@ -126,14 +126,86 @@ def test_a_while_a_negated_if_and_a_switch_are_labelled_by_their_test():
     assert graph.node_labels() == ["if not flag[0]", "then", "axpb", "while flag[0] (at most 4)", "body", "axpb#2"]
 
 
-def test_a_graph_that_is_not_built_or_is_closed_is_refused_by_name(graph):
-    unbuilt = hawk.Graph().add(hawk.deploy(axpb).bind(x=X, a=1.0, b=0.0, y=np.zeros(N)))
-    for verb in ("node_labels", "num_nodes", "edges", "schedule", "to_mermaid", "to_dot", "__str__"):
-        with pytest.raises(HawkError, match="not built, or is closed; the library describes a recording"):
-            getattr(unbuilt, verb)()
+def _two_launches(a: float = 2.0) -> hawk.Graph:
+    """A graph not built: ``axpb`` writes ``y``, ``twice`` reads it into ``w``, so the one edge is a RAW on ``y``."""
+    y, w = np.zeros(N), np.zeros(N)
+    graph = hawk.Graph().add(hawk.deploy(axpb).bind(x=X, a=a, b=1.0, y=y), name="first")
+    return graph.add(hawk.deploy(twice).bind(y=y, w=w), name="second")
+
+
+def test_a_graph_not_built_yet_states_its_edges_as_the_library_derives_them_and_they_are_those_after_build():
+    graph = _two_launches()
+    before = graph.edges()
+    assert before == (Edge(0, 1, "y", "RAW"),)                      # the hazard written out by hand: first writes y, second reads it
+    assert (graph.node_labels(), graph.node_kinds(), graph.num_nodes()) == (["first", "second"], ["launch", "launch"], 2)
+    assert graph.edges() == before                                  # asking changes nothing
+    built = graph.build()
+    assert built.edges() == before and built.node_labels() == ["first", "second"]
+    assert built.schedule() == ((0,), (1,))
+
+
+def test_what_a_graph_not_built_yet_prints_says_it_is_not_built_and_leaves_the_levels_out():
+    graph = _two_launches()
+    shown = io.StringIO()
+    graph.show(file=shown)
+    text = shown.getvalue()
+    assert text == str(graph)
+    lines = text.splitlines()
+    assert lines[0] == "hawk.Graph  2 launches · 2 nodes · not built yet: the levels (the schedule) and the replay come with build()"
+    assert lines[1:] == ["   0  first  (y:rw, x:r)", "   1  second  (w:rw, y:r)", "edges", "   0 -> 1    RAW y"]
+    assert repr(graph) == "<hawk.Graph unbuilt: first, second>"
+    built = str(graph.build()).splitlines()
+    assert built[0] == "hawk.Graph  2 launches · 2 nodes · 2 levels"
+    assert [line.replace("L0  ", "").replace("L1  ", "") for line in built[1:]] == lines[1:]    # the same text, plus each node's level
+
+
+def test_a_graph_not_built_yet_is_described_with_its_fork_conditional_and_loop_as_recorded_and_launches_after_it():
+    flag, count = np.array([1], dtype=np.uint32), np.array([1], dtype=np.uint32)
+    y, w, u, v = np.zeros(N), np.zeros(N), np.zeros(N), np.zeros(N)
+    graph = hawk.Graph()
+    with graph.parallel() as p:
+        with p.branch() as branch:
+            branch.add(hawk.deploy(axpb).bind(x=X, a=3.0, b=1.0, y=y), name="left")
+        with p.branch() as branch:
+            branch.add(hawk.deploy(axpb).bind(x=X, a=4.0, b=0.0, y=w), name="right")
+    graph.add(hawk.skippable(hawk.deploy(twice).bind(y=y, w=u), hawk.SkipGuard.nonzero(flag)), name="maybe")
+    graph.add(hawk.repeat_while(hawk.deploy(twice).bind(y=u, w=v), hawk.SkipGuard.nonzero(count), 3))
+    before = graph.node_labels()
+    assert before == ["fork", "branch", "left", "branch", "right", "join", "if cell5[0]", "then", "twice",
+                      "while cell6[0] (at most 3)", "body", "twice#2"]
+    edges = graph.edges()
+    hazards = [edge for edge in edges if edge.kind == "RAW"]
+    assert hazards == [Edge(2, 8, "y", "RAW"), Edge(8, 11, "w", "RAW")]   # left writes y, the then-arm reads it; its u is the loop's input
+    assert {edge for edge in edges if edge.kind == "JOIN"} == {Edge(2, 5, None, "JOIN"), Edge(4, 5, None, "JOIN")}
+    built = graph.build()
+    assert built.node_labels() == before and built.edges() == edges and built.num_nodes() == 12
+    built.launch().synchronize()
+    assert np.array_equal(u, 2.0 * (3.0 * X + 1.0)) and np.array_equal(v, 2.0 * u)
+
+
+def test_a_graph_described_before_build_still_takes_more_launches_and_builds_what_was_added():
+    graph = _two_launches()
+    assert graph.num_nodes() == 2
+    graph.add(hawk.deploy(twice).bind(y=np.zeros(N), w=np.zeros(N)), name="third")
+    assert graph.node_labels() == ["first", "second", "third"] and graph.num_nodes() == 3
+    assert graph.build().num_nodes() == 3
+
+
+def test_what_only_a_built_graph_has_is_refused_by_name_before_build_and_a_closed_graph_refuses_everything(graph):
+    unbuilt = _two_launches()
+    for verb, call in (("schedule", unbuilt.schedule), ("arrays", unbuilt.arrays), ("plot", unbuilt.plot),
+                       ("host_table", unbuilt.host_table), ("is_member_toggleable", lambda: unbuilt.is_member_toggleable("first")),
+                       ("set_member_enabled", lambda: unbuilt.set_member_enabled("first", False))):
+        with pytest.raises(HawkError, match=f"Graph.{verb}: the graph is not built, or is closed; build it first"):
+            call()
+    with pytest.raises(HawkError, match="nothing has been added"):
+        hawk.Graph().edges()
     graph.close()
-    with pytest.raises(HawkError, match="not built, or is closed"):
-        graph.edges()
+    for verb in ("node_labels", "num_nodes", "edges", "to_mermaid", "to_dot", "__str__"):
+        with pytest.raises(HawkError, match="the graph is closed"):
+            getattr(graph, verb)()
+    with pytest.raises(HawkError, match="Graph.schedule: the graph is not built, or is closed"):
+        graph.schedule()
 
 
 def test_a_plain_pipeline_is_described_too():

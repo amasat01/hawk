@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from .. import _ir
 from ..passes.chain import _walk_sinks, bind
+from ..trace.kernel import correction_declarations
 from .transform import _DIFFERENTIABLE, Derived, _jvp, _sinks_of, _wrt, vjp
 
 
@@ -71,7 +72,7 @@ def _added_to_held(sink):
 def _resolve(chain, wrt) -> tuple:
     return tuple(
         dict.fromkeys(
-            lf.field_text("name") for lf in _wrt(_ir.canonical_nodes(chain.sinks)[0], wrt)
+            lf.field_text("name") for lf in _wrt(_ir.canonical_nodes(chain.sinks, correction_declarations(chain))[0], wrt)
         )
     )
 

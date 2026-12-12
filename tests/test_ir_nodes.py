@@ -15,7 +15,7 @@ import pytest
 from _kernels import CORPUS
 
 from hawk import HawkError, _ir
-from hawk.trace.kernel import _declared
+from hawk.trace.kernel import _declared, correction_declarations
 
 F64 = ((), "f64", None)
 I32 = ((), "i32", None)
@@ -360,6 +360,6 @@ def test_rebuilding_every_node_of_a_kernel_over_its_own_operands_reproduces_its_
 ):
     """The corpus kernels cover every node family the tracer builds; the digest of the rebuilt graph is the digest of the original."""
     kernel = CORPUS[name]
-    declared = _declared(kernel.planes)
+    declared = (*_declared(kernel.planes), *correction_declarations(kernel))
     rebuilt = _ir.cells_walk(rebuilt_all(kernel.sinks), declared)
     assert _ir.digest(rebuilt) == _ir.digest(_ir.cells_walk(kernel.sinks, declared))

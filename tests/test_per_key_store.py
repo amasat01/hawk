@@ -1,0 +1,197 @@
+# Copyright 2026 Alessandro Masat
+# SPDX-License-Identifier: Apache-2.0
+
+"""A value stored once per key: an expression around ``hawk.sum(x, over=...)`` into a plane with the kept axes.
+
+The library cuts the store into a stage whose range is the keys of the keyed sum it reads, so each key is stored once and no lane
+stores it. Oracle: NumPy over the same values, ``x.reshape(...).sum(axis)`` per key. A key's sum adds ``LANES`` terms in (0, 1), so
+the stored value (a sum plus a constant, all positive) is within ``(LANES + 2) * eps`` of NumPy's relative to itself; a count is
+exact. The C target runs the same stage as a loop over the keys, called as ``<name>_c(args, 0, K, K)`` after the caller folded the
+keyed plane, and every unit builds under ``-std=c11 -Wall -Wextra -Werror -pedantic``.
+"""
+
+from __future__ import annotations
+
+import _embedded as E
+import numpy as np
+import pytest
+
+import hawk
+import hawk.math as m
+from hawk import Grid, HawkError, Mutable, Scalar, UInt32, Vector
+from hawk.embedded import export
+
+KEYS = 5
+LANES = 4
+BOUND = (LANES + 2) * np.finfo(np.float64).eps
+
+
+@hawk.kernel
+def shifted(lane: Grid["a", "b":4], x: Scalar, v: Mutable[Scalar, "a"]):  # noqa: F821  axis labels are strings the declaration resolves
+    v = hawk.sum(x, over="b") + 1.0
+
+
+@hawk.kernel
+def ratio(lane: Grid["a", "b":4], x: Scalar, y: Scalar, v: Mutable[Scalar, "a"]):  # noqa: F821
+    v = hawk.sum(x, over="b") / hawk.sum(y, over="b")
+
+
+@hawk.kernel
+def over_run(lane: Grid["a", "b":4], x: Scalar, v: Mutable[Scalar, "a"]):  # noqa: F821
+    v = hawk.sum(x, over="b") / hawk.sum(x)
+
+
+@hawk.kernel
+def counted(lane: Grid["a", "b":4], r: Scalar, tol: Scalar, v: Mutable[UInt32, "a"]):  # noqa: F821
+    v = m.uint32(hawk.sum(m.abs(r) > 0.5, over="b"))
+
+
+@hawk.kernel
+def masked(lane: Grid["a", "b":4], x: Scalar, live: Scalar, v: Mutable[Scalar, "a"]):  # noqa: F821
+    v = hawk.sum(x, over="b", where=live > 0.5) + 1.0
+
+
+@hawk.kernel
+def per_lane(lane: Grid["a", "b":4], x: Scalar, v: Mutable[Scalar]):  # noqa: F821
+    v = hawk.sum(x, over="b") + 1.0
+
+
+@hawk.kernel
+def two_kept(lane: Grid["a", "b":3, "c":4], x: Scalar, v: Mutable[Scalar, "a", "c":4]):  # noqa: F821
+    v = hawk.sum(x, over="b") * 2.0
+
+
+@hawk.kernel
+def static_keys(lane: Grid["a":5, "b":4], x: Scalar, v: Mutable[Scalar, "a":5]):  # noqa: F821
+    v = hawk.sum(x, over="b") + 1.0
+
+
+def _x(keys=KEYS, lanes=LANES, seed=1):
+    return np.random.default_rng(seed).uniform(0.0, 1.0, keys * lanes)
+
+
+def _host(kernel, out, **planes):
+    hawk.deploy(kernel).run(**planes, v=out)
+    return out
+
+
+def test_a_value_around_a_keyed_sum_is_stored_once_per_key_and_is_numpys():
+    x = _x()
+    got = _host(shifted, np.zeros(KEYS), x=x)
+    assert ("plane_out", "v") in shifted.arg_spec
+    np.testing.assert_allclose(got, x.reshape(KEYS, LANES).sum(axis=1) + 1.0, rtol=BOUND, atol=0.0)
+
+
+def test_a_ratio_of_two_keyed_sums_is_stored_once_per_key():
+    x, y = _x(seed=1), _x(seed=2) + 1.0
+    got = _host(ratio, np.zeros(KEYS), x=x, y=y)
+    want = x.reshape(KEYS, LANES).sum(axis=1) / y.reshape(KEYS, LANES).sum(axis=1)
+    np.testing.assert_allclose(got, want, rtol=2 * BOUND, atol=0.0)
+
+
+def test_a_keyed_sum_over_a_whole_run_sum_is_stored_once_per_key():
+    x = _x()
+    got = _host(over_run, np.zeros(KEYS), x=x)
+    np.testing.assert_allclose(got, x.reshape(KEYS, LANES).sum(axis=1) / x.sum(), rtol=2 * BOUND, atol=0.0)
+
+
+def test_a_count_around_a_keyed_sum_is_an_exact_integer_per_key():
+    r = np.random.default_rng(3).uniform(0.0, 1.0, KEYS * LANES)
+    got = _host(counted, np.zeros(KEYS, np.uint32), r=r, tol=0.5)
+    assert got.dtype == np.uint32
+    assert np.array_equal(got, (np.abs(r) > 0.5).reshape(KEYS, LANES).sum(axis=1))
+
+
+def test_a_key_that_receives_no_live_lane_stores_the_value_of_the_identity():
+    x = _x()
+    live = np.ones(KEYS * LANES)
+    live.reshape(KEYS, LANES)[2] = 0.0
+    got = _host(masked, np.full(KEYS, -1.0), x=x, live=live)
+    want = np.where(live.reshape(KEYS, LANES) > 0.5, x.reshape(KEYS, LANES), 0.0).sum(axis=1) + 1.0
+    assert got[2] == 1.0
+    np.testing.assert_allclose(got, want, rtol=BOUND, atol=0.0)
+
+
+def test_one_key_is_stored():
+    x = _x(keys=1)
+    got = _host(shifted, np.zeros(1), x=x)
+    np.testing.assert_allclose(got, [x.sum() + 1.0], rtol=BOUND, atol=0.0)
+
+
+def test_a_run_of_no_lane_stores_no_key():
+    got = _host(shifted, np.full(0, -1.0), x=np.zeros(0))
+    assert got.shape == (0,)
+
+
+def test_two_kept_axes_that_are_not_adjacent_are_stored_at_their_own_coordinates():
+    """The kept axes ``a`` and ``c`` leave ``b`` between them; the oracle sums ``b`` out of the ``(a, b, c)`` array."""
+    x = np.random.default_rng(4).uniform(0.0, 1.0, 5 * 3 * 4)
+    got = _host(two_kept, np.zeros((5, 4)), x=x)
+    np.testing.assert_allclose(got, 2.0 * x.reshape(5, 3, 4).sum(axis=1), rtol=BOUND, atol=0.0)
+
+
+def test_the_form_that_stores_per_lane_keeps_its_bits():
+    """A plane with no axes still takes the value in every lane: the read of the key, as before the per-key store."""
+    x = _x()
+    got = np.zeros(KEYS * LANES)
+    hawk.deploy(per_lane).run(x=x, v=got)
+    assert ("mutable", "v") in per_lane.arg_spec
+    np.testing.assert_allclose(got, np.repeat(x.reshape(KEYS, LANES).sum(axis=1) + 1.0, LANES), rtol=BOUND, atol=0.0)
+
+
+def test_a_value_that_reads_a_per_lane_leaf_beside_a_keyed_sum_is_refused_where_it_is_assigned():
+    with pytest.raises(HawkError, match="is written by key"):
+
+        @hawk.kernel
+        def mixed(lane: Grid["a", "b":4], x: Scalar, v: Mutable[Scalar, "a"]):  # noqa: F821
+            v = hawk.sum(x, over="b") * x
+
+
+def test_a_plane_with_other_axes_than_the_sum_keeps_is_refused_by_name():
+    with pytest.raises(HawkError, match=r"is declared with the axes \['b'\].*one per key over \[\"a\"\]"):
+
+        @hawk.kernel
+        def other(lane: Grid["a", "b":4], x: Scalar, v: Mutable[Scalar, "b":4]):  # noqa: F821
+            v = hawk.sum(x, over="b") + 1.0
+
+
+def test_a_per_key_vector_is_refused_by_name():
+    with pytest.raises(HawkError, match="a value of rank above zero that is one per key is not stored"):
+
+        @hawk.kernel
+        def vectors(lane: Grid["a", "b":4], u: Vector[3], v: Mutable[Vector[3], "a"]):  # noqa: F821
+            v = hawk.sum(u, over="b") * 2.0
+
+
+def test_the_author_text_has_no_spelling_for_the_store_and_refuses_by_name():
+    with pytest.raises(HawkError, match="has no author spelling"):
+        hawk.write_kernel(shifted)
+
+
+# -- the plain C target: the unit that stores the value runs over the keys after the caller folded the keyed plane --------------
+
+
+def _run_staged(kernel, directory, cache_dir, x):
+    """The plane ``v`` of ``kernel`` run as the caller runs it: the first unit over the lanes writes the keyed plane, the unit that
+    stores the value takes it as a lookup and ranges over the keys."""
+    artifact = export(kernel, directory / "c", cache_dir=cache_dir)
+    first, second = artifact, artifact.later[0]
+    status, held = E.run_c(first, directory, x.size, strict=True, psc_x=x)
+    assert status == 0
+    keyed = {"lut_cut0": held["wout_cut0"]}
+    status, out = E.run_c(second, directory, KEYS, strict=True, **keyed)
+    assert status == 0
+    return out["wout_v"]
+
+
+def test_a_per_key_value_on_the_c_target_is_numpys_and_the_host_builds_to_the_bound(tmp_path, cache_dir):
+    x = _x()
+    got = _run_staged(static_keys, tmp_path, cache_dir, x)
+    np.testing.assert_allclose(got, x.reshape(KEYS, LANES).sum(axis=1) + 1.0, rtol=BOUND, atol=0.0)
+    np.testing.assert_allclose(got, _host(static_keys, np.zeros(KEYS), x=x), rtol=BOUND, atol=0.0)
+
+
+def test_every_unit_of_a_kernel_with_a_per_key_value_builds_strictly_as_c11(tmp_path, cache_dir):
+    artifact = export(static_keys, tmp_path / "c", cache_dir=cache_dir)
+    for unit in (artifact, *artifact.later):
+        assert E.cc_shared(unit, tmp_path, strict=True).is_file()

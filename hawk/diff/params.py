@@ -15,11 +15,11 @@ reads naturally. The sidecar lists the promoted planes under ``param_planes``;
 a launching runtime binds each to a one-element array.
 
 :func:`hawk.diff.vjp` of the promoted kernel gives the gradient with respect
-to each floating-point promoted parameter as one sum per 32 samples
-(``bar_<name>`` plus its compensation ``bar_<name>_comp``, ``ceil(n/32)``
-values each, a ``SampleSum`` node), never a scatter into the cell,
-so the gradient is the same bits on every launch. The plain kernel is never
-changed.
+to each floating-point promoted parameter as one number in the one-element
+plane ``bar_<name>``: the sum over the samples, made by the library in its one
+canonical order (the order a runner's or a recorded graph's reverse uses, so the
+three give the same bits), never a scatter into the cell. The plain kernel is
+never changed.
 
 A uniform read inside a ``for`` is promoted the same way: the loop's body reads
 it as a loop-invariant boundary value, so the cell is read once before the loop.

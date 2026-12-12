@@ -176,10 +176,8 @@ NVIDIA Warp is certified through this same layer: any ``__dlpack__`` + ``__dlpac
 (``WP-IN-CUDA-ALIAS``) — Warp speaks legacy (pre-1.0) DLPack in the version the
 tests pin, so its access flag reports ``"unknown"`` — and exports back zero-copy via
 ``wp.from_dlpack`` (``WP-OUT-CUDA-ALIAS``); the stream contract above is
-honoured end to end, producer side (``STREAM-WARP-PRODUCER-ORDER``). See
-`raptor's interoperability protocols
-<https://amasat01.github.io/raptor/content/interop_protocols.html>`_ for the
-full, row-cited statement.
+honoured end to end, producer side (``STREAM-WARP-PRODUCER-ORDER``). ``hawk.frameworks.BRIDGES`` states
+which bridges are certified, with the test files that are their evidence.
 
 ``hawk.frameworks.warp`` runs a hawk kernel on Warp arrays directly, with ``wp.Tape`` gradients and
 CUDA graph capture; the Warp page walks through it.
@@ -361,7 +359,7 @@ sides is refused (``move one side with cp.asarray / .get()``), and so is a
 side the plugin was not built for. ``hawk.until_done`` accepts an
 ``AutoPlan``, and planes from any DLPack producer (JAX, torch, CuPy, NumPy): it reads them in place, runs
 on the side the data is on (a host plane beside a device plane is refused by name), and never writes an
-array of another framework (hawk's own tests cover this; no row of the certification matrix does yet). ``Runner.result(name)`` returns a plane the kernel writes as a new array of the
+array of another framework (hawk's own tests cover this). ``Runner.result(name)`` returns a plane the kernel writes as a new array of the
 caller's framework; a NumPy or CuPy plane is written in place as before. ``hawk.deploy(kernel)`` (the same function as
 ``hawk.deploy``) takes a hawk kernel itself, and ``hawk.deploy([k1, k2])``
 a list (one bundle, a tuple of plans in order): it builds through hawk's
@@ -436,7 +434,7 @@ Roadmap
 
 DLPack is spoken by many more frameworks than are certified here.
 TensorFlow and Keras reach this layer by the same protocol, but only the
-rows of raptor's interoperability certification matrix are claimed as
+bridges ``hawk.frameworks.BRIDGES`` lists as certified are claimed as
 supported; this page makes no claim beyond them.
 
 API

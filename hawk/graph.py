@@ -25,14 +25,13 @@ from typing import NamedTuple
 
 import _aerie
 
-from . import _place, backends, graph_builder, streams
+from . import _place, graph_builder, streams
 from ._plane_layout import describe
 from .errors import HawkError, refuse_moved_keywords
 from .collectives import Collective
 from .runner import GradientReport, Gradients, RunRecord, Runner, check_reverse_options
 from .host_steps import BoundHostStep
 from .runtime import BoundPlan, PlaneStore, through_door
-from .targets import host_target
 
 __all__ = ["ArrayInfo", "Edge", "Graph", "GraphPipeline", "GraphRecord", "HostTable", "RepeatWhile", "SkipGuard", "Skippable",
            "repeat_while", "reverse", "skippable"]
@@ -44,10 +43,17 @@ _IF, _IF_ELSE, _WHILE, _SWITCH = _aerie.EG_COND_IF, _aerie.EG_COND_IF_ELSE, _aer
 # -- the recorded tree ------------------------------------------------------------------------------------------------------ #
 @dataclass
 class _Launch:
-    """One launch of ``bound``; ``name`` is the label the caller gave it, else the kernel's."""
+    """One launch of ``bound``; ``name`` is the label the caller gave it, else the kernel's. ``grad`` False holds the launch
+    constant in a reverse: it runs in the forward pass and no gradient flows through it."""
 
     bound: BoundPlan
     name: str | None = None
+    grad: bool = True
+
+    def vjp(self, door):
+        """The library's reverse of the launch on ``door``, or ``None`` when the launch is held constant or its kernel was
+        deployed with no reverse."""
+        return self.bound.kernel.graph_vjp(door) if self.grad else None
 
 
 @dataclass
@@ -299,6 +305,8 @@ class GraphPipeline:
         self._door = None
         self._store: PlaneStore | None = None
         self._launches: list[_Launch] = []
+        #: how many times :meth:`launch` was called: the library keeps the tape of the latest one only
+        self._launch_calls = 0
         #: every launch and host step, in recording order
         self._recorded: list = []
         #: every whole-plane node, in recording order
@@ -459,13 +467,16 @@ class GraphPipeline:
                     yield from self._leaves_everywhere(branch)
 
     def _described(self) -> tuple:
-        """``(description, names)`` of the built graph as the library gives it: its nodes and edges with planes as indices into
-        the store's planes, and a name for each plane (the first launch's name for it, else ``cell<i>``)."""
-        if self._finalizer is None or not self._finalizer.alive:
-            raise HawkError(f"{type(self).__name__}: the graph is not built, or is closed; the library describes a recording, "
-                            "so build it first")
+        """``(description, names)`` as the library gives it: the nodes and edges of the built graph, or, before :meth:`build`, of
+        the recording the added items make, which has no schedule (:func:`_is_recording`). Planes are indices into the store's
+        planes, and ``names`` has a name for each (the first launch's name for it, else ``cell<i>``)."""
+        if self._finalizer is None:
+            description = self._describe_recording()
+        elif not self._finalizer.alive:
+            raise HawkError(f"{type(self).__name__}: the graph is closed, and with it the library's record of it")
+        else:
+            description = through_door(self._door.graph_describe, self._handles[0], [plane for plane, _view in self._store.entries()])
         entries = self._store.entries()
-        description = through_door(self._door.graph_describe, self._handles[0], [plane for plane, _view in entries])
         first = {}
         for launch in self._recorded:
             for name, view in launch.bound.views.items():
@@ -476,16 +487,43 @@ class GraphPipeline:
         names = [first.get(PlaneStore.region(view), f"cell{i}") for i, (_plane, view) in enumerate(entries)]
         return description, names
 
+    def _emit_recording(self) -> None:
+        """Open a recording in the library and emit every added item into it, which a refusal discards."""
+        self._make_planes(self._items)
+        self._forget_emission()
+        through_door(self._door.record_begin)
+        try:
+            self._emit(self._items)
+        except BaseException:
+            self._abandon()
+            raise
+
+    def _describe_recording(self) -> dict:
+        """The library's description of the recording the added items make: the items are emitted into a recording that is
+        asked and then dropped, so nothing is built and no schedule is stated."""
+        if not self._items:
+            raise HawkError(f"{type(self).__name__}: nothing has been added, so there is nothing to describe")
+        self._emit_recording()
+        try:
+            return through_door(self._door.graph_describe, None, [plane for plane, _view in self._store.entries()])
+        finally:
+            through_door(self._door.record_abort)
+
+    def _check_built(self, verb: str) -> None:
+        """Refuse ``verb`` on a graph that is not built, or is closed."""
+        if self._finalizer is None or not self._finalizer.alive:
+            raise HawkError(f"{type(self).__name__}.{verb}: the graph is not built, or is closed; build it first")
+
     @property
     def backend(self) -> str | None:
         """The name of the backend (as :func:`hawk.backends.found` lists it) whose library runs this graph, which is where
         its arrays live; ``None`` before :meth:`build`."""
         if not self._handles:
             return None
-        return _backend_of(self._door)
+        return _place.backend_of(self._door)
 
     def node_labels(self) -> list:
-        """The label of every node of the built graph, in recording order: a launch by its name, the rest by what it is (``fork``,
+        """The label of every node of the graph, built or not yet, in recording order: a launch by its name, the rest by what it is (``fork``,
         ``branch``, ``join``, ``wait y``, ``if flag[0]``, ``while c[0] (at most 4)``, ``else``). The indices of :meth:`edges` and
         :meth:`schedule` are positions in this list, the ordinals the library names in a refusal."""
         description, names = self._described()
@@ -494,18 +532,18 @@ class GraphPipeline:
         return [_node_label(node, names, labels, nodes) for node in nodes]
 
     def num_nodes(self) -> int:
-        """How many nodes the built graph has: launches, conditionals and their arms, forks, branches, joins and waits."""
+        """How many nodes the graph has, built or not yet: launches, conditionals and their arms, forks, branches, joins and waits."""
         return len(self._described()[0]["nodes"])
 
     def node_kinds(self) -> list:
-        """The kind of every node of the built graph, in the order of :meth:`node_labels`: ``launch``, ``run``, ``host_step``, ``copy``,
+        """The kind of every node of the graph, built or not yet, in the order of :meth:`node_labels`: ``launch``, ``run``, ``host_step``, ``copy``,
         ``reduce``, ``fft``, ``gemm``, ``cond``, ``fork`` and the rest the library records."""
         return [_NODE_WORDS[node["kind"]] for node in self._described()[0]["nodes"]]
 
     def arrays(self) -> tuple:
         """The :class:`ArrayInfo` of every array the launches and host steps of the built graph bind, in the order they first
         appear: what a caller needs to map a step of its own onto the planes the graph carries."""
-        self._described()                    # refuses a graph that is not built
+        self._check_built("arrays")
         planes, _values = _planes_of(self)
         owners: dict = {}
         for plane in planes:
@@ -520,15 +558,16 @@ class GraphPipeline:
         return tuple(seen.values())
 
     def edges(self) -> tuple:
-        """The :class:`Edge` of the built graph, in the library's order: every hazard, wait, join and ordering it derived from the
-        planes the nodes touch. hawk derives none of them."""
-        description, names = self._described()
-        return tuple(Edge(edge["from"], edge["to"], None if edge["plane"] in (None, -1) else names[edge["plane"]],
-                          _EDGE_WORDS[edge["kind"]]) for edge in description["edges"])
+        """The :class:`Edge` of the graph, built or not yet, in the library's order: every hazard, wait, join and ordering it
+        derived from the planes the nodes touch. hawk derives none of them, and the edges before :meth:`build` are the ones
+        after it."""
+        return _edges_of(*self._described())
 
     def schedule(self) -> tuple:
         """The levels of the built graph: a tuple with, for each level, the indices of the nodes that may run at the same time. A
-        host replay runs them in recording order, which respects every level."""
+        host replay runs them in recording order, which respects every level. The schedule is the replay's, so a graph that is
+        not built yet is refused by name."""
+        self._check_built("schedule")
         nodes = self._described()[0]["nodes"]
         return tuple(tuple(i for i, node in enumerate(nodes) if node["level"] == level)
                      for level in range(1 + max((node["level"] for node in nodes), default=-1)))
@@ -546,11 +585,13 @@ class GraphPipeline:
 
     def is_member_toggleable(self, member: str) -> bool:
         """Whether every node of ``member`` can be switched between replays by :meth:`set_member_enabled`; the library decides."""
+        self._check_built("is_member_toggleable")
         return all(through_door(self._door.graph_node_toggleable, self._handles[0], node) for node in self.member_nodes(member))
 
     def set_member_enabled(self, member: str, on: bool) -> GraphPipeline:
         """Switch the launch named ``member`` on or off for the replays that follow, with no new recording; the library keeps
         the setting on the graph. A node the library cannot switch is refused by name."""
+        self._check_built("set_member_enabled")
         for node in self.member_nodes(member):
             through_door(self._door.graph_node_enable, self._handles[0], node, bool(on))
         return self
@@ -560,11 +601,11 @@ class GraphPipeline:
         ``handle`` is the address of the library's ``const eagle_host_table*`` (``plugin/graph_handoff.h``). The result holds
         this graph, and so its bound arrays, alive. It is a snapshot: a new :meth:`bind` makes it ``stale``. The library refuses
         a graph that has no such table (a serial launch, a graph over a device), with its reason."""
-        self._described()
+        self._check_built("host_table")
         return HostTable(self, through_door(self._door.graph_host_table, self._handles[0]))
 
     def to_mermaid(self) -> str:
-        """The built graph as Mermaid ``flowchart TD`` text: a node per recorded node, an arrow per edge, drawn by kind."""
+        """The graph, built or not yet, as Mermaid ``flowchart TD`` text: a node per recorded node, an arrow per edge, drawn by kind."""
         labels = self.node_labels()
         lines = ["flowchart TD"] + [f'    n{i}["{i} {_quoted(label)}"]' for i, label in enumerate(labels)]
         for edge in self.edges():
@@ -574,7 +615,7 @@ class GraphPipeline:
         return "\n".join(lines) + "\n"
 
     def to_dot(self) -> str:
-        """The built graph as Graphviz DOT text: a node per recorded node, an edge per edge, styled by kind."""
+        """The graph, built or not yet, as Graphviz DOT text: a node per recorded node, an edge per edge, styled by kind."""
         labels = self.node_labels()
         kinds = [node["kind"] for node in self._described()[0]["nodes"]]
         lines = ["digraph hawk_graph {", "    rankdir=TB;"]
@@ -587,25 +628,33 @@ class GraphPipeline:
         return "\n".join(lines + ["}"]) + "\n"
 
     def __str__(self) -> str:
-        """The built graph as text: its nodes in recording order, indented by what encloses them, with their level and, for a
-        launch, the planes it reads and writes; then its edges."""
+        """The graph as text, built or not yet: its nodes in recording order, indented by what encloses them, with, for a launch,
+        the planes it reads and writes; then its edges. A built graph adds the level of each node. A graph that is not built says
+        so on its first line and states no levels: the schedule is the replay's, which :meth:`build` fixes."""
         description, names = self._described()
         nodes, labels = description["nodes"], self._labels()
-        lines = [f"hawk.Graph  {len(self._launches)} launches · {len(nodes)} nodes · {description['n_levels']} levels"
-                 f"{' · recorded for reverse' if description['flags'] else ''}"]
+        recording = bool(description["flags"] & _aerie.EG_DESCRIBE_RECORDING)
+        heading = f"hawk.Graph  {len(self._launches)} launches · {len(nodes)} nodes"
+        if recording:
+            heading += " · not built yet: the levels (the schedule) and the replay come with build()"
+        else:
+            heading += f" · {description['n_levels']} levels{' · recorded for reverse' if description['flags'] else ''}"
+        lines = [heading]
         depth: dict = {}
         for i, node in enumerate(nodes):
             depth[i] = 0 if node["parent"] < 0 else depth[node["parent"]] + 1
             touched = ", ".join(f"{names[plane]}:{_ACCESS_WORDS[access]}" for plane, access in zip(node["planes"], node["access"])
                                 if plane >= 0)
-            lines.append(f"{i:>4}  L{node['level']:<3}{'  ' * depth[i]}{_node_label(node, names, labels, nodes)}"
+            level = "" if recording else f"L{node['level']:<3}"
+            lines.append(f"{i:>4}  {level}{'  ' * depth[i]}{_node_label(node, names, labels, nodes)}"
                          f"{f'  ({touched})' if touched else ''}")
         lines.append("edges")
-        lines += [f"{edge.src:>4} -> {edge.dst:<4} {edge.kind}{f' {edge.plane}' if edge.plane else ''}" for edge in self.edges()]
+        lines += [f"{edge.src:>4} -> {edge.dst:<4} {edge.kind}{f' {edge.plane}' if edge.plane else ''}"
+                  for edge in _edges_of(description, names)]
         return "\n".join(lines) + "\n"
 
     def show(self, *, file=None) -> None:
-        """Print the built graph as text (:func:`str` returns the same): to ``file``, default standard output."""
+        """Print the graph as text, built or not yet (:func:`str` returns the same): to ``file``, default standard output."""
         print(str(self), end="", file=file)
 
     def plot(self, ax=None, *, edge_labels: bool = True, show_schedule: bool = True):
@@ -613,6 +662,7 @@ class GraphPipeline:
         matplotlib is an optional extra, refused by name when absent."""
         from .graph_view import plot
 
+        self._check_built("plot")
         return plot(self, ax, edge_labels=edge_labels, show_schedule=show_schedule)
 
     def _end_recording(self):
@@ -632,11 +682,16 @@ class GraphPipeline:
     def _abandon(self) -> None:
         """Discard the recording a refusal interrupted, whatever was left open in it, so the next graph of the process can
         record: a refused recording call changes nothing, so the library keeps the recording until it is told to drop it."""
+        self._forget_emission()
+        through_door(self._door.record_abort)
+
+    def _forget_emission(self) -> None:
+        """Forget what the last emission into a recording noted of the items: the launches and nodes it made, and the plans whose
+        counters a replay settles."""
         self._launches.clear()
         self._recorded.clear()
         self._collectives.clear()
         self._counting.clear()
-        through_door(self._door.record_abort)
 
     def build(self, **options) -> GraphPipeline:
         """Record the added launches into one graph and return the pipeline, ready to :meth:`launch`. A graph runs where its
@@ -645,10 +700,8 @@ class GraphPipeline:
         self._check_open("build")
         if not self._items:
             raise HawkError(f"{type(self).__name__}.build: nothing has been added")
-        self._make_planes(self._items)
-        through_door(self._door.record_begin)
+        self._emit_recording()
         try:
-            self._emit(self._items)
             self._handles.append(self._end_recording())
         except BaseException:
             self._abandon()
@@ -662,6 +715,7 @@ class GraphPipeline:
         memory is queued, and :meth:`synchronize` (or :func:`hawk.synchronize`) returns when it has run."""
         if self._finalizer is None or not self._finalizer.alive:
             raise HawkError(f"{type(self).__name__}.launch: the graph is not built, or is closed; build it first")
+        self._launch_calls += 1
         for _ in range(n):
             streams.apply(self._door)
             _place.order_behind(self._door, self._producers)
@@ -681,16 +735,10 @@ class GraphPipeline:
             self._finalizer()
 
 
-def _backend_of(door) -> str:
-    """The name of the backend whose library made ``door``: the host backend's for a door with no stream, else the device
-    backend whose door for the device ``door`` is on is this one (a library keeps one door for each device)."""
-    if _is_host_door(door):
-        return backends.serving(host_target().id).name
-    ordinal = door.ctx_info()["device"]
-    for backend in backends.found().values():
-        if backend.serves_a_device() and backend.runtime_door(ordinal) is door:
-            return backend.name
-    raise HawkError("Graph.backend: no installed backend owns the door this graph runs on")
+def _edges_of(description: dict, names: list) -> tuple:
+    """The :class:`Edge` of a description of the library, a plane named by its entry of ``names``."""
+    return tuple(Edge(edge["from"], edge["to"], None if edge["plane"] in (None, -1) else names[edge["plane"]],
+                      _EDGE_WORDS[edge["kind"]]) for edge in description["edges"])
 
 
 def _quoted(label: str) -> str:
@@ -727,14 +775,25 @@ def _node_label(node: dict, names: list, labels: list, nodes: list) -> str:
 
 
 class GraphRecord:
-    """The record of a recorded graph, what :func:`reverse` is asked to differentiate.
+    """The record of one launch of a recorded graph, what :func:`reverse` is asked to differentiate.
 
-    ``graph`` is the :class:`Graph` it is recorded from.
+    ``graph`` is the :class:`Graph` it is recorded from. The library keeps the tape of the graph's latest launch only, so a
+    record is good until the graph launches again: reversing it after that is refused by name. A record read before any launch
+    is of the first launch; one read after launch ``k`` is of launch ``k``.
     """
 
-    def __init__(self, graph: Graph) -> None:
-        """Hold the graph the record belongs to."""
+    def __init__(self, graph: Graph, launch: int) -> None:
+        """Hold the graph the record belongs to and the number of the launch it is of (the first launch is 1)."""
         self.graph = graph
+        self._launch = launch
+
+    def _check_current(self) -> None:
+        """Refuse the reverse of a record whose launch is not the graph's latest: the library's tape is the later one's."""
+        at = self.graph._launch_calls
+        if at > self._launch:
+            raise HawkError(f"hawk.reverse: this record is of launch {self._launch} of the graph, which has launched {at} times "
+                            "and keeps the tape of the latest only; take the gradient before the graph launches again "
+                            "(launch, hawk.reverse, then launch)")
 
 
 class _Region:
@@ -764,7 +823,7 @@ class _Region:
             raise HawkError("Graph.parallel: the region is closed; open a new one")
         return _Branch(self._graph, self)
 
-    def add(self, step, *, name=None):
+    def add(self, step, *, name=None, grad=True):
         """Refused: a step goes into a branch of the fork, ``p.branch()``."""
         raise HawkError("Graph.parallel: add steps in a branch (`with p.branch() as b: b.add(...)`)")
 
@@ -782,10 +841,10 @@ class _Branch:
         self._fork = fork
         self._items: list = []
 
-    def add(self, step, *, name: str | None = None) -> _Branch:
+    def add(self, step, *, name: str | None = None, grad: bool = True) -> _Branch:
         """Append ``step`` (see :meth:`Graph.add`) to this branch and return it."""
         self._graph._check_handle(self, "add")
-        self._graph._add_step(step, name)
+        self._graph._add_step(step, name, grad)
         return self
 
     def parallel(self) -> _Region:
@@ -839,37 +898,49 @@ class Graph(GraphPipeline):
         if owner is not innermost and not (innermost is None and owner is self):
             raise HawkError(f"Graph.{verb}: inside a branch, use the branch handle (`with p.branch() as b: b.{verb}(...)`)")
 
-    def add(self, step, *, name: str | None = None) -> Graph:
+    def add(self, step, *, name: str | None = None, grad: bool = True) -> Graph:
         """Append ``step`` and return the graph. A step is a :class:`~hawk.runtime.BoundPlan`, a built :class:`Graph` (its
         launches run here, as they were recorded), a bound :func:`hawk.host_step`, a :class:`~hawk.runner.Runner` (:func:`hawk.until_done`: a phase, run to completion
         at every replay), a :func:`skippable` or :func:`repeat_while`, or a
-        list of these in order. ``name`` labels the launch of a bound plan, or names a bound host step in place of its function's name. Any other function is refused: the library records
-        launches, never Python."""
+        list of these in order. ``name`` labels the launch of a bound plan, or names a bound host step in place of its function's name; a runner takes no name and is refused one. Any other function is refused: the library records
+        launches, never Python.
+
+        ``grad=False`` holds the launches of a bound plan (or of a list of them) constant in a reverse: they run at every replay
+        and :func:`hawk.reverse` passes no gradient through them (a controller that picks a step size, say). What they read gets
+        nothing from them; the gradient at what they write is dropped, and an overwrite ends it. Any other step is refused with
+        ``grad=False``."""
         self._check_handle(self, "add")
-        self._add_step(step, name)
+        self._add_step(step, name, grad)
         return self
 
-    def _add_step(self, step, name: str | None) -> None:
+    def _add_step(self, step, name: str | None, grad: bool = True) -> None:
         """Append the items of ``step`` to the scope being recorded."""
-        for item in self._items_of(step, name):
+        for item in self._items_of(step, name, grad):
             self._append(item)
 
-    def _items_of(self, step, name: str | None = None) -> list:
+    def _items_of(self, step, name: str | None = None, grad: bool = True) -> list:
         """The items ``step`` stands for."""
+        if not grad and not isinstance(step, (BoundPlan, list, tuple)):
+            raise HawkError(f"Graph.add: grad=False holds the launch of a bound plan out of the reverse; a {type(step).__name__} "
+                            "is not one: a host step, a runner and a conditional state their own reverse, and a built graph keeps "
+                            "the choice each of its launches was added with")
         if isinstance(step, BoundPlan):
             step.join(self._store_over(step.door))
-            return [_Launch(step, name)]
+            return [_Launch(step, name, grad)]
         if isinstance(step, BoundHostStep):
             self._store_over(step.door)
             return [_HostCall(step, name)]
         if isinstance(step, Runner):
+            if name is not None:
+                raise HawkError(f"Graph.add: name={name!r} was given with a runner; a runner's node takes no name (the run is "
+                                "the node, and a refined run's phases are told apart by their order): write g.add(runner)")
             step._check_open("add")
             store = self._store_over(step._door)
             for bound in step._bounds:
                 bound.join(store)          # one plane per region of memory: the graph's reverse refuses two over one
             return [_Run(step)]
         if isinstance(step, (list, tuple)):
-            return [item for part in step for item in self._items_of(part)]
+            return [item for part in step for item in self._items_of(part, None, grad)]
         if isinstance(step, Skippable):
             return [_cond_of(step.guard, _IF, [self._items_of(step.step)])]
         if isinstance(step, RepeatWhile):
@@ -905,9 +976,9 @@ class Graph(GraphPipeline):
         if not _is_host_door(self._door) and any(launch.bound.in_host_memory for launch in self._launches):
             raise HawkError("Graph: a kernel over host arrays in a graph of a device cannot be reversed yet: its reverse is not "
                             "built in this pre-release; keep it out of a graph recorded for hawk.reverse")
-        vjps = [(ordinal, unit) for ordinal, launch in enumerate(self._launches)
-                if (unit := launch.bound.kernel.graph_vjp(self._door)) is not None]
-        return through_door(self._door.record_end, vjps)
+        vjps = [(ordinal, unit) for ordinal, launch in enumerate(self._launches) if (unit := launch.vjp(self._door)) is not None]
+        constants = [ordinal for ordinal, launch in enumerate(self._launches) if not launch.grad]
+        return through_door(self._door.record_end, vjps, constants)
 
     @classmethod
     def from_handle(cls, door, handle) -> Graph:
@@ -932,7 +1003,7 @@ class Graph(GraphPipeline):
     def record(self) -> GraphRecord | None:
         """The :class:`GraphRecord` of a built graph made with ``record=True``, else ``None``."""
         if self._records and self._finalizer is not None:
-            return GraphRecord(self)
+            return GraphRecord(self, max(self._launch_calls, 1))
         return None
 
     @property
@@ -1019,11 +1090,6 @@ class Graph(GraphPipeline):
             if key in given:
                 bound.rebind(**{name: given[key]})
         return self
-
-    def _check_built(self, verb: str) -> None:
-        """Refuse ``verb`` on a graph that is not built, or is closed."""
-        if self._finalizer is None or not self._finalizer.alive:
-            raise HawkError(f"Graph.{verb}: the graph is not built, or is closed; build it first")
 
     def _cells(self, items: list | None = None):
         """The condition cells and baselines of the tree."""
@@ -1134,7 +1200,7 @@ def _planes_of(graph: Graph) -> tuple:
             if name in bound.views:
                 planes.append(_Plane(ordinal, label, name, bound.views[name], given))
             else:
-                states = on_door and bound.kernel.graph_vjp(graph._door) is not None and name in bound.kernel.gradient_names()
+                states = on_door and launch.vjp(graph._door) is not None and name in bound.kernel.gradient_names()
                 values.append(_Value(at, label, name, given, launch, states))
     return planes, values
 
@@ -1150,7 +1216,8 @@ def _resolve(key: str, planes: list, values: list, what: str) -> _Plane:
             raise HawkError(f"hawk.reverse: {what} {key!r} is bound by number, which no launch writes: it is the seed of an array "
                             "the graph writes")
         shown = sorted({p.name for p in planes})
-        raise HawkError(f"hawk.reverse: {what} {key!r} is not a plane of the graph; its planes are {shown}")
+        raise HawkError(f"hawk.reverse: {what} {key!r} is not a plane of the graph and is bound by no launch as a value; its "
+                        f"planes are {shown}")
     if len({PlaneStore.region(p.view) for p in found}) > 1:
         options = list(dict.fromkeys(f"{p.label}.{p.name}" for p in found))
         raise HawkError(f"hawk.reverse: {what} {key!r} names different arrays in different launches; use one of {options}")
@@ -1229,14 +1296,30 @@ def _out_shape(grad, plane: _Plane):
 
 def _asked_parameter(key: str, values: list, door) -> list:
     """The values whose gradient ``wrt`` asks under ``key`` (see :func:`_parameter_named`). A value of a host step or a run, or of a
-    kernel deployed with no reverse, is refused by name; an integer value has no gradient and is left out, as an integer plane is."""
+    kernel deployed with no reverse, is refused by name; so is a float value that no launch reads. An integer value has no
+    gradient and is left out, as an integer plane is."""
     found = _parameter_named(key, values)
     if any(v.ordinal is None for v in found):
         raise HawkError(f"hawk.reverse: wrt {key!r} is bound by number in a host step or a run, whose values have no gradient")
-    if any(v.launch.bound.kernel.graph_vjp(door) is None for v in found):
+    if any(not v.launch.grad for v in found):
+        raise HawkError(f"hawk.reverse: wrt {key!r} is bound by number in a launch added with grad=False, which no gradient "
+                        "flows through")
+    if any(v.launch.vjp(door) is None for v in found):
         raise HawkError(f"hawk.reverse: wrt {key!r} is bound by number in a launch whose kernel was deployed with no reverse; "
                         "deploy it with hawk.deploy(kernel, reverse=True)")
-    return [v for v in found if v.differentiated]
+    read = [v for v in found if v.differentiated]
+    if not read and any(_is_float(v) for v in found):
+        raise HawkError(f"hawk.reverse: wrt {key!r} is read by no launch of the graph, so it has no gradient")
+    return read
+
+
+def _is_float(value: _Value) -> bool:
+    """Whether a launch binds ``value`` as a float: by the dtype its kernel declares, or, for a parameter the kernel never reads
+    and so declares no dtype for, by the number given."""
+    import numpy
+
+    declared = value.launch.bound.kernel.declared["arg_dtypes"].get(value.name)
+    return (numpy.dtype(declared) if declared else numpy.asarray(value.given).dtype).kind == "f"
 
 
 def _inputs(graph: Graph, planes: list) -> tuple:
@@ -1255,7 +1338,7 @@ def _inputs(graph: Graph, planes: list) -> tuple:
             reads, writes = launch.reads, launch.bound.kernel.output_names()
         else:
             kernel = launch.bound.kernel
-            reads = kernel.gradient_names() if kernel.graph_vjp(graph._door) is not None else []
+            reads = kernel.gradient_names() if launch.vjp(graph._door) is not None else []
             writes = kernel.output_names()
         for name in reads:
             plane = mine.get(name)
@@ -1293,6 +1376,9 @@ def _reverse_graph(graph: Graph, cotangents: dict, wrt, strict: bool, loose: tup
     ``(name, array)`` pairs of such arrays whose gradient is asked, returned under ``name``."""
     if graph._finalizer is None or not graph._finalizer.alive:
         raise HawkError("hawk.reverse: the graph is closed")
+    if graph._recorded and all(isinstance(item, _Launch) and not item.grad for item in graph._recorded):
+        raise HawkError("hawk.reverse: every launch of the graph was added with grad=False, so no gradient flows through it; "
+                        "leave grad=False off the launches the objective depends on")
     planes, values = _planes_of(graph)
     inputs, written = _inputs(graph, planes)
     names = _gradient_keys(inputs, planes)
@@ -1348,10 +1434,11 @@ def _reverse_graph(graph: Graph, cotangents: dict, wrt, strict: bool, loose: tup
             temporary.append(handle)
             pairs.append((store.plane(plane.view), handle))
             gradients[names[memory]] = (grad, plane)
-        cells, triples = {}, []                             # a parameter's gradient: one cell, filled by every launch that reads it
+        numbers, triples = {}, []                           # a parameter's gradient: one cell, filled by every launch that reads it
         for key, entries in parameters.items():
-            cells[key] = maker.zeros((1,), entries[0].launch.bound.kernel.declared["arg_dtypes"][entries[0].name])
-            handle = _place.wrap(door, cells[key])
+            cell, numbers[key] = _place.shared_gradient(
+                maker, entries[0].launch.bound.kernel.declared["arg_dtypes"][entries[0].name])
+            handle = _place.wrap(door, cell)
             temporary.append(handle)
             triples += [(v.ordinal, v.launch.bound.kernel.slot(v.name), handle) for v in entries]
         bitwise, passes = through_door(door.graph_reverse, graph._handles[0], seeds, pairs, strict=strict, values=triples)
@@ -1362,7 +1449,7 @@ def _reverse_graph(graph: Graph, cotangents: dict, wrt, strict: bool, loose: tup
     reported = iter(bitwise[len(gradients):])
     flags.update({key: all([bool(next(reported)) for _ in entries]) for key, entries in parameters.items()})
     return Gradients({**{name: _out_shape(grad, plane) for name, (grad, plane) in gradients.items()},
-                      **{key: cell.reshape(()) for key, cell in cells.items()}},
+                      **numbers},
                      GradientReport(flags, max(passes, 1)))
 
 
@@ -1381,7 +1468,7 @@ def reverse(record, cotangents: dict, wrt=None, strict: bool = False, policy: st
     ``record`` may be the ``record`` of a built :class:`Graph` made with ``record=True`` and replayed: ``cotangents`` are the
     arrays ``dJ/d(plane)`` of the planes the graph writes, by name, and the result holds the gradient of every float input (a plane
     the graph reads before it writes it) in the shape the caller bound it, and of every float value a launch takes by number (a
-    ``Param``) as a 0-d array, the sum over samples and over every launch that reads it. A name is a plane's name, or
+    ``Param``) as a 0-d array (see :class:`~hawk.runner.Gradients`). A name is a plane's name, or
     ``<launch label>.<plane>`` where two launches bind different arrays under one name, which an ambiguous bare name is refused
     with; a value is named alike, and two launches that bind one name to different numbers are told apart by label. The gradient
     goes through forks, conditionals and loops as they ran at that replay. ``wrt`` (a name or a sequence of names) asks for
@@ -1403,6 +1490,7 @@ def reverse(record, cotangents: dict, wrt=None, strict: bool = False, policy: st
                             "its step's vjp")
         return record.runner.reverse(cotangents, strict=strict)
     if isinstance(record, GraphRecord):
+        record._check_current()
         return _reverse_graph(record.graph, cotangents, wrt, strict)
     raise HawkError(f"hawk.reverse takes the record of a run made with record=True, got {type(record).__name__}: "
                     "hawk.until_done(..., record=True).record or hawk.simulate(..., record=True).record, or the record of a "

@@ -30,7 +30,7 @@ from typing import Any
 from .. import _ir
 from ..errors import HawkError
 from . import astpass, helpers, reduce
-from .decl import Plane, Record, RecordView, Rows, resolve, role_of, spell
+from .decl import Plane, Record, RecordView, Rows, correction_name, resolve, role_of, spell
 from .lane_axes import (
     LaneAxes,
     check_group,
@@ -76,7 +76,7 @@ class Kernel:
 
     __slots__ = ("name", "sinks", "walk", "planes", "kind", "step", "one_step",
                  "time", "time_step", "source_digest", "jump", "returns",
-                 "lane_space", "group", "members", "gradients", "cotangents", "priors", "winner_planes", "next_values", "tangents", "steps", "broadcast", "team", "_twins", "_plan", "_lock")
+                 "lane_space", "group", "members", "gradients", "cotangents", "priors", "winner_planes", "companions", "next_values", "tangents", "steps", "broadcast", "team", "_twins", "_plan", "_lock")
 
     def __init__(self, name: str, sinks: tuple[Any, ...],
                  planes: dict[str, Any] | None = None, *, kind: Any = None,
@@ -98,7 +98,8 @@ class Kernel:
         for count, appended in getattr(sinks, "counts", {}).items():
             self.planes[count] = Plane("accum", INT32, axes=(("count", 1),), counts=appended)
         try:
-            self.walk: _ir.Walk = _ir.cells_walk(sinks, _declared(self.planes))
+            corrections = correction_slots(self.planes, getattr(sinks, "companions", {}), sinks)
+            self.walk: _ir.Walk = _ir.cells_walk(sinks, (*_declared(self.planes), *(slot for slot, _ in corrections)))
         except HawkError as refusal:
             if str(refusal).startswith(f"kernel {name!r}"):
                 raise
@@ -125,6 +126,9 @@ class Kernel:
         #: For a derivative of keyed stores: ``{winner plane: (the plane it ranks, the plane of the derivative that sizes it,
         #: whether the run makes the ranked plane too)}``, the planes the kernel fills and reads itself and the run makes.
         self.winner_planes: dict[str, tuple[str, str, bool]] = getattr(sinks, "winner_planes", {})
+        #: For a derivative whose gradients are compensated: ``{correction plane: the plane it corrects}``, as the transform named
+        #: them; empty otherwise (a traced kernel states them on its planes).
+        self.companions: dict[str, str] = getattr(sinks, "companions", {})
         #: For a step as a pure map (:func:`hawk.diff.step_function`) and the derivative of one: ``{next-value plane: the
         #: carried plane it holds the value of after the step}``; empty otherwise.
         self.next_values: dict[str, str] = getattr(sinks, "next_values", {})
@@ -332,7 +336,7 @@ def resolve_dispatch(kernel: Kernel, strategies: dict[str, str]) -> Kernel:
                 f"resolve_dispatch({kernel.name!r}): {group!r} resolves to one of "
                 f"'switch', 'segmented', 'predicated', got {strategy!r}")
         chosen[node] = strategy
-    resolved = Kernel(step.name, with_strategies(step.sinks, chosen), step.planes,
+    resolved = Kernel(step.name, with_strategies(step.sinks, chosen, correction_declarations(step)), step.planes,
                       kind=step.kind, source_digest=step.source_digest,
                       returns=step.returns)
     resolved.time, resolved.time_step = step.time, step.time_step
@@ -504,7 +508,7 @@ def _retag_by_key(planes: dict[str, Any], args: dict[str, Any]) -> None:
         kind = getattr(ref, "by_key_kind", None)
         if kind is not None:
             planes[name] = Plane(kind, planes[name].ttype, axes=planes[name].axes, counts=planes[name].counts,
-                                winner_of=planes[name].winner_of)
+                                winner_of=planes[name].winner_of, companion_of=planes[name].companion_of)
 
 
 def _check_axis_sinks(name: str, planes: dict[str, Any], args: dict[str, Any]) -> None:
@@ -879,8 +883,8 @@ def _with_group_bodies(sinks: tuple[Any, ...]) -> tuple[Any, ...]:
 
 
 def _contract_companions(name: str, planes: dict[str, Any], sinks: tuple[Any, ...]) -> tuple:
-    """The companion plane ``<plane>_c`` of each ``contract="compensated"``
-    accumulate, bound by a zero commit at the same key (the commit's correction
+    """The correction plane of each ``contract="compensated"`` accumulate, named by :func:`~hawk.trace.decl.correction_name`,
+    declared to correct that plane, and bound by a zero commit at the same key (the commit's correction
     lands there; the target writes it, not this sink). Declared like its plane.
     An accumulate in the body of a group has its companion and zero commit as one outside the group would, the commit
     beside the group."""
@@ -888,7 +892,7 @@ def _contract_companions(name: str, planes: dict[str, Any], sinks: tuple[Any, ..
     out: dict = {}
     for s in sinks:
         if _ir.compensates(s):
-            comp = s.field_text("name") + _ir.COMPANION_SUFFIX
+            comp = correction_name(s.field_text("name"))
             if comp in planes and comp not in out and not any(
                     _ir.is_accumulate(c) and c.field_text("name") == comp for c in sinks):
                 raise HawkError(
@@ -897,7 +901,7 @@ def _contract_companions(name: str, planes: dict[str, Any], sinks: tuple[Any, ..
                     "rename the parameter")
             out.setdefault(comp, []).append(_zero_accumulate(comp, s))
             planes[comp] = Plane("accum", planes[s.field_text("name")].ttype,
-                                 axes=planes[s.field_text("name")].axes)
+                                 axes=planes[s.field_text("name")].axes, companion_of=s.field_text("name"))
     return tuple(c for group in out.values() for c in group)
 
 
@@ -1005,6 +1009,27 @@ def _declared(planes: dict[str, Any]) -> tuple:
     return tuple(_ir.Slot(role_of(p), name, p.ttype)
                  for name, p in planes.items()
                  if isinstance(p, Plane) and p.form == "terminated")
+
+
+def correction_slots(planes: dict[str, Any], companions: dict[str, str], sinks: tuple[Any, ...]) -> list:
+    """``[(slot, axes)]`` of the correction planes a kernel declares, each slot stating the plane it corrects: those its planes
+    state (a traced kernel's), and those of the gradients a derivative compensates (``companions``), whose type and axes are
+    those of their zero commit among ``sinks``."""
+    out = [(_ir.Slot("plane_out", name, p.ttype, p.companion_of, tuple(p.axes)), p.axes)
+           for name, p in planes.items() if isinstance(p, Plane) and p.companion_of]
+    if companions:
+        commits = {s.field_text("name"): s for s in _with_group_bodies(sinks) if _ir.is_accumulate(s)}
+        out += [(_ir.Slot("plane_out", name, _ir.type_of(commits[name]), corrected, tuple(_ir.field_pairs(commits[name], "axes"))),
+                 _ir.field_pairs(commits[name], "axes")) for name, corrected in companions.items()]
+    return out
+
+
+def correction_declarations(owner: Any) -> tuple:
+    """The slots that state the correction planes of ``owner`` (a kernel, a chain or a derivative), for a walk over its sinks to
+    check: a compensated accumulate whose correction plane is not among them is refused."""
+    sinks = tuple(getattr(owner, "sinks", owner))
+    found = correction_slots(getattr(owner, "planes", None) or {}, getattr(owner, "companions", None) or {}, sinks)
+    return tuple(slot for slot, _ in found)
 
 
 def _is_sink(plane: Plane | _ir.Quantity) -> bool:

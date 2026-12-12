@@ -2,6 +2,7 @@
 #pragma once
 #include <cstdint>
 
+#include "aether/accum/SampleReduce.h"
 #include "aether/accum/Scatter.h"
 #include "aether/expr/Assign.h"
 #include "aether/expr/Terminated.h"
@@ -89,6 +90,11 @@ inline void dotAndGap(const View<const double, extents<3, dyn>> a, const View<co
 inline void scatterTotals(const View<const std::int32_t, extents<dyn>> key, const View<const double, extents<dyn>> value,
                           View<double, extents<dyn>> bins, SampleIndex i) {
     aether::scatter(bins)[key[i].eval<>()] += value[i].eval<>();
+}
+
+/// One more than the sum of the values over the run, stored once into the one cell of a plane.
+inline void runTotalShifted(PerSample<Real> x, View<double, extents<dyn>> f) {
+    f(0) = aether::sum(x) + 1.0;
 }
 
 /// The gain times the product of the component sum of a vector and the component sum of the sum of two.

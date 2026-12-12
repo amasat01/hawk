@@ -110,6 +110,11 @@ def add_one(key: hawk.Index, x: Scalar, acc: Mutable[Scalar, "bin":9]):
     hawk.scatter(acc, contract="ordered")[key] += x
 
 
+@kernel
+def add_compensated(key: hawk.Index, x: Scalar, acc: Mutable[Scalar, "bin":9]):
+    hawk.scatter(acc, contract="compensated")[key] += x
+
+
 def built(target, *, targets=("host",), settings=None, kind=None, sizes=None):
     """The request of ``target`` for ``targets``, with each machine answer stood in for by ``"M-<target>"``."""
     roots = request.sinks_of(target)
@@ -240,3 +245,13 @@ def test_a_derivative_of_a_broadcast_twin_states_the_pattern_of_the_matrix_it_bi
     twin = _broadcast.twin(make(), {"M": (True, False, True)})
     stated = {entry["plane"]: entry["axes"] for entry in built(twin)["broadcast"]}
     assert stated == dict.fromkeys(planes, [True, False, True])
+
+
+def test_a_compensated_keyed_add_declares_the_plane_its_correction_plane_corrects():
+    """Oracle: the request is read as written; the correction plane keeps the name the kernel gave it and states what it corrects."""
+    declared = built(add_compensated)["body"]["Plain"]["declared"]
+    assert declared == [{
+        "role": "PlaneOut", "name": "acc_c", "dtype": "F64", "shape": [], "axes": [{"label": "bin", "extent": 9}],
+        "companion_of": "acc",
+    }]  # fmt: skip
+

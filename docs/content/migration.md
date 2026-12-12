@@ -23,7 +23,7 @@ script written against the old package can be moved line by line.
 | `eagle.exec.HostTeam`, `HostSerial`, `DeviceKernel`, `eagle.Partition` | `hawk.HostTeam`, `hawk.HostSerial`, `hawk.DeviceKernel`, `hawk.Partition` | |
 | `eagle.exec.set_host_threads(n)`, `host_threads()` | `hawk.set_host_threads(n)`, `hawk.host_threads()` | |
 | `eagle.device_props()` | `hawk.device_props()` | returns `hawk.DeviceProps` |
-| `eagle.AutoPlan.host()`, `.device()`, `.select(...)` | `plan.on(hawk.HostSerial)`, `plan.on(hawk.DeviceKernel)` | |
+| `eagle.AutoPlan.host()`, `.device()`, `.select(planes).structure` | `plan.on(hawk.HostSerial)`, `plan.on(hawk.DeviceKernel)`; `plan.bind(**planes).backend` | the bound plan names the backend it runs on, as `hawk.backends.found()` lists it |
 | `eagle.Busy`, `eagle.BusyGuard` | none | a second thread on a busy object waits |
 
 ## Plans and arrays
@@ -57,6 +57,7 @@ script written against the old package can be moved line by line.
 | `g.update(...)` on a graph kept for reverse | build the graph again | a graph kept for reverse holds the values it was recorded with |
 | `print(g)`, `g.edges()`, `g.show()`, `g.to_dot()` on a graph not yet built | `g.build()` first | they are refused until it is built |
 | `composer.node_labels()`, `composer.num_nodes()` | the same on a `"conditional"` composer | a `"sequenced"` composer has no single graph: ask each member |
+| `k(x, buffer=True)`, `buffer=array` in a graph | make the array and pass it as `out=`: `k(x, out=y)` | `buffer=` is refused by name; a gradient is asked by plane name, not by the builder variable |
 | `register_node_kind(...)` | `@hawk.host_step` | a graph records launches and host steps; to add a kind of kernel see `hawk.ext` |
 | `Graph.build(backend=, device=, dispatch=)` | `hawk.asarray(device=)`, `hawk.deploy(targets=, dispatch=)` | a graph runs where its arrays live; the keywords are refused by name |
 | `g.show()`, `str(g)`, `g.edges()`, `g.schedule[0]`, `g.to_mermaid()`, `g.to_dot()` | the same members of `hawk.Graph` | `g.schedule()` is a method |
@@ -68,9 +69,10 @@ script written against the old package can be moved line by line.
 | `reverse(wrt=["x"])` where `x` names the arrays of two launches | `wrt=["square.x"]` | the launch's name qualifies the plane; a bare name that is ambiguous is refused with the choices |
 | a plan bound by hand in a recorded graph | `hawk.deploy(k, reverse=True)` | a plan made without it has no vjp and the reverse refuses it by name |
 | gradient of a graph with respect to a `Param` bound by value (`grads["a"]`) | `hawk.reverse(record, seeds)["a"]` | a 0-d array, the sum over samples and over every launch that binds the name to that number; two numbers under one name are told apart as `"<launch>.a"` |
-| `record.keep()` | none | a record has no private copy |
+| `record.keep()`, `record.generation` | none | a record has no private copy and no generation: it is of one launch, and `hawk.reverse` of a record the graph has since launched past is refused by name; take the gradient before the next launch (launch, reverse, launch) |
 | `eagle.diff.Reverse(graph, vjps={label: fn})` | `hawk.host_step(...).reverse(fn)`, `hawk.function(jvp=, vjp=)` | a host step's reverse is called as `fn(value, cotangent, gradient)`; a derivative is overridden per function, not per launch label; call `hawk.reverse(record, ...)` per record |
 | `eagle.diff.phase(...)` | `graph.add(runner)` | a recorded runner, refined events included, reverses inside the graph; its forward derivative inside a graph is refused by name |
+| `g.add(hawk.diff.phase(r), name=...)` | `g.add(r)` | a runner is the node, so it takes no name: `name=` given with a runner is refused by name |
 | `register_node_kind(..., transpose=)` with `ReverseCtx` | none | a graph records launches; write the step as a kernel or as a host step with a reverse function; a host reverse cannot launch a plan |
 | `eagle.diff.reverse(..., policy="ordered")` | none | refused by name; the default order is the supported one |
 | `eagle.copy(src, into=dst)` | `dst = hawk.copy(src, dst)` | |
@@ -89,6 +91,7 @@ script written against the old package can be moved line by line.
 | policy read-backs: `Runner.policy()`, `launch_policy()` | `runner.figures()` | for example `runner.figures()["block"]` |
 | `eagle.ActiveSet(every=, reorder=)` | `hawk.ActiveSet(every=, reorder=)` | |
 | `ActiveSet.compact`, `class_sort`, `epochs`, `permuted`, `in_sample_order`, `restore` | none | after a run every plane is in the order it was bound; compact or sort by hand with `hawk.compact`, `hawk.sort`, `hawk.reorder` |
+| `compaction_body(body, active, every=, finished=)` | `until_done(..., active=hawk.ActiveSet(every=))` | the cadence is the runner's; a graph built by hand records `hawk.compact(keep, out=)` as a plain node |
 | `eagle.ActiveSet(mask=).planes()` | `hawk.ActiveSet(mask=).planes(plan)` | |
 | `eagle.simulate(..., history=True)` | `hawk.simulate(..., history=True)` | `res.history["x"]`; an integer keeps every k-th step |
 | `eagle.simulate(..., record=True)`, `eagle.diff.reverse(record, ...)` | `hawk.simulate(..., record=True)`, `hawk.reverse(record, ...)` | |
@@ -108,6 +111,15 @@ script written against the old package can be moved line by line.
 | `eagle.LayoutWarning` | `hawk.frameworks.LayoutWarning` | |
 | `eagle.registry.load_manifest(path)`, `eagle.loaded` | `hawk.load(directory, kernel)` | |
 | `eagle.__version__` | `hawk.__version__` | |
+
+## Gradients of by-value parameters
+
+The gradient of a by-value parameter (`Param`) is one number in one order, whichever call makes it.
+
+| Before | Now | Note |
+|---|---|---|
+| the derivative of a promoted kernel (`hawk.diff.param_planes`) wrote a partial per 32 samples and a correction plane `bar_<name>_comp` | it writes the one-element plane `bar_<name>` and no correction plane | the sum is made in the library's canonical order, the one `Runner.reverse` and `hawk.reverse` use, so the three give the same bits; the bits of the old grouping move within rounding |
+| `hawk.reverse(graph.record, ..., wrt="p")` for a float parameter no launch reads: left out of the result without a word | refused by name: `wrt 'p' is read by no launch of the graph, so it has no gradient` | a name no launch binds at all says so too: `is bound by no launch as a value` |
 
 ## Numerics
 

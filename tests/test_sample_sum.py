@@ -181,8 +181,9 @@ def test_host_rows_equal_device_rows_within_the_contract(built, n):
 def test_sidecar_lists_the_cells(built):
     sidecar = sidecar_of(built[0], "law_ss")
     assert "sample_sums" not in sidecar
-    assert list(sidecar["cells"]) == ["bar_k", "bar_b"]
-    assert {"bar_k", "bar_k_comp", "bar_b", "bar_b_comp"} <= set(sidecar["zeroed_outputs"])
+    stored = {n for stage in sidecar["stages"] for n in sidecar_of(built[0], stage["kernel"]).get("run_stores", ())}
+    assert stored == {"bar_b", "bar_k"}     # each stored once: a plane of its own, no cell, no correction
+    assert not {"bar_k", "bar_b"} & set(sidecar["cells"]) and not {"bar_k_comp", "bar_b_comp"} & set(sidecar["zeroed_outputs"])
     assert sidecar["exec_access"] == sidecar_of(built[0], "law_params")["exec_access"]
 
 

@@ -26,7 +26,9 @@ from typing import Any
 
 from .. import _ir
 from ..errors import HawkError
-from ..ext import DEFAULT_KIND
+from ..ext import DEFAULT_KIND, Kind, listed_lanes
+from ..trace.decl import correction_name
+from ..trace.kernel import correction_declarations
 from ..trace.value import DISPATCH_STRATEGIES, dispatch_node, dispatch_strategy
 from . import rules
 from .altpath import AltPath
@@ -94,11 +96,14 @@ class Derived(tuple):
         tangents: dict | None = None,
         counts: dict | None = None,
         winner_planes: dict | None = None,
+        companions: dict | None = None,
     ):
         self = super().__new__(cls, sinks)
         #: The winner planes the derivative fills and reads itself, each mapped to ``(the plane it ranks, the plane of the
         #: derivative that sizes it, whether the run makes the ranked plane too)``: the run makes them, a caller never binds one.
         self.winner_planes = {} if winner_planes is None else winner_planes
+        #: The correction planes of the compensated gradients the derivative commits, each mapped to the plane it corrects.
+        self.companions = {} if companions is None else companions
         #: The counts of the lists a forward derivative of an appending kernel still appends to: each count plane mapped
         #: to the list it counts.
         self.counts = {} if counts is None else counts
@@ -176,7 +181,7 @@ def _masked_sink(sink: Any, mask: Any) -> Any:
     """``sink``, its value replaced by ``terminated ? 0 : value`` — the
     structural zero :func:`~hawk._ir.zero_like` gives any missing
     contribution, so every sink shape alike stores or accumulates nothing for
-    a terminated sample.
+    a terminated sample. A store of a value that is one per run is kept as it is.
 
     A ``sink`` may be a lowered loop (a reverse-mode loop's own scatter
     commit): only its per-iteration commits are masked, not its
@@ -198,6 +203,8 @@ def _masked_sink(sink: Any, mask: Any) -> Any:
             body_sinks=masked_body,
             **_ir.exit_kwargs(sink),
         )
+    if _is_run_store(sink):
+        return sink  # one value for the run: no sample is its own, so no termination of a sample gates it
     committed = sink.operands[0]
     value_type = _ir.type_of(committed)
     value = _ir.make_node(
@@ -303,10 +310,10 @@ _DIFFERENTIABLE = FLOATS
 
 
 def _lanes_of(primal: Any) -> Any:
-    """The lane set (:class:`~hawk.ext.IndexSet`) a kernel made of ``primal`` runs, else ``None``: the one its kind declares,
-    or, for a derivative not yet made a kernel, the one of the kind it states for it."""
+    """The lane set (:class:`~hawk.ext.IndexSet`) a kernel made of ``primal`` runs, else ``None``: the one its kind declares
+    (an active-set kind runs its map as one), or, for a derivative not yet made a kernel, the one of the kind it states for it."""
     kind = getattr(primal, "_kernel_kind", None) or getattr(primal, "kind", None)
-    return getattr(kind, "lanes", None)
+    return listed_lanes(kind) if isinstance(kind, Kind) else None
 
 
 def _rederivable(derive):
@@ -383,7 +390,7 @@ def _reverse_of(
         return vjp_chain(primal, wrt, primal_unit, strategy)
     primal = _single_step(primal)
     sinks = _sinks_of(primal, grouped=True)
-    cells = _ir.param_cell_names(_ir.canonical_nodes(sinks)[0])
+    cells = _ir.param_cell_names(_ir.canonical_nodes(sinks, correction_declarations(primal))[0])
     if cells:
         return _vjp_param_cells(primal, cells, wrt, primal_unit, strategy)
     return _vjp(
@@ -417,14 +424,14 @@ def _vjp(
     kept: tuple | None = None,
     graph: bool = False,
 ) -> Derived:
-    """:func:`vjp` proper; the gradient of each input named in ``summed``
-    is summed over samples (a ``SampleSum`` sink). ``kept`` is set when the primal
-    stores an ordered keyed sum: its scatters become an ordered log (:mod:`hawk.diff.ordered`)."""
+    """:func:`vjp` proper; the gradient of each input named in ``summed`` is summed over samples
+    into one cell (see :func:`_gradient_sink`). ``kept`` is set when the primal stores an ordered
+    keyed sum: its scatters become an ordered log (:mod:`hawk.diff.ordered`)."""
     _refuse_derived_stores(primal)
     overrides = _strategy_overrides(primal, strategy)
     jump = jump_of(primal)
     drop_width((), wrt, jump)
-    seq, position = _ir.canonical_nodes(sinks)
+    seq, position = _ir.canonical_nodes(sinks, correction_declarations(primal))
     _refuse_prior_read(seq)
     context = sinks[0].ctx
     inputs = drop_width(_wrt(seq, wrt), None, jump)
@@ -501,13 +508,13 @@ def _vjp(
                     "inside a loop AND reaches a contribution outside that loop"
                 )
         gradients = [
-            _run_gradient_sink(leaf, name(leaf.field_text("name")), adjoint.get(key(leaf)), run_leaves[key(leaf)])
-            if key(leaf) in run_leaves
-            else _gradient_sink(
+            _gradient_sink(
                 leaf,
                 name(leaf.field_text("name")),
                 summed,
-                adjoint.get(key(leaf)) or _ir.zero_like(context, _ir.type_of(leaf)),
+                adjoint.get(key(leaf)),
+                run_leaves.get(key(leaf)),
+                _termination_mask(primal, context),
             )
             for leaf in inputs
             if leaf.field_text("role") != "lookup"
@@ -522,6 +529,7 @@ def _vjp(
                 for leaf in inputs
                 if leaf.field_text("name") in held
             },
+            name.companions,
         )
 
     if groups:
@@ -569,6 +577,7 @@ def _vjp(
         gradients={name(n): n for n in names},
         priors=priors,
         winner_planes=winner_planes,
+        companions=name.companions,
         cotangents={
             name(sink.field_text("name")): sink.field_text("name")
             for sink in _output_sinks(sinks)
@@ -579,8 +588,9 @@ def _vjp(
 
 def _cleared_stores(sinks: tuple, primal: Any, context: Any, name: _Namer) -> tuple:
     """``({plane written: primal plane}, sinks)``: for each float store of ``sinks`` that may leave elements of its plane as they
-    were, the same store of zero, at the same indices under the same edge rule, into a plane of its own."""
-    masked = _termination_mask(primal, context) is not None
+    were (a keyed store, a store under a mask or over a set of lanes), the same store of zero, at the same indices under the same edge rule, into a plane of its own."""
+    # a kernel with a termination mask or over a set of lanes leaves the samples it does not run as they were
+    masked = _termination_mask(primal, context) is not None or _lanes_of(primal) is not None
     priors: dict = {}
     cleared = []
     for sink in _output_sinks(sinks):
@@ -675,10 +685,10 @@ def _scatter_payload(
     return out
 
 
-def _compensated(scatters: Sequence[Any], planes: set) -> list:
+def _compensated(scatters: Sequence[Any], planes: set, companions: dict) -> list:
     """``scatters`` with each accumulate into a plane of ``planes`` compensated,
-    its companion bound by a zero commit at the same key. A gradient plane summed
-    over the lane axes a broadcast input does not vary along."""
+    its correction plane bound by a zero commit at the same key and recorded in ``companions`` with the plane it corrects.
+    A gradient plane summed over the lane axes a broadcast input does not vary along."""
     out: list = []
     for s in scatters:
         if _ir.is_accumulate(s) and s.field_text("name") in planes:
@@ -686,7 +696,8 @@ def _compensated(scatters: Sequence[Any], planes: set) -> list:
             edge, axes = s.field_text("edge"), _ir.field_pairs(s, "axes")
             out.append(_scatter(name, s.operands[0], indices, ttype, _ir.contract_fields("compensated"), edge, axes))
             zero = _ir.const(s.ctx, 0.0, _ir.TensorType((), ttype.dtype))
-            out.append(_scatter(name + _ir.COMPANION_SUFFIX, zero, indices, ttype, edge=edge, axes=axes))
+            companions[correction_name(name)] = name
+            out.append(_scatter(correction_name(name), zero, indices, ttype, edge=edge, axes=axes))
         else:
             out.append(s)
     return out
@@ -715,28 +726,37 @@ def _plan(
     return plan if plan.sites else None
 
 
-def _gradient_sink(leaf: Any, name: str, summed: tuple, value: Any) -> Any:
-    """The sink of one input's gradient: the sum over samples of the per-sample
-    adjoint for a promoted parameter, else the adjoint plane itself."""
+def _gradient_sink(leaf: Any, name: str, summed: tuple, value: Any, run: Any = None, mask: Any = None) -> Any:
+    """The sink of one input's gradient: the adjoint plane itself, or, for a parameter read from a cell (``summed``) or
+    one that a per-run value reads (``run``, what the run gives it), ONE number stored once into a one-element plane.
+
+    That number is the sum over samples of the per-sample adjoint ``value`` plus ``run``. ``value`` is ``None`` where no
+    sample reads the leaf: a zero plane, or nothing to sum when ``run`` alone reads it. The library makes the sum over
+    samples in its one canonical order, so the number is the same bits as the gradient a runner or a recorded graph
+    reports for the parameter. ``mask``, the termination mask of the primal, takes the terminated samples out of the sum: the
+    one number is stored once, so no sample gates it."""
     ttype = _ir.type_of(leaf)
-    if leaf.field_text("name") in summed:
-        if ttype.shape:
-            raise HawkError(
-                f"the gradient of {leaf.field_text('name')!r} cannot be summed over "
-                f"samples: only a scalar leaf is, and it has shape {ttype.shape}"
-            )
-        reduction = _ir.make_node(
-            "ReduceSamples",
-            _ir.type_of(value),
-            [value],
-            op="sum",
-            contract="auto",
-            key=None,
-            count=None,
-            kept=None,
+    if value is None and run is None:
+        value = _ir.zero_like(leaf.ctx, ttype)
+    if run is None and leaf.field_text("name") not in summed:
+        return _ir.make_node("Assign", ttype, [value], name=name)
+    if ttype.shape:
+        raise HawkError(
+            f"the gradient of {leaf.field_text('name')!r} cannot be summed over "
+            f"samples: only a scalar leaf is, and it has shape {ttype.shape}"
         )
-        return _ir.cells_stored(reduction, name)[0]
-    return _ir.make_node("Assign", ttype, [value], name=name)
+    total = run
+    if value is not None:
+        if mask is not None:
+            value = _ir.make_node("Select", ttype, [mask, _ir.zero_like(leaf.ctx, ttype), value])
+        reduction = _ir.make_node(
+            "ReduceSamples", ttype, [value], op="sum", contract="auto", key=None, count=None, kept=None
+        )
+        total = reduction if run is None else _ir.make("add", (reduction, run))
+    cell = _ir.const(leaf.ctx, 0, _ir.TensorType((), "i32"))
+    return _ir.make_node(
+        "Update", ttype, [total, cell], name=name, op="store", returns_old=False, reduced=None, edge="unchecked", axes=()
+    )
 
 
 def _vjp_param_cells(
@@ -748,8 +768,8 @@ def _vjp_param_cells(
 ) -> Derived:
     """The reverse of a kernel reading parameter cells (see
     :func:`hawk.diff.param_planes`): differentiate the form that reads each
-    cell as a per-sample plane, sum each cell's gradient over every 32
-    samples (``bar_<name>`` rows, ``SampleSum`` sinks), then
+    cell as a per-sample plane, sum each cell's gradient over the samples into
+    the one-element plane ``bar_<name>`` (see :func:`_gradient_sink`), then
     read the cells again in the derived kernel."""
     from .params import demote, promote
 
@@ -764,6 +784,7 @@ def _vjp_param_cells(
         jump=d.jump,
         gradients=d.gradients,
         cotangents=d.cotangents,
+        companions=d.companions,
     )
 
 
@@ -869,7 +890,7 @@ def _jvp(
             )
     jump = jump_of(primal)
     drop_width((), wrt, jump)
-    seq, position = _ir.canonical_nodes(sinks)
+    seq, position = _ir.canonical_nodes(sinks, correction_declarations(primal))
     _refuse_prior_read(seq)
     context = sinks[0].ctx
     inputs = drop_width(_wrt(seq, wrt), None, jump)
@@ -1008,7 +1029,20 @@ def _jvp(
         tangents=dict(name.source),
         counts=appended,
         winner_planes=winner_planes,
+        companions=_tangent_corrections(primal, out, name),
     )
+
+
+def _tangent_corrections(primal: Any, tangent_sinks: Sequence[Any], name: _Namer) -> dict:
+    """``{correction plane: the plane it corrects}`` of the tangent kernel: each correction plane of the primal that has a tangent
+    commit among ``tangent_sinks``, named as that commit and the plane it corrects are."""
+    committed = {s.field_text("name") for s in flat_sinks(tangent_sinks) if _ir.is_accumulate(s)}
+    out = {}
+    for slot in correction_declarations(primal):
+        tangent = name(slot.name)
+        if tangent in committed:
+            out[tangent] = name(slot.companion_of)
+    return out
 
 
 def _tangent_group(group: Any, tangent_scratches: dict, tangent: dict, key, name: _Namer) -> Any:
@@ -1301,7 +1335,7 @@ def _strategy_overrides(
         return {}
     walk = getattr(primal, "walk", None)
     if walk is None:
-        walk = _ir.cells_walk(tuple(getattr(primal, "sinks", primal)))
+        walk = _ir.cells_walk(tuple(getattr(primal, "sinks", primal)), correction_declarations(primal))
     groups = {found.name: found.node for found in _ir.dispatch_groups(walk)}
     out: dict[Any, str] = {}
     for group, chosen in strategy.items():
@@ -1417,8 +1451,7 @@ def _where(test: Any, index: Any) -> Any:
 def _is_run_store(sink: Any) -> bool:
     """Whether ``sink`` stores a value that is one per run (the library's rule) at constant keys: the library stores it once, so
     no lane wins the cell and its tangent is the same store of the tangent."""
-    return (_ir.is_a(sink, "update") and _ir.is_store(sink) and _ir.is_per_run(sink.operands[0])
-            and all(_ir.is_a(index, "const") for index in _indices_of(sink)))
+    return _ir.is_run_store(sink)
 
 
 def _run_contributions(
@@ -1430,7 +1463,7 @@ def _run_contributions(
     carried back through the operations of the value alone (the reductions stop it), and a sum then gives its operand that
     value in every sample: the transpose of a sum over all samples of a run-wide cotangent, where a lane-wise adjoint is
     summed over the lanes. Returns what the run gives each input leaf directly, ``{key of the leaf: its adjoint}``: one
-    value for the run, committed by :func:`_run_gradient_sink`. ``reverse`` holds the reverse pass's own inputs, ``inputs``, ``name``, ``overrides`` and ``exclusive``."""
+    value for the run, committed by :func:`_gradient_sink`. ``reverse`` holds the reverse pass's own inputs, ``inputs``, ``name``, ``overrides`` and ``exclusive``."""
     stores = [sink for sink in sinks if _is_run_store(sink) and _ir.type_of(sink).dtype not in _ir.INT_PLANE_DTYPES]
     if not stores:
         return {}
@@ -1448,27 +1481,6 @@ def _run_contributions(
             child, _ = _ir.reduce_vjp(node, run[key(node)])[0]
             _accumulate(adjoint, key, child, _reduce_to(run[key(node)], child))
     return {key(leaf): run[key(leaf)] for leaf in inputs if run.get(key(leaf)) is not None}
-
-
-def _run_gradient_sink(leaf: Any, name: str, lane: Any, run: Any) -> Any:
-    """The gradient sink of a run-wide input leaf that a per-run value reads: the sum over samples of its per-sample adjoint
-    (when it has one) plus what the run gives it, stored once into a one-cell plane. The caller sums a plane of per-sample
-    gradients, so the one cell is that sum."""
-    ttype = _ir.type_of(leaf)
-    if ttype.shape:
-        raise HawkError(
-            f"the gradient of {leaf.field_text('name')!r} through a value that is one per run cannot be stored once: "
-            f"only a scalar leaf is, and it has shape {ttype.shape}"
-        )
-    total = run
-    if lane is not None:
-        reduction = _ir.make_node(
-            "ReduceSamples", ttype, [lane], op="sum", contract="auto", key=None, count=None, kept=None
-        )
-        total = _ir.make("add", (reduction, run))
-    cell = _ir.const(leaf.ctx, 0, _ir.TensorType((), "i32"))
-    return _ir.make_node("Update", ttype, [total, cell], name=name, op="store", returns_old=False, reduced=None,
-                         edge="unchecked", axes=())
 
 
 def _is_shared_store(sink: Any, appended: dict) -> bool:
@@ -1697,6 +1709,8 @@ class _Namer:
         self.winners: dict = {}
         #: The winner planes the derivative finds itself (:func:`_claims`), which are unsigned like those of an ordered fold's runtime
         self.claimed: set = set()
+        #: ``{correction plane: the plane it corrects}`` of the compensated gradients the derivative commits
+        self.companions: dict = {}
         #: The derivative functions of the called functions this run has derived, so each is written once however many calls
         #: there are (:mod:`hawk.diff.functions`).
         self.derived: dict = {}

@@ -32,13 +32,17 @@ def compiler() -> str:
     return found
 
 
-def cc_shared(artifact, directory: Path) -> Path:
+#: The standard and the warnings, every one an error, of a strict build: what a plain-C user's own build may ask of the text.
+STRICT = ("-std=c11", "-Wall", "-Wextra", "-Werror", "-pedantic")
+
+
+def cc_shared(artifact, directory: Path, strict: bool = False) -> Path:
     """The unit of ``artifact`` (an :class:`~hawk.embedded.EmbeddedArtifact`) compiled into a shared library under ``directory``,
-    without floating-point contraction, so its results are the host build's."""
+    without floating-point contraction, so its results are the host build's; ``strict`` builds it under :data:`STRICT`."""
     library = Path(directory) / f"lib{artifact.name}{_SUFFIX}"
     subprocess.run(
-        [compiler(), "-std=c99", "-O2", "-ffp-contract=off", "-shared", "-fPIC", f"-I{artifact.directory}",
-         str(artifact.c_path), "-lm", "-o", str(library)],
+        [compiler(), *(STRICT if strict else ("-std=c99",)), "-O2", "-ffp-contract=off", "-shared", "-fPIC",
+         f"-I{artifact.directory}", str(artifact.c_path), "-lm", "-o", str(library)],
         check=True, capture_output=True, text=True)
     return library
 
@@ -58,9 +62,10 @@ def planes(rows, n: int, given: dict, real=np.float64) -> dict:
 
 
 def run_c(artifact, directory, n: int, *, base: int = 0, count: int | None = None, uniforms: dict | None = None,
-          **given) -> tuple:
+          strict: bool = False, once: bool = False, **given) -> tuple:
     """Run the exported unit: ``(status, {field: plane})`` after ``<name>_c(args, base, count, n)``. ``given`` maps a field name to
-    its input array; ``uniforms`` maps a uniform's field name to its value."""
+    its input array; ``uniforms`` maps a uniform's field name to its value; ``strict`` builds the unit under :data:`STRICT`. A unit
+    that runs once per run (``once``) is called as ``<name>_c(args)`` over planes of ``n`` cells."""
     rows = artifact.report["interface"]
     single = artifact.report["scalar_mode"] == "float32"
     held = planes(rows, n, given, np.float32 if single else np.float64)
@@ -82,8 +87,11 @@ def run_c(artifact, directory, n: int, *, base: int = 0, count: int | None = Non
             setattr(args, name, held[name].ctypes.data)
         if "length" in row:
             setattr(args, row["length"], held[name].shape[-1])
-    function = getattr(ctypes.CDLL(str(cc_shared(artifact, directory))), f"{artifact.name}_c")
+    function = getattr(ctypes.CDLL(str(cc_shared(artifact, directory, strict))), f"{artifact.name}_c")
     function.restype = ctypes.c_int
+    if once:
+        function.argtypes = [ctypes.c_void_p]
+        return function(ctypes.byref(args)), held
     function.argtypes = [ctypes.c_void_p, ctypes.c_int64, ctypes.c_int64, ctypes.c_int64]
     status = function(ctypes.byref(args), base, n if count is None else count, n)
     return status, held

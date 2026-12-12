@@ -10,10 +10,10 @@ Rows (host; the ``cuda`` arm of a compiled row is marked ``gpu``):
 * **bitwise** — promoted-form results equal the by-value results exactly;
 * **rebind** — changing the cell between two launches of ONE built artifact
   changes the result, no recompile;
-* **vjp** — the gradient with respect to a promoted uniform is one sum per
-  32 samples (plus its ``_comp`` term) whose total equals the
+* **vjp** — the gradient with respect to a promoted uniform is one number in
+  a one-element plane, the sum over the samples, which equals the
   finite-difference ``dJ/dk``; the plain kernel's per-sample gradient,
-  summed the same way, gives the same numbers;
+  summed in the one canonical order, gives the same number;
 * **sidecar** — ``param_planes`` lists the promoted planes (absent on the
   plain kernel); the access class is the plain kernel's;
 * **refusals** — a name clash with an existing plane, an unknown name;
@@ -25,6 +25,7 @@ Rows (host; the ``cuda`` arm of a compiled row is marked ``gpu``):
 
 from __future__ import annotations
 
+import math
 import os
 
 import numpy as np
@@ -160,11 +161,11 @@ def _loss_gradients(bundle, name, k, b):
     }
     if name == "law_pvjp":
         planes.update(k=np.array([k]), b=np.array([b]))
-        # the host library folds the rows into the one cell and makes the compensation plane itself
+        # the library writes the one cell; the plane starts as nothing
         planes.update({n: np.full(1, np.nan) for n in ("bar_k", "bar_b")})
     else:
         planes.update(k=k, b=b)
-    assert {"bar_k", "bar_b"} <= {n for _, n in sc["arg_spec"]}
+    assert {"bar_k", "bar_b"} <= {n for _, n in sc["arg_spec"]} | set(sc.get("source", {}).get("slots", ()))
     _launch(bundle, name, "host", **planes)
     return planes["bar_k"], planes["bar_b"]
 
@@ -181,8 +182,8 @@ def test_vjp_gradient_is_summed_over_the_samples_and_matches_finite_difference(b
     assert abs(gk.sum() - (loss(k + h, b) - loss(k - h, b)) / (2 * h)) < 1e-6
     assert abs(gb.sum() - (loss(k, b + h) - loss(k, b - h)) / (2 * h)) < 1e-6
     pk, pb = _loss_gradients(bundle, "law_vjp", k, b)
-    assert_within(gk, pk.sum(), sum_bound(pk))
-    assert_within(gb, pb.sum(), sum_bound(pb))
+    assert_within(gk, math.fsum(pk), sum_bound(pk))
+    assert_within(gb, math.fsum(pb), sum_bound(pb))
 
 
 def test_a_name_clash_and_an_unknown_name_are_refused():
@@ -368,7 +369,7 @@ def test_per_cell_gradient_is_the_sum_over_the_samples_that_read_the_entry(per_c
             bar_y=np.ones(pick.sum()),
             bar_g=plane_in,
         )
-        want[c] = plane_in.sum()
+        want[c] = math.fsum(plane_in)
     np.testing.assert_allclose(bar, want, rtol=1e-13)
     assert np.all(bar != 0.0)
 

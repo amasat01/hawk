@@ -23,7 +23,7 @@ import math
 
 import numpy as np
 import pytest
-from conftest import sidecar_of
+from conftest import one_cell_outputs, sidecar_of
 
 import hawk
 import hawk.math as m
@@ -105,23 +105,17 @@ def bundle(request, tmp_path_factory, cache_dir):
 TARGETS = ["host", pytest.param("cuda", marks=pytest.mark.gpu)]
 
 
-def _summed(built, kernel) -> set:
-    """The names of the planes a kernel sums over its samples: the targets of the sidecar's ``cells``. The compensation plane
-    beside each is an ``zeroed plane_out`` slot too, but it is nobody's target."""
-    return set(sidecar_of(built, kernel.name).get("cells", {}))
-
-
 def _run(built, kernel, target, values, dtype):
     xp = np
     if target == "cuda":
         import cupy as xp
     bound, outs = {}, {}
-    summed = _summed(built, kernel)
+    one_cell = one_cell_outputs(built, kernel)
     for role, name in kernel.arg_spec:
         if role == "mutable":
             outs[name] = bound[name] = xp.zeros(N, dtype=dtype)
-        elif role == "plane_out" and name in sidecar_of(built, kernel.name)["zeroed_outputs"]:
-            if name in summed:       # the library folds the rows into the one cell and makes the compensation plane itself
+        elif role == "plane_out":
+            if name in one_cell:
                 outs[name] = bound[name] = xp.full(1, np.nan, dtype=dtype)
         elif role == "uniform":
             bound[name] = float(values[name])
@@ -172,7 +166,7 @@ def test_a_promoted_loop_kernel_equals_the_param_kernel_at_every_level(
     want = _run(built, plain, target, point, MODES[mode])
     assert got.keys() == want.keys()
     for n in want:
-        if n in _summed(built, promoted):
+        if n in one_cell_outputs(built, promoted):
             # the promoted gradient is summed over the samples into one cell; the plain one is not
             np.testing.assert_allclose(got[n], _one_cell(want[n]),
                                        rtol=64 * np.finfo(MODES[mode]).eps)
