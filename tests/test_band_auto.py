@@ -1,0 +1,59 @@
+# Copyright 2026 Alessandro Masat
+# SPDX-License-Identifier: Apache-2.0
+
+"""A batch above one wave, whose unit has no persistent entry, runs on a card by the band loop of the automatic step count.
+
+The loop launches the fused entry once per band: the first launch takes 16 steps and each next one the steps the finishing rate
+asks for (``bandK`` of the eagle launch policy). The answer is that of the same kernel run with a fixed number of
+steps per launch: the launches only group the steps.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+import hawk
+import hawk.math as M
+from hawk import Mutable, Param, Scalar, Terminated, Vector
+
+N = 65536
+MODE_BAND = 1
+
+
+def _climb(steps):
+    @hawk.kernel(steps=steps)
+    def climb(terminated: Terminated, y: Mutable[Scalar], x: Vector[2], limit: Param):
+        y = y + M.sin(x[0]) * x[1] + 0.25
+        terminated = y >= limit
+
+    return climb
+
+
+def _inputs():
+    import cupy as cp
+
+    x = np.random.default_rng(3).uniform(0.1, 1.0, (2, N))
+    return cp.asarray(x), cp.zeros(N)
+
+
+@pytest.mark.gpu
+def test_on_a_card_an_automatic_batch_above_a_wave_with_no_persistent_entry_is_run_by_the_band_loop():
+    x, y = _inputs()
+    report = hawk.simulate(_climb("auto"), max_steps=400, y=y, x=x, limit=40.0).report
+    assert report.mode == MODE_BAND and report.finished == N and report.done, report
+    assert report.launches > 1 and sum(report.launches_by_k.values()) == report.launches, report
+
+
+@pytest.mark.gpu
+def test_on_a_card_the_band_loop_answers_as_the_fixed_step_runs_do():
+    """The fused body of 16 steps is the one the band loop launches, so a run of fixed 16 steps equals it bit for bit; the
+    run stepped once per launch compiles the sum into a different fused multiply-add and stays within a rounding of it."""
+    import cupy as cp
+
+    answers = {}
+    for steps in ("auto", 16, 1):
+        x, y = _inputs()
+        answers[steps] = cp.asnumpy(hawk.simulate(_climb(steps), max_steps=400, y=y, x=x, limit=40.0).y)
+    np.testing.assert_array_equal(answers["auto"], answers[16])
+    np.testing.assert_allclose(answers["auto"], answers[1], rtol=1e-12, atol=0)
