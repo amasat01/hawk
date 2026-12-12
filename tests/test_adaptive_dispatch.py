@@ -172,22 +172,83 @@ def test_a_runner_over_a_kernel_with_no_automatic_group_builds_nothing_more(tmp_
 
 # the rows that need a card to prefer the split form (Linux lane: `-m gpu` on a machine with a device)
 
-def _skewed(rng, share):
-    """Classes of which the share ``share`` are the heavy branch 1."""
-    return np.where(rng.random(N) < share, 1, 0).astype(np.int32)
+def _skewed(rng, share, n=N):
+    """``n`` classes of which the share ``share`` are the heavy branch 1."""
+    return np.where(rng.random(n) < share, 1, 0).astype(np.int32)
+
+
+ENTER_GAIN = 1.15   # eagle/policy/Dispatch.h: the predicted gain above which a run splits
+LEAVE_GAIN = 1.05   # ... and below which a split run is fused again
+HEAVY_ROUNDS = 160  # the heavy branch's work, so that its share of a fused launch outweighs a split's launches
+BIG_N = 65536
+
+
+@hawk.kernel(steps=1)
+def grow_heavy(k: Index, bs: Vector[K], limit: Param, terminated: Terminated, y: Mutable[Scalar]):
+    total = y + M.dispatch(k, [bs[0], _heavy(bs[1], HEAVY_ROUNDS), bs[2] * 3.0], strategy="auto")
+    y = total
+    terminated = total >= limit
+
+
+def _on_card(model, classes, limit, max_steps, **options):
+    """``model`` run on the card over ``classes`` (branch 0 and 1 only) with the branch values of the other rows."""
+    import cupy as cp
+
+    n = classes.size
+    bs = np.random.default_rng(5).uniform(0.5, 2.0, (K, n))
+    return hawk.simulate(model, max_steps=max_steps, k=cp.asarray(classes), bs=cp.asarray(bs), limit=limit, y=cp.zeros(n),
+                         **options)
+
+
+def _planes_equal(left, right):
+    import cupy as cp
+
+    np.testing.assert_array_equal(cp.asnumpy(left.y), cp.asnumpy(right.y))
 
 
 @pytest.mark.gpu
-def test_on_a_card_a_skewed_mix_is_split_and_its_planes_equal_the_switch_run_bit_for_bit():
-    import cupy as cp
+def test_on_a_card_a_forced_split_equals_the_forced_switch_run_bit_for_bit():
+    classes = _skewed(np.random.default_rng(1), 0.5)
+    split = _on_card(grow, classes, 20.0, 200, dispatch="segmented")
+    fixed = _on_card(grow, classes, 20.0, 200, dispatch="switch")
+    assert split.report.dispatch is None and split.report.class_sorts == 0   # a stated strategy is not the library's decision
+    _planes_equal(split, fixed)
 
+
+@pytest.mark.gpu
+def test_on_a_card_an_automatic_group_enters_the_split_while_the_heavy_class_is_live():
+    """The limit is out of reach, so both classes stay live at every look and the predicted gain is that of a live mix."""
+    classes = _skewed(np.random.default_rng(1), 0.5, BIG_N)
+    auto = _on_card(grow_heavy, classes, 1.0e9, 40)
+    fixed = _on_card(grow_heavy, classes, 1.0e9, 40, dispatch="switch")
+    (policy, mix, gain), = auto.report.dispatch.values()
+    shown = f"policy {policy}, mix {mix}, gain {gain:.3f}, steps {auto.report.steps}, class_sorts {auto.report.class_sorts}"
+    assert policy == "segmented" and auto.report.class_sorts > 0, shown
+    assert mix[1] > 0 and gain > ENTER_GAIN, shown
+    _planes_equal(auto, fixed)
+
+
+@pytest.mark.gpu
+def test_on_a_card_a_split_run_whose_heavy_class_finishes_goes_back_to_the_switch_run():
+    """The heavy class reaches the limit within the first 16 steps: the run entered the split at its first look, and at the
+    last look no heavy sample is live, so the predicted gain is below the leave threshold. The report carries no count of
+    the switches back, so the one switch is not asserted here."""
+    classes = _skewed(np.random.default_rng(1), 0.5, BIG_N)
+    auto = _on_card(grow_heavy, classes, 20.0, 40)
+    fixed = _on_card(grow_heavy, classes, 20.0, 40, dispatch="switch")
+    (policy, mix, gain), = auto.report.dispatch.values()
+    shown = f"policy {policy}, mix {mix}, gain {gain:.3f}, steps {auto.report.steps}, class_sorts {auto.report.class_sorts}"
+    assert auto.report.class_sorts > 0, shown
+    assert policy == "switch" and mix[1] == 0 and gain < LEAVE_GAIN, shown
+    _planes_equal(auto, fixed)
+
+
+@pytest.mark.gpu
+def test_on_a_card_a_mix_of_three_percent_heavy_samples_stays_fused_and_sorts_nothing():
     classes = _skewed(np.random.default_rng(1), 0.03)
-    split = hawk.simulate(grow, max_steps=200, k=cp.asarray(classes), bs=cp.asarray(BRANCH), limit=20.0, y=cp.zeros(N))
-    fixed = hawk.simulate(grow, max_steps=200, dispatch="switch", k=cp.asarray(classes), bs=cp.asarray(BRANCH), limit=20.0,
-                          y=cp.zeros(N))
-    (policy, mix, gain), = split.report.dispatch.values()
-    assert policy == "segmented" and gain > 1.0 and split.report.class_sorts > 0
-    np.testing.assert_array_equal(cp.asnumpy(split.y), cp.asnumpy(fixed.y))
+    result = _on_card(grow, classes, 20.0, 200)
+    (policy, mix, gain), = result.report.dispatch.values()
+    assert policy == "switch" and result.report.class_sorts == 0, f"policy {policy}, mix {mix}, gain {gain:.3f}"
 
 
 @pytest.mark.gpu
@@ -197,19 +258,3 @@ def test_on_a_card_a_uniform_mix_stays_fused_and_sorts_nothing():
     result = hawk.simulate(grow, max_steps=200, k=cp.asarray(CLASSES), bs=cp.asarray(BRANCH), limit=20.0, y=cp.zeros(N))
     (policy, mix, gain), = result.report.dispatch.values()
     assert policy == "switch" and result.report.class_sorts == 0
-
-
-@pytest.mark.gpu
-def test_on_a_card_a_mix_that_changes_mid_run_switches_once_to_fused():
-    """The heavy samples stop early, so the live mix at a later look is uniform and the split is left for good."""
-    import cupy as cp
-
-    classes = _skewed(np.random.default_rng(2), 0.03)
-    bs = BRANCH.copy()
-    bs[1] *= 40.0                       # the heavy branch adds the most per step: its samples reach the limit first
-    split = hawk.simulate(grow, max_steps=400, k=cp.asarray(classes), bs=cp.asarray(bs), limit=20.0, y=cp.zeros(N))
-    fixed = hawk.simulate(grow, max_steps=400, dispatch="switch", k=cp.asarray(classes), bs=cp.asarray(bs), limit=20.0,
-                          y=cp.zeros(N))
-    (policy, mix, gain), = split.report.dispatch.values()
-    assert policy == "switch" and split.report.class_sorts > 0
-    np.testing.assert_array_equal(cp.asnumpy(split.y), cp.asnumpy(fixed.y))
