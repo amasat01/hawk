@@ -16,6 +16,7 @@ import pytest
 import hawk
 import hawk.math as M
 from hawk import Mutable, Param, Scalar, Terminated, Vector
+from hawk.artifact import build_bundle
 
 N = 65536
 MODE_BAND = 1
@@ -57,3 +58,21 @@ def test_on_a_card_the_band_loop_answers_as_the_fixed_step_runs_do():
         answers[steps] = cp.asnumpy(hawk.simulate(_climb(steps), max_steps=400, y=y, x=x, limit=40.0).y)
     np.testing.assert_array_equal(answers["auto"], answers[16])
     np.testing.assert_allclose(answers["auto"], answers[1], rtol=1e-12, atol=0)
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("parts", [2, 3])
+def test_on_a_card_a_plan_of_partitions_is_paced_band_by_band_and_answers_as_the_plan_of_one(parts, tmp_path, cache_dir):
+    import cupy as cp
+
+    kernel = _climb("auto")
+    bundle = build_bundle([kernel], tmp_path, targets=("cuda",), cache_dir=cache_dir)
+    loaded = hawk.load(bundle.directory, kernel.name)
+    answers, reports = {}, {}
+    for count in (1, parts):
+        x, y = _inputs()
+        plan = hawk.plan(loaded, hawk.DeviceKernel, npartitions=count)
+        result = hawk.simulate(plan, max_steps=400, y=y, x=x, limit=40.0)
+        answers[count], reports[count] = cp.asnumpy(result.y), result.report
+    assert reports[parts].mode == MODE_BAND and reports[parts].finished == N and reports[parts].done, reports[parts]
+    np.testing.assert_array_equal(answers[parts], answers[1])
