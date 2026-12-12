@@ -9,10 +9,11 @@ from __future__ import annotations
 import numpy as np
 import pytest
 from _own_views import OwnViews
+from conftest import Place
 
 import hawk
 from hawk import HawkError, Index, Mutable, Param, Scalar, Table, UInt32, Vector
-from hawk.math import where
+from hawk.math import dispatch, int32, where
 
 N = 9
 RNG = np.random.default_rng(7)
@@ -698,3 +699,112 @@ def test_launches_that_share_a_sample_major_array_share_its_plane(place, shape):
 def _host(array):
     """``array``, NumPy's or CuPy's, as a NumPy array; ``asnumpy`` waits for the card."""
     return array.get() if hasattr(array, "get") else np.asarray(array)
+
+
+# 10. a kernel with a dispatch group or a whole-run sum in a recorded graph
+
+STRATEGIES = ("switch", "predicated", "segmented", "auto")
+SELECTOR = np.arange(N) % 3 * 1.0                                 # the arm each sample takes: 2 x, x * x, x + 1
+ARMS = (lambda x: 2.0 * x, lambda x: x * x, lambda x: x + 1.0)
+ARM_SLOPES = (lambda x: np.full_like(x, 2.0), lambda x: 2.0 * x, lambda x: np.ones_like(x))
+FORWARD_RTOL = 1e-14
+
+
+def _picker(strategy: str):
+    """The kernel of one three-armed dispatch under ``strategy``."""
+    @hawk.kernel
+    def pick(x: Scalar, k: Scalar, y: Mutable[Scalar]):
+        y = dispatch(int32(k), [x * 2.0, x * x, x + 1.0], strategy=strategy)
+
+    return pick
+
+
+def _picker_graph(strategy: str):
+    """A builder of the recorded graph of one launch of ``_picker(strategy)``, with the vjp the reverse needs."""
+    pick = _picker(strategy)
+
+    @hawk.Graph.builder
+    def program(x, k, y) -> hawk.Graph:
+        g = hawk.Graph(record=True)
+        pick(x, k, y=y)
+        return g
+
+    return program
+
+
+def _replays_like_the_unrecorded_graph(place, strategy: str) -> None:
+    """A graph of ``record=True`` and the plain graph store the closed form of the arms, at the first replay and the second."""
+    x, k = place.array(X - 2.0), place.array(SELECTOR)
+    wanted = np.array([ARMS[int(a)](v) for a, v in zip(SELECTOR, X - 2.0)])
+    for record in (False, True):                                   # the recorded graph carries no vjp: it only replays
+        y = place.zeros(N)
+        bound = hawk.deploy(_picker(strategy)).bind(x=x, k=k, y=y)
+        graph = hawk.Graph(record=record).add(bound, name="pick").build()
+        graph.launch()
+        np.testing.assert_allclose(place.host(y), wanted, rtol=FORWARD_RTOL)
+        y[...] = 0.0
+        graph.launch()                                             # a second replay stores the same values
+        np.testing.assert_allclose(place.host(y), wanted, rtol=FORWARD_RTOL)
+
+
+@pytest.mark.parametrize("strategy", ("switch", "predicated", "auto"))
+def test_a_recorded_graph_over_a_dispatch_group_replays_to_the_values_of_the_unrecorded_graph(place, strategy):
+    _replays_like_the_unrecorded_graph(place, strategy)
+
+
+def test_a_recorded_graph_over_a_segmented_dispatch_group_replays_on_the_host():
+    _replays_like_the_unrecorded_graph(Place(np), "segmented")
+
+
+@pytest.mark.parametrize("strategy", ("switch", "predicated", "auto"))
+def test_the_gradient_through_a_dispatch_group_is_the_slope_of_the_arm_each_sample_takes(place, strategy):
+    x0 = X - 2.0
+    x, k, y = place.array(x0), place.array(SELECTOR), place.zeros(N)
+    graph = _picker_graph(strategy)(x, k, y)
+    graph()
+    gradients = hawk.reverse(graph.record, {"y": place.array(np.ones(N))})
+    slopes = np.array([ARM_SLOPES[int(a)](np.array([v]))[0] for a, v in zip(SELECTOR, x0)])
+    np.testing.assert_allclose(place.host(gradients["x"]), slopes, rtol=RTOL)
+
+    def forward():
+        graph()
+        return float(y.sum())
+
+    for index in range(N):                                         # the arm is chosen by k, which the step leaves alone
+        np.testing.assert_allclose(float(gradients["x"][index]), central(forward, x, index), rtol=1e-6)
+
+
+def test_the_gradient_through_a_segmented_dispatch_group_is_refused_by_name():
+    x, k, y = X - 2.0, SELECTOR.copy(), np.zeros(N)
+    with pytest.raises(HawkError, match=r"derived kernel pick: a set over a kernel that lowers to \d+ units"):
+        _picker_graph("segmented")(x, k, y)()
+
+
+@hawk.kernel
+def square_sum(x: Scalar, total: Mutable[Scalar]):
+    total = hawk.sum(x * x)
+
+
+@hawk.Graph.builder
+def whole_run_sum(x, total) -> hawk.Graph:
+    g = hawk.Graph(record=True)
+    square_sum(x, total=total)
+    return g
+
+
+def test_the_gradient_of_a_whole_run_sum_in_a_recorded_graph_is_the_closed_form_on_the_host():
+    place = Place(np)
+    x, total = place.array(X - 2.0), place.zeros(1)
+    graph = whole_run_sum(x, total)
+    graph()
+    np.testing.assert_allclose(place.host(total), [np.sum((X - 2.0) ** 2)], rtol=1e-14)
+    seed = 3.0
+    gradients = hawk.reverse(graph.record, {"total": place.array(np.full(1, seed))})
+    np.testing.assert_allclose(place.host(gradients["x"]), 2.0 * seed * (X - 2.0), rtol=RTOL)
+
+    def forward():
+        graph()
+        return seed * float(total[0])
+
+    for index in (0, 4, N - 1):
+        np.testing.assert_allclose(float(gradients["x"][index]), central(forward, x, index), rtol=1e-6)

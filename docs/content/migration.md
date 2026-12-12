@@ -114,6 +114,7 @@ script written against the old package can be moved line by line.
 | Old call | hawk call | Note |
 |---|---|---|
 | `eagle.fft.c2c`, `r2c`, `c2r` | `hawk.fft.c2c`, `r2c`, `c2r` | |
+| `eagle.fft.jvp(node, tangent, out)`, `eagle.fft.vjp(node, cotangent, out)` | `hawk.diff.jvp(builder)`, `hawk.diff.vjp(builder)` over a recorded program that holds the transform | `hawk.fft` has no `jvp` or `vjp`; the transform is differentiated with the program, and `hawk.fft.c2c(x, adjoint=True)` is the transpose of one call |
 | `eagle.gemm.plan.matmul_step` | `hawk.matmul` | |
 | the numerics package's functions in kernels | `hawk.math` | the same vocabulary, written in the kernel |
 

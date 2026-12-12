@@ -279,7 +279,8 @@ def test_the_forward_derivative_of_a_builder_runs_the_lane_set(target, cache_dir
 
 
 #: The door's refusal of a launch over a lane set in a recorded graph.
-GRAPH_REFUSAL = r"eg_record_end: launch 0 \(unit '_square'\): .*index-set or active-set unit is not written in EG_RECORD_DIFF"
+GRAPH_REFUSAL = (r"eg_record_end: launch 0 \(unit '_square'\): (an index set|an active set) is not written in EG_RECORD_DIFF "
+                 r"\(its live count is not kept by the tape\); launch the unit outside the recorded graph")
 
 
 @pytest.mark.parametrize("target", TARGETS)
