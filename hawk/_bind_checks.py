@@ -74,7 +74,7 @@ def _n_from(arg_spec, arrays: dict, arg_shapes: dict | None = None,
         # the NATIVE trailing extent: a sample-major (L, w) plane's count is
         # its leading axis, never its width
         width = int((arg_shapes or {}).get(name) or 1)
-        mv = describe(value)
+        mv = describe(value, name)
         kind = choice.of(name, mv, width)
         if kind in ("ambiguous", "conflict"):
             raise HawkError("hawk.runtime.run: " + layout_refusal(
@@ -179,7 +179,7 @@ def _check_plane_arg(role: str, name: str, value, arg_dtypes: dict,
             f"{type(value).__name__}, a plain buffer — wrap it in numpy.asarray({name}, ...)"
         )
         return
-    mv = describe(value)
+    mv = describe(value, name)
 
     expect_dtype = arg_dtypes.get(name)
     if expect_dtype is not None and not _dtype_matches(mv, expect_dtype):

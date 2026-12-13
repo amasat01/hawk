@@ -109,7 +109,8 @@ class _Door:
         self.asked = []
 
     def array_layout(self, array):
-        return {"shape": array.shape, "dtype": (2, 64, 1)}
+        """The shape as a door reads it: through the array's DLPack export, never its attributes."""
+        return {"shape": np.from_dlpack(array).shape, "dtype": (2, 64, 1)}
 
     def plane_wrap(self, array, stream=None):
         return "source"

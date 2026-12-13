@@ -539,7 +539,10 @@ class GraphPipeline:
         description, names = self._described()
         nodes, labels = description["nodes"], self._labels()
         recording = bool(description["flags"] & _aerie.EG_DESCRIBE_RECORDING)
-        heading = f"hawk.Graph  {len(self._launches)} launches · {len(nodes)} nodes"
+        host_steps = sum(node["kind"] == _aerie.EG_GNODE_HOST for node in nodes)    # a host step is no launch: it is counted by itself
+        heading = f"hawk.Graph  {len(self._launches)} launches"
+        heading += f" · {host_steps} host steps" if host_steps else ""
+        heading += f" · {len(nodes)} nodes"
         if recording:
             heading += " · not built yet: the levels (the schedule) and the replay come with build()"
         else:

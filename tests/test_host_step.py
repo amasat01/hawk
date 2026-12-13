@@ -78,6 +78,14 @@ def test_a_step_that_writes_its_mutable_argument_in_place_gives_the_closed_form(
     np.testing.assert_array_equal(y, 2.0 * (X + 1.0))
 
 
+def test_a_graph_text_counts_host_steps_apart_from_launches():
+    x, y = X.copy(), np.zeros(N)
+    only_a_step = graph_of(double(x=x, y=y))
+    assert str(only_a_step).splitlines()[0] == "hawk.Graph  0 launches · 1 host steps · 1 nodes · 1 levels"
+    both = hawk.Graph().add(double(x=x, y=y)).add(hawk.deploy(square).bind(y=y, z=np.zeros(N)))
+    assert str(both).splitlines()[0].startswith("hawk.Graph  1 launches · 1 host steps · 2 nodes")
+
+
 @pytest.mark.gpu
 def test_a_device_graph_records_over_arrays_no_launch_holds():
     """A host step's arrays, a guard's cell and a loop's limit are the graph's alone: it builds over them and runs."""

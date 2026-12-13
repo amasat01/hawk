@@ -8,6 +8,8 @@ An ordered scatter's device walk (shared bins, a warp per 32 rows) has the bits 
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 import pytest
 from _team_stages import run_staged
@@ -70,6 +72,37 @@ def test_ordered_sum_is_the_numpy_tree_bitwise_and_replays(tmp_path, cache_dir, 
     runs = [_exec(bundle, "total", target, {"x": x, "out": np.zeros(1)}, "out") for _ in range(3)]
     assert runs[0].tobytes() == runs[1].tobytes() == runs[2].tobytes()
     assert runs[0][0] == tree_sum(x)
+
+
+@kernel
+def total_ordered(x: Scalar, t: Mutable[Scalar]):
+    t = hawk.sum(x, contract="ordered")
+
+
+@kernel
+def total_default(x: Scalar, t: Mutable[Scalar]):
+    t = hawk.sum(x)
+
+
+@kernel
+def total_compensated(x: Scalar, t: Mutable[Scalar]):
+    t = hawk.sum(x, contract="compensated")
+
+
+def test_a_sum_of_every_sample_stored_to_a_cell_is_one_compensated_sum_whichever_contract_is_stated():
+    """The reference is ``math.fsum``, the exact sum: a compensated sum of n values is within one rounding of it plus
+    ``(n u)^2 sum|x|`` (Ogita, Rump, Oishi); the three spellings build the same bits."""
+    n = 5000
+    rng = np.random.default_rng(20261207)
+    x = rng.normal(size=n) * 10.0 ** rng.integers(-8, 8, n)
+    bound = np.finfo(float).eps * abs(math.fsum(x)) + (n * np.finfo(float).eps) ** 2 * np.abs(x).sum()
+    cells = []
+    for k in (total_default, total_compensated, total_ordered):
+        cell = np.zeros(1)
+        hawk.deploy(k).bind(x=x.copy(), t=cell).launch()
+        cells.append(cell[0])
+    assert cells[0] == cells[1] == cells[2]
+    assert abs(cells[0] - math.fsum(x)) <= bound
 
 
 def _omp_threads(count):

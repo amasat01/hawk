@@ -118,14 +118,40 @@ class _Unwaited:
         return self._exported.__dlpack_device__()
 
 
-def _own(array):
-    """``array`` as a door call of hawk's takes it (:class:`_Unwaited` for a plane hawk exports)."""
-    return _Unwaited(array) if isinstance(array, _Exported) else array
+class _Checked:
+    """An array of another library as a door call takes it: its ``__dlpack__`` must return a DLPack capsule, else the refusal
+    names the array's type and what came back (the door states only that no capsule came)."""
+
+    def __init__(self, array, name) -> None:
+        """Stand for ``array``, bound as argument ``name`` (``None``: not an argument of a call)."""
+        self._array = array
+        self._name = name
+
+    def __dlpack__(self, **kwargs):
+        """The exporter's capsule, refused by name when it is not one."""
+        capsule = self._array.__dlpack__(**kwargs)
+        if type(capsule).__name__ != "PyCapsule":
+            where = "an array" if self._name is None else f"argument {self._name!r}"
+            raise HawkError(f"{where}: {type(self._array).__name__}.__dlpack__ returned a {type(capsule).__name__}, "
+                            "not a DLPack capsule")
+        return capsule
+
+    def __dlpack_device__(self) -> tuple:
+        """The DLPack ``(type, id)`` the exporter states."""
+        return self._array.__dlpack_device__()
 
 
-def layout(door, array) -> dict:
+def _own(array, name=None):
+    """``array`` as a door call of hawk's takes it (:class:`_Unwaited` for a plane hawk exports, :class:`_Checked` for another
+    library's array); ``name`` is the argument it is bound as, for a refusal."""
+    if isinstance(array, _Exported):
+        return _Unwaited(array)
+    return _Checked(array, name) if hasattr(array, "__dlpack__") else array
+
+
+def layout(door, array, name=None) -> dict:
     """What the DLPack tensor of ``array`` states, as ``door`` reads it; no value is read, so nothing is waited for."""
-    return door.array_layout(_own(array))
+    return door.array_layout(_own(array, name))
 
 
 def unmarked(value):

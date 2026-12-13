@@ -136,10 +136,10 @@ def is_ndarray(value) -> bool:
     return numpy is not None and isinstance(value, numpy.ndarray)
 
 
-def describe(value):
+def describe(value, name=None):
     """The shape, dtype and flags of ``value``: its ``memoryview`` for a NumPy array (or a plain buffer, which the checks refuse
     by name), else what the host library reads from the DLPack tensor of an array of another library, whether or not it also
-    exports a buffer (:class:`_Described`)."""
+    exports a buffer (:class:`_Described`). ``name`` is the argument ``value`` is bound as, which a refusal of its DLPack names."""
     if is_ndarray(value) or not hasattr(value, "__dlpack__"):
         try:
             return memoryview(value)
@@ -148,7 +148,7 @@ def describe(value):
     from . import _place, backends  # _place reads this module's layout marker
     from .targets import host_target
 
-    return _Described(_place.layout(backends.serving(host_target().id).runtime_door(), value))
+    return _Described(_place.layout(backends.serving(host_target().id).runtime_door(), value, name))
 
 
 def _is_single(shape: tuple, width: int) -> bool:

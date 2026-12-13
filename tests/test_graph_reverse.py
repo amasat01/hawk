@@ -13,6 +13,7 @@ from conftest import Place
 
 import hawk
 from hawk import HawkError, Index, Mutable, Param, Scalar, Table, UInt32, Vector
+from hawk.diff import param_planes
 from hawk.math import dispatch, int32, where
 
 N = 9
@@ -208,6 +209,31 @@ def test_a_parameter_and_an_array_are_asked_in_one_call_and_an_integer_value_is_
     graph()
     assert sorted(hawk.reverse(graph.record, seed)) == ["a", "x"]             # n, bound by number and integer, has none
     assert hawk.reverse(graph.record, seed, wrt="n") == {}
+
+
+def test_wrt_naming_a_parameter_bound_as_a_one_cell_plane_has_its_gradient_as_a_cell():
+    plane = np.array([PARAMETER])
+    promoted = param_planes(scaled)
+    graph = hawk.Graph(record=True).add(hawk.deploy(promoted, reverse=True).bind(x=X.copy(), a=plane, y=np.zeros(N)), name="s").build()
+    graph.launch()
+    want = np.sum(SEED * X * X)
+    only = hawk.reverse(graph.record, {"s.y": SEED}, wrt="a")
+    assert sorted(only) == ["a"]
+    assert only["a"].shape == (1,)
+    np.testing.assert_allclose(only["a"], want, rtol=RTOL)
+    both = hawk.reverse(graph.record, {"s.y": SEED}, wrt=["a", "x"])
+    np.testing.assert_allclose(both["x"], 2.0 * PARAMETER * X * SEED, rtol=RTOL)
+
+
+@hawk.kernel
+def accumulate(x: Scalar, y: Mutable[Scalar]):
+    y = y + x
+
+
+def test_a_kernel_that_reads_a_plane_before_assigning_it_is_refused_at_deploy_by_the_planes_name():
+    with pytest.raises(HawkError, match="'y' is read before it is assigned"):
+        hawk.deploy(accumulate, reverse=True)
+    assert hawk.deploy(accumulate) is not None                               # the forward build is not refused
 
 
 @hawk.kernel

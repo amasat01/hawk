@@ -287,6 +287,17 @@ def test_an_array_that_exports_dlpack_without_the_buffer_protocol_runs_a_kernel(
                n_samples=N)
 
 
+@pytest.mark.parametrize("returned", [None, 5, "capsule"])
+def test_an_exporter_whose_dlpack_is_not_a_capsule_is_refused_naming_the_argument_and_what_it_returned(built, returned):
+    class NotACapsule(_DlpackOnly):
+        def __dlpack__(self, **kwargs):
+            return returned
+
+    kernel = _diagnostic(built)
+    with pytest.raises(HawkError, match=rf"argument 'x': NotACapsule.__dlpack__ returned a {type(returned).__name__}, not a DLPack capsule"):
+        rt.run(kernel, x=NotACapsule(np.arange(N, dtype=float)), terminated=np.zeros(N, dtype=bool), y=np.zeros(N), n_samples=N)
+
+
 def test_an_array_that_exports_dlpack_without_a_buffer_and_needs_a_view_is_refused_by_name(built):
     """No array library to transpose it with: a sample-major plane that needs its transpose is refused, naming the
     argument, the shape to pass and numpy.asarray as the way out."""
