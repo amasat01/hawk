@@ -54,7 +54,7 @@ def test_a_lane_set_reads_the_map_prologue_without_a_mask():
 def _exports_block(kernel, root) -> str:
     """The exports block the library states in the text of a set of the one unit of ``kernel``: from its comment line to the
     closing of its sizes. ``root`` is the folder the library keeps what it finds out about the machine in."""
-    _, unit, _, _ = B._emitted(kernel, kernel.name, "float64", None, ("host",), "", "", default_settings(), {}, "", None, root,
+    _, unit, _, _ = B._emitted(kernel, kernel.name, "float64", None, ("host",), "", "", default_settings(), {}, "", root,
                                exports_block=False)
     text = backends.serving("host").set_text([unit["meta"]])
     start = text.index("// The self-check exports")

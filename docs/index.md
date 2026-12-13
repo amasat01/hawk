@@ -57,7 +57,7 @@ which plane it fills (`Scalar` a per-sample input, `Param` a uniform
 constant, `Mutable[...]` an output plane; defined in full in the first
 tutorial, next), plus an ordinary arithmetic body.
 `hawk.build` compiles it for host and device in one call —
-`pip install raptor-hawk` (the CPU route; for a GPU add the `[cuda]` extra and `[cuda12]` or `[cuda13]`, see the
+`pip install raptor-hawk` (the CPU route; for a GPU add the `[cuda12]` or `[cuda13]` extra, see the
 [full install guide](content/installation)) is all it takes to try it.
 
 ::::{grid} 2
@@ -164,6 +164,8 @@ content/howto_gemm
 content/howto_fft
 content/howto_threading
 content/howto_several_devices
+content/howto_build_cache
+content/howto_host_compiler
 content/determinism
 ```
 

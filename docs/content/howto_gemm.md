@@ -1,83 +1,45 @@
-# Matrix products in a graph
+# Matrix products
 
-`hawk.gemm` runs a matrix product (`out = op(a) @ op(b)`) as cuBLAS work that is legal inside a CUDA graph capture, with a plain host path for the CPU. Use it when a product has to sit between your kernels in a replayed graph.
+`hawk.matmul` computes a matrix product `op(a) @ op(b)` of two row-major planes, on the host or the device, eagerly or as a step of a graph between your kernels.
 
-## One product, on the host or the device
-
-`matmul_step` builds one step. Operands are row-major `hawk.Array`s; `transpose_a`, `transpose_b` and `transpose_out` are flags of the product, so an orientation costs nothing.
+## One product
 
 ```python
 import numpy as np
-from hawk import arrays
-from hawk.matmul plan import matmul_step
+import hawk
 
 a = np.random.default_rng(0).standard_normal((3, 4))
 b = np.random.default_rng(1).standard_normal((4, 5))
-bufs = {"a": arrays.asarray(a), "b": arrays.asarray(b), "c": arrays.zeros((3, 5), "float64")}
-
-matmul_step("c", a="a", b="b", out="c").run(bufs, "host")
-c = np.asarray(bufs["c"])           # equals a @ b
+c = hawk.matmul(a, b)                        # equals a @ b
 ```
 
-`run(bufs, "device")` enqueues the same product on cuBLAS, on hawk's current stream. The host path takes float32 or float64.
-
-## Capture it
-
-A captured product is float32 only. cuBLAS makes its handle on first use, which allocates, so the handle is made and warmed outside the capture and only `sgemm` runs inside it. `sgemm_params_for_arrays` reads the layout off your three arrays.
+`transpose_a=True` and `transpose_b=True` read the operand as its transpose (the planes are stored as given, so an orientation costs nothing). `out=` passes your plane instead of a new one, and `accumulate=True` adds the product to `out` instead of replacing it:
 
 ```python
-from hawk import cuda
-from hawk.gemm import CublasCaptureHandle, sgemm_params_for_arrays
-
-a = arrays.asarray(a.astype("float32"), device="cuda:0")
-b = arrays.asarray(b.astype("float32"), device="cuda:0")
-out = arrays.zeros((3, 5), "float32", "cuda:0")
-operands = {"a": a, "b": b, "out": out}
-
-stream = cuda.Stream(non_blocking=True)
-handle = CublasCaptureHandle(stream.ptr())
-params = sgemm_params_for_arrays(a, b, out)
-try:
-    handle.warm(params, operands)            # once per shape, before the capture
-    out.fill(0.0, stream.ptr())              # warm() wrote `out`: clear it
-    cap = cuda.StreamCapturer(stream.ptr())
-    cap.begin()
-    try:
-        handle.sgemm(params, operands)       # recorded, not run
-    finally:
-        captured = cap.end()
-    launcher = cuda.Graph.from_captured(captured).launcher()
-    launcher.stream(stream.ptr())
-    launcher.launch()                        # replay as often as you like
-    launcher.synchronize()
-finally:
-    handle.destroy()
+out = np.ones((3, 5))
+hawk.matmul(a, b, out=out, accumulate=True)  # out += a @ b
 ```
 
-Rules that matter:
+The planes' shapes and dtype are checked by the library, and its reason for a refusal is shown as given.
 
-- `alpha` and `beta` are baked into the recorded node: change them and you record again.
-- Destroy the graph first, then the handle, then the memory pool. The handle must outlive the graph.
-- A float64 operand is refused by name (`GemmMappingUnavailable`), as is a shape one `Sgemm` cannot address. No cuBLAS means `GemmCaptureUnavailable`; nothing falls back silently.
+## In a graph
 
-## From a contraction to a plan
-
-If a producer hands you a recognised contraction (a `RecognizedContraction` record), `lower_dense_gemm(record, direction="forward"|"adjoint", dtype=...)` builds the steps and the buffers it needs (`plan.required`). Call the plan with `plan("host" | "device", buffers)`. To capture it, `captured_gemm_calls(plan, buffers, operand_class="gemm")` gives one `SgemmParams` and operand map per step, ready for `handle.sgemm`. The `"gemv"` class and non-float32 buffers are refused for capture.
-
-## Opt a kernel in
-
-A hawk kernel that is one dense two-operand contraction (a sum over one loop of `w.at(...) * f.at(...)`, one output per lane) can run as this product instead of its own loop. Build it under hawk's policy:
+Inside a graph builder `hawk.matmul` is recorded as a node, so the product sits between your kernels in a replayed graph (and in a captured one on a device):
 
 ```python
-from hawk.emit import policy
+def build(a, b):
+    g = hawk.Graph()
+    g.c = hawk.matmul(a, b)
+    return g
 
-with policy.using(contraction="gemm"):
-    plan = hawk.deploy(contract)
-plan.run(w=w, f=f, y=y)          # one GEMM, written straight into the lane plane y
+g = hawk.Graph.builder(build)(a, b)
+g.launch()
+a += 1.0                                     # a replay reads the planes as they are then
+g.launch()
 ```
 
-It routes on the GPU; the host keeps the direct kernel (the host product is plain loops, several times slower). `run`, `bind` and graphs take the plan as before. On the GPU the values are within a few ulp of the kernel's loop (cuBLAS sums in its own order), not the same bits, so nothing changes unless you opt in; two runs on one device and one library build give the same bits. A kernel the route does not fit (two outputs, a transformed term, lanes that are not the product in row-major order) runs its own loop.
+## A kernel that is a product
+
+A kernel that is one dense two-operand contraction (a sum over one loop of `w.at(...) * f.at(...)`, one output per lane) can run as a matrix product instead of its own loop. Whether it does is the library's decision for the device and scalar type, not a build setting: `contraction=` is refused by name. `hawk.artifact.describe` states the choice in its `contractions` member (the `route`, `gemm` or `direct`, and the shapes of the `products`). On a device the values of a `gemm` route are within a few ulp of the kernel's own loop, not the same bits; two runs on one device and one library build give the same bits.
 
 `hawk.reverse` finds the route's adjoint on its own: the two gradient products add into the gradient planes, so a table read by several launches gets the sum.
-
-The API is on the Python API page.

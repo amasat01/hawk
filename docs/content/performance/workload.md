@@ -108,7 +108,7 @@ other hawk + hawk arms vary one thing at a time:
   grid sized from the SM count in which each lane takes the next unfinished
   sample off a counter whenever its own finishes;
 - **hawk.simulate**: the same automatic kernel run by {func}`hawk.simulate`
-  (its bound form, `hawk.simulation`, so the repetitions reuse one build),
+  (its bound form, `hawk.until_done`, so the repetitions reuse one build),
   given its state and parameters by name -- it auto-routes the same way;
 - **eager launch loop**: the single step (`.step`, one step per launch)
   launched from a Python loop with a host read of the finished count after
@@ -116,8 +116,8 @@ other hawk + hawk arms vary one thing at a time:
   away.
 
 ```python
-    st.runner = hawk.simulation(rkf78_attempt, t_final=T_FINAL, scalar_type=SCALAR,
-                                 max_steps=MAX_ATTEMPTS, **st.planes)
+    st.runner = hawk.until_done(hawk.deploy(rkf78_attempt, scalar_type=SCALAR), t_final=T_FINAL,
+                                max_steps=MAX_ATTEMPTS, **st.planes)
 ```
 
 **CuPy and PyTorch, masked.** The same arithmetic as array expressions over

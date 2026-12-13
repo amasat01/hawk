@@ -79,6 +79,8 @@ howto_host_step
 howto_graph_composer
 howto_whole_plane
 howto_run_loop
+howto_hand_made_map
+howto_busy
 ```
 
 ## Wide values

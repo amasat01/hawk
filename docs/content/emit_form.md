@@ -1,10 +1,10 @@
 # Emit form
 
 `emit_form` picks how a product, a dot, a sum or a norm is written in the
-generated code. It is an argument of `build_bundle`.
+generated code. It is an argument of `hawk.build`.
 
 ```python
-bundle = hawk.build_bundle(kernel, emit_form="auto")   # the default
+bundle = hawk.build(kernel, directory, emit_form="auto")   # the default
 ```
 
 | Value | What it writes |

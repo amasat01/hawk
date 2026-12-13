@@ -10,168 +10,69 @@ Interoperability contract
    (``Mutable``, ``Scalar``, ``Vector``) is what the shapes below are shapes
    *of*.
 
-Any array that speaks DLPack — NumPy, CuPy, PyTorch, NVIDIA Warp or JAX —
-becomes a first-class buffer for the family: zero-copy, with correct stream ordering and lifetime. The layer
-is implemented once, in C++ headers (``aether/interop/Buffer.h`` for the
-buffer record, ``plugin/interop.h`` for the CUDA-aware half), and bound in
-Python as :func:`hawk.interop.import_buffer`. A C++ consumer includes the
-headers directly; nothing in them needs hawk's Python package.
+Any array that speaks DLPack (NumPy, CuPy, PyTorch, NVIDIA Warp or JAX) is
+taken by hawk with no copy, with correct stream ordering and lifetime.
+:func:`hawk.import_buffer` is the explicit door: it checks an array against what
+the consumer needs and returns it.
 
 .. code-block:: python
 
    import numpy as np
-   from hawk.interop import Requirements, import_buffer
+   import hawk
 
    a = np.zeros(1024)
-   view = import_buffer(a, require=Requirements(dtype="float64", contiguous=True))
-   view.access, view.owner, view.producer   # ('read-write', 'external', 'numpy.ndarray')
-   view.ptr == a.ctypes.data                # True: zero-copy
+   b = hawk.import_buffer(a, hawk.Requirements(dtype="float64", contiguous=True))
+   np.shares_memory(a, b)                   # True: zero-copy
 
-Buffer model
-------------
+On the host the result is a NumPy array sharing the memory of ``obj``; for memory
+in a device it is ``obj`` itself. An object that exports no DLPack is refused.
 
-Every buffer sits on two independent axes:
+Requirements and refusals
+-------------------------
 
-- **ownership** — ``view.owner`` is the name of the allocating library when
-  the memory belongs to the family (for example ``"hawk"``), and
-  ``"external"`` when it is borrowed. ``view.producer`` is the producer's
-  type name (``"numpy.ndarray"``, ``"cupy.ndarray"``, ``"torch.Tensor"``,
-  ``"warp.array"``, or a C++ producer tag), ``None`` when owned. External
-  memory is never freed by the consumer and never written beyond its access.
-- **access** — ``view.access`` is reported exactly as the producer declared
-  it:
+:class:`hawk.Requirements` states what a consumer needs of a buffer: ``dtype``,
+``count`` (cells) or ``shape``, ``contiguous``, ``alignment`` (the byte
+multiple of the first cell's address), ``device`` and ``writable``. A field left
+at its default is not checked. A read-only kernel input accepts any buffer; a
+writable one (``Mutable``) needs ``writable=True``, which a read-only array
+does not meet.
 
-  ============================================  ================
-  producer form                                 ``view.access``
-  ============================================  ================
-  versioned DLPack, read-only flag set          ``"read-only"``
-  versioned DLPack, flag clear                  ``"read-write"``
-  legacy (pre-1.0) DLPack, no flag              ``"unknown"``
-  array interface, ``data[1]`` true             ``"read-only"``
-  array interface, ``data[1]`` false            ``"read-write"``
-  ============================================  ================
+A failure raises :class:`hawk.BufferRefused` (a :class:`hawk.HawkError`) naming
+every check that failed, one clause each:
 
-  The layer never upgrades ``"unknown"`` by itself. A caller may assert
-  writability with ``assume_writable=True``; the assertion is recorded
-  (``view.assumed_writable``) and never overrides a declared read-only.
+.. code-block:: text
 
-Policy belongs to the consumer, not the layer. A read-only kernel input
-(``Table`` at user level, the ``lookup`` wire role) accepts any access; a
-writable one (``Mutable``) requires ``"read-write"``, or ``"unknown"`` plus an
-explicit assertion — ``Requirements(writable=True)`` is that check.
-
-C++: ``enum class Access { ReadWrite, ReadOnly, Unknown }`` and
-``aether::interop::BufferView`` carry the same fields; ``accessName`` gives
-the shared spelling.
-
-Import
-------
-
-``import_buffer(obj, *, stream=None, require=None, assume_writable=False)``
-prefers ``obj.__dlpack__(stream=stream, max_version=(1, 0))``, falls back to
-legacy ``__dlpack__``, then to ``__cuda_array_interface__`` (whose ``stream``
-entry is fenced before ``stream``) and ``__array_interface__``. The view keeps
-``obj`` alive: ``del obj`` afterwards is safe. It exposes ``access``,
-``owner``, ``producer``, ``stream``, ``ptr``, ``shape``, ``strides`` (in
-elements), ``dtype`` and ``device`` (``(device_type, device_id)`` in DLPack's
-taxonomy), and re-exports through ``__dlpack__`` / ``__dlpack_device__``.
-
-Stream codes
-------------
-
-``stream`` follows DLPack 1.0's CUDA semantics on both sides — the stream the
-caller will use the buffer on at import, the consumer's stream at export:
-
-=================  ====================================================
-``stream``         meaning
-=================  ====================================================
-``None`` or ``1``  the legacy default stream
-``2``              the per-thread default stream
-``-1``             no ordering: the caller takes responsibility
-``0``              refused (ambiguous by the DLPack specification)
-any other int      a ``cudaStream_t`` handle
-=================  ====================================================
-
-``view.stream`` is the stream the view's contents are ordered on (an int),
-``None`` for a host buffer. On export the layer records an event on that
-stream and makes the consumer's stream wait on it — one
-``cudaEventRecord`` plus one ``cudaStreamWaitEvent``, never a host
-synchronization. Events come from a small per-device pool and are reused.
-
-A producer that keeps writing between launches needs the ordering again:
-call ``view.refence(stream)`` (or :func:`hawk.interop.refence`) before each
-launch that reads the buffer. A host buffer takes no stream: any stream
-argument other than ``None`` is refused.
-
-An array bound to a plan, a graph or a runner (``hawk.deploy(kernel).bind``, ``Graph.build``, ``hawk.until_done``) needs
-no ``refence``: a write made through a framework (CuPy, PyTorch, JAX) after the bind is ordered before the next launch, and no
-synchronisation is needed. Arrays hawk made itself take no such ordering and cost nothing.
-
-``GraphPipeline.stream`` exposes a pipeline's own stream under the same
-name, so a capture can import a buffer straight onto it.
+   hawk.import_buffer: dtype: required float64, got DLPack type 2 of 32 bits; count: required 10, got 5
+   hawk.import_buffer: writable: required writable memory, got read-only
 
 Your stream, and results in your library
 ----------------------------------------
 
-**hawk's stream.** With nothing open, hawk works on the default stream. It never reads CuPy's or torch's
-current stream, so opening one of theirs changes nothing for hawk. To put hawk's work on your stream, for one
-call pass ``stream=``, or for a block write ``with hawk.Stream(s):``. ``s`` is a raw handle, an object with
-``__cuda_stream__``, a torch or Warp stream (``.cuda_stream``) or a CuPy stream (``.ptr``); hawk turns it into a
-raw handle once, at that boundary. Inside your own CuPy or torch capture, ``with hawk.Stream(s):`` puts hawk's
-launches in the same capture.
+**hawk's stream.** With nothing open, hawk works on the default stream. It never
+reads CuPy's or torch's current stream, so opening one of theirs changes nothing
+for hawk. To put hawk's work on your stream, write ``with hawk.Stream(s):``,
+where ``s`` is a raw handle or an object with ``__cuda_stream__``; hawk turns it
+into a raw handle once, at that boundary. Scopes nest per thread. Reading a
+result (:func:`hawk.to_numpy`, or an import by another array library) waits for
+hawk's own streams and, inside the scope, for the adopted one. After the scope
+has ended, work queued on your stream is yours to wait for before reading.
 
-A raw int handle is your contract. hawk does not check that it is a live stream, or that it belongs to the right
-device. Pass a stream object when you have one.
+A raw int handle is your contract: hawk does not check that it is a live stream,
+or that it belongs to the right device. Pass a stream object when you have one.
 
-**Results.** hawk returns ``hawk.Array``: hawk's own array over aether memory, which every library above
-reads through DLPack or ``__cuda_array_interface__`` and which speaks the buffer protocol on the host. To get a
-library's own type, ask for it:
-
-.. code-block:: python
-
-   y = plan.run(x=x, ...)                         # hawk.Array
-   y_np = y.to("numpy")                           # "numpy", "cupy", "torch", "jax" or "warp"
-   y_all = hawk.to_numpy(plan.run(x=x, ...))      # a whole result, every array converted
-
-``to()`` shares the memory where the library can (DLPack with your stream handed over) and copies otherwise. If the
-library is not installed, ``to()`` raises ``ImportError`` with the install line. ``hawk.to_array(x)`` goes the other way, zero-copy. A complex array is refused by
-name: hold the ``(re, im)`` pairs as a float array with a trailing axis of 2.
-
-Lifetime
---------
-
-The view holds the producer. Each export stores a share of the original
-keep-alive inside the exported tensor, so a chain import -> export -> import
--> ... keeps the FIRST producer alive until the last consumer anywhere in the
-chain has released it; the producer's deleter runs exactly once. DLPack's
-deleter is a plain host call: device work queued against the memory must be
-ordered before the last reference goes away.
-
-Refusals
---------
-
-:class:`hawk.interop.Requirements` checks dtype, element count or shape,
-C-contiguity with a unit innermost stride, alignment, device type and
-ordinal, and writability. A failure raises
-:class:`hawk.interop.BufferRefused` (a ``ValueError``) carrying one clause per
-failed check, ``"<check>: required <want>, got <have>"``:
-
-.. code-block:: text
-
-   dtype: required float64, got float32
-   count: required 10 elements, got 12
-   stride: required C-contiguous with unit stride, got strides (2,) for shape (5,)
-   device: required cuda, got cpu
-   access: required read-write, got read-only
-
-Refused stream codes raise ``ValueError`` naming the stream
-(``stream: 0 is ambiguous ...``, ``stream: a CPU buffer takes no stream, got 1``).
+**Results.** :meth:`hawk.plans.Plan.run` returns arrays in the memory the
+inputs were in: NumPy arrays for host inputs, and for a device plane an object
+that exports DLPack, which your array library reads with its ``from_dlpack``.
+:func:`hawk.to_numpy` converts a whole result to NumPy, and
+``hawk.asarray(x, device="cuda:0")`` puts an array in the memory of a device. A
+complex array is refused by name: hold the ``(re, im)`` pairs as a float array
+with a trailing axis of 2.
 
 Certification
 -------------
 
 NVIDIA Warp is certified through this same layer: any ``__dlpack__`` + ``__dlpack_device__`` producer already reaches
-:func:`hawk.interop.import_buffer`. A ``wp.array`` imports zero-copy
+:func:`hawk.import_buffer`. A ``wp.array`` imports zero-copy
 (``WP-IN-CUDA-ALIAS``) — Warp speaks legacy (pre-1.0) DLPack in the version the
 tests pin, so its access flag reports ``"unknown"`` — and exports back zero-copy via
 ``wp.from_dlpack`` (``WP-OUT-CUDA-ALIAS``); the stream contract above is
@@ -193,7 +94,7 @@ immutable, so the rules differ from the writable frameworks:
 * A JAX array in a role the kernel writes (``out=``, ``terminated``, a
   ``Mutable`` plane, a written host buffer) is refused by name and left
   unchanged (``JX-IN-WRITE-REFUSED``), because a copy would drop the kernel's
-  update. A plugin that declares ``terminated`` read-only accepts one.
+  update.
 * The JAX result on CUDA is hawk's own result buffer; hawk never writes it
   again (``JX-OUT-CUDA-ALIAS``). Zero-copy in, zero-copy out, never written in
   place.
@@ -232,139 +133,54 @@ Three more rows cover JAX code inside an hawk graph:
   and ``grad`` of a ``scan`` over it matches a plain JAX reference
   (``JX-LOOP-INVARIANCE``).
 
+
 Layouts
 -------
 
 A per-sample vector plane is **component-major**: a ``Vector[3]`` plane over
 ``N`` samples is shaped ``(3, N)``, one contiguous row per component, so a
 per-component access is coalesced. Most NumPy, PyTorch and JAX code stores
-per-sample vectors **sample-major**, ``(N, 3)``. Every hawk door that binds a
-per-sample plane (``Plan.run``, ``Plan.bind``/``BoundPlan.rebind``, the
-``Loaded*`` kernels, and the torch bridge on host and device) accepts both:
+per-sample vectors **sample-major**, ``(N, 3)``. hawk's launch door binds by
+address and never copies, so it accepts:
 
-- An array whose shape is the declared component-major one is bound as given.
-- A square ``(3, 3)`` plane at ``N == 3`` reads both ways, as component-major
-  ``(3, N)`` and as sample-major ``(N, 3)``, so hawk will not guess: it is
-  refused, naming the argument, its shape, both readings and the two fixes
-  below. A square matrix head with ``N == R == C`` is refused the same way.
-  Both fixes are zero-copy: pass ``layout="samples_first"`` (planes are
-  ``(N, 3)``) or ``layout="samples_last"`` (planes are ``(3, N)``) to the call
-  (``Plan.run``, ``Plan.bind``, ``BoundPlan.rebind``, ``hawk.until_done``,
-  ``hawk.until_done``, ``hawk.simulate``/``hawk.simulation``, the
-  ``Loaded*`` kernels and the torch bridge) to resolve every ambiguous plane of
-  that call, or wrap one argument: ``hawk.samples_first(x)`` /
-  ``hawk.samples_last(x)``. The marker is honoured for any shape, a marker that
-  contradicts the shape is refused naming the argument, and it wins over the
-  call's ``layout=``. hawk's ``hawk.samples_first`` / ``hawk.samples_last`` are
-  accepted too: a marker is any object carrying ``__raptor_samples_axis__``
-  (``"first"`` or ``"last"``) and the wrapped array as ``.array``.
-- A ``Graph.builder`` call (a builder or a block) takes ``layout=`` too: it
-  applies to every kernel call recorded in its body. A marker cannot be passed
-  to a builder call, because the kernels inside name their planes differently.
-  Mark the array at the kernel call inside the block, or use ``layout=`` on the
-  builder call.
-- A sample-major array whose transpose is C-contiguous (for example ``x.T`` of
-  a contiguous ``(3, N)`` array) already holds the component-major bytes. It is
-  bound as that view: no copy, no warning, input or output.
-- Any other sample-major array is copied into a component-major buffer, and an
-  ``hawk.LayoutWarning`` names the argument, both shapes, that zero-copy is
-  lost for it, and how to avoid the copy. A written plane (a ``Mutable`` or an
-  output) is copied back into the caller's array after the launch; a read-only
-  input is copied in only. ``Plan.bind`` makes the copy once, at bind:
-  ``BoundPlan.launch`` refreshes it from the caller's array before every launch
-  and copies a written plane back after, on the launch's own stream, with no
-  device-wide synchronization, so a captured graph replays the copies too.
+- An array whose shape is the declared component-major one, as given.
+- A sample-major array whose transpose is C-contiguous (for example ``x.T`` of a
+  contiguous ``(3, N)`` array): it already holds the component-major bytes and is
+  bound as that view.
+- A sample-major array marked with ``hawk.samples_first(x)`` (or
+  ``hawk.samples_last(x)`` for ``(3, N)``), when it is such a view. The marker is
+  honoured for any shape, and one that contradicts the shape is refused naming
+  the argument.
 
-The sample count is read from a sample-major plane's leading axis. Scalar
-planes, lookup and scatter buffers and ``Param`` values are never adapted. A
-matrix plane follows the same rules, with ``(N, R, C)`` or ``(N, R*C)`` as its
-sample-major forms where the door accepts ``(R, C, N)``.
+Any other sample-major array is refused, naming the argument, its shape and the
+fixes: pass ``np.ascontiguousarray(x.T)``, allocate it as ``(3, N)``, or mark a
+free view. A square ``(3, 3)`` plane at ``N == 3`` reads both ways, so hawk will
+not guess: say which with ``layout="samples_first"`` / ``layout="samples_last"``
+or a marker. ``layout=`` says which axis holds the samples; it does not make a
+copy, so a plane that is not a zero-copy view is refused either way.
 
-What each door hands back: ``Plan.run`` returns a caller-supplied output plane
-in the caller's own layout (the array itself, for a host array) — and also
-WRITES the result into that same array in place, host or device structure,
-before returning it; a read-only supplied array is refused by name rather
-than silently left untouched. The torch
-bridge returns its outputs in the caller's own layout too — sample-major only
-when every per-sample input was, as a zero-copy transposed view, and refused
-when the inputs disagree — and the gradient of a sample-major input comes
-back sample-major. A ``Loaded*`` kernel returns its updated ``Mutable``
-buffers component-major and also writes a copied one back into the caller's
-array.
-
-``hawk.LayoutWarning`` is a ``UserWarning`` subclass, issued once per call
-site and argument. To make every copy an error instead, raised before anything
-is copied:
+The framework bridges (``hawk.frameworks.torch``, ``jax``, ``warp``) take
+sample-major arrays and copy them to fit the kernel, a copy per call. Each such
+copy (a sample-major plane made component-major, a non-contiguous plane made
+contiguous, a float plane cast up to the call's precision) issues a
+:class:`hawk.frameworks.LayoutWarning`, a ``UserWarning`` subclass. To make every
+copy an error instead, raised before anything is copied:
 
 .. code-block:: python
 
    import warnings
 
-   import hawk
-   warnings.filterwarnings("error", category=hawk.LayoutWarning)
-
-hawk's own host runtime (``hawk.runtime``) binds by address and never copies:
-it accepts the zero-copy view and refuses every other sample-major plane with
-the same fix named.
+   import hawk.frameworks
+   warnings.filterwarnings("error", category=hawk.frameworks.LayoutWarning)
 
 One sample
 ~~~~~~~~~~
 
-One sample runs through the same kernel as a batch. A value whose shape IS a
-plane's per-sample head is one sample: a Python number or a 0-d array for a
-``Scalar``/``Index`` plane, ``(w,)`` for a ``Vector[w]``/``Quat``, ``(R, C)``
-or the flat ``(R*C,)`` for a ``Matrix[R, C]``, and a 0-d ``bool`` array for a
-``Terminated`` mask. ``Plan.run``, ``Plan.bind``, ``hawk.until_done`` and
-``hawk.until_done`` decide this before reading the sample count, on host
-and device alike:
-
-1. ``head + (N,)`` is a native batch and ``(N,) + head`` a sample-major one,
-   as above.
-2. A shape equal to the head is ONE sample.
-3. A shape that is both a batch and a sample is a batch, never guessed away:
-   ``(1,)`` on a scalar plane is a batch of one (a 1-D array on a scalar plane
-   is always a batch), ``(w, 1)`` is a batch of one, ``(w, w)`` a batch of
-   ``w`` (ambiguous: refused until ``layout=`` or a marker says which axis
-   holds the samples), and a ``Matrix[R, 1]`` given ``(R, 1)`` a batch of one.
-4. Lookup, wide and accumulate buffers keep their own lengths, a ``Reduce``
-   output stays ``(L,)``, and a ``Param`` is already one value for every
-   sample.
-5. A call is one sample or one batch, never both. A call that mixes them is
-   refused, naming both: ``'x' is one sample (shape (3,)) but 's' is a batch
-   of 1000 (shape (1000,))``, with the fix: a value shared by every sample is a
-   ``Param`` (scalar) or a ``Table`` (vector), or tile it once.
-6. One sample runs as a batch of one, through the zero-copy view
-   ``value.reshape(head + (1,))``.
-
-``Plan.run`` returns each output in its head shape, in the caller's framework:
-a ``numpy.float64`` (a ``float`` with ``.shape == ()``) for a scalar, ``(w,)``
-and ``(R, C)`` arrays otherwise, and cupy arrays (0-d for a scalar) when the
-inputs are on the device. A batch of one (``(1,)``, ``(w, 1)``) still returns
-batch shapes. A Python number is accepted for an input only: an output given a
-number is refused (``output 'y' was given a Python float, which cannot receive
-a write``), and a supplied head-shaped output (``np.zeros(())``,
-``np.zeros(w)``) is written in place and returned itself.
-
-``Plan.bind``, ``hawk.until_done`` and ``hawk.until_done`` allocate
-nothing, so one sample is bound as head-shaped ARRAYS, written in place; the
-``terminated`` mask is a 0-d ``bool`` array or omitted. A number for a
-``Mutable`` is refused with the fix ``np.array(x)``.
-
-Where one sample runs is the data's choice, never the sample count's:
-``hawk.deploy(plugin)`` returns an ``AutoPlan`` whose ``run``/``bind``
-select the host plan when every per-sample value is host-resident (numpy, a
-number) and the device plan when any is device-resident (cupy); data on both
-sides is refused (``move one side with cp.asarray / .get()``), and so is a
-side the plugin was not built for. ``hawk.until_done`` accepts an
-``AutoPlan``, and planes from any DLPack producer (JAX, torch, CuPy, NumPy): it reads them in place, runs
-on the side the data is on (a host plane beside a device plane is refused by name), and never writes an
-array of another framework (hawk's own tests cover this). ``Runner.result(name)`` returns a plane the kernel writes as a new array of the
-caller's framework; a NumPy or CuPy plane is written in place as before. ``hawk.deploy(kernel)`` (the same function as
-``hawk.deploy``) takes a hawk kernel itself, and ``hawk.deploy([k1, k2])``
-a list (one bundle, a tuple of plans in order): it builds through hawk's
-cache and assembles the plugin with ``hawk.artifact.plugins``. hawk's host runtime restates rules 1 to 3 and 5
-(``hawk.runtime.plane_layout`` answers ``"single"``) and binds one sample as a
-0-d or ``(w,)`` array; it refuses a Python number, since it binds by address.
+A one-dimensional value given for a ``Vector[3]`` plane is one sample: it runs
+through the same kernel as a batch of one, and ``Plan.run`` returns each output
+with the batch axis of length 1 (a ``Vector[3]`` output has shape ``(3, 1)``). A
+sample given for a ``Mutable`` is bound as an array, written in place; a Python
+number for a ``Mutable`` is refused.
 
 The lane count of a ``Grid`` kernel
 -----------------------------------
@@ -377,7 +193,6 @@ terms:
 .. code-block:: python
 
    import numpy as np
-   import hawk
    import hawk
    from hawk import Grid, Scalar
 
@@ -408,25 +223,9 @@ terms:
 - An ``Index`` plane has the width the kernel declares (``int32`` unless declared ``Index[int64]``). ``bind``
   and ``rebind`` refuse another width by name and say which type to pass; ``run`` converts per call and
   ``hawk.simulate`` once at entry, so nothing is copied at a launch.
-- ``Plan.rebind`` and ``hawk.until_done`` take lane-shaped planes the same way. A kernel
-  with a ``group`` compacts with ``ActiveSet(mask, group=G)``: see
-  :doc:`/content/runners/scan_and_compaction`.
+- ``Plan.bind`` and ``hawk.until_done`` take lane-shaped planes the same way. A kernel
+  with a ``group`` compacts by group: see :doc:`/content/runners/scan_and_compaction`.
 
-The block size of a kernel
---------------------------
-
-A kernel whose sidecar states ``launch.block`` was emitted for exactly that many threads per
-block (hawk writes it when an emit fixes one). Every device launch of its plan uses that
-size, and the launch policy does not choose another. A ``block=`` argument that agrees is
-accepted; one that contradicts it is refused, naming both:
-
-.. code-block:: text
-
-   ValueError: hawk.launch: block=128 contradicts the artifact's launch.block 256
-   (the kernel was emitted for exactly that many threads per block)
-
-A kernel that states no block keeps the policy's choice, and ``block=`` pins it as before. A
-``launch.block`` that is not an integer of at least 1 is refused when the plan loads, naming the key.
 
 Roadmap
 -------
@@ -439,13 +238,8 @@ supported; this page makes no claim beyond them.
 API
 ---
 
-.. autofunction:: hawk.interop.import_buffer
+.. autofunction:: hawk.import_buffer
 
-.. autoclass:: hawk.interop.BufferView
-   :members:
+.. autoclass:: hawk.Requirements
 
-.. autoclass:: hawk.interop.Requirements
-
-.. autoclass:: hawk.interop.BufferRefused
-
-.. autofunction:: hawk.interop.refence
+.. autoclass:: hawk.BufferRefused

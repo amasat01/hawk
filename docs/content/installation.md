@@ -4,7 +4,7 @@
 
 ```bash
 pip install raptor-hawk matplotlib             # CPU, no extras (matplotlib: the tutorials import it)
-pip install "raptor-hawk[cuda,cuda12]"    # GPU route; [cuda,cuda13] for CUDA 13
+pip install "raptor-hawk[cuda12]"    # GPU route; [cuda13] for CUDA 13
 ```
 
 Linux x86_64 or aarch64, or macOS arm64 (with Homebrew's LLVM clang: `brew install llvm` and `export HAWK_CXX=$(brew --prefix llvm)/bin/clang++`; Apple's clang 15 does not accept C++23 yet), CPython 3.12-3.15 (including free-threaded 3.14t and 3.15t), and on Linux a host `g++` 11 or newer (check with `g++ --version`). `raptor-hawk` pulls
@@ -20,8 +20,8 @@ library carries the headers it compiles against, so there is no source checkout 
 `raptor-hawk[cuda12]` pulls `cuda-bindings` 12, `nvidia-cuda-nvrtc-cu12`,
 `nvidia-cuda-cccl-cu12`, `nvidia-cufft-cu12` and `nvidia-cublas-cu12`; `raptor-hawk[cuda13]` pulls
 `cuda-bindings` 13, `nvidia-cuda-nvrtc`, `nvidia-cuda-cccl`, `nvidia-cufft` and `nvidia-cublas` for CUDA 13
-(CUDA 13's wheels have no `-cu13` suffix); the same extras pull CuPy (`cupy-cuda12x` /
-`cupy-cuda13x`, with the CUDA headers CuPy compiles against). Without an extra pip installs no NVIDIA package: you get the CPU route, or the GPU route through a CUDA setup you already have. Pick the extra
+(CUDA 13's wheels have no `-cu13` suffix). CuPy is not pulled by them: install `cupy-cuda12x` or
+`cupy-cuda13x` yourself when you pass CuPy arrays. Without an extra pip installs no NVIDIA package: you get the CPU route, or the GPU route through a CUDA setup you already have. Pick the extra
 matching the CUDA version your driver reports (`nvidia-smi`, top right).
 ```
 
@@ -64,7 +64,7 @@ Calling the kernel, `k(...)`, builds it on first use and runs it in one step; th
 ## With a GPU (no `nvcc` needed)
 
 ```bash
-pip install "raptor-hawk[cuda,cuda12]"    # or [cuda,cuda13]
+pip install "raptor-hawk[cuda12]"    # or [cuda13]
 ```
 
 Compiling a device artifact needs a GPU driver and the device
@@ -86,7 +86,7 @@ To work on hawk itself, build it from a clone: see
 
 ## Requirements
 
-- Python 3.9 or newer (CPython 3.12–3.15, including free-threaded 3.14t and 3.15t).
+- Python 3.12 or newer (CPython 3.12–3.15, including free-threaded 3.14t and 3.15t).
 - CUDA 12.6 or newer for the device target (the toolkit each performance card was measured with is recorded in the card).
 - A CUDA-capable GPU is **optional** for authoring and host execution; it is
   required only to compile and run a kernel's device target.
@@ -172,7 +172,7 @@ GCC 14 before 14.3, on elsewhere). hawk reports those loops as not
 `vectorised`, and results stay correct; other loops stay vectorised, and GCC 13.4,
 14.3 or newer vectorises these too.
 
-It is the default on x86-64 with GCC, so `build`/`build_bundle` and the compile cache
+It is the default on x86-64 with GCC, so `build`/`hawk.build` and the compile cache
 use it unless a profile is named; it is part of the compile-cache key (with
 the CPU's identity, as for `native`), so entries compiled under another
 profile, including those cached when `native` was the default, are not

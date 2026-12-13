@@ -42,8 +42,8 @@ There are three cooperating pieces:
   as the new size needs, no more. A typical reason to shrink it: a batched
   loop where some samples finish (**terminate**) before others and no
   longer need processing, so later replays only need to cover the samples
-  still active. A kernel a plugin launches through the driver API
-  (a ``CUfunction``) is patched the same way, so a captured plugin launch goes
+  still active. A kernel launched through the driver API
+  (a ``CUfunction``) is patched the same way, so a captured launch goes
   through ``addNode`` like any other.
 
 Direct graph usage

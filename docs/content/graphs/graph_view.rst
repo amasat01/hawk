@@ -109,8 +109,9 @@ the races a graph must refuse.
 The busy guard
 --------------
 
-``eagle/util/Busy.h`` is the small guard behind Python's :class:`hawk.Busy`,
-and it is yours to use for any object that must not be entered twice at once:
+``eagle/util/Busy.h`` is a small guard for any object that must not be entered
+twice at once. hawk's own objects do not use it: a second thread that calls one
+waits for the first (see :doc:`/content/howto_threading`).
 
 .. code-block:: cpp
 
@@ -122,7 +123,7 @@ and it is yours to use for any object that must not be entered twice at once:
        //      give each thread its own MyEngine, or wait for it"
    }
 
-It never blocks and never queues: the second caller is told, at once, which
+The guard itself never blocks and never queues: the second caller is told, at once, which
 method holds the object.
 
 See also ``api_graph_view`` for the reference, and

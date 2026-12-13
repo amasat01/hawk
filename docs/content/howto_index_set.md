@@ -51,7 +51,7 @@ BATCH = Kind("batch", lanes=IndexSet(prefix=True))
 
 ## When a map kernel needs more registers than you have
 
-A map-form lane index is a loaded value, so it stays live for the whole kernel, one register beyond the prefix form. When registers are tight, use the prefix form. When the kernel must fit an occupancy step instead, build with `launch_bounds=(threads, blocks_per_sm)`, for example `build_bundle(..., launch_bounds=(256, 2))`. It puts `__launch_bounds__` on the kernel (the compiler fits the registers to it, the values do not change), records the block in the sidecar so a launch uses it, and needs `threads` a multiple of 32 with `threads * blocks_per_sm` at most 2048. Check the result: a bound that is too tight spills, and the sidecar reports the local memory.
+A map-form lane index is a loaded value, so it stays live for the whole kernel, one register beyond the prefix form. When registers are tight, use the prefix form. When the kernel must fit an occupancy step instead, build with `launch_bounds=(threads, blocks_per_sm)`, for example `hawk.build(..., launch_bounds=(256, 2))`. It puts `__launch_bounds__` on the kernel (the compiler fits the registers to it, the values do not change), records the block in the sidecar so a launch uses it, and needs `threads` a multiple of 32 with `threads * blocks_per_sm` at most 2048. Check the result: a bound that is too tight spills, and the sidecar reports the local memory.
 
 ## Emit without compiling
 

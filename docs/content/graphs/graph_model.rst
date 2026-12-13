@@ -20,7 +20,7 @@ one idea to carry through the page.
 
    New to the pieces? :doc:`/content/graphs/tutorial_graph_model` builds everything below
    step by step. :class:`~hawk.GraphPipeline` is unchanged: it is still
-   the right tool when you want to record opaque callables yourself.
+   the right tool when you want to record your own steps by hand.
 
 Write the graph as a function
 -----------------------------
@@ -211,9 +211,12 @@ which is the light way to give ``add`` and ``build`` code ``if`` and ``while``:
    import hawk
 
    x, y = np.arange(4.0), np.zeros(4)
+   @hawk.host_step
+   def shift(x, y: hawk.Mutable):
+       np.add(x, 1.0, out=y)
+
    h = hawk.Graph()
-   h.add(opaque(lambda: np.add(x, 1.0, out=y), reads={"x": x}, writes={"y": y}),
-              name="shift")
+   h.add(shift(x=x, y=y), name="shift")
    z = twice(h, y)               # two nodes, after `shift`
    h.build().launch()
    print(z)
@@ -239,20 +242,25 @@ Your first hand-made graph
 
    import numpy as np
    import hawk
-   import hawk
+
+   @hawk.host_step
+   def double(x, y: hawk.Mutable):
+       np.multiply(x, 2.0, out=y)
+
+   @hawk.host_step
+   def shift(y, z: hawk.Mutable):
+       np.add(y, 1.0, out=z)
 
    x, y, z = np.zeros(8), np.zeros(8), np.zeros(8)
 
    g = hawk.Graph()
-   g.add(opaque(lambda: np.multiply(x, 2.0, out=y), reads={"x": x}, writes={"y": y}),
-              name="double")
-   g.add(opaque(lambda: np.add(y, 1.0, out=z), reads={"y": y}, writes={"z": z}),
-              name="shift")
+   g.add(double(x=x, y=y), name="double")
+   g.add(shift(y=y, z=z), name="shift")
    g.build()
    g.launch()
 
 ``add`` takes a node; a plan launch is added with ``add(bound_plan)``
-(a :class:`~hawk.plan.BoundPlan` from ``plan.bind(...)``). ``build()``
+(a :class:`~hawk.runtime.BoundPlan` from ``plan.bind(...)``). ``build()``
 looks at where the planes live (host memory means the CPU, a CUDA array means the GPU),
 derives the edges, refuses anything unsafe and lowers the graph.
 ``launch()`` runs it, ``launch(n)`` runs it ``n`` times. Every method returns
@@ -278,7 +286,7 @@ Call it between launches or replays, not inside a captured graph.
 
 ``Graph.add(bound, grad=False)`` marks the launch as not differentiated, for
 a node such as a controller that writes a step size. A recorded run and
-:class:`hawk.diff.Reverse` skip it: it needs no vjp, nothing it reads is
+:func:`hawk.reverse` skip it: it needs no vjp, nothing it reads is
 saved, and no gradient goes back through its outputs. A differentiated node
 may read what it writes only through a one-cell parameter plane; any other
 plane is refused by name when the graph is built with ``record=True``.
@@ -335,115 +343,77 @@ value, decided once when the graph is built.
 Reductions
 ^^^^^^^^^^
 
-``hawk.reduce(x, out, op="sum")`` is a node that adds up (or takes the
-``"max"`` or ``"min"`` of, or the ``"all"`` of) a 1-D plane into a one-element plane. It
-reads ``x`` and writes ``out``, so a node that produced ``x`` is ordered
-before it and a node that reads ``out`` after it, with nothing for you to
+``hawk.reduce(x, "sum")`` is a node that adds up (or takes the ``"max"`` or
+``"min"`` of, or the ``"all"`` or ``"any"`` of) the samples of a plane: a plane
+of shape ``(columns, n)`` gives one value per column. Inside a builder it is
+recorded and returns the result plane, which ``out=`` replaces by your own. It
+reads ``x`` and writes the result, so a node that produced ``x`` is ordered
+before it and a node that reads the result after it, with nothing for you to
 declare. A floating-point ``"sum"`` always adds in the same fixed order, so
 the answer does not change with the number of CPU threads and the CPU and the
-GPU agree bit for bit; ``policy=`` chooses ``"compensated"`` (the default),
-``"ordered"`` or ``"auto"``, and :doc:`/content/determinism` has the details.
+GPU agree bit for bit; ``contract=`` chooses ``"compensated"`` (the default) or
+``"fixed"``, and :doc:`/content/determinism` has the details.
 
 .. code-block:: python
 
-   total = np.zeros(1)
-   g.add(hawk.reduce(energy, total), name="total")
+   @hawk.Graph.builder
+   def build(energy) -> hawk.Graph:
+       g = hawk.Graph()
+       g.total = hawk.reduce(energy, "sum")
+       return g
+
 
 .. _graph-model-tiers:
 
-Your own code in the graph: three tiers
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Your own code in the graph
+^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-``hawk.host_step(fn, reads=..., writes=...)`` wraps any zero-argument
-callable: a cupy elementwise kernel, a torch op, a host closure. *You declare
-which arrays it touches*; hawk still works out the edges, and the
-conflict check covers what you declared. The declaration says *which
-planes*, never *which edges*. Name the planes with a dict
-(``reads={"x": x}``) and they show up by name in every message and picture.
-Name every plane the node touches: an array it touches but you did not
-declare is invisible to the conflict check and to the reverse pass.
+``hawk.host_step`` wraps a function that takes arrays: a cupy elementwise
+kernel, a torch op, a host closure. An argument annotated ``hawk.Mutable`` may
+be written; an unmarked one is read-only. Calling the step with arrays binds it,
+and ``g.add(step(x=x, y=y))`` records it next to the kernels. *The arrays you
+bind are the declaration*: hawk works out the edges from them, and the conflict
+check covers them. :doc:`/content/howto_host_step` has the whole interface,
+including how to give a step a gradient with ``HostStep.reverse``.
 
-Give a node ``name="model"`` and it is that label in ``g.schedule``, in
-messages and pictures, and in ``vjps={"model": ...}`` (below).
-
-How it runs on the GPU is one keyword, and the ladder below says what waits
-where. Take the highest tier your code allows:
-
-.. figure:: _figures/node_tiers.svg
-   :alt: Three timelines, each with a host lane and a device lane. Captured: the node is part of one graph replay and nothing waits. Stream-ordered: fn runs on the host without waiting and its device work is fenced on both sides. Host-synchronized: the device drains, fn runs on the host, then the next stage starts.
-   :width: 100%
-   :align: center
-
-.. list-table::
-   :header-rows: 1
-   :widths: 22 46 32
-
-   * - Spelling
-     - What runs
-     - Ordering
-   * - ``opaque(fn)``
-     - captured: replayed with the graph, also inside groups, conditionals
-       and ``until_done`` steps. ``fn`` must not allocate.
-     - the graph's edges
-   * - ``opaque(fn, stream=S)``
-     - ``fn`` on the host every launch, its device work on ``S`` (a torch,
-       CuPy or Warp stream, or a handle)
-     - ``S`` waits the stage before, the next stage waits ``S``; the host never
-       waits
-   * - ``hawk.host_step``
-     - ``fn`` on the host every launch, any stream, host readbacks allowed
-     - a device sync before and after
-
-``g.schedule`` names each stage ``capture``, ``eager_stream`` or
-``eager_host``, and ``print(g)`` tags the node ``[stream]``, ``[host]`` or
-``[child]``. On the CPU every tier is a plain call, in order (a ``stream=``
-node is listed as ``[stream: cpu runs eagerly]``).
-
-What ``S``'s work reads must stay alive until it ran: with torch, call
-``tensor.record_stream(S)`` on a tensor you made inside ``fn``.
-``hawk.frameworks.jax.node(fn, reads=..., writes=...)`` builds a ``stream=``
-node for a JAX step and keeps JAX's results alive for you.
-
-**A graph your framework captured.** ``hawk.graph.child(owner, reads=...,
-writes=...)`` inserts a ``torch.cuda.CUDAGraph`` (captured with
-``keep_graph=True``) or a ``warp.Graph`` as one node. hawk keeps ``owner``
-alive and refuses a launch after ``owner.reset()`` or a re-capture; rebuild
-the hawk graph then. Do not replay the framework graph yourself while an
-hawk launch of it is in flight. On the CPU, call the model in an ``host_step``.
+The library runs the step where a launch would run, in the order the graph
+records, and hands it the memory of the arrays it was bound to. ``g.schedule``
+names each stage, and ``print(g)`` tags a step node ``[host]``. A step is
+captured with the graph and replayed with it, also inside groups, conditionals
+and ``until_done`` steps. ``hawk.frameworks.jax.node(fn, reads=..., writes=...)``
+builds the same kind of node for a JAX function.
 
 **Once per step of a stepping loop.** ``hawk.until_done([model, plan], ...)``
-runs a captured ``host_step`` or a ``child`` in list order once per step, over
-the whole batch. The plan takes one step per launch (``steps=1``); the node
-must never write a finished sample (pass ``terminated=`` and read it). A
-stream or host node cannot run inside the loop's one device graph: call
-``runner.run()`` with ``max_steps=k``, then your code, in your own loop.
+runs a bound ``host_step`` in list order once per step, over the whole batch.
+The plan takes one step per launch (``steps=1``); the node must never write a
+finished sample (pass ``terminated=`` and read it).
 
-**Gradients through your code.** ``hawk.reverse(g.record, seeds,
-@model.reverse)`` runs ``vjp(primals, cotangents) -> {read name:
-gradient}`` in place of the node, host-synchronized; your model's own
-parameter gradients are yours to accumulate.
+**Gradients through your code.** ``hawk.reverse`` runs the function given to
+``HostStep.reverse`` in place of the node; your model's own parameter gradients
+are yours to accumulate.
 
-**Weights.** Bind a ``Table`` plane to ``hawk.interop.import_buffer(param)``:
-one zero-copy buffer, so the optimizer's in-place step is the refresh. Update
+**Weights.** Bind a ``Table`` plane to ``hawk.import_buffer(param)``: one
+zero-copy buffer, so the optimizer's in-place step is the refresh. Update
 weights after ``launch()`` returns (or ``synchronize()`` first), never between
-``enqueue`` and ``synchronize``. A launch after ``param.data = ...`` is
+launches that are still running. A launch after ``param.data = ...`` is
 refused by name: bind the tensor the optimizer updates.
+
 
 Run some of the lanes
 ^^^^^^^^^^^^^^^^^^^^^
 
 A hawk kernel declared with ``lanes=IndexSet()`` runs only the lanes in a map you bind, as the planes
-``active_map`` and ``active_count``. Build them on the host with ``hawk.IndexSet.planes(mask_or_ids, extent)``
-(32-bit ids, or 64-bit past ``2**31 - 1`` lanes) and pass them to ``plan.run`` or ``bind``:
+``active_map`` and ``active_count``. Build them on the host with ``hawk.ActiveSet(positions=ids).planes(plan)``
+(or ``hawk.ActiveSet(mask=mask).planes(plan)`` for a mask) and pass them to ``plan.run`` or ``bind``:
 
 .. code-block:: python
 
-   planes = hawk.IndexSet.planes(close_pairs, extent=n_pairs)   # ids, or a boolean mask over n_pairs
+   planes = hawk.ActiveSet(positions=close_pairs).planes(plan)   # the lane ids
    plan.run(pos=pos, d=d, **planes)
 
 ``plan.run`` and ``bind`` check the map when they bind it (every id inside ``[0, extent)``, none twice) and name the
 first bad position. A captured graph replays *without* that check. If you rewrite a bound map or its count in
-place between replays, the contents are yours until you run ``hawk.check_index_set(map, count, extent)``.
+place between replays, the contents are yours until you bind them again.
 
 For a batch whose size changes from launch to launch, build the kernel with ``IndexSet(prefix=True)`` and bind with a
 capacity. ``bind(..., capacity=n_max)`` makes the count plane, and ``set_count(m)`` runs the first ``m`` lanes of the
@@ -487,26 +457,28 @@ float array whose last axis has extent 2, ``(re, im)``; hawk has no complex dtyp
 .. code-block:: python
 
    import numpy as np
-   import hawk.fft as efft
+   import hawk
+
+   @hawk.Graph.builder
+   def spectrum(x) -> hawk.Graph:
+       g = hawk.Graph()
+       g.X = hawk.fft.c2c(x, axes=(1,))
+       return g
 
    x = np.zeros((64, 1024, 2))                    # 64 signals of 1024 points: (re, im) pairs
-   X = np.zeros((64, 1024, 2))
-   g = (hawk.Graph()
-        .add(efft.c2c(x, X, axes=(1,)), name="fft")
-        .build())
-   g.launch()                                     # X holds the result, written in place
+   g = spectrum(x)
+   g.launch()                                     # g.X holds the result
 
-On the GPU pass cupy arrays the same way (``x = cupy.zeros((64, 1024, 2))``). Any array ``plan.run`` takes works, and the
-output is the caller's own buffer: a read-only one is refused.
+On the GPU pass cupy arrays the same way (``x = cupy.zeros((64, 1024, 2))``). Any array ``plan.run`` takes works, and ``out=``
+passes the caller's own buffer: a read-only one is refused.
 
 The transform runs on the stream the graph is built on, allocates nothing when it runs, and is legal inside a
 capture. Its plan is made when you build the node, so build the node first and capture after. The CPU runs
-pocketfft and the GPU runs cuFFT, through aether; the GPU is served by the cuda backend, installed
+pocketfft and the GPU runs cuFFT; the GPU is served by the cuda backend, installed
 with the ``cuda12`` or ``cuda13`` extra. The CPU and GPU results agree to rounding.
 
 The derivative is the transform in the opposite direction, with the scaling pinned: the vjp of
-``c2c(norm="backward")`` is the unscaled inverse. ``efft.vjp(node, cotangent, out)`` and ``efft.jvp(node, tangent,
-out)`` are graph steps too, and :class:`hawk.diff.Reverse` pulls an FFT node back through the same rule.
+``c2c(norm="backward")`` is the unscaled inverse. ``adjoint=True`` runs it as a step, and :func:`hawk.reverse` pulls an FFT node back through the same rule.
 
 When a launch fails
 ^^^^^^^^^^^^^^^^^^^
@@ -596,7 +568,7 @@ On the CPU a stage runs one of two ways, and ``build`` picks per stage:
 The choice is a fixed rule, not a heuristic: ``branch_tasks`` when the stage
 is a fork/join with at least two branches, the host team has at least two
 threads, there are at most 4096 samples
-(``hawk._core.BRANCH_TASKS_MAX_SAMPLES``), and every node is a plan launch;
+and every node is a plan launch;
 otherwise ``work_share``. A branch holding a conditional or an
 :func:`~hawk.host_step` Python callable always work-shares, because Python
 code cannot run inside the native branch runner. The rule is evaluated at ``build`` with
@@ -605,23 +577,16 @@ the team size of that moment, and ``g.schedule`` reports the result.
 Both schedules give bit-identical results to a serial run, and so does any
 thread count: a node is a per-sample kernel, so how its samples are cut across
 threads changes nothing, and a branch's nodes always run in order. A stage is
-one launch of hawk's host thread pool, sized by the stage's own first launch
-(``g.host_lanes``, see :doc:`/content/howto_threading`), and launches never nest: a launch from
-inside another launch runs on the calling thread. In
-C++ the same rule is ``hawk::exec::resolve`` and the branch runner is
-``hawk::exec::runHostBranches`` (see ``api_host``).
+one launch of hawk's host thread pool (see :doc:`/content/howto_threading`), and launches
+never nest: a launch from inside another launch runs on the calling thread.
 
 Using one graph from several threads
 ------------------------------------
 
 Distinct graphs run at the same time without any care. One graph shared by
-several threads is for one caller at a time: ``build``, ``launch`` and
-``enqueue`` hold a non-blocking guard, and a second thread entering while one
-is in flight gets :class:`hawk.Busy` ("another call is still running on this
-Graph; give each thread its own Graph, or wait for it"). It is
-never queued behind the first and never handed a half-built state. The flag is
-a C++ atomic (``eagle/util/Busy.h``), so this holds on free-threaded Python
-too. Looking at a graph (below) takes no guard and never gets in the way.
+several threads is safe too: a second thread that calls ``build``, ``launch``
+or ``enqueue`` while one is in flight waits for it and then runs, and is never
+handed a half-built state. Looking at a graph (below) takes no guard and never gets in the way.
 
 Choosing fused or split kernels: ``dispatch=``
 ----------------------------------------------
@@ -676,7 +641,7 @@ each stage shows how it runs. The header line says what the graph is so far
 (and ``recorded`` once the graph records for a reverse pass). It works on the
 graph as it stands, built or not.
 
-Draw it, with matplotlib (an optional extra: ``pip install "raptor-hawk[plot]"``):
+Draw it, with matplotlib (installed separately: ``pip install matplotlib``):
 
 .. code-block:: python
 
@@ -688,7 +653,7 @@ Draw it, with matplotlib (an optional extra: ``pip install "raptor-hawk[plot]"``
    :width: 70%
    :align: center
 
-   ``g.plot()`` on the graph above. Dashed boxes are opaque nodes, the dashed
+   ``g.plot()`` on the graph above. Dashed boxes are host-step nodes, the dashed
    frame is the conditional, the labels on the arrows are the planes.
 
 ``plot(ax=None, edge_labels=True, show_schedule=True)`` draws into your own
@@ -704,24 +669,6 @@ For your own docs and tools there are two text formats:
 
 All four pictures come from one layout engine (C++, shared with the C++ graphs
 described in :doc:`/content/graphs/graph_view`), so they always agree.
-
-Adding a kind of node
----------------------
-
-Plan launches, groups, conditionals and opaque ops cover most steps. A new
-kind of node (a reduction, say) is registered, not patched in:
-
-.. code-block:: python
-
-   from hawk.graph import register_node_kind, Node
-
-   register_node_kind("my_kind", reads=..., writes=..., lower_gpu=..., lower_cpu=...)
-   g.add(Node("my_kind", payload), name="mine")
-
-``reads``/``writes`` return ``(plane_name, array, role)`` tuples (that is
-what the edge derivation sees), ``lower_gpu`` returns what the capture loop
-runs and ``lower_cpu`` the host arm. Registering the same kind twice is fine;
-registering a *different* kind under an existing name is refused.
 
 Handing a graph to another runtime
 ----------------------------------

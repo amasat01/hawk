@@ -98,7 +98,7 @@ def fit(J: Matrix[71, 71], r: Vector[71], x: Mutable[Vector[71]], info: Mutable[
 ```
 
 Size alone picks the form: `n <= 32` is the one-thread form, bit for bit as before, and `n > 32` is a team. To
-override it, pass `linalg_form=` to `hawk.build_bundle`: `"auto"` (the default), `"team"` (a team at every size) or
+override it, pass `linalg_form=` to `hawk.build`: `"auto"` (the default), `"team"` (a team at every size) or
 `"thread"` (refuses a matrix above 32 by name). The override is a build option; kernel code never changes.
 
 Least squares with more than 32 unknowns (`m.lstsq` of an `m x n` matrix, `n > 32`) uses Householder QR, which does

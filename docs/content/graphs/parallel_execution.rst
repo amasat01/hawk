@@ -61,9 +61,8 @@ A sum over samples
 ------------------
 
 When a kernel adds up values over all its samples, the order of the additions decides the last bits. The
-``policy=`` argument (``hawk.plan``, ``hawk.reduce`` and the JAX, torch and Warp bridges) chooses between a
-fast accurate sum and ``"ordered"``, the same bits on every run. Under MPI, ``hawk.exec.RankPartition`` cuts the
-ranks at 32-sample rows, so every rank gets the single-rank cell bit for bit. :doc:`/content/determinism` has the details.
+``contract=`` argument of ``hawk.reduce`` chooses between a
+fast accurate sum and ``"fixed"``, the same bits on every run. :doc:`/content/determinism` has the details.
 
 Host and device memory are separate
 --------------------------------------

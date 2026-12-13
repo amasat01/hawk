@@ -94,24 +94,24 @@ In a graph: ``hawk.reduce``
 ----------------------------
 
 From Python the canonical tree is a node of :class:`hawk.Graph`.
-``hawk.reduce(x, out, op="sum")`` reads the 1-D plane ``x`` and writes the
-one-element plane ``out``; ``op`` is ``"sum"``, ``"max"``, ``"min"`` or ``"all"``
-(numpy's names). Because the node declares what it reads and writes, hawk derives its
+``hawk.reduce(x, "sum")`` reads the plane ``x`` and gives one value per column
+(a ``(n,)`` plane is one column; ``out=`` passes your own result plane); ``op`` is
+``"sum"``, ``"max"``, ``"min"``, ``"all"`` or ``"any"`` (numpy's names). Inside a
+graph builder it is recorded as a node. Because the node declares what it reads and writes, hawk derives its
 place in the graph for you: after the nodes that produce ``x``, before the
 nodes that read ``out``, including after a fork/join.
 
 .. code-block:: python
 
-   import numpy as np
    import hawk
-   total = np.zeros(1)
-   g = hawk.Graph()
-   with g.parallel() as p:                     # fork, then join
-       with p.branch() as b:
-           b.add(step_a)
-       with p.branch() as b:
-           b.add(step_b)
-   g.add(hawk.reduce(energy, total), name="total").build()
+
+   @hawk.Graph.builder
+   def build(energy) -> hawk.Graph:
+       g = hawk.Graph()
+       g.total = hawk.reduce(energy, "sum")
+       return g
+
+   g = build(energy)
    g.launch()          # the same bits with 1 thread or 64
 
 On numpy arrays the node runs the host tree; on cupy arrays it enqueues the
@@ -122,31 +122,30 @@ same bits too. A floating-point ``"sum"`` is where the order matters. For
 integers, ``"max"`` and ``"all"`` every order gives the same value, and the
 node simply uses the same tree.
 
-Policies
-~~~~~~~~
+Contracts
+~~~~~~~~~
 
-A floating-point sum takes ``policy=``. Every policy runs the same leaf blocks; they
+A floating-point sum takes ``contract=``. Both contracts run the same leaf blocks; they
 differ in how the leaf results are combined.
 
 * ``"compensated"`` (the default) is an accurate sum. On the GPU it commits the leaves with
-  two-sum atomics, so the bits can differ from run to run; the CPU runs ``"ordered"``.
-* ``"ordered"`` combines the leaves pairwise, level by level: the same bits on every run,
+  two-sum atomics, so the bits can differ from run to run; the CPU gives the fixed order.
+* ``"fixed"`` combines the leaves pairwise, level by level: the same bits on every run,
   every thread count, CPU and GPU.
-* ``"auto"`` is ``"compensated"`` in this release.
 
-Integer sums, ``"max"``, ``"min"`` and ``"all"`` are exact and ignore the policy.
+Integer sums, ``"max"``, ``"min"``, ``"all"`` and ``"any"`` are exact and ignore the contract.
+An earlier release's ``policy=`` is refused by name, with this mapping.
 
 A float64 sum on a GPU with slow FP64 takes a different path. Each term is added exactly
 into a wide integer, using integer instructions only, and the leaves are combined in the
-fixed pairwise levels under both policies. The result is the same bits on every run, and
+fixed pairwise levels under both contracts. The result is the same bits on every run, and
 the host runs the same integer arithmetic, so host and device agree too; it is also about
 2.5 times faster on those GPUs. float32 sums, and float64 on GPUs with fast FP64, use the
 compensated sums above.
 
 .. code-block:: python
 
-   total = np.zeros(1)
-   node = hawk.reduce(energy, total, policy="ordered")
+   total = hawk.reduce(energy, "sum", contract="fixed")
 
 .. _determinism-cells:
 
@@ -155,22 +154,19 @@ Cells from a kernel
 
 A hawk kernel that stores ``hawk.sum(x)`` (or ``hawk.mean(x)``, ``hawk.max(x)``,
 ``hawk.min(x)``) to a ``Mutable`` output makes a **cell**: one value for the whole batch. The
-kernel does not write that value itself. It writes **rows**, one partial per 32 samples,
-and a ``<name>_comp`` row of rounding corrections for a sum. A vector or matrix cell is one
-such pair per entry (``total_0``, ``total_1``, ...).
+kernel does not write that value itself. It writes **rows**, one partial per 32 samples.
+A vector or matrix cell is one such row per entry.
 
-hawk turns rows into the cell with ``hawk.reduce``, taking the rows as ``x``, the
-corrections as ``comp=`` and, for ``"max"``/``"min"``, the operation as ``op=``. Every
+hawk turns rows into the cell with ``hawk.reduce``, taking the rows as ``x`` and, for
+``"max"``/``"min"``, the operation as ``op``; there is no companion plane of corrections. Every
 door that launches such a kernel does this for you: ``hawk.deploy(...).run`` and
 ``hawk.simulate`` return the cell finished, as a one-element array (a vector cell is one
 element per column). The scratch for the rows is made once per kernel and sample count, never
 per launch, so it is safe inside a captured graph. Calling the compiled kernel with
-``hawk.run`` gives the same cell, added on the host, bitwise equal to ``policy="ordered"``.
+``hawk.run`` gives the same cell, added on the host, bitwise equal to ``contract="fixed"``.
 
 Inside ``jax.jit`` the JAX bridge finishes the cells in the same XLA call; see
-:doc:`/content/bridges/use_hawk_with_jax`. It uses the default policy unless you pass ``policy=`` to ``function(kernel, policy=...)``,
-as the torch and Warp bridges also take. Where the bits must be fixed, pass ``policy="ordered"``
-or take the cell from ``hawk.run``.
+:doc:`/content/bridges/use_hawk_with_jax`. Where the bits must be fixed, take the cell from ``hawk.run``.
 
 Reading a total later in the same kernel
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -186,33 +182,30 @@ so they refuse a split kernel by name (``'<kernel>' runs in N stages; <door> run
 Limits
 ~~~~~~
 
-* A kernel's cells fold across MPI ranks (an ``hawk.exec.RankPartition`` run): the ranks are cut
-  at whole rows of 32 samples, the rows are gathered, and every rank finishes the same rows a
-  single rank would, so the cell is the single rank's bit for bit. A partition must start on a
-  multiple of 32. Pass ``policy="ordered"`` to ``hawk.plan`` for the same bits on the GPU too.
+* A kernel's cells fold across the samples of one device; folding across several processes is not offered.
 
-.. _determinism-policy:
+.. _determinism-contract:
 
-What each policy promises
+What each contract promises
 -------------------------
 
 One table for every sum hawk finish: ``hawk.reduce``, a hawk ``hawk.sum`` stored to a cell, a keyed
-``hawk.sum(x, over=...)`` and a ``hawk.scatter``. ``contract=`` picks the row.
+``hawk.sum(x, over=...)`` and a ``hawk.scatter``. ``contract=`` picks the row (a ``hawk.reduce`` takes ``"compensated"`` or ``"fixed"``; a ``hawk.scatter``, ``"auto"``, ``"compensated"``, ``"ordered"`` or ``"plain"``).
 
 .. list-table::
    :header-rows: 1
    :widths: 16 42 42
 
-   * - ``policy=``
+   * - ``contract=``
      - Same bits on every run?
      - Error of the sum
-   * - ``"ordered"``
+   * - ``"fixed"`` (reduce), ``"ordered"`` (scatter)
      - **Yes**: every run, every thread count, CPU and GPU. No atomics anywhere. A scatter adds each key's lanes
        in fixed chunks of lane order, so the same lane count and target size give the same bits; a different
        lane count or target size can differ from ``np.add.at`` in the last bits.
      - Plain floating-point addition in that fixed order. It grows with the number of terms.
    * - ``"compensated"``
-     - CPU: yes (it runs ``"ordered"``). GPU: no, the leaves commit with two-sum atomics, so the last bits can
+     - CPU: yes (it runs the fixed order). GPU: no, the leaves commit with two-sum atomics, so the last bits can
        change from run to run. A scatter keeps its correction in a companion plane hawk owns.
      - The tightest: a correction term is kept.
    * - ``"auto"`` (default)
@@ -223,15 +216,15 @@ One table for every sum hawk finish: ``hawk.reduce``, a hawk ``hawk.sum`` stored
      - No: the atomic add alone.
      - Bound grows with the number of terms.
 
-Things that are not a policy:
+Things that are not a contract:
 
 * ``"max"``, ``"min"``, ``"all"`` and integer sums are exact. Any order gives the same value.
 * A keyed sum under an index set (``lanes=IndexSet()``) adds in the order the lanes arrive. It matches a dense
   launch to the ULP contract, not bit for bit. Use ``"ordered"`` when the bits must not move.
-* A bound lane-set map or count rewritten in place is the caller's contract until ``hawk.check_index_set`` runs.
+* A bound lane-set map or count rewritten in place is the caller's own responsibility until it is bound again.
 * ``hawk.fft`` runs pocketfft on the CPU (bit-identical for any thread count) and cuFFT on the GPU. The two
   agree to rounding, not bit for bit.
-* A ``float32`` sum is not the same number as the ``float64`` one under any policy; compare within a tolerance.
+* A ``float32`` sum is not the same number as the ``float64`` one under any contract; compare within a tolerance.
 
 What is promised, and what is not
 ---------------------------------
