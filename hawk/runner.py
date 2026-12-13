@@ -29,7 +29,7 @@ from . import _place, streams
 from .errors import HawkError
 from .host_steps import BoundHostStep
 from ._plane_layout import describe
-from .plans import Plan, check_returns, deploy, numpy_tree
+from .plans import Plan, deploy, to_numpy
 from .runtime import BoundPlan, LoadedKernel, through_door
 from . import _ir
 from .trace import Kernel
@@ -752,14 +752,6 @@ class SimResult:
         except KeyError:
             raise AttributeError(name) from None
 
-    def returned(self, returns: str | None):
-        """This result with its state arrays as ``returns`` states: ``"numpy"`` gives NumPy arrays (as :func:`hawk.to_numpy`
-        does), ``None`` keeps them as they are."""
-        check_returns(returns)
-        return self if returns is None else replace(self, state=numpy_tree(self.state), t_stop=numpy_tree(self.t_stop),
-                                                    event_status=numpy_tree(self.event_status),
-                                                    terminated=numpy_tree(self.terminated))
-
     @property
     def n(self) -> int:
         """The samples run."""
@@ -818,7 +810,7 @@ def _run_history(runner: Runner, max_steps: int, stride: int) -> tuple[RunReport
 
     def keep(row: int) -> None:
         for name in names:
-            current = np.asarray(numpy_tree(bound[name]))
+            current = np.asarray(to_numpy(bound[name]))
             history.setdefault(name, np.zeros((rows, *current.shape), dtype=current.dtype))[row] = current
 
     keep(0)
@@ -839,21 +831,20 @@ def _run_history(runner: Runner, max_steps: int, stride: int) -> tuple[RunReport
 def simulate(model, *, max_steps: int, active: ActiveSet | None = None, n_samples: int | None = None,
              layout: str | None = None, record: bool = False, window: int | None = None,
              memory_budget: int | None = None, steps_reverse: str = "per_step", history: bool | int = False,
-             events: str = "step", on_no_event: str = "raise", dispatch=None, returns: str | None = None,
+             events: str = "step", on_no_event: str = "raise", dispatch=None,
              **planes) -> SimResult:
     """Run ``model`` until every sample is done or ``max_steps`` is reached and return the state.
 
     The model, the planes, ``active`` and the recording options are those of :func:`until_done`. The state is every output
     plane of the model, the caller's own array where it bound one and a zeroed one where it left one out. With
     ``record=True`` the result's ``record`` goes to :func:`hawk.reverse` and keeps the library's runner alive until the
-    result is collected. ``returns="numpy"`` hands the state back as NumPy arrays (:meth:`SimResult.returned`).
+    result is collected.
 
     ``history=True`` (or a step interval ``k``) keeps the state after every step (every ``k``-th) in ``result.history``;
     the model then takes one step per launch (a kernel built with ``steps=1``), and the run is refused together with
     ``record=`` and a reordering active set. ``events="refine"`` locates each stop inside its stop step (see
     :func:`until_done`); the result's ``t_stop`` and ``event_status`` are then set.
     """
-    check_returns(returns)
     stride = _history_stride(history, record, active, events)
     runner = until_done(model, max_steps=1 if stride else max_steps, active=active, n_samples=n_samples, layout=layout,
                         record=record, window=window, memory_budget=memory_budget, steps_reverse=steps_reverse,
@@ -873,4 +864,4 @@ def simulate(model, *, max_steps: int, active: ActiveSet | None = None, n_sample
         raise HawkError(f"hawk.simulate: the planes {clash} are names of the result; read them from the arrays you bound")
     return SimResult(state=state, report=report, record=runner.record, history=kept,
                      t_stop=located[0], event_status=located[1],
-                     terminated=bound["terminated"]).returned(returns)
+                     terminated=bound["terminated"])

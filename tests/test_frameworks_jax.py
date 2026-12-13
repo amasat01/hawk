@@ -1239,25 +1239,37 @@ def test_a_result_the_plan_makes_is_its_own_memory_and_a_second_call_makes_anoth
 
 
 @pytest.mark.gpu
-def test_a_device_jax_input_is_bound_in_place_and_the_result_is_the_callers_library(
-    tmp_path,
-):
-    """Oracle: the buffer address jax states for the input; the result is read by the
-    library the input comes from, and holds ``2 v``."""
+def test_a_device_jax_input_is_read_in_place_and_the_written_plane_is_a_card_array_the_result_wraps_for_jax(tmp_path):
+    """A jax array is a read plane, bound where it lies. Oracle: the buffer address jax states for the input, and the
+    values ``2 v`` read back through jax."""
+    import cupy as cp
+
     from hawk import _place
 
     device = _device("cuda")
     v = jax.device_put(np.arange(15.0).reshape(3, 5), device)
-    plan = _vec_plan(tmp_path)
-    bound = plan.bind(v=v, w=v, a=hawk.asarray(np.zeros((3, 5)), device="cuda:0"))
-    assert _place.device_of(v) == _place.device_of(bound.views["a"])
+    out = cp.zeros((3, 5))
+    bound = _vec_plan(tmp_path).bind(v=v, w=v, a=out)
+    assert bound.views["v"] is v
+    seen = _place.read(bound.door, _place.wrap(bound.door, v), _place.device_of(v))
+    assert cp.from_dlpack(seen).data.ptr == v.unsafe_buffer_pointer()
+    bound.launch()
+    result = jax.dlpack.from_dlpack(out)
     bound.close()
-    result = plan(v, v)
-    assert (
-        isinstance(result, jax.Array)
-        and result.unsafe_buffer_pointer() != v.unsafe_buffer_pointer()
-    )
+    assert isinstance(result, jax.Array) and _place.device_of(result) == _place.device_of(v)
     np.testing.assert_array_equal(np.asarray(result), np.asarray(v) * 2.0)
+
+
+@pytest.mark.gpu
+def test_a_jax_card_array_given_as_a_written_plane_is_refused_by_name_and_left_unchanged(tmp_path):
+    """On a card as on the host: jax arrays are read, never written in place. Oracle: the array is unchanged."""
+    from hawk.errors import HawkError
+
+    v = jax.device_put(np.arange(15.0).reshape(3, 5), _device("cuda"))
+    out = jax.device_put(np.full((3, 5), 5.0), _device("cuda"))
+    with pytest.raises(HawkError, match=r"argument 'a'.*writable.*read-only"):
+        _vec_plan(tmp_path).bind(v=v, w=v, a=out)
+    assert np.all(np.asarray(out) == 5.0)
 
 
 @pytest.mark.gpu
@@ -1265,14 +1277,19 @@ def test_a_launch_waits_for_the_producers_pending_work_on_the_device(tmp_path):
     """A jax computation still running on the device is waited for by the stream the plan
     adopts, not by the host: the values read are the finished ones. Oracle: the same
     computation read back after a host wait."""
+    import cupy as cp
+
     device = _device("cuda")
     with jax.default_device(device):
         m = jnp.asarray(np.random.default_rng(0).normal(size=(2048, 2048)), jnp.float32)
         busy = (m @ m @ m @ m)[:3, :5].astype(
             jnp.float64
         )  # asynchronous: not yet waited for
-        plan = _vec_plan(tmp_path)
-        result = plan(busy, busy)
+        out = cp.zeros((3, 5))
+        bound = _vec_plan(tmp_path).bind(v=busy, w=busy, a=out)
+        bound.launch()
+        result = jax.dlpack.from_dlpack(out)
+        bound.close()
         want = np.asarray(busy) * 2.0
         np.testing.assert_array_equal(np.asarray(result), want)
 

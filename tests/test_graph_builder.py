@@ -407,30 +407,6 @@ def test_a_return_in_a_recorded_body_is_refused_by_name():
     assert repr(leaves(X, 1)) == "<hawk.Graph built: axpb>"      # a Python condition keeps `return` as Python has it
 
 
-def test_a_skipguard_carries_an_element_and_a_baseline_into_the_conditional(place):
-    @hawk.Graph.builder
-    def guarded(x, flags, count, base, y) -> hawk.Graph:
-        g = hawk.Graph()
-        if hawk.SkipGuard(flags, 2):
-            axpb(x, a=2.0, b=0.0, y=y)
-        if not hawk.SkipGuard(count, 0, base, 1):
-            axpb(x, a=3.0, b=0.0, y=y)
-        g.result = y
-        return g
-
-    flags = place.array([9, 9, 0, 9], np.uint32)
-    count, base, y = place.cell(3), place.array([0, 3], np.uint32), place.zeros(N)
-    graph = guarded(place.array(X), flags, count, base, y)
-    for flag, value, factor in ((0, 3, 3.0), (1, 3, 3.0), (1, 4, 2.0), (0, 4, 0.0)):
-        flags[2], count[0], y[:] = flag, value, 0.0
-        close(graph(), factor * X)
-    flags[2] = 5
-    guard = hawk.SkipGuard.intent(flags, 2)
-    assert guard.evaluate() is True and guard.negated().evaluate() is False
-    assert hawk.SkipGuard.nonzero(place.cell(0)).evaluate() is False
-    assert hawk.SkipGuard(count, 0, base, 1, negate=True).evaluate() is False
-
-
 def test_a_while_on_a_cell_repeats_until_the_cell_clears_and_a_for_with_a_break_is_capped(place):
     @hawk.Graph.builder
     def countdown(x, c, y) -> hawk.Graph:
@@ -563,45 +539,18 @@ def test_a_match_on_a_cell_is_one_switch_and_takes_the_arm_of_its_value(tmp_path
     assert repr(module.python_match(x, 5)).count("axpb") == 2
 
 
-# 5. skippable and repeat_while over a SkipGuard
+# 5. loops and conditionals nest, and read their cells at every replay
 
-def test_skippable_runs_its_step_only_while_the_guard_holds(place):
-    plan = hawk.deploy(axpb)
-    flag, y = place.cell(1), place.zeros(N)
-    step = plan.bind(x=place.array(X), a=4.0, b=0.0, y=y)
-    graph = hawk.Graph().add(hawk.skippable(step, hawk.SkipGuard.nonzero(flag))).build()
-    for value in (1, 0, 1):
-        flag[0], y[:] = value, 0.0
-        graph.launch()
-        graph.synchronize()
-        close(y, 4.0 * X if value else 0.0)
-    with pytest.raises(HawkError, match="the guard is a hawk.SkipGuard"):
-        hawk.skippable(step, flag)
-    with pytest.raises(HawkError, match="takes a bound plan, a built Graph"):
-        hawk.Graph().add(hawk.skippable(lambda: None, hawk.SkipGuard.nonzero(flag)))
-
-
-def test_repeat_while_runs_its_steps_while_the_guard_holds_up_to_the_cap(place):
-    grow_plan, tick_plan, x = hawk.deploy(grow), hawk.deploy(tick), place.array(X)
-    for start, cap, expect in ((3, None, 3), (5, 2, 2), (0, 4, 0)):
-        c, y = place.cell(start), place.zeros(N)
-        body = [grow_plan.bind(x=x, y=y), tick_plan.bind(c=c)]
-        graph = hawk.Graph().add(hawk.repeat_while(body, hawk.SkipGuard.nonzero(c), cap)).build()
-        graph.launch()
-        graph.synchronize()
-        np.testing.assert_allclose(place.host(y), expect * X, rtol=1e-14)
-        assert c[0] == start - expect
-    for cap in (0, -1, True, 2.0):
-        with pytest.raises(HawkError, match="max_iters is a whole number of 1 or more"):
-            hawk.repeat_while(body, hawk.SkipGuard.nonzero(c), cap)
-
-
-def test_skippable_and_repeat_while_take_a_function_inside_a_builder_and_nest(place):
+def test_an_if_nests_in_a_capped_loop_and_both_read_their_cells_at_every_replay(place):
     @hawk.Graph.builder
     def nested(x, c, flag, y) -> hawk.Graph:
         g = hawk.Graph()
-        inner = hawk.skippable(lambda: grow(x, y=y), hawk.SkipGuard.nonzero(flag))
-        g.add(hawk.repeat_while([inner, lambda: tick(c)], hawk.SkipGuard.nonzero(c), 6))
+        for _ in range(6):
+            if not c:
+                break
+            if flag:
+                grow(x, y=y)
+            tick(c)
         g.result = y
         return g
 

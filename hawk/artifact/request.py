@@ -147,8 +147,8 @@ def _table_payload(plane, pattern) -> dict:
     return {"payload": [extent for _, extent, *_ in own]}
 
 
-def _settings(settings, sizes) -> dict:
-    """The settings of the build that differ from the library's defaults; ``sizes`` are the layout sizes a test states."""
+def _settings(settings) -> dict:
+    """The settings of the build that differ from the library's defaults."""
     out = {}
     for key, value in (("fold_form", settings.form), ("wide_form", settings.wide_form), ("linalg_form", settings.linalg_form)):
         if value != "auto":
@@ -165,8 +165,6 @@ def _settings(settings, sizes) -> dict:
         out["fast_entries"] = True
     if settings.auto_segmented_set:
         out["auto_segmented_set"] = True
-    if sizes is not None:
-        out["exports"] = [int(n) for n in sizes]
     return out
 
 
@@ -188,7 +186,7 @@ _ROLE_WORDS = MappingProxyType({"tape": "Tape", "tape_fused": "TapeFused", "step
                                 "refine_newton": "RefineNewton", "refine_vjp": "RefineVjp", "state_guard_vjp": "StateGuardVjp"})
 
 
-def _part(kernel, *, settings, sizes, position: dict) -> dict:
+def _part(kernel, *, settings, position: dict) -> dict:
     """The members of a kernel's request that belong to the kernel alone, which a derived kernel states for itself as well: its
     single step, group, planes, build settings, steps, lane space, shared planes and broadcast pattern."""
     out = {}
@@ -200,7 +198,7 @@ def _part(kernel, *, settings, sizes, position: dict) -> dict:
     planes = getattr(kernel, "planes", None) or {}
     if planes:
         out["planes"] = list(planes)
-    stated = _settings(settings, sizes)
+    stated = _settings(settings)
     if stated:
         out["settings"] = stated
     steps = getattr(kernel, "steps", None)
@@ -224,10 +222,10 @@ def _part(kernel, *, settings, sizes, position: dict) -> dict:
 
 
 def request(kernel, *, name: str, scalar: str, kind, targets, settings, position: dict, machines: dict,
-            sizes=None, exports_block: bool = True, derived=()) -> dict:
+            exports_block: bool = True, derived=()) -> dict:
     """The request of ``kernel`` for ``targets`` as a dict: ``name`` the unit name wanted, ``scalar`` the scalar mode's name,
     ``kind`` the kind the kernel is built under, ``settings`` the :class:`hawk.build_settings.Settings` of the build, ``position``
-    the handle of each node (:func:`hawk._ir.dump_numbers`), ``machines`` ``{target: the machine answer of its backend}`` and ``sizes`` the layout sizes a test states. The texts carry the
+    the handle of each node (:func:`hawk._ir.dump_numbers`), ``machines`` ``{target: the machine answer of its backend}``. The texts carry the
     self-check block of a library unit unless ``exports_block`` is false, which a build asks: its units are linked with the text of the
     set, which carries the block once. ``derived`` are the :class:`hawk.diff.recording.DerivedUnit` built with ``kernel`` in one
     library, each stated by its own kernel members and its facts."""
@@ -240,9 +238,9 @@ def request(kernel, *, name: str, scalar: str, kind, targets, settings, position
     rows = {t: TARGETS[t] for t in targets}
     out = {"v": 1, "name": name, "scalar": _camel(scalar), "targets": [row.target for row in rows.values()], "kind": _kind(kind),
            "body": body}
-    out |= _part(kernel, settings=settings, sizes=sizes, position=position)
+    out |= _part(kernel, settings=settings, position=position)
     if derived:
-        out["derived"] = [_derived_entry(unit, kind=kind, settings=settings, sizes=sizes, position=position) for unit in derived]
+        out["derived"] = [_derived_entry(unit, kind=kind, settings=settings, position=position) for unit in derived]
     out["machine"] = {row.target: machines[t] for t, row in rows.items()}
     if not exports_block:
         out["exports_block"] = False
@@ -257,10 +255,10 @@ def _unit_kind(unit, kind):
     return replace(kind, lanes=listed_lanes(kind) if unit.over == "listed" else None, guard=guard)
 
 
-def _derived_entry(unit, *, kind, settings, sizes, position: dict) -> dict:
+def _derived_entry(unit, *, kind, settings, position: dict) -> dict:
     """One entry of the request's ``derived`` list: the unit's own body and kernel members, its role and its facts, under the
     primal's kind, as far as the set it runs is concerned."""
     kind = _unit_kind(unit, kind)
     entry = {"member": _member(unit.kernel, unit.kernel.name, position), "role": _ROLE_WORDS[unit.role], "kind": _kind(kind)}
-    entry |= _part(unit.kernel, settings=settings, sizes=sizes, position=position)
+    entry |= _part(unit.kernel, settings=settings, position=position)
     return entry | {key: value for key, value in unit.facts.items() if value is not None}

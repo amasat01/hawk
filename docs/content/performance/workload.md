@@ -61,7 +61,7 @@ structure, and the card records every arm's code.
 
 **hawk + hawk.** The kernel is built with {func}`hawk.deploy` and run until every
 sample has finished with {func}`hawk.until_done`: the step, which finishes
-its own samples, is captured once as the body of {func}`hawk.repeat_while`,
+its own samples, is captured once as the body of a `while` of a graph,
 one CUDA graph whose WHILE node repeats it until the finished count reaches
 N. One graph launch runs the whole integration; the host does not read
 anything until it is done.

@@ -326,14 +326,9 @@ def test_every_launch_of_a_split_kernel_equals_the_oracle_and_a_fresh_bind(loade
         assert y.tobytes() == fresh.tobytes()
 
 
-def test_run_hands_numpy_arrays_back_on_request(loaded):
-    got = hawk.plan(loaded["two_outputs"]).run(x=np.arange(N, dtype=np.float64), returns="numpy")
+def test_to_numpy_of_a_run_hands_numpy_arrays_back(loaded):
+    got = hawk.to_numpy(hawk.plan(loaded["two_outputs"]).run(x=np.arange(N, dtype=np.float64)))
     assert all(type(value) is np.ndarray for value in got.values())
-
-
-def test_run_refuses_a_conversion_this_build_does_not_have(loaded):
-    with pytest.raises(HawkError, match="returns='torch'"):
-        hawk.plan(loaded["axpb"]).run(x=np.zeros(N), a=1.0, b=0.0, returns="torch")
 
 
 def test_run_refuses_an_input_the_caller_leaves_out_by_name(loaded):
@@ -546,13 +541,11 @@ def test_to_numpy_reads_an_array_that_exports_only_dlpack_without_a_copy():
     assert view[2] == 99.0 and np.shares_memory(view, base)
 
 
-def test_to_numpy_refuses_an_array_on_a_device_no_library_runs_on_and_a_non_array_by_name():
+def test_to_numpy_refuses_an_array_on_a_device_no_library_runs_on_by_name():
     if runs_here("cuda")[0]:
         pytest.skip("a device runs here")
     with pytest.raises(HawkError, match=r"no library serves the DLPack device \(2, 0\)"):
         hawk.to_numpy(_OnADevice(np.arange(2.0)))
-    with pytest.raises(HawkError, match="exports no DLPack"):
-        hawk.to_numpy([1, 2])
 
 
 def test_synchronize_returns_with_nothing_pending():

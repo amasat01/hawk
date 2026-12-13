@@ -21,7 +21,7 @@ import _eval as E
 import _oracle as O
 import numpy as np
 import pytest
-from conftest import sidecar_of
+from conftest import device_spill_stores, sidecar_of
 from test_ir_rays import _device
 
 import hawk
@@ -172,3 +172,11 @@ def test_device_traversal_equals_host_and_brute_force(world, cache_dir, tmp_path
     np.testing.assert_allclose(got["y"], host, rtol=1e-12, atol=1e-12)
 
 
+@pytest.mark.gpu
+def test_the_f32_traversal_at_depth_32_has_no_spills(world, cache_dir, tmp_path):
+    """The stack lives in a local frame by design, and the device build of the f32 traversal at depth 32 spills nothing."""
+    bvh = world[3]
+    k = _kernel(bvh, depth=32)
+    bundle = build_bundle([k], tmp_path, targets=("cuda",), cache_dir=cache_dir, mode="float32")
+    stores = device_spill_stores(bundle, k.name, tmp_path)
+    assert stores and set(stores) == {0}, stores

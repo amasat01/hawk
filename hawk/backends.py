@@ -219,15 +219,13 @@ class Backend:
         """Link the units' ``parts`` into the set library ``name``; return ``{"library": path}``."""
         return self._call("link", json.dumps(parts), set_text, name, str(root))
 
-    def set_text(self, units: list, exports=None, answers=None) -> str:
+    def set_text(self, units: list, answers=None) -> str:
         """Return the text of a set of units built into one library, from their records. ``answers`` is how many of the units
         each lowering answer holds, in order (default: all of them are one answer)."""
         module, context, library = self._opened()
         asked = {"v": 1, "units": units}
         if answers is not None:
             asked["answers"] = list(answers)
-        if exports is not None:
-            asked["exports"] = [int(n) for n in exports]
         try:
             return context.backend_set_text(library, json.dumps(asked))
         except (module.NotWritten, module.BadRequest, module.Fault) as refusal:

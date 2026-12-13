@@ -41,7 +41,7 @@ def build_all(tmp_path):
     settings = bundle._resolved_settings(None, TARGETS)
     kinds, machines, answers = bundle._lowered(
         [oscillator], [oscillator.name], None, mode="float64", targets=TARGETS, cfg=settings,
-        options={}, opt_level="", root=tmp_path, sizes=None, tools_needed=False)  # fmt: skip
+        options={}, opt_level="", root=tmp_path, tools_needed=False)  # fmt: skip
     return bundle._build_units(
         answers, targets=TARGETS, machines=machines, options={}, defines=(), opt_level="",
         block=None, kinds=kinds, root=tmp_path)  # fmt: skip

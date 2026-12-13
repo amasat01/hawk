@@ -1,8 +1,7 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-"""Recording launches into a graph and replaying it: :class:`GraphPipeline`, :class:`Graph`, the control-flow forms
-:func:`skippable` and :func:`repeat_while` over a :class:`SkipGuard`, and :func:`reverse`.
+"""Recording launches into a graph and replaying it: :class:`GraphPipeline`, :class:`Graph` and :func:`reverse`.
 
 A graph is a tree of plan launches, conditionals and forks recorded once by the host library and replayed as one. What the
 library records is what it can replay: launches of plans bound with :meth:`hawk.plans.Plan.bind`, a conditional that tests one
@@ -33,8 +32,7 @@ from .runner import GradientReport, Gradients, RunRecord, Runner, check_reverse_
 from .host_steps import BoundHostStep
 from .runtime import BoundPlan, PlaneStore, through_door
 
-__all__ = ["ArrayInfo", "DriverGraph", "Edge", "Graph", "GraphPipeline", "GraphRecord", "HostTable", "RepeatWhile", "SkipGuard", "Skippable",
-           "repeat_while", "reverse", "skippable"]
+__all__ = ["ArrayInfo", "DriverGraph", "Edge", "Graph", "GraphPipeline", "GraphRecord", "HostTable", "reverse"]
 
 #: The conditional kinds of the library's door.
 _IF, _IF_ELSE, _WHILE, _SWITCH = _aerie.EG_COND_IF, _aerie.EG_COND_IF_ELSE, _aerie.EG_COND_WHILE, _aerie.EG_COND_SWITCH
@@ -196,109 +194,6 @@ class Edge(NamedTuple):
     kind: str
 
 
-# -- guards and the forms over them ----------------------------------------------------------------------------------------- #
-class SkipGuard:
-    """What a conditional tests: ``count_arr[count_idx] != baseline_arr[baseline_idx]``, or ``!= 0`` with no baseline, read at
-    every replay. The arrays are ``int32`` or ``uint32`` and the caller's, so writing a cell between replays changes the
-    decision with no re-record.
-    """
-
-    def __init__(self, count_arr, count_idx: int = 0, baseline_arr=None, baseline_idx: int = 0, negate: bool = False) -> None:
-        """Hold the cell, the index of the element tested and, optionally, the baseline array and index; ``negate`` tests for
-        equality instead."""
-        self.count_arr, self.count_idx = count_arr, int(count_idx)
-        self.baseline_arr, self.baseline_idx = baseline_arr, int(baseline_idx)
-        self.negate = bool(negate)
-
-    @classmethod
-    def nonzero(cls, n_active) -> SkipGuard:
-        """The guard ``n_active[0] != 0``."""
-        return cls(n_active, 0)
-
-    @classmethod
-    def intent(cls, flags, index: int) -> SkipGuard:
-        """The guard ``flags[index] != 0``: an on / off flag the caller owns and writes between replays, one element per
-        guarded region."""
-        return cls(flags, index)
-
-    def negated(self) -> SkipGuard:
-        """The guard that holds exactly when this one does not."""
-        return SkipGuard(self.count_arr, self.count_idx, self.baseline_arr, self.baseline_idx, not self.negate)
-
-    def evaluate(self) -> bool:
-        """Read the guard now, on the host: for a program that checks what a replay will decide."""
-        baseline = 0 if self.baseline_arr is None else int(self.baseline_arr[self.baseline_idx])
-        return (int(self.count_arr[self.count_idx]) != baseline) != self.negate
-
-
-class Skippable:
-    """A step that runs only while its guard holds: what :func:`skippable` returns, for :meth:`Graph.add`."""
-
-    def __init__(self, step, guard: SkipGuard) -> None:
-        """Hold the step and its guard."""
-        self.step, self.guard = step, guard
-
-
-class RepeatWhile:
-    """A step repeated while its guard holds, at most ``max_iters`` times per replay: what :func:`repeat_while` returns.
-
-    ``limit`` and ``brk`` are one-cell ``uint32`` arrays of the caller: the loop runs at most ``limit[0]`` times, read at every
-    replay, and ends after the iteration that leaves ``brk[0]`` nonzero. The library counts the iterations in
-    :attr:`iteration_index`.
-    """
-
-    def __init__(self, step, guard: SkipGuard | None, max_iters: int | None, limit=None, brk=None) -> None:
-        """Hold the step, what stops it (a guard, a limit or a break cell: at least one) and the cap (``None``: no cap)."""
-        if max_iters is not None and (isinstance(max_iters, bool) or not isinstance(max_iters, int) or max_iters < 1):
-            raise HawkError(f"repeat_while: max_iters is a whole number of 1 or more, or None, got {max_iters!r}")
-        if guard is None and limit is None and brk is None:
-            raise HawkError("repeat_while: nothing stops the loop; pass a guard, limit= or brk=")
-        self.step, self.guard, self.max_iters = step, guard, max_iters
-        self.limit, self.brk = limit, brk
-        self._counter = None
-
-    @property
-    def iteration_index(self):
-        """The one-cell ``uint32`` array the library counts in, in the memory of the loop's own cells: the index of the
-        iteration while the body runs (0 in the first), which a kernel of the body may read, and the count once the loop
-        ends."""
-        if self._counter is None:
-            like = next(cell for cell in (getattr(self.guard, "count_arr", None), self.limit, self.brk) if cell is not None)
-            self._counter = _place.Maker.at(_place.device_of(like), like).zeros((1,), "uint32")
-        return self._counter
-
-    def iterations(self) -> int:
-        """The iterations the last replay ran; 0 before any. On a device the read waits for the replay."""
-        return int(self.iteration_index[0])
-
-
-def skippable(step, guard: SkipGuard) -> Skippable:
-    """``step`` wrapped to run only while ``guard`` holds: one IF in the recorded graph. ``step`` is a bound plan, a list of
-    steps run in order, a nested :func:`skippable` or :func:`repeat_while`, or, inside a builder, a function with no arguments
-    whose kernel calls are recorded."""
-    return Skippable(step, _guard(guard, "skippable"))
-
-
-def repeat_while(step, guard: SkipGuard | None = None, max_iters: int | None = None, *, limit=None, brk=None) -> RepeatWhile:
-    """``step`` (as in :func:`skippable`) repeated while ``guard`` holds, at most ``max_iters`` times per replay: one WHILE in the
-    recorded graph. The cap is fixed at record; ``None`` repeats until the guard fails, and a graph kept for :func:`reverse`
-    needs it. ``limit`` (a one-cell ``uint32`` array) is a trip count read at every replay; ``brk`` (a one-cell ``uint32``
-    array the body writes) ends the loop after the iteration that leaves it nonzero; with either, ``guard`` may be ``None``."""
-    return RepeatWhile(step, None if guard is None else _guard(guard, "repeat_while"), max_iters, limit, brk)
-
-
-def _guard(guard, verb: str) -> SkipGuard:
-    """``guard`` when it is a :class:`SkipGuard`, else a refusal by name."""
-    if not isinstance(guard, SkipGuard):
-        raise HawkError(f"{verb}: the guard is a hawk.SkipGuard, got {type(guard).__name__}")
-    return guard
-
-
-def _cond_of(guard: SkipGuard, kind: int, arms: list, max_iters: int = 0) -> _Cond:
-    """The conditional item of ``guard`` over ``arms``."""
-    return _Cond(kind, guard.count_arr, arms, guard.negate, max_iters, guard.count_idx, guard.baseline_arr, guard.baseline_idx)
-
-
 # -- graphs ---------------------------------------------------------------------------------------------------------------- #
 class GraphPipeline:
     """A sequence of plan launches recorded once and replayed: ``add`` each :class:`~hawk.runtime.BoundPlan`, ``build``,
@@ -433,14 +328,6 @@ class GraphPipeline:
                 through_door(door.record_fork_end)
             else:
                 through_door(door.record_wait, [self._plane_of(array) for array in item.arrays])
-
-    def _while_of(self, loop: RepeatWhile) -> _Cond:
-        """The conditional item of ``loop``: its guard when it has one, its body, and the cells the library counts in, stops at
-        and is told to stop by."""
-        body, cap = [self._items_of(loop.step)], loop.max_iters or 0
-        item = _Cond(_WHILE, None, body, max_iters=cap) if loop.guard is None else _cond_of(loop.guard, _WHILE, body, cap)
-        item.counter, item.limit, item.brk = loop.iteration_index, loop.limit, loop.brk
-        return item
 
     def _emit_cond(self, item: _Cond) -> None:
         """Record the conditional ``item`` and its arms."""
@@ -919,8 +806,8 @@ class Graph(GraphPipeline):
     def add(self, step, *, name: str | None = None, grad: bool = True) -> Graph:
         """Append ``step`` and return the graph. A step is a :class:`~hawk.runtime.BoundPlan`, a built :class:`Graph` (its
         launches run here, as they were recorded), a bound :func:`hawk.host_step`, a :class:`~hawk.runner.Runner` (:func:`hawk.until_done`: a phase, run to completion
-        at every replay), a :func:`skippable` or :func:`repeat_while`, or a
-        list of these in order. ``name`` labels the launch of a bound plan, or names a bound host step in place of its function's name; a runner takes no name and is refused one. Any other function is refused: the library records
+        at every replay), or a list of these in order. Inside a builder, a function with no arguments whose kernel calls are recorded
+        is a step too. ``name`` labels the launch of a bound plan, or names a bound host step in place of its function's name; a runner takes no name and is refused one. Any other function is refused: the library records
         launches, never Python.
 
         ``grad=False`` holds the launches of a bound plan (or of a list of them) constant in a reverse: they run at every replay
@@ -935,6 +822,10 @@ class Graph(GraphPipeline):
         """Append the items of ``step`` to the scope being recorded."""
         for item in self._items_of(step, name, grad):
             self._append(item)
+
+    def _add_if(self, step, cell, index: int) -> None:
+        """Append ``step`` as one IF of the graph over ``cell[index]``: it runs at the replays that find the element nonzero."""
+        self._append(_Cond(_IF, cell, [self._items_of(step)], index=index))
 
     def _items_of(self, step, name: str | None = None, grad: bool = True) -> list:
         """The items ``step`` stands for."""
@@ -959,10 +850,6 @@ class Graph(GraphPipeline):
             return [_Run(step)]
         if isinstance(step, (list, tuple)):
             return [item for part in step for item in self._items_of(part, None, grad)]
-        if isinstance(step, Skippable):
-            return [_cond_of(step.guard, _IF, [self._items_of(step.step)])]
-        if isinstance(step, RepeatWhile):
-            return [self._while_of(step)]
         if isinstance(step, Graph):
             if step._finalizer is None:
                 raise HawkError("Graph.add: a graph added as a step is built first (g.build())")
@@ -976,7 +863,7 @@ class Graph(GraphPipeline):
             finally:
                 self._scopes.pop()
             return scope
-        raise HawkError(f"Graph.add takes a bound plan, a built Graph, skippable(...) or repeat_while(...), got "
+        raise HawkError(f"Graph.add takes a bound plan, a built Graph, a host step, a runner or a list of them, got "
                         f"{type(step).__name__}: a graph records launches and never Python; write the step as a kernel")
 
     def parallel(self) -> _Region:
@@ -1136,7 +1023,7 @@ class Graph(GraphPipeline):
         are recorded and return their output arrays, and returns ``g``; calling it builds and returns the graph. A function whose
         first parameter is annotated ``hawk.Graph`` is a block: it appends to the open graph it is given. In either, ``if``,
         ``while``, ``for _ in range(cap)`` with ``if not c: break`` and ``match`` on a one-element ``int32`` or ``uint32`` array
-        (or a :class:`SkipGuard`) become conditionals of the graph, decided at every replay; any other condition is a Python
+        become conditionals of the graph, decided at every replay; any other condition is a Python
         value, decided once at build.
         """
         return graph_builder.make_builder(function)

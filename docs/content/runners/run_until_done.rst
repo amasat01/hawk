@@ -17,7 +17,7 @@ whole batch:
 
 The call binds the plan once (the caller passes every plane but the counter,
 the active-set planes and, optionally, the mask, which the runner allocates)
-and builds the loop above: a :func:`hawk.repeat_while` guarded by
+and builds the loop above: a loop guarded by
 ``finished_count != n``, and, for an artifact built with
 ``Guard(active_set=True)``, the compaction cadence of the :class:`hawk.ActiveSet`
 given as ``active=`` (``every=`` steps, ``reorder=theta`` for the physical reorder).
@@ -29,7 +29,7 @@ planes back in sample order.
 :func:`hawk.until_done` returns the :class:`hawk.Runner` instead:
 ``runner.run()`` runs (a second run continues from the current mask, so it
 launches nothing once everything is done), ``runner.reset()`` clears the mask
-and the counter, and ``runner.loop`` is the :class:`hawk.RepeatWhile` to
+and the counter, and ``runner.pipeline`` is the :class:`hawk.Graph` to
 compose into a larger :class:`hawk.GraphPipeline`. The explicit path stays
 public; the runner is written in it.
 

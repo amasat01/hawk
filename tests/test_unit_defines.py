@@ -56,7 +56,6 @@ def requests_of_a_build(monkeypatch, tmp_path, targets):
         options={},
         opt_level="",
         root=tmp_path,
-        sizes=None,
         tools_needed=False,
     )
     bundle._build_units(

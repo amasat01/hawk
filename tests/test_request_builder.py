@@ -115,7 +115,7 @@ def add_compensated(key: hawk.Index, x: Scalar, acc: Mutable[Scalar, "bin":9]):
     hawk.scatter(acc, contract="compensated")[key] += x
 
 
-def built(target, *, targets=("host",), settings=None, kind=None, sizes=None):
+def built(target, *, targets=("host",), settings=None, kind=None):
     """The request of ``target`` for ``targets``, with each machine answer stood in for by ``"M-<target>"``."""
     roots = request.sinks_of(target)
     copies = _ir.adopt(_ir.new_context(), roots)
@@ -131,7 +131,6 @@ def built(target, *, targets=("host",), settings=None, kind=None, sizes=None):
         settings=settings or default_settings(),
         position=position,
         machines={t: "M-" + t for t in targets},
-        sizes=sizes,
     )
 
 
@@ -185,12 +184,12 @@ def test_a_sink_with_named_axes_states_its_payload_in_the_ir_and_not_in_the_requ
     assert scalar == {(("bin", 9),)}
 
 
-def test_a_placed_build_states_the_settings_that_differ_from_the_defaults_and_the_layout_sizes():
+def test_a_placed_build_states_the_settings_that_differ_from_the_defaults():
     settings = dataclasses.replace(
         default_settings(), wide_form="thread", fold_rows=4, warps=2, team_threads=64
     )
-    assert built(axpb, settings=settings, sizes=(1, 2, 3, 4, 5))["settings"] == {
-        "wide_form": "Thread", "fold_rows": 4, "warps": 2, "team_threads": 64, "exports": [1, 2, 3, 4, 5],
+    assert built(axpb, settings=settings)["settings"] == {
+        "wide_form": "Thread", "fold_rows": 4, "warps": 2, "team_threads": 64,
     }  # fmt: skip
     assert "settings" not in built(axpb)
 

@@ -175,18 +175,18 @@ def _bind_pair(plan, planes, dt, r_esc2, r_col2) -> list:
     ]
 
 
-class CountingGuard(hawk.SkipGuard):
-    """A nonzero guard on the live count that counts how often it is read on the host."""
+class CountingGuard:
+    """A test of the live count, nonzero, that counts how often it is read on the host."""
 
     def __init__(self, count) -> None:
         """Guard on ``count`` (the float cell viewed as ``uint32``, exact below 2**24 samples)."""
-        super().__init__(count.view(np.uint32))
+        self.cell = count.view(np.uint32)
         self.reads = 0
 
     def evaluate(self) -> bool:
-        """Read the guard, and count the read."""
+        """Read the cell, and count the read."""
         self.reads += 1
-        return super().evaluate()
+        return int(self.cell[0]) != 0
 
 
 def run_host(state: np.ndarray, dt: float, r_esc: float, r_col: float, steps: int) -> dict:

@@ -161,8 +161,8 @@ def test_the_mask_a_caller_binds_is_the_one_the_result_reads_and_it_is_filled_in
     assert np.shares_memory(res.terminated, own)
 
 
-def test_the_mask_comes_back_as_numpy_when_the_result_is_asked_to_return_numpy():
-    res = hawk.simulate(ramp, max_steps=MAX_STEPS, rate=RATE, goal=GOAL, x=np.zeros(8), returns="numpy")
+def test_the_mask_of_a_result_converted_by_to_numpy_is_a_numpy_array():
+    res = hawk.to_numpy(hawk.simulate(ramp, max_steps=MAX_STEPS, rate=RATE, goal=GOAL, x=np.zeros(8)))
     assert isinstance(res.terminated, np.ndarray)
     np.testing.assert_array_equal(res.terminated, RAMP_MASK)
 

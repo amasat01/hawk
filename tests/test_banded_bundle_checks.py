@@ -8,13 +8,8 @@ against a planted FP64, so a check that finds nothing is not a blind one."""
 
 from __future__ import annotations
 
-import os
-import re
-import shutil
-import subprocess
-
 import pytest
-from conftest import sidecar_of
+from conftest import device_spill_stores
 
 import hawk
 import hawk.math as m
@@ -42,17 +37,5 @@ def stepping(x: hawk.Scalar, out: hawk.Mutable[hawk.Scalar]):
 def test_a_banded_device_build_has_no_fp64_and_no_spills(kernel, tmp_path):
     """The build itself refuses an FP64 instruction; the sidecar's figures of the device library say the frame does not spill."""
     bundle = build_bundle([kernel], tmp_path / kernel.name, mode="banded", targets=("cuda",), host_profile="native")
-    figures = sidecar_of(bundle, kernel.name).get("tool", {}).get("cuda", {})
-    if figures:
-        for entry, row in figures.items():
-            assert row["spill_store_B"] == 0, (entry, row)
-        return
-    # the device compile returned PTX: ptxas gives the frame the driver would build
-    tool, ptx = shutil.which("ptxas"), next((tmp_path / kernel.name).rglob("*.ptx"))
-    if tool is None:
-        pytest.skip("PTX only and no ptxas on PATH: no spill figures to read")
-    arch = re.search(r"^\.target (sm_\d+)", ptx.read_text(), re.M).group(1)
-    log = subprocess.run([tool, "-v", f"-arch={arch}", str(ptx), "-o", os.devnull],
-                         capture_output=True, text=True, check=True).stderr
-    stores = [int(n) for n in re.findall(r"(\d+) bytes spill stores", log)]
-    assert stores and set(stores) == {0}, log
+    stores = device_spill_stores(bundle, kernel.name, tmp_path / kernel.name)
+    assert stores and set(stores) == {0}, stores

@@ -1,6 +1,6 @@
 # Fourier transforms in a graph
 
-`hawk.fft` makes a transform a graph step. It runs on the CPU (pocketfft) or the GPU (cuFFT), allocates nothing when it runs, and can sit inside a captured graph beside your kernels. Each function returns a node for `Graph.add_node`.
+`hawk.fft` makes a transform a graph step. It runs on the CPU (pocketfft) or the GPU (cuFFT), allocates nothing when it runs, and can sit inside a captured graph beside your kernels. Each function returns a node for `Graph.add`.
 
 ## Data layout
 

@@ -1,8 +1,8 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-"""The small queries: device properties, host thread control, the bound plan's ``names`` and ``n``, and ``returns="numpy"`` on a
-call and on a stepping run. A figure is held against the library's own answer; a conversion against NumPy."""
+"""The small queries: device properties, host thread control, the bound plan's ``names`` and ``n``, and ``hawk.to_numpy`` of the
+result of a call, of a run and of a stepping run. A figure is held against the library's own answer; a conversion against NumPy."""
 
 from __future__ import annotations
 
@@ -100,17 +100,24 @@ def test_a_bound_plan_states_its_names_in_declared_order_and_its_sample_count():
     bound.close()
 
 
-def test_returns_numpy_on_a_call_converts_every_array_and_refuses_another_word():
+def test_to_numpy_of_a_call_converts_every_array():
     x = np.arange(5.0)
     plan = hawk.deploy(affine)
-    out = plan(x, a=3.0, returns="numpy")
+    out = hawk.to_numpy(plan(x, a=3.0))
     assert isinstance(out, np.ndarray)
     np.testing.assert_array_equal(out, 3.0 * x)
-    np.testing.assert_array_equal(
-        affine(x, a=3.0, returns="numpy"), 3.0 * x
-    )  # the direct call is the plan's
-    with pytest.raises(HawkError, match="'numpy' is the one conversion this build has"):
-        plan(x, a=3.0, returns="torch")
+    np.testing.assert_array_equal(hawk.to_numpy(affine(x, a=3.0)), 3.0 * x)  # the direct call is the plan's
+
+
+@hawk.kernel
+def split(x: Scalar, p: Mutable[Scalar], q: Mutable[Scalar]):
+    p = 2.0 * x
+    q = 3.0 * x
+
+
+@hawk.kernel
+def named_returns(x: Scalar, returns: Mutable[Scalar]):
+    returns = 2.0 * x
 
 
 def ramp(rate: Scalar, goal: Param, terminated: Terminated, x: Mutable[Scalar]):
@@ -119,20 +126,46 @@ def ramp(rate: Scalar, goal: Param, terminated: Terminated, x: Mutable[Scalar]):
     terminated = xn >= goal
 
 
-def test_simulate_returns_numpy_state_and_returned_keeps_or_converts():
+def test_to_numpy_of_a_simulation_converts_its_state_and_leaves_its_report():
     rate = np.linspace(0.2, 1.0, 9)
     kernel = hawk.steps(hawk.kernel(ramp), 1)
-    result = hawk.simulate(
-        kernel, max_steps=40, rate=rate, goal=3.0, x=np.zeros(9), returns="numpy"
-    )
-    assert all(isinstance(v, np.ndarray) for v in result.state.values())
-    assert (
-        result.returned(None) is result
-        and result.returned("numpy").state["x"] is result.state["x"]
-    )
+    result = hawk.simulate(kernel, max_steps=40, rate=rate, goal=3.0, x=np.zeros(9))
+    converted = hawk.to_numpy(result)
+    assert all(isinstance(v, np.ndarray) for v in converted.state.values())
+    assert np.shares_memory(converted.state["x"], result.state["x"]) and converted.report is result.report
     steps = np.ceil(3.0 / rate)
-    np.testing.assert_allclose(result.x, steps * rate, rtol=1e-12)
-    with pytest.raises(HawkError, match="'numpy' is the one conversion"):
-        hawk.simulate(
-            kernel, max_steps=40, rate=rate, goal=3.0, x=np.zeros(9), returns="jax"
-        )
+    np.testing.assert_allclose(converted.x, steps * rate, rtol=1e-12)
+
+
+def test_to_numpy_of_a_whole_result_equals_the_conversion_of_each_array():
+    x = np.arange(5.0)
+    whole = {"y": x + 1.0, "pair": (x, [x * 2.0, None, 3]), "report": "kept"}
+    got = hawk.to_numpy(whole)
+    assert got is whole                     # nothing in it needed converting
+    assert type(got["pair"]) is tuple and type(got["pair"][1]) is list
+    assert got["pair"][1][1] is None and got["pair"][1][2] == 3 and got["report"] == "kept"
+
+
+def test_to_numpy_of_the_result_of_a_run_with_two_outputs_equals_each_conversion():
+    x = np.arange(5.0)
+    result = hawk.deploy(split).run(x=x)
+    got = hawk.to_numpy(result)
+    assert set(got) == {"p", "q"}
+    for name, value in result.items():
+        np.testing.assert_array_equal(got[name], hawk.to_numpy(value))
+    np.testing.assert_array_equal(got["q"], 3.0 * x)
+
+
+def test_a_lone_non_array_goes_through_to_numpy_as_it_is():
+    for value in (3, 2.5, None, "report", [1, 2], {"n": 1}):
+        assert hawk.to_numpy(value) is value
+
+
+def test_to_numpy_of_an_array_that_is_already_numpy_is_the_same_object():
+    x = np.arange(3.0)
+    assert hawk.to_numpy(x) is x
+
+
+def test_a_plane_named_returns_is_an_ordinary_plane():
+    out = hawk.deploy(named_returns)(np.arange(4.0), returns=np.zeros(4))
+    np.testing.assert_array_equal(out, 2.0 * np.arange(4.0))

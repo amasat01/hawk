@@ -16,6 +16,9 @@ import functools
 import os
 import pathlib
 import platform
+import re
+import shutil
+import subprocess
 import threading
 
 import _deployable as D
@@ -151,6 +154,21 @@ def pytest_collection_modifyitems(config, items):
 def sidecar_of(bundle, name: str) -> dict:
     """The named artifact's sidecar out of a built bundle."""
     return next(a.sidecar for a in bundle.artifacts if a.name == name)
+
+
+def device_spill_stores(bundle, name: str, directory) -> list[int]:
+    """The bytes each device entry of ``name`` spills to local memory: the sidecar's ptxas figures when the build made a
+    CUBIN, else ``ptxas`` on the PTX it left (the frame the driver would build); the test is skipped when neither is there."""
+    figures = sidecar_of(bundle, name).get("tool", {}).get("cuda", {})
+    if figures:
+        return [row["spill_store_B"] for row in figures.values()]
+    tool = shutil.which("ptxas")
+    if tool is None:
+        pytest.skip("PTX only and no ptxas on PATH: no spill figures to read")
+    ptx = next(pathlib.Path(directory).rglob("*.ptx"))
+    arch = re.search(r"^\.target (sm_\d+)", ptx.read_text(), re.M).group(1)
+    log = subprocess.run([tool, "-v", f"-arch={arch}", str(ptx), "-o", os.devnull], capture_output=True, text=True, check=True).stderr
+    return [int(n) for n in re.findall(r"(\d+) bytes spill stores", log)]
 
 
 def declared(kernel, arrays: dict) -> dict:
@@ -318,7 +336,6 @@ def avx512() -> bool:
 # "N toolchain-absent" is always printed. Every other failure, including one in a row that needs an absent toolchain but fails
 # for another reason, stays failed.
 # --------------------------------------------------------------------------------------------------------------------------
-import shutil
 import sys
 
 _ABSENT = "toolchain-absent"

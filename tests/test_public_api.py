@@ -60,11 +60,11 @@ _SURFACES = {
 _EXPECTED_MANIFEST = {
     "hawk": [
         "ActiveSet", "BufferRefused", "DerivativeRecord", "DeviceKernel", "DeviceProps", "Event", "Graph", "GraphComposer", "GraphPipeline", "Grid", "HawkError", "HostSerial", "HostTeam", "Index", "Int32", "Kernel", "Matrix", "Meta", "Mutable",
-        "Param", "Partition", "Portion", "Quantity", "Quat", "Record", "Requirements", "Rows", "Scalar", "SkipGuard", "Sorted",
+        "Param", "Partition", "Portion", "Quantity", "Quat", "Record", "Requirements", "Rows", "Scalar", "Sorted",
         "Staged", "Stream", "Table", "Tensor", "Terminated", "ToolchainAbsent", "UInt32", "Value", "Vector", "Wide",
         "WideOut", "__version__", "append", "asarray", "banded_pack", "banded_unpack", "build", "chain", "compact", "copy", "deploy", "derivative_is_current", "derivative_record", "device_props", "embedded", "empty", "fft", "function", "geometry", "group",
-        "host_step", "host_threads", "import_buffer", "kernel", "load", "matmul", "max", "mean", "min", "native", "pinned", "plan", "raise_kernel", "reduce", "reorder", "repeat_while", "resolve_dispatch", "reverse", "run",
-        "sample_position", "samples_first", "samples_last", "scan", "scatter", "set_host_threads", "simulate", "skippable", "sort", "steps", "sum", "synchronize",
+        "host_step", "host_threads", "import_buffer", "kernel", "load", "matmul", "max", "mean", "min", "native", "pinned", "plan", "raise_kernel", "reduce", "reorder", "resolve_dispatch", "reverse", "run",
+        "sample_position", "samples_first", "samples_last", "scan", "scatter", "set_host_threads", "simulate", "sort", "steps", "sum", "synchronize",
         "to_numpy", "until_done", "write_derivative", "write_kernel", "zeros",
     ],
     "hawk.trace": [],
@@ -98,7 +98,7 @@ _EXPECTED_MANIFEST = {
     "hawk.compose": ["GraphComposer"],
     "hawk.graph_builder": ["Recorder", "attach", "current", "make_builder"],
     "hawk.runner": ["ActiveSet", "GradientReport", "Gradients", "RunRecord", "RunReport", "Runner", "SimResult", "simulate", "until_done"],
-    "hawk.graph": ["ArrayInfo", "DriverGraph", "Edge", "Graph", "GraphPipeline", "GraphRecord", "HostTable", "RepeatWhile", "SkipGuard", "Skippable", "repeat_while", "reverse", "skippable"],
+    "hawk.graph": ["ArrayInfo", "DriverGraph", "Edge", "Graph", "GraphPipeline", "GraphRecord", "HostTable", "reverse"],
     "hawk.ext": [
         "ATOMIC", "DEFAULT_GUARD", "DEFAULT_KIND", "Guard", "IndexSet",
         "KernelKind", "Kind", "Output", "PLAIN", "PlaneType",
@@ -111,7 +111,7 @@ _EXPECTED_MANIFEST = {
     ],
     "hawk.artifact": [
         "Artifact", "Bundle", "EXEC_ACCESS_CLASSES", "EXEC_OPS",
-        "EXEC_TARGETS", "Entry", "LAYOUT_FIELDS", "PARAMS_SCHEMA", "STAMP_NAME",
+        "EXEC_TARGETS", "Entry", "PARAMS_SCHEMA", "STAMP_NAME",
         "TOP_LEVEL_KEY_ORDER_V2", "build", "build_bundle", "build_key",
         "cache_stats", "default_cache_dir", "describe", "emit_source", "plan_view", "plugins", "reset",
         "write_manifest",
@@ -144,7 +144,7 @@ def test_the_public_manifest_is_exactly_this():
 _TOP_LEVEL_DOOR_NAMES = frozenset({
     "build", "load", "run", "plan", "deploy", "Partition", "HostTeam", "HostSerial", "DeviceKernel", "asarray",
     "to_numpy", "synchronize", "banded_pack", "banded_unpack", "ActiveSet", "until_done", "simulate", "Graph",
-    "GraphComposer", "GraphPipeline", "reverse", "SkipGuard", "skippable", "repeat_while", "DeviceProps", "device_props",
+    "GraphComposer", "GraphPipeline", "reverse", "DeviceProps", "device_props",
     "host_threads", "set_host_threads", "empty", "pinned", "zeros", "import_buffer", "Requirements", "BufferRefused"})
 
 #: The reductions named twice ON PURPOSE: ``hawk.<op>`` reduces across lanes

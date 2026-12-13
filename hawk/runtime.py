@@ -1059,6 +1059,28 @@ class BoundPlan:
         _streams().apply(self._door)
         through_door(self._door.set_count, self._plan, count)
 
+    def clear(self, *names: str) -> None:
+        """Zero each named output plane in place, and the compensation plane the library keeps for it, so that the next launch
+        starts from an empty sink: the call for a caller who begins a new epoch, or a new replay, over planes that accumulate
+        (a scatter, a sum over samples). Zeroing only the plane would leave the old error terms to be folded into the next
+        launch. A device plan queues the zeroing on the current stream; a host plan has done it when the call returns.
+
+        Call it between launches or replays, never while a graph is being recorded. A name that is not an output plane of the
+        kernel, a name given twice and a call that names nothing are refused by name; a plane the caller bound is theirs, and
+        the compensation plane of a name the caller bound is theirs to clear."""
+        self._check_open()
+        if not names:
+            raise HawkError(f"{self._kernel.path.name}: clear takes the names of the output planes to zero, got none")
+        outputs = self._kernel.output_names()
+        stray = [name for name in names if name not in outputs]
+        if stray:
+            raise HawkError(f"{self._kernel.path.name}: clear: {stray} are not output planes of the kernel; they are "
+                            f"{sorted(outputs)}")
+        if len(set(names)) != len(names):
+            raise HawkError(f"{self._kernel.path.name}: clear names a plane twice: {list(names)}")
+        _streams().apply(self._door)
+        through_door(self._door.clear, self._plan, [self._kernel.slot(name) for name in names])
+
     def wait(self) -> None:
         """Return when every launch queued on this plan's door has run; a host launch has run when it returns."""
         through_door(self._door.sync)

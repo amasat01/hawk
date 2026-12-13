@@ -24,3 +24,12 @@ def test_a_team_form_matrix_holds_no_per_thread_frame_and_the_sidecar_states_the
     launch = sidecar_of(bundle, "la_lu_71")["launch"]
     assert launch["local_limit"] == LOCAL_LIMIT_B and launch["local_source"] in ("ptx", "ptxas")
     assert 0 <= launch["local_bytes"] < LOCAL_LIMIT_B // 8       # the matrix lives in team scratch
+
+
+def test_a_wide_value_placed_in_a_plane_holds_no_local_frame_and_the_thread_form_keeps_it(tmp_path, cache_dir):
+    from _wide_kernels import fill_mask
+
+    placed = build_bundle([fill_mask], tmp_path / "auto", targets=("cuda",), cache_dir=cache_dir)
+    pinned = build_bundle([fill_mask], tmp_path / "thread", targets=("cuda",), cache_dir=tmp_path / "cache", wide_form="thread")
+    assert sidecar_of(placed, "fill_mask")["launch"]["local_bytes"] == 0
+    assert sidecar_of(pinned, "fill_mask")["launch"]["local_bytes"] > 0       # the 512-wide value in one thread

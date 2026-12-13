@@ -31,6 +31,15 @@ def double_keyed(x: Scalar, key: Index, y: Mutable[Scalar]):
     hawk.scatter(y)[key] = 2.0 * x
 
 
+@hawk.Graph.builder
+def repeated(g: hawk.Graph, bound, cell):
+    """``bound`` three times, while ``cell`` holds."""
+    for _ in range(3):
+        if not cell:
+            break
+        g.add(bound)
+
+
 def _gradients(kernel, x, extra, loop):
     first = hawk.deploy(triple, reverse=True)
     later = hawk.deploy(kernel, reverse=True)
@@ -39,8 +48,7 @@ def _gradients(kernel, x, extra, loop):
     graph.add(first.bind(z=A.copy(), y=y))
     bound = later.bind(x=x, y=y, **extra)
     if loop:
-        cell = np.array([1], np.uint32)
-        graph.add(hawk.repeat_while([bound], hawk.SkipGuard.nonzero(cell), 3))
+        repeated(graph, bound, np.array([1], np.uint32))
     else:
         graph.add(bound)
     graph.build()

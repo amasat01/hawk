@@ -91,14 +91,19 @@ def test_a_device_graph_records_over_arrays_no_launch_holds():
     guard, limit = cupy.asarray(cell(1)), cupy.asarray(cell(2))
     graph_of(mirrored(x=x, y=y)).launch()
     cupy.testing.assert_array_equal(y, 2.0 * x)
-    launch = hawk.deploy(scale).bind(x=x, w=w, y=z)
-    graph_of(hawk.skippable(launch, hawk.SkipGuard.nonzero(guard))).launch()
-    cupy.testing.assert_allclose(z, w * x, rtol=1e-14)
-    z[:] = 0.0
-    loop = hawk.repeat_while(hawk.deploy(grow).bind(x=x, y=z), limit=limit)
-    hawk.Graph().add(loop).build().launch()
+
+    @hawk.Graph.builder
+    def guarded(g: hawk.Graph, guard, limit):
+        if guard:
+            scale(x, w, y=z)
+        for i in range(limit):
+            grow(x, y=z)
+
+    graph = hawk.Graph()
+    guarded(graph, guard, limit)
+    graph.build().launch()
     hawk.synchronize()
-    cupy.testing.assert_allclose(z, 2.0 * x, rtol=1e-14)
+    cupy.testing.assert_allclose(z, w * x + 2.0 * x, rtol=1e-14)
 
 
 def slowly(cupy, array):

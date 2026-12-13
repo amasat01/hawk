@@ -159,6 +159,17 @@ def test_what_a_graph_not_built_yet_prints_says_it_is_not_built_and_leaves_the_l
     assert [line.replace("L0  ", "").replace("L1  ", "") for line in built[1:]] == lines[1:]    # the same text, plus each node's level
 
 
+@hawk.Graph.builder
+def tail(g: hawk.Graph, flag, count, y, u, v):
+    """A conditional step over ``y`` and a loop capped at 3 over ``u``."""
+    if flag:
+        twice(y, w=u)
+    for _ in range(3):
+        if not count:
+            break
+        twice(u, w=v)
+
+
 def test_a_graph_not_built_yet_is_described_with_its_fork_conditional_and_loop_as_recorded_and_launches_after_it():
     flag, count = np.array([1], dtype=np.uint32), np.array([1], dtype=np.uint32)
     y, w, u, v = np.zeros(N), np.zeros(N), np.zeros(N), np.zeros(N)
@@ -168,8 +179,7 @@ def test_a_graph_not_built_yet_is_described_with_its_fork_conditional_and_loop_a
             branch.add(hawk.deploy(axpb).bind(x=X, a=3.0, b=1.0, y=y), name="left")
         with p.branch() as branch:
             branch.add(hawk.deploy(axpb).bind(x=X, a=4.0, b=0.0, y=w), name="right")
-    graph.add(hawk.skippable(hawk.deploy(twice).bind(y=y, w=u), hawk.SkipGuard.nonzero(flag)), name="maybe")
-    graph.add(hawk.repeat_while(hawk.deploy(twice).bind(y=u, w=v), hawk.SkipGuard.nonzero(count), 3))
+    tail(graph, flag, count, y, u, v)
     before = graph.node_labels()
     assert before == ["fork", "branch", "left", "branch", "right", "join", "if cell5[0]", "then", "twice",
                       "while cell6[0] (at most 3)", "body", "twice#2"]

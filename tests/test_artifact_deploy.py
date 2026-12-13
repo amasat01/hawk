@@ -90,7 +90,7 @@ def test_the_artifact_runs_on_the_device_through_a_plan(built, bundle_name, kern
     bundle = built[bundle_name]
     sc = sidecar_of(bundle, kernel)
     on_card = {k: cp.asarray(v) if isinstance(v, np.ndarray) else v for k, v in kw.items()}
-    got = hawk.plan(hawk.load(bundle.directory, kernel), hawk.DeviceKernel).run(returns="numpy", **on_card)
+    got = hawk.to_numpy(hawk.plan(hawk.load(bundle.directory, kernel), hawk.DeviceKernel).run(**on_card))
     _compare(got, want, np.float32 if sc["scalar_type"] == "float32" else np.float64)
 
 

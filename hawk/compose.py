@@ -9,7 +9,7 @@ from __future__ import annotations
 from types import MappingProxyType
 
 from .errors import HawkError
-from .graph import Graph, SkipGuard, skippable
+from .graph import Graph
 from .runtime import BoundPlan
 
 __all__ = ["GraphComposer"]
@@ -147,7 +147,7 @@ class GraphComposer:
             self._check_cells()
             self._graph = Graph()
             for index, member in enumerate(self._members):
-                self._graph.add(skippable(member, SkipGuard.intent(self._flags, index)))
+                self._graph._add_if(member, self._flags, index)
             self._graph.build()
         self._built = True
         return self
@@ -203,7 +203,7 @@ class GraphComposer:
             return frozenset(
                 i
                 for i in range(len(self._members))
-                if SkipGuard.intent(self._flags, i).evaluate()
+                if int(self._flags[i]) != 0
             )
         return frozenset(i for i, on in enumerate(self._active) if on)
 

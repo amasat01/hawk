@@ -78,7 +78,7 @@ _FROM_STEPS = ("steps",)
 #: (:mod:`hawk.plans`, which also holds ``Partition`` and the array verbs ``asarray``, ``empty``, ``pinned``, ``zeros``, ``to_numpy``, ``synchronize``,
 #: ``banded_pack``, ``banded_unpack``). ``until_done`` and ``simulate`` run a model until its samples are done, under an
 #: ``ActiveSet`` where the kernel has one (:mod:`hawk.runner`); ``Graph`` and ``GraphPipeline`` record bound plans and
-#: replay them (``GraphComposer`` runs built graphs under a routing), ``skippable`` and ``repeat_while`` over a ``SkipGuard`` are the conditionals of a graph, and ``reverse`` differentiates a
+#: replay them (``GraphComposer`` runs built graphs under a routing), and ``reverse`` differentiates a
 #: record (:mod:`hawk.graph`).
 _TOP_LEVEL_DOORS = {"build": ("artifact", "build_bundle"),
                     "load": ("runtime", "load"),
@@ -110,9 +110,6 @@ _TOP_LEVEL_DOORS = {"build": ("artifact", "build_bundle"),
                     "GraphComposer": ("compose", "GraphComposer"),
                     "reverse": ("graph", "reverse"),
                     "host_step": ("host_steps", "host_step"),
-                    "SkipGuard": ("graph", "SkipGuard"),
-                    "skippable": ("graph", "skippable"),
-                    "repeat_while": ("graph", "repeat_while"),
                     "until_done": ("runner", "until_done"),
                     "simulate": ("runner", "simulate"),
                     "raise_kernel": ("raising", "raise_kernel"),

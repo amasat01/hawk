@@ -131,11 +131,10 @@ library's own type, ask for it:
 
    y = plan.run(x=x, ...)                         # hawk.Array
    y_np = y.to("numpy")                           # "numpy", "cupy", "torch", "jax" or "warp"
-   y_t = plan.run(x=x, ..., returns="torch")      # every result, converted
+   y_all = hawk.to_numpy(plan.run(x=x, ...))      # a whole result, every array converted
 
 ``to()`` shares the memory where the library can (DLPack with your stream handed over) and copies otherwise. If the
-library is not installed, ``to()`` raises ``ImportError`` with the install line, and ``returns=`` warns once and
-returns ``hawk.Array``. ``hawk.to_array(x)`` goes the other way, zero-copy. A complex array is refused by
+library is not installed, ``to()`` raises ``ImportError`` with the install line. ``hawk.to_array(x)`` goes the other way, zero-copy. A complex array is refused by
 name: hold the ``(re, im)`` pairs as a float array with a trailing axis of 2.
 
 Lifetime

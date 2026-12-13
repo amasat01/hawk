@@ -218,3 +218,20 @@ def _device(kernel, name, arrays, n, cache_dir, tmp, mode="float64"):
     planes = {k: cp.asarray(v) for k, v in arrays.items()}
     hawk.plan(hawk.load(bundle.directory, name), hawk.DeviceKernel, npartitions=1).run(**planes)
     return bundle, {k: cp.asnumpy(v) for k, v in planes.items()}
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("kind", ["tri", "box", "ball"])
+def test_device_values_equal_the_host_in_both_precisions(loaded, kind, cache_dir, tmp_path):
+    for mode, dtype in (("float64", np.float64), ("float32", np.float32)):
+        rng = np.random.default_rng(31)
+        planes = _scene(rng, kind)
+        scalars = ([rng.uniform(0.5, 2.0, N)] if kind == "ball" else []) + [np.full(N, 6.0)]
+        host = _run(loaded, kind, dtype, planes, scalars)
+        given = {nm: p.T.astype(dtype).copy() for nm, p in zip(VECTORS[kind], planes)}
+        given.update({nm: s.astype(dtype) for nm, s in zip(("r", "tmax") if kind == "ball" else ("tmax",), scalars)})
+        given["y"] = np.zeros((4, N), dtype)
+        _bundle, got = _device(KERNELS[kind], kind, given, N, cache_dir, tmp_path / f"{kind}_{mode}", mode)
+        tol = 1e-5 if dtype is np.float32 else 1e-12
+        np.testing.assert_array_equal(got["y"][0], host[0])
+        np.testing.assert_allclose(got["y"], host, rtol=tol, atol=tol * 10)

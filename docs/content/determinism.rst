@@ -105,10 +105,13 @@ nodes that read ``out``, including after a fork/join.
    import numpy as np
    import hawk
    total = np.zeros(1)
-   g = (hawk.Graph()
-        .add_group([[step_a], [step_b]])        # fork, then join
-        .add(hawk.reduce(energy, total), name="total")
-        .build())
+   g = hawk.Graph()
+   with g.parallel() as p:                     # fork, then join
+       with p.branch() as b:
+           b.add(step_a)
+       with p.branch() as b:
+           b.add(step_b)
+   g.add(hawk.reduce(energy, total), name="total").build()
    g.launch()          # the same bits with 1 thread or 64
 
 On numpy arrays the node runs the host tree; on cupy arrays it enqueues the

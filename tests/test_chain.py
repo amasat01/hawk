@@ -19,7 +19,7 @@ import pytest
 import hawk
 import hawk.math as m
 from hawk import Mutable, Scalar, Vector
-from conftest import assert_within, device_array, sidecar_of
+from conftest import assert_within, device_array, device_spill_stores, sidecar_of
 from hawk.artifact import build_bundle
 from hawk.errors import HawkError
 from hawk import _ir
@@ -255,6 +255,18 @@ def _stages(kernel, dtype: str, target: str, tmp_path) -> list:
     return [st["kernel"] for st in side.get("stages", ())] or [kernel.name]
 
 
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("dtype", ["float32", "float64"])
+@pytest.mark.parametrize("chained", [hawk.chain(*MEMBERS, name="fixture"), hawk.chain(*fan_in(10), name="fan_in")],
+                         ids=lambda c: c.name)
+def test_a_chain_on_the_device_spills_nothing_to_local_memory(chained, dtype, tmp_path):
+    """The library fences the register file of a fused chain: its device build, cut or whole, keeps every stage out of
+    local memory."""
+    bundle = build_bundle([chained], tmp_path, targets=("cuda",), mode=dtype)
+    stores = device_spill_stores(bundle, chained.name, tmp_path)
+    assert stores and set(stores) == {0}, stores
 
 
 def _with_isa(machine, isa, vector_isa):

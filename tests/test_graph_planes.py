@@ -12,7 +12,6 @@ import pytest
 import hawk
 from hawk import HawkError, Mutable, Scalar, UInt32, graph_builder
 from hawk.diff.recording import DerivedUnit, graph_reverse_unit
-from hawk.graph import RepeatWhile, Skippable
 from hawk.math import where
 from hawk.runtime import PlaneStore
 
@@ -112,10 +111,3 @@ def test_the_recorder_is_there_only_while_a_builder_runs_and_states_whether_the_
     assert seen[0].kind == "builder" and seen[0].name == "watch" and isinstance(seen[0], graph_builder.Recorder)
     with pytest.raises(HawkError, match="make the graph"):
         graph_builder.Recorder(None, "builder", "demo").store(None)
-
-
-def test_the_conditional_forms_hold_their_step_guard_and_cap():
-    guard = hawk.SkipGuard.nonzero(np.zeros(1, dtype=np.uint32))
-    once, loop = hawk.skippable("step", guard), hawk.repeat_while("step", guard, 3)
-    assert isinstance(once, Skippable) and once.step == "step" and once.guard is guard
-    assert isinstance(loop, RepeatWhile) and loop.max_iters == 3 and hawk.repeat_while("step", guard).max_iters is None

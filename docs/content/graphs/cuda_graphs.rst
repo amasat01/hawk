@@ -108,8 +108,8 @@ synchronisation — make one stream wait for work already queued on a
    stream ``0`` maps to each thread's private default stream rather than the
    legacy NULL stream.
 
-Conditional graph nodes: skippable regions
--------------------------------------------
+Conditional graph nodes: regions that may not run
+--------------------------------------------------
 
 **Needs CUDA ≥ 12.3.** Every node in a plain graph always runs on replay.
 A **conditional node** lets one region decide, on the device and with no

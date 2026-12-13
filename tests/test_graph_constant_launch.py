@@ -126,13 +126,6 @@ def test_a_controller_held_constant_needs_no_reverse_of_its_kernel():
     "step",
     [
         pytest.param(
-            lambda: hawk.skippable(
-                hawk.deploy(move).bind(x=X, h=np.ones(N), y=np.zeros(N)),
-                hawk.SkipGuard.nonzero(np.ones(1, np.uint32)),
-            ),
-            id="skippable",
-        ),
-        pytest.param(
             lambda: (
                 hawk.Graph()
                 .add(hawk.deploy(move).bind(x=X, h=np.ones(N), y=np.zeros(N)))

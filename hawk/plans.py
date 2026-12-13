@@ -23,7 +23,8 @@ from __future__ import annotations
 
 import hashlib
 import threading
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, fields, is_dataclass, replace
 from pathlib import Path
 
 import _aerie
@@ -272,29 +273,22 @@ class Plan:
         finally:
             bound.close()
 
-    def run(self, /, *, n_samples: int | None = None, layout: str | None = None, returns: str | None = None, **planes):
+    def run(self, /, *, n_samples: int | None = None, layout: str | None = None, **planes):
         """Bind, launch once and return the outputs: the output plane itself for a kernel with one, else a ``dict`` of
         every output by name.
 
         An output the caller leaves out is made, zeroed, in the shape and dtype the kernel declares (a plane whose length only
         the caller knows is refused: bind it); an output the caller binds is written in place and returned as given.
-        ``returns="numpy"`` hands every output back as a NumPy array; ``None`` leaves each as it is. Other arguments as in
-        :meth:`bind`.
+        Other arguments as in :meth:`bind`; :func:`hawk.to_numpy` of the result gives NumPy arrays.
         """
-        check_returns(returns)
         if not self.kernel.output_names():
             raise HawkError(f"{self.kernel.path.name}: this kernel declares no output plane, so run() has nothing to return")
         outputs = self._outputs(planes, n_samples, layout)
-        if returns == "numpy":
-            outputs = {name: to_numpy(value) for name, value in outputs.items()}
         return next(iter(outputs.values())) if len(outputs) == 1 else outputs
 
     def __call__(self, /, *args, **kwargs):
         """Run the kernel once as a call to it, where the arrays live: ``plan(x, y, a=3)`` takes the planes in the order the
         kernel declares them (a ``Grid`` declaration is no plane), the rest by name, and a runtime extent by its label.
-        ``returns="numpy"`` hands every array of the result back as a NumPy array (as in :meth:`run`; a kernel with a plane
-        named ``returns`` keeps it as a plane).
-
         Returns what the kernel body returns, lane-shaped; a kernel that returns nothing gives its one output plane, or a
         ``dict`` of them by name. An output left out is made, zeroed; an argument the kernel reads before it writes needs a
         value. Only a plan from :func:`deploy` has the kernel's signature, and its inputs bind as in :meth:`bind`, broadcast
@@ -304,15 +298,13 @@ class Plan:
         if deployed is None:
             raise HawkError(f"{self.kernel.path.name}: this plan was made from a loaded artifact, which carries no call "
                             "signature; bind its planes by name with plan.bind(...) or plan.run(...)")
-        returns = None if "returns" in deployed.kernel.planes else kwargs.pop("returns", None)
-        check_returns(returns)
         outputs = self._outputs(self._named(deployed.kernel, args, kwargs), None, None)
         tree = deployed.kernel.returns
         if tree is not None:
             result = _filled(tree, outputs)
         else:
             result = next(iter(outputs.values())) if len(outputs) == 1 else (outputs or None)
-        return numpy_tree(result) if returns == "numpy" else result
+        return result
 
     def _named(self, kernel: Kernel, args: tuple, kwargs: dict) -> dict:
         """``{plane: value}`` of a call ``kernel(*args, **kwargs)``: ``args`` in the order the kernel declares its planes."""
@@ -330,22 +322,6 @@ class Plan:
             raise HawkError(f"{kernel.name}(): {prior[0]!r} is updated from its previous value, so it needs an initial "
                             f"value: pass {prior[0]}=...")
         return planes
-
-
-def check_returns(returns: str | None) -> None:
-    """Refuse a ``returns=`` that is not ``None`` or ``"numpy"``, the one conversion hawk makes."""
-    if returns not in (None, "numpy"):
-        raise HawkError(f"returns={returns!r}: 'numpy' is the one conversion this build has")
-
-
-def numpy_tree(result):
-    """``result`` with every array in it (an array, or nested tuples, lists and dicts of them) as a NumPy array, by
-    :func:`to_numpy`; anything else as it is."""
-    if isinstance(result, dict):
-        return {key: numpy_tree(value) for key, value in result.items()}
-    if isinstance(result, (tuple, list)):
-        return type(result)(numpy_tree(value) for value in result)
-    return to_numpy(result) if hasattr(result, "__dlpack__") else result
 
 
 def _filled(tree, outputs: dict):
@@ -549,14 +525,31 @@ def _targets_here(targets) -> tuple:
 
 
 def to_numpy(x):
-    """``x``, an array from NumPy or any DLPack producer, as a NumPy array: the same memory for host memory, never a copy; an
-    array in device memory is copied into host memory by its device's door."""
-    import numpy as np
+    """``x`` with every array in it as a NumPy array: an array from NumPy or any DLPack producer gives the same memory for host
+    memory, never a copy, and is copied into host memory by its device's door when it lives in device memory.
 
+    ``x`` is one array or a whole result: a mapping of arrays, a tuple or list of them, a dataclass of them such as what
+    :func:`hawk.simulate` returns, nested as they come. What comes back has the same shape, each array converted; whatever is
+    not an array (a number, a report, ``None``) is left as it is; a mapping, sequence or result with no array to convert is
+    returned as the same object, and so is an array that is already NumPy."""
     if isinstance(x, np.ndarray):
         return x
+    if isinstance(x, Mapping):
+        converted = {key: to_numpy(value) for key, value in x.items()}
+        return x if all(converted[key] is value for key, value in x.items()) else converted
+    if isinstance(x, (tuple, list)):
+        converted = [to_numpy(value) for value in x]
+        return x if all(new is old for new, old in zip(converted, x)) else type(x)(converted)
+    if is_dataclass(x) and not isinstance(x, type):
+        changed = {}
+        for field in fields(x):
+            held = getattr(x, field.name)
+            converted = to_numpy(held) if field.init else held
+            if converted is not held:
+                changed[field.name] = converted
+        return replace(x, **changed) if changed else x
     if not hasattr(x, "__dlpack__"):
-        raise HawkError(f"hawk.to_numpy: {type(x).__name__} is not an array (it exports no DLPack)")
+        return x
     if _place.device_of(x) == _place.HOST:
         return np.from_dlpack(x)
     return through_door(_place.to_host, x)

@@ -238,14 +238,22 @@ def test_a_hand_made_graph_of_host_kernels_takes_the_device_door_and_runs_there(
         np.testing.assert_array_equal(z, 2.0 * X + 3.0)
 
 
+@hawk.Graph.builder
+def arm_and_loop(g: hawk.Graph, flag, trips, arm, body):
+    """``arm`` where ``flag`` is nonzero, then ``body`` as many times as ``trips`` says, both read at every replay."""
+    if flag:
+        g.add(arm)
+    for _ in range(trips):
+        g.add(body)
+
+
 def test_a_host_kernel_in_a_conditional_arm_or_a_loop_body_of_a_device_graph_is_not_refused_by_hawk(device):
     """Oracle: NumPy. The library of a card decides whether its driver takes such a node; hawk records the arm and the body."""
     flag, trips = np.array([1], dtype=np.uint32), np.array([3], dtype=np.uint32)
     x, y, w = X.copy(), np.zeros(N), np.zeros(N)
     graph = hawk.Graph()
     graph._store_over(device)
-    graph.add(hawk.skippable(TWICE.bind(x=x, y=y), hawk.SkipGuard.nonzero(flag)))
-    graph.add(hawk.repeat_while(hawk.deploy(grow).bind(x=x, y=w), limit=trips))
+    arm_and_loop(graph, flag, trips, TWICE.bind(x=x, y=y), hawk.deploy(grow).bind(x=x, y=w))
     graph.build()
     for take, loops in ((1, 3), (0, 2), (1, 0)):
         flag[0], trips[0], y[:], w[:] = take, loops, 0.0, 0.0
@@ -354,13 +362,14 @@ BODY_REFUSAL = "a host step cannot be a node of the body graph of a conditional 
 
 @pytest.mark.gpu
 def test_a_host_kernel_in_a_conditional_arm_of_a_device_graph_is_refused_by_the_door_by_name():
-    """On a card: a host kernel over pinned arrays in the arm of a skippable is refused when the graph is built, in the door's words
+    """On a card: a host kernel over pinned arrays in the arm of an `if` is refused when the graph is built, in the door's words
     (the driver takes no host function node in the body graph of a conditional)."""
     cupy = pytest.importorskip("cupy")
     flag = cupy.asarray(np.array([1], dtype=np.uint32))
     staged, out = hawk.pinned((N,), "float64", device="cuda:0"), hawk.pinned((N,), "float64", device="cuda:0")
     device_step = TWICE.bind(x=cupy.asarray(X), y=cupy.zeros(N))           # the device launch that makes the graph a device's
-    graph = hawk.Graph().add(device_step).add(hawk.skippable(TWICE.bind(x=staged, y=out), hawk.SkipGuard.nonzero(flag)))
+    graph = hawk.Graph().add(device_step)
+    arm_and_loop(graph, flag, cupy.asarray(np.array([0], dtype=np.uint32)), TWICE.bind(x=staged, y=out), device_step)
     with pytest.raises(HawkError, match="inside a conditional arm or a WHILE body of a device recording") as refusal:
         graph.build()
     assert BODY_REFUSAL in str(refusal.value)
@@ -372,9 +381,9 @@ def test_a_host_kernel_in_a_while_body_of_a_device_graph_is_refused_by_the_door_
     cupy = pytest.importorskip("cupy")
     trips = cupy.asarray(np.array([3], dtype=np.uint32))
     staged, total = hawk.pinned((N,), "float64", device="cuda:0"), hawk.pinned((N,), "float64", device="cuda:0")
-    loop = hawk.repeat_while(hawk.deploy(grow).bind(x=staged, y=total), limit=trips)
     device_step = TWICE.bind(x=cupy.asarray(X), y=cupy.zeros(N))           # the device launch that makes the graph a device's
-    graph = hawk.Graph().add(device_step).add(loop)
+    graph = hawk.Graph().add(device_step)
+    arm_and_loop(graph, cupy.asarray(np.array([0], dtype=np.uint32)), trips, device_step, hawk.deploy(grow).bind(x=staged, y=total))
     with pytest.raises(HawkError, match="inside a conditional arm or a WHILE body of a device recording") as refusal:
         graph.build()
     assert BODY_REFUSAL in str(refusal.value)

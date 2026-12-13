@@ -19,7 +19,7 @@ from conftest import sidecar_of
 
 import hawk
 import hawk.math as m
-from hawk import Mutable, Param, Scalar, Terminated, Vector
+from hawk import Grid, Mutable, Param, Scalar, Terminated, Vector
 from hawk import runtime as rt
 from hawk.artifact import build_bundle
 
@@ -203,3 +203,53 @@ def test_interchanged_and_per_sample_loops_are_byte_identical(twins, name, mode,
         assert got[plane].tobytes() == want[plane].tobytes(), (name, plane)
     if name == "trajectory":  # non-vacuity: per-sample trip counts differ
         assert len(set(want["k"].tolist())) > 3
+
+
+@hawk.kernel
+def controller(x: Scalar, g: Scalar, y: Mutable[Scalar]):
+    h = x
+    for _k in range(24):
+        ok = h * g > 0.5
+        h = h * m.pow(h + 1.0, m.where(ok, -0.125, -0.111)) + 0.01
+    y = h
+
+
+@hawk.kernel
+def guarded_stencil(lane: Grid["row", "col":6], u: Scalar, h2inv: Param) -> Scalar:  # noqa: F821  Grid axis labels, which ruff reads as names
+    i, j = lane.row, lane.col
+    if m.land(m.land(i > 0, i < 5), m.land(j > 0, j < 5)):
+        out = (u.at(row=i - 1, col=j) + u.at(row=i + 1, col=j)
+               + u.at(row=i, col=j - 1) + u.at(row=i, col=j + 1) - 4.0 * u) * h2inv
+    else:
+        out = 0.0
+    return out
+
+
+def test_a_float_select_lowers_to_a_blend_on_the_host_and_stays_a_ternary_on_the_device():
+    text = hawk.artifact.emit_source(controller, targets=("host",)).sources["host"].text
+    assert "hawk_abi::blend(" in text
+    assert "? static_cast<Real>(-0.125)" not in text          # no ?: left on a float
+    device = hawk.artifact.emit_source(controller, targets=("cuda",)).sources["cuda"]
+    assert "hawk_abi::blend" not in device.text            # the device text keeps ?:
+
+
+def test_a_select_whose_arm_reads_at_a_computed_index_stays_a_ternary():
+    # a blend evaluates both arms, and the edge guard of a stencil exists so the off-grid read never runs
+    text = hawk.artifact.emit_source(guarded_stencil, targets=("host",)).sources["host"].text
+    assert "hawk_abi::blend(" not in text and "hawk_abi::select_item<" not in text
+
+
+@pytest.mark.needs_toolchain("x86-64")
+def test_contraction_off_makes_the_vector_and_the_per_sample_loop_bitwise_equal(tmp_path):
+    cache = str(tmp_path / "cache")
+    got = {}
+    for shape, defines in (("interchanged", INTERCHANGED), ("plain", PLAIN)):
+        b = build_bundle([controller], tmp_path / shape, targets=("host",), cache_dir=cache,
+                         defines=defines, options={"host.profile": "native-vector-math-nofma"})
+        planes = {"y": np.zeros(1003)}
+        art = rt.load(b.directory, "controller", sidecar_of(b, "controller"))
+        rng = np.random.default_rng(5)
+        rt.run(art, x=rng.uniform(0.5, 1.5, 1003), g=rng.uniform(0.5, 1.5, 1003), **planes)
+        got[shape] = planes["y"]
+    assert got["interchanged"].tobytes() == got["plain"].tobytes()
+    assert np.isfinite(got["plain"]).all()

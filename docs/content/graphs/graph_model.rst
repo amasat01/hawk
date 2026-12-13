@@ -230,7 +230,7 @@ When you need more: ``add`` and ``build``
 
 Everything above is built on the calls below, and they stay when you want
 control of each node: plan launches you bound yourself, your own code as an
-``host_step`` node, an explicit ``add_group``.
+``host_step`` node, an explicit ``g.parallel()``.
 
 Your first hand-made graph
 ^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -283,9 +283,9 @@ saved, and no gradient goes back through its outputs. A differentiated node
 may read what it writes only through a one-cell parameter plane; any other
 plane is refused by name when the graph is built with ``record=True``.
 
-A ``repeat_while`` body added with ``add`` may be a tuple of parts run in
-order, and a part may be a ``skippable``: a loop can hold a step, a guarded
-check and a controller. A loop inside a loop is refused. A reverse skips a loop
+A loop body holds as many steps as you write in it, an ``if`` among them: a
+loop can hold a step, a guarded check and a controller. A loop inside a loop is
+refused. A reverse skips a loop
 whose parts are all ``grad=False`` (build them with
 ``hawk.host_step(..., grad=False)``); a loop with a differentiated part is
 refused by name when it is reversed, so mark the controller ``grad=False`` or
@@ -294,13 +294,18 @@ place the differentiated part outside the loop.
 Fork and join
 ^^^^^^^^^^^^^
 
-``Graph.add_group([branch, branch, ...])`` is a stage: the branches may run
-at the same time, and the next node waits for all of them. A branch is a
-plan, a node, or a list of them (run in order inside the branch).
+``with g.parallel() as p:`` is a stage: each ``with p.branch() as b:`` opens a
+branch the branches may run at the same time, and the next node waits for all of
+them when the ``with`` ends. A branch is the steps you add to its handle ``b``,
+run in order inside the branch.
 
 .. code-block:: python
 
-   g.add_group([left_plan, right_plan], names=["left", "right"])
+   with g.parallel() as p:
+       with p.branch() as b:
+           b.add(left_plan, name="left")
+       with p.branch() as b:
+           b.add(right_plan, name="right")
 
 On the GPU the branches are captured as siblings, so the device can
 overlap them. On the CPU they run one after another in add order, and the
@@ -309,22 +314,23 @@ result is the same, because branches that could race are refused (below).
 Conditionals
 ^^^^^^^^^^^^
 
-The conditionals you already know work in a graph, written the way you
-always wrote them: ``hawk.skippable(step, guard)`` and
-``hawk.repeat_while(step, guard, max_iters)``, handed to ``add``.
+A conditional is written in a builder (``@hawk.Graph.builder``) the way you
+write it in Python: ``if``, ``elif`` and ``else`` on a one-element ``int32`` or
+``uint32`` array take one arm at each replay, and ``while`` on such an array, or
+``for _ in range(cap)`` opening with ``if not c: break``, repeats its body up to
+the cap, with ``break`` and ``continue`` allowed. The array is read at every
+replay, so writing it between replays changes the decision with no re-record.
 
 .. code-block:: python
 
-   guard = hawk.SkipGuard.nonzero(flag)
-   g.add(hawk.skippable(opaque(refine, reads={"x": x}, writes={"x": x}), guard),
-              name="refine")
+   @hawk.Graph.builder
+   def refine_while_flagged(g: hawk.Graph, flag, x):
+       if flag:
+           refine(x)
 
-The ``step`` can be a node (an ``host_step`` op, with its planes declared),
-``bound_plan.launch`` (its planes are then read off the plan) or any other
-zero-argument callable. A callable on its own has no declared planes, so
-only the guard's own array takes part in the ordering; prefer one of the
-first two. A conditional holds one step: nesting one inside another, or a
-tuple of parts as the loop body, is refused for now.
+A step you made by hand goes in the body with ``g.add(step)``; a call of a
+kernel in the body is recorded as a step. Any other condition is a Python
+value, decided once when the graph is built.
 
 Reductions
 ^^^^^^^^^^

@@ -136,7 +136,7 @@ def _device_plan(bundle, kernel, kw, npartitions: int):
 
     on_card = {k: cp.asarray(v) if isinstance(v, np.ndarray) else v for k, v in kw.items()}
     plan = hawk.plan(hawk.load(bundle.directory, kernel), hawk.DeviceKernel, npartitions=npartitions)
-    return plan.run(returns="numpy", **on_card)
+    return hawk.to_numpy(plan.run(**on_card))
 
 
 def _partitions_for(bundle, kernel) -> tuple:

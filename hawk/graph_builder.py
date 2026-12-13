@@ -5,7 +5,7 @@
 
 An AST pass rewrites the ``if`` / ``while`` / guarded ``for`` / ``match`` statements of the body into calls on a control object.
 While a builder runs, a kernel call is recorded instead of launched (:func:`current` is what :meth:`hawk.plans.Plan.bound` asks),
-and a condition that is a one-element ``int32`` or ``uint32`` array (or a :class:`hawk.SkipGuard`) becomes a conditional of the
+and a condition that is a one-element ``int32`` or ``uint32`` array becomes a conditional of the
 graph, read at every replay; any other condition is a Python value, decided once, here. A ``break`` or ``continue`` in the
 middle of a graph loop becomes flag cells and the conditionals over them. Nothing of the user's Python runs at a
 replay.
@@ -135,16 +135,11 @@ class _Test(NamedTuple):
 
 def _test_of(value, where: str):
     """The :class:`_Test` a condition ``value`` stands for, or a Python ``bool`` when it is decided here, at build."""
-    from .graph import SkipGuard
-
     if isinstance(value, _Not):
         inner = _test_of(value.inner, where)
         return (not inner) if isinstance(inner, bool) else inner.negated()
-    if isinstance(value, SkipGuard):
-        _check_cell(value.count_arr, where, value.count_idx)
-        if value.baseline_arr is not None:
-            _check_cell(value.baseline_arr, where, value.baseline_idx)
-        return _Test(value.count_arr, value.count_idx, value.baseline_arr, value.baseline_idx, value.negate)
+    if isinstance(value, _Test):
+        return value
     if getattr(value, "ndim", 0) > 0:
         _check_cell(value, where, 0, one=True)
         return _Test(value, 0, None, 0, False)
@@ -364,9 +359,7 @@ class _Loop(_Control):
     def alive(self):
         """The condition of what follows an exit: it holds while no exit of this turn was taken; a Python value while no exit
         has been recorded."""
-        from .graph import SkipGuard
-
-        return True if self._gone is None else SkipGuard(self._gone, 0, negate=True)
+        return True if self._gone is None else _Test(self._gone, 0, None, 0, True)
 
     def leave(self, word: str) -> bool:
         """Take the exit ``word`` (``"break"`` or ``"continue"``): records the flags it sets and returns ``False``; for a loop
@@ -497,7 +490,7 @@ class _CountedLoop(_Loop):
 class _Runtime:
     """The object the rewritten code calls (``_hg``)."""
 
-    neg = staticmethod(lambda value: _Not(value) if getattr(value, "ndim", 0) > 0 or _is_guard(value) else (not value))
+    neg = staticmethod(lambda value: _Not(value) if getattr(value, "ndim", 0) > 0 or isinstance(value, _Test) else (not value))
 
     @staticmethod
     def if_(conditions, has_else, leaks, line):
@@ -522,13 +515,6 @@ class _Runtime:
         """A :class:`_LoopControl` for the loop at ``line``."""
         recorder = _need()
         return _LoopControl(recorder, condition, cap, recorder.name + f":{line}", leaks)
-
-
-def _is_guard(value) -> bool:
-    """Whether ``value`` is a :class:`hawk.SkipGuard`."""
-    from .graph import SkipGuard
-
-    return isinstance(value, SkipGuard)
 
 
 def _need() -> Recorder:

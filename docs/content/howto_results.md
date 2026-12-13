@@ -6,7 +6,7 @@
 
 ## Direct calls and bound planes
 
-- A direct kernel call takes `returns="numpy"` (or `"cupy"`, `"torch"`, `"jax"`), as `run` does.
+- `hawk.to_numpy(result)` turns the result of a direct kernel call, of `run` or of `simulate` into NumPy arrays: one array, or a whole result (a mapping, a tuple or list, a result object, nested), each array converted and everything else left as it is.
 - A number or 0-d value for a per-lane `Scalar` beside a batch is that value on every lane. A `Param` takes a number or 0-d array; an array for it is refused by name.
 - A kernel parameter declared `Param[Matrix[2, 2]]` (or `Vector`, `Table`) is one value shared by every lane. `run`, `bind` and a direct call take it in its own shape and refuse another by name.
 - An `Index` plane has the width the kernel declares (`int32` unless `Index[int64]`). `bind` and `rebind` refuse another width by name and say which to pass; `run` converts on each call.

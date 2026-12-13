@@ -14,7 +14,7 @@ script written against the old package can be moved line by line.
 |---|---|---|
 | `eagle.deploy(k)`, `eagle.plan.auto([k], ...)` | `hawk.deploy(k)` | a list of kernels is one bundle: `hawk.deploy([k, k_jvp])` |
 | `eagle.deploy(k).run(x=...)` | `hawk.deploy(k).run(x=...)` | or call the plan: `plan(x=...)` |
-| `run(returns="cupy")`, `run(returns="torch")`, `run(returns="jax")`, `simulate(returns=...)` | `hawk.deploy(k)` returns NumPy | only `"numpy"` is taken, and another word is refused by name; for a framework array use `cupy.from_dlpack(hawk.asarray(x, device=))`, or `hawk.frameworks.jax.function(k)(x)`, which returns a JAX array |
+| `run(returns="cupy")`, `run(returns="torch")`, `run(returns="jax")` | `hawk.deploy(k)` runs where the arrays live | `returns=` is gone; for a NumPy array use `hawk.to_numpy(result)`; for a framework array use `cupy.from_dlpack(hawk.asarray(x, device=))`, or `hawk.frameworks.jax.function(k)(x)`, which returns a JAX array |
 | `eagle.simulate(k, scalar_type=, dispatch="segmented")` | `hawk.deploy(k, scalar_type="float32", dispatch="segmented")` | `simulate` takes planes only and refuses both keywords by name |
 | a one-sample run, `float(one)` | `one.item()`, or `float(one[0])` | the result has shape `(1,)`, not `()` |
 | `Mutable[Matrix]` outputs read as `out["gram_0"]` | `out["gram"][k]` | one key holds all the matrices of the output |
@@ -49,9 +49,10 @@ script written against the old package can be moved line by line.
 | Old call | hawk call | Note |
 |---|---|---|
 | `eagle.Graph()`, `eagle.Graph.builder` | `hawk.Graph()`, `@hawk.Graph.builder` | |
-| `g.add_node(step)` | `g.add(step)` | |
+| `g.add_node(step)` | `g.add(step)` | a node you define is gone: a graph records launches and host steps |
 | `g.add_group([a, b], names)` | `with g.parallel() as p:` and one `p.branch()` per member | |
-| `eagle.skippable`, `eagle.repeat_while`, `eagle.SkipGuard` | `hawk.skippable`, `hawk.repeat_while`, `hawk.SkipGuard` | |
+| `eagle.skippable(step, guard)`, `eagle.SkipGuard.nonzero(n_active)` and the guard intents | the builder's `if` on a one-element `int32` or `uint32` array | gone: the step is the body of the `if`, the guard is the array |
+| `eagle.repeat_while(step, guard, max_iters=, limit=, brk=)` | the builder's `while` (or `for _ in range(cap)` with `if not c: break`, or `for i in range(n)` over a `uint32` cell), with `break` and `continue` | gone: the cap is the `range` or the `max_iters` of the loop |
 | `eagle.opaque(fn, reads=, writes=, stream=, eager=)` | `@hawk.host_step` | a host step runs where a launch runs, in stream order; the captured closure, the `stream=` and the `eager=` tiers of a device graph have no spelling |
 | `g.enqueue(n)` | `g.launch(n)` | a launch is queued; `g.synchronize()` returns when it has run |
 | `g.update(...)` on a graph kept for reverse | build the graph again | a graph kept for reverse holds the values it was recorded with |
@@ -65,6 +66,7 @@ script written against the old package can be moved line by line.
 | none | `g.arrays()`, `g.node_kinds()` | what a built graph carries and the kind of each node |
 | `eagle.GraphPipeline`, `eagle.GraphComposer` | `hawk.GraphPipeline`, `hawk.GraphComposer` | |
 | `eagle.diff.reverse(g.record, ...)` | `hawk.reverse(g.record, ...)` | |
+| `run(..., returns="numpy")`, `simulate(..., returns="numpy")`, a direct call with `returns="numpy"`, `SimResult.returned("numpy")` | `hawk.to_numpy(plan.run(...))`, `hawk.to_numpy(hawk.simulate(...))` | `to_numpy` takes one array or a whole result (a mapping, a tuple or list, a result object, nested), converts each array and leaves the rest; `returns=` is gone, so a plane may be named `returns` |
 | `reverse(record, seeds, returns="numpy")` | `hawk.reverse(record, seeds)`, then `hawk.to_numpy(grad)` | gradients are NumPy arrays on the host; the keyword is refused by name |
 | `reverse(wrt=["x"])` where `x` names the arrays of two launches | `wrt=["square.x"]` | the launch's name qualifies the plane; a bare name that is ambiguous is refused with the choices |
 | a plan bound by hand in a recorded graph | `hawk.deploy(k, reverse=True)` | a plan made without it has no vjp and the reverse refuses it by name |
@@ -78,7 +80,8 @@ script written against the old package can be moved line by line.
 | `eagle.copy(src, into=dst)` | `dst = hawk.copy(src, dst)` | |
 | `eagle.reduce(x, out, op=, policy="ordered")` | `hawk.reduce(x, "sum", contract="fixed")` | `contract=` is `"compensated"` or `"fixed"`; `policy="compensated"` and `"auto"` are `contract="compensated"`, and `policy=` is refused by name |
 | `eagle.reduce(x, out, comp=)` | `hawk.reduce(x, "sum")` | there is no companion plane; `contract="compensated"` keeps the partial error inside the reduction, and `comp=` is refused by name |
-| `KernelRegistry([k1, k2])["name"](...)` | `hawk.load(directory, "name")`, or `{k.name: hawk.deploy(k) for k in ks}` | |
+| `KernelRegistry([k1, k2])["name"](...)`, `register_pattern_loader`, `UnknownPatternError` | import the kernel as a Python object, or `hawk.load(directory, "name")`, or `{k.name: hawk.deploy(k) for k in ks}` | there is no registry of launchables and no pattern loader |
+| `exec.ABI_TAG_*`, `layout_sizes`, `check_layout_sizes`, `HostPluginLibrary`, `roles.classify_arg`, `sidecar.read_plane_meta`, `layout_sizes_override=` | none | the backend is a compiled library: there is no layout to probe |
 
 ## Runners and events
 

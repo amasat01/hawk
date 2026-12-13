@@ -290,7 +290,7 @@ def build_key(kernels, *, targets, mode: str = "float64", options: Mapping | Non
     cfg = _resolved_settings(settings, targets)
     machines = _machines(targets, options, opt_level, default_cache_dir())
     keyed = {t: {"key": machines[t]["key"]} for t in targets}
-    plans = _plans(kernels, names, kinds, mode=mode, targets=targets, settings=cfg, machines=keyed, sizes=None,
+    plans = _plans(kernels, names, kinds, mode=mode, targets=targets, settings=cfg, machines=keyed,
                    recordings=_recordings(kernels, record, reverse, refine))
     derivative = _per_kernel_derivative(kernels, names, derivative)
     return hashlib.sha256(json.dumps([plans, derivative], sort_keys=True, default=repr).encode()).hexdigest()
@@ -310,7 +310,7 @@ def _source_unit(kernel, name, *, mode, kind, target, options, opt_level, cfg, r
     """``(files, builds)`` of ONE kernel built for a source target: the files of every launch of it, in run order, and the build
     answer of each launch (a kernel that reads a value reduced over samples runs as several)."""
     answer, units, kind, machines = _emitted_units(kernel, name, mode, kind, (target,), "a source target publishes", "build_bundle",
-                                                   cfg, options, opt_level, None, root, exports_block=False)
+                                                   cfg, options, opt_level, root, exports_block=False)
     _require_tools(machines)
     builds = [_build_one(target, _texts(unit, (target,)), unit, machines=machines, options=options, defines=(), opt_level=opt_level,
                          block=None, kind=kind, root=root) for unit in units]
@@ -363,7 +363,7 @@ def _machines(targets, options, opt_level: str, root: Path) -> dict:
             for t in targets}
 
 
-def _plans(kernels, names, kinds, *, mode, targets, settings, machines, sizes, exports_block: bool = False, recordings=None) -> list:
+def _plans(kernels, names, kinds, *, mode, targets, settings, machines, exports_block: bool = False, recordings=None) -> list:
     """``(request, dump, dialects)`` of each kernel: the request the lowering is asked, the text of the nodes it names and the
     text of their dialects (empty: the lowering context declares the dialect kinds itself). A build asks for texts without the
     self-check block, which the text of its set carries once; a text that is compiled alone (:func:`emit_source`) asks for it.
@@ -377,7 +377,7 @@ def _plans(kernels, names, kinds, *, mode, targets, settings, machines, sizes, e
         copies = _ir.adopt(_ir.new_context(), roots)
         position = dict(zip(roots, _ir.dump_numbers(copies)))
         request = _request.request(kernel, name=name, scalar=mode, kind=kind, targets=targets, settings=settings, position=position,
-                                   machines=machines, sizes=sizes, exports_block=exports_block, derived=derived)
+                                   machines=machines, exports_block=exports_block, derived=derived)
         out.append((request, _ir.dump_text(copies), ""))
     return out
 
@@ -520,7 +520,7 @@ class _Library:
     files: tuple
 
 
-def _link_set(drafts, answers, built, *, targets, stem: str, exports, root: Path) -> _Library:
+def _link_set(drafts, answers, built, *, targets, stem: str, root: Path) -> _Library:
     """Link the units of ``drafts`` into one library with the backend :func:`_linker` names: each unit's part for every target,
     the host's first, with the text of the set. A build of no host target links the same way: its library holds the units'
     records and device images and no host code. The set lists every unit of every answer in the answers' order: a unit with no
@@ -541,7 +541,7 @@ def _link_set(drafts, answers, built, *, targets, stem: str, exports, root: Path
     name = f"{stem}.so"
     # The store keys a link by what it links, never by the name asked: another build's name may be the one its file carries, so the
     # published file is named here, from the name this call asked for.
-    path = Path(linker.link(parts, linker.set_text(metas, exports, [len(answer["units"]) for answer in answers]), name, root)["library"])
+    path = Path(linker.link(parts, linker.set_text(metas, [len(answer["units"]) for answer in answers]), name, root)["library"])
     digest = _digest_file(path)
     links = tuple(UnitFile(f"{d.name}.so", digest, link_to=name) for d in drafts if f"{d.name}.so" != name)
     return _Library(name, host, (UnitFile(name, digest, source_path=path), *links))
@@ -756,7 +756,7 @@ def _user_options(options, literal_table, embedded_profile, device_arch, host_pr
     return merged
 
 
-def _emitted_units(kernel, name, mode, kind, targets, does, instead, settings, options, opt_level, sizes, root: Path,
+def _emitted_units(kernel, name, mode, kind, targets, does, instead, settings, options, opt_level, root: Path,
                    exports_block: bool) -> tuple:
     """``(answer, units, kind, machines)`` of ONE kernel: the lowering of it, with every unit that carries a text, in run order.
     A segmented dispatch is refused: ``does`` says what the caller publishes and ``instead`` what to call."""
@@ -767,17 +767,17 @@ def _emitted_units(kernel, name, mode, kind, targets, does, instead, settings, o
     kind = resolve_kind(name, getattr(kernel, "kind", None), kind)
     machines = _machines(targets, options, opt_level, root)
     plan = _plans([kernel], [name], [kind], mode=mode, targets=targets, settings=settings, machines=machines,
-                  sizes=sizes, exports_block=exports_block)[0]
+                  exports_block=exports_block)[0]
     answer = _lower(plan, targets)
     return answer, [u for u in answer["units"] if u["texts"]], kind, machines
 
 
-def _emitted(kernel, name, mode, kind, targets, does, instead, settings, options, opt_level, sizes, root: Path, exports_block: bool) -> tuple:
+def _emitted(kernel, name, mode, kind, targets, does, instead, settings, options, opt_level, root: Path, exports_block: bool) -> tuple:
     """``(answer, unit, kind, machines)`` of ONE kernel that is published as ONE artifact: the lowering half of :func:`build` and
     :func:`emit_source`. A kernel that needs several launches (a segmented dispatch, a value reduced over samples) is refused:
     ``does`` says what the caller publishes and ``instead`` what to call."""
     answer, written, kind, machines = _emitted_units(kernel, name, mode, kind, targets, does, instead, settings, options, opt_level,
-                                                     sizes, root, exports_block)
+                                                     root, exports_block)
     if len(written) != 1:
         # what the answer is decides the cause: a split with a team stage is a team kernel, any other split a reduction over samples
         teams = any(stage["team"] is not None for unit in answer["units"] for stage in unit["meta"]["stages"])
@@ -787,7 +787,7 @@ def _emitted(kernel, name, mode, kind, targets, does, instead, settings, options
     return answer, written[0], kind, machines
 
 
-def _lowered(kernels, names, kind, *, mode, targets, cfg, options, opt_level, root: Path, sizes, tools_needed: bool,
+def _lowered(kernels, names, kind, *, mode, targets, cfg, options, opt_level, root: Path, tools_needed: bool,
              recordings=None) -> tuple:
     """``(kinds, machines, answers)`` of a set of kernels: each target's machine and each kernel's lowering answer, with every refusal
     the lowering makes. ``tools_needed`` refuses a machine that lacks its tools before anything is lowered; a caller that compiles
@@ -796,7 +796,7 @@ def _lowered(kernels, names, kind, *, mode, targets, cfg, options, opt_level, ro
     kind = _resolve_bundle_kind(names, kernels, kind)
     kinds = [_member_kind(k, kind, explicit) for k in kernels]
     machines = _machines(targets, options, opt_level, root)
-    plans = _plans(kernels, names, kinds, mode=mode, targets=targets, settings=cfg, machines=machines, sizes=sizes,
+    plans = _plans(kernels, names, kinds, mode=mode, targets=targets, settings=cfg, machines=machines,
                    recordings=recordings)
     if tools_needed:
         _require_tools(machines)
@@ -882,7 +882,7 @@ def _owners(kernel, derivative, answer, recorded) -> list:
 
 # -- The public entry points. ----------------------------------------------- #
 def build(kernel, directory, *, mode: str = "float64", targets=DEFAULT_TARGETS,
-          kind=None, layout_sizes_override=None, defines=(), cache_dir=None,
+          kind=None, defines=(), cache_dir=None,
           device_arch: str = "", name: str | None = None,
           derivative: dict | None = None, host_profile: str = "",
           opt_level: str = "", literal_table: bool = False,
@@ -890,8 +890,7 @@ def build(kernel, directory, *, mode: str = "float64", targets=DEFAULT_TARGETS,
           settings: BuildSettings | None = None) -> Artifact:
     """Emit, build and publish ONE kernel into ``directory``.
 
-    ``kernel`` is anything carrying ``.name``/``.sinks``/``.walk`` (a :class:`hawk.trace.Kernel`). ``layout_sizes_override=`` is a
-    test-only door threaded to the export block.
+    ``kernel`` is anything carrying ``.name``/``.sinks``/``.walk`` (a :class:`hawk.trace.Kernel`).
 
     This is the PRIMITIVE, not the deployment unit: no ``manifest.json``; :func:`build_bundle` publishes a unit (one manifest per
     bundle). ``opt_level`` is the optimisation level asked of every backend, as it spells it (empty: its own default).
@@ -909,14 +908,14 @@ def build(kernel, directory, *, mode: str = "float64", targets=DEFAULT_TARGETS,
         _publish(source_files, Path(directory))
         return _source_artifact(name, Path(directory), {t: builds for t, (_, builds) in written.items()})
     answer, unit, kind, machines = _emitted(kernel, name, mode, kind, targets, "build() publishes", "build_bundle", cfg, options,
-                                            opt_level, layout_sizes_override, root, exports_block=False)
+                                            opt_level, root, exports_block=False)
     _require_tools(machines)
     built = _build_units([answer], targets=targets, machines=machines, options=options, defines=defines, opt_level=opt_level,
                          block=None if cfg.launch_bounds is None else cfg.launch_bounds[0], kinds=[kind], root=root)[0][0]
     draft = _draft(kernel, unit, answer["units"], built, mode=mode, targets=targets, machines=machines, derivative=derivative,
                    block=None if cfg.launch_bounds is None else cfg.launch_bounds[0], records=answer)
     # one kernel is a set of one: its library is named for its unit
-    library = _link_set([draft], [answer], [built], targets=targets, stem=name, exports=layout_sizes_override, root=root)
+    library = _link_set([draft], [answer], [built], targets=targets, stem=name, root=root)
     _publish((*draft.files, *library.files, *source_files), Path(directory))
     artifact = _artifact_of(draft, Path(directory), library)
     entries, _, later = _source_launches(Path(directory), {t: builds for t, (_, builds) in written.items()}) if written else ({}, None, ())
@@ -955,7 +954,7 @@ def describe(kernels, *, targets=None, mode: str = "float64", options: Mapping |
     cfg = _resolved_settings(None, targets)
     derivative = _per_kernel_derivative(kernels, names, None)
     _kinds, machines, answers = _lowered(kernels, names, None, mode=mode, targets=targets, cfg=cfg, options=options, opt_level=opt_level,
-                                         root=default_cache_dir(), sizes=None, tools_needed=False)
+                                         root=default_cache_dir(), tools_needed=False)
     return {k.name: _with_stage_documents(k, answer, mode=mode, targets=targets, machines=machines, derivative=d)
             for k, answer, d in zip(kernels, answers, derivative)}
 
@@ -988,7 +987,7 @@ def emit_source(kernel, *, name: str | None = None, mode: str = "float64", targe
     options = _user_options(options, literal_table, None, device_arch, "")
     cfg = _resolved_settings(settings, targets)
     answer, unit, kind, machines = _emitted(kernel, name, mode, kind, targets, "emit_source returns", "build_bundle", cfg, options, "",
-                                            None, default_cache_dir(), exports_block=True)
+                                            default_cache_dir(), exports_block=True)
     bounds = cfg.launch_bounds
     sidecar = _sidecar(kernel, unit, answer["units"], mode=mode, targets=targets, machines=machines, derivative=None,
                        block=None if bounds is None else bounds[0], records=answer)
@@ -996,7 +995,7 @@ def emit_source(kernel, *, name: str | None = None, mode: str = "float64", targe
 
 
 def build_bundle(kernels, directory, *, mode: str = "float64",
-                 targets=DEFAULT_TARGETS, kind=None, layout_sizes_override=None,
+                 targets=DEFAULT_TARGETS, kind=None,
                  defines=(), cache_dir=None, device_arch: str = "",
                  name: str | None = None,
                  derivative: Mapping[str, str] | None = None,
@@ -1061,7 +1060,7 @@ def build_bundle(kernels, directory, *, mode: str = "float64",
                       tuple(_source_artifact(n, directory, {t: builds for t, (_, builds) in each.items()}) for n, each in zip(names, written)),
                       digest=_unit_digest(source_files))
     kinds, machines, answers = _lowered(kernels, names, kind, mode=mode, targets=targets, cfg=cfg, options=options, opt_level=opt_level,
-                                        root=root, sizes=layout_sizes_override, tools_needed=True, recordings=recordings)
+                                        root=root, tools_needed=True, recordings=recordings)
     built = _build_units(answers, targets=targets, machines=machines, options=options, defines=defines, opt_level=opt_level,
                          block=block, kinds=kinds, root=root)
     families = [[_draft(own, unit, answer["units"], got, mode=mode, targets=targets, machines=machines, derivative=own_derivative,
@@ -1071,7 +1070,7 @@ def build_bundle(kernels, directory, *, mode: str = "float64",
                 for k, answer, family, d, recorded in zip(kernels, answers, built, per_kernel_derivative, recordings)]
     drafts = [d for family in families for d in family]
     library = _link_set(drafts, answers, [got for family in built for got in family], targets=targets, stem=name or "units",
-                        exports=layout_sizes_override, root=root)
+                        root=root)
     files = tuple(f for d in drafts for f in d.files) + library.files + source_files
     doc = _manifest_of(families, library)
     manifest_blob = text_blob(json.dumps(doc, indent=2) + "\n")
