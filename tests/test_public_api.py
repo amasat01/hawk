@@ -60,7 +60,7 @@ _SURFACES = {
 _EXPECTED_MANIFEST = {
     "hawk": [
         "ActiveSet", "BufferRefused", "DerivativeRecord", "DeviceKernel", "DeviceProps", "Event", "Graph", "GraphComposer", "GraphPipeline", "Grid", "HawkError", "HostSerial", "HostTeam", "Index", "Int32", "Kernel", "Matrix", "Meta", "Mutable",
-        "Param", "Partition", "Quantity", "Quat", "Record", "Requirements", "Rows", "Scalar", "SkipGuard", "Sorted",
+        "Param", "Partition", "Portion", "Quantity", "Quat", "Record", "Requirements", "Rows", "Scalar", "SkipGuard", "Sorted",
         "Staged", "Stream", "Table", "Tensor", "Terminated", "ToolchainAbsent", "UInt32", "Value", "Vector", "Wide",
         "WideOut", "__version__", "append", "asarray", "banded_pack", "banded_unpack", "build", "chain", "compact", "copy", "deploy", "derivative_is_current", "derivative_record", "device_props", "embedded", "empty", "fft", "function", "geometry", "group",
         "host_step", "host_threads", "import_buffer", "kernel", "load", "matmul", "max", "mean", "min", "native", "pinned", "plan", "raise_kernel", "reduce", "reorder", "repeat_while", "resolve_dispatch", "reverse", "run",
@@ -98,7 +98,7 @@ _EXPECTED_MANIFEST = {
     "hawk.compose": ["GraphComposer"],
     "hawk.graph_builder": ["Recorder", "attach", "current", "make_builder"],
     "hawk.runner": ["ActiveSet", "GradientReport", "Gradients", "RunRecord", "RunReport", "Runner", "SimResult", "simulate", "until_done"],
-    "hawk.graph": ["ArrayInfo", "Edge", "Graph", "GraphPipeline", "GraphRecord", "HostTable", "RepeatWhile", "SkipGuard", "Skippable", "repeat_while", "reverse", "skippable"],
+    "hawk.graph": ["ArrayInfo", "DriverGraph", "Edge", "Graph", "GraphPipeline", "GraphRecord", "HostTable", "RepeatWhile", "SkipGuard", "Skippable", "repeat_while", "reverse", "skippable"],
     "hawk.ext": [
         "ATOMIC", "DEFAULT_GUARD", "DEFAULT_KIND", "Guard", "IndexSet",
         "KernelKind", "Kind", "Output", "PLAIN", "PlaneType",

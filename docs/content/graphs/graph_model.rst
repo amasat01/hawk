@@ -726,29 +726,20 @@ On the GPU
 ^^^^^^^^^^
 
 A runtime that builds its own CUDA graph (a C++ propagator, say) can run a built hawk graph as one child node of
-it. ``g.cuda_graph()`` returns an owned clone of the built GPU graph as a ``CudaGraphHandle``; ``handle.handle`` is the
-integer value of a ``cudaGraph_t``:
+it. ``g.driver_graph()`` returns a ``DriverGraph``; its ``.handle`` is the integer value of the graph's ``cudaGraph_t``:
 
 .. code-block:: python
 
-   with g.cuda_graph() as h:
-       # in the other runtime, now: cudaGraphAddChildGraphNode(&node, parent, deps, n, (cudaGraph_t)h.handle)
-       ...
+   h = g.driver_graph()
+   # in the other runtime, now: cudaGraphAddChildGraphNode(&node, parent, deps, n, (cudaGraph_t)h.handle)
 
 Things to know:
 
-- **Add it now.** ``cudaGraphAddChildGraphNode`` copies the graph, so closing the handle right after is safe; the
-  consumer only reads it. The clone is destroyed on ``close()``, on leaving the ``with`` and on garbage collection.
-- **It is a snapshot.** ``bind`` swaps arrays in the graph and in every clone taken *after* it; a clone taken before
-  keeps the old arrays. After a ``bind`` or a rebuild, take a new handle and add it again. A member switched off with
-  ``set_member_enabled`` is not part of the clone.
-- **Keep the handle, or the Graph, alive** for as long as the parent graph can run: the child reads the graph's bound
-  arrays, and the handle holds the Graph (and so the arrays) for you.
-- **What is refused**, with a ``RuntimeError`` that names the node: a CPU graph; a segmented graph (a node outside the
-  ``capture`` tier); any host-function node; and whatever the driver will not take as a child graph, which today means
-  conditional nodes (every ``steps=``, ``repeat_while`` and branch graph) and memory allocation nodes. That last rule
-  is the driver's, so the message quotes the CUDA error and the driver version, and a newer driver may accept
-  what an older one refuses.
+- **The handle is borrowed.** It is the library's own graph, not a clone: never destroy it. It is valid while the
+  ``DriverGraph`` (which holds the hawk graph, and so its bound arrays) is alive, so keep it for as long as the parent graph can run.
+- **Add it now.** ``cudaGraphAddChildGraphNode`` copies the graph; its host nodes still refer to the hawk graph.
+- **What is refused**, with a ``HawkError`` that names the reason: a graph of a CPU; a graph that is more than one capture
+  (a runner's run, a host step), and a graph not yet built.
 - **Streams do not cross.** Nothing captured on hawk's stream stays a dependency of the child: order it yourself
   in the parent graph.
 

@@ -10,6 +10,7 @@ a usage error.
 from __future__ import annotations
 
 import argparse
+import re
 import shlex
 import sys
 from pathlib import Path
@@ -32,7 +33,7 @@ def _parser() -> argparse.ArgumentParser:
         "items",
         nargs="+",
         metavar="ITEM",
-        help="source file... kernel; with --check: derivative file, then source file...",
+        help="source... kernel; with --check: derivative file, then source...; a source is a file or file:first-last",
     )
     derive.add_argument(
         "--wrt", help="comma-separated names of the inputs to differentiate"
@@ -63,6 +64,18 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+#: A source argument naming a portion of a file: ``file:first-last``, the lines counted from 1.
+_PORTION = re.compile(r"(?P<path>.+):(?P<first>\d+)-(?P<last>\d+)")
+
+
+def _source(item: str) -> Path | raising.Portion:
+    """The source an argument names: a file, or a portion of one written ``file:first-last``."""
+    found = _PORTION.fullmatch(item)
+    if found is None:
+        return Path(item)
+    return raising.Portion(found["path"], int(found["first"]), int(found["last"]))
+
+
 def _write_unless_same(path: Path, text: str) -> None:
     """Write ``text`` to ``path`` unless it holds these bytes already, so that a build sees no change."""
     data = text.encode()
@@ -86,7 +99,7 @@ def _write(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
             "--depfile needs -o: the dependency file is written for the output"
         )
     text, closure = raising.derive_with_closure(
-        [Path(s) for s in sources],
+        [_source(s) for s in sources],
         kernel,
         wrt=args.wrt.split(","),
         direction=args.direction,
@@ -120,7 +133,7 @@ def _check(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         )
         return 1
     build = dict(include=args.include, define=args.define, std=args.std)
-    if raising.derivative_is_current(text, [Path(s) for s in sources], **build):
+    if raising.derivative_is_current(text, [_source(s) for s in sources], **build):
         return 0
     command = [
         "python", "-m", "hawk", "derive", *sources, record.kernel,

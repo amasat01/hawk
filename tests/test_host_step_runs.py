@@ -177,3 +177,102 @@ def test_host_steps_on_both_sides_of_a_kernel_run_in_the_order_written():
     for _ in range(T):
         expected = 3.0 * (A * (3.0 * expected) + B)
     np.testing.assert_allclose(x, expected, rtol=1e-14)
+
+
+# A host step that fills a plane the kernel reads: a learned correction computed by the caller each step, the plane the run takes a gradient of.
+
+DT = 0.1
+K = 0.5
+
+
+def grow(
+    dt: Param,
+    t_final: Scalar,
+    corr: Scalar,
+    terminated: Terminated,
+    x: Mutable[Scalar],
+    t: Mutable[Scalar],
+):
+    x = x + dt * corr * x
+    tn = t + dt
+    t = tn
+    terminated = tn >= t_final
+
+
+grow_one = hawk.kernel(grow, steps=1)
+
+
+@hawk.host_step
+def fill(x, corr: Mutable):
+    corr[...] = K * x
+
+
+@fill.reverse
+def fill_reverse(value, cotangent, gradient):
+    gradient.x += K * cotangent.corr
+
+
+@hawk.host_step
+def fill_without_reverse(x, corr: Mutable):
+    corr[...] = K * x
+
+
+def correction_run(cache_dir, x0, steps, step=fill):
+    """The recorded run ``steps`` steps long (a step is ``DT`` of ``t``), the host step ahead of the kernel; returns its final ``x`` and runner."""
+    (plan,) = hawk.deploy(
+        [grow_one], targets=("host",), record=True, window=3, cache_dir=cache_dir
+    )
+    arrays = dict(
+        x=x0.copy(),
+        t=np.zeros(N),
+        corr=np.full(N, 0.3),
+        t_final=np.full(N, (steps - 0.5) * DT),
+        dt=DT,
+    )
+    runner = hawk.until_done(
+        [step(x=arrays["x"], corr=arrays["corr"]), plan],
+        max_steps=40,
+        record=True,
+        terminated=np.zeros(N, bool),
+        **arrays,
+    )
+    runner.run()
+    return arrays["x"], runner
+
+
+def correction_end(cache_dir, x0, steps):
+    return correction_run(cache_dir, x0, steps)[0]
+
+
+@pytest.mark.parametrize("steps", [1, 7])
+def test_a_host_step_that_fills_a_plane_the_kernel_reads_reverses_to_central_differences(
+    cache_dir, steps
+):
+    """``x <- x + dt K x x`` per step, so the run is nonlinear in ``x``: the gradient of ``sum(G x_end)`` in the start value of ``x``
+    passes through the kernel's read of the plane and the host step's reverse in every step, and the plane's own start value, which
+    every step overwrites, takes none."""
+    x0 = 0.5 + np.arange(N) / 8
+    end, runner = correction_run(cache_dir, x0, steps)
+    expected = x0.copy()
+    for _ in range(steps):
+        expected = expected + DT * K * expected * expected
+    np.testing.assert_allclose(end, expected, rtol=1e-13)
+    gradients = hawk.reverse(runner.record, {"x": G})
+    h = 1e-6
+    for i in range(0, N, 3):
+        up, down = x0.copy(), x0.copy()
+        up[i] += h
+        down[i] -= h
+        difference = G @ (
+            correction_end(cache_dir, up, steps)
+            - correction_end(cache_dir, down, steps)
+        )
+        assert gradients["x"][i] == pytest.approx(difference / (2 * h), rel=1e-6)
+    np.testing.assert_array_equal(gradients["corr"], 0.0)
+
+
+def test_a_host_step_without_a_reverse_that_fills_such_a_plane_is_refused_by_name(
+    cache_dir,
+):
+    with pytest.raises(HawkError, match="declares no reverse"):
+        correction_run(cache_dir, X0, 3, step=fill_without_reverse)

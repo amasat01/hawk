@@ -53,13 +53,6 @@ def _partial_dtypes(bundle, name):
     return {p["dtype"] for p in (sidecar_of(bundle, name).get("team_planes") or {}).values() if p["dtype"] != "int32"}
 
 
-@pytest.mark.parametrize(("kernel", "correction"), ((scattered, "acc_c"), (colsum_compensated, "y_c")), ids=lambda k: getattr(k, "name", k))
-def test_a_banded_device_kernel_that_compensates_lowers_by_its_declared_correction_plane_with_no_compiler(kernel, correction):
-    """The lowering for the device is the library's and needs no compiler: the document of a build, asked before it, lowers the
-    kernel and states the correction plane the kernel declares."""
-    assert correction in describe([kernel], targets=("cuda",), mode="banded")[kernel.name]["arg_dtypes"]
-
-
 @pytest.mark.parametrize("target", ["cuda"])
 @pytest.mark.parametrize("kernel", (ordered, add, scattered, colsum, colsum_compensated), ids=lambda k: k.name)
 def test_an_ordered_or_default_contract_reduction_builds_banded_on_the_ordered_stages_with_16_byte_partials(kernel, target, tmp_path):
@@ -122,6 +115,21 @@ def _total(contract, n):
     def total(lane: hawk.Grid["key", "sample":n], x: hawk.Scalar) -> hawk.Scalar:
         return hawk.sum(x, over="sample", contract=contract)
     return total
+
+
+@pytest.mark.parametrize("kernel", (scattered, colsum_compensated, _total("compensated", 1024)), ids=lambda k: k.name)
+def test_a_banded_device_kernel_that_compensates_asks_the_caller_for_no_correction_plane_and_needs_no_compiler(kernel):
+    """The lowering for the device is the library's and needs no compiler: the document of a build, asked before it, lowers the
+    kernel, and every plane its stages take is one the caller binds or one of the library's own scratch planes (``team_planes``).
+    The stages hold the compensation in the partials they fold, so the correction plane the kernel declares is no slot of theirs: a
+    bind that names the kernel's own planes leaves nothing unbound."""
+    document = describe([kernel], targets=("cuda",), mode="banded")[kernel.name]
+    callers = {name for name, plane in kernel.planes.items() if not plane.companion_of}
+    stages = [document, *(stage["sidecar"] for stage in document["stages"])]
+    taken = {name for stage in stages for role, name in stage["arg_spec"] if role not in ("extent", "nsamples")}
+    scratch = set(document["team_planes"])
+    assert taken - callers - scratch == set()
+    assert any(plane.companion_of for plane in kernel.planes.values())
 
 
 def _launch_cells(kernel, target, tmp_path, planes, out, runs=3):

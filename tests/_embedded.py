@@ -56,9 +56,16 @@ def planes(rows, n: int, given: dict, real=np.float64) -> dict:
             continue
         shape = (n,) if not row["shape"] else (prod(row["shape"]), n)
         value = given.get(row["field"])
-        kind = {"int32": np.int32, "uint32": np.uint32, "i64": np.int64, "bool": np.uint8}.get(row["dtype"], real)
+        kind = {"int32": np.int32, "uint32": np.uint32, "i32": np.int64, "i64": np.int64, "bool": np.uint8}.get(row["dtype"], real)
         out[row["field"]] = np.zeros(shape, dtype=kind) if value is None else np.ascontiguousarray(value, dtype=kind)
     return out
+
+
+def _uniform_type(row: dict, single: bool):
+    """The C type of a by-value argument: the unit's 64-bit integer for an integer uniform, else its real."""
+    if row["dtype"] in ("i32", "i64", "int32", "uint32"):
+        return ctypes.c_int64
+    return ctypes.c_float if single else ctypes.c_double
 
 
 def run_c(artifact, directory, n: int, *, base: int = 0, count: int | None = None, uniforms: dict | None = None,
@@ -71,7 +78,7 @@ def run_c(artifact, directory, n: int, *, base: int = 0, count: int | None = Non
     held = planes(rows, n, given, np.float32 if single else np.float64)
     fields = []
     for row in rows:
-        fields.append((row["field"], (ctypes.c_float if single else ctypes.c_double) if row["role"] == "uniform" else ctypes.c_void_p))
+        fields.append((row["field"], _uniform_type(row, single) if row["role"] == "uniform" else ctypes.c_void_p))
         if "length" in row:
             fields.append((row["length"], ctypes.c_int64))
 

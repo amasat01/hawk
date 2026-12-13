@@ -222,8 +222,33 @@ def derivative_record(text: str) -> DerivativeRecord | None:
     return DerivativeRecord(**{**fields, "wrt": tuple(fields["wrt"].split(","))})
 
 
+@dataclass(frozen=True)
+class Portion:
+    """Lines ``first`` to ``last`` (counted from 1, both included) of the file ``path``, taken as C++ text.
+
+    A source of :func:`write_derivative` may be a portion of a file when a kernel sits among code that is not to be
+    raised. The portion is read as a text of its own, so what it includes by a relative name is found in the folder of
+    the file, which is a root and an include folder of the build as for a whole file, and a line a refusal names is
+    counted from the first line of the portion.
+    """
+
+    path: str | PathLike
+    first: int
+    last: int
+
+    def text(self) -> str:
+        """The lines of the portion."""
+        lines = Path(self.path).read_text().splitlines(keepends=True)
+        if not 1 <= self.first <= self.last <= len(lines):
+            raise HawkError(
+                f"write_derivative: the portion {self.first}-{self.last} of {self.path} is not within its "
+                f"{len(lines)} lines; a portion is first-last, counted from 1 with first <= last"
+            )
+        return "".join(lines[self.first - 1 : self.last])
+
+
 def _raise_source(
-    source: str | PathLike | Sequence[str | PathLike],
+    source: str | PathLike | Portion | Sequence[str | PathLike | Portion],
     kernel: str,
     include: Sequence[str | PathLike],
     define: Sequence[str],
@@ -237,14 +262,14 @@ def _raise_source(
     included by its name, and its folder is a root and an include folder of the build (the library reads a file by the
     name its include is spelled with, which an absolute path would not match, so two files of one name are refused).
     """
-    parts = [source] if isinstance(source, (str, PathLike)) else list(source)
+    parts = [source] if isinstance(source, (str, PathLike, Portion)) else list(source)
     if not parts:
         raise HawkError("write_derivative: the source is empty; pass C++ text, a file or a list of them")
     work = default_cache_dir() / "raise"
     work.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=work) as folder:
         roots, includes = [], [str(Path(folder))]
-        lines, named = [], {}
+        lines, named, watched = [], {}, []
         for at, part in enumerate(parts):
             if isinstance(part, PathLike):
                 path = Path(part).resolve()
@@ -257,12 +282,17 @@ def _raise_source(
                 roots.append(str(path.parent))
                 includes.append(str(path.parent))
                 lines.append(f'#include "{path.name}"')
-            elif isinstance(part, str):
-                (Path(folder) / f"part{at}.h").write_text(part)
+            elif isinstance(part, (str, Portion)):
+                (Path(folder) / f"part{at}.h").write_text(part if isinstance(part, str) else part.text())
                 lines.append(f'#include "part{at}.h"')
+                if isinstance(part, Portion):
+                    holder = Path(part.path).resolve()
+                    watched.append(str(holder))
+                    roots.append(str(holder.parent))
+                    includes.append(str(holder.parent))
             else:
                 raise HawkError(
-                    f"write_derivative: a source is C++ text or a file path, not {type(part).__name__}"
+                    f"write_derivative: a source is C++ text, a file path or a Portion, not {type(part).__name__}"
                 )
         entry = Path(folder) / "entry.cpp"
         entry.write_text("\n".join(lines) + "\n")
@@ -277,11 +307,12 @@ def _raise_source(
         primal, read = _raise(build, kernel, target)
         # the texts' own folder is gone when this returns: a build cannot watch it
         scratch = Path(folder).resolve()
-        return primal, tuple(f for f in read if not Path(f).is_relative_to(scratch))
+        kept = {f for f in read if not Path(f).is_relative_to(scratch)}
+        return primal, tuple(sorted(kept | set(watched)))
 
 
 def derive_with_closure(
-    source: str | PathLike | Sequence[str | PathLike],
+    source: str | PathLike | Portion | Sequence[str | PathLike | Portion],
     kernel: str,
     *,
     wrt: Sequence[str],
@@ -314,7 +345,7 @@ def derive_with_closure(
 
 
 def write_derivative(
-    source: str | PathLike | Sequence[str | PathLike],
+    source: str | PathLike | Portion | Sequence[str | PathLike | Portion],
     kernel: str,
     *,
     wrt: Sequence[str],
@@ -327,8 +358,8 @@ def write_derivative(
 ) -> str:
     """The derivative of the C++ kernel ``kernel`` with respect to ``wrt``, as C++ text led by a record line.
 
-    ``source`` is C++ text, the path of a file, or a list of those, which together are one translation unit; files
-    are included by their name, so two files of one name are refused. ``direction`` is ``"forward"`` or
+    ``source`` is C++ text, the path of a file, a :class:`Portion` of a file, or a list of those, which together are one
+    translation unit; files are included by their name, so two files of one name are refused. ``direction`` is ``"forward"`` or
     ``"reverse"``; the function is called ``name`` (default as :func:`write_kernel`). ``include``, ``define``
     (``N`` or ``N=V``) and ``std`` are the author's build.
     The text after the first line is what :func:`write_kernel` returns for the derivative; the first line records
@@ -350,7 +381,7 @@ def write_derivative(
 
 def derivative_is_current(
     text: str,
-    source: str | PathLike | Sequence[str | PathLike],
+    source: str | PathLike | Portion | Sequence[str | PathLike | Portion],
     *,
     include: Sequence[str | PathLike] = (),
     define: Sequence[str] = (),

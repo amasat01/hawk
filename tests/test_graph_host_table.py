@@ -74,3 +74,24 @@ def test_a_new_bind_makes_the_table_stale_and_the_next_table_is_fresh():
 def test_a_graph_that_is_not_built_has_no_table():
     with pytest.raises(HawkError, match="the graph is not built, or is closed"):
         hawk.Graph().host_table()
+
+
+def test_a_graph_over_the_host_has_no_driver_graph_and_the_refusal_says_why():
+    graph = chain(X, np.zeros(N), np.zeros(N))
+    with pytest.raises(HawkError, match="host graph"):
+        graph.driver_graph()
+
+
+def test_a_graph_that_is_not_built_has_no_driver_graph():
+    with pytest.raises(HawkError, match="the graph is not built, or is closed"):
+        hawk.Graph().driver_graph()
+
+
+@pytest.mark.gpu
+def test_a_graph_of_a_card_gives_a_driver_graph_that_holds_the_graph_alive():
+    x, y = hawk.asarray(X, device="cuda"), hawk.asarray(np.zeros(N), device="cuda")
+    graph = hawk.Graph().add(hawk.deploy(twice).bind(x=x, y=y)).build()
+    driver, alive = graph.driver_graph(), weakref.ref(graph)
+    del graph
+    gc.collect()
+    assert driver.handle != 0 and alive() is not None

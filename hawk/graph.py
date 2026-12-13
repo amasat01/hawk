@@ -33,7 +33,7 @@ from .runner import GradientReport, Gradients, RunRecord, Runner, check_reverse_
 from .host_steps import BoundHostStep
 from .runtime import BoundPlan, PlaneStore, through_door
 
-__all__ = ["ArrayInfo", "Edge", "Graph", "GraphPipeline", "GraphRecord", "HostTable", "RepeatWhile", "SkipGuard", "Skippable",
+__all__ = ["ArrayInfo", "DriverGraph", "Edge", "Graph", "GraphPipeline", "GraphRecord", "HostTable", "RepeatWhile", "SkipGuard", "Skippable",
            "repeat_while", "reverse", "skippable"]
 
 #: The conditional kinds of the library's door.
@@ -161,6 +161,17 @@ class HostTable:
     def stale(self) -> bool:
         """Whether the graph now gives another table than this one."""
         return through_door(self._graph._door.graph_host_table, self._graph._handles[0]) != self.handle
+
+
+class DriverGraph:
+    """A built device graph's own driver graph, to be added to another driver graph as a child node: ``handle`` is the driver's
+    graph handle as an integer. It is borrowed, never freed by the caller, and valid while this object lives, which holds the
+    graph (and so its bound arrays) alive; the child node copies the graph, but its host nodes still refer to this one."""
+
+    __slots__ = ("_graph", "handle")
+
+    def __init__(self, graph: GraphPipeline, handle: int):
+        self._graph, self.handle = graph, handle
 
 
 class ArrayInfo(NamedTuple):
@@ -603,6 +614,13 @@ class GraphPipeline:
         a graph that has no such table (a serial launch, a graph over a device), with its reason."""
         self._check_built("host_table")
         return HostTable(self, through_door(self._door.graph_host_table, self._handles[0]))
+
+    def driver_graph(self) -> DriverGraph:
+        """The built graph of a device as the driver's own graph, for a runtime that nests it as a child of a graph it records
+        itself. Only a graph that is one capture has one: a graph of a host, a run of a runner and a host step are refused by the
+        library with its reason."""
+        self._check_built("driver_graph")
+        return DriverGraph(self, through_door(self._door.graph_driver_graph, self._handles[0]))
 
     def to_mermaid(self) -> str:
         """The graph, built or not yet, as Mermaid ``flowchart TD`` text: a node per recorded node, an arrow per edge, drawn by kind."""

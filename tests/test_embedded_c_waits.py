@@ -12,20 +12,8 @@ from __future__ import annotations
 import _kernels as K
 import pytest
 
-import hawk
-from hawk import Index, Int32, Mutable, Param
 from hawk.embedded import export
 from hawk.errors import HawkError
-
-
-@hawk.kernel
-def index_division(a: Index, b: Index, y: Mutable[Index]):
-    y = a / b
-
-
-@hawk.kernel
-def integer_uniform(s: Param[Int32], y: Mutable[Int32]):
-    y = s * 3
 
 
 def _refused(kernel, tmp_path, cache_dir, mode="float64"):
@@ -36,11 +24,3 @@ def _refused(kernel, tmp_path, cache_dir, mode="float64"):
 
 def test_a_vector_built_by_a_body_kind_is_refused_naming_its_op_kind(tmp_path, cache_dir):
     assert "does not write the op kind as_vec3" in _refused(K.as_body, tmp_path, cache_dir)
-
-
-def test_an_index_output_is_refused_naming_its_role_and_element(tmp_path, cache_dir):
-    assert "the C target has no argument of role mutable and element i32" in _refused(index_division, tmp_path, cache_dir)
-
-
-def test_an_integer_uniform_is_refused_naming_its_role_and_element(tmp_path, cache_dir):
-    assert "the C target has no argument of role uniform and element int32" in _refused(integer_uniform, tmp_path, cache_dir)
