@@ -1012,7 +1012,7 @@ def _two_launches(place, first_input, second_input):
     graph = chain(x, w, y, z)
     graph()
     first = graph.record
-    x[...] = second_input
+    x[...] = place.array(second_input)
     graph()
     return graph, first, x
 
@@ -1048,7 +1048,7 @@ def test_the_loop_launch_reverse_launch_reverse_is_never_refused(place):
     x, w, y, z = place.array(X), place.array(W), place.zeros(N), place.zeros(N)
     graph = chain(x, w, y, z)
     for step in (1.0, 2.0, 3.0):
-        x[...] = step * X
+        x[...] = place.array(step * X)
         graph()
         gradients = hawk.reverse(graph.record, {"z": place.array(np.ones(N))})
         np.testing.assert_allclose(place.host(gradients["x"]), 2.0 * W * W * step * X, rtol=RTOL)

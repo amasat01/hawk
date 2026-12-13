@@ -12,7 +12,7 @@ import pytest
 from conftest import sidecar_of
 
 import hawk
-from hawk.artifact import build_bundle
+from hawk.artifact import build_bundle, describe
 
 TARGETS = [pytest.param("cuda", marks=pytest.mark.gpu)]
 
@@ -51,6 +51,13 @@ def colsum_compensated(lane: hawk.Grid["key", "col":64], x: hawk.Scalar, y: hawk
 
 def _partial_dtypes(bundle, name):
     return {p["dtype"] for p in (sidecar_of(bundle, name).get("team_planes") or {}).values() if p["dtype"] != "int32"}
+
+
+@pytest.mark.parametrize(("kernel", "correction"), ((scattered, "acc_c"), (colsum_compensated, "y_c")), ids=lambda k: getattr(k, "name", k))
+def test_a_banded_device_kernel_that_compensates_lowers_by_its_declared_correction_plane_with_no_compiler(kernel, correction):
+    """The lowering for the device is the library's and needs no compiler: the document of a build, asked before it, lowers the
+    kernel and states the correction plane the kernel declares."""
+    assert correction in describe([kernel], targets=("cuda",), mode="banded")[kernel.name]["arg_dtypes"]
 
 
 @pytest.mark.parametrize("target", ["cuda"])

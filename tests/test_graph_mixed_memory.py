@@ -349,40 +349,35 @@ def test_the_host_kernel_sees_the_copy_in_of_its_own_replay_and_the_next_device_
         np.testing.assert_array_equal(cupy.asnumpy(graph()), 2.0 * (scale * X) + 3.0)
 
 
+BODY_REFUSAL = "a host step cannot be a node of the body graph of a conditional or a loop (a limit of CUDA graphs); move the step out of the body, or run the loop on the host"
+
+
 @pytest.mark.gpu
-def test_a_host_kernel_in_a_conditional_arm_of_a_device_graph_runs_exactly_when_the_arm_is_taken():
-    """On a card: with the condition cell on the device, the host kernel over pinned arrays inside the arm of a skippable runs
-    at the replays whose cell is set and not at the others, and its result is read after ``synchronize``."""
+def test_a_host_kernel_in_a_conditional_arm_of_a_device_graph_is_refused_by_the_door_by_name():
+    """On a card: a host kernel over pinned arrays in the arm of a skippable is refused when the graph is built, in the door's words
+    (the driver takes no host function node in the body graph of a conditional)."""
     cupy = pytest.importorskip("cupy")
     flag = cupy.asarray(np.array([1], dtype=np.uint32))
     staged, out = hawk.pinned((N,), "float64", device="cuda:0"), hawk.pinned((N,), "float64", device="cuda:0")
-    staged[:] = X
     device_step = TWICE.bind(x=cupy.asarray(X), y=cupy.zeros(N))           # the device launch that makes the graph a device's
-    graph = hawk.Graph().add(device_step).add(hawk.skippable(TWICE.bind(x=staged, y=out), hawk.SkipGuard.nonzero(flag))).build()
-    for value in (1, 0, 1):
-        flag[0], out[:] = value, 0.0
-        graph.launch()
-        graph.synchronize()
-        np.testing.assert_array_equal(out, 2.0 * X if value else 0.0 * X)
+    graph = hawk.Graph().add(device_step).add(hawk.skippable(TWICE.bind(x=staged, y=out), hawk.SkipGuard.nonzero(flag)))
+    with pytest.raises(HawkError, match="inside a conditional arm or a WHILE body of a device recording") as refusal:
+        graph.build()
+    assert BODY_REFUSAL in str(refusal.value)
 
 
 @pytest.mark.gpu
-def test_a_host_kernel_in_a_while_body_of_a_device_graph_runs_once_per_iteration():
-    """On a card: with the trip count on the device, the host kernel over pinned arrays in the loop body runs as many times as
-    the count says at each replay."""
+def test_a_host_kernel_in_a_while_body_of_a_device_graph_is_refused_by_the_door_by_name():
+    """On a card: a host kernel over pinned arrays in a loop body is refused when the graph is built, in the door's words."""
     cupy = pytest.importorskip("cupy")
     trips = cupy.asarray(np.array([3], dtype=np.uint32))
     staged, total = hawk.pinned((N,), "float64", device="cuda:0"), hawk.pinned((N,), "float64", device="cuda:0")
-    staged[:] = X
     loop = hawk.repeat_while(hawk.deploy(grow).bind(x=staged, y=total), limit=trips)
     device_step = TWICE.bind(x=cupy.asarray(X), y=cupy.zeros(N))           # the device launch that makes the graph a device's
-    graph = hawk.Graph().add(device_step).add(loop).build()
-    for count in (3, 5, 0):
-        trips[0], total[:] = count, 0.0
-        graph.launch()
-        graph.synchronize()
-        np.testing.assert_array_equal(total, count * X)
-        assert loop.iterations() == count
+    graph = hawk.Graph().add(device_step).add(loop)
+    with pytest.raises(HawkError, match="inside a conditional arm or a WHILE body of a device recording") as refusal:
+        graph.build()
+    assert BODY_REFUSAL in str(refusal.value)
 
 
 @pytest.mark.gpu

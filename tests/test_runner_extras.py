@@ -136,12 +136,14 @@ def test_the_slot_fill_is_stated_only_for_a_loop_made_to_count_it_and_the_host_l
 
 
 @pytest.mark.gpu
-def test_on_a_card_a_loop_of_automatic_steps_that_counts_its_slot_fill_reports_a_share_in_zero_to_one():
+def test_on_a_card_a_loop_of_automatic_steps_runs_fused_not_persistent_and_states_no_slot_fill():
+    """The library counts the slot fill for a persistent run only; a built automatic unit has no persistent entry."""
     import cupy as cp
 
     runner = hawk.until_done(automatic, max_steps=100, slot_fill=True, rate=cp.asarray(RATE), goal=3.0, x=cp.zeros(N))
-    fill = runner.run().slot_fill
-    assert fill is not None and 0.0 < fill <= 1.0
+    report = runner.run()
+    assert report.mode == 2   # EG_MODE_FUSED_ONE of the door header, not EG_MODE_PERSIST (3)
+    assert report.slot_fill is None
     runner.close()
 
 
