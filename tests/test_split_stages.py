@@ -97,7 +97,7 @@ def plain(x: Scalar, t: Mutable[Scalar]):
 
 def _bundle(kernels, tmp, mode, cache_dir):
     return build_bundle(kernels, tmp, mode=mode, targets=("host",),
-                        cache_dir=cache_dir, host_profile="native")
+                        cache_dir=cache_dir, options={"host.profile": "native"})
 
 
 def _x(n, mode, lo=0.5):

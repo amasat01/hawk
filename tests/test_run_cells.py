@@ -49,7 +49,7 @@ def built(request, tmp_path_factory, cache_dir):
     bundles = {name: build_bundle([Kernel(name, sinks)],
                                   tmp_path_factory.mktemp(f"run_{name}_{request.param}"),
                                   mode=request.param, targets=("host",),
-                                  cache_dir=cache_dir, host_profile="native")
+                                  cache_dir=cache_dir, options={"host.profile": "native"})
                for name, sinks in kernels.items()}
     return bundles, request.param
 

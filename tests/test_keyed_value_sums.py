@@ -184,19 +184,19 @@ def test_the_device_compensated_matrix_sum_equals_fsum_per_element(bundle):
 
 @pytest.mark.parametrize("target, helper", [("host", "accum_add_at"), ("cuda", "accum_add_at")])
 def test_the_text_of_a_plain_vector_sum_adds_each_component_at_its_own_element(target, helper):
-    text = emit_source(KERNELS[0], targets=(target,), device_arch="sm_80" if target == "cuda" else "").sources[target].text
+    text = emit_source(KERNELS[0], targets=(target,), options={"cuda.arch": "sm_80"} if target == "cuda" else None).sources[target].text
     assert text.count(f"hawk_abi::{helper}(") >= 3
     assert all(f"aout_acc({c}, " in text for c in range(3))
 
 
 def test_the_text_of_a_compensated_vector_sum_adds_each_component_with_its_companion():
-    text = emit_source(KERNELS[2], targets=("cuda",), device_arch="sm_80").sources["cuda"].text
+    text = emit_source(KERNELS[2], targets=("cuda",), options={"cuda.arch": "sm_80"}).sources["cuda"].text
     assert all(f"hawk_abi::accum_add_compensated_at(aout_acc({c}, " in text for c in range(3))
     assert all(f"aout_acc_c({c}, " in text for c in range(3))
 
 
 def _derivative_bundle(kernels, tmp_path, cache_dir):
-    return build_bundle(kernels, tmp_path, mode="float64", targets=("host",), cache_dir=cache_dir, host_profile="native")
+    return build_bundle(kernels, tmp_path, mode="float64", targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"})
 
 
 def test_the_forward_derivative_of_a_vector_sum_adds_the_tangents_at_the_same_keys(tmp_path, cache_dir):
@@ -289,13 +289,13 @@ def test_sixteen_thousand_compensated_net_sums_equal_fsum_per_net_on_the_device(
 
 
 def test_the_text_of_a_compensated_net_sum_commits_once_per_warp_run_with_its_companion():
-    text = emit_source(NET_KERNELS[0], targets=("cuda",), device_arch="sm_80").sources["cuda"].text
+    text = emit_source(NET_KERNELS[0], targets=("cuda",), options={"cuda.arch": "sm_80"}).sources["cuda"].text
     assert "aether::accum::run::addCompensatedAt<32>(aout_acc(" in text
     assert ", aout_acc_c(" in text
     assert "hawk_abi::accum_add_compensated_at(aout_acc(" not in text
 
 
 def test_the_text_of_a_compensated_net_sum_whose_column_moves_with_the_sample_commits_per_lane():
-    text = emit_source(NET_KERNELS[1], targets=("cuda",), device_arch="sm_80").sources["cuda"].text
+    text = emit_source(NET_KERNELS[1], targets=("cuda",), options={"cuda.arch": "sm_80"}).sources["cuda"].text
     assert "hawk_abi::accum_add_compensated_at(aout_acc(" in text
     assert "addCompensatedAt<" not in text

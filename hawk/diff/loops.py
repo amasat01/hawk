@@ -441,8 +441,25 @@ def _dispatch_pullback(
         _accumulate(store, target, combined)
 
 
-def has_gather(node: Any, memo: dict | None = None) -> bool:
-    """Whether ``node``'s subtree reads a plane at a runtime row (an ``At`` node)."""
+#: The kinds whose local derivative is not finite everywhere their value is: a
+#: root or a logarithm at the edge of its domain, a quotient, a power, an
+#: inverse trigonometric or hyperbolic function, a function that overflows,
+#: a norm, and every factorisation or solve. A pullback multiplies the
+#: incoming adjoint by this derivative, so where the adjoint is zero because a
+#: select did not choose the arm, ``0 * inf`` would make the gradient NaN.
+_NONFINITE_DERIVATIVE_KINDS = frozenset(
+    (
+        "sqrt", "rsqrt", "cbrt", "log", "log2", "log10", "log1p", "acos", "asin",
+        "acosh", "atanh", "atan2", "hypot", "div", "pow", "fmod", "remainder",
+        "exp", "exp2", "expm1", "sinh", "cosh", "norm", "quat_recip",
+    )
+    + tuple(_ir.rule_kinds("linalg"))
+    + tuple(_ir.rule_kinds("rays"))
+)
+
+
+def _subtree_has(node: Any, found: Any, memo: dict | None = None) -> bool:
+    """Whether ``node``'s subtree holds a node for which ``found(node)`` is true."""
     memo = {} if memo is None else memo
     stack = [(node, False)]
     while stack:
@@ -450,7 +467,7 @@ def has_gather(node: Any, memo: dict | None = None) -> bool:
         if current in memo and not expanded:
             continue
         if not expanded:
-            if _ir.is_a(current, "at"):
+            if found(current):
                 memo[current] = True
                 continue
             stack.append((current, True))
@@ -460,12 +477,29 @@ def has_gather(node: Any, memo: dict | None = None) -> bool:
     return memo[node]
 
 
+def has_gather(node: Any, memo: dict | None = None) -> bool:
+    """Whether ``node``'s subtree reads a plane at a runtime row (an ``At`` node)."""
+    return _subtree_has(node, lambda n: _ir.is_a(n, "at"), memo)
+
+
+def _has_nonfinite_derivative(node: Any) -> bool:
+    """Whether ``node``'s subtree holds an operation of :data:`_NONFINITE_DERIVATIVE_KINDS`."""
+    return _subtree_has(
+        node,
+        lambda n: not _ir.is_a(n, "leaf") and n.field_text("kind") in _NONFINITE_DERIVATIVE_KINDS,
+    )
+
+
 def guarded_select(node: Any) -> Any:
-    """A ``select`` with a gather in an arm, as the two-case ``switch`` it guards
-    like: the arm's rows are valid only where its condition holds, so the reverse
-    must read and scatter them only there (a ``select``'s pullback would evaluate
-    both arms' gathers for every lane). ``None`` for any other node."""
-    if not (_ir.is_a(node, "select") and any(has_gather(a) for a in node.operands[1:])):
+    """A ``select`` with a gather or a non-finite derivative in an arm, as the two-case
+    ``switch`` it guards like: the arm's rows are valid only where its condition holds, and
+    its partial derivatives are finite only there, so the reverse must evaluate them only
+    there (a ``select``'s pullback would evaluate both arms for every lane, and a zero
+    adjoint times a non-finite partial is NaN). ``None`` for any other node."""
+    if not _ir.is_a(node, "select"):
+        return None
+    arms = node.operands[1:]
+    if not any(has_gather(a) or _has_nonfinite_derivative(a) for a in arms):
         return None
     cond, on_true, on_false = node.operands
     one = _ir.const(node.ctx, 1, ((), "i32", None))

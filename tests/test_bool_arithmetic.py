@@ -90,7 +90,7 @@ def _derived(kernel):
 
 
 def _run(kernel, planes, tmp_path, cache_dir, defines=()):
-    b = build_bundle([kernel], tmp_path, targets=("host",), cache_dir=cache_dir, host_profile="native", wide_form="thread",
+    b = build_bundle([kernel], tmp_path, targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"}, wide_form="thread",
                      defines=defines)
     loaded = O.load(b.directory, kernel.name, sidecar_of(b, kernel.name))
     return np.asarray(O.run_kernel(loaded, N, **planes))

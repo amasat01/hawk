@@ -29,7 +29,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from types import SimpleNamespace
 
-from .. import _contracts, _ir
+from .. import _ir
 from .. import options as _options_mod
 from .. import backends
 from ..build_settings import BuildSettings, check as _check_settings, default_settings, refuse_choice, settings_of as _settings_of
@@ -280,7 +280,7 @@ def build_key(kernels, *, targets, mode: str = "float64", options: Mapping | Non
     window whose derived units are part of what is built, the primal each derivative names, and whether each kernel is built
     with its vjp for a graph. ``settings`` are the build settings of the build the key names.
     """
-    options = _user_options(options, False, None, "", "")
+    options = _user_options(options)
     kernels, targets = list(kernels), _target_ids(targets)
     names = [k.name for k in kernels]
     _refuse_targets(names[0] if names else "", targets)
@@ -499,15 +499,15 @@ def _sidecar(kernel, unit, family, *, mode, targets, machines, derivative, block
     lead = _lead(built if built is not None else dict.fromkeys(targets))
     stated = {backends.serving(t).name: machines[t]["stated"] for t in targets}
     host = next((t for t in targets if TARGETS[t].host_entry), None)
-    measured = tool = None
+    measured = tool = index_bytes = None
     if built is not None:
         measured = built[lead].get("launch")
         tool = {backends.serving(t).name: built[t]["figures"] for t in targets}
-        if host is not None:    # the build states the width under the defines it compiled with; the lowering states the default
-            records = {**records, "index_bytes": built[host]["index_bytes"]}
+        if host is not None:    # only a build states the index width, under the defines it compiled with
+            index_bytes = built[host]["index_bytes"]
     return sidecar_of_unit(kernel, unit, lead_device=TARGETS[lead].device, fmt=built[lead]["format"] if built else TARGETS[lead].format,
                            scalar_type=mode, exec_targets=[TARGETS[t].entry for t in targets if not TARGETS[t].makes_source], family=family, derivative=derivative,
-                           block=block, measured=measured, tool=tool, stated=stated, records=records)
+                           block=block, measured=measured, tool=tool, stated=stated, records=records, index_bytes=index_bytes)
 
 
 @dataclass(frozen=True)
@@ -592,7 +592,7 @@ def _publish(files, directory: Path) -> None:
     directory.mkdir(parents=True, exist_ok=True)
     for f in files:
         f.write(directory)
-    blob = text_blob(json.dumps({"unit": digest, "aether_abi": _contracts.AETHER_ABI_VERSION,
+    blob = text_blob(json.dumps({"unit": digest, "aether_abi": _manifest.ABI_TAG,
                                  "files": {f.name: f.digest for f in sorted(files, key=lambda f: f.name)}}, indent=2) + "\n")
     UnitFile(STAMP_NAME, digest_bytes(blob), blob=blob).write(directory)
 
@@ -739,19 +739,16 @@ def _resolved_settings(settings, targets, *, emit_form=None, linalg_form=None, w
     for key, value in (("emit_form", emit_form), ("linalg_form", linalg_form), ("wide_form", wide_form)):
         refuse_choice(key, value)
     if wide_form == "team" and not _device_only(targets):
-        raise HawkError("wide_form='team' (a warp per lane) is built for device targets only; use 'auto' with a host target")
+        raise HawkError("wide_form='team' (a warp per lane) is built for device targets only; use 'auto' for any other target")
     if launch_bounds is not None and not _has_device(targets):
         raise ValueError(f"launch_bounds={launch_bounds!r}: launch bounds are a device setting, refused on a build with no device target")
     bounds = None if launch_bounds is None else tuple(int(n) for n in launch_bounds)
     return _check_settings(replace(given, form=emit_form, linalg_form=linalg_form, wide_form=wide_form, launch_bounds=bounds))
 
 
-def _user_options(options, literal_table, embedded_profile, device_arch, host_profile) -> dict:
-    """The user's ``options`` with the old keywords folded in, checked (:mod:`hawk.options`)."""
-    if embedded_profile is not None:
-        raise HawkError("embedded_profile= is not a keyword: state the profile as hawk.embedded.export(kernel, directory, "
-                        "profile=EmbeddedProfile(...)) or options={'embedded-c.profile': EmbeddedProfile(...)}")
-    merged = _options_mod.merge(options, literal_table=literal_table, device_arch=device_arch, host_profile=host_profile)
+def _user_options(options) -> dict:
+    """The user's ``options`` as plain data, checked (:mod:`hawk.options`)."""
+    merged = _options_mod.plain(options)
     _options_mod.check(merged)
     return merged
 
@@ -883,10 +880,9 @@ def _owners(kernel, derivative, answer, recorded) -> list:
 # -- The public entry points. ----------------------------------------------- #
 def build(kernel, directory, *, mode: str = "float64", targets=DEFAULT_TARGETS,
           kind=None, defines=(), cache_dir=None,
-          device_arch: str = "", name: str | None = None,
-          derivative: dict | None = None, host_profile: str = "",
-          opt_level: str = "", literal_table: bool = False,
-          embedded_profile=None, options: Mapping | None = None,
+          name: str | None = None,
+          derivative: dict | None = None,
+          opt_level: str = "", options: Mapping | None = None,
           settings: BuildSettings | None = None) -> Artifact:
     """Emit, build and publish ONE kernel into ``directory``.
 
@@ -898,7 +894,7 @@ def build(kernel, directory, *, mode: str = "float64", targets=DEFAULT_TARGETS,
     Refuses a ``segmented`` dispatch, which needs K artifacts: call :func:`build_bundle` with ``[kernel]`` instead."""
     name = name or kernel.name
     targets, sourced = _split_source(_target_ids(targets))
-    options = _user_options(options, literal_table, embedded_profile, device_arch, host_profile)
+    options = _user_options(options)
     cfg = _resolved_settings(settings, targets)
     root = Path(cache_dir) if cache_dir else default_cache_dir()
     written = {t: _source_unit(kernel, name, mode=mode, kind=kind, target=t, options=options, opt_level=opt_level, cfg=cfg, root=root)
@@ -950,7 +946,7 @@ def describe(kernels, *, targets=None, mode: str = "float64", options: Mapping |
     _refuse_segmented_position(kernels, names)
     if not kernels:
         raise HawkError("no kernel to describe: name at least one")
-    options = _user_options(options, False, None, "", "")
+    options = _user_options(options)
     cfg = _resolved_settings(None, targets)
     derivative = _per_kernel_derivative(kernels, names, None)
     _kinds, machines, answers = _lowered(kernels, names, None, mode=mode, targets=targets, cfg=cfg, options=options, opt_level=opt_level,
@@ -974,7 +970,7 @@ def _with_stage_documents(kernel, answer, *, mode, targets, machines, derivative
 
 
 def emit_source(kernel, *, name: str | None = None, mode: str = "float64", targets=DEFAULT_TARGETS, kind=None,
-                device_arch: str = "", literal_table: bool = False, options: Mapping | None = None,
+                options: Mapping | None = None,
                 settings: BuildSettings | None = None) -> EmitUnit:
     """Emit ONE kernel's source text and sidecar for ``targets`` without building or writing anything.
 
@@ -984,7 +980,7 @@ def emit_source(kernel, *, name: str | None = None, mode: str = "float64", targe
     with no tools raises ``ToolchainAbsent`` only for a build."""
     name = name or kernel.name
     targets = _target_ids(targets)
-    options = _user_options(options, literal_table, None, device_arch, "")
+    options = _user_options(options)
     cfg = _resolved_settings(settings, targets)
     answer, unit, kind, machines = _emitted(kernel, name, mode, kind, targets, "emit_source returns", "build_bundle", cfg, options, "",
                                             default_cache_dir(), exports_block=True)
@@ -996,11 +992,10 @@ def emit_source(kernel, *, name: str | None = None, mode: str = "float64", targe
 
 def build_bundle(kernels, directory, *, mode: str = "float64",
                  targets=DEFAULT_TARGETS, kind=None,
-                 defines=(), cache_dir=None, device_arch: str = "",
+                 defines=(), cache_dir=None,
                  name: str | None = None,
                  derivative: Mapping[str, str] | None = None,
-                 host_profile: str = "", opt_level: str = "",
-                 literal_table: bool = False, embedded_profile=None, options: Mapping | None = None,
+                 opt_level: str = "", options: Mapping | None = None,
                  emit_form: str | None = None, linalg_form: str | None = None, wide_form: str | None = None,
                  launch_bounds: tuple[int, int] | None = None,
                  settings: BuildSettings | None = None, record: int | None = None, reverse: bool = False,
@@ -1033,10 +1028,9 @@ def build_bundle(kernels, directory, *, mode: str = "float64",
     :func:`hawk.diff.vjp`/:func:`~hawk.diff.jvp` kernel's own recorded primal. A primal outside this bundle is named by
     ``{kernel_name: (primal_name, primal_unit_digest)}`` via its :attr:`Bundle.digest`.
 
-    ``host_profile``, ``device_arch`` and ``literal_table`` are the old spellings of the target options ``host.profile``,
-    ``cuda.arch`` and ``cuda.literal_table`` (:mod:`hawk.options`); ``opt_level`` is the optimisation level asked of every backend.
-    Only the targets a backend serves are built: any other target is refused by name, and the old word ``"c"`` of the embedded C target names the word to write."""
-    options = _user_options(options, literal_table, embedded_profile, device_arch, host_profile)
+    ``options`` are the target options, ``{"<target id>.<key>": value}`` (:mod:`hawk.options`); ``opt_level`` is the optimisation
+    level asked of every backend. Only the targets a backend serves are built: any other target is refused by name."""
+    options = _user_options(options)
     kernels = list(kernels)
     directory = Path(directory)
     targets, sourced = _split_source(_target_ids(targets))

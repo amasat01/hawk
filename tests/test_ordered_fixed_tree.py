@@ -67,7 +67,7 @@ def _exec(bundle, name, target, planes, out):
 @pytest.mark.parametrize("n", [1, 1000, 65536, 3 * 65536 + 777, 200003])
 def test_ordered_sum_is_the_numpy_tree_bitwise_and_replays(tmp_path, cache_dir, target, n):
     k = _total(n)
-    bundle = build_bundle([k], tmp_path, targets=("cuda", "host"), cache_dir=cache_dir, host_profile="native")
+    bundle = build_bundle([k], tmp_path, targets=("cuda", "host"), cache_dir=cache_dir, options={"host.profile": "native"})
     x = np.random.default_rng(n).normal(size=n) * np.exp(np.random.default_rng(n + 1).normal(size=n))
     runs = [_exec(bundle, "total", target, {"x": x, "out": np.zeros(1)}, "out") for _ in range(3)]
     assert runs[0].tobytes() == runs[1].tobytes() == runs[2].tobytes()
@@ -89,20 +89,26 @@ def total_compensated(x: Scalar, t: Mutable[Scalar]):
     t = hawk.sum(x, contract="compensated")
 
 
-def test_a_sum_of_every_sample_stored_to_a_cell_is_one_compensated_sum_whichever_contract_is_stated():
+def test_a_sum_of_every_sample_stored_to_a_cell_is_one_compensated_sum_when_it_states_auto_or_compensated():
     """The reference is ``math.fsum``, the exact sum: a compensated sum of n values is within one rounding of it plus
-    ``(n u)^2 sum|x|`` (Ogita, Rump, Oishi); the three spellings build the same bits."""
+    ``(n u)^2 sum|x|`` (Ogita, Rump, Oishi); the two spellings build the same bits."""
     n = 5000
     rng = np.random.default_rng(20261207)
     x = rng.normal(size=n) * 10.0 ** rng.integers(-8, 8, n)
     bound = np.finfo(float).eps * abs(math.fsum(x)) + (n * np.finfo(float).eps) ** 2 * np.abs(x).sum()
     cells = []
-    for k in (total_default, total_compensated, total_ordered):
+    for k in (total_default, total_compensated):
         cell = np.zeros(1)
         hawk.deploy(k).bind(x=x.copy(), t=cell).launch()
         cells.append(cell[0])
-    assert cells[0] == cells[1] == cells[2]
+    assert cells[0] == cells[1]
     assert abs(cells[0] - math.fsum(x)) <= bound
+
+
+def test_a_sum_of_every_sample_stored_to_a_cell_with_the_ordered_contract_is_refused_by_name():
+    """The compensated sum above is not a left fold in sample order, which ``ordered`` states: the host text refuses it."""
+    with pytest.raises(Exception, match="a sum of every sample stored to a cell with contract 'ordered' is not written for the host text"):
+        hawk.deploy(total_ordered)
 
 
 def _omp_threads(count):
@@ -119,7 +125,7 @@ def _omp_threads(count):
 @pytest.mark.parametrize("n", [70001, 1 << 24])         # 70001: a partial second stride block; 2^24: 256 rows per virtual lane
 def test_host_ordered_sum_is_the_numpy_tree_bitwise_across_thread_counts(tmp_path, cache_dir, threads, n):
     _omp_threads(threads)
-    bundle = build_bundle([_total(n)], tmp_path, targets=("host",), cache_dir=cache_dir, host_profile="native")
+    bundle = build_bundle([_total(n)], tmp_path, targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"})
     x = np.random.default_rng(n).normal(size=n) * np.exp(np.random.default_rng(n + 1).normal(size=n))
     got = _exec(bundle, "total", "host", {"x": x, "out": np.zeros(1)}, "out")
     assert got[0] == tree_sum(x)
@@ -128,7 +134,7 @@ def test_host_ordered_sum_is_the_numpy_tree_bitwise_across_thread_counts(tmp_pat
 @pytest.mark.parametrize("target", TARGETS)
 @pytest.mark.parametrize("cells", [7, 1000, 1500])      # 1500: more cells than the shared bins hold
 def test_ordered_scatter_walk_has_the_serial_bits(tmp_path, cache_dir, target, cells):
-    bundle = build_bundle([add], tmp_path, targets=("cuda", "host"), cache_dir=cache_dir, host_profile="native")
+    bundle = build_bundle([add], tmp_path, targets=("cuda", "host"), cache_dir=cache_dir, options={"host.profile": "native"})
     rng = np.random.default_rng(cells)
     n = 30000
     key = rng.integers(0, cells, n).astype(np.int32)
@@ -144,7 +150,7 @@ def test_ordered_scatter_walk_has_the_serial_bits(tmp_path, cache_dir, target, c
 def test_ordered_sum_bits_do_not_depend_on_the_team_size(tmp_path, cache_dir, monkeypatch, target, threads):
     monkeypatch.setenv(THREADS_ENV, str(threads))
     n = 2 * 65536 + 4321
-    bundle = build_bundle([_total(n)], tmp_path, targets=("cuda", "host"), cache_dir=cache_dir, host_profile="native")
+    bundle = build_bundle([_total(n)], tmp_path, targets=("cuda", "host"), cache_dir=cache_dir, options={"host.profile": "native"})
     x = np.random.default_rng(threads).normal(size=n)
     got = _exec(bundle, "total", target, {"x": x, "out": np.zeros(1)}, "out")
     assert got[0] == tree_sum(x)
@@ -162,7 +168,7 @@ def _set_total(rows):
 def test_an_index_set_build_keeps_the_general_block_sum(tmp_path, cache_dir):
     """An index-set build has no virtual-lane stage: the listed rows of each key add in order (host run)."""
     rows, keys = 300, 5
-    bundle = build_bundle([_set_total(rows)], tmp_path, targets=("host",), cache_dir=cache_dir, host_profile="native")
+    bundle = build_bundle([_set_total(rows)], tmp_path, targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"})
     x = np.random.default_rng(3).normal(size=keys * rows)
     live = np.sort(np.random.default_rng(4).choice(keys * rows, 700, replace=False)).astype(np.int32)
     out = np.zeros(keys)

@@ -72,7 +72,7 @@ def bundle(tmp_path_factory, cache_dir):
         root,
         targets=("cuda", "host"),
         cache_dir=cache_dir,
-        host_profile="native",
+        options={"host.profile": "native"},
     )
 
 
@@ -93,7 +93,7 @@ def test_plain_kernel_is_unchanged_by_promoting(bundle, tmp_path, cache_dir):
     assert _ir.digest(law.walk) == digest
     assert sidecar_of(bundle, "law")["digest"] == digest
     alone = build_bundle(
-        [law], tmp_path, targets=("host",), cache_dir=cache_dir, host_profile="native"
+        [law], tmp_path, targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"}
     )
     assert sidecar_of(alone, "law")["digest"] == digest
     mixed = sorted(p for p in bundle.directory.glob("law.*") if p.suffix not in (".so",))
@@ -318,7 +318,7 @@ def per_cell(tmp_path_factory, cache_dir):
             root / key,
             targets=("host",),
             cache_dir=cache_dir,
-            host_profile="native",
+            options={"host.profile": "native"},
             mode="float64",
         )
         out[key] = lambda n, b=b: rt.load(b.directory, n, sidecar_of(b, n))

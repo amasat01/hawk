@@ -303,7 +303,7 @@ def bundle(tmp_path_factory, cache_dir):
         tmp_path_factory.mktemp("group_host"),
         targets=("host",),
         cache_dir=cache_dir,
-        host_profile="native",
+        options={"host.profile": "native"},
     )
 
 
@@ -315,7 +315,7 @@ def keyed_bundle(tmp_path_factory, cache_dir):
         tmp_path_factory.mktemp("group_keyed"),
         targets=("host",),
         cache_dir=cache_dir,
-        host_profile="native",
+        options={"host.profile": "native"},
     )
 
 
@@ -327,7 +327,7 @@ def shared_bundle(tmp_path_factory, cache_dir):
         tmp_path_factory.mktemp("group_shared"),
         targets=("host",),
         cache_dir=cache_dir,
-        host_profile="native",
+        options={"host.profile": "native"},
     )
 
 
@@ -934,7 +934,7 @@ def scratch_bundle(tmp_path_factory, cache_dir):
         tmp_path_factory.mktemp("group_scratch"),
         targets=("host",),
         cache_dir=cache_dir,
-        host_profile="native",
+        options={"host.profile": "native"},
     )
 
 

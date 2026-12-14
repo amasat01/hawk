@@ -22,7 +22,7 @@ script written against the old package can be moved line by line.
 | `eagle.plan(plugin, structure=HostTeam)` | `hawk.plan(hawk.load(directory, name), structure=hawk.HostTeam)` | |
 | `eagle.exec.HostTeam`, `HostSerial`, `DeviceKernel`, `eagle.Partition` | `hawk.HostTeam`, `hawk.HostSerial`, `hawk.DeviceKernel`, `hawk.Partition` | |
 | `eagle.exec.set_host_threads(n)`, `host_threads()` | `hawk.set_host_threads(n)`, `hawk.host_threads()` | |
-| `eagle.device_props()` | `hawk.device_props()` | returns `hawk.DeviceProps` |
+| `eagle.device_props()` | `hawk.device_props()` | returns a read-only mapping of the members the backend states: `props["sm_count"]`, not `props.sm_count`; the `ridge_flops_per_byte(dtype)` method is gone, read the ridge members the backend states (`ridge_flops_per_byte_sp`, `ridge_flops_per_byte_dp` on the device backend) |
 | `eagle.AutoPlan.host()`, `.device()`, `.select(planes).structure` | `plan.on(hawk.HostSerial)`, `plan.on(hawk.DeviceKernel)`; `plan.bind(**planes).backend` | the bound plan names the backend it runs on, as `hawk.backends.found()` lists it |
 | `eagle.Busy`, `eagle.BusyGuard` | none | a second thread on a busy object waits |
 
@@ -137,8 +137,8 @@ The gradient of a by-value parameter (`Param`) is one number in one order, which
 
 | Old call | hawk call | Note |
 |---|---|---|
-| `hawk.build(..., embedded_profile=EmbeddedProfile(...))` | `hawk.embedded.export(kernel, directory, profile=EmbeddedProfile(...))` | or `options={"embedded-c.profile": EmbeddedProfile(...)}`; the old keyword is refused by name |
-| `targets=("c",)`, options `"c.<key>"` | `targets=("embedded-c",)`, options `"embedded-c.<key>"` | install the `embedded-c` extra; the old word is refused by name |
+| `hawk.build(..., embedded_profile=EmbeddedProfile(...))` | `hawk.embedded.export(kernel, directory, profile=EmbeddedProfile(...))` | or `options={"embedded-c.profile": EmbeddedProfile(...)}`; the old keyword is no longer accepted |
+| `targets=("c",)`, options `"c.<key>"` | `targets=("embedded-c",)`, options `"embedded-c.<key>"` | install the `embedded-c` extra; the old word is no longer special: no backend serves a target `c`, and the build refuses it by name |
 
 ## Build and deploy
 
@@ -149,6 +149,11 @@ The gradient of a by-value parameter (`Param`) is one number in one order, which
 | `hawk.primitive`, `hawk.ext.primitive` | `hawk.function(jvp=, vjp=)` | |
 | `HostKernel` | `LoadedKernel` | what `hawk.load` returns |
 | `hawk.artifact.plugins` | `hawk.load`, `hawk.deploy` | |
+| `hawk._core` (`HostLibrary`, `ArgBlock`, `layout_sizes`, `build_digest`) | `hawk.load`, `hawk.runtime`, the binding | the compiled extension is gone: hawk is pure Python and reaches a backend only through its binding; `import hawk` runs no build-digest or layout check |
+| `hawk._contracts` | none | the layout sizes are the backend's; the two stamps hawk writes are `hawk.artifact.manifest.SCHEMA_VERSION` and `ABI_TAG` |
+| `build(..., device_arch="sm_90")`, same on `build_bundle`, `emit_source` | `options={"cuda.arch": "sm_90"}` | the keyword is no longer accepted |
+| `build(..., literal_table=True)`, same on `build_bundle`, `emit_source` | `options={"cuda.literal_table": True}` | the keyword is no longer accepted |
+| `build(..., host_profile="native")`, same on `build_bundle` | `options={"host.profile": "native"}` | the keyword is no longer accepted |
 
 ## Removed
 

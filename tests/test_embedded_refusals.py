@@ -31,13 +31,6 @@ def test_a_refused_kernel_leaves_no_file_behind(tmp_path, cache_dir):
     assert not (tmp_path / "out").exists()
 
 
-def test_the_old_embedded_profile_keyword_is_refused_naming_the_new_call(tmp_path, cache_dir):
-    from hawk.embedded import EmbeddedProfile
-
-    with pytest.raises(HawkError, match=r"embedded_profile= is not a keyword.*profile=EmbeddedProfile"):
-        hawk.build([K.drag], tmp_path, targets=("embedded-c",), cache_dir=cache_dir, embedded_profile=EmbeddedProfile(max_ops=1))
-
-
 def test_a_level_the_backend_does_not_list_is_refused_by_name(tmp_path, cache_dir):
     with pytest.raises(HawkError, match="O9"):
         export(K.drag, tmp_path, opt_level="O9", cache_dir=cache_dir)
@@ -67,11 +60,10 @@ def test_every_door_says_no_backend_serves_c_when_the_library_is_absent(door, wi
         calls[door]()
 
 
-def test_the_old_word_c_is_refused_naming_the_new_one(tmp_path, cache_dir):
-    with pytest.raises(HawkError, match='write targets=\\("embedded-c",\\)'):
+def test_the_old_word_c_is_an_unserved_target_refused_by_name(tmp_path, cache_dir):
+    """No backend serves a target ``c``: it is refused as any unserved target is, with the targets that are served."""
+    with pytest.raises(HawkError, match="target 'c' is served by no backend.*the served targets are"):
         hawk.build([K.drag], tmp_path, targets=("c",), cache_dir=cache_dir)
-    with pytest.raises(HawkError, match='"embedded-c.<key>"'):
-        export(K.drag, tmp_path, options={"c.profile": None}, cache_dir=cache_dir)
 
 
 def test_an_option_the_c_backend_does_not_declare_is_refused_by_name(tmp_path, cache_dir):

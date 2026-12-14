@@ -26,8 +26,8 @@ from hawk.artifact import build_bundle, describe
 from hawk.artifact.bundle import digest_bytes
 from hawk.diff import jvp, vjp
 
-#: The sidecar members that exist only after a compile.
-AFTER_A_COMPILE = ("tool",)
+#: The sidecar members that exist only after a build: the tool, and the index width the build answer states.
+AFTER_A_COMPILE = ("tool", "index_bytes")
 
 
 @hawk.kernel(steps=1)

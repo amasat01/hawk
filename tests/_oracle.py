@@ -89,7 +89,7 @@ def planes(kernel, n: int, kw: dict) -> dict:
 
 
 def run(directory, kernel_name: str, n: int, sidecar: dict | None = None, **kw):
-    """Run ONE kernel serially through ``hawk._core`` and return its outputs.
+    """Run ONE kernel serially through ``hawk.runtime`` and return its outputs.
 
     ``n`` is the TRUE sample count (the triple's ``nSamples``), and the whole
     range is run in one call — which is what makes this the oracle rather than

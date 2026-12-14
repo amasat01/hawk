@@ -41,7 +41,7 @@ def loaded(tmp_path_factory, cache_dir):
     out = {}
     for k in (by_segment, by_index):
         bundle = build_bundle([k], pathlib.Path(root) / k.name, targets=("host",),
-                              cache_dir=cache_dir, host_profile="native")
+                              cache_dir=cache_dir, options={"host.profile": "native"})
         out[k.name] = rt.load(bundle.directory, k.name, sidecar_of(bundle, k.name))
     return out
 

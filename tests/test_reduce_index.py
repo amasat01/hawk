@@ -65,7 +65,7 @@ def built(tmp_path_factory, cache_dir):
         root,
         targets=("host",),
         cache_dir=cache_dir,
-        host_profile="native",
+        options={"host.profile": "native"},
     )
 
 
@@ -189,7 +189,7 @@ def test_the_tangent_is_the_tangent_of_the_winning_lane(built, tmp_path, cache_d
         tmp_path,
         targets=("host",),
         cache_dir=cache_dir,
-        host_profile="native",
+        options={"host.profile": "native"},
     )
     x = np.array([3.0, 1.0, 2.0, 1.0, 5.0])
     w = np.array([1.0, 1.0, 2.0, 1.0, 1.0])
@@ -212,7 +212,7 @@ def test_the_adjoint_is_one_hot_at_the_winning_lane(built, tmp_path, cache_dir, 
         tmp_path,
         targets=("host",),
         cache_dir=cache_dir,
-        host_profile="native",
+        options={"host.profile": "native"},
     )
     x = (
         np.array([3.0, 1.0, 2.0, 1.0, 5.0])

@@ -72,7 +72,7 @@ def built(request, tmp_path_factory, cache_dir):
                            Kernel("rat_vjp", vjp(rat, wrt=("x",) + COEFFS))],
                           root, mode=request.param,
                           targets=("cuda", "host"), cache_dir=cache_dir,
-                          host_profile="native")
+                          options={"host.profile": "native"})
     return bundle, request.param
 
 
@@ -229,7 +229,7 @@ def folded(tmp_path_factory):
     for k in FOLD_KS:
         out[k] = build_bundle([kern for kern, _ in FOLDS.values()], tmp_path_factory.mktemp(f"fold_{k}"), mode="float64",
                               targets=("cuda", "host"), cache_dir=str(tmp_path_factory.mktemp(f"fold_cache_{k}")),
-                              host_profile="native", settings=None if k is None else BuildSettings(fold_rows=k))
+                              options={"host.profile": "native"}, settings=None if k is None else BuildSettings(fold_rows=k))
     return out
 
 

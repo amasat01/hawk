@@ -42,7 +42,7 @@ def _data(n):
 def _run(kernel, name, x, target, tmp_path):
     from hawk.artifact import build_bundle
 
-    bundle = build_bundle([kernel], tmp_path / target, mode="banded", targets=(target,), host_profile="native")
+    bundle = build_bundle([kernel], tmp_path / target, mode="banded", targets=(target,), options={"host.profile": "native"})
     planes = {"x": x, name: np.zeros(1)}
     planes = {k: hawk.banded_pack(hawk.asarray(v)) for k, v in planes.items()}
     if target == "cuda":

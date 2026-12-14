@@ -28,7 +28,7 @@ def axpb(x: Scalar, y: Mutable[Scalar]):
 
 def host_machine(tmp_path, options=None, opt_level=""):
     """The host machine answer of the library for the ask of ``options`` and ``opt_level``."""
-    asked = _bundle._user_options(options, False, None, "", "")
+    asked = _bundle._user_options(options)
     return _bundle._machines(HOST, asked, opt_level, tmp_path)["host"]
 
 

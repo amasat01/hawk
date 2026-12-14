@@ -107,7 +107,7 @@ def built(request, tmp_path_factory, cache_dir):
     kernels = [Kernel(f"cell_{op}", _cell(op).sinks) for op in OPS]
     kernels += [KX, Kernel("kx_vjp", vjp(KX, wrt=("k",))), user_grad]
     bundle = build_bundle(kernels, root, mode=request.param, targets=("cuda", "host"),
-                          cache_dir=cache_dir, host_profile="native")
+                          cache_dir=cache_dir, options={"host.profile": "native"})
     return bundle, request.param
 
 
@@ -238,7 +238,7 @@ def test_a_reduced_value_read_later_is_a_launch_boundary(tmp_path, cache_dir):
     def k(x: Scalar, t: Mutable[Scalar], u: Mutable[Scalar]):
         t = hawk.sum(x)
         u = t + 1.0
-    bundle = build_bundle([k], tmp_path, targets=("host",), cache_dir=cache_dir, host_profile="native")
+    bundle = build_bundle([k], tmp_path, targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"})
     first, second = sidecar_of(bundle, "k")["stages"]
     assert first["cells_out"] == ["t"] and second["cells_in"] == ["t"]
 

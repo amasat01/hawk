@@ -90,7 +90,7 @@ def bundles(tmp_path_factory, cache_dir):
             targets=("host",),
             cache_dir=cache_dir,
             mode=dtype,
-            host_profile="native",
+            options={"host.profile": "native"},
         )
         for dtype in DTYPES
     }
@@ -228,7 +228,7 @@ TOTAL_COTANGENT = hawk.Kernel("gated_total_vv", vjp(TOTAL_VJP, wrt=("x",)))
 
 def test_a_terminated_sample_adds_nothing_to_the_gradient_of_a_promoted_parameter(tmp_path, cache_dir):
     """Oracle: ``fsum`` of the per-sample derivative over the samples that run."""
-    bundle = build_bundle([GATED, GATED_VJP], tmp_path, targets=("host",), cache_dir=cache_dir, host_profile="native")
+    bundle = build_bundle([GATED, GATED_VJP], tmp_path, targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"})
     x = _inputs(1000, "float64")
     stopped = x > 1.0
     bar = np.full(1, np.nan)
@@ -243,7 +243,7 @@ def test_the_derivatives_of_a_per_run_gradient_under_a_terminated_plane_equal_th
     """``bar_a = bar sum(x^2)`` is one value for the run: its tangent along ``dot_x`` is ``2 bar sum(x dot_x)`` and its
     cotangent for ``x`` is ``2 bar x`` times the seed of ``bar_a``; both against NumPy."""
     kernels = [gated_total, TOTAL_VJP, TOTAL_TANGENT, TOTAL_COTANGENT]
-    bundle = build_bundle(kernels, tmp_path, targets=("host",), cache_dir=cache_dir, host_profile="native")
+    bundle = build_bundle(kernels, tmp_path, targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"})
     rng = np.random.default_rng(3)
     x, dot_x = rng.uniform(0.5, 1.5, 200), rng.normal(size=200)
     tangent = np.full(1, np.nan)

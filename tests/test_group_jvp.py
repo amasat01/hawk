@@ -164,7 +164,7 @@ def bundle(tmp_path_factory, cache_dir):
         tmp_path_factory.mktemp("group_jvp"),
         targets=("host",),
         cache_dir=cache_dir,
-        host_profile="native",
+        options={"host.profile": "native"},
     )
 
 
@@ -176,7 +176,7 @@ def share_bundle(tmp_path_factory, cache_dir):
         tmp_path_factory.mktemp("group_jvp_share"),
         targets=("host",),
         cache_dir=cache_dir,
-        host_profile="native",
+        options={"host.profile": "native"},
     )
 
 
@@ -449,7 +449,7 @@ def keyed_bundle(tmp_path_factory, cache_dir):
         tmp_path_factory.mktemp("group_jvp_keyed"),
         targets=("host",),
         cache_dir=cache_dir,
-        host_profile="native",
+        options={"host.profile": "native"},
     )
 
 

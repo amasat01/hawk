@@ -5,88 +5,15 @@
 
 Deliberately in ``hawk/tests/`` and not in ``hawk/hawk/``. What this module holds:
 
-1. the SELF-CHECK: read the artifact's OWN exported ``eagle_abi_tag`` and
-   ``eagle_layout_sizes`` and refuse a mismatch NAMING THE FIELD. The
-   HOST half of that check is not written here at all — it is
-   :class:`hawk._core.HostLibrary`'s constructor (dlopen, the tag, the
-   layout, all in C++), so the check a consumer gets is the one HAWK's own
-   execution path performs and not a second Python transcription of it that
-   could drift. The DEVICE half stays here in cupy, because there is no
-   dlsym on a PTX module and HAWK's host path never loads one;
-2. :func:`check_declared_planes`, HAWK's own bind rule over the sidecar's
+1. :func:`check_declared_planes`, HAWK's own bind rule over the sidecar's
    ``arg_shapes``/``arg_dtypes``: a plane bound at a wrong width, or at a wrong
    integer or bool dtype, is refused naming the slot before anything is packed
    or launched. Integer- and bool-typed planes have no other dtype gate, and
    the v2 sidecar knows every slot's wire dtype;
-3. :func:`resolve_primal`, the consumer's walk from a derivative sidecar to its primal's.
+2. :func:`resolve_primal`, the consumer's walk from a derivative sidecar to its primal's.
 """
 
 from __future__ import annotations
-
-import ctypes
-
-from hawk import _contracts, _core
-
-#: How many entries the layout-sizes array carries (``gref_abi.h``'s own constant).
-LAYOUT_FIELDS = 5
-
-
-def host_selfcheck(so_path) -> tuple:
-    """Read the host object's OWN exports and refuse a mismatch.
-
-    THE CHECK IS ``hawk._core``'s. Constructing a
-    :class:`hawk._core.HostLibrary` dlopens the artifact ``RTLD_LOCAL|RTLD_NOW``,
-    reads its exported ``eagle_abi_tag`` and ``eagle_layout_sizes``, and refuses a
-    mismatch — so the
-    refusal names the field in the one spelling every other door uses, and a
-    consumer gets the check HAWK's execution path actually performs rather than a
-    Python re-statement of it.
-
-    Returns ``(tag, sizes, cdll)``. The CDLL is still opened, because the
-    entry is taken as a raw ADDRESS and the object that address
-    points into has to be kept alive by something the caller holds; the
-    ``HostLibrary`` is returned as its keepalive too."""
-    lib = _core.HostLibrary(str(so_path))                # refuses, naming the field
-    tag_value, sizes = lib.abi_tag, list(lib.layout_sizes)
-    cdll = ctypes.CDLL(str(so_path))
-    cdll._hawk_core_library = lib
-    return tag_value, sizes, cdll
-
-
-def device_selfcheck(module) -> tuple:
-    """The PTX twin of :func:`host_selfcheck` — ``cuModuleGetGlobal`` through
-    cupy's ``RawModule.get_global`` (there is no dlsym on a
-    PTX module). Refuses a wrong tag, or a wrong layout size naming its field."""
-    import cupy as cp
-
-    sizes = [int(v) for v in cp.ndarray(
-        (LAYOUT_FIELDS,), dtype=cp.uint64,
-        memptr=module.get_global("eagle_layout_sizes")).get()]
-    raw = bytes(cp.ndarray((_tag_bytes(),), dtype=cp.uint8,
-                           memptr=module.get_global("eagle_abi_tag")).get())
-    tag_value = raw.split(b"\0", 1)[0].decode()
-    _check_tag(tag_value, "the device module")
-    for field, (got, want) in enumerate(zip(sizes, _core.layout_sizes())):
-        if got != want:
-            raise ValueError(f"the device module: exported eagle_layout_sizes[{field}] is {got}, "
-                             f"{_core.layout_field_name(field)} is {want} in this build")
-    return tag_value, sizes
-
-
-def _tag_bytes() -> int:
-    """The exported ``eagle_abi_tag`` array's own length: the literal plus its
-    NUL. Reading past it is a real out-of-bounds on the device, where the global
-    is exactly ``sizeof("aether-abi/2")`` wide."""
-    return len(_contracts.AETHER_ABI_VERSION) + 1
-
-
-def _check_tag(tag: str, subject) -> None:
-    """Refuse an exported tag other than the one this build speaks."""
-    if tag != _contracts.AETHER_ABI_VERSION:
-        raise ValueError(
-            f"{subject}: exported eagle_abi_tag is {tag!r}, this build speaks "
-            f"{_contracts.AETHER_ABI_VERSION!r} (L9)"
-        )
 
 
 #: The sidecar's ``arg_dtypes`` string -> the numpy dtype a caller-bound array

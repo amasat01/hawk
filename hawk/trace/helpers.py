@@ -27,12 +27,9 @@ from typing import Any
 from ..errors import HawkError
 from .value import Value
 
-#: The rewritten form of each helper, by code object.
+#: The rewritten form of each helper, by code object and by whether it was asked for only when its source needs it.
 _REWRITTEN: dict = {}
 _REWRITTEN_LIMIT = 4096
-
-#: Helpers that did not trace as plain Python.
-_NEEDS_REWRITE: set = set()
 
 #: The code objects of the helpers being traced right now, innermost last.
 _ACTIVE = threading.local()
@@ -41,29 +38,27 @@ _LIBRARY_ROOTS = ("hawk",)
 _LIBRARY_DIRS = tuple({sysconfig.get_paths()[k] for k in ("stdlib", "platstdlib", "purelib", "platlib")})
 #: The name a rewritten helper is defined under, so a call by its own name reaches the original.
 _BODY = "__hawk_helper__"
-_CONTROL_FLOW = (ast.If, ast.IfExp, ast.For)
+#: What a helper branches on: a Python branch, loop exit or boolean operator reaches the truth value of a traced value, which
+#: only the rewrite can answer. A ``for`` is not here: over a static sequence it is plain Python.
+_BRANCHING = (ast.If, ast.IfExp, ast.While, ast.Break, ast.BoolOp)
 
 
 def call(fn: Any, *args: Any, **kwargs: Any) -> Any:
-    """``fn(*args, **kwargs)``. A user helper called with a traced value runs as
-    written first: a helper that traces as plain Python (a static ``for`` over a
-    list, arithmetic) keeps its text and its IR. One that reaches a traced
-    ``if``, ``break`` or ``and`` fails there, and is rewritten like a kernel body
-    (once per function) and run again, inlined."""
+    """``fn(*args, **kwargs)``. A user helper called with a traced value whose
+    source holds control flow or a call to a bare name is rewritten like a kernel
+    body (once per function) and inlined; the decision is made from its source
+    BEFORE the helper runs, so its body runs once and an effect it states
+    (an append, a store, a counter) happens once. A helper with no control flow, a
+    library function and a call with no traced argument run as written."""
     if type(fn) is not types.FunctionType or not _traced(args, kwargs) \
             or not _user_function(fn):
         return fn(*args, **kwargs)
-    code = fn.__code__
-    if code not in _NEEDS_REWRITE:
-        try:
-            return fn(*args, **kwargs)
-        except HawkError:
-            if _rewrite(fn) is None:
-                raise
-            _NEEDS_REWRITE.add(code)
-    rewritten = _rewrite(fn)
+    rewritten = _rewrite(fn, only_if_needed=True)
+    if rewritten is None:
+        return fn(*args, **kwargs)
     if isinstance(rewritten, _Refused):
         rewritten(fn.__name__)
+    code = fn.__code__
     stack = _active()
     if code in stack:
         raise HawkError(
@@ -78,8 +73,8 @@ def call(fn: Any, *args: Any, **kwargs: Any) -> Any:
 
 
 def call_lowered(fn: Any, *args: Any) -> Any:
-    """``fn(*args)`` with a user function inlined like a kernel body (a bounded ``for`` LOWERS to a loop instead of unrolling);
-    anything else (a lambda, a library function, one with no control flow) runs as written."""
+    """``fn(*args)`` with a user function inlined like a kernel body (a bounded ``for`` LOWERS to a loop instead of unrolling),
+    whatever its source holds: its author wrote it as a kernel body. A lambda and a library function run as written."""
     if type(fn) is not types.FunctionType or not _traced(args, {}):
         return fn(*args)
     rewritten = _rewrite(fn)
@@ -139,17 +134,17 @@ def _user_function(fn: types.FunctionType) -> bool:
         and "site-packages" not in code.co_filename
 
 
-def _rewrite(fn: types.FunctionType) -> types.FunctionType | None:
+def _rewrite(fn: types.FunctionType, only_if_needed: bool = False) -> types.FunctionType | None:
     """The rewritten helper over ``fn``'s globals, closure and defaults, or
-    ``None`` when it is left as it is: a library function, one with no
-    control flow, one whose source is not available."""
+    ``None`` when it is left as it is: a library function, one whose source is not available, and with
+    ``only_if_needed`` one whose source needs no rewrite (:func:`_needs_rewrite`)."""
     code = fn.__code__
-    entry = _REWRITTEN.get(code, False)
+    entry = _REWRITTEN.get((code, only_if_needed), False)
     if entry is False:
-        entry = _compile(fn) if _user_function(fn) else None
+        entry = _compile(fn, only_if_needed) if _user_function(fn) else None
         if len(_REWRITTEN) >= _REWRITTEN_LIMIT:
             _REWRITTEN.clear()
-        _REWRITTEN[code] = entry
+        _REWRITTEN[code, only_if_needed] = entry
     if entry is None:
         return None
     if isinstance(entry, HawkError):
@@ -165,21 +160,16 @@ def _rewrite(fn: types.FunctionType) -> types.FunctionType | None:
     return out
 
 
-def _compile(fn: types.FunctionType):
+def _compile(fn: types.FunctionType, only_if_needed: bool):
     """The compiled rewrite of ``fn``, a :class:`HawkError` when the kernel
-    rewrite refuses it, ``None`` when it needs none."""
+    rewrite refuses it, ``None`` when its source is not available or (``only_if_needed``) needs none."""
     from . import astpass
 
-    try:
-        source, first = inspect.getsourcelines(fn)
-        tree = ast.parse(textwrap.dedent("".join(source)))
-    except (OSError, TypeError, SyntaxError):
+    parsed = _parsed(fn)
+    if parsed is None or (only_if_needed and not _needs_rewrite(fn, frozenset())):
         return None
+    tree, first = parsed
     fn_def = tree.body[0]
-    if not isinstance(fn_def, ast.FunctionDef) or not any(
-            isinstance(n, _CONTROL_FLOW) or _calls_a_name(n)
-            for st in fn_def.body for n in ast.walk(st)):
-        return None
     ast.increment_lineno(tree, first - 1)
     filename = inspect.getsourcefile(fn) or "<helper>"
     fn_def.decorator_list, fn_def.returns = [], None
@@ -198,10 +188,37 @@ def _compile(fn: types.FunctionType):
     return compile(ast.Module(body=[rewritten], type_ignores=[]), filename, "exec")
 
 
-def _calls_a_name(node: ast.AST) -> bool:
-    """A call to a bare name that is not a builtin: possibly a nested helper."""
-    return (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
-            and not hasattr(builtins, node.func.id))
+def _parsed(fn: types.FunctionType) -> tuple[ast.Module, int] | None:
+    """The parsed source of ``fn`` and its first line, ``None`` when there is no source or it is no plain ``def``."""
+    try:
+        source, first = inspect.getsourcelines(fn)
+        tree = ast.parse(textwrap.dedent("".join(source)))
+    except (OSError, TypeError, SyntaxError):
+        return None
+    return (tree, first) if isinstance(tree.body[0], ast.FunctionDef) else None
+
+
+def _needs_rewrite(fn: types.FunctionType, visiting: frozenset) -> bool:
+    """Whether ``fn`` must run rewritten: its source branches (:data:`_BRANCHING`, or ``not``), or it calls a user
+    helper that must, since a helper run as written reaches its callees as plain calls. Decided from the source before
+    the helper runs, so that it runs once. ``visiting`` holds the helpers on the way here (a recursive helper is
+    refused when it is called, not here)."""
+    parsed = _parsed(fn)
+    if parsed is None or fn.__code__ in visiting:
+        return False
+    scope = None
+    for node in (n for st in parsed[0].body[0].body for n in ast.walk(st)):
+        if isinstance(node, _BRANCHING) or (isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not)):
+            return True
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and not hasattr(builtins, node.func.id):
+            from .kernel import _scope
+
+            scope = _scope(fn, {}) if scope is None else scope
+            callee = scope.get(node.func.id)
+            if type(callee) is types.FunctionType and _user_function(callee) \
+                    and _needs_rewrite(callee, visiting | {fn.__code__}):
+                return True
+    return False
 
 
 def install(scope: dict) -> None:

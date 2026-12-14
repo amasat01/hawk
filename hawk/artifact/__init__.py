@@ -12,9 +12,6 @@ loader rather than a library import.
 
 from __future__ import annotations
 
-from types import MappingProxyType, SimpleNamespace
-
-from ..targets import TARGETS
 from .bundle import (
     STAMP_NAME,
     Artifact,
@@ -40,7 +37,7 @@ from .sidecar import PARAMS_SCHEMA
 
 __all__ = ["Artifact", "Bundle", "EXEC_ACCESS_CLASSES", "EXEC_OPS", "EXEC_TARGETS", "Entry",
            "PARAMS_SCHEMA", "STAMP_NAME", "TOP_LEVEL_KEY_ORDER_V2", "build", "build_bundle", "build_key", "cache_stats", "default_cache_dir",
-           "describe", "emit_source", "plan_view", "plugins", "reset", "write_manifest"]
+           "describe", "emit_source", "plan_view", "reset", "write_manifest"]
 
 
 def plan_view(sidecar: dict) -> dict:
@@ -124,69 +121,3 @@ def plan_view(sidecar: dict) -> dict:
                                                            .get("wrt", ())))
                        if sidecar.get("derivative") is not None else None),
     }
-
-
-def fold_entries(library, sidecar: dict) -> dict:
-    """``{"fold_entries": {target: address}}``: the host entry that folds each
-    owned companion into its target (),
-    for a kernel that has any; else ``{}``."""
-    from .._cells import fold_entry_name
-
-    found = {target: library.entry(fold_entry_name(sidecar["kernel"], target) + "_host").address
-             for target in (sidecar.get("companions") or {}).values()}
-    return {"fold_entries": found} if found else {}
-
-
-def plugins(bundle: Bundle, *, device_loader=None) -> dict:
-    """``{name: plugin}`` for every kernel of ``bundle``: the objects
-    ``hawk.plan`` and ``hawk.deploy`` take, assembled in one place.
-
-    Each plugin is a :class:`types.SimpleNamespace` carrying the kernel's
-    :func:`plan_view` declaration, its ``name``, and the entry points the
-    bundle was built for: ``host_entry`` (a ``host`` target, after
-    :class:`hawk._core.HostLibrary` checks the object's ABI tag and
-    layout table) and ``device_function`` (a device target, only when
-    ``device_loader`` is given).
-
-    ``device_loader`` loads the bundle's device side, since hawk holds
-    no device launch path: called once with the manifest path, it
-    returns a by-name mapping whose entries carry ``fn.kernel.ptr``.
-    Without one a plugin carries its host entry only.
-
-    Everything an entry point points into is held on the plugin's
-    ``_keepalive``, so it stays valid as long as the caller holds it.
-
-    Each plugin also carries its kernel's ``sidecar`` (read-only) and
-    ``bundle_plugins``, this same mapping: a kernel built in stages (sidecar
-    ``stages``) runs as one only with the plugins of its other stages, which
-    a plan attaches from these two.
-
-    """
-    from .. import _core
-
-    def entry_of(art, host):
-        return next((e for t, e in art.entries.items()
-                     if TARGETS[t].host_entry == host), None)
-
-    registry = None
-    if device_loader is not None and any(entry_of(a, False)
-                                         for a in bundle.artifacts):
-        registry = device_loader(bundle.manifest_path)
-    out = {}
-    for art in bundle.artifacts:
-        view = plan_view(art.sidecar)
-        symbol = view.pop("host_entry", None)
-        entries, keep = {}, []
-        host = entry_of(art, True)
-        if host is not None and symbol:
-            library = _core.HostLibrary(str(host.artifact))   # refuses a mismatch
-            entries["host_entry"] = library.entry(symbol).address
-            entries.update(fold_entries(library, art.sidecar))
-            keep.append(library)
-        if registry is not None and entry_of(art, False):
-            loaded = registry[art.name]
-            entries["device_function"] = loaded.fn.kernel.ptr
-            keep += [registry, loaded]
-        out[art.name] = SimpleNamespace(name=art.name, sidecar=MappingProxyType(art.sidecar),
-                                        bundle_plugins=out, _keepalive=tuple(keep), **entries, **view)
-    return out

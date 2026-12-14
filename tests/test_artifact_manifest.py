@@ -18,7 +18,6 @@ import json
 import pytest
 from conftest import sidecar_of
 
-from hawk import _contracts
 from hawk.artifact import TOP_LEVEL_KEY_ORDER_V2
 from hawk import _ir
 
@@ -30,11 +29,11 @@ def test_top_level_key_order_is_the_contractual_one(built):
         assert "execution" not in doc, "the v2 axis is FLAT keys, not a nested block"
 
 
-def test_the_schema_and_abi_twins_are_the_max_ones(built):
+def test_the_manifest_states_the_schema_ceiling_and_the_abi_tag(built):
     for bundle in built.values():
         doc = bundle.manifest
-        assert doc["schema_version"] == _contracts.MAX_SCHEMA_VERSION == 3
-        assert doc["aether_abi"] == _contracts.AETHER_ABI_VERSION == "aether-abi/2"
+        assert doc["schema_version"] == 3
+        assert doc["aether_abi"] == "aether-abi/2"
 
 
 def test_exec_op_is_absent_without_a_fold(built):

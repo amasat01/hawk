@@ -64,7 +64,7 @@ def test_the_emitted_text_of_a_fused_matvec_jvp_reads_its_table_before_the_step_
     """The loop-weighted FP64 count, as the lowering decides it. Emitted without a compiler."""
     from hawk.artifact import emit_source
 
-    text = emit_source(_fused_jvp(), targets=("cuda",), device_arch="sm_89").sources["cuda"].text
+    text = emit_source(_fused_jvp(), targets=("cuda",), options={"cuda.arch": "sm_89"}).sources["cuda"].text
     assert _loads_before_the_loop(text)
 
 
@@ -74,5 +74,5 @@ def test_the_jvp_of_a_fused_matvec_reads_its_table_before_the_step_loop(tmp_path
 
     pytest.importorskip("cuda.bindings.nvrtc")
     kernel = _fused_jvp()
-    hawk.build([kernel], str(tmp_path), targets=("cuda",), device_arch="sm_89")
+    hawk.build([kernel], str(tmp_path), targets=("cuda",), options={"cuda.arch": "sm_89"})
     assert _loads_before_the_loop((tmp_path / f"{kernel.name}.cu").read_text())

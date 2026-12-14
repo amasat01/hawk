@@ -23,7 +23,7 @@ ROWS, N_OUT, BATCH = 4, 3, 5
 COLS = 6
 
 #: The field NAMES a consumer of the contraction record reads off it, pinned here as a literal table of the record's two
-#: frozen dataclasses. A verbatim twin in the sense ``hawk/_contracts.py`` uses the word: the shape is stated here and the
+#: frozen dataclasses. A verbatim twin: the shape is stated here and the
 #: executable compatibility row lives on the consumer's side.
 _RECORD_FIELDS = (
     "carry", "reduce_var", "reduce_extent", "reduce_start", "reduce_step",
@@ -186,7 +186,7 @@ def test_the_launch_counted_form_matches_the_int_form_bitwise(n, tmp_path, cache
     got = {}
     for tag, count in (("int", n), ("sentinel", m.n_samples)):
         k = _dot_staged(count)
-        bundle = build_bundle([k], tmp_path / tag, targets=("host",), cache_dir=cache_dir, host_profile="native")
+        bundle = build_bundle([k], tmp_path / tag, targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"})
         y = np.zeros(n)
         rt.run(rt.load(bundle.directory, k.name, sidecar_of(bundle, k.name)), w=w, feat=feat, y=y, n_samples=n)
         got[tag] = y

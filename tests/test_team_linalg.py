@@ -91,7 +91,7 @@ def _data(n, make_matrix):
 
 def _build(kernel, tmp, target, form):
     targets = ("host",) if target == "host" else ("cuda", "host")
-    return build_bundle([kernel], tmp, targets=targets, host_profile="native", linalg_form=form)
+    return build_bundle([kernel], tmp, targets=targets, options={"host.profile": "native"}, linalg_form=form)
 
 
 def _team_stages(kernel, tmp, form="auto"):
@@ -102,7 +102,7 @@ def _team_stages(kernel, tmp, form="auto"):
 
 def _build_all(kernels, tmp, target):
     return build_bundle(kernels, tmp, targets=("host",) if target == "host" else ("cuda", "host"),
-                        host_profile="native", linalg_form="auto")
+                        options={"host.profile": "native"}, linalg_form="auto")
 
 
 def _run(bundle, kernel, mats, vecs, rhs, outs, target):
@@ -619,7 +619,7 @@ def _exact(j, r):
 
 def _build_sum(kernel, tmp, target, form="auto"):
     targets = ("host",) if target == "host" else ("cuda", "host")
-    return build_bundle([kernel], tmp, targets=targets, host_profile="native", linalg_form=form)
+    return build_bundle([kernel], tmp, targets=targets, options={"host.profile": "native"}, linalg_form=form)
 
 
 def _run_sum(bundle, kernel, planes, outs, target):
@@ -689,8 +689,8 @@ def test_the_vjp_through_a_block_sum_matches_finite_differences(cache, make, tar
     primal = make(p, ROWS)
     pull = Kernel(f"{primal.name}_pull", vjp(primal, wrt=("j",)))
     targets = ("host",) if target == "host" else ("cuda", "host")
-    first = build_bundle([primal], cache / f"vjp_primal_{primal.name}_{target}", targets=targets, host_profile="native")
-    bundle = build_bundle([pull], cache / f"vjp_pull_{primal.name}_{target}", targets=targets, host_profile="native",
+    first = build_bundle([primal], cache / f"vjp_primal_{primal.name}_{target}", targets=targets, options={"host.profile": "native"})
+    bundle = build_bundle([pull], cache / f"vjp_pull_{primal.name}_{target}", targets=targets, options={"host.profile": "native"},
                           derivative={pull.name: (primal.name, first.digest)})
     j, r = _rows(p)
     rng = np.random.default_rng(9)
@@ -799,7 +799,7 @@ def test_a_block_sum_under_an_index_set_sums_the_live_rows_of_each_key(cache):
     j, r = _rows(p)
     live = np.array([0, 2, 3, 5, 6, 7, 8, 12, 14], dtype=np.int32)       # keys of 5 rows: 0 | 1 | 2
     kernel = gram_kernel(p, ROWS, kind=kind)
-    bundle = build_bundle([kernel], cache / "blk_set", targets=("host",), host_profile="native")
+    bundle = build_bundle([kernel], cache / "blk_set", targets=("host",), options={"host.profile": "native"})
     out = {"out": np.zeros((p, p, KEYS))}
     rt.run(rt.load(bundle.directory, kernel.name, sidecar_of(bundle, kernel.name)),
            j=np.ascontiguousarray(j.T), **out, active_map=live, active_count=np.array([len(live)], np.uint32))
@@ -918,7 +918,7 @@ def test_a_transpose_product_sum_under_an_index_set_sums_the_live_lanes_rows(cac
     live = np.array([0, 2, 3, 5, 6, 7, 8, 12, 14], dtype=np.int32)
     kernel = keyed_transpose_kernel(p, TOTAL_ROWS, ROWS, Kind("lane_set", lanes=IndexSet()))
     bundle = build_bundle([kernel], cache / f"tgram_set_{target}", targets=("host",) if target == "host" else ("cuda", "host"),
-                          host_profile="native")
+                          options={"host.profile": "native"})
     planes = {"mat": _plane_of(mat), "active_map": live, "active_count": np.array([len(live)], np.uint32)}
     out = _launch(bundle, kernel, planes, {"out": np.zeros((p, p, KEYS))}, target)
     want = np.zeros((p, p, KEYS))

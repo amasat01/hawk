@@ -108,12 +108,12 @@ def bundle(tmp_path_factory, cache_dir):
     return {
         "main": build_bundle([osc, TWINS["osc"], TWINS["spin"], spin],
                              root / "main", targets=("cuda", "host"),
-                             cache_dir=cache_dir, host_profile="native"),
+                             cache_dir=cache_dir, options={"host.profile": "native"}),
         "w8": build_bundle([TWINS["osc_w8"]], root / "w8", targets=("cuda", "host"),
-                           cache_dir=cache_dir, host_profile="native"),
+                           cache_dir=cache_dir, options={"host.profile": "native"}),
         "auto": build_bundle([TWINS["osc_auto"], TWINS["osc_timed"]], root / "auto",
                              targets=("cuda", "host"), cache_dir=cache_dir,
-                             host_profile="native"),
+                             options={"host.profile": "native"}),
     }
 
 

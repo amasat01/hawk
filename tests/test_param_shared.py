@@ -150,7 +150,7 @@ def test_the_sidecar_records_the_natural_shapes_additively(tmp_path):
     from hawk.artifact import build_bundle
 
     bundle = build_bundle([rotate, dot_whole, grid_table], tmp_path, targets=("host",),
-                          host_profile="native")
+                          options={"host.profile": "native"})
     assert sidecar_of(bundle, rotate.name)["param_shapes"] == {"A": [2, 2]}
     assert sidecar_of(bundle, dot_whole.name)["param_shapes"] == {"w": [6]}
     assert sidecar_of(bundle, grid_table.name)["param_shapes"] == {"T": [3, 4]}
@@ -163,7 +163,7 @@ def test_the_host_runtime_binds_a_shared_value_by_its_shape(tmp_path):
     from conftest import sidecar_of
     from hawk.artifact import build_bundle
 
-    bundle = build_bundle([rotate], tmp_path, targets=("host",), host_profile="native")
+    bundle = build_bundle([rotate], tmp_path, targets=("host",), options={"host.profile": "native"})
     loaded = rt.load(bundle.directory, rotate.name, sidecar_of(bundle, rotate.name))
     x = np.ascontiguousarray(_lanes())
     y = np.zeros((2, LANES))

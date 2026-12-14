@@ -73,8 +73,7 @@ def _host_targets_only(build):
         if not kept:
             pytest.skip("--host-only: this row builds for a device only")
         if device:
-            for key in ("launch_bounds", "device_arch", "literal_table"):
-                kwargs.pop(key, None)
+            kwargs.pop("launch_bounds", None)
             if kwargs.get("options"):
                 kwargs["options"] = {k: v for k, v in kwargs["options"].items() if k.partition(".")[0] not in device}
             if kwargs.get("settings") is not None:
@@ -137,7 +136,7 @@ def built(tmp_path_factory, cache_dir) -> dict:
     for name, kernels, kw in _UNITS:
         out[name] = hawk.artifact.build_bundle(kernels, pathlib.Path(root) / name,
                                  targets=BOTH, cache_dir=cache_dir,
-                                 host_profile="native", **kw)
+                                 options={"host.profile": "native"}, **kw)
     return out
 
 

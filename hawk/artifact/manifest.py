@@ -17,10 +17,13 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from .. import _contracts
 from ..errors import HawkError
 from ..targets import ENTRY_KINDS
 
+#: The ``schema_version`` hawk writes into every manifest and sidecar: the highest schema the backends' readers accept.
+SCHEMA_VERSION = 3
+#: The ``aether_abi`` tag hawk writes into every manifest, sidecar and unit stamp.
+ABI_TAG = "aether-abi/2"
 TOP_LEVEL_KEY_ORDER_V2 = ("schema_version", "pattern", "aether_abi", "exec_targets",
                           "exec_access", "exec_op", "plugins")
 #: Verbatim twins of raptor's v2 execution-axis vocabularies.
@@ -51,9 +54,9 @@ def manifest_doc(entries, *, exec_targets, exec_access, exec_op=None,
     if exec_op is not None and exec_op not in EXEC_OPS:
         raise HawkError(f"exec_op {exec_op!r} is not one of {EXEC_OPS}")
     doc = {
-        "schema_version": _contracts.MAX_SCHEMA_VERSION,
+        "schema_version": SCHEMA_VERSION,
         "pattern": pattern,
-        "aether_abi": _contracts.AETHER_ABI_VERSION,
+        "aether_abi": ABI_TAG,
         "exec_targets": list(exec_targets),
         "exec_access": exec_access,
     }

@@ -37,14 +37,12 @@ certified it green. Both plants were then removed.
 
 from __future__ import annotations
 
-import _deploy as L
 import _deployable as D
 import numpy as np
 import pytest
 from conftest import refuse_device_row, sidecar_of
 
 import hawk
-from hawk import _core
 
 N = 16
 
@@ -108,7 +106,6 @@ def test_every_gap_row_of_h51_is_closed(built):
     assert sc["aether_abi"] == bundle.manifest["aether_abi"] == "aether-abi/2"
     assert sc["schema_version"] == bundle.manifest["schema_version"] == 3
     assert {"exec_targets", "exec_access"} <= set(bundle.manifest)
-    assert L.host_selfcheck(bundle.directory / "fraction.so")[1] == list(_core.layout_sizes())
     assert ("void fraction_host(void* const* params,\n    std::int64_t base,\n"
             "    std::int64_t count,\n    std::int64_t nSamples)") in cpp
     assert "#pragma omp" not in cpp and "#pragma omp" not in cu

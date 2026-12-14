@@ -139,7 +139,7 @@ def host(tmp_path_factory, cache_dir):
         d = root / name
         d.mkdir()
         bundle = build_bundle([primal, Kernel(name, sinks)], d, targets=("host",),
-                              cache_dir=cache_dir, host_profile="native", mode="float64")
+                              cache_dir=cache_dir, options={"host.profile": "native"}, mode="float64")
         return rt.load(bundle.directory, name, sidecar_of(bundle, name))
 
     return get

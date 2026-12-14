@@ -78,7 +78,7 @@ def test_the_forms_compute_the_same_bits_on_the_host(tmp_path, cache_dir):
     got = {}
     for form in ("static", "rolled"):
         bundle = build_bundle([reductions(n)], pathlib.Path(tmp_path) / form, targets=("host",), cache_dir=cache_dir,
-                              host_profile="native", emit_form=form)
+                              options={"host.profile": "native"}, emit_form=form)
         loaded = rt.load(bundle.directory, "k_red", sidecar_of(bundle, "k_red"))
         out = {k: np.zeros(LANES) for k in "srt"}
         rt.run(loaded, a=np.ascontiguousarray(a.T), b=np.ascontiguousarray(b.T), **out)

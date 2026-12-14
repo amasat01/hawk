@@ -39,7 +39,7 @@ def host(tmp_path_factory, cache_dir):
     root = tmp_path_factory.mktemp("la_front")
 
     def build(kernel, primal=None):
-        kw = dict(targets=("host",), cache_dir=cache_dir, host_profile="native")
+        kw = dict(targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"})
         extra = {}
         if primal is not None:
             home = build_bundle([primal], pathlib.Path(root) / primal.name, **kw)

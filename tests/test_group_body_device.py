@@ -42,7 +42,7 @@ def _bundle(kernels, tmp_path_factory, cache_dir, name):
         tmp_path_factory.mktemp(name),
         targets=("cuda", "host"),
         cache_dir=cache_dir,
-        host_profile="native",
+        options={"host.profile": "native"},
     )
 
 

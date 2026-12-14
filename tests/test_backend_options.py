@@ -68,40 +68,13 @@ def test_a_bad_option_is_refused_by_name_on_every_entry_and_nothing_is_written(
     )
 
 
-def test_an_old_keyword_gives_the_text_of_its_option_and_warns_naming_the_option():
-    """``device_arch=`` and ``literal_table=`` state ``cuda.arch`` and ``cuda.literal_table``; the emitted text is the same,
-    and differs from a build without the table."""
-    with pytest.warns(DeprecationWarning) as seen:
-        old = emit_source(
-            op_literals, targets=("cuda",), device_arch="sm_90", literal_table=True
-        )
-    said = " ".join(str(w.message) for w in seen)
-    assert (
-        "options={'cuda.arch': ...}" in said
-        and "options={'cuda.literal_table': ...}" in said
-    )
-    new = emit_source(
-        op_literals,
-        targets=("cuda",),
-        options={"cuda.arch": "sm_90", "cuda.literal_table": True},
-    )
-    plain = emit_source(op_literals, targets=("cuda",), options={"cuda.arch": "sm_90"})
-    assert (
-        old.sources["cuda"].text
-        == new.sources["cuda"].text
-        != plain.sources["cuda"].text
-    )
-
-
-def test_an_option_given_both_by_keyword_and_in_options_is_refused_naming_the_option():
-    """Two statements of one option cannot both win: the refusal says to use ``options`` only."""
-    with pytest.raises(HawkError, match=r"both given: use options\['cuda\.arch'\]"):
-        emit_source(
-            op_affine,
-            targets=("cuda",),
-            device_arch="sm_90",
-            options={"cuda.arch": "sm_80"},
-        )
+@pytest.mark.parametrize("keyword", ["device_arch", "literal_table", "host_profile", "embedded_profile"])
+@pytest.mark.parametrize("entry", [emit_source, build, build_bundle])
+def test_a_removed_keyword_is_refused_as_an_unknown_one(entry, keyword, tmp_path):
+    """The old spellings of the target options are gone: each is the ordinary unknown-keyword refusal, naming the keyword."""
+    args = (op_affine,) if entry is emit_source else (op_affine, tmp_path)
+    with pytest.raises(TypeError, match=keyword):
+        entry(*args, targets=("host",), **{keyword: "x"})
 
 
 def test_a_deploy_with_options_is_another_build_and_runs_to_the_same_values(tmp_path):

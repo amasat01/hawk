@@ -46,16 +46,3 @@ def test_the_sidecar_states_the_pinned_mirror_of_every_slot(built, name, kernel)
     sidecar = sidecar_of(built[name], kernel)
     got = {slot: sidecar["arg_mirrors"][slot] for _role, slot in sidecar["arg_spec"]}
     assert got == {slot: _expected(role, slot, sidecar) for role, slot in sidecar["arg_spec"]}
-
-
-def test_the_two_handle_pods_are_byte_identical_in_this_build():
-    """The premise the row below rests on, read off the BINDING rather than
-    assumed (``layout_sizes()`` fields 1 and 2, ``gref_abi.h``'s own order)."""
-    from hawk import _core
-
-    sizes = _core.layout_sizes()
-    assert sizes[1] == sizes[2], (
-        f"ScalarHandle is {sizes[1]} bytes and IntHandle {sizes[2]}: they are no "
-        "longer interchangeable, so a sidecar that cannot declare an input "
-        "plane's dtype can no longer describe one (needs the field)"
-    )

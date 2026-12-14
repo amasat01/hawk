@@ -250,7 +250,7 @@ def test_chain_refuses_a_cross_sample_read():
 def _stages(kernel, dtype: str, target: str, tmp_path) -> list:
     """The kernels a bundle of ``kernel`` launches, in order."""
     bundle = build_bundle([kernel], tmp_path / f"{kernel.name}_{target}", targets=(target,), mode=dtype,
-                          **({"device_arch": "sm_61"} if target == "cuda" else {}))
+                          **({"options": {"cuda.arch": "sm_61"}} if target == "cuda" else {}))
     side = sidecar_of(bundle, kernel.name)
     return [st["kernel"] for st in side.get("stages", ())] or [kernel.name]
 

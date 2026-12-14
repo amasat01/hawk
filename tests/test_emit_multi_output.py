@@ -48,7 +48,7 @@ def three_outputs():
 
 def test_early_stores_keep_the_values(tmp_path, cache_dir):
     kernel = three_outputs()
-    bundle = build_bundle([kernel], tmp_path / "k", targets=("host",), cache_dir=cache_dir, host_profile="native")
+    bundle = build_bundle([kernel], tmp_path / "k", targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"})
     art = rt.load(bundle.directory, kernel.name, sidecar_of(bundle, kernel.name))
     x = np.linspace(-2.0, 2.0, 33)
     a, b, c = (np.zeros_like(x) for _ in range(3))

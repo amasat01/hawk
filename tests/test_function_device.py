@@ -34,7 +34,7 @@ STEPS = 5
 def _device(kernel_or_kernels, directory, cache_dir, name, **planes):
     """``kernels`` built for the card and the kernel ``name`` run over ``planes`` (cupy arrays); returns the plane map."""
     kernels = kernel_or_kernels if isinstance(kernel_or_kernels, list) else [kernel_or_kernels]
-    bundle = build_bundle(kernels, directory, targets=("cuda", "host"), cache_dir=cache_dir, host_profile="native")
+    bundle = build_bundle(kernels, directory, targets=("cuda", "host"), cache_dir=cache_dir, options={"host.profile": "native"})
     bound = hawk.plan(hawk.load(bundle.directory, name), hawk.DeviceKernel).bind(**planes)
     bound.launch()
     bound.wait()

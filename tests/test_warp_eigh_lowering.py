@@ -27,7 +27,7 @@ TARGETS = [pytest.param("host", id="host"), pytest.param("cuda", marks=DEVICE, i
 
 def _team_stages(kernel, tmp_path, target, *, mode="float32", form="auto"):
     """The ``team`` records of the stages the sidecar of the ``target`` build of ``kernel`` states, in launch order."""
-    bundle = build_bundle([kernel], tmp_path, targets=(target,), mode=mode, host_profile="native", linalg_form=form)
+    bundle = build_bundle([kernel], tmp_path, targets=(target,), mode=mode, options={"host.profile": "native"}, linalg_form=form)
     return [stage["team"] for stage in sidecar_of(bundle, kernel.name).get("stages", []) if "team" in stage]
 
 

@@ -58,7 +58,7 @@ def bundle(tmp_path_factory, cache_dir):
         tmp_path_factory.mktemp("group_device"),
         targets=("cuda", "host"),
         cache_dir=cache_dir,
-        host_profile="native",
+        options={"host.profile": "native"},
     )
 
 
@@ -240,7 +240,7 @@ def planed_bundle(tmp_path_factory, cache_dir):
         tmp_path_factory.mktemp("group_device_planed"),
         targets=("cuda", "host"),
         cache_dir=cache_dir,
-        host_profile="native",
+        options={"host.profile": "native"},
     )
 
 

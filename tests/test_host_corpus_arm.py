@@ -35,7 +35,7 @@ _TOL = {"float64": 1e-12, "float32": 1e-5}
 
 def _host(tmp_path, cache_dir, kernel, mode="float64", **kw):
     bundle = build_bundle([kernel], tmp_path / f"{kernel.name}_{mode}", mode=mode, targets=("host",),
-                          host_profile="native", cache_dir=cache_dir, **kw)
+                          options={"host.profile": "native"}, cache_dir=cache_dir, **kw)
     return O.load(bundle.directory, kernel.name, sidecar_of(bundle, kernel.name))
 
 
@@ -309,7 +309,7 @@ def test_the_reverse_of_the_drag_kernel_equals_the_interpreter(mode, tmp_path, c
              "bar_out": rng.uniform(-2.0, 2.0, (3, N)).astype(real)}
     names = [nm for role, nm in kernel.arg_spec if role in O.OUTPUT_ROLES]
     outs = {nm: np.zeros(given["state"].shape if nm == "bar_state" else (N,), real) for nm in names}
-    bundle = build_bundle([K.drag, kernel], tmp_path / mode, mode=mode, targets=("host",), host_profile="native",
+    bundle = build_bundle([K.drag, kernel], tmp_path / mode, mode=mode, targets=("host",), options={"host.profile": "native"},
                           cache_dir=cache_dir)       # a derivative is built beside its primal
     loaded = O.load(bundle.directory, kernel.name, sidecar_of(bundle, kernel.name))
     got = _run(loaded, N, **given, **outs)

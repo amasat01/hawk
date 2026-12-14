@@ -59,7 +59,7 @@ _SURFACES = {
 #: the SAME commit, same as any other committed manifest in this repo.
 _EXPECTED_MANIFEST = {
     "hawk": [
-        "ActiveSet", "BufferRefused", "DerivativeRecord", "DeviceKernel", "DeviceProps", "Event", "Graph", "GraphComposer", "GraphPipeline", "Grid", "HawkError", "HostSerial", "HostTeam", "Index", "Int32", "Kernel", "Matrix", "Meta", "Mutable",
+        "ActiveSet", "BufferRefused", "DerivativeRecord", "DeviceKernel", "Event", "Graph", "GraphComposer", "GraphPipeline", "Grid", "HawkError", "HostSerial", "HostTeam", "Index", "Int32", "Kernel", "Matrix", "Meta", "Mutable",
         "Param", "Partition", "Portion", "Quantity", "Quat", "Record", "Requirements", "Rows", "Scalar", "Sorted",
         "Staged", "Stream", "Table", "Tensor", "Terminated", "ToolchainAbsent", "UInt32", "Value", "Vector", "Wide",
         "WideOut", "__version__", "append", "asarray", "banded_pack", "banded_unpack", "build", "chain", "compact", "copy", "deploy", "derivative_is_current", "derivative_record", "device_props", "embedded", "empty", "fft", "function", "geometry", "group",
@@ -92,7 +92,7 @@ _EXPECTED_MANIFEST = {
         "BoundPlan", "LoadedKernel", "PlaneStore", "check_scatter_status", "dispatch_costs", "load", "run", "steps_reverse_table",
     ],
     "hawk.plans": [
-        "BufferRefused", "DeviceKernel", "DeviceProps", "HostSerial", "HostTeam", "Partition", "Plan", "Requirements", "asarray", "banded_pack", "banded_unpack", "deploy",
+        "BufferRefused", "DeviceKernel", "HostSerial", "HostTeam", "Partition", "Plan", "Requirements", "asarray", "banded_pack", "banded_unpack", "deploy",
         "device_props", "empty", "host_threads", "import_buffer", "pinned", "plan", "set_host_threads", "synchronize", "to_numpy", "zeros",
     ],
     "hawk.compose": ["GraphComposer"],
@@ -113,7 +113,7 @@ _EXPECTED_MANIFEST = {
         "Artifact", "Bundle", "EXEC_ACCESS_CLASSES", "EXEC_OPS",
         "EXEC_TARGETS", "Entry", "PARAMS_SCHEMA", "STAMP_NAME",
         "TOP_LEVEL_KEY_ORDER_V2", "build", "build_bundle", "build_key",
-        "cache_stats", "default_cache_dir", "describe", "emit_source", "plan_view", "plugins", "reset",
+        "cache_stats", "default_cache_dir", "describe", "emit_source", "plan_view", "reset",
         "write_manifest",
     ],
 }
@@ -144,7 +144,7 @@ def test_the_public_manifest_is_exactly_this():
 _TOP_LEVEL_DOOR_NAMES = frozenset({
     "build", "load", "run", "plan", "deploy", "Partition", "HostTeam", "HostSerial", "DeviceKernel", "asarray",
     "to_numpy", "synchronize", "banded_pack", "banded_unpack", "ActiveSet", "until_done", "simulate", "Graph",
-    "GraphComposer", "GraphPipeline", "reverse", "DeviceProps", "device_props",
+    "GraphComposer", "GraphPipeline", "reverse", "device_props",
     "host_threads", "set_host_threads", "empty", "pinned", "zeros", "import_buffer", "Requirements", "BufferRefused"})
 
 #: The reductions named twice ON PURPOSE: ``hawk.<op>`` reduces across lanes

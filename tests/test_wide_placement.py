@@ -51,7 +51,7 @@ def _a1_arch() -> str:
 
 
 def _build(entry, tmp_path, cache_dir, **options):
-    options.setdefault("device_arch", _a1_arch())
+    options.setdefault("options", {"cuda.arch": _a1_arch()})
     targets = options.pop("targets", ("cuda",))
     kernel = W.CORPUS[entry].kernel
     kind = {} if W.CORPUS[entry].kind is None else {"kind": W.CORPUS[entry].kind}
@@ -92,7 +92,7 @@ def test_the_team_form_is_refused_by_name(tmp_path, cache_dir):
 
 def test_the_sidecar_names_every_plane_and_the_runtime_makes_the_scratch_ones(tmp_path, cache_dir):
     refuse_device_row()
-    _, bundle = _build("fill_mask", tmp_path, cache_dir, targets=TARGETS_BOTH, host_profile="native")     # a host target keeps the placed form
+    _, bundle = _build("fill_mask", tmp_path, cache_dir, targets=TARGETS_BOTH, options={"host.profile": "native"})     # a host target keeps the placed form
     side = sidecar_of(bundle, "fill_mask")
     assert side["launch"]["wide"] == {"hwd0": {"layout": "warp_tiled"}}     # the one fact a run reads: which scratch plane is tiled by warp
     assert side["team_planes"] == {"hwd0": {"dtype": "real", "per_lane": W.W}}
@@ -134,7 +134,7 @@ def test_the_host_arm_of_the_warp_form_corpus_is_exact(name, mode, tmp_path, cac
     run = {k: v.copy() for k, v in planes.items()}
     run[entry.out] = np.zeros(entry.shape(n), real)
     bundle = build_bundle([entry.kernel], tmp_path / name, mode=mode, targets=("host",), cache_dir=cache_dir,
-                          host_profile="native")
+                          options={"host.profile": "native"})
     kernel = O.load(bundle.directory, entry.kernel.name, sidecar_of(bundle, entry.kernel.name))
     got = np.array(O.run_kernel(kernel, n, **run))
     assert np.array_equal(got, entry.want(real, planes, n))
@@ -145,13 +145,13 @@ def test_the_host_arm_of_the_warp_form_corpus_is_exact(name, mode, tmp_path, cac
 def test_a_placed_corpus_kernel_holds_no_local_memory(entry, mode, tmp_path, cache_dir):
     # with a host target in the bundle ``auto`` keeps the placed form (the host has no warp)
     refuse_device_row()
-    _, bundle = _build(entry, tmp_path, cache_dir, mode=mode, targets=TARGETS_BOTH, host_profile="native")
+    _, bundle = _build(entry, tmp_path, cache_dir, mode=mode, targets=TARGETS_BOTH, options={"host.profile": "native"})
     assert sidecar_of(bundle, W.CORPUS[entry].kernel.name)["launch"]["local_bytes"] == 0
 
 
 def test_the_device_text_writes_the_plane_in_a_loop_and_reads_it_back_by_the_rolled_sum(tmp_path, cache_dir):
     refuse_device_row()
-    _, bundle = _build("matvec_in", tmp_path, cache_dir, targets=TARGETS_BOTH, host_profile="native")
+    _, bundle = _build("matvec_in", tmp_path, cache_dir, targets=TARGETS_BOTH, options={"host.profile": "native"})
     text = _unit(bundle, "matvec_in")
     assert "hawk_abi::tiled<Real, 512>" in text and "aether::rt::sum(win_hwd0_i)" in text
     assert "Item<Real, 512>" not in text and "AETHER_NO_UNROLL()" in text
@@ -166,14 +166,14 @@ def test_the_device_text_of_a_wide_row_of_a_two_axis_table_is_a_loop_not_unrolle
 
     corpus = W.CORPUS[entry]
     kind = {} if corpus.kind is None else {"kind": corpus.kind}
-    text = emit_source(corpus.kernel, targets=TARGETS_BOTH, device_arch=_a1_arch(), mode=mode, **kind).sources["cuda"].text
+    text = emit_source(corpus.kernel, targets=TARGETS_BOTH, options={"cuda.arch": _a1_arch()}, mode=mode, **kind).sources["cuda"].text
     assert "AETHER_NO_UNROLL()" in text and "Item<Real, 512>" not in text
     assert "win_hwd0_i.at(1) =" not in text
 
 
 def test_the_host_text_renders_a_placement_as_its_value(tmp_path, cache_dir):
     kernel = W.fill_mask
-    bundle = build_bundle([kernel], tmp_path, targets=TARGETS_BOTH, cache_dir=cache_dir, host_profile="native")
+    bundle = build_bundle([kernel], tmp_path, targets=TARGETS_BOTH, cache_dir=cache_dir, options={"host.profile": "native"})
     host = _unit(bundle, "fill_mask", ".cpp")
     assert "hawk_abi::tiled" not in host and "Item<Real, 512>" in host
 
@@ -203,7 +203,7 @@ def test_a_derivative_corpus_kernel_holds_only_the_local_memory_the_register_for
 @pytest.mark.parametrize("entry", ["fill_mask_seg", "matvec_in_seg"])
 def test_an_automatic_kernel_places_the_wide_values_of_its_fused_and_its_single_step_body(entry, tmp_path, cache_dir):
     refuse_device_row()
-    kernel, bundle = _build(entry, tmp_path, cache_dir, mode="float64", targets=TARGETS_BOTH, host_profile="native")   # a host target keeps the placed form
+    kernel, bundle = _build(entry, tmp_path, cache_dir, mode="float64", targets=TARGETS_BOTH, options={"host.profile": "native"})   # a host target keeps the placed form
     side = sidecar_of(bundle, kernel.name)
     assert side["launch"]["local_bytes"] == 0
     planes = {p for p in side["launch"]["wide"] if p != "class"}
@@ -252,7 +252,7 @@ def test_a_stepped_or_automatic_kernel_is_a_warp_per_lane_on_a_device_bundle(ent
 
 
 def test_the_text_of_the_one_measured_class_does_not_depend_on_the_arch(tmp_path, cache_dir):
-    texts = {arch: _unit(_build("matvec_in", tmp_path / arch, cache_dir, device_arch=arch)[1], "matvec_in")
+    texts = {arch: _unit(_build("matvec_in", tmp_path / arch, cache_dir, options={"cuda.arch": arch})[1], "matvec_in")
              for arch in ("sm_61", "sm_75")}
     assert texts["sm_61"] == texts["sm_75"]
 
@@ -426,7 +426,7 @@ def _gate(root: pathlib.Path) -> int:
         for bits in (32, 64):
             kind = Kind(f"gate_set{bits}", lanes=IndexSet(width=bits))
             kernel = W.lane_set_kernel(kind)
-            bundle = build_bundle([kernel], root / f"c8_{bits}_{arch}", mode="float32", targets=("cuda",), device_arch=arch,
+            bundle = build_bundle([kernel], root / f"c8_{bits}_{arch}", mode="float32", targets=("cuda",), options={"cuda.arch": arch},
                                   cache_dir=CACHE / "tree", kind=kind)
             regs[arch, bits] = json.loads((pathlib.Path(bundle.directory) / f"{kernel.name}.json").read_text())["tool"]["cuda"][kernel.name]["regs"]
     ok &= _line("C8", regs[ARCH, 32] <= 124 and regs[ARCH, 32] <= regs[ARCH, 64] and regs["sm_80", 32] <= regs["sm_80", 64],

@@ -65,8 +65,9 @@ from __future__ import annotations
 import re
 from types import MappingProxyType, SimpleNamespace
 
-from .. import _contracts, _ir
+from .. import _ir
 from ..targets import ENTRY_KINDS
+from .manifest import ABI_TAG, SCHEMA_VERSION
 
 
 #: The ``params`` block's own wire version: decl-carrying ``{name, dtype}``
@@ -399,9 +400,9 @@ def sidecar_meta(name: str, walk, *, fmt: str, scalar_type: str, steps: int | st
               if getattr(decl, "shared", ()) and n in bound}
     meta = {
         "format": fmt,
-        "schema_version": _contracts.MAX_SCHEMA_VERSION,
+        "schema_version": SCHEMA_VERSION,
         "pattern": "pure",
-        "aether_abi": _contracts.AETHER_ABI_VERSION,
+        "aether_abi": ABI_TAG,
         # one fixed order, that of ENTRY_KINDS (device before host), whatever order the targets were asked in: the sidecar of one
         # kernel is then one document for a build and for an emit of the same kernel
         "exec_targets": sorted(exec_targets, key=ENTRY_KINDS.index),
@@ -687,10 +688,11 @@ def _stated_plane_axes(body: dict, launch: dict, planes: dict) -> dict:
 
 def sidecar_of_unit(kernel, unit: dict, *, lead_device: bool, fmt: str, scalar_type: str, exec_targets, family: list, steps=None,
                     derivative: dict | None = None, block: int | None = None, measured: dict | None = None, tool: dict | None = None,
-                    stated: dict | None = None, records: dict | None = None) -> dict:
+                    stated: dict | None = None, records: dict | None = None, index_bytes: int | None = None) -> dict:
     """The sidecar of one unit the lowering library answered. ``unit`` is the unit's record, ``lead_device`` whether the lead target is the device (its thread box is the sidecar's), ``kernel`` the kernel the unit belongs to (its declarations, broadcast pattern, lanes and
     steps), ``family`` the records of every unit the answer holds for the kernel (the entry-less unit that lists the stages of a cut
-    kernel, and the branch units of a segmented one, are among them)."""
+    kernel, and the branch units of a segmented one, are among them). ``index_bytes`` is the index width of a host library, which
+    only a build states (under its own defines); a sidecar made before any build leaves it out."""
     meta = unit["meta"]
     body, launch = meta["body"], meta["launch"]
     planes = getattr(kernel, "planes", None) or {}
@@ -743,8 +745,8 @@ def sidecar_of_unit(kernel, unit: dict, *, lead_device: bool, fmt: str, scalar_t
     if refine is not None:
         out["refine_planes"] = refine
         out["time_planes"] = time_plane_names(kernel)
-    if records and records.get("index_bytes") is not None:
-        out["index_bytes"] = records["index_bytes"]
+    if index_bytes is not None:
+        out["index_bytes"] = index_bytes
     contractions = [{"unit": u["meta"]["name"], **u["contraction"]} for u in family if u.get("contraction")]
     if contractions:
         out["contractions"] = contractions

@@ -41,7 +41,7 @@ def _plan(fn, tmp_path_factory, cache_dir, kind=None):
         directory,
         targets=("host",),
         cache_dir=cache_dir,
-        host_profile="native",
+        options={"host.profile": "native"},
         **options,
     )
     return hawk.plan(hawk.load(bundle.directory, kernel.name))

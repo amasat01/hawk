@@ -172,7 +172,7 @@ def test_a_loaded_compact_matrix_artifact_binds_and_checks_its_columns(tmp_path_
     kept = B.kept_axes(shape, (R, R), mscal.lane_space, A)
     var = B.twin(mscal, {"M": kept})
     bundle = build_bundle([var], pathlib.Path(tmp_path_factory.mktemp("bm_art")) / "k",
-                          targets=("host",), cache_dir=cache_dir, host_profile="native")
+                          targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"})
     sidecar = sidecar_of(bundle, "mscal")
     assert sidecar["gather_mats"] == {"M": [True, False, True]}
     art = rt.load(bundle.directory, "mscal", sidecar)

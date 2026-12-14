@@ -36,7 +36,7 @@ def _case():
 @pytest.fixture(scope="module")
 def bundle(tmp_path_factory, cache_dir):
     return build_bundle([solve], tmp_path_factory.mktemp("copy"), targets=("cuda", "host"), cache_dir=cache_dir,
-                        host_profile="native")
+                        options={"host.profile": "native"})
 
 
 def test_host_solves_through_the_copy_stage(bundle):

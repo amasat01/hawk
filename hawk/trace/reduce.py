@@ -319,8 +319,9 @@ def sum(x: Any, over: Any = None, where: Any = None, contract: str = "auto") -> 
     an output, one value per kept coordinate, bound ``(*payload, *kept)``. Over some axes,
     ``contract="ordered"`` adds each key's lanes in lane order in a stage of its own (no atomics: the
     same bits on every launch, for any lane count), over any of the Grid's axes; the default contracts commit atomically.
-    Over every axis, stored to a cell, the sum has one order whichever ``contract`` is stated, ``"ordered"`` included: the
-    compensated sum in sample order, the same bits on every launch and thread count."""
+    Over every axis, stored to a cell, ``"auto"`` and ``"compensated"`` give the compensated sum (rows of 32 samples added
+    pairwise, the rows folded in a fixed order: the same bits on every launch and thread count); ``"ordered"``, a left fold in
+    sample order, has no such text on the host or the embedded C target, and building the kernel is refused by name."""
     return _reduce("sum", x, over, where, contract)
 
 

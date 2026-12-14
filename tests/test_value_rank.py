@@ -62,7 +62,7 @@ def test_a_rank_three_value_is_built_and_run_on_the_host(tmp_path, cache_dir):
         mode="float64",
         targets=("host",),
         cache_dir=cache_dir,
-        host_profile="native",
+        options={"host.profile": "native"},
     )
     x, y = RNG.uniform(0.5, 2, 16), np.zeros(16)
     runtime.run(runtime.load(bundle.directory, "_elementwise"), a=A, x=x, y=y)
@@ -118,7 +118,7 @@ def test_a_shared_tensor_read_on_the_host_equals_numpy(tmp_path, cache_dir):
         mode="float64",
         targets=("host",),
         cache_dir=cache_dir,
-        host_profile="native",
+        options={"host.profile": "native"},
     )
     i, j, k = (RNG.integers(0, e, 16).astype(np.int32) for e in SHAPE)
     y = np.zeros(16)
@@ -192,7 +192,7 @@ def _a_plane_run(tmp_path, cache_dir, a, y):
         mode="float64",
         targets=("host",),
         cache_dir=cache_dir,
-        host_profile="native",
+        options={"host.profile": "native"},
     )
     runtime.run(runtime.load(bundle.directory, "_plane_io"), a=a, y=y)
 
@@ -306,7 +306,7 @@ def _mixed_store(
 def _host_rows(tmp_path, cache_dir, kernel, name, **arrays):
     """Build ``kernel`` for the host and run it over the per-lane ``arrays``; the plane outputs are bound flat."""
     bundle = build_bundle(
-        [kernel], tmp_path, mode="float64", targets=("host",), cache_dir=cache_dir, host_profile="native"
+        [kernel], tmp_path, mode="float64", targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"}
     )
     runtime.run(runtime.load(bundle.directory, name), **arrays)
 

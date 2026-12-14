@@ -1,16 +1,11 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-# HAWK has a compiled half (`hawk._core`), the binding to the backend libraries, so the build backend
-# is scikit-build-core + nanobind, the same packaging the backend libraries' wheels use.
+# HAWK is pure Python: it reaches the compiled backend libraries only through the binding (`_aerie`) of the `raptor-backend`
+# wheel, so its own wheel is py3-none-any, built by setuptools; setuptools-scm gives the version.
 [build-system]
-requires = [
-    "scikit-build-core>=0.10",
-    "setuptools-scm>=8",
-    "nanobind>=3.1,<4",
-]
-build-backend = "_build_backend"
-backend-path = ["."]
+requires = ["setuptools>=77", "setuptools-scm>=8"]
+build-backend = "setuptools.build_meta"
 
 [project]
 # DIST name carries the family namespace (mirrors the sibling packages'
@@ -21,14 +16,11 @@ dynamic = ["version"]
 description = "HAWK — Hardware Agnostic Writing of Kernels: a Python DSL that writes GPU/CPU kernels and runs them through compiled backend libraries"
 readme = "README.md"
 requires-python = ">=3.12"
-license = { text = "Apache-2.0" }
-# Python versions match the cibuildwheel matrix release.yml actually builds
-# and the test-wheel job actually runs (cp312-cp315 plus free-threaded cp314t/cp315t; manylinux_2_28 x86_64 and aarch64, macOS arm64) —
-# never wider than what a real wheel ships. GPU/CUDA: hawk's own compiled
-# core is host-only (see wheel.packages below), but its purpose is writing
-# and running GPU kernels through the cuda backend library, the reason this classifier exists.
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+# One py3-none-any wheel serves every Python the classifiers list; the compiled halves are the backend wheels' own. GPU/CUDA: hawk's
+# purpose is writing and running GPU kernels through the cuda backend library, the reason that classifier exists.
 classifiers = [
-    "License :: OSI Approved :: Apache Software License",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
@@ -68,41 +60,18 @@ cuda12 = ["raptor-backend-cuda>=0.8.0.dev0,<0.9", "cuda-bindings>=12.6,<13", "nv
 cuda13 = ["raptor-backend-cuda>=0.8.0.dev0,<0.9", "cuda-bindings>=13,<14", "nvidia-cuda-nvrtc>=13,<14", "nvidia-cuda-cccl>=13,<14",
           "nvidia-cufft>=12,<13", "nvidia-cublas>=13,<14"]
 
-# The compiled `hawk._core` is a nanobind extension, so a wheel is per-Python/ABI
-# (never py3-none-any). It is HOST-ONLY — no device kernels, no arch list, no nvcc
-# (the backend library launches the device artifact, HAWK never does) — so one plain
-# CMake build per Python version is the whole story.
-[tool.scikit-build]
-minimum-version = "build-system.requires"
-build-dir = "build/{wheel_tag}"
-wheel.packages = ["hawk"]
-cmake.version = ">=3.20"
-# Keep a dev build's in-tree extension out of the pure-python source collection;
-# the wheel's copy comes from the CMake install. .git_archival.txt stays out of the sdist: its
-# placeholders are only expanded by `git archive`, and unexpanded they make setuptools-scm warn
-# and ignore PKG-INFO's version.
-sdist.exclude = ["**/*.so", ".git_archival.txt"]
-# The header copy _build_backend.py makes; git-ignored, so listed.
-sdist.include = ["_sdist_include/**"]
-# LICENSE/NOTICE sit right next to this pyproject.toml (unlike the libraries', whose
-# Python packaging lives one directory below their repo root) -- scikit-build-core's
-# own glob (not PEP 639's project.license-files, which would force `license`
-# off the classic dict form the Apache classifier above still needs) copies
-# them into the wheel's dist-info/licenses/.
-wheel.license-files = ["LICENSE", "NOTICE"]
+[tool.setuptools.packages.find]
+include = ["hawk*"]
 
-# The version is the latest vX.Y.Z git tag (a PR build tags its checkout first); sdists carry it
-# in PKG-INFO. The wheel also carries it as hawk/_version.py, which hawk/__init__.py reads:
-# importing hawk to learn its version would run the self-check against a `_core` this very
-# build is producing, and importlib.metadata at import costs more than a module.
-[tool.scikit-build.metadata.version]
-provider = "scikit_build_core.metadata.setuptools_scm"
+[tool.setuptools.package-data]
+hawk = ["py.typed", "cmake/*.cmake"]
 
-[tool.setuptools_scm]   # setuptools-scm < 9 refuses a project without this section
-
-[[tool.scikit-build.generate]]
-path = "hawk/_version.py"
-template = 'version = "${version}"'
+# The version is the latest vX.Y.Z git tag (a PR build tags its checkout first); sdists carry it in PKG-INFO. The build also writes
+# it as hawk/_version.py, which hawk/__init__.py reads: importlib.metadata at import costs more than a module.
+# .git_archival.txt stays out of the sdist: its placeholders are only expanded by `git archive`, and unexpanded they make
+# setuptools-scm warn and ignore PKG-INFO's version.
+[tool.setuptools_scm]
+version_file = "hawk/_version.py"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

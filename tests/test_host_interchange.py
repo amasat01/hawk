@@ -150,10 +150,10 @@ def _stages(s0, h):
 
 def _error_ratio(s0, s8, err):
     """The mixed max-norm of the error."""
-    ratio = None
-    for d in range(6):
+    ratio = abs(err[0]) / (TOL + TOL * m.max(abs(s8[0]), abs(s0[0])))
+    for d in range(1, 6):
         r = abs(err[d]) / (TOL + TOL * m.max(abs(s8[d]), abs(s0[d])))
-        ratio = r if ratio is None else m.max(ratio, r)
+        ratio = m.max(ratio, r)
     return ratio
 
 
@@ -191,10 +191,10 @@ def shapes(tmp_path_factory):
     return {
         "interchanged": build_bundle(kernels, tmp_path_factory.mktemp("ic_on"),
                                      targets=("host",), cache_dir=cache,
-                                     defines=INTERCHANGED, host_profile=EXACT),
+                                     defines=INTERCHANGED, options={"host.profile": EXACT}),
         "plain": build_bundle(kernels, tmp_path_factory.mktemp("ic_off"),
                               targets=("host",), cache_dir=cache, defines=PLAIN,
-                              host_profile=EXACT),
+                              options={"host.profile": EXACT}),
     }
 
 
@@ -379,7 +379,7 @@ def test_a_loop_beside_the_fused_loop_interchanges_both_byte_identically(
     cache = str(tmp_path_factory.mktemp("head_loop_cache"))
     built = {shape: build_bundle([head_loop], tmp_path_factory.mktemp(shape),
                                  targets=("host",), cache_dir=cache, defines=defines,
-                                 host_profile=EXACT)
+                                 options={"host.profile": EXACT})
              for shape, defines in (("interchanged", INTERCHANGED), ("plain", PLAIN))}
     rng = np.random.default_rng([20261013, n])
     planes = {"x": rng.uniform(-1, 1, n), "nstop": rng.integers(1, 200, n).astype(float),
@@ -449,7 +449,7 @@ def test_compaction_runs_fewer_lane_trips_with_the_same_bytes(tmp_path, monkeypa
     runs = {}
     for tag, edit in (("compact", _counting), ("identity", lambda text: _counting(identity(text)))):
         built = build_planted(monkeypatch, [kernel], tmp_path / tag, edit, cache_dir=str(tmp_path / f"cache_{tag}"),
-                              defines=INTERCHANGED, host_profile=profile)
+                              defines=INTERCHANGED, options={"host.profile": profile})
         runs[tag] = _trips(built, kernel.name, planes, (4,) * 40)
     _assert_same_bytes(runs["compact"][0], runs["identity"][0])
     assert runs["compact"][0][-1]["terminated"].all()
@@ -477,7 +477,7 @@ def test_packing_runs_fewer_lane_trips_with_the_same_bytes(tmp_path, monkeypatch
     runs = {}
     for tag, edit in (("sorted", _counting), ("plain", lambda text: _counting(plain(text)))):
         built = build_planted(monkeypatch, [kernel], tmp_path / tag, edit, cache_dir=str(tmp_path / f"cache_{tag}"),
-                              defines=INTERCHANGED, host_profile=profile)
+                              defines=INTERCHANGED, options={"host.profile": profile})
         runs[tag] = _trips(built, kernel.name, planes, (1,) * 8)
     _assert_same_bytes(runs["sorted"][0], runs["plain"][0])
     last = runs["sorted"][0][-1]

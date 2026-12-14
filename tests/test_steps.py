@@ -283,7 +283,7 @@ def bundles(tmp_path_factory, cache_dir):
         root / "steps",
         targets=("cuda", "host"),
         cache_dir=cache_dir,
-        host_profile="native",
+        options={"host.profile": "native"},
     )
 
 
@@ -296,7 +296,7 @@ def active_bundle(tmp_path_factory, cache_dir):
         root / "steps_active",
         targets=("cuda", "host"),
         cache_dir=cache_dir,
-        host_profile="native",
+        options={"host.profile": "native"},
     )
 
 

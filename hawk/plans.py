@@ -26,6 +26,7 @@ import threading
 from collections.abc import Mapping
 from dataclasses import dataclass, fields, is_dataclass, replace
 from pathlib import Path
+from types import MappingProxyType
 
 import _aerie
 import numpy as np
@@ -37,7 +38,7 @@ from .runtime import BoundPlan, LoadedKernel, load, through_door
 from .targets import TARGETS, host_target, runs_here
 from .trace.kernel import Kernel, resolve_dispatch
 
-__all__ = ["DeviceKernel", "DeviceProps", "HostSerial", "HostTeam", "BufferRefused", "Partition", "Plan", "Requirements", "asarray", "banded_pack", "banded_unpack", "deploy", "device_props", "empty", "host_threads", "import_buffer", "pinned", "plan",
+__all__ = ["DeviceKernel", "HostSerial", "HostTeam", "BufferRefused", "Partition", "Plan", "Requirements", "asarray", "banded_pack", "banded_unpack", "deploy", "device_props", "empty", "host_threads", "import_buffer", "pinned", "plan",
            "set_host_threads", "synchronize", "to_numpy", "zeros"]
 
 
@@ -183,7 +184,15 @@ class Plan:
         planes bind to that pattern's twin, compact. The checks are those of :meth:`~hawk.runtime.LoadedKernel.arguments`
         (``keep``, ``outputs`` and ``running`` as there); ``span=(base, count)`` launches over part of the range.
         """
-        planes = expand_records(self.kernel.declared, planes, self.kernel.sidecar.get("kernel", "?"))
+        name = self.kernel.sidecar.get("kernel", "?")
+        planes = expand_records(self.kernel.declared, planes, name)
+        if outputs and not running:               # a plane made here starts at zero: not one the kernel reads first
+            # (a runner's state planes, bound ``running``, are the runner's to start)
+            prior = [m["name"] for m in self.kernel.declared.get("mutables") or ()
+                     if m.get("prior") and m["name"] not in planes]
+            if prior:
+                raise HawkError(f"{name}(): {prior[0]!r} is updated from its previous value, so it needs an initial "
+                                f"value: pass {prior[0]}=...")
         recorder = graph_builder.current()
         if recorder is not None and recorder.reverse and self._reversible() is not self:
             return self._reversible().bound(planes, n_samples=n_samples, layout=layout, keep=keep, outputs=outputs,
@@ -278,7 +287,8 @@ class Plan:
         every output by name.
 
         An output the caller leaves out is made, zeroed, in the shape and dtype the kernel declares (a plane whose length only
-        the caller knows is refused: bind it); an output the caller binds is written in place and returned as given.
+        the caller knows is refused: bind it; so is an in-out plane the kernel reads before it writes, which needs its initial
+        value); an output the caller binds is written in place and returned as given.
         Other arguments as in :meth:`bind`; :func:`hawk.to_numpy` of the result gives NumPy arrays.
         """
         if not self.kernel.output_names():
@@ -317,10 +327,6 @@ class Plan:
         if twice:
             raise HawkError(f"{kernel.name}(): argument {twice[0]!r} is given both by position and by name")
         planes = {**given, **kwargs}
-        prior = [m["name"] for m in self.kernel.declared.get("mutables") or () if m.get("prior") and m["name"] not in planes]
-        if prior:
-            raise HawkError(f"{kernel.name}(): {prior[0]!r} is updated from its previous value, so it needs an initial "
-                            f"value: pass {prior[0]}=...")
         return planes
 
 
@@ -565,42 +571,14 @@ def _device_target(device: str, where: str) -> tuple:
     return served, int(ordinal or 0)
 
 
-@dataclass(frozen=True)
-class DeviceProps:
-    """What the device library states of one device, member by member as its door gives them: the raw properties and the
-    peaks and ridge points the library derives from them. Nothing here is computed by hawk."""
-
-    name: str
-    cc_major: int
-    cc_minor: int
-    sm_count: int
-    clock_rate_khz: int
-    memory_clock_rate_khz: int
-    memory_bus_width_bits: int
-    shared_mem_per_block: int
-    shared_mem_per_sm: int
-    regs_per_block: int
-    regs_per_sm: int
-    warp_size: int
-    peak_bytes_per_s: float
-    peak_flops_sp: float
-    peak_flops_dp: float
-    fp64_ratio: float
-    ridge_flops_per_byte_sp: float
-    ridge_flops_per_byte_dp: float
-
-    def ridge_flops_per_byte(self, dtype: str) -> float:
-        """The flops per byte the device balances at for ``dtype``: the library's single-precision figure for ``"float32"``,
-        its double-precision figure otherwise."""
-        return self.ridge_flops_per_byte_sp if dtype == "float32" else self.ridge_flops_per_byte_dp
-
-
-def device_props(device: str) -> DeviceProps:
+def device_props(device: str) -> Mapping:
     """The properties of ``device``, ``"<target>:<ordinal>"`` of a device target (the form :func:`asarray` takes), as the
-    device library's door states them. A device the library does not see is refused by its reason."""
+    device library's door states them: a read-only mapping of exactly the members the door answers (the raw properties and the
+    peaks and ridge points the library derives from them), whatever the library names them. hawk adds, renames and computes
+    nothing. A device the library does not see is refused by its reason."""
     served, ordinal = _device_target(device, "hawk.device_props")
     door = through_door(_place.open_door, served.id, ordinal)
-    return DeviceProps(**through_door(door.device_props, ordinal))
+    return MappingProxyType(through_door(door.device_props, ordinal))
 
 
 def host_threads() -> int:

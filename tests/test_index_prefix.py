@@ -47,16 +47,16 @@ def built(tmp_path_factory, cache_dir):
         pre = hawk.kernel(fn, kind=PRE)
         dense = hawk.kernel(fn)
         out[name] = (build_bundle([pre], root / f"{name}_pre", targets=("cuda", "host"), cache_dir=cache_dir,
-                                  host_profile="native", kind=PRE),
+                                  options={"host.profile": "native"}, kind=PRE),
                      build_bundle([dense], root / f"{name}_dense", targets=("cuda", "host"), cache_dir=cache_dir,
-                                  host_profile="native"), pre.name)
+                                  options={"host.profile": "native"}), pre.name)
     loss, plain = hawk.kernel(_loss, kind=PRE), hawk.kernel(_loss)
     grad = Kernel("loss_grad", vjp(loss, wrt=("x",)), {}, kind=PRE)
     dense = Kernel("loss_grad", vjp(plain, wrt=("x",)), {})
     out["grad"] = (build_bundle([loss, grad], root / "grad_pre", targets=("cuda", "host"), cache_dir=cache_dir,
-                                host_profile="native", kind=PRE),
+                                options={"host.profile": "native"}, kind=PRE),
                    build_bundle([plain, dense], root / "grad_dense", targets=("cuda", "host"), cache_dir=cache_dir,
-                                host_profile="native"), "loss_grad")
+                                options={"host.profile": "native"}), "loss_grad")
     return out
 
 

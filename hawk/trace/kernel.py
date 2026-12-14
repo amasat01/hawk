@@ -17,6 +17,7 @@ wire of that quantity at once.
 from __future__ import annotations
 
 import ast
+import functools
 import hashlib
 import inspect
 import sys
@@ -60,16 +61,6 @@ from .value import (
 _LEAF_KIND = {"plane_in": "vocab_read", "uniform": "uniform",
               "terminated": "terminated"}
 _SINK_FORMS = ("mutable", "wide_out")
-
-#: per-process AST-transform memo: the ``ast`` pass is a PURE function of
-#: the source and the declared sink/mutable sets, so retracing the SAME
-#: definition twice is pure waste. Keyed on ``id(fn.__code__)``, with a
-#: stored check (``co_code``/``co_firstlineno``/filename/sink-mutable sets)
-#: guarding against a LATER, unrelated code object reusing that id once the
-#: first is collected. A check miss is treated like an absent entry.
-_TRANSFORM_MEMO: dict[int, tuple] = {}
-_TRANSFORM_MEMO_LIMIT = 512
-
 
 class Kernel:
     """A traced kernel: its sink set, its canonical walk and its declarations."""
@@ -1132,6 +1123,35 @@ def _bind(name: str, plane: Plane | _ir.Quantity, broadcast: bool = False) -> An
     return Value(_ir.leaf(context, _LEAF_KIND[role], role, name, plane.ttype, sorted=plane.sorted))
 
 
+@functools.lru_cache(maxsize=512)
+def _rewrite(name: str, source: str, first: int, filename: str,
+             sink_names: frozenset[str], mutables: frozenset[str],
+             returns_value: bool | None, finishes: frozenset[str]) -> tuple[Any, bool, Any]:
+    """The ``ast`` pass on one definition: parse, rewrite, compile. A pure
+    function of exactly its arguments, so it is memoised on them: the source
+    text (which holds every constant, name, default expression and annotation
+    the rewrite reads), where it starts, its file name, and the sink, mutable
+    and return declarations. Nothing else of the function object enters the
+    rewrite (its closure cells, globals and default VALUES reach the body only
+    through the scope it is executed in), so a reloaded or edited definition
+    has a new key and never meets a stale entry. A refusal raises and is never
+    stored. Gives ``(code, whether it returns, the static return shape)``."""
+    tree = ast.parse(textwrap.dedent(source), filename=filename)
+    ast.increment_lineno(tree, first - 1)
+    fn_def = tree.body[0]
+    if not isinstance(fn_def, ast.FunctionDef):
+        raise HawkError(f"kernel {name!r}: only a `def` can be traced")
+    last = fn_def.body[-1]
+    returning = (returns_value if returns_value is not None else
+                 isinstance(last, ast.Return) and last.value is not None)
+    shape = (astpass.return_shape(last.value, filename)
+             if returning and isinstance(last, ast.Return) and last.value else None)
+    rewritten = astpass.transform(fn_def, filename, sink_names, mutables,
+                                  returning, finishes=finishes)
+    module = ast.Module(body=[rewritten], type_ignores=[])
+    return compile(module, filename, "exec"), returning, shape  # the author's body
+
+
 def _retrace(fn: Callable[..., None], scope: dict[str, Any],
              sink_names: frozenset[str],
              mutables: frozenset[str],
@@ -1144,32 +1164,10 @@ def _retrace(fn: Callable[..., None], scope: dict[str, Any],
     when its last statement is ``return <expr>``. Gives ``(function, whether
     it returns, the static shape of its return)``."""
     filename = inspect.getsourcefile(fn) or "<kernel>"
-    code = fn.__code__
-    check = (code.co_code, code.co_firstlineno, filename, sink_names, mutables,
-             returns_value, finishes)
-    cached = _TRANSFORM_MEMO.get(id(code))
-    if cached is not None and cached[0] == check:
-        compiled, returning, shape = cached[1:]
-    else:
-        source, first = _source_lines(fn)
-        tree = ast.parse(textwrap.dedent("".join(source)), filename=filename)
-        ast.increment_lineno(tree, first - 1)
-        fn_def = tree.body[0]
-        if not isinstance(fn_def, ast.FunctionDef):
-            raise HawkError(
-                f"kernel {fn.__name__!r}: only a `def` can be traced")
-        last = fn_def.body[-1]
-        returning = (returns_value if returns_value is not None else
-                     isinstance(last, ast.Return) and last.value is not None)
-        shape = (astpass.return_shape(last.value, filename)
-                 if returning and isinstance(last, ast.Return) and last.value else None)
-        rewritten = astpass.transform(fn_def, filename, sink_names, mutables,
-                                      returning, finishes=finishes)
-        module = ast.Module(body=[rewritten], type_ignores=[])
-        compiled = compile(module, filename, "exec")  # the author's body
-        if len(_TRANSFORM_MEMO) >= _TRANSFORM_MEMO_LIMIT:
-            _TRANSFORM_MEMO.clear()
-        _TRANSFORM_MEMO[id(code)] = (check, compiled, returning, shape)
+    source, first = _source_lines(fn)
+    compiled, returning, shape = _rewrite(
+        fn.__name__, "".join(source), first, filename, sink_names, mutables,
+        returns_value, finishes)
     helpers.install(scope)
     exec(compiled, scope)  # the author's rewritten body
     return scope[fn.__name__], returning, shape

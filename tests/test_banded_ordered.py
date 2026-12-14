@@ -56,15 +56,15 @@ def _partial_dtypes(bundle, name):
 @pytest.mark.parametrize("target", ["cuda"])
 @pytest.mark.parametrize("kernel", (ordered, add, scattered, colsum, colsum_compensated), ids=lambda k: k.name)
 def test_an_ordered_or_default_contract_reduction_builds_banded_on_the_ordered_stages_with_16_byte_partials(kernel, target, tmp_path):
-    banded = build_bundle([kernel], tmp_path / "banded", mode="banded", targets=(target,), host_profile="native")
+    banded = build_bundle([kernel], tmp_path / "banded", mode="banded", targets=(target,), options={"host.profile": "native"})
     assert "band_partial" in _partial_dtypes(banded, kernel.name)
-    f64 = build_bundle([kernel], tmp_path / "f64", mode="float64", targets=(target,), host_profile="native")
+    f64 = build_bundle([kernel], tmp_path / "f64", mode="float64", targets=(target,), options={"host.profile": "native"})
     assert "band_partial" not in _partial_dtypes(f64, kernel.name)
 
 
 @pytest.mark.parametrize("target", ["cuda"])
 def test_an_ordered_sum_over_a_leading_axis_builds_banded_on_the_ordered_stages_with_16_byte_partials(target, tmp_path):
-    banded = build_bundle([leading], tmp_path, mode="banded", targets=(target,), host_profile="native")
+    banded = build_bundle([leading], tmp_path, mode="banded", targets=(target,), options={"host.profile": "native"})
     assert "band_partial" in _partial_dtypes(banded, leading.name)
 
 
@@ -85,7 +85,7 @@ def test_a_column_sum_of_a_plane_read_has_no_copy_in_team_scratch_and_a_computed
     copy stage. A computed input is stored to its scratch plane first."""
     planes = {}
     for kernel in (colsum_plane, colsum_squares):
-        bundle = build_bundle([kernel], tmp_path / f"{mode}_{kernel.name}", mode=mode, targets=(target,), host_profile="native")
+        bundle = build_bundle([kernel], tmp_path / f"{mode}_{kernel.name}", mode=mode, targets=(target,), options={"host.profile": "native"})
         side = sidecar_of(bundle, kernel.name)
         planes[kernel.name] = (sorted(p for p in (side.get("team_planes") or {}) if p.endswith("_u")), len(side["stages"]))
     assert planes["colsum_plane"] == ([], 2)
@@ -136,7 +136,7 @@ def _launch_cells(kernel, target, tmp_path, planes, out, runs=3):
     """The cells of plane ``out`` after ``runs`` fresh launches of ``kernel`` through its plan, stages included."""
     import numpy as np
 
-    bundle = build_bundle([kernel], tmp_path / target, mode="banded", targets=(target,), host_profile="native")
+    bundle = build_bundle([kernel], tmp_path / target, mode="banded", targets=(target,), options={"host.profile": "native"})
     plan = hawk.plan(hawk.load(bundle.directory, kernel.name), hawk.DeviceKernel if target == "cuda" else hawk.HostTeam)
     cells = []
     for _ in range(runs):
@@ -242,7 +242,7 @@ def test_a_banded_scatter_is_the_same_cells_every_run_and_within_half_an_ulp_per
 def test_a_banded_default_column_sum_builds_the_block_stages_and_not_the_scatter_log(kernel, tmp_path):
     """A sum over lane axes is a block sum in a banded build, whatever its contract; a keyed scatter keeps the log."""
     steps = lambda k: {st["team"]["grid"] for st in sidecar_of(  # noqa: E731
-        build_bundle([k], tmp_path / f"{k.name}", mode="banded", targets=("cuda",), host_profile="native"), k.name)["stages"]
+        build_bundle([k], tmp_path / f"{k.name}", mode="banded", targets=("cuda",), options={"host.profile": "native"}), k.name)["stages"]
         if st.get("team")}
     assert steps(kernel) == {"keys"}
     assert "chunks" in steps(scattered)

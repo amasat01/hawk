@@ -11,7 +11,7 @@ units carry DISTINCT unit digests.
 `Select`'s (the same clamp every emitted strategy shares) — this file's first
 block is that arm's own unit check, single-sample, no compile; the numeric
 rows that follow build real artifacts and compare against a plain numpy
-reference on both the compiled HOST oracle (``hawk._core``) and the compiled
+reference on both the compiled HOST oracle (``hawk.runtime``) and the compiled
 DEVICE kernel (eagle's `DeviceKernel`).
 """
 

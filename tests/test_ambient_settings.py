@@ -52,14 +52,12 @@ def test_the_settings_validates_its_values():
         BuildSettings(emit_form="loud")
 
 
-@pytest.mark.parametrize("spelling", ["option", "keyword"])
-def test_the_literal_table_asked_by_either_spelling_reaches_the_device_text(spelling):
-    """``options={"cuda.literal_table": True}`` and ``literal_table=True`` both state the library's setting; the text then carries
-    the table of literals, and a build without it does not."""
+def test_the_literal_table_option_reaches_the_device_text():
+    """``options={"cuda.literal_table": True}`` states the library's setting; the text then carries the table of literals, and a
+    build without it does not."""
     from hawk.artifact import emit_source
 
-    asked = {"options": {"cuda.literal_table": True}} if spelling == "option" else {"literal_table": True}
-    with_table = emit_source(_kernel(), targets=("cuda",), **asked).sources["cuda"].text
+    with_table = emit_source(_kernel(), targets=("cuda",), options={"cuda.literal_table": True}).sources["cuda"].text
     without = emit_source(_kernel(), targets=("cuda",)).sources["cuda"].text
     assert with_table != without
 

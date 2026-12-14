@@ -173,7 +173,7 @@ def bundle(tmp_path_factory, cache_dir):
         tmp_path_factory.mktemp("group_vjp"),
         targets=("host",),
         cache_dir=cache_dir,
-        host_profile="native",
+        options={"host.profile": "native"},
     )
 
 
@@ -397,7 +397,7 @@ def share_bundle(tmp_path_factory, cache_dir):
         tmp_path_factory.mktemp("group_vjp_share"),
         targets=("host",),
         cache_dir=cache_dir,
-        host_profile="native",
+        options={"host.profile": "native"},
     )
 
 
@@ -414,7 +414,7 @@ def keyed_bundle(tmp_path_factory, cache_dir):
     """The reverse of the keyed kernel, built for the host in float64 beside the bundle that holds its primal (the two read
     and write across lanes in opposite ways, so they cannot share one bundle)."""
     root = tmp_path_factory.mktemp("group_vjp_keyed")
-    options = {"targets": ("host",), "cache_dir": cache_dir, "host_profile": "native"}
+    options = {"targets": ("host",), "cache_dir": cache_dir, "options": {"host.profile": "native"}}
     home = build_bundle([keyed_add], root / "primal", **options)
     return build_bundle(
         [_reverse(keyed_add)],
@@ -475,7 +475,7 @@ def blocked_bundle(tmp_path_factory, cache_dir):
         tmp_path_factory.mktemp("group_vjp_blocked"),
         targets=("host",),
         cache_dir=cache_dir,
-        host_profile="native",
+        options={"host.profile": "native"},
     )
 
 

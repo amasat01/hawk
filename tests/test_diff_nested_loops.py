@@ -273,7 +273,7 @@ def test_the_compiled_host_kernels_equal_the_twin(tmp_path_factory, cache_dir):
     fwd = jvp(carried_into_inner, wrt=("x", "g"))
     root = tmp_path_factory.mktemp("nested_loops")
     bundle = build_bundle([carried_into_inner, Kernel("nested_rev", rev), Kernel("nested_fwd", fwd)],
-                          root, targets=("host",), cache_dir=cache_dir, host_profile="native",
+                          root, targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"},
                           mode="float64")
     rng = np.random.default_rng(3)
     n = 16

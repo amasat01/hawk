@@ -132,6 +132,6 @@ def machine(target: str, *, options=None, opt_level: str = "") -> dict:
     from ..artifact.bundle import _machines, _user_options, default_cache_dir    # the artifact package imports this one: a cycle
 
     target = backends.target_id(target)
-    machine = _machines((target,), _user_options(options, False, None, "", ""), opt_level, default_cache_dir())[target]
+    machine = _machines((target,), _user_options(options), opt_level, default_cache_dir())[target]
     backends.serving(target).require_tools(machine)
     return machine["stated"]

@@ -90,7 +90,7 @@ def rng():
 
 def _artifact(kernel, root, cache_dir):
     bundle = build_bundle([kernel], pathlib.Path(root) / kernel.name, targets=("host",),
-                          cache_dir=cache_dir, host_profile="native")
+                          cache_dir=cache_dir, options={"host.profile": "native"})
     return rt.load(bundle.directory, kernel.name, sidecar_of(bundle, kernel.name)), bundle
 
 
@@ -283,7 +283,7 @@ FD_RTOL = 1e-6      # f64 central differences at h = 1e-6, away from a switch's 
 def _derived(primal, make, wrt, root, cache_dir):
     """The artifact of ``make(primal)`` for ``wrt``, the primal built beside it."""
     d = Kernel(primal.name + "_" + make.__name__, make(primal, wrt=(wrt,)))
-    kw = dict(targets=("host",), cache_dir=cache_dir, host_profile="native")
+    kw = dict(targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"})
     home = build_bundle([primal], pathlib.Path(root) / "primal", **kw)
     bundle = build_bundle([d], pathlib.Path(root) / d.name,
                           derivative={d.name: (primal.name, home.digest)}, **kw)

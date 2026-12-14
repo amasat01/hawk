@@ -48,7 +48,7 @@ def _want(n):
 def host(tmp_path, cache_dir):
     def load(kernel):
         bundle = build_bundle([kernel], pathlib.Path(tmp_path) / kernel.name, targets=("host",),
-                              cache_dir=cache_dir, host_profile="native")
+                              cache_dir=cache_dir, options={"host.profile": "native"})
         return rt.load(bundle.directory, kernel.name, sidecar_of(bundle, kernel.name))
     return load
 

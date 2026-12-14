@@ -94,7 +94,7 @@ def _bundle(tmp_path, cache_dir):
         mode="float64",
         targets=("host",),
         cache_dir=cache_dir,
-        host_profile="native",
+        options={"host.profile": "native"},
     )
 
 
@@ -186,7 +186,7 @@ def _spread_bundle(tmp_path, cache_dir):
         mode="float64",
         targets=("host",),
         cache_dir=cache_dir,
-        host_profile="native",
+        options={"host.profile": "native"},
     )
 
 

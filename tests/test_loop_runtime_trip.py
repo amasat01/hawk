@@ -79,7 +79,7 @@ def test_the_jvp_of_a_loop_without_max_builds_and_matches_central_differences(tm
     """The evaluator would walk the int range; the compiled loop runs the count."""
     tangent = Kernel("powers_jvp", jvp(powers_open, wrt=("x",)), {})
     bundle = build_bundle([powers_open, tangent], tmp_path, targets=("host",), cache_dir=cache_dir,
-                          host_profile="native", derivative={"powers_jvp": "powers_open"})
+                          options={"host.profile": "native"}, derivative={"powers_jvp": "powers_open"})
     run = rt.load(bundle.directory, "powers_jvp", sidecar_of(bundle, "powers_jvp"))
     counts = np.array([0, 3, 9, 40], dtype=np.int32)
     x, v = np.full(4, 0.7), np.ones(4)
@@ -137,7 +137,7 @@ def test_the_bound_must_be_an_index_and_max_a_compile_time_int():
 def reverse_bundle(tmp_path_factory, cache_dir):
     adjoint = Kernel("powers_vjp", vjp(powers, wrt=("x",)), {})
     return build_bundle([powers, adjoint], tmp_path_factory.mktemp("rev"), targets=("cuda", "host"),
-                        cache_dir=cache_dir, host_profile="native",
+                        cache_dir=cache_dir, options={"host.profile": "native"},
                         derivative={"powers_vjp": "powers"})
 
 

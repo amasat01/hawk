@@ -291,7 +291,7 @@ class Rig:
 
     def _bundle(self, case, mode, key):
         dt = np.float32 if mode == "float32" else np.float64
-        kw = dict(targets=("host",), cache_dir=self.cache_dir, host_profile="native", mode=mode)
+        kw = dict(targets=("host",), cache_dir=self.cache_dir, options={"host.profile": "native"}, mode=mode)
         home = build_bundle([case.P], self.root / f"{key}_{mode}" / "p", **kw)
         arts = {"p": rt.load(home.directory, case.P.name, sidecar_of(home, case.P.name))}
         for tag, make in (("jvp", jvp), ("vjp", vjp)):
@@ -544,7 +544,7 @@ def test_a_gradient_plane_smaller_than_its_lookup_plane_is_refused_before_launch
     from hawk import runtime as rt
     from hawk.artifact import build_bundle
 
-    kw = dict(targets=("host",), cache_dir=cache_dir, host_profile="native")
+    kw = dict(targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"})
     home = build_bundle([node_gather], tmp_path / "p", **kw)
     derived = Kernel("ng_vjp", vjp(node_gather, wrt=("x", "w"), primal_unit=home.digest))
     bundle = build_bundle([derived], tmp_path / "d", **kw)
@@ -559,7 +559,7 @@ def test_a_gradient_plane_smaller_than_its_lookup_plane_is_refused_before_launch
 def test_the_jvp_of_a_compensated_scatter_owns_its_companion(tmp_path, cache_dir):
     from hawk.artifact import build_bundle
 
-    kw = dict(targets=("host",), cache_dir=cache_dir, host_profile="native")
+    kw = dict(targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"})
     home = build_bundle([keyed_sum_c], tmp_path / "p", **kw)
     derived = Kernel("kc_jvp", jvp(keyed_sum_c, wrt=("x",), primal_unit=home.digest))
     assert derived.walk.companions == {"dot_tb_c": "dot_tb"}

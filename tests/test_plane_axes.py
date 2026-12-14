@@ -446,3 +446,62 @@ def test_a_vector_read_from_a_plane_with_two_axes_equals_numpy_on_the_device(tmp
     cp.cuda.Device().synchronize()
     for lane in range(lanes):
         np.testing.assert_array_equal(out.get()[:, lane], _vector_expected(FIELD, list(where[lane]), edge))
+
+
+# ---- the host rows above that read a vector from a lookup plane, on a card ----------------------------------------
+
+
+def _read_on_the_card(tmp_path, cache_dir, kernel, **planes):
+    """The output ``y`` of ``kernel`` launched on the card over ``planes`` (NumPy arrays, copied to the card), read back."""
+    import cupy as cp
+    from conftest import _launch
+
+    from hawk.artifact import build_bundle
+
+    bundle = build_bundle([kernel], tmp_path, targets=("cuda", "host"), cache_dir=cache_dir)
+    held = {name: cp.asarray(values) for name, values in planes.items()}
+    _launch(bundle, kernel.name, "cuda", held).launch()
+    cp.cuda.Device().synchronize()
+    return held["y"].get()
+
+
+@pytest.mark.gpu
+def test_a_declared_table_of_vectors_is_read_at_two_indices_on_the_device(tmp_path, cache_dir):
+    """Oracle: ``_vector_expected`` under ``clamp``, doubled by the kernel."""
+    lanes = 30
+    where = np.array([_draw(FIELD.shape[1:], "clamp") for _ in range(lanes)], dtype=np.int32)
+    out = _read_on_the_card(tmp_path, cache_dir, _declared_vector_read, p=FIELD, i=where[:, 0].copy(),
+                            k=where[:, 1].copy(), y=np.zeros((3, lanes)))
+    for lane in range(lanes):
+        np.testing.assert_allclose(out[:, lane], 2.0 * _vector_expected(FIELD, list(where[lane]), "clamp"), rtol=1e-14)
+
+
+@pytest.mark.gpu
+def test_a_zero_edge_read_of_another_lanes_vector_equals_numpy_on_the_device(tmp_path, cache_dir):
+    """Oracle: the column of the table at the index, zeros outside it."""
+    plane = _ir.leaf(CTX, "vocab_read", "plane_in", "p", VALUE)
+    (i,) = _index_leaves(1)
+    read = _ir.make_node("At", VALUE, [plane, i], edge="zero")
+    sinks = (_ir.make_node("Assign", VALUE, [read], name="y"),)
+    table = RNG.normal(size=(3, 13))
+    where = np.arange(-3, 10, dtype=np.int64)
+    out = _read_on_the_card(tmp_path, cache_dir, hawk.Kernel("zero_flat", sinks), p=table, i0=where,
+                            y=np.zeros((3, len(where))))
+    want = np.array([table[:, w] if 0 <= w < 13 else np.zeros(3) for w in where]).T
+    np.testing.assert_array_equal(out, want)
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("edge", ("clamp", "zero", "unchecked"))
+def test_a_flat_lookup_of_vectors_is_read_at_a_traced_index_on_the_device_under_each_edge_rule(tmp_path, cache_dir, edge):
+    """Oracle: ``_flat_expected``, the NumPy indexing of the one runtime axis under the edge rule."""
+    table = RNG.normal(size=(3, 9))
+    plane = _ir.leaf(CTX, "table_read", "lookup", "p", VALUE)
+    (i,) = _index_leaves(1)
+    read = _ir.make_node("At", VALUE, [plane, i], edge=edge)
+    sinks = (_ir.make_node("Assign", VALUE, [read], name="y"),)
+    where = np.array([_draw((9,), edge)[0] for _ in range(30)], dtype=np.int64)
+    out = _read_on_the_card(tmp_path, cache_dir, hawk.Kernel(f"flat_{edge}", sinks), p=table, i0=where,
+                            y=np.zeros((3, len(where))))
+    for lane, w in enumerate(where):
+        np.testing.assert_array_equal(out[:, lane], _flat_expected(table, int(w), edge))

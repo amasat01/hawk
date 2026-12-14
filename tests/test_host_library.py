@@ -19,12 +19,13 @@ from __future__ import annotations
 import ctypes
 import shutil
 
+import _aerie
 import _deployable as D
 import pytest
 from conftest import sidecar_of
 
 import hawk
-from hawk import _core, _ir
+from hawk import _ir
 from hawk.artifact import build, build_bundle, describe, emit_source
 from hawk.errors import HawkError
 
@@ -82,7 +83,7 @@ def test_a_unit_library_of_the_previous_release_line_is_refused_naming_the_file_
     build(D.axpb, tmp_path, targets=("host",), cache_dir=cache_dir)
     unit = tmp_path / "axpb.so"
     unit.unlink()
-    shutil.copyfile(_core.__file__, unit)
+    shutil.copyfile(_aerie.__file__, unit)
     with pytest.raises(HawkError, match=rf"the unit library '{unit}' lacks eg_unit_library_meta: it was built by an earlier release; build it again with this release"):
         hawk.load(tmp_path, "axpb")
 
@@ -214,9 +215,8 @@ def test_the_index_width_a_host_library_exports_is_the_width_its_units_were_comp
     # the sidecar states the same width, by the library, so no reader opens the binary
     assert sidecar_of(narrow, "fraction")["index_bytes"] == 4
     assert sidecar_of(wide, "fraction")["index_bytes"] == 8
-    assert describe([D.fraction], targets=("host",))["fraction"]["index_bytes"] == 4
-    # a device-only description states it too: the device library states it from its own embedded header, with every tool hidden
-    assert describe([D.fraction], targets=("cuda",))["fraction"]["index_bytes"] == 4
+    # only a build states the width: a description is made before any build and leaves it out
+    assert "index_bytes" not in describe([D.fraction], targets=("host",))["fraction"]
 
 
 

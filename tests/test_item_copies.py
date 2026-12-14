@@ -145,7 +145,7 @@ def host(tmp_path_factory, cache_dir):
     kernels = (_held, _held_free, _after, _static, _looped, _matrix, _scaled, _chain, _unary, _plain, _derived,
                _JVP, _VJP, _held512, _free512)
     b = build_bundle(list(kernels), root, targets=("host",), cache_dir=cache_dir,
-                     host_profile="native", mode="float64")
+                     options={"host.profile": "native"}, mode="float64")
     return lambda kernel: rt.load(b.directory, kernel.name, sidecar_of(b, kernel.name))
 
 

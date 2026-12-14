@@ -8,7 +8,7 @@ kernel is run three ways and the three are compared under the table — three
 DISTINCT comparisons, only one of them bit-exact:
 
 * ``eagle.exec.HostTeam`` (whole, and over k partitions) against
-  ``hawk._core``'s serial run — **BIT-identical**. Both arms execute the SAME
+  the serial run of ``hawk.runtime`` — **BIT-identical**. Both arms execute the SAME
   compiled host object on the SAME bytes; the only difference is how many times
   eagle calls it and with which triple. A single bit of difference here is a
   body that read ``count`` where it should have read ``nSamples``, or a
@@ -25,9 +25,9 @@ eagle's own rank bed states, restated here rather than imported so the two beds
 cannot silently diverge, and NOT widened to whatever the first run happened to
 show. A band fitted to an observation is a description nothing maintains.
 
-WHY THE ORACLE IS THE ONE THAT RUNS SERIALLY. ``hawk._core.HostEntry.run``
+WHY THE ORACLE IS THE ONE THAT RUNS SERIALLY. ``hawk.runtime.run`` on the whole range
 issues ONE call over ``[0, n)`` with the true ``nSamples``: no tiles, no
-threads, no schedule (audited by row). eagle's ``HostTeam`` is the
+threads, no schedule. eagle's ``HostTeam`` is the
 structure — it tiles — and ``DeviceKernel`` is another. Comparing a structure
 against itself certifies nothing, which is why the reference arm is the one that
 has no structure at all.
@@ -121,7 +121,7 @@ def _assert_banded(got, want, scalar_type: str, what: str) -> None:
 
 def _oracle_run(bundle, kernel, kw):
     """The reference arm: one serial call over the whole range through
-    ``hawk._core``."""
+    ``hawk.runtime``."""
     return O.run(bundle.directory, kernel, N, sidecar_of(bundle, kernel), **kw)
 
 
@@ -204,7 +204,7 @@ def test_the_comparison_can_detect_a_body_that_is_not_partition_invariant(built,
     Whole-view the plant AGREES (one partition's count IS the total), which is what makes it the right plant: it is
     invisible to any check that only ever runs the whole view."""
     planted = build_planted(monkeypatch, [D.fraction], tmp_path / "planted", count_reading, cache_dir=cache_dir,
-                            host_profile="native")
+                            options={"host.profile": "native"})
     kw = {"x": D.plane(N, w=1)[0]}
     oracle = _oracle_run(planted, "fraction", kw)
     _assert_bit_identical(_host_plan(planted, "fraction", kw, 1), oracle, "the plant, whole-view")
@@ -246,7 +246,7 @@ def test_a_partition_writes_its_window_alone_on_the_host(name, mode, tmp_path, c
     n, base, count = 8, 2, 3
     kernel = {"drag": KK.drag, "scatter": D.scatter}[name]
     bundle = build_bundle([kernel], tmp_path / name, mode=mode, targets=("host",),
-                          host_profile="native", cache_dir=cache_dir)
+                          options={"host.profile": "native"}, cache_dir=cache_dir)
     real = np.float64 if mode == "float64" else np.float32
     rng = np.random.default_rng(20261016)
     loaded = O.load(bundle.directory, name, sidecar_of(bundle, name))

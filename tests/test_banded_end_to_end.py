@@ -47,7 +47,7 @@ def _run_kernel(kernel, inputs: dict, mode: str, target: str, tmp_path) -> tuple
     """``kernel`` (one ``out`` plane after its inputs) built in ``mode`` and run on ``target`` over ``inputs``."""
     from hawk.artifact import build_bundle
 
-    bundle = build_bundle([kernel], tmp_path / f"{mode}_{target}", mode=mode, targets=(target,), host_profile="native")
+    bundle = build_bundle([kernel], tmp_path / f"{mode}_{target}", mode=mode, targets=(target,), options={"host.profile": "native"})
     planes = {k: hawk.asarray(v) for k, v in {**inputs, "out": np.zeros(N)}.items()}
     if mode == "banded":
         planes = {k: hawk.banded_pack(v) for k, v in planes.items()}

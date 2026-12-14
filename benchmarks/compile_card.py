@@ -56,13 +56,6 @@ def _use_tree(tree: str | None) -> None:
                         and "editable" not in type(f).__name__.lower()]
     sys.path.insert(0, tree)
     _TESTS = pathlib.Path(tree) / "tests"
-    import glob
-    import site
-    for so in glob.glob(os.path.join(site.getsitepackages()[0], "hawk", "_core*.so")):
-        dst = pathlib.Path(tree) / "hawk" / pathlib.Path(so).name
-        if not dst.exists():
-            import shutil
-            shutil.copy(so, dst)
 
 
 def child(args) -> None:

@@ -234,11 +234,11 @@ def test_auto_segmented_runs_unfused(tmp_path, cache_dir):
     # exact profile: the unit and the switch step contract no multiply-add
     # differently, so they agree bit for bit
     bundle = build_bundle([split], tmp_path / "split", targets=("host",),
-                          cache_dir=cache_dir, host_profile="native")
+                          cache_dir=cache_dir, options={"host.profile": "native"})
     ref_bundle = build_bundle([ref.__class__("walker_ref", ref.sinks, ref.planes,
                                              kind=ref.kind)],
                               tmp_path / "ref", targets=("host",), cache_dir=cache_dir,
-                              host_profile="native")
+                              options={"host.profile": "native"})
     names = {a.name for a in bundle.artifacts}
     assert {f"walker__k{j}" for j in range(K)} <= names
     rng = np.random.default_rng(13)

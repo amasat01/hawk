@@ -55,7 +55,7 @@ def loaded(tmp_path_factory, cache_dir):
     for mode, dtype in (("float64", np.float64), ("float32", np.float32)):
         for name, k in KERNELS.items():
             bundle = build_bundle([k], pathlib.Path(root) / f"{name}_{mode}", targets=("host",),
-                                  cache_dir=cache_dir, host_profile="native", mode=mode)
+                                  cache_dir=cache_dir, options={"host.profile": "native"}, mode=mode)
             out[name, dtype] = (bundle, k)
     return out
 

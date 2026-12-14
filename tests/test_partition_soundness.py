@@ -264,7 +264,7 @@ def test_the_invariance_comparison_can_fail(built, tmp_path, cache_dir, monkeypa
     sidecar = sidecar_of(built["fraction"], "fraction")
     assert sidecar["exec_access"] == "sample_local"
     planted = build_planted(monkeypatch, [D.fraction], tmp_path / "planted", count_reading, cache_dir=cache_dir,
-                            host_profile="native")
+                            options={"host.profile": "native"})
     assert sidecar_of(planted, "fraction")["exec_access"] == "sample_local"
     kw = {"x": D.plane(N, w=1)[0]}
     loaded = hawk.load(planted.directory, "fraction")

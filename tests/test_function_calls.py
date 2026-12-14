@@ -119,7 +119,7 @@ def _run_built(kernel, directory, cache_dir, profile, x, y):
         directory,
         targets=("host",),
         cache_dir=cache_dir,
-        host_profile=profile,
+        options={"host.profile": profile} if profile else None,
     )
     out = np.zeros_like(x)
     bound = hawk.plan(hawk.load(bundle.directory, kernel.name)).bind(x=x, y=y, out=out)

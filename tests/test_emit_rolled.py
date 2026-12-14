@@ -75,7 +75,7 @@ def build(tmp_path_factory, cache_dir):
 
     def make_(kernel, targets=("host",)):
         bundle = build_bundle([kernel], pathlib.Path(root) / kernel.name, targets=targets,
-                              cache_dir=cache_dir, host_profile="native", mode="float64")
+                              cache_dir=cache_dir, options={"host.profile": "native"}, mode="float64")
         return bundle, (rt.load(bundle.directory, kernel.name, sidecar_of(bundle, kernel.name))
                         if "host" in targets else None)
     return make_

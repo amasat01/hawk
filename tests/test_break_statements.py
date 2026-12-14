@@ -228,7 +228,7 @@ KERNELS = [ignite, ignite_hand, trips, trips_hand, vec_exit, vec_exit_hand,
 @pytest.fixture(scope="module")
 def bundle(tmp_path_factory, cache_dir):
     root = tmp_path_factory.mktemp("break_statements")
-    return build_bundle(KERNELS, root, targets=("cuda", "host"), host_profile="native",
+    return build_bundle(KERNELS, root, targets=("cuda", "host"), options={"host.profile": "native"},
                         cache_dir=cache_dir)
 
 

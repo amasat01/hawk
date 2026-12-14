@@ -99,7 +99,7 @@ def bundle(request, tmp_path_factory, cache_dir):
     kernels = [k for fam in FAMILIES.values() for k in fam.values()]
     return request.param, build_bundle(
         kernels, tmp_path_factory.mktemp("loops_" + request.param), mode=request.param,
-        targets=("cuda", "host"), cache_dir=cache_dir, host_profile="native")
+        targets=("cuda", "host"), cache_dir=cache_dir, options={"host.profile": "native"})
 
 
 TARGETS = ["host", pytest.param("cuda", marks=pytest.mark.gpu)]

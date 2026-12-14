@@ -41,16 +41,16 @@ def add_sq(key: Index, x: Scalar, acc: Mutable[Scalar]):
 def bundles(tmp_path_factory, cache_dir):
     root = tmp_path_factory.mktemp("scatter_ordered")
     out = {"add": build_bundle([add], root / "add", targets=("cuda", "host"), cache_dir=cache_dir,
-                               host_profile="native")}
+                               options={"host.profile": "native"})}
     sq = build_bundle([add_sq], root / "sq", targets=("cuda", "host"), cache_dir=cache_dir,
-                      host_profile="native")
+                      options={"host.profile": "native"})
     back = vjp(add_sq, wrt=("x",), primal_unit=sq.digest)
     from hawk import Kernel
 
     grad = Kernel("add_sq_grad", back)
     out["sq"] = sq
     out["grad"] = build_bundle([grad], root / "grad", targets=("cuda", "host"), cache_dir=cache_dir,
-                               host_profile="native")
+                               options={"host.profile": "native"})
     return out
 
 
@@ -235,7 +235,7 @@ def more(tmp_path_factory, cache_dir):
                "add_grid": add_grid, "add_vec_grid": add_vec_grid,
                "add_loop": add_loop, "add_two": add_two, "_add_set": hawk.kernel(_add_set, kind=SET)}
     return {n: build_bundle([k], root / n, targets=("cuda", "host"), cache_dir=cache_dir,
-                            host_profile="native") for n, k in kernels.items()}
+                            options={"host.profile": "native"}) for n, k in kernels.items()}
 
 
 def _bits(runs):
@@ -412,7 +412,7 @@ def test_nested_and_stepped_loops_are_unrolled_adds_in_program_order(bundles_loo
 @pytest.fixture(scope="module")
 def bundles_loops(tmp_path_factory, cache_dir):
     root = tmp_path_factory.mktemp("scatter_ordered_loops")
-    return {n: build_bundle([k], root / n, targets=("cuda", "host"), cache_dir=cache_dir, host_profile="native")
+    return {n: build_bundle([k], root / n, targets=("cuda", "host"), cache_dir=cache_dir, options={"host.profile": "native"})
             for n, k in (("add_nested", add_nested), ("add_step", add_step))}
 
 

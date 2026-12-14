@@ -112,7 +112,7 @@ def _built(dimension, filter_, edge, directory, cache_dir):
         directory,
         targets=("cuda", "host"),
         cache_dir=cache_dir,
-        host_profile="native",
+        options={"host.profile": "native"},
     )
 
 
@@ -161,7 +161,7 @@ def test_a_table_of_vectors_is_sampled_component_by_component(tmp_path, cache_di
     """Reference: ``np.interp`` of each component over the cell numbers (it holds the end elements beyond them)."""
     from hawk import runtime as rt
 
-    bundle = build_bundle([vector_sampler], tmp_path, cache_dir=cache_dir, targets=("host",), host_profile="native")
+    bundle = build_bundle([vector_sampler], tmp_path, cache_dir=cache_dir, targets=("host",), options={"host.profile": "native"})
     table = np.random.default_rng(4).uniform(-2, 2, (3, 6))
     x = np.array([-1.5, 0.0, 0.5, 2.25, 5.0, 7.5])
     y = np.zeros((3, len(x)))
@@ -191,12 +191,12 @@ def _away_from_cells(dimension, seed=11):
 
 def _derivative_bundles(dimension, edge, tmp_path, cache_dir, filter_="linear"):
     primal = _sampler(dimension, filter_, edge)
-    built = build_bundle([primal], tmp_path / "p", cache_dir=cache_dir, targets=("host",), host_profile="native")
+    built = build_bundle([primal], tmp_path / "p", cache_dir=cache_dir, targets=("host",), options={"host.profile": "native"})
     forward = Kernel("fwd", hawk.diff.jvp(primal, primal_unit=built.digest))
     reverse = Kernel("rev", hawk.diff.vjp(primal, primal_unit=built.digest))
     return {
-        "fwd": build_bundle([forward], tmp_path / "f", cache_dir=cache_dir, targets=("host",), host_profile="native"),
-        "rev": build_bundle([reverse], tmp_path / "r", cache_dir=cache_dir, targets=("host",), host_profile="native"),
+        "fwd": build_bundle([forward], tmp_path / "f", cache_dir=cache_dir, targets=("host",), options={"host.profile": "native"}),
+        "rev": build_bundle([reverse], tmp_path / "r", cache_dir=cache_dir, targets=("host",), options={"host.profile": "native"}),
     }
 
 

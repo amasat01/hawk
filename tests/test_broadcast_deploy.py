@@ -241,7 +241,7 @@ def _loaded_plan(tmp_path_factory, cache_dir):
     from hawk.artifact import build_bundle
 
     bundle = build_bundle([daffine], pathlib.Path(tmp_path_factory.mktemp("bd_art")) / "affine",
-                          targets=("host",), cache_dir=cache_dir, host_profile="native")
+                          targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"})
     return rt.load(bundle.directory, "daffine", sidecar_of(bundle, "daffine"))
 
 

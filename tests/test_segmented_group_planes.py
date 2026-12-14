@@ -38,7 +38,7 @@ def test_a_segmented_group_runs_without_the_scratch_plane_of_its_sweep(name, mod
     entry, real = W.CORPUS[name], np.float32 if mode == "float32" else np.float64
     n = 4096
     seg, units = W.segmented_units(entry.kernel)
-    bundle = build_bundle([seg], tmp_path, mode=mode, targets=("host",), cache_dir=cache_dir, host_profile="native")
+    bundle = build_bundle([seg], tmp_path, mode=mode, targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"})
     kernel = hawk.load(bundle.directory, units[0])
     assert not [plane for _, plane in kernel.bind_spec if plane.startswith("hwd")], "a member's scratch is no slot of the group"
     planes = entry.planes(np.random.default_rng(7), real, n, True)

@@ -81,7 +81,7 @@ def test_the_ordered_sum_over_the_trailing_axis_and_the_other_policies_over_a_le
             mode="float64",
             targets=(target,),
             cache_dir=cache_dir,
-            host_profile="native",
+            options={"host.profile": "native"},
         )
 
     x = np.random.default_rng(7).uniform(-2.0, 2.0, A * B)
@@ -114,7 +114,7 @@ def test_an_ordered_reduction_over_a_leading_axis_equals_numpy(
         mode="float64",
         targets=(target,),
         cache_dir=cache_dir,
-        host_profile="native",
+        options={"host.profile": "native"},
     )
     x = np.random.default_rng(11).uniform(-2.0, 2.0, A * B)
     cols = _run(bundle, k.name, target, {"x": x}, {"y": np.zeros(B)})["y"]

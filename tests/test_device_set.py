@@ -191,7 +191,7 @@ def test_a_selected_device_is_the_one_the_array_and_the_properties_are_of(cp, at
     np.testing.assert_array_equal(hawk.to_numpy(made), np.arange(8.0))
     props, theirs = hawk.device_props(f"cuda:{at}"), cp.cuda.Device(at)
     attributes = theirs.attributes
-    assert (props.sm_count, props.clock_rate_khz, f"{props.cc_major}{props.cc_minor}") == (
+    assert (props["sm_count"], props["clock_rate_khz"], f"{props['cc_major']}{props['cc_minor']}") == (
         attributes["MultiProcessorCount"],
         attributes["ClockRate"],
         theirs.compute_capability,

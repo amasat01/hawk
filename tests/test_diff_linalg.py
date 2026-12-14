@@ -396,10 +396,10 @@ def host(tmp_path_factory, cache_dir):
 
     def build(primal, derived, tag):
         home = build_bundle([primal], pathlib.Path(root) / f"{primal.name}_primal",
-                            targets=("host",), cache_dir=cache_dir, host_profile="native")
+                            targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"})
         kernel = Kernel(f"{primal.name}_{tag}", derived)
         bundle = build_bundle([kernel], pathlib.Path(root) / kernel.name,
-                              targets=("host",), cache_dir=cache_dir, host_profile="native",
+                              targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"},
                               derivative={kernel.name: (primal.name, home.digest)})
         return kernel, rt.load(bundle.directory, kernel.name, sidecar_of(bundle, kernel.name))
     return build

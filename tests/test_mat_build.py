@@ -30,8 +30,10 @@ LANES = 6
 
 
 def _jac(c, t, n):
-    return m.mat([[(3.0 * t[i] * t[i] + c[i, j]) if i == j else c[i, j] for j in range(n)]
-                  for i in range(n)])
+    rows = [[c[i, j] for j in range(n)] for i in range(n)]
+    for i in range(n):
+        rows[i][i] = 3.0 * t[i] * t[i] + c[i, i]
+    return m.mat(rows)
 
 
 def assembled_solve(n):
@@ -78,7 +80,7 @@ def build(tmp_path_factory, cache_dir):
 
     def make(kernel, targets=("host",), mode="float64"):
         bundle = build_bundle([kernel], pathlib.Path(root) / f"{kernel.name}_{mode}", targets=targets,
-                              cache_dir=cache_dir, host_profile="native", mode=mode)
+                              cache_dir=cache_dir, options={"host.profile": "native"}, mode=mode)
         return bundle, (rt.load(bundle.directory, kernel.name, sidecar_of(bundle, kernel.name))
                         if "host" in targets else None)
     return make

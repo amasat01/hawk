@@ -85,7 +85,7 @@ def test_group_text_carries_the_derived_read_and_the_exit(target, exit_line):
 def bundles(tmp_path_factory, cache_dir):
     root = tmp_path_factory.mktemp("group_prologue")
     return {g: build_bundle([_kernel(g)], root / f"g{g}", targets=("cuda", "host"),
-                            cache_dir=cache_dir, host_profile="native", kind=MAP)
+                            cache_dir=cache_dir, options={"host.profile": "native"}, kind=MAP)
             for g in (1, G)}
 
 

@@ -857,6 +857,7 @@ class BoundPlan:
             door.plane_free(plane)
         self._arguments = arguments._replace(planes=views)
         self._producers = _place.foreign(views.values())
+        self._held = {}                  # what ``planes`` handed out was of the arrays bound before
 
     def join(self, store: PlaneStore) -> None:
         """Bind this plan's planes through ``store`` from now on, so that a graph over it shares one plane per region of memory

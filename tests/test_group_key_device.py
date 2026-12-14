@@ -64,7 +64,7 @@ def bundle(tmp_path_factory, cache_dir):
         [key_sum, key_scan, key_place, key_bounded, key_long, key_place_open, ramp],
         tmp_path_factory.mktemp("group_key_device"),
         targets=("cuda", "host"),
-        host_profile="native",
+        options={"host.profile": "native"},
         cache_dir=cache_dir,
     )
 

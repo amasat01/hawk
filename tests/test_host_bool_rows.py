@@ -58,7 +58,7 @@ def _derived(kind):
 @pytest.mark.parametrize("which", ["primal", "jvp", "vjp"])
 def test_a_binary_search_kernel_and_its_derivatives_build_on_the_host_interchange(which, wide_form, tmp_path, cache_dir):
     k = search if which == "primal" else _derived(which)
-    b = build_bundle([k], tmp_path / "b", targets=("host",), cache_dir=cache_dir, host_profile="native", wide_form=wide_form)
+    b = build_bundle([k], tmp_path / "b", targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"}, wide_form=wide_form)
     O.load(b.directory, k.name, sidecar_of(b, k.name))
 
 
@@ -79,7 +79,7 @@ def test_a_bool_carried_through_a_loop_builds_on_the_host_interchange(which, tmp
     from hawk.trace.kernel import Kernel
 
     k = flagged if which == "primal" else Kernel("flagged_" + which, {"jvp": jvp, "vjp": vjp}[which](flagged, wrt=("z",), primal_unit="0" * 64))
-    b = build_bundle([k], tmp_path / "b", targets=("host",), cache_dir=cache_dir, host_profile="native", wide_form="thread")
+    b = build_bundle([k], tmp_path / "b", targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"}, wide_form="thread")
     O.load(b.directory, k.name, sidecar_of(b, k.name))
 
 
@@ -123,5 +123,5 @@ def test_a_spline_after_a_search_builds_on_the_host_interchange(which, wide_form
     from hawk.trace.kernel import Kernel
 
     k = spline if which == "primal" else Kernel("spline_" + which, {"jvp": jvp, "vjp": vjp}[which](spline, wrt=("z",), primal_unit="0" * 64))
-    b = build_bundle([k], tmp_path / "b", targets=("host",), cache_dir=cache_dir, host_profile="native", wide_form=wide_form)
+    b = build_bundle([k], tmp_path / "b", targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"}, wide_form=wide_form)
     O.load(b.directory, k.name, sidecar_of(b, k.name))

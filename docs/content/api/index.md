@@ -6,8 +6,7 @@ the math vocabulary, including the quaternion helpers and the random
 distributions, at `hawk.math`. `hawk.native` is the
 escape hatch: a function whose body is your own text per target, for code the vocabulary cannot spell.
 
-The compiled `hawk._core` extension and the IR internals are implementation detail and not documented here; they may
-change between releases. The compiled backend libraries are reached only through `hawk.backends`, `hawk.targets` and
+The IR internals are implementation detail and not documented here; they may change between releases. The compiled backend libraries are reached only through `hawk.backends`, `hawk.targets` and
 `hawk.artifact`.
 
 ```{eval-rst}
@@ -130,7 +129,6 @@ def inner(x: Scalar, tol: Scalar):
    hawk.asarray
    hawk.to_numpy
    hawk.device_props
-   hawk.DeviceProps
    hawk.host_threads
    hawk.set_host_threads
    hawk.synchronize

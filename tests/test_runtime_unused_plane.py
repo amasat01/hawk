@@ -30,7 +30,7 @@ def counts_down(limit: Param, spare: Scalar, terminated: Terminated, x: Mutable[
 
 
 def _loaded(tmp_path):
-    bundle = build_bundle([drops_a_plane], tmp_path, targets=("host",), host_profile="native")
+    bundle = build_bundle([drops_a_plane], tmp_path, targets=("host",), options={"host.profile": "native"})
     meta = sidecar_of(bundle, drops_a_plane.name)
     return rt.load(bundle.directory, drops_a_plane.name, meta), meta
 

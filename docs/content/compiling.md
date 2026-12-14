@@ -55,8 +55,8 @@ Among its members:
 - For an `auto` dispatch, `dispatches[].cost` states the operation counts of each branch.
 - `plane_names` gives the `group` and `wire` name of every plane whose name joins the two, so you never split a name
   yourself.
-- `index_bytes` is the width in bytes of the index type of a host unit. A build states the width it compiled with; `describe`
-  states the library's default.
+- `index_bytes` is the width in bytes of the index type of a host unit. Only a build states it, the width it compiled with;
+  `describe` runs no build and leaves it out.
 - `contractions` lists each dense contraction a unit is: the `unit`, the `route` the library chose (`gemm` for matrix
   products beside the kernel, `direct` for the kernel's own loop) and the `products` with their shapes. A kernel that is
   none has no such member.

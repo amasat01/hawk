@@ -15,8 +15,7 @@ project = "hawk"
 copyright = "2026, Alessandro Masat"
 author = "Alessandro Masat"
 
-# The version is the latest git tag (setuptools-scm), never written into the tree; hawk itself is
-# not imported: its import-time self-check refuses a _core not built from the tree beside it.
+# The version is the latest git tag (setuptools-scm), never written into the tree.
 
 
 # -- Version and indexing ------------------------------------------------------
@@ -39,8 +38,7 @@ except ImportError:   # docs/requirements.txt installs it; an offline local buil
 
 # -- General configuration ---------------------------------------------------
 
-# hawk's public surface is pure Python (the compiled hawk._core extension is
-# an internal implementation detail, never documented); no breathe/doxygen.
+# hawk is pure Python, so the API pages are written from its docstrings; no breathe/doxygen.
 extensions = [
     "myst_nb",
     "sphinx_design",

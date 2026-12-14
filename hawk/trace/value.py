@@ -15,7 +15,6 @@ the IR only through the ``ast`` pass's ``select`` rewrite.
 from __future__ import annotations
 
 import itertools
-import math
 from typing import Any
 
 from .. import _ir
@@ -217,14 +216,6 @@ class Value:
         return _op("mul", o, self)
 
     def __truediv__(self, o: Any) -> Value:
-        # lever 3: a REAL value divided by a trace-time constant becomes a
-        # multiply by the reciprocal (an IEEE division costs a slow-path
-        # call; the reciprocal folds into one FFMA). Integral values keep
-        # the division — the library's contraction routing reads it as a stride.
-        if (isinstance(o, (int, float)) and not isinstance(o, bool)
-                and self.ttype.dtype not in ("i32", "i64", "bool", *_ir.INT_PLANE_DTYPES)
-                and o != 0 and math.isfinite(o) and math.isfinite(1.0 / o)):
-            return _op("mul", self, 1.0 / o)
         return _op("div", self, o)
 
     def __rtruediv__(self, o: Any) -> Value:

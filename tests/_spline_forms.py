@@ -54,34 +54,40 @@ def dense_edge(x, th, off=0):
     return th[off] * silu(u) + th[off + 1] * spline
 
 
+def _on_the_knot(u, jf):
+    """``jf`` corrected once against the knots themselves, so a value ON a knot lands in the interval the indicator form
+    picks (``u >= knot`` opens the next one)."""
+    up = m.where(m.land(u >= knot(jf + (K + 1.0)), jf < G - 1.0), 1.0, 0.0)
+    down = m.where(m.land(u < knot(jf + float(K)), jf > 0.0), 1.0, 0.0)
+    return jf + up - down
+
+
+def _as_floored(u, jf):
+    """``jf`` as the floor gave it."""
+    return jf
+
+
 def local_edge(x, th, off=0, exact_index=True):
     """The ``K + 1`` live basis values at the interval ``j`` the input falls in.
 
     ``j = clamp(floor((u + 1) / step), 0, G - 1)`` is the first live coefficient
     (the active knot interval is ``j + K``). With ``exact_index`` the floor is
-    corrected once against the knots themselves, so a value ON a knot lands in
-    the interval the indicator form picks (``u >= knot`` opens the next one)."""
+    corrected once against the knots themselves. The helper holds no branch (a helper that
+    branches is inlined like a kernel body, which has no comprehension): the correction is chosen by a lookup, and the
+    recursion writes the first and last basis value of a level apart from the middle ones."""
     u = (x - th[off + W - 2]) / th[off + W - 1]
     jf = m.minimum(m.maximum(m.floor((u + 1.0) / STEP), 0.0), G - 1.0)
-    if exact_index:
-        up = m.where(m.land(u >= knot(jf + (K + 1.0)), jf < G - 1.0), 1.0, 0.0)
-        down = m.where(m.land(u < knot(jf + float(K)), jf > 0.0), 1.0, 0.0)
-        jf = jf + up - down
+    jf = {True: _on_the_knot, False: _as_floored}[exact_index](u, jf)
     j = m.index(jf, G)
     t = [knot(jf + float(s)) for s in range(2 * K + 2)]       # t[s] is knot j + s
     live = [1.0]
     for d in range(1, K + 1):
-        nxt = []
-        for r in range(d + 1):
-            p = K - d + r                           # knot offset of this basis function
-            # the dense form divides by a literal, which HAWK spells as a
-            # multiplication by the literal's reciprocal; the same here, so the
-            # two round alike
-            inv = 1.0 / (t[p + d] - t[p])
-            hi = ((t[p + d + 1] - u) * inv) * live[r] if r < d else None
-            lo = ((u - t[p]) * inv) * live[r - 1] if r > 0 else None
-            nxt.append(hi if lo is None else lo if hi is None else lo + hi)
-        live = nxt
+        # a division stays a division, as the dense form writes it, so the two round alike. Basis function r of the
+        # level has the knot offset K - d + r; it takes the higher part from live[r] (not for the last) and the
+        # lower from live[r - 1] (not for the first).
+        hi = [((t[K + r + 1] - u) / (t[K + r] - t[K - d + r])) * live[r] for r in range(d)]
+        lo = [((u - t[K - d + r]) / (t[K + r] - t[K - d + r])) * live[r - 1] for r in range(1, d + 1)]
+        live = [hi[0]] + [lo[r - 1] + hi[r] for r in range(1, d)] + [lo[d - 1]]
     spline = live[0] * th[j + (off + 2)]
     for r in range(1, K + 1):
         spline = spline + live[r] * th[j + (off + 2 + r)]
@@ -102,10 +108,9 @@ def edge_cell(form: str, exact_index: bool = True):
 
 def _sum_edges(fn, x, theta, n_in):
     """The edges unrolled in plain python (a body ``for`` would be a lowered loop)."""
-    total = None
-    for e in range(n_in):
-        v = fn(x[e * ROWS], theta, e * W)
-        total = v if total is None else total + v
+    total = fn(x[0], theta, 0)
+    for e in range(1, n_in):
+        total = total + fn(x[e * ROWS], theta, e * W)
     return total
 
 
@@ -127,15 +132,17 @@ def spline_layer(form: str, n_in: int):
 def _switch_edges(x, theta, kinds, n_in):
     """Each edge a three-way switch on its kind: the local spline, a polynomial,
     a power; the kind is data (a downstream package's shape)."""
-    total = None
+    totals = []
     for e in range(n_in):
         xe = x[e * ROWS]
         base = e * W
         cases = [local_edge(xe, theta, base),
                  theta[base] * xe * xe + theta[base + 1],
                  theta[base] * m.exp(theta[base + 2] * m.log(m.sqrt(xe * xe) + 1e-6))]
-        v = m.dispatch(m.int32(kinds[e]), cases, strategy="switch")
-        total = v if total is None else total + v
+        totals.append(m.dispatch(m.int32(kinds[e]), cases, strategy="switch"))
+    total = totals[0]
+    for v in totals[1:]:
+        total = total + v
     return total
 
 

@@ -151,7 +151,7 @@ def bundles(request, tmp_path_factory, cache_dir):
             ks = [_named(BODIES[name], tag) for name in group]
             bundle = build_bundle(ks, tmp_path_factory.mktemp(tag), mode=request.param,
                                   targets=("cuda", "host"), cache_dir=cache_dir,
-                                  host_profile="native")
+                                  options={"host.profile": "native"})
             out.update({(tag, name): (bundle, k) for name, k in zip(group, ks)})
     return request.param, out
 
@@ -163,7 +163,7 @@ def bounded(tmp_path_factory, cache_dir):
     for tag, bounds in (("set", None), ("bounded", (128, 4))):
         k = SET(_plain)
         bundle = build_bundle([k], tmp_path_factory.mktemp(tag), mode="float64", targets=("cuda", "host"),
-                              cache_dir=cache_dir, host_profile="native", launch_bounds=bounds)
+                              cache_dir=cache_dir, options={"host.profile": "native"}, launch_bounds=bounds)
         out[tag, "plain"] = (bundle, k)
     return "float64", out
 
@@ -309,7 +309,7 @@ def test_sample_position_is_the_map_slot_under_a_set_and_the_lane_id_without_one
     assert "static_cast<Int>(hawk_t)" in src["host"].text
     assert "hawk_t" not in _sources(plain, DEFAULT_KIND, name="compact")["host"].text
     bundle = build_bundle([mapped], tmp_path, targets=("host",), cache_dir=cache_dir,
-                          host_profile="native")
+                          options={"host.profile": "native"})
     x = np.linspace(1.0, 2.0, N)
     slot = np.full(N, -1, np.int64)
     out = np.zeros(N)
@@ -327,7 +327,7 @@ def _pack(x: Scalar, packed: Mutable["slot"]):
 @pytest.fixture(scope="module")
 def pack_bundle(tmp_path_factory, cache_dir):
     return build_bundle([SET(_pack)], tmp_path_factory.mktemp("pack"), targets=("cuda", "host"),
-                        cache_dir=cache_dir, host_profile="native")
+                        cache_dir=cache_dir, options={"host.profile": "native"})
 
 
 def test_a_compacted_output_is_written_in_launch_order_on_the_host(pack_bundle):
@@ -370,7 +370,7 @@ def wide_bundles(tmp_path_factory, cache_dir):
     for bits in (32, 64):
         kind = Kind("wide", lanes=IndexSet(width=bits))
         out[bits] = build_bundle([kind(_wide)], tmp_path_factory.mktemp(f"w{bits}"),
-                                 targets=("host",), cache_dir=cache_dir, host_profile="native")
+                                 targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"})
     return out
 
 
@@ -418,7 +418,7 @@ def test_the_width_follows_the_extent_and_refuses_by_name():
 @pytest.fixture(scope="module")
 def checked(tmp_path_factory, cache_dir):
     bundle = build_bundle([SET(_square)], tmp_path_factory.mktemp("checked"), targets=("host",),
-                          cache_dir=cache_dir, host_profile="native")
+                          cache_dir=cache_dir, options={"host.profile": "native"})
     return rt.load(bundle.directory, "_square", sidecar_of(bundle, "_square"))
 
 
@@ -476,7 +476,7 @@ def derived(tmp_path_factory, cache_dir):
     tangent = Kernel("pair_jvp", jvp(primal, wrt=("x",)), {}, kind=SET)
     adjoint = Kernel("pair_vjp", vjp(primal, wrt=("x",)), {}, kind=SET)
     bundle = build_bundle([primal, tangent, adjoint], tmp_path_factory.mktemp("derived"),
-                          targets=("host",), cache_dir=cache_dir, host_profile="native",
+                          targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"},
                           derivative={"pair_jvp": "_pair", "pair_vjp": "_pair"})
     return {k: rt.load(bundle.directory, k, sidecar_of(bundle, k))
             for k in ("_pair", "pair_jvp", "pair_vjp")}
@@ -583,7 +583,7 @@ def pattern_bundles(request, tmp_path_factory, cache_dir):
     out = {}
     for name, k in zip(PATTERNS, ks):
         b = build_bundle([k], tmp_path_factory.mktemp(name), mode=request.param,
-                         targets=("cuda", "host"), cache_dir=cache_dir, host_profile="native")
+                         targets=("cuda", "host"), cache_dir=cache_dir, options={"host.profile": "native"})
         out[name] = (b, k)
     return request.param, out
 

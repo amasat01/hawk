@@ -654,6 +654,70 @@ def test_a_gradient_flows_through_a_reorder_in_a_while_body(start):
         )
 
 
+# 5b. a copy and a launch on one plane, and a gather with a repeated index
+
+
+@hawk.Graph.builder
+def copied_then_overwritten(x, w, c) -> hawk.Graph:
+    g = hawk.Graph(record=True)
+    hawk.copy(x, c)
+    scale(c, w, y=x)
+    return g
+
+
+def test_a_copy_that_reads_a_plane_before_a_launch_overwrites_it_gives_the_gradient_of_both_uses(place):
+    """``c = x`` then ``x = w c``, ``J = sum c + sum x``: ``x`` reaches ``J`` through the copy and through the launch, so
+    ``dJ/dx = 1 + w`` and ``dJ/dw = x``, against central differences of the replay."""
+    x0, w = X.copy(), place.array(W)
+    x, c = place.array(x0), place.zeros(N)
+    graph = copied_then_overwritten(x, w, c)
+    graph()
+    ones = np.ones(N)
+    gradients = hawk.reverse(graph.record, {"x": place.array(ones), "y": place.array(ones)})
+    np.testing.assert_allclose(place.host(gradients["x"]), 1.0 + W, rtol=RTOL)
+    np.testing.assert_allclose(place.host(gradients["w"]), X, rtol=RTOL)
+
+    def forward():
+        x[:] = place.array(x0)
+        graph()
+        return float(c.sum() + x.sum())
+
+    grad_x = place.host(gradients["x"])
+    for index in (0, 4, N - 1):
+        np.testing.assert_allclose(grad_x[index], central(forward, x0, index), rtol=1e-6)
+
+
+@hawk.Graph.builder
+def gathered_after_scale(x, a, t, order) -> hawk.Graph:
+    g = hawk.Graph(record=True)
+    scale(x, a, y=t)
+    hawk.reorder([t], order)
+    return g
+
+
+def test_a_gather_that_repeats_an_index_adds_the_seeds_of_the_lane_it_took_twice():
+    """``t = a x`` then ``t <- t[order]`` with ``order = [0, 0, 1, 2, 2, 2, 6, 6, 6]``, ``J = seed . t``: lane ``i`` of ``t``
+    reaches ``J`` once per time ``order`` names it, so ``dJ/dx[i] = a[i] * (the sum of seed[j] over order[j] == i)`` (zero for a
+    lane never named), against central differences of the replay."""
+    order = np.array([0, 0, 1, 2, 2, 2, 6, 6, 6], dtype=np.int32)
+    seed = 1.0 + 0.5 * np.arange(N)
+    x0, a, t = X.copy(), W.copy(), np.zeros(N)
+    graph = gathered_after_scale(x0, a, t, order)
+    graph()
+    np.testing.assert_allclose(t, (a * x0)[order], rtol=RTOL)
+    gradients = hawk.reverse(graph.record, {"y": seed})
+    shares = np.zeros(N)
+    np.add.at(shares, order, seed)
+    np.testing.assert_allclose(gradients["x"], a * shares, rtol=RTOL)
+
+    def forward():
+        graph()
+        return float(seed @ t)
+
+    for index in range(N):
+        np.testing.assert_allclose(gradients["x"][index], central(forward, x0, index, 1e-6), atol=1e-5, rtol=1e-5)
+
+
 # 6. a keyed add recorded on a device, whose output has a compensation of its own
 
 
@@ -921,8 +985,9 @@ def picked_then_squared(x, k, y, z) -> hawk.Graph:
     return g
 
 
-def test_a_gradient_flows_through_a_segmented_dispatch_group_and_the_launch_after_it_on_the_host():
-    place = Place(np)
+def _gradient_flows_through_a_segmented_group_and_the_launch_after_it(place) -> None:
+    """The gradient of ``picked_then_squared`` is the slope of the arm each sample takes times twice the arm's value, and each
+    element of it is the central difference of the recorded graph's own output."""
     x0 = X - 2.0
     x, k, y, z = place.array(x0), place.array(SELECTOR), place.zeros(N), place.zeros(N)
     graph = picked_then_squared(x, k, y, z)
@@ -938,6 +1003,10 @@ def test_a_gradient_flows_through_a_segmented_dispatch_group_and_the_launch_afte
 
     for index in range(N):
         np.testing.assert_allclose(float(gradients["x"][index]), central(forward, x, index), rtol=1e-6)
+
+
+def test_a_gradient_flows_through_a_segmented_dispatch_group_and_the_launch_after_it_on_the_host():
+    _gradient_flows_through_a_segmented_group_and_the_launch_after_it(Place(np))
 
 
 def test_a_reverse_build_of_an_automatic_dispatch_group_that_may_run_segmented_is_refused_by_the_lowering():
@@ -960,8 +1029,8 @@ def whole_run_sum(x, total) -> hawk.Graph:
     return g
 
 
-def test_the_gradient_of_a_whole_run_sum_in_a_recorded_graph_is_the_closed_form_on_the_host():
-    place = Place(np)
+def _gradient_of_a_whole_run_sum_is_the_closed_form(place) -> None:
+    """The cell ``total`` holds the sum of squares, and the gradient read from the recorded graph is twice the seed times ``x``."""
     x, total = place.array(X - 2.0), place.zeros(1)
     graph = whole_run_sum(x, total)
     graph()
@@ -976,6 +1045,10 @@ def test_the_gradient_of_a_whole_run_sum_in_a_recorded_graph_is_the_closed_form_
 
     for index in (0, 4, N - 1):
         np.testing.assert_allclose(float(gradients["x"][index]), central(forward, x, index), rtol=1e-6)
+
+
+def test_the_gradient_of_a_whole_run_sum_in_a_recorded_graph_is_the_closed_form_on_the_host():
+    _gradient_of_a_whole_run_sum_is_the_closed_form(Place(np))
 
 
 # 12. several kernels deployed together

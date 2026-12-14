@@ -36,7 +36,7 @@ def _plan(tmp_path, cache_dir, target):
         tmp_path,
         targets=(target,),
         cache_dir=cache_dir,
-        host_profile="native",
+        options={"host.profile": "native"},
     )
     loaded = hawk.load(bundle.directory, kernel.name)
     return hawk.plan(loaded, hawk.DeviceKernel if target == "cuda" else hawk.HostTeam)

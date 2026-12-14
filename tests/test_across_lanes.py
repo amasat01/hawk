@@ -219,7 +219,7 @@ def built(request, tmp_path_factory, cache_dir):
     for g, group in enumerate(GROUPS):
         bundle = build_bundle(list(group), root / str(g), mode=request.param,
                               targets=("cuda", "host"), cache_dir=cache_dir,
-                              host_profile="native")
+                              options={"host.profile": "native"})
         out.update({k.name: bundle for k in group})
     return out, request.param
 
@@ -628,12 +628,12 @@ def test_over_two_axes_keeps_one_and_over_every_axis_is_the_cell():
 
 
 @pytest.mark.parametrize("contract", ("auto", "compensated", "ordered"))
-def test_every_contract_is_accepted_on_a_full_sum(contract):
+def test_every_contract_is_carried_by_the_record_of_a_full_sum(contract):
     @kernel
     def k(x: Scalar, t: Mutable[Scalar]):
         t = hawk.sum(x, contract=contract)
 
-    assert [s.cls for s in k.sinks] == ["SampleSum"]
+    assert [(s.cls, s.field_text("contract")) for s in k.sinks] == [("SampleSum", contract)]
 
 
 def test_compensated_marks_the_sink_and_binds_its_companion():
@@ -904,7 +904,9 @@ def test_contraction_backward_key_runs_along_the_sample_axis():
 
 def test_scatter_by_the_kept_coordinates_is_the_sum_over_the_rest():
     """``scatter(tb)[lane.channel, lane.input] += t`` and ``hawk.sum(t, over="sample")``
-    commit the same keyed accumulate."""
+    commit the same keyed accumulate: the same operation, key and order. They differ in the summation
+    alone (the sum leaves it to the library, the scatter states the plain add), which the identity keeps
+    because the two are built differently."""
     @kernel
     def summed(lane: Grid["channel":4, "input":8, "sample":32], x: Scalar,
                tb: Mutable["channel":4, "input":8]):
@@ -915,7 +917,10 @@ def test_scatter_by_the_kept_coordinates_is_the_sum_over_the_rest():
                   tb: Mutable["channel":4, "input":8]):
         hawk.scatter(tb, contract="plain", edge="unchecked")[lane.channel, lane.input] += x * x
 
-    assert _ir.digest(summed.walk) == _ir.digest(scattered.walk)
-    (sink,) = summed.sinks
+    (sink,), (other,) = summed.sinks, scattered.sinks
     assert _ir.is_accumulate(sink) and sink.field_text("summation") == "auto"
+    assert other.field_text("summation") == "plain"
+    for field in ("op", "order", "conflict", "edge"):
+        assert sink.field_text(field) == other.field_text(field), field
+    assert _ir.digest(summed.walk) != _ir.digest(scattered.walk)
     assert key_run(summed.sinks, sink, (32, 1024)).form == "proven"

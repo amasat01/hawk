@@ -44,16 +44,24 @@ def _named(kernel, name):
     return kernel
 
 
+def _read_near(u, lane, moved, edge):
+    """The read of ``u`` at the offsets ``moved`` of the lane, by the neighbour form."""
+    return u.near(**moved, edge=edge)
+
+
+def _read_at(u, lane, moved, edge):
+    """The read of ``u`` at the offsets ``moved`` of the lane, by the keyed form."""
+    return u.at(**{a: getattr(lane, a) + k for a, k in moved.items()}, edge=edge)
+
+
 def _around(u, lane, axes, form, edge):
     """The reads of ``u`` at every neighbour (offsets -1, 0, 1 on each of ``axes``), by ``form`` ("at" or "near"), in the
-    row-major order of the offsets; a plain helper, since a kernel body has no comprehension."""
+    row-major order of the offsets; a plain helper, since a kernel body has no comprehension. The form is chosen by a lookup,
+    not a branch: a helper that branches is inlined like a kernel body, which has no ``for`` over a product."""
+    read = {"near": _read_near, "at": _read_at}[form]
     reads = []
     for offsets in itertools.product((-1, 0, 1), repeat=len(axes)):
-        moved = dict(zip(axes, offsets))
-        if form == "near":
-            reads.append(u.near(**moved, edge=edge))
-        else:
-            reads.append(u.at(**{a: getattr(lane, a) + k for a, k in moved.items()}, edge=edge))
+        reads.append(read(u, lane, dict(zip(axes, offsets)), edge))
     return m.vec(reads)
 
 
@@ -81,7 +89,7 @@ KERNELS = {(rank, form, edge): (_grid2 if rank == 2 else _grid3)(form, edge)
 def bundle(tmp_path_factory, cache_dir):
     """Every kernel of :data:`KERNELS` built for the host, once."""
     return build_bundle(list(KERNELS.values()), tmp_path_factory.mktemp("lane_reads"), targets=("host",),
-                        cache_dir=cache_dir, host_profile="native")
+                        cache_dir=cache_dir, options={"host.profile": "native"})
 
 
 @pytest.mark.parametrize("edge", EDGES)
@@ -107,7 +115,7 @@ def laplacian(lane: Grid["row":5, "col":7], u: Scalar, y: Mutable[Scalar]):
 def test_a_five_point_stencil_written_with_near_equals_the_numpy_stencil(tmp_path, cache_dir):
     """Oracle: the stencil on the field padded by ``np.pad(mode="edge")``."""
     field = RNG.normal(size=(5, 7))
-    bundle = build_bundle([laplacian], tmp_path, targets=("host",), cache_dir=cache_dir, host_profile="native")
+    bundle = build_bundle([laplacian], tmp_path, targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"})
     padded = np.pad(field, 1, mode="edge")
     want = padded[:-2, 1:-1] + padded[2:, 1:-1] + padded[1:-1, :-2] + padded[1:-1, 2:] - 4.0 * field
     for structure in (hawk.HostSerial, hawk.HostTeam):
@@ -123,7 +131,7 @@ def shifted(lane: Grid["row", "col":4], u: Scalar, y: Mutable[Scalar]):
 
 def test_a_grid_with_a_run_time_axis_reads_neighbours_at_any_extent(tmp_path, cache_dir):
     """Oracle: ``np.pad`` wrap along the run-time axis, constant 0 along the static one, for two extents of one build."""
-    bundle = build_bundle([shifted], tmp_path, targets=("host",), cache_dir=cache_dir, host_profile="native")
+    bundle = build_bundle([shifted], tmp_path, targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"})
     loaded = hawk.load(bundle.directory, "shifted")
     for rows in (2, 5):
         field = RNG.normal(size=(rows, 4))
@@ -141,7 +149,7 @@ def test_a_flat_read_beside_a_read_by_axis_keeps_its_flat_edge_rule(tmp_path, ca
 
     both = _named(hawk.kernel(both), f"both_{edge}")
     field = RNG.normal(size=(3, 4))
-    bundle = build_bundle([both], tmp_path, targets=("host",), cache_dir=cache_dir, host_profile="native")
+    bundle = build_bundle([both], tmp_path, targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"})
     out = np.zeros_like(field)
     hawk.run(hawk.load(bundle.directory, both.name), u=field, y=out)
     flat, at = field.reshape(-1), np.arange(12) + 5
@@ -273,9 +281,9 @@ def test_a_value_computed_in_the_launch_cannot_be_read_at_another_lane():
 
 
 def test_the_device_text_reads_the_plane_through_its_view_under_the_edge_rule():
-    text = emit_source(KERNELS[2, "near", "wrap"], targets=("cuda",), device_arch="sm_90").sources["cuda"].text
+    text = emit_source(KERNELS[2, "near", "wrap"], targets=("cuda",), options={"cuda.arch": "sm_90"}).sources["cuda"].text
     assert "aether::edge::wrap(" in text and "psc_u(" in text and "psc_u[i]" not in text
-    zero = emit_source(KERNELS[2, "near", "zero"], targets=("cuda",), device_arch="sm_90").sources["cuda"].text
+    zero = emit_source(KERNELS[2, "near", "zero"], targets=("cuda",), options={"cuda.arch": "sm_90"}).sources["cuda"].text
     assert "aether::edge::inside(" in zero
 
 

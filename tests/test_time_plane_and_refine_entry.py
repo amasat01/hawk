@@ -116,7 +116,7 @@ def built(tmp_path_factory, cache_dir):
     kernels = [tape(osc, 64), tape(fall, 64), refine_entry(osc),
                Kernel("osc_refine_jvp", jvp(refine_entry(osc), wrt=("dt_tau",)))]
     hawk.build(kernels, root, targets=("cuda", "host"), cache_dir=cache_dir,
-               host_profile="native")
+               options={"host.profile": "native"})
     return root
 
 

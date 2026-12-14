@@ -126,30 +126,40 @@ def doubled(x, n: int):
 
 # -- the narrow shapes: a vector of a handful of elements, written in a loop and read at a runtime index ---------
 
-def _narrow_body(a, s, swg, n: int):
-    r = zeros(n)
-    for j in range(n):
-        r[j] = a * (j + 1.5)
-    k = m.index(s, n)
-    q = zeros(n)
-    for j in range(n):
-        q[j] = r[(j + k) % n]
-    return q * mask_vec(swg, n)
-
-
 @hawk.kernel
 def narrow4(a: Scalar, s: Scalar, swg: Table["i":4], y: Mutable[Vector[4]]):
-    y = _narrow_body(a, s, swg, 4)
+    r = zeros(4)
+    for j in range(4):
+        r[j] = a * (j + 1.5)
+    k = m.index(s, 4)
+    q = zeros(4)
+    for j in range(4):
+        q[j] = r[(j + k) % 4]
+    y = q * mask_vec(swg, 4)
 
 
 @hawk.kernel
 def narrow8(a: Scalar, s: Scalar, swg: Table["i":8], y: Mutable[Vector[8]]):
-    y = _narrow_body(a, s, swg, 8)
+    r = zeros(8)
+    for j in range(8):
+        r[j] = a * (j + 1.5)
+    k = m.index(s, 8)
+    q = zeros(8)
+    for j in range(8):
+        q[j] = r[(j + k) % 8]
+    y = q * mask_vec(swg, 8)
 
 
 @hawk.kernel
 def narrow16(a: Scalar, s: Scalar, swg: Table["i":16], y: Mutable[Vector[16]]):
-    y = _narrow_body(a, s, swg, 16)
+    r = zeros(16)
+    for j in range(16):
+        r[j] = a * (j + 1.5)
+    k = m.index(s, 16)
+    q = zeros(16)
+    for j in range(16):
+        q[j] = r[(j + k) % 16]
+    y = q * mask_vec(swg, 16)
 
 
 @hawk.kernel
@@ -709,7 +719,7 @@ def build(name: str, dtype: str, arch: str, directory, cache_dir, **options):
     entry = CORPUS[name]
     kind = {} if entry.kind is None else {"kind": entry.kind}
     kernel = segmented_units(entry.kernel)[0] if entry.segmented else entry.kernel
-    return build_bundle([kernel], directory, mode=dtype, targets=("cuda",), device_arch=arch,
+    return build_bundle([kernel], directory, mode=dtype, targets=("cuda",), options={"cuda.arch": arch},
                         cache_dir=cache_dir, **kind, **options)
 
 

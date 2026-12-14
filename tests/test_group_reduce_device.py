@@ -63,7 +63,7 @@ def bundle(tmp_path_factory, cache_dir):
         tmp_path_factory.mktemp("group_reduce_device"),
         targets=("cuda", "host"),
         cache_dir=cache_dir,
-        host_profile="native",
+        options={"host.profile": "native"},
     )
 
 
@@ -76,7 +76,7 @@ def bundle32(tmp_path_factory, cache_dir):
         mode="float32",
         targets=("cuda", "host"),
         cache_dir=cache_dir,
-        host_profile="native",
+        options={"host.profile": "native"},
     )
 
 

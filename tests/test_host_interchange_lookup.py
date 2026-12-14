@@ -70,7 +70,7 @@ def test_both_loop_shapes_return_the_same_bits_and_numpy_s(name, tmp_path, cache
         planes_run[entry.out] = np.zeros(out)
         k = entry.kernel
         b = build_bundle([k], tmp_path / f"d{len(defines)}", targets=("host",), cache_dir=cache_dir, defines=defines,
-                         host_profile="native")
+                         options={"host.profile": "native"})
         kernel = O.load(b.directory, k.name, sidecar_of(b, k.name))
         got.append(np.array(O.run_kernel(kernel, n, **planes_run)))
     assert np.array_equal(got[0], got[1]), "the two loop shapes differ"

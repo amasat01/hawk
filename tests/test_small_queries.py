@@ -43,7 +43,7 @@ class _Door:
         return dict(PROPS)
 
 
-def test_device_props_hands_over_what_the_door_states_and_selects_the_ridge_by_dtype(
+def test_device_props_hands_over_exactly_what_the_door_states_as_a_read_only_mapping(
     monkeypatch,
 ):
     served = next(t.id for t in plans_module.TARGETS.values() if t.device)
@@ -51,11 +51,24 @@ def test_device_props_hands_over_what_the_door_states_and_selects_the_ridge_by_d
         plans_module._place, "open_door", lambda target, ordinal: _Door()
     )
     props = hawk.device_props(f"{served}:1")
-    assert isinstance(props, hawk.DeviceProps) and props == hawk.DeviceProps(**PROPS)
-    assert props.ridge_flops_per_byte("float32") == PROPS["ridge_flops_per_byte_sp"]
-    assert props.ridge_flops_per_byte("float64") == PROPS["ridge_flops_per_byte_dp"]
-    with pytest.raises(Exception, match="cannot assign"):
-        props.name = "other"
+    assert dict(props) == PROPS
+    with pytest.raises(TypeError):
+        props["name"] = "other"
+    assert not hasattr(props, "ridge_flops_per_byte")
+
+
+def test_device_props_keeps_the_members_of_a_backend_that_states_other_keys(
+    monkeypatch,
+):
+    stated = {"name": "card", "lanes_per_group": 64}
+
+    class Door:
+        def device_props(self, ordinal):
+            return dict(stated)
+
+    served = next(t.id for t in plans_module.TARGETS.values() if t.device)
+    monkeypatch.setattr(plans_module._place, "open_door", lambda target, ordinal: Door())
+    assert dict(hawk.device_props(f"{served}:0")) == stated
 
 
 def test_device_props_refuses_a_device_that_is_not_a_served_device_target_by_name():

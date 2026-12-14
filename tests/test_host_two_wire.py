@@ -20,9 +20,8 @@ inside a tolerance, and the two scalings mean a swap of the wires is visible as
 well as a swap of the mirrors.
 
 THE WHOLE PATH IS HAWK'S. The artifact is HAWK-emitted and HAWK-compiled, the
-library is opened and self-checked by ``hawk._core``, the ``void*[]`` is
-``hawk._core``'s, the mirrors are written by its ``bind``, and the call is its
-serial ``run``. A fresh load run against the NumPy definition is the SECOND
+library is opened by the binding, the ``void*[]`` and the mirrors are written by
+its bind, and the call is ``hawk.runtime``'s serial ``run``. A fresh load run against the NumPy definition is the SECOND
 opinion at the bottom.
 
 This test previously failed via two plants, both rebuilt and both then removed.
@@ -79,7 +78,7 @@ def test_the_two_wires_occupy_distinct_slots(kernel):
 
 def test_both_wires_values_round_trip_through_the_host_path(kernel):
     """THE row. Both wires are read by the body and both answers must be exactly
-    what was bound — through ``hawk._core``'s own ArgBlock and serial run."""
+    what was bound — through the library's own argument block and serial run."""
     q, w = D.quat(N), np.linspace(0.5, 2.0, N)
     got_q, got_w = O.run_kernel(kernel, N, **{WIRES[0][1]: q, WIRES[1][1]: w})
     want_q, want_w = D.ref_two_wire(q, w)

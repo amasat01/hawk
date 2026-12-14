@@ -20,7 +20,7 @@
 #   raptor-backend-cuda, raptor-backend-embedded-c; the backends repository's `ci/wheels.py build` writes them to dist/wheels): they are installed first, then hawk.
 #   AERIE_FIXTURES is the folder holding the loader's fixture libraries (the backends repository's binding/build, which its
 #   wheels leg builds): gate-test needs it, so that no row of the loader is skipped.
-#   Source checkouts of the siblings: AETHER_SRC and EAGLE_SRC (the header roots hawk._core builds against; EAGLE_SRC is also read
+#   Source checkouts of the siblings: AETHER_SRC and EAGLE_SRC (the header roots some tests read; EAGLE_SRC is also read
 #   by the docs and the perf-claims test), RAPTOR_SRC (the checkout whose IR declaration the contract test reads).
 #   SITE_SRC is the checkout of amasat01.github.io (the docs skin and the freshness generator): gate-lint and gate-docs need it.
 #   BRIDGE_PYTHON is the interpreter the bridge legs run under (pytest, numpy and the frameworks; nothing is installed into
@@ -95,17 +95,15 @@ gate-tools:
 	@command -v "$${HAWK_CPPCHECK:-cppcheck}" >/dev/null || { echo "gate: cppcheck is not on PATH and HAWK_CPPCHECK is unset" >&2; exit 2; }
 
 # -- the throwaway environment ----------------------------------------------------------------------------------------------
-# (hawk._core builds with --no-build-isolation, so its build requirements are installed first.)
+# (hawk is a pure-Python wheel: its build requirements come from pyproject.toml.)
 gate-venv: gate-tools
 	@# a run without GATE_REUSE starts from an empty gate dir: no build tree outlives the toolchain it was made with
 	@if [ -z "$(GATE_REUSE)" ]; then rm -rf $(GATE_ABS)/venv $(GATE_ABS)/build; fi
 	@if [ ! -x $(VPY) ]; then $(PYTHON) -m venv $(VENV); fi
 	$(VPY) -m pip install --quiet --upgrade pip
-	$(VPY) -m pip install --quiet "scikit-build-core>=0.10" "setuptools-scm>=8" "nanobind>=3.1,<4" cmake ninja -c ci/constraints.txt
 	# the backend wheels and no other package of ours: hawk's requirements on them are then already met
 	$(VPY) -m pip install --quiet --no-index --no-deps "$(AERIE_WHEELS)"/*.whl
-	$(VPY) -m pip install --quiet --no-build-isolation --config-settings=build-dir=$(GATE_ABS)/build/hawk \
-	    -e ".[$(EXTRAS)]" -c ci/constraints.txt
+	$(VPY) -m pip install --quiet -e ".[$(EXTRAS)]" -c ci/constraints.txt
 	# installing hawk re-resolves its requirements on the backend wheels and would replace one below the floor by the index's release: the
 	# environment ends with the wheels that were given, or the gate stops
 	$(VPY) tools/check_siblings.py --wheels "$(AERIE_WHEELS)"

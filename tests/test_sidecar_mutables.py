@@ -75,19 +75,15 @@ def test_a_vector_mutable_carries_its_dtype_declaration(built):
 
 def test_the_declaration_is_what_makes_the_box_forty_bytes(built):
     """The consequence names, measured: with the declaration the slot is the
-    40-byte mirror; a scalar mutable, which declares none, is the 32-byte
+    vector mirror; a scalar mutable, which declares none, is the scalar
     handle the kernel decodes at its own offsets."""
-    from hawk import _contracts
-
     declared = sidecar_of(built["vec3"], "vec3_scale")
     assert plan_view(declared)["vec_mutables"] == frozenset({"y"})
     assert declared["arg_mirrors"]["y"] == "GRefMirror"
-    assert _contracts.GREF_MIRROR_SIZE == 40
 
     undeclared = sidecar_of(built["multi"], "two_outputs")
     assert "s" not in plan_view(undeclared)["vec_mutables"]
     assert undeclared["arg_mirrors"]["s"] == "ScalarHandle"
-    assert _contracts.SCALAR_HANDLE_SIZE == 32
 
 
 def test_a_scalar_and_a_matrix_mutable_declare_their_own_dtypes(built):
@@ -124,7 +120,7 @@ def test_a_512_wide_vector_assign_compiles_and_runs_under_each_host_compiler(
         y = a * x
 
     bundle = build_bundle([scale512], tmp_path / cxx, targets=("host",),
-                          cache_dir=str(tmp_path / ("cache_" + cxx)), host_profile="native")
+                          cache_dir=str(tmp_path / ("cache_" + cxx)), options={"host.profile": "native"})
     x = np.arange(512 * 8, dtype=float).reshape(512, 8)
     y = np.zeros_like(x)
     hawk.run(hawk.load(bundle.directory, "scale512"), x=x, a=3.0, y=y)

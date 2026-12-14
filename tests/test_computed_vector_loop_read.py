@@ -50,7 +50,7 @@ def one_component(x: hawk.Vector[WIDTH], out: hawk.Mutable[hawk.Scalar]):
 
 
 def _run(kernel, x, tmp_path, cache_dir):
-    bundle = build_bundle([kernel], tmp_path, targets=("host",), cache_dir=cache_dir, host_profile="native")
+    bundle = build_bundle([kernel], tmp_path, targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"})
     out = np.zeros(LANES)
     plane = np.ascontiguousarray(x.T)       # (WIDTH, LANES): one row per component
     rt.run(rt.load(bundle.directory, kernel.name, sidecar_of(bundle, kernel.name)), x=plane, out=out)

@@ -276,6 +276,8 @@ def graph_reverse_unit(kernel: Any) -> DerivedUnit | None:
             links.append(_link(name, "PrimalSlot", "AdjointOut", vjp.priors[name]))
         elif name in finished:
             links.append(_link(name, "PrimalSlot", "Finished", name))
+        elif role_of.get(name) == "nsamples":      # the sample count is the runtime's: it passes it, and no link names it
+            continue
         elif name in role_of:                      # a plane of the vjp that is no slot of the kernel (a sum's companion) is the library's
             links.append(_link(name, "PrimalSlot", "Value", name))
     return DerivedUnit("step_vjp", vjp, {"links": links}, over="listed")

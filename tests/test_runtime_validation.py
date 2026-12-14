@@ -60,7 +60,7 @@ def _diagnostic(built):
 def test_table_at_index_bound_as_float_is_refused(built):
     """``gather``'s ``where`` (the ``Table.at()`` index) must be an integer
     column; a float one is refused naming the kernel, the argument, the expected
-    and the actual dtype, and the fix — never reaches ``hawk._core``."""
+    and the actual dtype, and the fix — never reaches the binding."""
     kernel = _gather(built)
     table = np.arange(N, dtype=float) * 3.0
     where = ((np.arange(N) * 7 + 3) % N).astype(np.float32)

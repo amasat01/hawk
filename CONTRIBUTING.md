@@ -19,11 +19,11 @@ family is read against, plus the style, release and license terms.
 
 ## Build and run the gate
 
-hawk has a compiled half (`hawk._core`) and builds against two sibling checkouts. Clone `aether`, `eagle` and `hawk` side by side. The compiled backend libraries come as four wheels (`raptor-backend`, `raptor-backend-cpu`, `raptor-backend-cuda`, `raptor-backend-embedded-c`), built by the backends repository's `ci/wheels.py build`; install them first, then:
+hawk is pure Python. Clone `aether`, `eagle` and `hawk` side by side where a test reads a sibling checkout. The compiled backend libraries come as four wheels (`raptor-backend`, `raptor-backend-cpu`, `raptor-backend-cuda`, `raptor-backend-embedded-c`), built by the backends repository's `ci/wheels.py build`; install them first, then:
 
 ```bash
 pip install <wheels>/*.whl              # the backend wheels, first
-pip install -e .[test]                  # builds hawk._core; $HAWK_AETHER_INCLUDE / $HAWK_EAGLE_INCLUDE override the sibling paths
+pip install -e .[test]                  # a pure-Python install; $HAWK_AETHER_INCLUDE / $HAWK_EAGLE_INCLUDE name the sibling checkouts some tests read
 python -m pytest tests -q -m "not gpu"  # the gate (.github/workflows/ci.yml)
 python -m pytest tests -q -m "not gpu" --host-only  # the same on a machine with no device toolchain: see below
 ```

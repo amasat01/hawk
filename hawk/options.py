@@ -4,36 +4,20 @@
 """The user's target options: ``options={"<target id>.<key>": value}`` on the build entries.
 
 hawk checks the shape and the target and hands the options, as plain data, to the backend that serves the target; the library
-refuses a key it does not take. The old keywords are folded here, in one table."""
+refuses a key it does not take."""
 
 from __future__ import annotations
 
 import dataclasses
 import json
-import warnings
 
 from . import backends
 from .errors import HawkError
 
-#: old keyword -> the option that replaces it; a keyword left at its default (``None``, ``False``, ``""``) is not given
-LEGACY = {"literal_table": "cuda.literal_table", "device_arch": "cuda.arch",
-          "host_profile": "host.profile"}
-
-
-def merge(options, **old) -> dict:
-    """``options`` with the old keywords in ``old`` folded in, each a DeprecationWarning naming its replacement; the same
-    option given twice (keyword and ``options``) is a HawkError."""
-    merged = dict(options or {})
-    for word, value in old.items():
-        if value is None or value is False or value == "":
-            continue
-        new = LEGACY[word]
-        if new in merged:
-            raise HawkError(f"{word}= and options[{new!r}] both given: use options[{new!r}] only")
-        warnings.warn(f"{word}= is deprecated: use options={{{new!r}: ...}}", DeprecationWarning, stacklevel=3)
-        merged[new] = value
+def plain(options) -> dict:
+    """``options`` as plain data: a frozen dataclass value is given by its field names."""
     return {name: dataclasses.asdict(v) if dataclasses.is_dataclass(v) and not isinstance(v, type) else v
-            for name, v in merged.items()}
+            for name, v in (options or {}).items()}
 
 
 def check(options) -> None:

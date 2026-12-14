@@ -212,7 +212,7 @@ A kernel can also draw its own random inputs inside the launch, the same on the 
 
 ## Threading
 
-Free-threaded CPython (3.14t/3.15t) is supported: the compiled modules declare GIL-free operation and the GIL stays disabled after import. Any number of threads may call module-level functions, build, compile, plan and cache concurrently. Distinct objects may be used from distinct threads without synchronisation. One stateful object (a stream, capture, launcher, graph, composer, plan, pipeline, active set, host kernel or arg block) shared by several threads is memory-safe — its calls serialise and a consumed object raises — but the ORDER of those calls is the caller's responsibility, exactly as for a NumPy array or a CuPy stream. CUDA adds two rules of its own: a stream capture is begun, filled and ended by one thread, and while any capture is open no thread may synchronise the whole device (stream-level synchronisation is fine). GPU routes are supported on free-threaded 3.14; the CPU route runs elsewhere. hawk's compile cache is shared safely between threads, and a sealed-path kernel's cache key follows the user headers it includes.
+Free-threaded CPython (3.14t/3.15t) is supported: the compiled backend libraries declare GIL-free operation and the GIL stays disabled after import. Any number of threads may call module-level functions, build, compile, plan and cache concurrently. Distinct objects may be used from distinct threads without synchronisation. One stateful object (a stream, capture, launcher, graph, composer, plan, pipeline, active set, host kernel or arg block) shared by several threads is memory-safe — its calls serialise and a consumed object raises — but the ORDER of those calls is the caller's responsibility, exactly as for a NumPy array or a CuPy stream. CUDA adds two rules of its own: a stream capture is begun, filled and ended by one thread, and while any capture is open no thread may synchronise the whole device (stream-level synchronisation is fine). GPU routes are supported on free-threaded 3.14; the CPU route runs elsewhere. hawk's compile cache is shared safely between threads, and a sealed-path kernel's cache key follows the user headers it includes.
 
 ## Install
 
@@ -256,7 +256,7 @@ The same hawk kernel also runs on a CPU alone, through eagle's host team: on an 
 <summary>Build and test from a source checkout (development)</summary>
 
 Clone `aether` and `eagle` next to this checkout (so `../aether`
-and `../eagle` sit beside `hawk/`; the build reads their C++ headers), then install the compiled backend
+and `../eagle` sit beside `hawk/`; the tests that check a sibling's text read them there), then install the compiled backend
 libraries (the wheels `raptor-backend`, `raptor-backend-cpu` and, for a GPU, `raptor-backend-cuda`) before hawk itself:
 
 ```bash
@@ -265,10 +265,7 @@ pip install -e .[test]
 pytest -m "not gpu"
 ```
 
-The compiled half (`hawk._core`) is a nanobind extension built through
-`scikit-build-core`; `pip install -e .` builds it via `CMakeLists.txt`,
-resolving the `aether`/`eagle` C++ header roots from those sibling checkouts
-(or `$HAWK_AETHER_INCLUDE`/`$HAWK_EAGLE_INCLUDE`; they apply to this build only, not to the kernels you compile later). `-m "not gpu"` deselects
+hawk is pure Python: `pip install -e .` builds nothing, and every compiled part comes from the backend wheels. `-m "not gpu"` deselects
 the tests that need a CUDA GPU and `cupy`; most of the rest additionally
 run through the same compiled backend libraries.
 </details>

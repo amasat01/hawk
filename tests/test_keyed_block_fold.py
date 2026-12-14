@@ -43,7 +43,7 @@ def _scatter():
 def test_the_delivered_sum_is_within_the_compensated_bound(tmp_path, cache_dir, target, extent, keys):
     kern = _sum(extent)
     bundle = build_bundle([kern], tmp_path, mode="float64", targets=("cuda", "host"), cache_dir=cache_dir,
-                          host_profile="native")
+                          options={"host.profile": "native"})
     xp = _xp(target)
     x = np.random.default_rng(extent + keys).uniform(-1.0, 1.0, (keys, extent)) * 10.0 ** np.random.default_rng(3).integers(-3, 3, (keys, extent))
     # the library makes the companion plane and folds it into ``out``

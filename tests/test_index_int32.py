@@ -50,7 +50,7 @@ def built(tmp_path_factory, cache_dir):
     out = {}
     for name, k in KERNELS.items():
         out[name] = build_bundle([k], tmp_path_factory.mktemp(name), targets=("cuda", "host"),
-                                 cache_dir=cache_dir, host_profile="native")
+                                 cache_dir=cache_dir, options={"host.profile": "native"})
     return out
 
 

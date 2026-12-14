@@ -190,7 +190,7 @@ def test_the_winner_of_a_run_is_written_as_argmin_and_argmax_and_runs_as_numpy(
     again = _raised_from_text(text, winners_authored.name, tmp_path)
     assert _ir.digest(again.walk) == _ir.digest(winners_authored.walk)
     bundle = build_bundle(
-        [again], tmp_path / "bundle", targets=("host",), cache_dir=cache_dir, host_profile="native"
+        [again], tmp_path / "bundle", targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"}
     )
     # A tie for both extremes (the lowest lane wins) and a NaN lane that never wins; then a plane of nothing but NaN,
     # which has no winner and the lane n.

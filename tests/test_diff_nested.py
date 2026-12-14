@@ -147,7 +147,7 @@ def bundle(request, tmp_path_factory, cache_dir):
     kernels = [law, LAW_P] + [k for c, k in PLAIN.items() if c] + [
         k for c, k in PROMOTED.items() if c]
     built = build_bundle(kernels, root, mode=request.param, targets=("cuda", "host"),
-                         cache_dir=cache_dir, host_profile="native")
+                         cache_dir=cache_dir, options={"host.profile": "native"})
     return request.param, built
 
 
@@ -157,7 +157,7 @@ def bundle64(tmp_path_factory, cache_dir):
     kernels = [law, LAW_P] + [k for c, k in PLAIN.items() if c] + [
         k for c, k in PROMOTED.items() if c]
     return build_bundle(kernels, root, mode="float64", targets=("cuda", "host"),
-                        cache_dir=cache_dir, host_profile="native")
+                        cache_dir=cache_dir, options={"host.profile": "native"})
 
 
 def _run(built, kernel, target, values: dict, dtype) -> dict:
@@ -460,7 +460,7 @@ DRAG_ALL = {**{f"drag:{c}": k for c, k in DRAG.items()},
 def _drag_bundle(root, mode, cache_dir):
     kernels = [k for t in (DRAG, DRAG_P) for k in t.values()]
     return build_bundle(kernels, root, mode=mode, targets=("cuda", "host"),
-                        cache_dir=cache_dir, host_profile="native")
+                        cache_dir=cache_dir, options={"host.profile": "native"})
 
 
 @pytest.fixture(scope="module", params=["float64", "float32"])

@@ -56,7 +56,7 @@ def bundle(tmp_path_factory, cache_dir):
         tmp_path_factory.mktemp("group_key"),
         targets=("host",),
         cache_dir=cache_dir,
-        host_profile="native",
+        options={"host.profile": "native"},
     )
 
 
