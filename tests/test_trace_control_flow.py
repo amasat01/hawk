@@ -117,7 +117,7 @@ def test_nested_and_elif_branches_merge():
 
 
 REFUSALS = [
-    ("while", "    while x > 0.0:\n        x = x - 1.0\n", "While"),
+    ("while", "    while x > 0.0:\n        x = x - 1.0\n", "`while`"),
     ("try", "    try:\n        y = x\n    except Exception:\n        y = x\n", "Try"),
     ("with", "    with x:\n        y = x\n", "With"),
     ("import", "    import math\n    y = x\n", "Import"),
@@ -143,7 +143,6 @@ REFUSALS = [
      "    for i, j in range(3):\n        y = x\n", "single name"),
     ("range by keyword", "    for i in range(stop=3):\n        y = x\n",
      "single name"),
-    ("value return", "    return x\n", "returns nothing"),
     ("reserved prefix", "    __hawk_c0 = x\n    y = x\n", "reserved"),
 ]
 

@@ -53,17 +53,3 @@ def test_the_tuple_returning_helper_runs_on_mutable_state():
     np.testing.assert_array_equal(np.asarray(out["x"]), x + 0.1 * v2)
     np.testing.assert_array_equal(np.asarray(out["v"]), v2)
 
-
-def early_return(x):
-    if x > 1.0:
-        return x * 2.0
-    return x
-
-
-def test_a_helper_the_rewrite_refuses_is_named_and_the_fix_given():
-    import pytest
-
-    with pytest.raises(hawk.HawkError, match=r"helper 'early_return'.*inlined like a kernel body.*m\.where"):
-        @hawk.kernel
-        def uses(x: Scalar, y: Mutable[Scalar]):
-            y = early_return(x)

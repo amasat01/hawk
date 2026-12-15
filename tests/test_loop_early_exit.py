@@ -203,7 +203,7 @@ def _traced(source: str):
 
 
 REFUSALS = [
-    ("while", "    s = x\n    while s < 3.0:\n        s = s * 2.0\n", "`While`"),
+    ("while", "    s = x\n    while s < 3.0:\n        s = s * 2.0\n", "`while`"),
     ("continue", "    s = x\n    for j in range(4):\n        if s > 1.0:\n"
      "            continue\n        s = s * 2.0\n", "`continue`"),
     ("break inside a nested if", "    s = x\n    for j in range(4):\n"

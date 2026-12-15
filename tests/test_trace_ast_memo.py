@@ -87,10 +87,10 @@ def test_a_different_function_with_the_same_name_does_not_share_the_memo():
 
 def test_a_refused_body_refuses_on_every_call():
     fn = _defn(_REFUSED_SRC, "refused", "<memo_refused>")
-    with pytest.raises(HawkError, match="While"):
+    with pytest.raises(HawkError, match="`while`"):
         kernel(fn)
     # A refusal is never memoised (the cache is only ever written on a
     # SUCCESSFUL compile) -- a second call re-runs the same pipeline and
     # refuses again, not "hangs onto" a stale non-answer.
-    with pytest.raises(HawkError, match="While"):
+    with pytest.raises(HawkError, match="`while`"):
         kernel(fn)

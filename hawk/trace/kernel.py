@@ -431,9 +431,13 @@ def _trace(fn: Callable[..., None], kind: Any) -> Kernel:
             try:
                 out = _call_finishing(traced, fn, {**args, **_group_views(planes, args)})
             except HawkError as refusal:
+                helpers.forget()
                 if not _is_lambda(fn):
                     raise
                 raise HawkError(f"kernel {fn.__name__!r}: {refusal}") from refusal
+            except BaseException:
+                helpers.forget()
+                raise
         _declare_counts(planes, args)
         _declare_winners(planes, args)
         _retag_by_key(planes, args)
@@ -665,11 +669,11 @@ def _leaves(out: Any, shape: Any, hint: str | None, where: str,
                 and len(shape[1]) == len(out) else (None,) * len(out))
         return kind(_leaves(o, k, None, where, leaves) for o, k in zip(out, kids))
     if kind is dict:
-        if not (isinstance(shape, tuple) and shape[0] == "dict"
-                and [k for k, _ in shape[1]] == list(out)):
+        if not (isinstance(shape, tuple) and shape[0] == "dict" and dict(shape[1]).keys() == out.keys()):
             raise HawkError(f"{where}: a returned dict is written in the return "
                             'statement with string-literal keys (`return {"pos": p}`)')
-        return {k: _leaves(out[k], s, k, where, leaves) for k, s in shape[1]}
+        named = dict(shape[1])
+        return {k: _leaves(out[k], named[k], k, where, leaves) for k in out}
     if not isinstance(out, (Value, reduce.Reduced)):
         what = ("a class instance is not supported — return a value, a tuple/list, "
                 "or a dict of them" if hasattr(out, "__dict__") else
@@ -1135,17 +1139,16 @@ def _rewrite(name: str, source: str, first: int, filename: str,
     rewrite (its closure cells, globals and default VALUES reach the body only
     through the scope it is executed in), so a reloaded or edited definition
     has a new key and never meets a stale entry. A refusal raises and is never
-    stored. Gives ``(code, whether it returns, the static return shape)``."""
+    stored. Gives ``(code, whether it returns, the static return shape)``; ``returns_value``
+    ``None`` lets the body decide: it returns when some ``return`` carries a value."""
     tree = ast.parse(textwrap.dedent(source), filename=filename)
     ast.increment_lineno(tree, first - 1)
     fn_def = tree.body[0]
     if not isinstance(fn_def, ast.FunctionDef):
         raise HawkError(f"kernel {name!r}: only a `def` can be traced")
-    last = fn_def.body[-1]
-    returning = (returns_value if returns_value is not None else
-                 isinstance(last, ast.Return) and last.value is not None)
-    shape = (astpass.return_shape(last.value, filename)
-             if returning and isinstance(last, ast.Return) and last.value else None)
+    returning = returns_value if returns_value is not None else astpass.returns_a_value(fn_def)
+    final = astpass.final_return(fn_def)
+    shape = astpass.return_shape(final.value, filename) if returning and final is not None else None
     rewritten = astpass.transform(fn_def, filename, sink_names, mutables,
                                   returning, finishes=finishes)
     module = ast.Module(body=[rewritten], type_ignores=[])

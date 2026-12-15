@@ -63,7 +63,7 @@ def test_a_body_that_does_not_end_in_a_returned_expression_is_refused():
     def no_return(x):
         _ = x * 2.0
 
-    with pytest.raises(HawkError, match="must end with `return <expression>`"):
+    with pytest.raises(HawkError, match=r"can end without a `return` \(line \d+\)"):
         trace_value(no_return, {"x": Scalar})
 
 

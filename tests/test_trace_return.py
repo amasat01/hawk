@@ -11,6 +11,7 @@ import linecache
 import itertools
 
 import pytest
+from _eval import evaluate
 
 import hawk
 import hawk.math
@@ -147,8 +148,9 @@ def test_return_class_refused():
     ("return {x: v}", "x: Scalar, v: Vector[3]", "string literals"),
     ('d = {"a": x}\nreturn d', "x: Scalar", "string-literal keys"),
     ("return 2.0", "x: Scalar", "must depend on at least one parameter"),
-    ("if x > 0.0:\n    return x\nreturn x * 2.0", "x: Scalar", "ends with its one `return <expr>`"),
-    ("y = x\nif x > 1.0:\n    y = x * 2.0\n    return\nreturn y", "x: Scalar", "bare `return` in a kernel that returns"),
+    ("if x > 0.0:\n    return x", "x: Scalar", "can end without a `return` (line 2)"),
+    ("y = x\nif x > 1.0:\n    y = x * 2.0\n    return\nreturn y", "x: Scalar",
+     "a bare `return` in a body that returns a value: every path returns one"),
     ('return {"x": x * 2.0}', "x: Scalar", "after a parameter or another output; use another name (x_next)"),
     ("return x * 2.0, {\"out0\": x * 3.0}", "x: Scalar", "'out0'"),
 ])
@@ -156,6 +158,13 @@ def test_return_refusals_name_the_fix(body, params, needle):
     with pytest.raises(HawkError) as exc:
         _define(body, params)
     assert needle in str(exc.value), str(exc.value)
+
+
+def test_return_from_an_if_with_the_rest_after_it_is_the_select_of_both_paths():
+    k = _define("if x > 0.0:\n    return x\nreturn x * 2.0", "x: Scalar")
+    twin = _define("if x > 0.0:\n    r = x\nelse:\n    r = x * 2.0\nreturn r", "x: Scalar")
+    for x in (-1.5, 0.5):
+        assert evaluate(k.sinks, {"x": x})["out"] == evaluate(twin.sinks, {"x": x})["r"]
 
 
 def test_return_steps_keeps_the_tree():

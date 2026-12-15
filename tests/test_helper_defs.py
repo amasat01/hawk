@@ -149,7 +149,7 @@ def test_the_rewrite_runs_once_per_function(monkeypatch):
         @hawk.kernel
         def twice(x: hawk.Scalar, y: hawk.Mutable[hawk.Scalar]):
             y = once(x) + once(x * 2.0)
-    assert seen.count("__hawk_helper__") == 1       # the kernel is the other transform
+    assert seen.count("once") == 1       # the kernel is the other transform
 
 
 # --------------------------------------------------------------------------- #

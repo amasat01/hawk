@@ -3,15 +3,18 @@
 
 """The ``ast`` pass: a default-deny body surface, rewritten into ``select``.
 
-Three ordered steps over the decorated function's own source. (1) EARLY RETURN
-normalisation: ``if guard: ...; return`` followed by the rest of the body
-becomes that ``if``'s ``else``. (2) VALIDATION, default-deny: only assignment,
+Three ordered steps over the decorated function's own source. (1) RETURNS
+(:func:`nest_returns`): a ``return`` in any ``if`` ends its path, and the
+statements after an ``if`` that returns on some paths only move into each branch
+that does not return, so every path ends in one assignment to the result name or
+falls through. (2) VALIDATION, default-deny: only assignment,
 expression, ``if``/``elif``/``else`` and a bounded ``for`` over a literal
 ``range`` (holding at most one top-level ``if cond: break`` or ``if cond: <assignments>; break``) survive;
 everything else — ``while``, ``continue``, any other ``break``, ``try``,
-``with``, ``import``, comprehensions, lambdas, ``and``/``or``/``not``, chained
+``with``, ``import``, comprehensions, lambdas, walrus, chained
 or identity comparisons — is refused by a :class:`~hawk.HawkError` naming
-the construct and its line. (3) The ``if`` and ``for`` REWRITES: each ``if``
+the construct and its line. ``and``/``or``/``not`` and the builtin ``max`` /
+``min`` are accepted and run as the logical and element-wise kinds. (3) The ``if`` and ``for`` REWRITES: each ``if``
 branch runs under Python's own evaluator and the names it assigns are merged
 afterwards by ``select``; a bounded ``for`` runs its body ONCE against a
 symbolic index and the names it carries become a loop node. A
@@ -66,6 +69,12 @@ SCATTER_HELPER = "__hawk_scatter__"
 RANGE_HELPER = "__hawk_range__"
 #: Runs a bare-name call, rewriting a user helper called with traced values.
 CALL_HELPER = "__hawk_call__"
+#: The name the rewritten body reaches :class:`Returned` under.
+RETURN_HELPER = "__hawk_return__"
+#: Rebinds a helper call's argument name to the value the helper wrote back (:func:`hawk.trace.helpers.back`).
+BACK_HELPER = "__hawk_back__"
+#: The same in a lowered ``for`` that does not carry the name: a write-back there is refused.
+BACK_IN_LOOP_HELPER = "__hawk_back_in_loop__"
 REFS = "__hawk_refs__"
 
 _ALLOWED_STMTS = (ast.Assign, ast.AugAssign, ast.AnnAssign, ast.Expr, ast.If,
@@ -332,27 +341,85 @@ def set_component(vector: Any, index: Any, value: Any, name: str) -> Any:
 
 
 def merge(cond: Any, on_true: Any, on_false: Any, name: str, shared: bool = False) -> Any:
-    """Merge one name's two branch values (the rewrite's ``select`` call)."""
+    """Merge one name's two branch values (the rewrite's ``select`` call). Values of one layout merge: traced values
+    and numbers by select, tuples and lists of one length and dicts of one key set element by element, equal Python
+    values as themselves; two returned values are refused naming both ``return`` lines when they differ."""
     if isinstance(cond, bool):
         return on_true if cond else on_false
+    if isinstance(on_true, Returned) and isinstance(on_false, Returned):
+        try:
+            value = _merged(cond, on_true.value, on_false.value, shared)
+        except _Mismatch:
+            raise HawkError(
+                f"{on_true.body!r} returns {_layout(on_true.value)} at line {on_true.line} and "
+                f"{_layout(on_false.value)} at line {on_false.line}; every `return` gives the same layout") from None
+        return Returned(value, on_true.line, on_true.body)
+    try:
+        return _merged(cond, on_true, on_false, shared)
+    except _Mismatch:
+        raise HawkError(f"{name!r} holds {_layout(on_true)} on one path and {_layout(on_false)} on the other; "
+                        "both paths give the same layout") from None
+
+
+class _Mismatch(Exception):
+    """Two branch values of different layouts: :func:`merge` words the refusal."""
+
+
+def _merged(cond: Any, on_true: Any, on_false: Any, shared: bool) -> Any:
     if on_true is on_false:
         return on_true
+    layouts = (tuple, list, dict, type(None))
     if isinstance(on_true, Value) or isinstance(on_false, Value):
+        if isinstance(on_true, layouts) or isinstance(on_false, layouts):
+            raise _Mismatch
+        if isinstance(on_true, Value) and isinstance(on_false, Value) \
+                and _ir.type_of(node_of(on_true)).shape != _ir.type_of(node_of(on_false)).shape:
+            raise _Mismatch
         stored = _store_under(cond, on_true, on_false)
-        if stored is not None:
-            return stored
-        return _as_switch(select(cond, on_true, on_false), shared)
+        return stored if stored is not None else _as_switch(select(cond, on_true, on_false), shared)
+    if isinstance(on_true, layouts[:3]) or isinstance(on_false, layouts[:3]):
+        if type(on_true) is not type(on_false) or len(on_true) != len(on_false):
+            raise _Mismatch
+        if isinstance(on_true, dict):
+            if on_true.keys() != on_false.keys():
+                raise _Mismatch
+            return {k: _merged(cond, on_true[k], on_false[k], False) for k in on_true}
+        return type(on_true)(_merged(cond, a, b, False) for a, b in zip(on_true, on_false))
     if on_true == on_false:
         return on_true
     numbers = (int, float)
     if isinstance(on_true, numbers) and isinstance(on_false, numbers) \
             and not isinstance(on_true, bool) and not isinstance(on_false, bool):
         return select(cond, on_true, on_false)
-    raise HawkError(
-        f"the branches of an `if` give {name!r} two different UNTRACED values "
-        f"({on_true!r} vs {on_false!r}) — only traced values merge into a select "
-        "node"
-    )
+    raise _Mismatch
+
+
+def _layout(value: Any) -> str:
+    """``value``'s layout in words: "a float64 scalar", "a float64 vector of 3", "a tuple of 2", "a dict with keys
+    a, b"."""
+    if isinstance(value, Value):
+        ttype = _ir.type_of(node_of(value))
+        words = {"f64": "float64", "f32": "float32", "i32": "int32", "i64": "int64", "u32": "uint32"}
+        dtype = words.get(ttype.dtype, ttype.dtype)
+        if not ttype.shape:
+            return f"a {dtype} scalar"
+        return f"a {dtype} vector of {ttype.shape[0]}" if len(ttype.shape) == 1 else \
+            f"a {dtype} array of shape {tuple(ttype.shape)}"
+    if isinstance(value, (tuple, list)):
+        return f"a {type(value).__name__} of {len(value)}"
+    if isinstance(value, dict):
+        return "a dict with keys " + ", ".join(map(str, value))
+    return f"the Python value {value!r}"
+
+
+class Returned:
+    """The value a ``return`` gives, with its line and the name of its body: two returns of different layouts are
+    refused naming both lines."""
+
+    __slots__ = ("value", "line", "body")
+
+    def __init__(self, value: Any, line: int, body: str) -> None:
+        self.value, self.line, self.body = value, line, body
 
 
 def _store_under(cond: Any, on_true: Any, on_false: Any) -> Any:
@@ -491,13 +558,6 @@ def _reached(*roots: Any) -> dict:
 #: The local a value-returning body's final `return` expression is bound to.
 RESULT_NAME = "hawk_returned_value"
 
-#: A `return <value>` anywhere but the last statement.
-_EARLY_RETURN = ("a kernel that returns a value ends with its one `return <expr>`; "
-                 "a kernel that returns nothing commits through its Mutable / "
-                 "WideOut parameters, and an early `return` there is only a "
-                 "guard: `if cond: ...; return` at the top level of the body")
-
-
 def return_shape(expr: ast.expr, filename: str) -> Any:
     """The static shape of a final ``return`` expression, read for slot names:
     a name is its identifier, a tuple / list is ``("tuple" | "list", items)``, a
@@ -522,8 +582,8 @@ def transform(fn: ast.FunctionDef, filename: str, sinks: frozenset[str],
               mutables: frozenset[str], returns_value: bool = False, *,
               finishes: frozenset[str] = frozenset()) -> ast.FunctionDef:
     """Normalise, validate and rewrite one kernel body. With ``returns_value``
-    the body is a traced EXPRESSION instead: it must end with ``return <expr>``,
-    rewritten like any assignment and returned.
+    the body is a traced EXPRESSION instead: every path of it ends with
+    ``return <expr>``, rewritten like any assignment and returned.
 
     ``mutables`` names every Mutable AND WideOut own-column parameter — both
     forms get the SAME plain-variable treatment
@@ -543,28 +603,14 @@ def transform(fn: ast.FunctionDef, filename: str, sinks: frozenset[str],
     :func:`_rewrite_mutable_stores`, which also sees every other store) —
     before this function's own later `.prior` reads (the lazy seed) are
     even minted."""
-    body = list(fn.body)
-    if returns_value:
-        last = body[-1] if body else fn
-        if not (isinstance(last, ast.Return) and last.value is not None):
-            raise _err(last, filename,
-                       "a traced value's body must end with `return <expression>`")
-        for st in body[:-1]:
-            for node in ast.walk(st):
-                if isinstance(node, ast.Return):
-                    raise _err(node, filename, _EARLY_RETURN if node.value is not None
-                               else "a bare `return` in a kernel that returns a "
-                                    "value: the last `return <expr>` ends the body; "
-                                    "use if / else for a guard")
-        body[-1] = ast.copy_location(
-            ast.Assign(targets=[ast.Name(RESULT_NAME, ast.Store())],
-                       value=last.value), last)
-    body = _normalize_returns(body, filename)
+    body = nest_returns(list(fn.body), returns_value, fn.name, filename)
     body = _lower_row_loops(body, filename)
     _validate(body, filename, sinks, in_branch=False)
     body = _lower_break_blocks(body, [0])
     body = _rewrite_view_stores(body, filename=filename)
     _check_no_prior_attr(body, filename, mutables | finishes)
+    if returns_value:
+        _ReturnMarks(fn.name).visit(ast.Module(body=body, type_ignores=[]))
     body, written = _rewrite_mutable_stores(body, sinks, mutables, finishes,
                                             filename, fn.name)
     grouped = _group_commits(body, filename)
@@ -574,11 +620,15 @@ def transform(fn: ast.FunctionDef, filename: str, sinks: frozenset[str],
                            ctx=ast.Load()), args=[], keywords=[]))
             for name in written if name in finishes] + body
     params = fn.args.posonlyargs + fn.args.args + fn.args.kwonlyargs
-    body = [_Logic().visit(_MaxMin().visit(st)) for st in body]
+    local = {a.arg for a in params} | {n.id for st in body for n in ast.walk(st)
+                                       if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)}
+    body = _MaxMin(local).block(body)
+    body = [_Logic().visit(st) for st in body]
     body = _Rewriter(filename).block(body, {a.arg for a in params})
     body += [_commit(name) for name in written]
     if returns_value:
-        body.append(ast.Return(value=ast.Name(RESULT_NAME, ast.Load())))
+        body.append(ast.Return(value=ast.Attribute(value=ast.Name(RESULT_NAME, ast.Load()), attr="value",
+                                                   ctx=ast.Load())))
     out = ast.FunctionDef(name=fn.name, args=fn.args, body=body, decorator_list=[],
                           returns=None, type_comment=None)
     out.type_params = []          # py312 field; harmless where absent
@@ -586,23 +636,86 @@ def transform(fn: ast.FunctionDef, filename: str, sinks: frozenset[str],
 
 
 # --------------------------------------------------------------------------
-# (1) early return
+# (1) returns outside loops
 
 
-def _normalize_returns(stmts: list[ast.stmt], filename: str) -> list[ast.stmt]:
-    """``if g: ...; return`` + rest -> ``if g: ... else: rest``."""
+def returns_a_value(fn: ast.FunctionDef) -> bool:
+    """Whether some ``return`` of ``fn`` carries a value."""
+    return any(isinstance(n, ast.Return) and n.value is not None for n in ast.walk(fn))
+
+
+def final_return(fn: ast.FunctionDef) -> ast.Return | None:
+    """The last ``return <expr>`` of ``fn`` in source order: the one whose expression names the output slots."""
+    found = [n for n in ast.walk(fn) if isinstance(n, ast.Return) and n.value is not None]
+    return max(found, key=lambda n: (n.lineno, n.col_offset), default=None)
+
+
+def nest_returns(stmts: list[ast.stmt], returns_value: bool, where: str, filename: str) -> list[ast.stmt]:
+    """``stmts`` with every ``return`` outside a loop made the end of its path.
+
+    Each path ends in one assignment to :data:`RESULT_NAME` (a value-returning body) or falls through (a bare
+    ``return`` is the end of the path). An ``if`` that returns on some paths only takes the statements after it into
+    each branch that does not return, so k such ``if`` in sequence copy the tail at most 2**k times. A path of a
+    value-returning body that ends without a ``return`` is refused naming ``where`` and the line."""
+    body, open_line = _nest(stmts, ([], None), returns_value, filename, 0)
+    if returns_value and open_line is not None:
+        raise HawkError(f"{filename}:{open_line}: {where!r}: a body that returns a value returns one on every path; "
+                        f"this one can end without a `return` (line {open_line})")
+    return body
+
+
+def _nest(stmts: list[ast.stmt], after: tuple[list[ast.stmt], int | None], returns_value: bool, filename: str,
+          line: int) -> tuple[list[ast.stmt], int | None]:
+    """``stmts`` followed, on every path that falls out of them, by ``after`` (statements already nested, with the
+    line where a path falls out of them, ``None`` when every path returns). Gives the same pair for the whole."""
     for i, st in enumerate(stmts):
-        if isinstance(st, ast.If) and not st.orelse and st.body\
-                and isinstance(st.body[-1], ast.Return):
-            if st.body[-1].value is not None:
-                raise _err(st.body[-1], filename, _EARLY_RETURN)
-            guard = ast.copy_location(
-                ast.If(test=st.test, body=st.body[:-1] or [ast.Pass()],
-                       orelse=_normalize_returns(stmts[i + 1:], filename)), st)
-            return stmts[:i] + [guard]
-        if isinstance(st, ast.Return) and i == len(stmts) - 1 and st.value is None:
-            return stmts[:i]
-    return stmts
+        if isinstance(st, ast.Return):
+            return stmts[:i] + _ending(st, returns_value, filename), None
+        if not _holds_return(st):
+            continue
+        if isinstance(st, ast.With) and _is_group_scope(st):
+            raise _err(st, filename, "a `return` may not leave a `with hawk.group(...)` scope: every lane of the "
+                                     "group reaches its barriers")
+        if isinstance(st, ast.With):
+            raise _not_a_form(st, filename)
+        if not isinstance(st, ast.If):
+            continue                              # a `for` that returns is refused by the validation
+        rest = _nest(stmts[i + 1:], after, returns_value, filename, st.lineno)
+        body, body_open = _nest(st.body, rest, returns_value, filename, st.lineno)
+        orelse, else_open = _nest(st.orelse, rest, returns_value, filename, st.lineno)
+        nested = ast.copy_location(ast.If(test=st.test, body=body or [ast.Pass()], orelse=orelse), st)
+        nested.hawk_terminal = True               # nothing follows: a name one side alone assigns is dead after it
+        return stmts[:i] + [nested], body_open if body_open is not None else else_open
+    tail, tail_open = after
+    return stmts + copy.deepcopy(tail), tail_open if tail else (stmts[-1].lineno if stmts else line)
+
+
+class _ReturnMarks(ast.NodeTransformer):
+    """Each path's assignment of its returned value made a :class:`Returned`, with its line and the body's name."""
+
+    def __init__(self, where: str) -> None:
+        self.where = where
+
+    def visit_Assign(self, node: ast.Assign) -> ast.Assign:
+        if isinstance(node.targets[0], ast.Name) and node.targets[0].id == RESULT_NAME:
+            node.value = ast.copy_location(ast.Call(
+                func=ast.Name(RETURN_HELPER, ast.Load()),
+                args=[node.value, ast.Constant(node.lineno), ast.Constant(self.where)], keywords=[]), node)
+        return node
+
+
+def _holds_return(st: ast.stmt) -> bool:
+    return any(isinstance(n, ast.Return) for n in ast.walk(st))
+
+
+def _ending(st: ast.Return, returns_value: bool, filename: str) -> list[ast.stmt]:
+    """The end of a path at ``st``: the assignment of its value, or nothing for a bare ``return``. A body returns a
+    value when any of its ``return`` carries one."""
+    if not returns_value:
+        return []
+    if st.value is None:
+        raise _err(st, filename, "a bare `return` in a body that returns a value: every path returns one")
+    return [ast.copy_location(ast.Assign(targets=[ast.Name(RESULT_NAME, ast.Store())], value=st.value), st)]
 
 
 # --------------------------------------------------------------------------
@@ -666,7 +779,8 @@ def _validate(stmts: list[ast.stmt], filename: str, sinks: frozenset[str],
         if in_group is not None and isinstance(st, (ast.If, ast.For)) and not (in_branch or in_loop):
             _check_phase_free(st, in_group, filename)
         if isinstance(st, ast.Return):
-            raise _err(st, filename, _EARLY_RETURN)
+            raise _err(st, filename, "a `return` inside a `for` is not a body form: leave the loop with "
+                                     "`if cond: break` and return after it")
         if isinstance(st, ast.Break):
             raise _err(st, filename,
                        "a `break` is a HAWK form only as `if cond: break` or "
@@ -680,15 +794,11 @@ def _validate(stmts: list[ast.stmt], filename: str, sinks: frozenset[str],
                        "the iteration with an `if` instead")
         if isinstance(st, ast.While):
             raise _err(st, filename,
-                       "`While` is not a HAWK body form: a GPU loop needs a "
-                       "static cap and a `while` has nowhere to put one. Write "
-                       "`for _ in range(CAP):` with `if lnot(cond): break` as its "
-                       "first statement")
+                       "`while` is not a body form: a loop needs a compile-time "
+                       "trip count. Write `for _ in range(CAP):` with "
+                       "`if lnot(cond): break` as its first statement")
         if not isinstance(st, _ALLOWED_STMTS):
-            raise _err(st, filename,
-                       f"`{type(st).__name__}` is not a HAWK body form; the surface "
-                       "is assignment, expression, if/elif/else and a bounded `for` "
-                       "(default-deny)")
+            raise _not_a_form(st, filename)
         for expr in _expressions(st):
             _check_expr(expr, filename)
         _check_view_store(st, filename, in_branch, in_loop)
@@ -737,6 +847,12 @@ def _validate(stmts: list[ast.stmt], filename: str, sinks: frozenset[str],
                 _validate(x.body[:-1], filename, sinks, True, True)
             _validate([x for x in st.body if not _is_exit(x)], filename,
                       sinks, in_branch, True)
+
+
+def _not_a_form(st: ast.stmt, filename: str) -> HawkError:
+    """The default-deny refusal of a statement the body surface does not hold."""
+    return _err(st, filename, f"`{type(st).__name__}` is not a HAWK body form; the surface is assignment, "
+                              "expression, if/elif/else and a bounded `for` (default-deny)")
 
 
 def _is_group_scope(st: ast.With) -> bool:
@@ -1654,7 +1770,54 @@ def _commit(name: str) -> ast.stmt:
 class _MaxMin(ast.NodeTransformer):
     """The builtin ``max(a, b)`` / ``min(a, b)`` reach ``hawk.math.max/min``
     through :func:`hawk.trace.reduce.maxmin`, which keeps the Python builtin
-    for operands that are not traced."""
+    for operands that are not traced. A bare-name call reaches
+    :func:`hawk.trace.helpers.call` with the text of each argument, and after the
+    statement holding it each plain-name argument is rebound to what the helper
+    wrote back (``v = __hawk_back__("v", v)``); an ``if`` test holding such a call
+    is evaluated into a reserved name first, so its write-back precedes both arms."""
+
+    def __init__(self, local: set[str]) -> None:
+        self.local = local                     # the body's own names: only these can be rebound by a write-back
+        self.backs: list[str] | None = None   # the plain-name arguments of the statement being visited
+        self.count = 0
+
+    def block(self, stmts: list[ast.stmt]) -> list[ast.stmt]:
+        out: list[ast.stmt] = []
+        for st in stmts:
+            visited = self.visit(st)
+            out.extend(visited if isinstance(visited, list) else [visited])
+        return out
+
+    def _simple(self, node: ast.stmt) -> list[ast.stmt]:
+        outer, self.backs = self.backs, []
+        self.generic_visit(node)
+        names, self.backs = self.backs, outer
+        return [node, *(_back(name, node) for name in dict.fromkeys(names))]
+
+    visit_Assign = visit_AugAssign = visit_AnnAssign = visit_Expr = _simple
+
+    def visit_If(self, node: ast.If) -> ast.stmt | list[ast.stmt]:
+        outer, self.backs = self.backs, []
+        node.test = self.visit(node.test)
+        names, self.backs = self.backs, outer
+        node.body, node.orelse = self.block(node.body), self.block(node.orelse)
+        if not names:
+            return node
+        self.count += 1
+        held = f"{PREFIX}h{self.count}"
+        first = ast.copy_location(_assign(held, node.test), node)
+        node.test = ast.Name(id=held, ctx=ast.Load())
+        return [first, *(_back(name, node) for name in dict.fromkeys(names)), node]
+
+    def visit_For(self, node: ast.For) -> ast.stmt:
+        node.iter = self.visit(node.iter)
+        node.body = self.block(node.body)
+        return node
+
+    def visit_With(self, node: ast.With) -> ast.stmt:
+        node.items = [self.visit(item) for item in node.items]
+        node.body = self.block(node.body)
+        return node
 
     def visit_Call(self, node: ast.Call) -> ast.AST:
         self.generic_visit(node)
@@ -1667,8 +1830,30 @@ class _MaxMin(ast.NodeTransformer):
                 and not node.func.id.startswith("__hawk")):
             return ast.copy_location(ast.Call(
                 func=ast.Name(id=CALL_HELPER, ctx=ast.Load()),
-                args=[node.func, *node.args], keywords=node.keywords), node)
+                args=[node.func, self._names(node), *node.args], keywords=node.keywords), node)
         return node
+
+    def _names(self, node: ast.Call) -> ast.expr:
+        """The text of each argument for :func:`hawk.trace.helpers.call`, positional ones then keyword ones; ``None``
+        each where no write-back can follow (an unpacked argument, a name the body does not bind, a ``for`` or
+        ``with`` header)."""
+        spread = any(isinstance(a, ast.Starred) for a in node.args) or any(k.arg is None for k in node.keywords)
+        given = [*node.args, *(k.value for k in node.keywords)]
+        texts: list[str | None] = [
+            None if spread or self.backs is None or (isinstance(a, ast.Name) and a.id not in self.local)
+            else ast.unparse(a) for a in given]
+        if self.backs is not None and not spread:
+            self.backs += [a.id for a in given if isinstance(a, ast.Name) and a.id in self.local]
+        return ast.Tuple(elts=[ast.Constant(value=t) for t in texts], ctx=ast.Load())
+
+
+def _back(name: str, at: ast.stmt) -> ast.stmt:
+    """``name = __hawk_back__("name", name)``, marked so a lowered ``for`` does not carry the name for it alone."""
+    st = ast.copy_location(_assign(name, ast.Call(
+        func=ast.Name(id=BACK_HELPER, ctx=ast.Load()),
+        args=[ast.Constant(value=name), ast.Name(id=name, ctx=ast.Load())], keywords=[])), at)
+    st.hawk_back = True
+    return ast.fix_missing_locations(st)
 
 
 class _Logic(ast.NodeTransformer):
@@ -1747,7 +1932,7 @@ class _Rewriter:
         if any(isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
                and n.func.id == SCATTER_HELPER for n in ast.walk(st)):
             return self._unrolled(st, bound)
-        assigned = _assigned(st.body)
+        assigned = _assigned(st.body, backs=False)
         carried = sorted(assigned & bound)
         locals_ = sorted(assigned - bound)
         for name in locals_:
@@ -1762,6 +1947,11 @@ class _Rewriter:
         k, self.loops = self.loops, self.loops + 1
         holder = f"{PREFIX}L{k}"
         where = f"{self.filename}:{getattr(st, 'lineno', '?')}"
+        for n in (n for x in st.body for n in ast.walk(x)):
+            if getattr(n, "hawk_back", False) and n.targets[0].id not in assigned \
+                    and n.value.func.id == BACK_HELPER:
+                n.value.func.id = BACK_IN_LOOP_HELPER        # the loop does not carry it: a write-back is refused
+                n.value.args.append(ast.Constant(value=where))
         index_name = st.target.id
         call = st.iter
         out: list[ast.stmt] = [
@@ -1840,6 +2030,8 @@ class _Rewriter:
         cond, snap, then = f"{PREFIX}c{k}", f"{PREFIX}s{k}", f"{PREFIX}t{k}"
         in_body, in_else = _assigned(st.body), _assigned(st.orelse)
         merged = sorted(in_body | in_else)
+        if getattr(st, "hawk_terminal", False):
+            merged = [n for n in merged if n in (in_body & in_else) or n in bound or n.startswith(MUT_PREFIX)]
         for name in merged:
             if name not in (in_body & in_else) and name not in bound:
                 if name.startswith(MUT_PREFIX):
@@ -1884,11 +2076,14 @@ class _IfExp(ast.NodeTransformer):
 
 
 
-def _assigned(stmts: list[ast.stmt]) -> set[str]:
+def _assigned(stmts: list[ast.stmt], backs: bool = True) -> set[str]:
+    """The names ``stmts`` assign; without ``backs``, a name only a write-back rebinds is not among them."""
+    skipped = set() if backs else {id(n.targets[0]) for st in stmts for n in ast.walk(st)
+                                   if getattr(n, "hawk_back", False)}
     names: set[str] = set()
     for st in stmts:
         for n in ast.walk(st):
-            if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store):
+            if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store) and id(n) not in skipped:
                 names.add(n.id)
     return {n for n in names
             if not n.startswith(PREFIX) or n.startswith(MUT_PREFIX)}

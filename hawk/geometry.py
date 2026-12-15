@@ -140,7 +140,7 @@ def closest_hit(tables: BVHTables, o: Any, d: Any, tmax: Any = None, *, depth: i
             f"depth={bvh.depth} or more (a shorter stack would drop nodes without saying)")
     zero = 0.0 * m.real(o[0])
     limit = (m.inf if tmax is None else tmax) + zero
-    out = call(_traverse,
+    out = call(_traverse, None,
         o, d, limit, m.vec(*([0.0] * (depth + 2))), 1.0 + zero, zero, bvh.n_nodes, depth + 2,
         bvh.leaf, ref["lo"], ref["hi"], ref["left"], ref["right"], ref["first"],
         ref["size"], ref["tri"])
