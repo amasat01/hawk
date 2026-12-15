@@ -19,6 +19,7 @@ from typing import Any
 
 from .. import _ir
 from ..errors import HawkError
+from ..retired import RETIRED
 
 _F64 = _ir.TensorType((), "f64")
 _BOOL = _ir.TensorType((), "bool")
@@ -226,6 +227,9 @@ class Value:
 
     def __neg__(self) -> Value:
         return _op("neg", self)
+
+    def __pos__(self) -> Value:
+        return self
 
     def __abs__(self) -> Value:
         return _op("abs", self)
@@ -647,7 +651,8 @@ def select(cond: Any, on_true: Any, on_false: Any) -> Value:
     """``cond ? a: b`` — what the ast pass rewrites control flow into.
     Component-wise on a vector or matrix: the mask is rank-0 or the
     branches' shape, and a rank-0 branch broadcasts. A bare ``int`` branch takes the type of the other branch
-    when that is an integer (as ``x + 1`` does)."""
+    when that is an integer (as ``x + 1`` does) and a float beside a float; an integer and a float value are refused
+    (cast one with ``m.float64``). :func:`hawk.math.where` is this function."""
     c = node_of(cond)
     a, b = _operands((on_true, on_false))
     shape = _broadcast_shape("select", _broadcast_shape(
@@ -1166,11 +1171,7 @@ def _payload_axes(ref: Any) -> tuple:
 
 def retired_sink_method(name: str, method: str) -> str:
     """The refusal for ``.add`` / ``.write`` / ``.contribute`` on an output."""
-    if method == "contribute":
-        return (f"{name!r}: write {name} = hawk.sum(v) "
-                "(or hawk.max/min/mean)")
-    return (f"{name!r}: write hawk.scatter({name})[key] += v (accumulate by "
-            f"key) or hawk.scatter({name})[key] = v (store by key)")
+    return RETIRED["sink contribute" if method == "contribute" else "sink store"].format(name=name)
 
 
 def _per_run_store(ref: Any, value: Any) -> Any:

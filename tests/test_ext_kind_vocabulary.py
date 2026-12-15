@@ -114,7 +114,7 @@ def test_a_wrapper_decorator_does_not_see_a_shadowed_vocabulary_name():
     filename = "<shadow_wrapper>"
     src = (
         "from __future__ import annotations\n"
-        "from hawk.trace import kernel, Mutable, Vector\n"
+        "from hawk import kernel, Mutable, Vector\n"
         "def mine(fn):\n"
         "    Vector = 'shadow'\n"
         "    return kernel(fn)\n"

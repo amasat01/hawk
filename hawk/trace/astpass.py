@@ -41,6 +41,7 @@ from typing import Any
 
 from .. import _ir
 from ..errors import HawkError
+from ..retired import refuse_retired
 from .lane_axes import current_context
 from .value import (
     Value,
@@ -1471,12 +1472,6 @@ def _check_expr(expr: ast.expr, filename: str) -> None:
             raise _err(n, filename, f"the name prefix {PREFIX!r} is reserved")
 
 
-#: A store through the retired view, refused with its replacements.
-_RETIRED_STORE = ("hawk.all_samples is gone: a store by key is hawk.scatter(y)[key] += v "
-                  "(or = v), and a masked store keeps the old value where the mask is "
-                  "false: y = m.where(mask, v, y)")
-
-
 def _named_call(f: ast.AST, name: str) -> bool:
     """``f`` is ``name`` or ``hawk.name``."""
     return ((isinstance(f, ast.Name) and f.id == name)
@@ -1490,7 +1485,7 @@ def _view_target(t: ast.AST) -> ast.Subscript | None:
     if not (isinstance(t, ast.Subscript) and isinstance(t.value, ast.Call)):
         return None
     if _named_call(t.value.func, "all_samples"):
-        raise HawkError(f"line {t.lineno}: {_RETIRED_STORE}")
+        refuse_retired("all_samples store", line=t.lineno)
     return t if _named_call(t.value.func, "scatter") else None
 
 

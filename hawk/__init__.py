@@ -48,6 +48,9 @@ _FROM_IR = ("HawkError", "ToolchainAbsent")
 #: The one authoring transform at the top level: ``hawk.steps(kernel, K)``.
 _FROM_STEPS = ("steps",)
 
+#: The decorator, which :mod:`hawk.trace` holds as its submodule ``kernel``.
+_FROM_KERNEL = ("kernel",)
+
 #: The three top-level convenience doors (plus the two per-array layout
 #: markers, ``hawk.samples_first(x)`` / ``hawk.samples_last(x)``: which axis of
 #: a per-sample plane holds the samples; see :mod:`hawk._plane_layout`) (:pep:`562`, lazy, pure
@@ -124,7 +127,7 @@ _TOP_LEVEL_DOORS = {"build": ("artifact", "build_bundle"),
 
 #: Submodules ``import hawk`` resolves lazily: the door returns the module
 #: itself, imported on first access.
-_SUBMODULE_DOORS = ("embedded", "geometry")
+_SUBMODULE_DOORS = ("embedded", "geometry", "math")
 
 __all__ = ["__version__", *_AUTHORING, *_TOP_LEVEL_DOORS, *_SUBMODULE_DOORS]
 
@@ -139,25 +142,11 @@ except ImportError:  # a checkout that was never built: hawk/_version.py is gene
         __version__ = "0.0.0+unknown"
 
 
-#: Names that no longer exist, each with the replacement its refusal names.
-_RETIRED = {
-    "Accum": "Accum is gone: declare Mutable[\"bin\":n] and write "
-             "hawk.scatter(bins)[key] += term in the body",
-    "Reduce": "Reduce is gone: write total = hawk.sum(term) "
-              "(or return it)",
-    "all_samples": "hawk.all_samples is gone. all_samples(x).sum() is hawk.sum(x) "
-                   "(max/min/mean the same; over=\"<axis>\" keeps the other lane axes); "
-                   "all_samples(x)[mask].sum() is hawk.sum(x, where=mask); "
-                   "all_samples(m).rows[0].sum() is hawk.sum(m.rows[0]); "
-                   "all_samples(y)[key] += v is hawk.scatter(y)[key] += v; "
-                   "all_samples(y)[mask] = v is y = m.where(mask, v, y); "
-                   "all_samples(u)[i] is u.at(i)",
-}
-
-
 def __getattr__(name: str) -> Any:
     """Bind an authoring name, or a top-level door, lazily (importing hawk
     imports no heavy tier)."""
+    from .retired import RETIRED_NAMES, refuse_retired
+
     if name in _TOP_LEVEL_DOORS:
         import importlib
 
@@ -175,6 +164,9 @@ def __getattr__(name: str) -> Any:
         if name in _FROM_IR:
             from . import errors
             value = getattr(errors, name)
+        elif name in _FROM_KERNEL:
+            from .trace import kernel as _kernel_module
+            value = getattr(_kernel_module, name)
         elif name in _FROM_STEPS:
             from .trace import steps as _steps_module
             value = getattr(_steps_module, name)
@@ -183,11 +175,10 @@ def __getattr__(name: str) -> Any:
             value = getattr(trace, name)
         globals()[name] = value
         return value
-    if name in _RETIRED:
-        from .errors import HawkError
-        raise HawkError(_RETIRED[name])
+    if name in RETIRED_NAMES:
+        refuse_retired(name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def __dir__() -> list[str]:
-    return sorted((*__all__, *_SUBMODULE_DOORS))
+    return sorted(set(__all__))

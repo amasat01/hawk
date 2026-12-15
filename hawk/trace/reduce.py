@@ -17,6 +17,7 @@ from typing import Any
 
 from .. import _ir
 from ..errors import HawkError
+from ..retired import refuse_retired
 from .value import Value, _op, _operands, index_node, n_samples, node_of, real, select, vec
 
 
@@ -40,9 +41,7 @@ def _axis(value: Value, axis: Any, op: str):
     if axis is None:
         return None
     if axis == "samples":
-        raise HawkError(
-            f"x.{op}(axis='samples') is gone: the {op} over every lane is "
-            f"hawk.{op}(x), over some lane axes hawk.{op}(x, over=...)")
+        refuse_retired("axis='samples'", op=op)
     if axis == "components" and rank == 1:
         return 0
     if axis == "rows" and rank == 2:
@@ -511,7 +510,7 @@ def scatter_store(refs: dict, name: str, key: Any, value: Any, op: str, current:
         raise HawkError(f"{where}: {name!r} is not an output plane (declare it "
                         "Mutable[...])")
     if contract == "or":
-        raise HawkError(f"{where}: contract='or' is gone: write hawk.scatter({name})[key] |= bits")
+        refuse_retired("contract='or'", where=where, name=name)
     contract = _contract(contract, where, _ir.SCATTER_CONTRACTS)
     if isinstance(key, Value) and key.ttype.dtype == "bool":
         raise HawkError(f"{where}: {_MASK_STORE}")

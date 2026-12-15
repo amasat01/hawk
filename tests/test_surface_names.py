@@ -1,0 +1,227 @@
+# Copyright 2026 Alessandro Masat
+# SPDX-License-Identifier: Apache-2.0
+
+"""The names a user types: the lazy doors, ``dir``, the spellings that are one object, the table of retired forms and the
+submodule that shares its name with the decorator.
+
+Rows that depend on a fresh import run in a child interpreter with this test's own environment."""
+
+from __future__ import annotations
+
+import importlib
+import inspect
+import os
+import subprocess
+import sys
+
+import pytest
+
+import hawk
+from hawk import HawkError, Index, Mutable, Scalar, Vector, kernel
+from hawk import math as hm
+
+
+def retired_table():
+    return importlib.import_module("hawk.retired")
+
+
+def fresh(code: str) -> str:
+    """The output of ``code`` in a new interpreter that has imported nothing else of hawk."""
+    done = subprocess.run([sys.executable, "-c", code], env=dict(os.environ), capture_output=True, text=True, check=False)
+    assert done.returncode == 0, done.stderr
+    return done.stdout.strip()
+
+
+def test_math_resolves_after_import_hawk_in_a_fresh_interpreter():
+    assert fresh("import hawk; print(hawk.math.sin.__name__)") == "sin"
+
+
+def test_dir_of_hawk_lists_each_name_once():
+    assert fresh("import hawk; d = dir(hawk); print(len(d) - len(set(d)))") == "0"
+
+
+def test_math_is_listed_among_the_names_of_hawk():
+    assert "math" in dir(hawk) and "math" in hawk.__all__
+
+
+@pytest.mark.parametrize("alias, target", [("where", "select"), ("max", "maximum"), ("min", "minimum"),
+                                           ("abs", "absolute"), ("pow", "power")])
+def test_each_math_alias_is_its_target(alias, target):
+    assert getattr(hm, alias) is getattr(hm, target)
+
+
+def test_the_kernel_door_of_hawk_is_still_the_decorator_and_the_trace_submodule_is_a_module():
+    assert fresh("import hawk, hawk.trace as t, types; print(isinstance(t.kernel, types.ModuleType), "
+                 "callable(hawk.kernel), hawk.kernel is t.kernel.kernel)") == "True True True"
+
+
+def _all_samples():
+    return hawk.all_samples
+
+
+def _accum():
+    return hawk.Accum
+
+
+def _reduce():
+    return hawk.Reduce
+
+
+def _store_through_the_view():
+    @kernel
+    def by_key(x: Scalar, lane: Index, y: Mutable[Scalar]):
+        hawk.all_samples(y)[lane] += x
+
+
+def _samples_axis():
+    @kernel
+    def k(v: Vector[3], t: Mutable[Scalar]):
+        t = v.sum(axis="samples")
+
+
+def _or_contract():
+    @kernel
+    def k(x: Scalar, lane: Index, bits: Mutable[Scalar]):
+        hawk.scatter(bits, contract="or")[lane] |= x
+
+
+#: form -> (what triggers it, the names its sentence is filled with)
+TRIGGERS = {
+    "Accum": (_accum, {}),
+    "Reduce": (_reduce, {}),
+    "all_samples": (_all_samples, {}),
+    "all_samples store": (_store_through_the_view, {"line": 0}),
+    "axis='samples'": (_samples_axis, {"op": "sum"}),
+    "contract='or'": (_or_contract, {"where": "hawk.scatter(bits)[key] |= v", "name": "bits"}),
+}
+
+
+def test_every_retired_form_has_a_row_and_every_row_a_form():
+    readers = set(PINNED_MOVED) | {"sink contribute", "sink store"}
+    assert set(retired_table().RETIRED) == set(TRIGGERS) | readers
+
+
+@pytest.mark.parametrize("form", sorted(TRIGGERS))
+def test_a_retired_form_is_refused_with_the_words_of_its_row(form):
+    trigger, names = TRIGGERS[form]
+    with pytest.raises(HawkError) as got:
+        trigger()
+    words = retired_table().RETIRED[form].format(**names)
+    if form == "all_samples store":
+        words = words.split(": ", 1)[1]
+    assert words in str(got.value)
+
+
+def test_the_store_refusal_names_the_line_of_the_store():
+    with pytest.raises(HawkError) as got:
+        _store_through_the_view()
+    first = inspect.getsourcelines(_store_through_the_view)[1]
+    assert f"line {first + 3}: hawk.all_samples is gone" in str(got.value)
+
+
+def test_refuse_retired_raises_the_row_with_its_names_filled_in():
+    with pytest.raises(HawkError, match=r"x\.max\(axis='samples'\) is gone: the max over every lane is hawk\.max\(x\)"):
+        retired_table().refuse_retired("axis='samples'", op="max")
+
+
+def test_refuse_retired_names_an_unknown_form_instead_of_guessing():
+    with pytest.raises(KeyError, match="nothing"):
+        retired_table().refuse_retired("nothing")
+
+
+# The words of the refusals that other modules raise are pinned here as they have always read; each reader takes its
+# sentence from the table.
+PINNED_MOVED = {
+    "mode 'enabled'": "switch a launch between replays with Graph.set_member_enabled, or route with mode='conditional'",
+    "mode 'rebuild'": "route with mode='conditional'; a changed routing never needs a new recording",
+    "reduce policy=": 'choose how a sum is added with contract=: "compensated" for the old "compensated" and "auto", "fixed" for the old "ordered"',
+    "reduce comp=": 'there is no companion plane; contract="compensated" (the default) keeps the partial error inside the reduction',
+    "reverse returns=": "gradients are NumPy arrays on the host: convert one with hawk.to_numpy(gradient)",
+    "graph target options": "a graph runs where its arrays live: place them with hawk.asarray(device=), or choose targets and dispatch per kernel "
+                            "with hawk.deploy(targets=, dispatch=)",
+}
+
+
+def test_the_moved_keyword_and_mode_refusals_keep_their_words():
+    from hawk import collectives, compose, graph
+
+    assert [str(raised(lambda m=m: compose.GraphComposer(mode=m))) for m in ("enabled", "rebuild")] == [
+        f"GraphComposer: mode {m!r} is not offered; {PINNED_MOVED[f'mode {m!r}']}" for m in ("enabled", "rebuild")]
+    assert collectives._REDUCE_MOVED == {"policy": PINNED_MOVED["reduce policy="], "comp": PINNED_MOVED["reduce comp="]}
+    assert graph._REVERSE_MOVED == {"returns": PINNED_MOVED["reverse returns="]}
+    assert graph._TARGET_OPTIONS_MOVED == dict.fromkeys(("backend", "device", "dispatch"), PINNED_MOVED["graph target options"])
+
+
+def test_the_sink_method_refusals_keep_their_words():
+    from hawk.trace.value import retired_sink_method
+
+    assert retired_sink_method("t", "contribute") == "'t': write t = hawk.sum(v) (or hawk.max/min/mean)"
+    expected = "'t': write hawk.scatter(t)[key] += v (accumulate by key) or hawk.scatter(t)[key] = v (store by key)"
+    assert retired_sink_method("t", "add") == retired_sink_method("t", "write") == expected
+
+
+def raised(call):
+    with pytest.raises(HawkError) as got:
+        call()
+    return got.value
+
+
+def test_the_readers_take_their_sentences_from_the_table():
+    from hawk import collectives, compose, graph
+
+    rows = retired_table().RETIRED
+    assert compose._RETIRED_MODES == {"enabled": rows["mode 'enabled'"], "rebuild": rows["mode 'rebuild'"]}
+    assert collectives._REDUCE_MOVED["policy"] is rows["reduce policy="]
+    assert collectives._REDUCE_MOVED["comp"] is rows["reduce comp="]
+    assert graph._REVERSE_MOVED["returns"] is rows["reverse returns="]
+    assert graph._TARGET_OPTIONS_MOVED["device"] is rows["graph target options"]
+    assert set(PINNED_MOVED) <= set(rows) and {"sink contribute", "sink store"} <= set(rows)
+
+
+def test_unary_plus_traces_to_the_value_itself():
+    from hawk.trace.value import Value
+
+    @kernel
+    def plus(x: Scalar, y: Mutable[Scalar]):
+        y = +x
+
+    @kernel
+    def plain(x: Scalar, y: Mutable[Scalar]):
+        y = x
+
+    assert hawk._ir.digest(plus.walk) == hawk._ir.digest(plain.walk)
+    assert "__pos__" in vars(Value)
+
+
+def test_the_where_spelling_keeps_the_note_on_integer_branches():
+    assert "integer" in hm.select.__doc__ and "refused" in hm.select.__doc__
+
+
+def test_empty_is_zeros():
+    assert hawk.empty is hawk.zeros
+
+# The sentences of the forms the table has always held, as they have always read: a changed word is a changed refusal.
+PINNED_FIRST = {
+    'Accum': 'Accum is gone: declare Mutable["bin":n] and write hawk.scatter(bins)[key] += term in the body',
+    'Reduce': 'Reduce is gone: write total = hawk.sum(term) (or return it)',
+    'all_samples': 'hawk.all_samples is gone. all_samples(x).sum() is hawk.sum(x) (max/min/mean the same; over="<axis>" keeps the other lane axes); all_samples(x)[mask].sum() is hawk.sum(x, where=mask); all_samples(m).rows[0].sum() is hawk.sum(m.rows[0]); all_samples(y)[key] += v is hawk.scatter(y)[key] += v; all_samples(y)[mask] = v is y = m.where(mask, v, y); all_samples(u)[i] is u.at(i)',
+    'all_samples store': 'line {line}: hawk.all_samples is gone: a store by key is hawk.scatter(y)[key] += v (or = v), and a masked store keeps the old value where the mask is false: y = m.where(mask, v, y)',
+    "axis='samples'": "x.{op}(axis='samples') is gone: the {op} over every lane is hawk.{op}(x), over some lane axes hawk.{op}(x, over=...)",
+    "contract='or'": "{where}: contract='or' is gone: write hawk.scatter({name})[key] |= bits",
+}
+
+
+def test_the_first_six_sentences_read_as_they_always_have():
+    rows = retired_table().RETIRED
+    assert {form: rows[form] for form in PINNED_FIRST} == PINNED_FIRST
+
+
+def test_the_samples_axis_refusal_names_the_fold_that_was_asked():
+    with pytest.raises(HawkError, match=r"x\.max\(axis='samples'\) is gone: the max over every lane is hawk\.max\(x\)"):
+        @kernel
+        def k(v: Vector[3], t: Mutable[Scalar]):
+            t = v.max(axis="samples")
+
+
+def test_the_package_has_no_attribute_named_after_a_row_that_is_not_a_name():
+    assert not hasattr(hawk, "sink store") and not hasattr(hawk, "mode 'enabled'")

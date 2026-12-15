@@ -21,6 +21,7 @@ import _aerie
 
 from . import _place, graph_builder, streams
 from .errors import HawkError, refuse_moved_keywords
+from .retired import RETIRED
 from .runtime import through_door
 
 __all__ = ["compact", "copy", "fft", "matmul", "reduce", "reorder", "scan", "sort"]
@@ -149,10 +150,7 @@ def _result(out: Any, like: Any, shape: tuple, dtype: tuple) -> Any:
 
 
 _REDUCE_MOVED = MappingProxyType(
-    {
-        "policy": 'choose how a sum is added with contract=: "compensated" for the old "compensated" and "auto", "fixed" for the old "ordered"',
-        "comp": "there is no companion plane; contract=\"compensated\" (the default) keeps the partial error inside the reduction",
-    }
+    {"policy": RETIRED["reduce policy="], "comp": RETIRED["reduce comp="]}
 )
 
 

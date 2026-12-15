@@ -21,7 +21,7 @@ ALLOWED: dict[tuple[str, str], str] = {
     ("hawk/graph_builder.py", "arm"): "the generated source of a graph conditional calls its ``arm`` method: not a target",
     **{(f"hawk/{name}", "host"): _PROSE for name in (
         "collectives.py", "diff/program.py", "frameworks/cupy.py", "frameworks/warp.py", "graph.py",
-        "runner.py", "runtime.py")},
+        "retired.py", "runner.py", "runtime.py")},
 }
 
 #: the target ids and the wing names: a string that selects a target or a wing is read from its row, never spelled.

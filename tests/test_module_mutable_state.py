@@ -52,7 +52,7 @@ VIEW = (
 )
 VALUE = "an immutable payload type: a slotless TensorType, never changed"
 BASELINE = {
-    "__init__.py": ("_RETIRED", "_TOP_LEVEL_DOORS"),
+    "__init__.py": ("_TOP_LEVEL_DOORS",),
     "_bind_checks.py": ("_FORMAT_KIND", "_NP_DTYPE_LITERAL", "_WIRE_SPEC"),
     "artifact/sidecar.py": ("MUTABLE_DTYPES", "_FIXED_WIRE_DTYPE"),
     "diff/event.py": ("_OPS", "_SIGN"),
@@ -72,7 +72,6 @@ ALLOWED = {
     ("graph_builder.py", "_MEMO"): "the compiled code of each builder function, keyed by its code object; a repeat only recompiles",
     ("frameworks/torch.py", "_TRACED"): "the functions a traced torch call names to the one operator, by a string key (an operator argument cannot be an object): weak references, each operation one atomic call, an entry gone with its function",
     ("frameworks/cupy.py", "_WRAPPERS"): "one CuPy wrapper per raw stream handle of the process, so a handle is wrapped once: every read and write holds the module lock",
-    ("frameworks/cupy.py", "_STATS"): "the two counters of that wrapper table, read and written under the same lock",
     ("frameworks/jax.py", "_LIVE"): "the recipes registered with the library in this process, by their key: a recipe must outlive every lowered module that names it, so it is freed at exit and not with an object",
     ("streams.py", "_SCOPE"): "the stream scope of the running thread: a context variable, one value per thread or task",
     ("targets/__init__.py", "TARGETS"): VIEW,

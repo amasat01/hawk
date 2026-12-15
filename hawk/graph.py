@@ -27,6 +27,7 @@ import _aerie
 from . import _place, graph_builder, streams
 from ._plane_layout import describe
 from .errors import HawkError, refuse_moved_keywords
+from .retired import RETIRED
 from .collectives import Collective
 from .runner import GradientReport, Gradients, RunRecord, Runner, check_reverse_options
 from .host_steps import BoundHostStep
@@ -1037,11 +1038,7 @@ def _is_host_door(door) -> bool:
     return _place.stream_of(door) is None
 
 
-_TARGET_OPTIONS_MOVED = dict.fromkeys(
-    ("backend", "device", "dispatch"),
-    "a graph runs where its arrays live: place them with hawk.asarray(device=), or choose targets and dispatch per kernel "
-    "with hawk.deploy(targets=, dispatch=)",
-)
+_TARGET_OPTIONS_MOVED = dict.fromkeys(("backend", "device", "dispatch"), RETIRED["graph target options"])
 
 
 def _leaves(tree) -> list:
@@ -1361,9 +1358,7 @@ def _reverse_graph(graph: Graph, cotangents: dict, wrt, strict: bool, loose: tup
                      GradientReport(flags, max(passes, 1)))
 
 
-_REVERSE_MOVED = MappingProxyType(
-    {"returns": "gradients are NumPy arrays on the host: convert one with hawk.to_numpy(gradient)"}
-)
+_REVERSE_MOVED = MappingProxyType({"returns": RETIRED["reverse returns="]})
 
 
 def reverse(record, cotangents: dict, wrt=None, strict: bool = False, policy: str = "compensated",

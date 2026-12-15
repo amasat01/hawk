@@ -63,7 +63,7 @@ _EXPECTED_MANIFEST = {
         "Param", "Partition", "Portion", "Quantity", "Quat", "Record", "Requirements", "Rows", "Scalar", "Sorted",
         "Staged", "Stream", "Table", "Tensor", "Terminated", "ToolchainAbsent", "UInt32", "Value", "Vector", "Wide",
         "WideOut", "__version__", "append", "asarray", "banded_pack", "banded_unpack", "build", "chain", "compact", "copy", "deploy", "derivative_is_current", "derivative_record", "device_props", "embedded", "empty", "fft", "function", "geometry", "group",
-        "host_step", "host_threads", "import_buffer", "kernel", "load", "matmul", "max", "mean", "min", "native", "pinned", "plan", "raise_kernel", "reduce", "reorder", "resolve_dispatch", "reverse", "run",
+        "host_step", "host_threads", "import_buffer", "kernel", "load", "math", "matmul", "max", "mean", "min", "native", "pinned", "plan", "raise_kernel", "reduce", "reorder", "resolve_dispatch", "reverse", "run",
         "sample_position", "samples_first", "samples_last", "scan", "scatter", "set_host_threads", "simulate", "sort", "steps", "sum", "synchronize",
         "to_numpy", "until_done", "write_derivative", "write_kernel", "zeros",
     ],

@@ -1,11 +1,10 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-"""CuPy beside hawk: :func:`to_cupy`, :func:`user_stream` and :func:`external_stream_stats`.
+"""CuPy beside hawk: :func:`to_cupy` and :func:`user_stream`.
 
-Arrays cross by DLPack and streams by their raw handle, so these are the three things DLPack and :class:`hawk.Stream`
-do not already say: a CuPy array of a hawk array in one call, hawk's queue as CuPy's current stream for a block, and how
-often that block found its stream wrapper already made.
+Arrays cross by DLPack and streams by their raw handle, so these are the two things DLPack and :class:`hawk.Stream`
+do not already say: a CuPy array of a hawk array in one call, and hawk's queue as CuPy's current stream for a block.
 
 CuPy is imported here and nowhere else in hawk; without it, importing this module is refused by name.
 """
@@ -25,9 +24,8 @@ try:
 except ImportError as error:
     raise HawkError("hawk.frameworks.cupy: CuPy is not installed; install it to use these helpers") from error
 
-#: One CuPy wrapper per raw stream handle, so a handle used again is not wrapped again; ``_STATS`` counts both outcomes.
+#: One CuPy wrapper per raw stream handle, so a handle used again is not wrapped again.
 _WRAPPERS: dict[int, Any] = {}
-_STATS = {"hits": 0, "misses": 0}
 _LOCK = threading.Lock()
 
 
@@ -52,15 +50,8 @@ def user_stream(stream: Any) -> Iterator[Any]:
     handle = Stream(stream).__cuda_stream__()[1]
     with _LOCK:
         wrapper = _WRAPPERS.get(handle)
-        _STATS["misses" if wrapper is None else "hits"] += 1
         if wrapper is None:
             wrapper = _WRAPPERS[handle] = cupy.cuda.ExternalStream(handle)
     with wrapper:
         yield wrapper
 
-
-def external_stream_stats() -> dict[str, int]:
-    """How many :func:`user_stream` blocks found their stream's CuPy wrapper already made (``"hits"``) and how many made
-    it (``"misses"``) since the process began."""
-    with _LOCK:
-        return dict(_STATS)

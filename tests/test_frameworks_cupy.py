@@ -55,6 +55,10 @@ def test_importing_the_helpers_without_cupy_is_refused_by_name(monkeypatch):
         importlib.import_module("hawk.frameworks.cupy")
 
 
+def test_the_helpers_keep_no_stream_counter(helpers):
+    assert not hasattr(helpers, "external_stream_stats") and not hasattr(helpers, "_STATS")
+
+
 def test_a_host_array_without_a_device_is_refused_by_name(helpers):
     with pytest.raises(HawkError, match=r"to_cupy: ndarray is in host memory; pass device="):
         helpers.to_cupy(np.zeros(3))
@@ -66,19 +70,16 @@ def test_a_stream_that_is_neither_a_handle_nor_a_stream_object_is_refused_by_nam
             pass
 
 
-def test_a_handle_used_twice_is_wrapped_once_and_counted(helpers):
-    """Oracle: two blocks on one handle make one wrapper (one miss, one hit); a second handle is a second miss."""
-    before = helpers.external_stream_stats()
+def test_a_handle_used_twice_is_wrapped_once(helpers):
+    """Oracle: two blocks on one handle share one wrapper; a second handle gets a second one."""
     with helpers.user_stream(7) as first:
         pass
     with helpers.user_stream(7) as again:
         pass
     with helpers.user_stream(9):
         pass
-    after = helpers.external_stream_stats()
     assert again is first and first.handle == 7 and first.scopes == 2
-    assert after["misses"] - before["misses"] == 2
-    assert after["hits"] - before["hits"] == 1
+    assert [w.handle for w in RecordedStream.made] == [7, 9]
 
 
 def test_an_object_with_a_stream_attribute_is_read_by_its_handle(helpers):

@@ -644,9 +644,8 @@ def zeros(shape, dtype: str = "float64", device: str | None = None):
     return through_door(maker.zeros, shape, _dtype_word(dtype))
 
 
-def empty(shape, dtype: str = "float64", device: str | None = None):
-    """Zeroed memory of ``shape`` and ``dtype``, the same as :func:`zeros`; the lanes that call both get one allocation."""
-    return zeros(shape, dtype, device)
+#: Zeroed memory, the same as :func:`zeros`.
+empty = zeros
 
 
 def pinned(shape, dtype: str = "float64", device: str | None = None):

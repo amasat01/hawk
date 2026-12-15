@@ -10,16 +10,14 @@ from types import MappingProxyType
 
 from .errors import HawkError
 from .graph import Graph
+from .retired import RETIRED
 from .runtime import BoundPlan
 
 __all__ = ["GraphComposer"]
 
 #: The refusals for the modes this composer does not have, each pointing at the mode that serves it.
 _RETIRED_MODES = MappingProxyType(
-    {
-        "enabled": "switch a launch between replays with Graph.set_member_enabled, or route with mode='conditional'",
-        "rebuild": "route with mode='conditional'; a changed routing never needs a new recording",
-    }
+    {"enabled": RETIRED["mode 'enabled'"], "rebuild": RETIRED["mode 'rebuild'"]}
 )
 _MODES = ("sequenced", "conditional")
 
