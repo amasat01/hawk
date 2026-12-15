@@ -186,6 +186,11 @@ class Kernel:
         """The walk's ``(role, name)`` slot order — every consumer's source."""
         return _ir.arg_spec(self.walk)
 
+    @property
+    def reads_first(self) -> frozenset[str]:
+        """The planes the user's single step reads before it writes: a run must be given them, none is made as zeros."""
+        return frozenset(_ir.prior_reads((self.step or self).walk))
+
     def __call__(self, *args: Any, **kwargs: Any) -> Any:
         """Run one launch where the arrays live: ``hawk.deploy(self)(*args, **kwargs)``, the plan built on the first call
         (cached on disk) and kept. See :meth:`hawk.plans.Plan.__call__`."""

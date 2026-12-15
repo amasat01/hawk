@@ -69,6 +69,12 @@ def target_id(name: str) -> str:
         raise HawkError(
             f"the target id {name!r} is not a target id: a string is required"
         )
+    return _target_id(name)
+
+
+@functools.lru_cache(maxsize=None)
+def _target_id(name: str) -> str:
+    """The binding's spelling of ``name``, asked once per spelling: the answer is a function of the text alone."""
     return _ask("target_id", name)
 
 
@@ -273,6 +279,8 @@ def forget() -> None:
     """Search again on the next call (the environment or the installed distributions changed)."""
     _roster.cache_clear()
     found.cache_clear()
+    serving.cache_clear()
+    _target_id.cache_clear()
 
 
 def targets() -> dict:
@@ -280,8 +288,10 @@ def targets() -> dict:
     return {t: row for backend in found().values() for t, row in backend.targets.items()}
 
 
+@functools.lru_cache(maxsize=None)
 def serving(target: str) -> Backend:
     """Return the backend that serves ``target``, in any spelling of its id; a target nobody serves is refused by name.
+    The answer is kept per spelling until :func:`forget`; a refusal is not kept.
 
     The binding states the folders that were searched; where those folders come from is what this module decides, so the
     refusal ends with it: a reader with no backend installed learns how one is found.

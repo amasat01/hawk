@@ -369,7 +369,7 @@ def test_hawk_reverse_takes_the_record_of_a_run_or_of_a_graph_and_nothing_else(p
 def test_a_result_field_named_record_cannot_be_a_state_plane(cache_dir):
     @hawk.kernel
     def odd(rate: Scalar, goal: Param, terminated: Terminated, record: Mutable[Scalar]):
-        xn = record + rate
+        xn = rate + 1.0
         record = xn
         terminated = xn >= goal
 

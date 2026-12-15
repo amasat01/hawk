@@ -118,21 +118,31 @@ def test_the_state_is_the_callers_own_arrays_by_name(loaded, place):
         res.nothing
 
 
-def test_an_omitted_state_plane_and_mask_are_made_and_start_at_zero(loaded, place):
-    res = hawk.simulate(_plan(loaded, ramp, place), rate=place.array(RATE), goal=GOAL, max_steps=1000)
-    want, _, _ = _stepped(1000)
-    assert place.host(res.x).tobytes() == want.tobytes() and res.done
+def _doubled_step(rate: Scalar, goal: Param, terminated: Terminated, x: Mutable[Scalar]):
+    xn = 2.0 * rate
+    x = xn
+    terminated = xn >= goal
+
+
+def test_an_omitted_write_first_plane_and_mask_are_made_and_start_at_zero(place):
+    res = hawk.simulate(hawk.steps(hawk.kernel(_doubled_step), 1), rate=place.array(RATE), goal=0.1, max_steps=1000)
+    assert place.host(res.x).tobytes() == (2.0 * RATE).tobytes() and res.steps == 1
+
+
+def test_an_omitted_read_first_plane_is_refused_in_the_kernels_words(loaded, place):
+    with pytest.raises(HawkError, match=r"ramp\(\): 'x' is updated from its previous value, so it needs an initial value: pass x=\.\.\."):
+        hawk.simulate(_plan(loaded, ramp, place), rate=place.array(RATE), goal=GOAL, max_steps=1000)
 
 
 def test_the_team_and_the_serial_structure_run_to_the_same_state(loaded):
-    team = hawk.simulate(hawk.plan(loaded["ramp"], hawk.HostTeam), rate=RATE, goal=GOAL, max_steps=1000)
-    serial = hawk.simulate(hawk.plan(loaded["ramp"], hawk.HostSerial), rate=RATE, goal=GOAL, max_steps=1000)
+    team = hawk.simulate(hawk.plan(loaded["ramp"], hawk.HostTeam), rate=RATE, goal=GOAL, x=np.zeros(N), max_steps=1000)
+    serial = hawk.simulate(hawk.plan(loaded["ramp"], hawk.HostSerial), rate=RATE, goal=GOAL, x=np.zeros(N), max_steps=1000)
     assert team.x.tobytes() == serial.x.tobytes() and team.finished == serial.finished
 
 
 def test_a_list_of_plans_runs_as_one_step_in_order_over_one_namespace(loaded, place):
     plans = [_plan(loaded, lead, place), _plan(loaded, tail, place)]
-    res = hawk.simulate(plans, rate=place.array(RATE), goal=GOAL, max_steps=4)
+    res = hawk.simulate(plans, rate=place.array(RATE), goal=GOAL, x=place.zeros(N), z=place.zeros(N), max_steps=4)
     want_x = _stepped(4)[0]
     want_z = sum(_stepped(k)[0] for k in range(1, 5))   # the tail adds the state the lead just wrote, every step
     assert place.host(res.x).tobytes() == want_x.tobytes() and place.host(res.z).tobytes() == want_z.tobytes()
@@ -141,7 +151,7 @@ def test_a_list_of_plans_runs_as_one_step_in_order_over_one_namespace(loaded, pl
 
 def test_a_step_whose_finisher_is_automatic_runs_one_step_per_launch_to_done(loaded, place):
     plans = [_plan(loaded, ramp, place), _plan(loaded, tail, place)]
-    res = hawk.simulate(plans, rate=place.array(RATE), goal=GOAL, max_steps=1000)
+    res = hawk.simulate(plans, rate=place.array(RATE), goal=GOAL, x=place.zeros(N), z=place.zeros(N), max_steps=1000)
     taken = _stepped(1000)[2]
     want_z = sum(_stepped(k)[0] for k in range(1, taken + 1))     # the tail adds the state the finisher just wrote
     assert res.done and res.steps == taken and place.host(res.x).tobytes() == _stepped(1000)[0].tobytes()
@@ -151,7 +161,7 @@ def test_a_step_whose_finisher_is_automatic_runs_one_step_per_launch_to_done(loa
 def test_the_library_refuses_a_step_word_bound_to_an_automatic_finisher_in_a_several_plan_step(loaded):
     plans = [hawk.plan(loaded["ramp"]), hawk.plan(loaded["tail"])]
     with pytest.raises(HawkError, match="steps word"):
-        hawk.until_done(plans, max_steps=5, rate=RATE, goal=GOAL, fused_steps=np.ones(1, dtype=np.int64))
+        hawk.until_done(plans, max_steps=5, rate=RATE, goal=GOAL, x=np.zeros(N), z=np.zeros(N), fused_steps=np.ones(1, dtype=np.int64))
 
 
 def test_a_counter_array_receives_what_each_run_finished_and_a_reset_starts_over(loaded, place):
@@ -182,8 +192,8 @@ def test_a_runner_reports_its_figures_and_refuses_a_run_once_closed(loaded):
 @pytest.mark.parametrize("name", ["mapped", "grouped"])
 def test_a_run_over_an_active_set_equals_the_run_without_one(loaded, name, place):
     kernel = mapped if name == "mapped" else grouped
-    run = lambda: hawk.simulate(_plan(loaded, kernel, place), rate=place.array(RATE), goal=GOAL, max_steps=1000,
-                                active=hawk.ActiveSet())
+    run = lambda: hawk.simulate(_plan(loaded, kernel, place), rate=place.array(RATE), goal=GOAL, x=place.zeros(N),
+                                max_steps=1000, active=hawk.ActiveSet())
     if name == "grouped" and place.library is not np:   # the door does not write an active set over groups on a device, by decision
         with pytest.raises(HawkError, match=r"an active set over groups of \d+ lanes on a device is not written in this build"):
             run()
@@ -196,15 +206,16 @@ def test_a_run_over_an_active_set_equals_the_run_without_one(loaded, name, place
 
 def test_a_cadence_states_the_steps_between_compactions(loaded, place):
     plan = _plan(loaded, mapped, place)
-    res = hawk.simulate(plan, rate=place.array(RATE), goal=GOAL, max_steps=1000, active=hawk.ActiveSet(every=8))
+    res = hawk.simulate(plan, rate=place.array(RATE), goal=GOAL, x=place.zeros(N), max_steps=1000,
+                         active=hawk.ActiveSet(every=8))
     assert res.done and place.host(res.x).tobytes() == _stepped(1000)[0].tobytes()
 
 
 def test_a_reordering_run_over_many_samples_equals_the_numpy_loop(loaded, place):
     n = 6000
     rate = np.random.default_rng(5).permutation(np.linspace(0.03, 0.5, n))   # thinning irregularly in sample order
-    res = hawk.simulate(_plan(loaded, mapped, place), rate=place.array(rate), goal=GOAL, max_steps=1000,
-                        active=hawk.ActiveSet(every=8, reorder=0.5))
+    res = hawk.simulate(_plan(loaded, mapped, place), rate=place.array(rate), goal=GOAL,
+                        x=place.zeros(n), max_steps=1000, active=hawk.ActiveSet(every=8, reorder=0.5))
     assert res.done and place.host(res.x).tobytes() == _stepped(1000, n, rate)[0].tobytes()
     assert res.report.reorders > 0
 
@@ -340,4 +351,4 @@ def test_a_state_plane_named_as_a_field_of_the_result_is_refused(tmp_path, cache
 
     bundle = build_bundle([odd], tmp_path, targets=("host",), cache_dir=cache_dir)
     with pytest.raises(HawkError, match=r"\['steps'\]"):
-        hawk.simulate(hawk.plan(hawk.load(bundle.directory, "odd")), rate=RATE, goal=GOAL, max_steps=10)
+        hawk.simulate(hawk.plan(hawk.load(bundle.directory, "odd")), rate=RATE, goal=GOAL, steps=np.zeros(N), max_steps=10)

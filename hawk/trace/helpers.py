@@ -363,3 +363,4 @@ def install(scope: dict) -> None:
     scope[astpass.BACK_HELPER] = back
     scope[astpass.BACK_IN_LOOP_HELPER] = back_in_loop
     scope[astpass.RETURN_HELPER] = astpass.Returned
+    scope[astpass.LATE_HELPER] = astpass.Late

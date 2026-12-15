@@ -34,6 +34,15 @@ def _build(body: str, params: str = _PARAMS) -> hawk.Kernel:
     return hawk.kernel(scope["f"])
 
 
+def _returned_in_a_loop(x):
+    """NumPy's value of the "return in an if inside a for" row: the first ``y > 2`` of four steps ends the kernel."""
+    y, done = x.copy(), np.zeros(x.shape, bool)
+    for _ in range(4):
+        y = np.where(done, y, y + 1.0)
+        done |= y > 2.0
+    return np.where(done, y, 10.0 * y)
+
+
 ACCEPTED = {
     "assignment": ("t = x * 2.0\ny = t", lambda x: 2.0 * x),
     "augmented assignment": ("t = x\nt += 1.0\ny = t", lambda x: x + 1.0),
@@ -58,6 +67,8 @@ ACCEPTED = {
                                                        lambda x: np.where(x > 1.0, x, 0.5 * x)),
     "return in a nested if": ("y = x\nif x > 1.0:\n    if x > 2.0:\n        y = 2.0 * x\n        return\n"
                               "    y = 3.0 * x", lambda x: np.where(x > 2.0, 2.0 * x, np.where(x > 1.0, 3.0 * x, x))),
+    "return in an if inside a for": ("y = x\nfor _ in range(4):\n    y = y + 1.0\n    if y > 2.0:\n        return\n"
+                                     "y = 10.0 * y", lambda x: _returned_in_a_loop(x)),
     "a call of a helper by attribute": ("y = m.sqrt(x * x + 1.0)", lambda x: np.sqrt(x * x + 1.0)),
 }
 
@@ -119,7 +130,6 @@ REFUSED = {
     "raise": ("raise ValueError(1)", "`Raise` is not a HAWK body form"),
     "nested def": ("def g():\n    pass\ny = x", "`FunctionDef` is not a HAWK body form"),
     "other with": ("with open('x') as fh:\n    y = x", _WITH_WORDS),
-    "return inside a for": ("for _ in range(3):\n    return\ny = x", "a `return` inside a `for`"),
     "return of a value in a body that ends without one":
         ("if x > 0.0:\n    return x", "can end without a `return` (line 2)"),
     "bare return in a body that returns a value": ("if x > 0.0:\n    return\nreturn x",

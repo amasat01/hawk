@@ -708,7 +708,9 @@ def _reverse_recurrence(
     # slots dropped those terms silently: a zero adjoint costs a folded
     # `add` of zero, but a missing one is a plausible wrong number nothing
     # folds.
-    live = [(body[j], bars[j]) for j in range(m)]
+    # A condition has no adjoint (it is piecewise constant): a bool slot is not seeded and not pulled back, so no
+    # rule sends a contribution to a bool operand. Its bar stays zero, which keeps the slot numbering.
+    live = [(body[j], bars[j]) for j in range(m) if _ir.type_of(carries[j]).dtype != "bool"]
     roots = [b for b, _g in live]
     store, scatters, scattered = _pullback(
         roots,
@@ -772,7 +774,7 @@ def _reverse_recurrence(
         """The value slot ``k`` leaves the derived loop with."""
         return starts[k] if k in fixed else _ir.loop_value(derived, still.index(k))
 
-    contributions = [(inits[j], final(j)) for j in range(m)]
+    contributions = [(inits[j], final(j)) for j in range(m) if _ir.type_of(carries[j]).dtype != "bool"]
     for j, target in enumerate(carried):
         contributions.append((target, final(m + j)))
     roots = (derived,) if scatters else ()

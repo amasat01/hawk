@@ -7,7 +7,9 @@ Three ordered steps over the decorated function's own source. (1) RETURNS
 (:func:`nest_returns`): a ``return`` in any ``if`` ends its path, and the
 statements after an ``if`` that returns on some paths only move into each branch
 that does not return, so every path ends in one assignment to the result name or
-falls through. (2) VALIDATION, default-deny: only assignment,
+falls through; a ``return`` inside a ``for`` sets a done flag and a late value
+(:func:`loop_returns`), the rest of its path is guarded, and the loop is followed by
+``if done: return value``. (2) VALIDATION, default-deny: only assignment,
 expression, ``if``/``elif``/``else`` and a bounded ``for`` over a literal
 ``range`` (holding at most one top-level ``if cond: break`` or ``if cond: <assignments>; break``) survive;
 everything else — ``while``, ``continue``, any other ``break``, ``try``,
@@ -71,6 +73,11 @@ RANGE_HELPER = "__hawk_range__"
 CALL_HELPER = "__hawk_call__"
 #: The name the rewritten body reaches :class:`Returned` under.
 RETURN_HELPER = "__hawk_return__"
+#: The name the rewritten body reaches :class:`Late` under.
+LATE_HELPER = "__hawk_late__"
+#: The names, ending in the line of the outermost ``for``, a ``return`` inside that loop sets: the flag and the value.
+LOOP_DONE = "hawk_loop_done_"
+LOOP_VALUE = "hawk_loop_value_"
 #: Rebinds a helper call's argument name to the value the helper wrote back (:func:`hawk.trace.helpers.back`).
 BACK_HELPER = "__hawk_back__"
 #: The same in a lowered ``for`` that does not carry the name: a write-back there is refused.
@@ -158,7 +165,7 @@ class _LoopBuilder:
 
     __slots__ = ("start", "stop", "step", "trip", "where", "names", "depth",
                  "index", "_inits", "_originals", "_carries", "_exit", "_count",
-                 "_dynamic")
+                 "_dynamic", "_slots", "_late", "_wrapped")
 
     def __init__(self, bounds: tuple, where: str, names: tuple, index_name: str,
                  depth: int, max: Any = None) -> None:
@@ -201,6 +208,12 @@ class _LoopBuilder:
         self._originals: tuple = ()
         self._carries: tuple = ()
         self._exit: tuple | None = None
+        #: the name position of each carry, in carry order (a late carry is appended when it is typed)
+        self._slots: list[int] = []
+        #: name position -> the :class:`Late` standing for a returned value not typed yet
+        self._late: dict[int, Late] = {}
+        #: name position -> the (line, body) of a returned value, which comes back from the loop as one
+        self._wrapped: dict[int, tuple[int, str]] = {}
 
     def _runtime_bound(self, bounds: tuple, where: str, cap: Any) -> tuple:
         """The static ``(stop,)`` of ``range(n)`` with a traced ``n``, and the loop's
@@ -229,7 +242,10 @@ class _LoopBuilder:
 
     def carries(self, *values: Any) -> tuple:
         """Swap each carried name for its placeholder, remembering its initial
-        value. Returns a tuple even for one name, so the unpack shape is fixed."""
+        value. Returns a tuple even for one name, so the unpack shape is fixed.
+
+        A returned value not typed yet (:class:`Late`) gets no carry here: it is minted where a ``return`` types it
+        (:meth:`mint`), seeded with the enclosing loop's own carry."""
         if not self.names:
             raise HawkError(
                 f"{self.where}: this `for` assigns no name that is bound before it "
@@ -238,13 +254,65 @@ class _LoopBuilder:
                 "accumulator before the loop"
             )
         self._originals = values
-        self._inits = tuple(node_of(v) for v in values)
-        self._carries = tuple(
-            _ir.make_node("LoopCarry", _ir.type_of(init), context=init.ctx,
-                          depth=self.depth, slot=j, name=name)
-            for j, (name, init) in enumerate(zip(self.names, self._inits))
-        )
-        return tuple(Value(c) for c in self._carries)
+        placeholders = []
+        for j, (name, value) in enumerate(zip(self.names, values)):
+            value = _live(value)
+            if isinstance(value, Late):
+                late = Late(self, j, name)
+                self._late[j] = late
+                placeholders.append(late)
+                continue
+            if isinstance(value, Returned):
+                self._wrapped[j] = (value.line, value.body)
+                value = value.value
+            init = node_of(value)
+            carry = _ir.make_node("LoopCarry", _ir.type_of(init), context=init.ctx,
+                                  depth=self.depth, slot=len(self._carries), name=name)
+            self._slots.append(j)
+            self._inits += (init,)
+            self._carries += (carry,)
+            placeholders.append(self._wrap(j, Value(carry)))
+        return tuple(placeholders)
+
+    def _wrap(self, position: int, value: Value) -> Any:
+        """``value`` as the returned value it stands for, when the name at ``position`` carries one."""
+        line = self._wrapped.get(position)
+        return value if line is None else Returned(value, *line)
+
+    def mint(self, late: Late, like: Returned) -> Returned:
+        """The carry of a returned value, typed like ``like`` (the first ``return`` traced), seeded with a zero: a
+        sample reads the carry only through ``done``, which is false until a ``return`` has set it, so the seed is
+        never read (and an enclosing loop's own carry is typed from this loop's result when it closes)."""
+        if isinstance(like.value, (tuple, list, dict)):
+            raise HawkError(
+                f"{like.body!r}: the `return` at line {like.line} inside a `for` gives {_layout(like.value)}; a "
+                "`return` inside a `for` gives one number or one vector. Assign the parts to names bound before "
+                "the loop and return them after it")
+        node = node_of(like.value)
+        ttype = _ir.type_of(node)
+        zero = 0.0 if ttype.dtype in ("f32", "f64") else False if ttype.dtype == "bool" else 0
+        seed = _ir.const(node.ctx, zero, _ir.TensorType((), ttype.dtype))
+        if ttype.shape:             # a rank >= 1 constant has no spelling in the lowering: it is splatted
+            seed = _ir.make("splat", (seed,), ttype.shape)
+        carry = _ir.make_node("LoopCarry", ttype, context=seed.ctx, depth=self.depth,
+                              slot=len(self._carries), name=late.name)
+        self._slots.append(late.position)
+        self._inits += (seed,)
+        self._carries += (carry,)
+        self._wrapped[late.position] = (like.line, like.body)
+        late.placeholder = Returned(Value(carry), like.line, like.body)
+        return late.placeholder
+
+    def live(self, running: Any) -> Any:
+        """The condition the body of a loop that returns runs under at its top: a loop that leaves when a
+        ``return`` is reached never starts an iteration after it, so its condition is true; a loop bounded at
+        run time or leaving by its own ``break`` runs its count, and a finished sample skips the rest."""
+        return running if self._count is not None else True
+
+    def finish(self, cond: Any, values: tuple) -> None:
+        """The exit a ``return`` makes, where the loop can take one (see :meth:`live`)."""
+        if self._count is None:
+            self.exit(cond, values)
 
     def exit(self, cond: Any, values: tuple) -> None:
         """The loop's one ``if cond: break``: the per-sample condition and the
@@ -261,7 +329,7 @@ class _LoopBuilder:
             raise HawkError(
                 f"{self.where}: a `break` condition must be a rank-0 bool "
                 f"(a comparison, land / lor / lnot), got {ttype!r}")
-        self._exit = (node, tuple(node_of(v) for v in values))
+        self._exit = (node, values)
 
     def close(self, values: tuple) -> tuple:
         """Mint the loop from the values the body left in the carried names."""
@@ -270,10 +338,15 @@ class _LoopBuilder:
             # zero, which C++ can't declare. Collapse to the originals
             # instead — Python's own `for` gives the same answer.
             return self._originals
-        nexts = tuple(node_of(v) for v in values)
+        for position, late in self._late.items():
+            final = _live(values[position])
+            if late.placeholder is None and isinstance(final, Returned):
+                self.mint(late, final)      # returned at the end of the body, on every path
+        nexts = tuple(node_of(_unwrapped(values[j])) for j in self._slots)
         extra: dict = {}
         if self._exit is not None:
-            extra = {"exit_cond": self._exit[0], "exit_values": self._exit[1]}
+            exit_values = tuple(node_of(_unwrapped(self._exit[1][j])) for j in self._slots)
+            extra = {"exit_cond": self._exit[0], "exit_values": exit_values}
         if self._count is not None and self._exit is not None:
             raise HawkError(
                 f"{self.where}: a `for` bounded by a run-time value cannot also "
@@ -282,7 +355,10 @@ class _LoopBuilder:
             extra.update(count=self._count, dynamic=self._dynamic)
         loop = _ir.loop(self.index.node, self._carries, self._inits, nexts,
                         start=self.start, stop=self.stop, step=self.step, **extra)
-        return tuple(Value(_ir.loop_value(loop, j)) for j in range(len(self.names)))
+        results = list(self._originals)
+        for slot, j in enumerate(self._slots):
+            results[j] = self._wrap(j, Value(_ir.loop_value(loop, slot)))
+        return tuple(results)
 
     def local(self, name: str, what: str = "a loop-local name") -> _LoopLocal:
         """The sentinel a loop-LOCAL name (and the loop variable) is left as."""
@@ -344,15 +420,23 @@ def merge(cond: Any, on_true: Any, on_false: Any, name: str, shared: bool = Fals
     """Merge one name's two branch values (the rewrite's ``select`` call). Values of one layout merge: traced values
     and numbers by select, tuples and lists of one length and dicts of one key set element by element, equal Python
     values as themselves; two returned values are refused naming both ``return`` lines when they differ."""
+    on_true, on_false = _live(on_true), _live(on_false)
     if isinstance(cond, bool):
         return on_true if cond else on_false
+    if on_true is on_false:
+        return on_true
+    if isinstance(on_true, Late):
+        on_true = _typed(on_true, on_false)
+    elif isinstance(on_false, Late):
+        on_false = _typed(on_false, on_true)
     if isinstance(on_true, Returned) and isinstance(on_false, Returned):
         try:
             value = _merged(cond, on_true.value, on_false.value, shared)
         except _Mismatch:
+            first, second = sorted((on_true, on_false), key=lambda found: found.line)
             raise HawkError(
-                f"{on_true.body!r} returns {_layout(on_true.value)} at line {on_true.line} and "
-                f"{_layout(on_false.value)} at line {on_false.line}; every `return` gives the same layout") from None
+                f"{first.body!r} returns {_layout(first.value)} at line {first.line} and "
+                f"{_layout(second.value)} at line {second.line}; every `return` gives the same layout") from None
         return Returned(value, on_true.line, on_true.body)
     try:
         return _merged(cond, on_true, on_false, shared)
@@ -410,6 +494,37 @@ def _layout(value: Any) -> str:
     if isinstance(value, dict):
         return "a dict with keys " + ", ".join(map(str, value))
     return f"the Python value {value!r}"
+
+
+class Late:
+    """A value returned from inside a loop whose type is not known yet: it exists only where the first ``return`` is
+    traced, so the loop that traces it mints its carry there (:meth:`_LoopBuilder.mint`).
+
+    The root, made before the outermost loop, has no loop; each loop that carries it makes its own for it.
+    ``placeholder`` is the typed carry once minted."""
+
+    __slots__ = ("loop", "position", "name", "placeholder")
+
+    def __init__(self, loop: _LoopBuilder | None = None, position: int = -1, name: str = "") -> None:
+        self.loop, self.position, self.name = loop, position, name
+        self.placeholder: Returned | None = None
+
+
+def _live(value: Any) -> Any:
+    """``value``, or the typed carry it became when it is a :class:`Late` that has been minted."""
+    return value.placeholder if isinstance(value, Late) and value.placeholder is not None else value
+
+
+def _unwrapped(value: Any) -> Any:
+    """What a loop reads of a carried value: the returned value inside its :class:`Returned`, the carry of a minted
+    :class:`Late`."""
+    value = _live(value)
+    return value.value if isinstance(value, Returned) else value
+
+
+def _typed(late: Late, other: Any) -> Any:
+    """An unminted ``late`` merged with ``other``: typed like it when it is a returned value."""
+    return late.loop.mint(late, other) if isinstance(other, Returned) and late.loop is not None else other
 
 
 class Returned:
@@ -673,13 +788,13 @@ def _nest(stmts: list[ast.stmt], after: tuple[list[ast.stmt], int | None], retur
             return stmts[:i] + _ending(st, returns_value, filename), None
         if not _holds_return(st):
             continue
-        if isinstance(st, ast.With) and _is_group_scope(st):
-            raise _err(st, filename, "a `return` may not leave a `with hawk.group(...)` scope: every lane of the "
-                                     "group reaches its barriers")
         if isinstance(st, ast.With):
-            raise _not_a_form(st, filename)
+            raise _return_in_with(st, filename)
+        if isinstance(st, ast.For) and not st.orelse:
+            lowered = loop_returns(st, returns_value, filename)
+            return _nest(stmts[:i] + lowered + stmts[i + 1:], after, returns_value, filename, line)
         if not isinstance(st, ast.If):
-            continue                              # a `for` that returns is refused by the validation
+            continue                              # another statement holding a return is refused by the validation
         rest = _nest(stmts[i + 1:], after, returns_value, filename, st.lineno)
         body, body_open = _nest(st.body, rest, returns_value, filename, st.lineno)
         orelse, else_open = _nest(st.orelse, rest, returns_value, filename, st.lineno)
@@ -690,17 +805,39 @@ def _nest(stmts: list[ast.stmt], after: tuple[list[ast.stmt], int | None], retur
     return stmts + copy.deepcopy(tail), tail_open if tail else (stmts[-1].lineno if stmts else line)
 
 
+def _return_in_with(st: ast.With, filename: str) -> HawkError:
+    """The refusal of a ``return`` inside a ``with``: the group's own words, or the ``with`` words."""
+    if _is_group_scope(st):
+        return _err(st, filename, "a `return` may not leave a `with hawk.group(...)` scope: every lane of the "
+                                  "group reaches its barriers")
+    return _not_a_form(st, filename)
+
+
 class _ReturnMarks(ast.NodeTransformer):
-    """Each path's assignment of its returned value made a :class:`Returned`, with its line and the body's name."""
+    """Each path's assignment of its returned value made a :class:`Returned`, with its line and the body's name; the
+    value a loop's ``return`` sets likewise, and the one it starts from a :class:`Late`."""
 
     def __init__(self, where: str) -> None:
         self.where = where
 
+    def _returned(self, node: ast.Assign) -> ast.Call:
+        return ast.copy_location(ast.Call(
+            func=ast.Name(RETURN_HELPER, ast.Load()),
+            args=[node.value, ast.Constant(node.lineno), ast.Constant(self.where)], keywords=[]), node)
+
     def visit_Assign(self, node: ast.Assign) -> ast.Assign:
-        if isinstance(node.targets[0], ast.Name) and node.targets[0].id == RESULT_NAME:
-            node.value = ast.copy_location(ast.Call(
-                func=ast.Name(RETURN_HELPER, ast.Load()),
-                args=[node.value, ast.Constant(node.lineno), ast.Constant(self.where)], keywords=[]), node)
+        target = node.targets[0]
+        if not isinstance(target, ast.Name):
+            return node
+        if target.id.startswith(LOOP_VALUE):
+            if getattr(node, "hawk_late", False):        # the start, before the loop
+                node.value = ast.copy_location(ast.Call(func=ast.Name(LATE_HELPER, ast.Load()), args=[],
+                                                        keywords=[]), node)
+            else:
+                node.value = self._returned(node)
+        elif target.id == RESULT_NAME and not (isinstance(node.value, ast.Name)
+                                               and node.value.id.startswith(LOOP_VALUE)):
+            node.value = self._returned(node)
         return node
 
 
@@ -716,6 +853,97 @@ def _ending(st: ast.Return, returns_value: bool, filename: str) -> list[ast.stmt
     if st.value is None:
         raise _err(st, filename, "a bare `return` in a body that returns a value: every path returns one")
     return [ast.copy_location(ast.Assign(targets=[ast.Name(RESULT_NAME, ast.Store())], value=st.value), st)]
+
+
+def loop_returns(loop: ast.For, returns_value: bool, filename: str) -> list[ast.stmt]:
+    """``loop``, a ``for`` holding a ``return``, rewritten as the loops it is made of, and the statements around it.
+
+    Before the outermost such loop: a done flag (false) and, in a value-returning body, the value (late: its type
+    exists where the ``return`` is traced). At a ``return`` both are set and the rest of its path is guarded by
+    ``not done``; every loop between it and the outermost leaves with ``if done: break`` where it can take an exit,
+    and otherwise (a loop bounded at run time, a loop with its own ``break``) guards its whole body, so it runs its
+    count. After the loop: ``if done: return value``, which :func:`nest_returns` then nests like any other."""
+    scatters = any(isinstance(n, ast.Call) and _named_call(n.func, "scatter") for n in ast.walk(loop))
+    if scatters:
+        first = min((n for n in ast.walk(loop) if isinstance(n, ast.Return)), key=lambda n: n.lineno)
+        raise _err(first, filename,
+                   "a `return` inside a `for` that scatters is not a body form: the loop is unrolled while the body "
+                   "is traced and each iteration is its own commit. Keep the value in a name bound before the loop "
+                   "(`r = m.where(cond, v, r)`) and return it after the loop")
+    done, value = f"{LOOP_DONE}{loop.lineno}", f"{LOOP_VALUE}{loop.lineno}"
+    _LoopReturns(done, value, returns_value, filename).loop(loop)
+    start = [_assign(done, ast.Constant(False))]
+    if returns_value:
+        late = _assign(value, ast.Constant(None))
+        late.hawk_late = True
+        start.append(late)
+    after = ast.If(test=ast.Name(done, ast.Load()),
+                   body=[ast.Return(value=ast.Name(value, ast.Load()) if returns_value else None)], orelse=[])
+    return [ast.fix_missing_locations(ast.copy_location(st, loop)) for st in (*start, loop, after)]
+
+
+class _LoopReturns:
+    """The rewrite of the ``return``s inside one outermost ``for`` (and the ``for`` loops inside it)."""
+
+    def __init__(self, done: str, value: str, returns_value: bool, filename: str) -> None:
+        self.done, self.value, self.returns_value, self.filename = done, value, returns_value, filename
+
+    def _done(self, ctx: ast.expr_context) -> ast.Name:
+        return ast.Name(self.done, ctx)
+
+    def _running(self, body: list[ast.stmt]) -> list[ast.stmt]:
+        """``body`` run only while no ``return`` was reached (a name it alone assigns is dead after it)."""
+        if not body:
+            return []
+        guard = ast.If(test=ast.UnaryOp(ast.Not(), self._done(ast.Load())), body=body, orelse=[])
+        guard.hawk_guard = True
+        return [ast.copy_location(guard, body[0])]
+
+    def loop(self, loop: ast.For) -> None:
+        """Rewrite ``loop`` in place."""
+        exits = [i for i, st in enumerate(loop.body) if _is_exit(st)]
+        if exits:
+            at = exits[0]
+            exit_if = loop.body[at]
+            exit_if.test = ast.BoolOp(ast.And(), [ast.UnaryOp(ast.Not(), self._done(ast.Load())), exit_if.test])
+            loop.body = [*self._running(self.block(loop.body[:at])), exit_if,
+                         *self._running(self.block(loop.body[at + 1:]))]
+            return
+        top = self._running(self.block(loop.body))
+        for guard in top:
+            guard.hawk_live = True
+        finish = ast.If(test=self._done(ast.Load()), body=[ast.Break()], orelse=[])
+        finish.hawk_finish = True
+        loop.body = [*top, ast.copy_location(finish, loop)]
+
+    def block(self, stmts: list[ast.stmt]) -> list[ast.stmt]:
+        """``stmts`` with each ``return`` made the end of its path, and what follows a statement holding one guarded."""
+        out: list[ast.stmt] = []
+        for i, st in enumerate(stmts):
+            if isinstance(st, ast.Return):
+                return out + self._returning(st)
+            if not _holds_return(st):
+                out.append(st)
+                continue
+            if isinstance(st, ast.With):
+                raise _return_in_with(st, self.filename)
+            if isinstance(st, ast.If):
+                st.body, st.orelse = self.block(st.body), self.block(st.orelse)
+            elif isinstance(st, ast.For) and not st.orelse:
+                self.loop(st)
+            return out + [st] + self._running(self.block(stmts[i + 1:]))
+        return out
+
+    def _returning(self, st: ast.Return) -> list[ast.stmt]:
+        """The end of a path at ``st``: the value kept and the flag set."""
+        flag = ast.Assign(targets=[self._done(ast.Store())],
+                          value=ast.BinOp(self._done(ast.Load()), ast.BitOr(), ast.Constant(True)))
+        if not self.returns_value:
+            return [ast.copy_location(flag, st)]
+        if st.value is None:
+            raise _err(st, self.filename, "a bare `return` in a body that returns a value: every path returns one")
+        keep = ast.Assign(targets=[ast.Name(self.value, ast.Store())], value=st.value)
+        return [ast.copy_location(keep, st), ast.copy_location(flag, st)]
 
 
 # --------------------------------------------------------------------------
@@ -778,9 +1006,6 @@ def _validate(stmts: list[ast.stmt], filename: str, sinks: frozenset[str],
             continue
         if in_group is not None and isinstance(st, (ast.If, ast.For)) and not (in_branch or in_loop):
             _check_phase_free(st, in_group, filename)
-        if isinstance(st, ast.Return):
-            raise _err(st, filename, "a `return` inside a `for` is not a body form: leave the loop with "
-                                     "`if cond: break` and return after it")
         if isinstance(st, ast.Break):
             raise _err(st, filename,
                        "a `break` is a HAWK form only as `if cond: break` or "
@@ -1894,7 +2119,8 @@ class _Rewriter:
                 holder, carried = self.open_loops[-1]
                 out.append(ast.copy_location(ast.fix_missing_locations(ast.Expr(
                     value=ast.Call(func=ast.Attribute(
-                        value=ast.Name(id=holder, ctx=ast.Load()), attr="exit",
+                        value=ast.Name(id=holder, ctx=ast.Load()),
+                        attr="finish" if getattr(st, "hawk_finish", False) else "exit",
                         ctx=ast.Load()),
                         args=[_IfExp(self).visit(st.test),
                               ast.Tuple(elts=_loads(carried), ctx=ast.Load())],
@@ -2030,7 +2256,8 @@ class _Rewriter:
         cond, snap, then = f"{PREFIX}c{k}", f"{PREFIX}s{k}", f"{PREFIX}t{k}"
         in_body, in_else = _assigned(st.body), _assigned(st.orelse)
         merged = sorted(in_body | in_else)
-        if getattr(st, "hawk_terminal", False):
+        guard = getattr(st, "hawk_guard", False)
+        if guard or getattr(st, "hawk_terminal", False):
             merged = [n for n in merged if n in (in_body & in_else) or n in bound or n.startswith(MUT_PREFIX)]
         for name in merged:
             if name not in (in_body & in_else) and name not in bound:
@@ -2046,7 +2273,11 @@ class _Rewriter:
         pre = sorted(set(merged) & bound)
         body = self.block(st.body, set(bound))
         orelse = self.block(st.orelse, set(bound))
-        out = [_assign(cond, _IfExp(self).visit(st.test)),
+        test = _IfExp(self).visit(st.test)
+        if getattr(st, "hawk_live", False):
+            test = ast.Call(func=ast.Attribute(value=ast.Name(id=self.open_loops[-1][0], ctx=ast.Load()),
+                                               attr="live", ctx=ast.Load()), args=[test], keywords=[])
+        out = [_assign(cond, test),
                _assign(snap, _tuple(pre))] + body +\
               [_assign(then, _tuple(merged)), _unpack(pre, snap)] + orelse
         for i, name in enumerate(merged):
@@ -2058,6 +2289,8 @@ class _Rewriter:
                       ast.Name(id=name, ctx=ast.Load()),
                       ast.Constant(value=name), ast.Constant(value=len(merged) > 1 and self.depth == 0)], keywords=[])))
         bound |= set(merged)
+        if guard:
+            bound |= in_body                # what the guarded part bound is still a name of the body, unmerged
         return [ast.copy_location(ast.fix_missing_locations(s), st) for s in out]
 
 

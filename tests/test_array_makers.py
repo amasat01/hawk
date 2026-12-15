@@ -47,6 +47,10 @@ def test_empty_equals_zeros_in_shape_and_dtype():
     assert a.shape == b.shape and a.dtype == b.dtype
 
 
+def test_empty_holds_zeros():
+    assert np.array_equal(hawk.empty((2, 5), "float32"), np.zeros((2, 5), dtype=np.float32))
+
+
 def test_an_unknown_dtype_is_refused_by_name():
     with pytest.raises(HawkError, match=r"the dtype 'complex128' has no DLPack form"):
         hawk.zeros(3, "complex128")

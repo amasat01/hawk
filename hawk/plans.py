@@ -110,6 +110,7 @@ class Plan:
         self._deployed = deployed
         self._forced = forced
         self._twins: dict = {}
+        self._twin_locks: dict = {}
         self._lock = threading.Lock()
 
     def _ranges(self, n_samples: int, span: tuple | None = None) -> dict:
@@ -142,12 +143,17 @@ class Plan:
         """The plan of the kernel's twin for ``patterns`` (:mod:`hawk._broadcast`), deployed with this plan's settings on the
         first use of the pattern and kept; a repeat compiles nothing, the build being cached on disk."""
         key = tuple(sorted(patterns.items()))
-        with self._lock:
+        with self._twin_lock(key):
             held = self._twins.get(key)
             if held is None:
                 twin = _broadcast.twin(self._deployed.kernel, patterns)
                 held = self._twins[key] = self._as_forced(deploy(twin, **self._deployed.settings))
         return held
+
+    def _twin_lock(self, key) -> threading.Lock:
+        """The lock of the twin ``key``: a build holds only its own, so twins of different keys build side by side."""
+        with self._lock:
+            return self._twin_locks.setdefault(key, threading.Lock())
 
     def _as_forced(self, built: Plan) -> Plan:
         """``built``, a plan this one's build settings made, under the structure this plan was forced to when it was."""
@@ -168,12 +174,19 @@ class Plan:
         deployed = self._deployed
         if deployed is None or deployed.settings["reverse"] or deployed.settings["record"]:
             return self
-        with self._lock:
+        with self._twin_lock("reverse"):
             held = self._twins.get("reverse")
             if held is None:
                 held = self._twins["reverse"] = self._as_forced(
                     deploy(deployed.kernel, **{**deployed.settings, "reverse": True}))
         return held
+
+    def reads_first(self) -> frozenset[str]:
+        """The names of the planes the user's step reads before it writes: a deployed plan's traced kernel states them, a loaded
+        plan's record does (the mutables it marks as updated from their previous value)."""
+        if self._deployed is not None:
+            return self._deployed.kernel.reads_first
+        return frozenset(m["name"] for m in self.kernel.declared.get("mutables") or () if m.get("prior"))
 
     def bound(self, planes: dict, *, n_samples: int | None = None, layout: str | None = None, keep: bool,
               outputs: bool = False, running: bool = False, span: tuple | None = None) -> BoundPlan:
@@ -186,13 +199,11 @@ class Plan:
         """
         name = self.kernel.sidecar.get("kernel", "?")
         planes = expand_records(self.kernel.declared, planes, name)
-        if outputs and not running:               # a plane made here starts at zero: not one the kernel reads first
-            # (a runner's state planes, bound ``running``, are the runner's to start)
-            prior = [m["name"] for m in self.kernel.declared.get("mutables") or ()
-                     if m.get("prior") and m["name"] not in planes]
-            if prior:
-                raise HawkError(f"{name}(): {prior[0]!r} is updated from its previous value, so it needs an initial "
-                                f"value: pass {prior[0]}=...")
+        for read_first in sorted(self.reads_first()):     # a plane made here starts at zero: not one the kernel reads first
+            if read_first not in planes:
+                written = name if self._deployed is None else (self._deployed.kernel.step or self._deployed.kernel).name
+                raise HawkError(f"{written}(): {read_first!r} is updated from its previous value, so it needs an initial "
+                                f"value: pass {read_first}=...")
         recorder = graph_builder.current()
         if recorder is not None and recorder.reverse and self._reversible() is not self:
             return self._reversible().bound(planes, n_samples=n_samples, layout=layout, keep=keep, outputs=outputs,
@@ -406,22 +417,19 @@ def deploy(kernels, *, targets=None, scalar_type: str = "float64", cache_dir=Non
     if dispatch is not None:
         _check_dispatch(kernels, dispatch)
         kernels = [_with_dispatch(kernel, dispatch) for kernel in kernels]
+    ids = _targets_here(targets)
+    settings = {"targets": ids, "scalar_type": scalar_type, "cache_dir": cache_dir, "contraction": contraction,
+                "record": record, "window": window, "reverse": reverse, "options": options, "refine": refine,
+                "dispatch": "auto" if asks else None}
     if len(kernels) > 1 and any(_has_segmented_group(kernel) for kernel in kernels):
         # the units of a segmented group are told apart by their own records, which is a bundle of one kernel
-        settings = {"targets": targets, "scalar_type": scalar_type, "cache_dir": cache_dir, "contraction": contraction,
-                    "record": record, "window": window, "reverse": reverse, "options": options, "refine": refine,
-                    "dispatch": "auto" if asks else None}
         return tuple(deploy(kernel, **settings) for kernel in kernels)
-    ids = _targets_here(targets)
     root = Path(cache_dir) if cache_dir else default_cache_dir()
     if window is not None and not record:
         raise HawkError("deploy: window= is the steps a recorded run keeps, so it goes with record=True")
     asked = (16 if window is None else window) if record else None
     if refine and not record:
         raise HawkError("deploy: refine= builds the units of a refined run beside a recorded one, so it goes with record=True")
-    settings = {"targets": ids, "scalar_type": scalar_type, "cache_dir": cache_dir, "contraction": contraction,
-                "record": record, "window": window, "reverse": reverse, "options": options, "refine": refine,
-                "dispatch": "auto" if asks else None}
     build_settings = BuildSettings(contraction=contraction, auto_segmented_set=True if asks else None)
     primals = _primal_units(kernels, settings) or None
     key = build_key(kernels, targets=ids, mode=scalar_type, options=options, record=asked, derivative=primals,
