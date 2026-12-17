@@ -327,18 +327,15 @@ class Value:
         return Value(_ir.make("component_at", (self.node, *element_indices(k))))
 
     def __setitem__(self, k: Any, value: Any) -> None:
-        """``v[k] = e`` reaches HERE only from a plain-python HELPER whose
-        body the ``ast`` pass never parses — inside a kernel body it becomes
-        a rebinding (``v = set_component(v, k, e)``) instead, since a HAWK
-        value is immutable. A helper gets no such rewrite, so it is told
-        where the spelling works."""
+        """``v[k] = e`` reaches HERE only from code that runs as written (a
+        helper hawk does not inline): in a kernel body or an inlined helper the
+        ``ast`` pass rewrites it into a store every name of the value sees. The
+        author is told where the spelling works."""
         del k, value
         raise HawkError(
-            "a traced value is immutable, so `v[k] = …` only works inside a "
-            "KERNEL body, where the ast pass rewrites it into a rebinding "
-            ". This call is in a plain-python helper, whose body the "
-            "pass never sees: return the component values and let the kernel "
-            "body write them, or build the whole value at once with vec(...)")
+            "a traced value is changed by `v[k] = …` only in a kernel body or in a helper hawk inlines (one with an "
+            "`if`, conditional expression, `and` / `or` / `not` or `break`); this store is in code that runs as "
+            "written: move it into the kernel body")
 
     def sum(self, axis: Any = None) -> Value:
         """The sum over the value's own ``axis`` (None: every entry)."""

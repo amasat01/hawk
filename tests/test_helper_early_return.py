@@ -296,7 +296,11 @@ def test_a_parameter_rebound_before_the_store_leaves_the_caller_unchanged():
     ("    put(v, x)\n    y = x\n", "def f(v, a):\n    v[0] = a\n    if a > 0.0:\n        v = v * 2.0\n",
      "'v' is a parameter of helper 'f' that is stored into and rebound (line 4): whether the caller sees the store "
      "depends on the path; give the rebound value a new name"),
-], ids=["expression", "subscript", "one-name-twice", "two-calls-in-one-statement", "stored-and-rebound-under-an-if"])
+    ("    d = {'v': v, 'a': x}\n    put(**d)\n    y = x\n", _PUT,
+     "an argument of helper 'f' is not assigned in this kernel, so the store into its parameter 'v' cannot reach it; "
+     "assign it to a local name first"),
+], ids=["expression", "subscript", "one-name-twice", "two-calls-in-one-statement", "stored-and-rebound-under-an-if",
+        "unpacked-from-a-dict"])
 def test_a_store_that_cannot_reach_the_caller_is_refused(body, helper, words):
     with pytest.raises(HawkError) as refusal:
         _stored(body, put=helper)

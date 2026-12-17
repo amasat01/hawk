@@ -22,7 +22,10 @@ afterwards by ``select``; a bounded ``for`` runs its body ONCE against a
 symbolic index and the names it carries become a loop node. A
 loop's ``if cond: break`` becomes the loop's EXIT (:meth:`_LoopBuilder.exit`),
 lowered to a real per-sample ``break``; ``if cond: S; break`` is sugar for a snapshot of
-``cond``, ``if snapshot: S`` and the bare form (:func:`_lower_break_blocks`). A sink method call may not sit inside
+``cond``, ``if snapshot: S`` and the bare form (:func:`_lower_break_blocks`). A store through a name (``v[k] = e``,
+``v op= e`` on a value with components, a helper's write-back) reaches every name that is the same value, as in
+Python (:func:`alias_store`); an ``if`` keeps names one value when both arms do (:func:`merges`), and names one value
+when a ``for`` starts share its carry. A sink method call may not sit inside
 a branch or a loop — it would commit unconditionally, or once instead of once
 per iteration.
 
@@ -36,6 +39,7 @@ from __future__ import annotations
 import ast
 import builtins
 import copy
+import itertools
 from types import MappingProxyType
 from typing import Any
 
@@ -57,6 +61,12 @@ from .value import (
 PREFIX = "__hawk_"
 #: The name the rewritten body reaches :func:`merge` under.
 SELECT_HELPER = "__hawk_select__"
+#: The names a body that stores reaches :func:`merges` and :func:`alias_store` under.
+MERGES_HELPER = "__hawk_merges__"
+ALIAS_HELPER = "__hawk_alias__"
+#: The name of a storing body's record of alias facts: the names one value on one path of an ``if`` only, and the
+#: value each loop carry stood for at entry.
+ALIASES_NAME = "__hawk_aliases"
 #: The name the rewritten body reaches :func:`open_loop` under.
 LOOP_HELPER = "__hawk_loop__"
 #: The name the rewritten body reaches :func:`set_component` under.
@@ -72,6 +82,8 @@ SCATTER_HELPER = "__hawk_scatter__"
 RANGE_HELPER = "__hawk_range__"
 #: Runs a bare-name call, rewriting a user helper called with traced values.
 CALL_HELPER = "__hawk_call__"
+#: Runs a call through an attribute, refusing a method that stores into a parameter (:func:`hawk.trace.helpers.method`).
+METHOD_HELPER = "__hawk_method__"
 #: The name the rewritten body reaches :class:`Returned` under.
 RETURN_HELPER = "__hawk_return__"
 #: The name the rewritten body reaches :class:`Late` under.
@@ -166,11 +178,21 @@ class _LoopBuilder:
 
     __slots__ = ("start", "stop", "step", "trip", "where", "names", "depth",
                  "index", "_inits", "_originals", "_carries", "_exit", "_count",
-                 "_dynamic", "_slots", "_late", "_wrapped")
+                 "_dynamic", "_slots", "_late", "_wrapped", "_aliases", "_facts", "_stored", "_follow",
+                 "_finals", "_results")
 
     def __init__(self, bounds: tuple, where: str, names: tuple, index_name: str,
-                 depth: int, max: Any = None) -> None:
+                 depth: int, max: Any = None, aliases: int | None = None, facts: dict | None = None) -> None:
         self._count, self._dynamic = None, None
+        #: the line of the ``for`` in a body that stores, else None; ``facts`` is the body's record of alias facts,
+        #: where each carry placeholder is entered with the value it stands for at entry (:func:`alias_store`)
+        self._aliases, self._facts = aliases, facts
+        #: the entry values a store in the body reached through a carry (by id; the values are kept in ``_originals``)
+        self._stored: set[int] = set()
+        #: the entry value of each follower (a name bound before the loop that the body does not assign)
+        self._follow: tuple = ()
+        self._finals: tuple = ()
+        self._results: tuple = ()
         if any(isinstance(b, Value) for b in bounds):
             bounds = self._runtime_bound(bounds, where, max)
         elif max is not None:
@@ -273,7 +295,63 @@ class _LoopBuilder:
             self._inits += (init,)
             self._carries += (carry,)
             placeholders.append(self._wrap(j, Value(carry)))
+            if self._facts is not None and holds_components(value) and holds_components(placeholders[-1]):
+                self._facts["entry", id(placeholders[-1])] = (placeholders[-1], value, self)
         return tuple(placeholders)
+
+    def stored(self, entry: Any) -> None:
+        """A store in the body reached the value a carry stood for at entry (:func:`alias_store`)."""
+        self._stored.add(id(entry))
+
+    def follow(self, *values: Any) -> tuple:
+        """Keep the entry value of each name bound before the loop that the body does not assign: a store through a
+        carry that was that value at entry rebinds it (:func:`alias_store`), and :meth:`followed` gives it back."""
+        self._follow = values
+        return values
+
+    def followed(self, values: tuple, names: tuple, local_values: tuple, local_names: tuple) -> tuple:
+        """The followers after the loop: a follower no store reached keeps its entry value; one a store reached
+        through a carry it was one value with at entry is that carry's result, when it is still one value with it at
+        the body's end. Refused otherwise (the traced body cannot stand for every iteration)."""
+        if self.trip == 0:
+            return self._follow
+        out = []
+        for entry, final, name in zip(self._follow, values, names):
+            final = _live(final)
+            group = [i for i, o in enumerate(self._originals) if _live(o) is entry] if holds_components(entry) else []
+            reached = bool(group) and id(entry) in self._stored
+            if final is entry and not reached:
+                out.append(entry)
+                continue
+            same = next((i for i in group if self._finals[i] is final), None)
+            if same is not None and reached:
+                out.append(self._results[same])
+                continue
+            partner = next((n for n, v in zip((*self.names, *local_names), (*self._finals, *local_values))
+                            if v is not None and _live(v) is final and n != name),
+                           self.names[group[0]] if group else "a name of the loop body")
+            self._refuse_alias(name, partner)
+        return tuple(out)
+
+    def _check_aliases(self, finals: tuple) -> None:
+        """Carried names one value at entry that a store in the body reached are one value at the body's end; names
+        one value at the end and not at entry are refused when a store reached either, or when the loop may end
+        before an iteration does (an exit, a run-time count)."""
+        entries = [_live(o) for o in self._originals]
+        for a, b in ((a, b) for a in range(len(finals)) for b in range(a + 1, len(finals))):
+            if not (holds_components(entries[a]) and holds_components(finals[a])):
+                continue
+            reached = id(entries[a]) in self._stored or id(entries[b]) in self._stored
+            if entries[a] is entries[b] and finals[a] is not finals[b] and reached:
+                self._refuse_alias(self.names[a], self.names[b])
+            if entries[a] is not entries[b] and finals[a] is finals[b] \
+                    and (reached or self._exit is not None or self._count is not None):
+                self._refuse_alias(self.names[a], self.names[b])
+
+    def _refuse_alias(self, first: str, second: str) -> None:
+        raise HawkError(
+            f"{first!r} and {second!r} are one value before the loop at line {self._aliases} and not after an "
+            "iteration (or the reverse); assign a copy or alias them on both sides")
 
     def _wrap(self, position: int, value: Value) -> Any:
         """``value`` as the returned value it stands for, when the name at ``position`` carries one."""
@@ -334,6 +412,9 @@ class _LoopBuilder:
 
     def close(self, values: tuple) -> tuple:
         """Mint the loop from the values the body left in the carried names."""
+        if self._aliases is not None:
+            self._finals = tuple(_live(v) for v in values)
+            self._check_aliases(self._finals)
         if self.trip == 0:
             # trip == 0: minting a Loop would size a reverse-pass tape at
             # zero, which C++ can't declare. Collapse to the originals
@@ -359,7 +440,13 @@ class _LoopBuilder:
         results = list(self._originals)
         for slot, j in enumerate(self._slots):
             results[j] = self._wrap(j, Value(_ir.loop_value(loop, slot)))
-        return tuple(results)
+        if self._aliases is not None:       # names one value at the body's end are one value after the loop
+            for b in range(len(results)):
+                first = next((a for a in range(b) if self._finals[a] is self._finals[b]), None)
+                if first is not None and holds_components(self._finals[b]):
+                    results[b] = results[first]
+        self._results = tuple(results)
+        return self._results
 
     def local(self, name: str, what: str = "a loop-local name") -> _LoopLocal:
         """The sentinel a loop-LOCAL name (and the loop variable) is left as."""
@@ -376,9 +463,9 @@ def static_range(*bounds: Any, where: str) -> range:
 
 
 def open_loop(*args: Any, where: str, names: tuple, index_name: str,
-              depth: int, max: Any = None) -> _LoopBuilder:
+              depth: int, max: Any = None, aliases: int | None = None, facts: dict | None = None) -> _LoopBuilder:
     """The rewrite's entry point: resolve one ``for``'s bounds and open it."""
-    return _LoopBuilder(args, where, names, index_name, depth, max)
+    return _LoopBuilder(args, where, names, index_name, depth, max, aliases, facts)
 
 
 def set_component(vector: Any, index: Any, value: Any, name: str) -> Any:
@@ -444,6 +531,97 @@ def merge(cond: Any, on_true: Any, on_false: Any, name: str, shared: bool = Fals
     except _Mismatch:
         raise HawkError(f"{name!r} holds {_layout(on_true)} on one path and {_layout(on_false)} on the other; "
                         "both paths give the same layout") from None
+
+
+def holds_components(value: Any) -> bool:
+    """Whether ``value`` is a traced value with components (rank >= 1): the only kind a store changes, so the only
+    kind whose identity the alias rules follow (a number rebinds, as Python numbers do)."""
+    return isinstance(value, Value) and bool(_ir.type_of(node_of(value)).shape)
+
+
+def merges(cond: Any, on_true: tuple, on_false: tuple, names: tuple, shared: bool, line: int,
+           facts: dict) -> tuple:
+    """The merges of one ``if`` (:func:`merge` per name) in a body that stores: names whose two arm values are
+    pairwise the same objects get ONE object, so a store through one is seen through the others. Each pair of names
+    that is one value on one path only is recorded in ``facts`` for :func:`alias_store` to refuse a store through
+    either."""
+    made: dict = {}
+    out = []
+    for t, f, name in zip(on_true, on_false, names):
+        t, f = _live(t), _live(f)
+        paired = holds_components(t) and holds_components(f)
+        if paired and (id(t), id(f)) in made:
+            out.append(made[id(t), id(f)])
+            continue
+        value = merge(cond, t, f, name, shared)
+        if paired:
+            made[id(t), id(f)] = value
+        out.append(value)
+    if not isinstance(cond, bool):
+        arms = [(_live(t), _live(f)) for t, f in zip(on_true, on_false)]
+        for i, j in ((i, j) for i in range(len(arms)) for j in range(i + 1, len(arms))):
+            (ti, fi), (tj, fj) = arms[i], arms[j]
+            if all(holds_components(a) for a in (ti, fi, tj, fj)) and (ti is tj) != (fi is fj):
+                facts.setdefault(("split", id(out[i])), []).append((out[i], names[i], names[j], out[j], line))
+                facts.setdefault(("split", id(out[j])), []).append((out[j], names[j], names[i], out[i], line))
+    return tuple(out)
+
+
+def alias_store(old: Any, new: Any, holders: tuple, names: tuple, stored: str, facts: dict) -> tuple:
+    """``holders`` after a store through ``stored`` made ``old`` into ``new`` (``v[k] = e``, ``v op= e`` on a value
+    with components, a write-back): each holder that is ``old`` becomes ``new``, as every Python name of a mutated
+    object sees the change. Refused: a holder that is one value with ``stored`` on one path of an ``if`` only
+    (``facts``, from :func:`merges`), and a list, tuple or dict holding ``old`` at any depth (its element cannot be
+    rebound).
+
+    Inside a lowered ``for``, ``old`` may be a carry that stood for a value at entry (``facts``, from
+    :meth:`_LoopBuilder.carries`): the names that are still that value, or another carry of it, are rebound too, and
+    the loop learns that a store reached it (its names must then stay one value through the iteration)."""
+    if new is old or not holds_components(old):
+        return holders
+    current = dict(zip(names, holders))
+    for _, own, partner, partner_value, line in (s for s in facts.get(("split", id(old)), ()) if s[0] is old):
+        if current.get(partner) is partner_value:
+            raise HawkError(
+                f"{own!r} is the same value as {partner!r} on one path of the `if` at line {line} and not on the "
+                f"other; a store through it cannot follow both; assign a copy (`{own} = {partner} * 1`) or rebind "
+                "it on both paths")
+    for name, held in current.items():
+        if _holds(held, old):
+            raise HawkError(
+                f"{name!r} holds the value {stored!r} names; a store through {stored!r} cannot update it; store "
+                f"before building {name!r}")
+    same = [old]                       # old, and what it stood for when each enclosing loop started
+    entry = facts.get(("entry", id(old)))
+    while entry is not None and entry[0] is same[-1]:
+        entry[2].stored(entry[1])
+        same.append(entry[1])
+        entry = facts.get(("entry", id(entry[1])))
+
+    def reached(held: Any) -> bool:
+        if any(held is s for s in same):
+            return True
+        mate = facts.get(("entry", id(held)))   # another carry that was the same value at entry
+        return mate is not None and mate[0] is held and any(mate[1] is s for s in same[1:])
+
+    return tuple(new if reached(held) else held for held in holders)
+
+
+def _holds(container: Any, value: Any) -> bool:
+    """Whether ``container`` is a list, tuple or dict holding ``value`` at any depth of lists, tuples and dicts (an
+    instance or another object is not looked into)."""
+    open_, seen = [container], set()
+    while open_:
+        held = open_.pop()
+        if id(held) in seen:
+            continue
+        seen.add(id(held))
+        elements = held.values() if isinstance(held, dict) else held if isinstance(held, (tuple, list)) else ()
+        for element in elements:
+            if element is value:
+                return True
+            open_.append(element)
+    return False
 
 
 class _Mismatch(Exception):
@@ -740,8 +918,12 @@ def transform(fn: ast.FunctionDef, filename: str, sinks: frozenset[str],
                                        if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)}
     body = _MaxMin(local).block(body)
     body = [_Logic().visit(st) for st in body]
-    body = _Rewriter(filename).block(body, {a.arg for a in params})
+    stores = any(_store_through(n) for st in body for n in ast.walk(st) if isinstance(n, ast.stmt))
+    body = _Rewriter(filename, stores).block(body, {a.arg for a in params})
     body += [_commit(name) for name in written]
+    if stores:
+        body = [_assign(ALIASES_NAME, ast.Dict(keys=[], values=[])),
+                *_commits_through_aliases(body, sorted(mutables - set(written) - set(grouped)))]
     if returns_value:
         body.append(ast.Return(value=ast.Attribute(value=ast.Name(RESULT_NAME, ast.Load()), attr="value",
                                                    ctx=ast.Load())))
@@ -1979,6 +2161,25 @@ def _component_store(node: ast.stmt, target: ast.Subscript,
             keywords=[])), node)
 
 
+def _commits_through_aliases(body: list[ast.stmt], unwritten: list[str]) -> list[ast.stmt]:
+    """``body`` with each Mutable it reads first and never stores by its own name committed at the end when a store
+    through another name of its value changed it: its start value is kept beside it, and the commit runs only when
+    the value is no longer that object, so a body without such a store commits nothing more."""
+    out = list(body)
+    for name in unwritten:
+        shadow, start = _mutable_name(name), f"{PREFIX}start_{name}"
+        at = next((k for k, st in enumerate(out) if isinstance(st, ast.Assign) and len(st.targets) == 1
+                   and isinstance(st.targets[0], ast.Name) and st.targets[0].id == shadow
+                   and isinstance(st.value, ast.Attribute) and st.value.attr == "prior"), None)
+        if at is None:
+            continue
+        out.insert(at + 1, _assign(start, ast.Name(id=shadow, ctx=ast.Load())))
+        changed = ast.Compare(left=ast.Name(id=shadow, ctx=ast.Load()), ops=[ast.IsNot()],
+                              comparators=[ast.Name(id=start, ctx=ast.Load())])
+        out.append(ast.fix_missing_locations(ast.If(test=changed, body=[_commit(name)], orelse=[])))
+    return out
+
+
 def _commit(name: str) -> ast.stmt:
     call = ast.Call(func=ast.Attribute(value=ast.Name(id=name, ctx=ast.Load()),
                                        attr="write", ctx=ast.Load()),
@@ -1994,12 +2195,14 @@ class _MaxMin(ast.NodeTransformer):
     :func:`hawk.trace.helpers.call` with the text of each argument, and after the
     statement holding it each plain-name argument is rebound to what the helper
     wrote back (``v = __hawk_back__("v", v)``); an ``if`` test holding such a call
-    is evaluated into a reserved name first, so its write-back precedes both arms."""
+    is evaluated into a reserved name first, so its write-back precedes both arms. A call through an attribute
+    with arguments, outside a ``with`` header, reaches :func:`hawk.trace.helpers.method`."""
 
     def __init__(self, local: set[str]) -> None:
         self.local = local                     # the body's own names: only these can be rebound by a write-back
         self.backs: list[str] | None = None   # the plain-name arguments of the statement being visited
         self.count = 0
+        self.header = False                    # visiting a `with` header, whose calls stay as written
 
     def block(self, stmts: list[ast.stmt]) -> list[ast.stmt]:
         out: list[ast.stmt] = []
@@ -2035,7 +2238,9 @@ class _MaxMin(ast.NodeTransformer):
         return node
 
     def visit_With(self, node: ast.With) -> ast.stmt:
+        self.header = True             # a `with` header is a scope form (`hawk.group(...)`), read as written
         node.items = [self.visit(item) for item in node.items]
+        self.header = False
         node.body = self.block(node.body)
         return node
 
@@ -2051,6 +2256,10 @@ class _MaxMin(ast.NodeTransformer):
             return ast.copy_location(ast.Call(
                 func=ast.Name(id=CALL_HELPER, ctx=ast.Load()),
                 args=[node.func, self._names(node), *node.args], keywords=node.keywords), node)
+        if isinstance(node.func, ast.Attribute) and (node.args or node.keywords) and not self.header:
+            return ast.copy_location(ast.Call(
+                func=ast.Name(id=METHOD_HELPER, ctx=ast.Load()), args=[node.func, *node.args],
+                keywords=node.keywords), node)
         return node
 
     def _names(self, node: ast.Call) -> ast.expr:
@@ -2098,8 +2307,11 @@ class _Rewriter:
     """Turns every ``if``/``IfExp`` into ``select`` merges, and every bounded
     ``for`` into ONE symbolic pass that mints a loop node."""
 
-    def __init__(self, filename: str) -> None:
+    def __init__(self, filename: str, stores: bool = False) -> None:
         self.filename = filename
+        #: the body stores through a name (:func:`_store_through`): the alias rules apply to it
+        self.stores = stores
+        self.olds = 0
         self.k = 0
         self.loops = 0
         self.depth = 0
@@ -2109,7 +2321,8 @@ class _Rewriter:
     def block(self, stmts: list[ast.stmt], bound: set[str]) -> list[ast.stmt]:
         """Rewrite a statement list, threading the set of names bound so far."""
         out: list[ast.stmt] = []
-        for st in stmts:
+        olds: dict[str, str] = {}
+        for at, st in enumerate(stmts):
             if _is_break_if(st):
                 holder, carried = self.open_loops[-1]
                 out.append(ast.copy_location(ast.fix_missing_locations(ast.Expr(
@@ -2127,9 +2340,47 @@ class _Rewriter:
             elif isinstance(st, ast.With):
                 out.append(self._group(st, bound))
             else:
+                old = self._olds(stmts, at, bound, olds, out)
                 out.append(_IfExp(self).visit(st))
                 bound |= _assigned([st])
+                if old is not None:
+                    out.extend(self._sweep(_store_through(st), old, bound))
         return out
+
+    def _olds(self, stmts: list[ast.stmt], at: int, bound: set[str], olds: dict, out: list) -> str | None:
+        """Keep, ahead of ``stmts[at]``, the value each name it stores through has before it (and, for the
+        write-backs that follow it, the value of each name written back): the name the sweep after the store reads
+        it under, or ``None`` when the statement stores through no name bound before it."""
+        if not self.stores:
+            return None
+        name = _store_through(stmts[at])
+        if getattr(stmts[at], "hawk_back", False):
+            return olds.pop(name, None)
+        written = [later.targets[0].id for later in itertools.takewhile(
+            lambda later: getattr(later, "hawk_back", False), stmts[at + 1:])]
+        kept = None
+        for target in ([name] if name else []) + written:
+            if target in bound:
+                self.olds += 1
+                held = f"{PREFIX}old{self.olds}"
+                out.append(_assign(held, ast.Name(id=target, ctx=ast.Load())))
+                if target == name:
+                    kept = held
+                else:
+                    olds[target] = held
+        return kept
+
+    def _sweep(self, name: str, old: str, bound: set[str]) -> list[ast.stmt]:
+        """``holders = __hawk_alias__(old, name, holders, ...)``: every name bound here that is the value ``name``
+        had before its store becomes its new value (:func:`alias_store`)."""
+        holders = sorted(n for n in bound if n != name and _holder(n))
+        if not holders:
+            return []
+        return [_assign_names(holders, ast.Call(
+            func=ast.Name(id=ALIAS_HELPER, ctx=ast.Load()),
+            args=[ast.Name(id=old, ctx=ast.Load()), ast.Name(id=name, ctx=ast.Load()), _tuple(holders),
+                  _constants(holders), ast.Constant(value=name), ast.Name(id=ALIASES_NAME, ctx=ast.Load())],
+            keywords=[]))]
 
     def _group(self, st: ast.With, bound: set[str]) -> ast.stmt:
         """A group's scope, kept as written: its body is straight-line, rewritten like the body around it, and what it
@@ -2175,6 +2426,9 @@ class _Rewriter:
                 n.value.args.append(ast.Constant(value=where))
         index_name = st.target.id
         call = st.iter
+        followers = sorted(n for n in bound if n not in carried and _holder(n)) if self.stores else []
+        aliases = [ast.keyword(arg="aliases", value=ast.Constant(value=st.lineno)),
+                   ast.keyword(arg="facts", value=ast.Name(id=ALIASES_NAME, ctx=ast.Load()))] if self.stores else []
         out: list[ast.stmt] = [
             _assign(holder, ast.Call(
                 func=ast.Name(id=LOOP_HELPER, ctx=ast.Load()),
@@ -2188,6 +2442,7 @@ class _Rewriter:
                     ast.keyword(arg="index_name",
                                 value=ast.Constant(value=index_name)),
                     ast.keyword(arg="depth", value=ast.Constant(value=self.depth)),
+                    *aliases,
                 ])),
             _assign(index_name, ast.Attribute(
                 value=ast.Name(id=holder, ctx=ast.Load()), attr="index",
@@ -2200,6 +2455,10 @@ class _Rewriter:
                     value=ast.Name(id=holder, ctx=ast.Load()), attr="carries",
                     ctx=ast.Load()), args=_loads(carried), keywords=[])),
         ]
+        if followers:
+            out.append(_assign_names(followers, ast.Call(func=ast.Attribute(
+                value=ast.Name(id=holder, ctx=ast.Load()), attr="follow", ctx=ast.Load()),
+                args=_loads(followers), keywords=[])))
         self.depth += 1
         inner = set(bound)
         inner.add(index_name)
@@ -2216,6 +2475,10 @@ class _Rewriter:
                 ctx=ast.Load()),
                 args=[ast.Tuple(elts=_loads(carried), ctx=ast.Load())],
                 keywords=[])))
+        if followers:
+            out.append(_assign_names(followers, ast.Call(func=ast.Attribute(
+                value=ast.Name(id=holder, ctx=ast.Load()), attr="followed", ctx=ast.Load()),
+                args=[_tuple(followers), _constants(followers), _tuple(locals_), _constants(locals_)], keywords=[])))
         out.append(_assign(index_name, _local_call(holder, index_name,
                                                    "the loop VARIABLE")))
         for name in locals_:
@@ -2265,6 +2528,9 @@ class _Rewriter:
                            f"{name!r} is assigned in only one branch and is not bound "
                            "before the `if` — it would have no value on the other path "
                            "")
+        shared = len(merged) > 1 and self.depth == 0
+        if self.stores:                 # a store in or after the arms may reach any name bound before the `if`
+            merged = sorted(set(merged) | {n for n in bound if _holder(n)})
         pre = sorted(set(merged) & bound)
         body = self.block(st.body, set(bound))
         orelse = self.block(st.orelse, set(bound))
@@ -2275,14 +2541,20 @@ class _Rewriter:
         out = [_assign(cond, test),
                _assign(snap, _tuple(pre))] + body +\
               [_assign(then, _tuple(merged)), _unpack(pre, snap)] + orelse
-        for i, name in enumerate(merged):
+        if self.stores and merged:
+            out.append(_assign_names(merged, ast.Call(
+                func=ast.Name(id=MERGES_HELPER, ctx=ast.Load()),
+                args=[ast.Name(id=cond, ctx=ast.Load()), ast.Name(id=then, ctx=ast.Load()), _tuple(merged),
+                      _constants(merged), ast.Constant(value=shared), ast.Constant(value=st.lineno),
+                      ast.Name(id=ALIASES_NAME, ctx=ast.Load())], keywords=[])))
+        for i, name in enumerate(merged if not self.stores else []):
             out.append(_assign(name, ast.Call(
                 func=ast.Name(id=SELECT_HELPER, ctx=ast.Load()),
                 args=[ast.Name(id=cond, ctx=ast.Load()),
                       ast.Subscript(value=ast.Name(id=then, ctx=ast.Load()),
                                     slice=ast.Constant(value=i), ctx=ast.Load()),
                       ast.Name(id=name, ctx=ast.Load()),
-                      ast.Constant(value=name), ast.Constant(value=len(merged) > 1 and self.depth == 0)], keywords=[])))
+                      ast.Constant(value=name), ast.Constant(value=shared)], keywords=[])))
         bound |= set(merged)
         if guard:
             bound |= in_body                # what the guarded part bound is still a name of the body, unmerged
@@ -2319,6 +2591,33 @@ def _assigned(stmts: list[ast.stmt], backs: bool = True) -> set[str]:
 
 def _assign(name: str, value: ast.expr) -> ast.stmt:
     return ast.Assign(targets=[ast.Name(id=name, ctx=ast.Store())], value=value)
+
+
+def _assign_names(names: list[str], value: ast.expr) -> ast.stmt:
+    """``(a, b, ...) = value``."""
+    target = ast.Tuple(elts=[ast.Name(id=n, ctx=ast.Store()) for n in names], ctx=ast.Store())
+    return ast.fix_missing_locations(ast.Assign(targets=[target], value=value))
+
+
+def _constants(names: list[str]) -> ast.expr:
+    return ast.Tuple(elts=[ast.Constant(value=n) for n in names], ctx=ast.Load())
+
+
+def _holder(name: str) -> bool:
+    """Whether ``name`` is one of the body's own names (a Mutable's shadow included), which a store may reach."""
+    return not name.startswith(PREFIX) or name.startswith(MUT_PREFIX)
+
+
+def _store_through(st: ast.stmt) -> str | None:
+    """The name ``st`` stores through, as the rewrite leaves it: ``v = __hawk_setitem__(v, ...)``, ``v op= e`` and a
+    write-back ``v = __hawk_back__("v", v)``; ``None`` for any other statement."""
+    if isinstance(st, ast.AugAssign) and isinstance(st.target, ast.Name):
+        return st.target.id
+    if isinstance(st, ast.Assign) and len(st.targets) == 1 and isinstance(st.targets[0], ast.Name) \
+            and isinstance(st.value, ast.Call) and isinstance(st.value.func, ast.Name) \
+            and st.value.func.id in (SETITEM_HELPER, BACK_HELPER, BACK_IN_LOOP_HELPER):
+        return st.targets[0].id
+    return None
 
 
 def _tuple(names: list[str]) -> ast.expr:

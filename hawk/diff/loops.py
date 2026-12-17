@@ -120,6 +120,17 @@ def _inits(loop: Any) -> tuple:
     return loop.operands[: loop.field_int("carry_count")]
 
 
+def _nexts(loop: Any) -> tuple:
+    """The value each carried slot takes at the end of a turn, one per slot in slot order. Two slots may take one
+    node (`b = a` after `a` is updated): the loop's node fields hold it once, its slot list once per slot."""
+    return tuple(loop.field_node_list("nexts"))
+
+
+def _exit_kwargs(loop: Any) -> dict:
+    """:func:`hawk._ir.exit_kwargs` with the exit values one per slot, as :func:`_nexts` reads the next values."""
+    return {**_ir.exit_kwargs(loop), "exit_values": tuple(loop.field_node_list("exit_values"))}
+
+
 def _bounds(loop: Any) -> dict:
     """The loop's ``start``, ``stop`` and ``step`` as :func:`hawk._ir.loop` keywords."""
     return {name: loop.field_int(name) for name in ("start", "stop", "step")}
@@ -131,10 +142,10 @@ def with_body_sinks(loop: Any, body_sinks: Sequence[Any]) -> Any:
         _index_of(loop),
         _carries(loop),
         _inits(loop),
-        loop.field_nodes("nexts"),
+        _nexts(loop),
         **_bounds(loop),
         body_sinks=tuple(body_sinks),
-        **_ir.exit_kwargs(loop),
+        **_exit_kwargs(loop),
     )
 
 
@@ -566,7 +577,7 @@ def reverse_loop(
     if not seeds and not sites:
         return LoopReverse()
     _ir.refuse_unsupported_nesting(loop)
-    exits = _ir.exit_kwargs(loop)
+    exits = _exit_kwargs(loop)
     if loop.field_nodes("body_sinks"):
         raise HawkError(
             f"the loop over {_index_name(loop)!r} commits a sink once per iteration, "
@@ -585,7 +596,7 @@ def reverse_loop(
             "forward loop's per-sample iteration count: reverse-over-reverse "
             "through a `for` with a `break` is not built"
         )
-    nexts = loop.field_nodes("nexts")
+    nexts = _nexts(loop)
     if _ir.exit_form(loop) == "middle":
         # The exiting iteration runs only up to the break and its carries leave
         # as `exit_values`: the tail form of the same loop, whose body result
@@ -688,7 +699,7 @@ def _reverse_recurrence(
     m = len(carries)
     index = _index_of(loop)
     tapes = tuple(_tape_read(loop, i, index) for i in range(m))
-    forward = tuple(loop.field_nodes("nexts") if nexts is None else nexts)
+    forward = _nexts(loop) if nexts is None else tuple(nexts)
     sites = () if alt is None else alt.sites_of(loop)
     body = _ir.substitute(forward + sites, {carries[i]: tapes[i] for i in range(m)})
     body, rest = body[: len(forward)], body[len(forward) :]
@@ -915,8 +926,8 @@ def forward_loop(loop: Any, tangent_of, name, augmented_of=None, jump=None, alt=
     # slots, so the primal half of the body needs no substitution and stays
     # structurally shared with the loop it mirrors.
     carries = _carries(loop)
-    body = tuple(loop.field_nodes("nexts"))
-    extra = _ir.exit_kwargs(loop)
+    body = _nexts(loop)
+    extra = _exit_kwargs(loop)
     exits = tuple(extra["exit_values"])
     stop = set(loop.operands) | {index} | set(carries)
     plan = None if jump is None else jump.body(loop, body + exits)

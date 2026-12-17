@@ -30,7 +30,8 @@ from typing import Any
 from ..errors import HawkError
 from .value import Value
 
-#: The rewritten form of each helper, by code object and by whether it was asked for only when its source needs it.
+#: The rewritten form of each helper by code object, and what its source states (:func:`_source_facts`) by
+#: ``(code object, "facts")``.
 _REWRITTEN: dict = {}
 _REWRITTEN_LIMIT = 4096
 
@@ -47,12 +48,10 @@ _BRANCHING = (ast.If, ast.IfExp, ast.While, ast.Break, ast.BoolOp)
 
 
 def call(fn: Any, names: tuple[str | None, ...] | None, *args: Any, **kwargs: Any) -> Any:
-    """``fn(*args, **kwargs)``. A user helper called with a traced value whose
-    source holds control flow or a call to a bare name is rewritten like a kernel
-    body (once per function) and inlined; the decision is made from its source
-    BEFORE the helper runs, so its body runs once and an effect it states
-    (an append, a store, a counter) happens once. A helper with no control flow, a
-    library function and a call with no traced argument run as written.
+    """``fn(*args, **kwargs)``. A user helper called with a traced value is rewritten like a kernel body (once per
+    function) and inlined when :func:`_needs_rewrite` says so; the decision is made from its source and the
+    arguments BEFORE the helper runs, so its body runs once and an effect it states (an append, a store, a counter)
+    happens once. Any other helper, a library function and a call with no traced argument run as written.
 
     ``names`` holds the caller's text of each argument, positional ones first, then
     keyword ones in call order (``None`` where the rewrite has none); ``names=None``
@@ -60,7 +59,9 @@ def call(fn: Any, names: tuple[str | None, ...] | None, *args: Any, **kwargs: An
     if type(fn) is not types.FunctionType or not _traced(args, kwargs) \
             or not _user_function(fn):
         return fn(*args, **kwargs)
-    rewritten = _rewrite(fn, only_if_needed=True)
+    if not _needs_rewrite(fn, frozenset(), (args, kwargs)):
+        return fn(*args, **kwargs)
+    rewritten = _rewrite(fn)
     if rewritten is None:
         return fn(*args, **kwargs)
     if isinstance(rewritten, _Refused):
@@ -80,6 +81,22 @@ def call(fn: Any, names: tuple[str | None, ...] | None, *args: Any, **kwargs: An
     if names is not None:
         _write_back(fn, rewritten.__hawk_modes__, names, args, kwargs, finals)
     return result
+
+
+def method(fn: Any, *args: Any, **kwargs: Any) -> Any:
+    """``fn(*args, **kwargs)`` for a call through an attribute (``obj.f(...)``), which runs as Python runs it. A
+    method that stores into a parameter given a value with components (``p[k] = e``, ``p op= e``) is refused before
+    it runs: run as written, its store would not reach the caller's value."""
+    if type(fn) is types.MethodType and type(fn.__func__) is types.FunctionType and _traced(args, kwargs) \
+            and _user_function(fn.__func__):
+        facts = _source_facts(fn.__func__)
+        changed = facts[1] & _given_components(fn.__func__, (fn.__self__, *args), kwargs) if facts else ()
+        if changed:
+            raise HawkError(
+                f"method {fn.__qualname__!r} changes its parameter {min(changed)!r} in place, and a method runs as "
+                "Python runs it, so the caller's value would not change: make it a plain function called by its "
+                "name, or return the new value and assign it")
+    return fn(*args, **kwargs)
 
 
 def back(name: str, value: Any) -> Any:
@@ -106,15 +123,25 @@ def back_in_loop(name: str, value: Any, where: str) -> Any:
 
 def _write_back(fn: types.FunctionType, modes: dict, names: tuple, args: tuple, kwargs: dict, finals: dict) -> None:
     """Record each parameter whose final value is not the object it received, for :func:`back` to give the
-    caller's name; refuse a write-back that cannot reach one. ``modes`` is :func:`_write_back_mode` of each."""
-    bound = inspect.signature(fn).bind(*args, **kwargs).arguments
-    positional = list(bound)[:len(args)]
+    caller's name; refuse a write-back that cannot reach one. ``modes`` is :func:`_write_back_mode` of each. A
+    parameter that received a number is never written back: ``a op= e`` on it rebinds, as Python numbers do."""
+    from .astpass import holds_components
+
+    signature = inspect.signature(fn)
+    bound = signature.bind(*args, **kwargs).arguments
+    one = (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+    positional = [p for p, spec in signature.parameters.items() if spec.kind in one][:len(args)]
     keyword_order = list(kwargs)
     texts: dict[str, str | None] = {}
-    for param in bound:
-        at = positional.index(param) if param in positional else len(args) + keyword_order.index(param)
+    for param in bound:              # a `*args` or `**kwargs` parameter gathers several arguments: it has no one text
+        if param in positional:
+            at = positional.index(param)
+        elif param in keyword_order:
+            at = len(args) + keyword_order.index(param)
+        else:
+            at = len(names)
         texts[param] = names[at] if at < len(names) else None
-    changed = [p for p in finals if p in bound and finals[p] is not bound[p]]
+    changed = [p for p in finals if p in bound and finals[p] is not bound[p] and holds_components(bound[p])]
     pending = _pending()
     for param in changed:
         mode = modes.get(param, "back")
@@ -219,17 +246,14 @@ def _user_function(fn: types.FunctionType) -> bool:
         and "site-packages" not in code.co_filename
 
 
-def _rewrite(fn: types.FunctionType, only_if_needed: bool = False) -> types.FunctionType | None:
+def _rewrite(fn: types.FunctionType) -> types.FunctionType | None:
     """The rewritten helper over ``fn``'s globals, closure and defaults, or
-    ``None`` when it is left as it is: a library function, one whose source is not available, and with
-    ``only_if_needed`` one whose source needs no rewrite (:func:`_needs_rewrite`)."""
+    ``None`` when it is left as it is: a library function, or one whose source is not available."""
     code = fn.__code__
-    entry = _REWRITTEN.get((code, only_if_needed), False)
+    entry = _REWRITTEN.get(code, False)
     if entry is False:
-        entry = _compile(fn, only_if_needed) if _user_function(fn) else None
-        if len(_REWRITTEN) >= _REWRITTEN_LIMIT:
-            _REWRITTEN.clear()
-        _REWRITTEN[code, only_if_needed] = entry
+        entry = _compile(fn) if _user_function(fn) else None
+        _remember(code, entry)
     if entry is None:
         return None
     if isinstance(entry, HawkError):
@@ -246,13 +270,19 @@ def _rewrite(fn: types.FunctionType, only_if_needed: bool = False) -> types.Func
     return out
 
 
-def _compile(fn: types.FunctionType, only_if_needed: bool):
+def _remember(key: Any, entry: Any) -> None:
+    if len(_REWRITTEN) >= _REWRITTEN_LIMIT:
+        _REWRITTEN.clear()
+    _REWRITTEN[key] = entry
+
+
+def _compile(fn: types.FunctionType):
     """The compiled rewrite of ``fn``, a :class:`HawkError` when the kernel
-    rewrite refuses it, ``None`` when its source is not available or (``only_if_needed``) needs none."""
+    rewrite refuses it, ``None`` when its source is not available."""
     from . import astpass
 
     parsed = _parsed(fn)
-    if parsed is None or (only_if_needed and not _needs_rewrite(fn, frozenset())):
+    if parsed is None:
         return None
     tree, first = parsed
     fn_def = tree.body[0]
@@ -291,8 +321,11 @@ def _write_back_mode(fn_def: ast.FunctionDef, param: str) -> str | int:
     rebound by a top-level statement before any store into it or pass of it: the caller's object is untouched), or
     the line of its first rebinding (stored into or passed on around a rebinding: refused when it changed)."""
     rebinds, uses = [], []
+    in_place = {id(node.target) for node in ast.walk(fn_def) if isinstance(node, ast.AugAssign)}
     for node in ast.walk(fn_def):
-        if isinstance(node, ast.Name) and node.id == param and isinstance(node.ctx, ast.Store):
+        if id(node) in in_place and isinstance(node, ast.Name) and node.id == param:
+            uses.append(node.lineno)         # `v op= e`: a store into a vector or matrix (a number is not written back)
+        elif isinstance(node, ast.Name) and node.id == param and isinstance(node.ctx, ast.Store):
             rebinds.append(node.lineno)
         elif isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Store) and _base(node) == param:
             uses.append(node.lineno)
@@ -325,27 +358,75 @@ def _parsed(fn: types.FunctionType) -> tuple[ast.Module, int] | None:
     return (tree, first) if isinstance(tree.body[0], ast.FunctionDef) else None
 
 
-def _needs_rewrite(fn: types.FunctionType, visiting: frozenset) -> bool:
-    """Whether ``fn`` must run rewritten: its source branches (:data:`_BRANCHING`, or ``not``), or it calls a user
-    helper that must, since a helper run as written reaches its callees as plain calls. Decided from the source before
-    the helper runs, so that it runs once. ``visiting`` holds the helpers on the way here (a recursive helper is
-    refused when it is called, not here)."""
-    parsed = _parsed(fn)
-    if parsed is None or fn.__code__ in visiting:
+def _needs_rewrite(fn: types.FunctionType, visiting: frozenset, arguments: tuple | None = None) -> bool:
+    """Whether ``fn`` runs rewritten: its source branches (:data:`_BRANCHING`, or ``not``), stores into a parameter
+    given a value with components (``p[k] = e``, ``p[k] op= e`` or ``p op= e``, through ``p`` or a name bound from
+    it), or calls a user helper that runs rewritten (a helper run as written reaches its callees as plain calls).
+    Decided before the helper runs, so that it runs once. ``arguments`` are the call's ``(args, kwargs)``; without
+    them (a callee, whose arguments are not known yet) every such store counts.
+    ``visiting`` holds the helpers on the way here (a recursive helper is refused when it is called, not here)."""
+    facts = _source_facts(fn)
+    if facts is None or fn.__code__ in visiting:
         return False
-    scope = None
-    for node in (n for st in parsed[0].body[0].body for n in ast.walk(st)):
-        if isinstance(node, _BRANCHING) or (isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not)):
-            return True
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and not hasattr(builtins, node.func.id):
-            from .kernel import _scope
+    branches, stored, callees = facts
+    if branches:
+        return True
+    if stored and (arguments is None or stored & _given_components(fn, *arguments)):
+        return True
+    if not callees:
+        return False
+    from .kernel import _scope
 
-            scope = _scope(fn, {}) if scope is None else scope
-            callee = scope.get(node.func.id)
-            if type(callee) is types.FunctionType and _user_function(callee) \
-                    and _needs_rewrite(callee, visiting | {fn.__code__}):
-                return True
-    return False
+    scope = _scope(fn, {})
+    return any(type(callee) is types.FunctionType and _user_function(callee)
+               and _needs_rewrite(callee, visiting | {fn.__code__})
+               for callee in (scope.get(name) for name in callees))
+
+
+def _source_facts(fn: types.FunctionType) -> tuple | None:
+    """What ``fn``'s source states, once per code object: whether it branches, the parameters it stores into
+    (``p[k] = e``, ``p[k] op= e``, ``p op= e``) whose store can reach the caller (not first rebound by a top-level
+    statement, :func:`_write_back_mode`), and the bare names it calls; ``None`` without a readable source."""
+    key = (fn.__code__, "facts")
+    if key in _REWRITTEN:
+        return _REWRITTEN[key]
+    parsed = _parsed(fn)
+    facts = None
+    if parsed is not None:
+        fn_def = parsed[0].body[0]
+        args = fn_def.args
+        bound_from = {a.arg: a.arg for a in (*args.posonlyargs, *args.args, *args.kwonlyargs)}
+        nodes = [n for st in fn_def.body for n in ast.walk(st)]
+        for node in nodes:            # a name bound from a parameter is that parameter's value (in source order)
+            if isinstance(node, ast.Assign) and isinstance(node.value, ast.Name) and node.value.id in bound_from:
+                for target in node.targets:
+                    if isinstance(target, ast.Name):
+                        bound_from[target.id] = bound_from[node.value.id]
+        by_component = frozenset(bound_from[name] for name in (
+            _base(t) for n in nodes if isinstance(n, (ast.Assign, ast.AugAssign))
+            for t in (n.targets if isinstance(n, ast.Assign) else [n.target]) if isinstance(t, ast.Subscript))
+            if name in bound_from)
+        in_place = frozenset(bound_from[n.target.id] for n in nodes if isinstance(n, ast.AugAssign)
+                             and isinstance(n.target, ast.Name) and n.target.id in bound_from)
+        branches = any(isinstance(n, _BRANCHING) or (isinstance(n, ast.UnaryOp) and isinstance(n.op, ast.Not))
+                       for n in nodes)
+        callees = tuple(dict.fromkeys(n.func.id for n in nodes if isinstance(n, ast.Call)
+                                      and isinstance(n.func, ast.Name) and not hasattr(builtins, n.func.id)))
+        stored = frozenset(p for p in by_component | in_place if _write_back_mode(fn_def, p) != "local")
+        facts = (branches, stored, callees)
+    _remember(key, facts)
+    return facts
+
+
+def _given_components(fn: types.FunctionType, args: tuple, kwargs: dict) -> frozenset:
+    """The parameters of ``fn`` this call gives a value with components."""
+    from .astpass import holds_components
+
+    try:
+        bound = inspect.signature(fn).bind(*args, **kwargs).arguments
+    except TypeError:
+        return frozenset()            # the call itself fails as Python words it
+    return frozenset(p for p, value in bound.items() if holds_components(value))
 
 
 def install(scope: dict) -> None:
@@ -353,6 +434,8 @@ def install(scope: dict) -> None:
     from . import astpass, reduce
 
     scope[astpass.SELECT_HELPER] = astpass.merge
+    scope[astpass.MERGES_HELPER] = astpass.merges
+    scope[astpass.ALIAS_HELPER] = astpass.alias_store
     scope[astpass.LOOP_HELPER] = astpass.open_loop
     scope[astpass.SETITEM_HELPER] = astpass.set_component
     scope[astpass.MAXMIN_HELPER] = reduce.maxmin
@@ -360,6 +443,7 @@ def install(scope: dict) -> None:
     scope[astpass.SCATTER_HELPER] = reduce.scatter_store
     scope[astpass.RANGE_HELPER] = astpass.static_range
     scope[astpass.CALL_HELPER] = call
+    scope[astpass.METHOD_HELPER] = method
     scope[astpass.BACK_HELPER] = back
     scope[astpass.BACK_IN_LOOP_HELPER] = back_in_loop
     scope[astpass.RETURN_HELPER] = astpass.Returned

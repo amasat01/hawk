@@ -229,32 +229,35 @@ def test_the_accumulate_spelling_writes_the_same_component():
 
 
 def _mutate_in_a_helper(v):
-    """A plain-python helper that tries to write a component. Module level, so
-    it is a genuine helper and not a closure the ``ast`` pass could reach."""
+    """A helper without a branch that writes a component of its parameter. Module level, so it is a genuine helper and
+    not a closure the ``ast`` pass could reach."""
     v[0] = 1.0
     return v
 
 
-def test_a_component_store_in_a_plain_helper_names_the_kernel_body():
-    """The ``ast`` pass rewrites a kernel BODY; a plain-python helper's body it
-    never sees. So ``v[k] = …`` in a helper reaches ``Value.__setitem__``, which
-    refuses by name instead of letting Python say "object does not support item
-    assignment" — a message that would send the author looking for a bug in
-    their own code rather than at the one rule that applies."""
-    with pytest.raises(HawkError, match="only works inside a KERNEL body"):
-        @hawk.kernel
-        def host(v: hawk.Vector[W], out: hawk.Mutable[hawk.Vector[W]]):
-            out = _mutate_in_a_helper(v)
+def test_a_component_store_in_a_helper_without_a_branch_reaches_the_caller_as_in_numpy():
+    """A store into a parameter makes the helper rewritten like a kernel body, so the caller's ``v`` sees it, as a
+    NumPy array passed to the same function would (the reference: the helper run on a copy of the input)."""
+    @hawk.kernel
+    def host(v: hawk.Vector[W], out: hawk.Mutable[hawk.Vector[W]]):
+        w = _mutate_in_a_helper(v)
+        out = v + 10.0 * w
+
+    value = np.array([1.0, 2.0, 4.0])
+    held = value.copy()
+    want = held + 10.0 * _mutate_in_a_helper(held)
+    np.testing.assert_allclose(np.asarray(evaluate(host.sinks, {"v": value})["out"], dtype=float), want, rtol=1e-14)
 
 
 def test_a_write_leaves_the_value_it_was_given_alone():
     """``set_component_at`` is a VALUE, not a mutation: a body that reads ``v``
     after writing a component of a copy must read the value ``v`` had. If the
     emitter had written through the operand instead of through a copy, this
-    kernel would read back the WRITTEN vector and the row would say so."""
+    kernel would read back the WRITTEN vector and the row would say so. (``held = v``
+    alone would make ``held`` the same value as ``v``, which a store changes too, as in NumPy.)"""
     @hawk.kernel
     def both(v: hawk.Vector[W], out: hawk.Mutable[hawk.Scalar]):
-        held = v
+        held = v * 1.0
         for c in range(W):
             held[c] = v[c] * 10.0
         out = m.vsum(held) + m.vsum(v)

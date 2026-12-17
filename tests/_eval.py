@@ -405,10 +405,11 @@ def _iterations(loop, env: dict, memo: dict):
         per_iter = dict(bindings)
         if form is not None and bool(_value(exit_part["exit_cond"], env, per_iter)):
             # Python's own `break`: the carried names keep their values AT it.
-            carry = [_value(v, env, per_iter) for v in exit_part["exit_values"]]
+            carry = [_value(v, env, per_iter) for v in loop.field_node_list("exit_values")]
             count += form in ("tail", "middle")
             break
-        carry = [_value(nxt, env, per_iter) for nxt in loop.field_nodes("nexts")]
+        # one value per slot: ``field_nodes`` holds a node read by two slots once, ``field_node_list`` per slot
+        carry = [_value(nxt, env, per_iter) for nxt in loop.field_node_list("nexts")]
         count += 1
     memo[("loop_final", loop)] = carry
     memo[("loop_count", loop)] = count
