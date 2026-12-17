@@ -22,9 +22,7 @@ import hawk
 import hawk.math as m
 from hawk import Grid, Index, Mutable, Scalar, Table
 from hawk import runtime as rt
-from hawk import backends
 from hawk.artifact import build_bundle
-from hawk.build_settings import default_settings
 from hawk.ext import DEFAULT_KIND, IndexSet, Kind
 from hawk.errors import HawkError
 from conftest import refuse_device_row, sidecar_of
@@ -51,12 +49,8 @@ def test_a_lane_set_reads_the_map_prologue_without_a_mask():
     assert src["cuda"].body == _sources(hawk.kernel(_square), DEFAULT_KIND)["cuda"].body
 
 
-def _exports_block(kernel, root) -> str:
-    """The exports block the library states in the text of a set of the one unit of ``kernel``: from its comment line to the
-    closing of its sizes. ``root`` is the folder the library keeps what it finds out about the machine in."""
-    _, unit, _, _ = B._emitted(kernel, kernel.name, "float64", None, ("host",), "", "", default_settings(), {}, "", root,
-                               exports_block=False)
-    text = backends.serving("host").set_text([unit["meta"]])
+def _exports_block(text: str) -> str:
+    """The exports block of ``text``: from its comment line to the closing of its sizes."""
     start = text.index("// The self-check exports")
     return text[start:text.index("};\n", start) + len("};\n")]
 
@@ -72,9 +66,9 @@ def test_emit_source_is_the_text_build_publishes_with_the_exports_block_and_the_
     emitted = hawk.artifact.emit_source(k, options=asked)
     built = hawk.artifact.build(k, tmp_path, targets=("cuda", "host"), cache_dir=cache_dir, options=asked)
     assert emitted.sources["cuda"].text == (tmp_path / f"{k.name}.cu").read_text()
-    # a build links the set text, which states the exports block once; emit_source's host text states it itself, followed by
-    # one blank line, so taking the block out of it leaves the text the build publishes
-    before, after = emitted.sources["host"].text.split(_exports_block(k, cache_dir) + "\n")
+    # a build's published text states no exports block (the linked library carries it); emit_source's host text states it itself,
+    # followed by one blank line, so taking the block out of it leaves the text the build publishes
+    before, after = emitted.sources["host"].text.split(_exports_block(emitted.sources["host"].text) + "\n")
     assert before + after == (tmp_path / f"{k.name}.cpp").read_text()
     sidecar = {key: v for key, v in built.sidecar.items() if key not in ("tool", "format")}
     sidecar["launch"] = {key: v for key, v in sidecar["launch"].items() if not key.startswith("local_") and key != "wide"}

@@ -119,11 +119,12 @@ def test_require_cppcheck_is_refused_naming_whether_cppcheck_is_on_the_path(tmp_
         export(K.drag, tmp_path / "cpp", profile=EmbeddedProfile(require_cppcheck=True), cache_dir=cache_dir)
 
 
-def test_stats_count_the_export_and_reset_zeroes_them(tmp_path, cache_dir):
+def test_stats_count_the_export_and_a_reset_leaves_the_counts(tmp_path, cache_dir):
+    """A reset empties the stored files; the counters count since the process started, so they read as before it."""
     import hawk.artifact as A
 
     export(K.drag, tmp_path, cache_dir=cache_dir)
     stats = A.cache_stats(cache_dir)["embedded_c"]
     assert stats["misses"] >= 1
     A.reset(cache_dir)
-    assert A.cache_stats(cache_dir)["embedded_c"] == dict.fromkeys(stats, 0)
+    assert A.cache_stats(cache_dir)["embedded_c"] == stats

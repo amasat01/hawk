@@ -4,8 +4,7 @@
 """Finding and opening the backend libraries a build calls.
 
 A backend is a folder ``aerie_<name>/`` holding ``aerie.json``, its facts and one compiled library
-``libaerie_<name>``. The manifest states ``name``, ``version``, ``door`` (the version of the door
-the library speaks) and ``targets``: a list of rows ``{"request": what users write (the target's id: host, cuda), "target": the library's own name for
+``libaerie_<name>``. The manifest states ``name``, ``version`` and ``targets``: a list of rows ``{"request": what users write (the target's id: host, cuda), "target": the library's own name for
 it (the name its requests and answers spell it by), "about": a phrase, "device": whether it builds for a
 device, "entry": "host" or "device" (how a runtime enters it), "format": the manifest's word for
 its object}``. Which manifests are valid and how a target id is spelled are decided by the binding; hawk passes it folder paths
@@ -23,16 +22,24 @@ from __future__ import annotations
 import functools
 import json
 import os
-import sys
 import threading
 from collections.abc import Sequence
 from importlib import metadata
 from pathlib import Path
 
+from . import _pairing
 from .errors import HawkError, ToolchainAbsent
 
 ENTRY_POINT_GROUP = "hawk.backends"
 SEARCH_ENV = "HAWK_BACKEND_PATH"
+
+
+@functools.cache
+def _paired() -> None:
+    """Refuse a binding outside the range hawk is released for; run on the first use of the binding, and again while it refuses."""
+    import _aerie
+
+    _pairing.require(_aerie)
 
 
 @functools.cache
@@ -42,6 +49,7 @@ def _manifest_ctx():
     A manifest call reads only its arguments and writes nothing to the context but the text of a refusal, which it raises
     in the same call under the interpreter lock; so the answers never change and one context serves every thread.
     """
+    _paired()
     import _aerie
 
     return _aerie.Ctx()
@@ -90,7 +98,6 @@ class Backend:
         self.folder = folder
         self.name = manifest["name"]
         self.version = manifest["version"]
-        self.door = manifest["door"]
         self.targets = {row["request"]: row for row in manifest["targets"]}
         self._lock = threading.Lock()
         self._open = None
@@ -99,17 +106,12 @@ class Backend:
         """``(binding module, context, library)``, opened on the first call."""
         with self._lock:
             if self._open is None:
+                _paired()
                 import _aerie
 
-                suffix = "dylib" if sys.platform == "darwin" else "so"
-                library = self.folder / f"libaerie_{self.name}.{suffix}"
-                if not library.is_file():
-                    raise HawkError(
-                        f"the {self.name} backend at {self.folder} holds no {library.name}"
-                    )
                 context = _aerie.Ctx()
                 try:
-                    self._open = (_aerie, context, context.backend_open(str(library)))
+                    self._open = (_aerie, context, context.backend_open(str(self.folder)))
                 except (_aerie.NotWritten, _aerie.BadRequest, _aerie.Fault) as refusal:
                     raise HawkError(
                         f"the {self.name} backend at {self.folder} cannot be opened: {refusal}"
@@ -221,26 +223,16 @@ class Backend:
         """Return the one answer this backend makes of the lowering ``answers`` of every backend of a build, as given."""
         return self._call("merge", json.dumps(answers))
 
-    def link(self, parts: list, set_text: str, name: str, root: Path) -> dict:
-        """Link the units' ``parts`` into the set library ``name``; return ``{"library": path}``."""
-        return self._call("link", json.dumps(parts), set_text, name, str(root))
+    def link(self, parts: list, answers: list, name: str, root: Path) -> dict:
+        """Link the units' ``parts`` into the set library ``name``; return ``{"library": path}``.
 
-    def set_text(self, units: list, answers=None) -> str:
-        """Return the text of a set of units built into one library, from their records. ``answers`` is how many of the units
-        each lowering answer holds, in order (default: all of them are one answer)."""
-        module, context, library = self._opened()
-        asked = {"v": 1, "units": units}
-        if answers is not None:
-            asked["answers"] = list(answers)
-        try:
-            return context.backend_set_text(library, json.dumps(asked))
-        except (module.NotWritten, module.BadRequest, module.Fault) as refusal:
-            names = [u["name"] for u in units]
-            raise self._refused(f"the set of units {names}", refusal) from refusal
+        ``answers`` are the merged answers of the set's kernels, in order; the library writes the set's text from them.
+        """
+        return self._call("link", json.dumps(parts), json.dumps(answers), name, str(root))
 
-    def state(self, op: str, root: Path) -> dict:
-        """Return the state of the store under ``root``; ``op`` is ``"stats"`` or ``"reset"``."""
-        return self._call("state", op, str(root))
+    def stats(self, root: Path) -> dict:
+        """Return the counters of this library's store under ``root``."""
+        return self._call("state", str(root))
 
 
 def _declared_folders() -> list:
@@ -273,6 +265,12 @@ def found() -> dict:
 def refused() -> dict:
     """Return ``{folder: why}`` of every folder of the search list that cannot be used, each with its refusal sentence."""
     return dict(_roster()[1]["refused"])
+
+
+def reset_store(root: Path) -> None:
+    """Remove the folders the store wrote under ``root``, for every backend at once. A root the store never wrote is refused
+    by the library's sentence and nothing under it is touched."""
+    _ask("store", "reset", str(root))
 
 
 def forget() -> None:

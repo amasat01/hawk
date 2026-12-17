@@ -60,13 +60,13 @@ def real_folders() -> dict:
 FIXTURES_ENV = "AERIE_FIXTURES"
 
 
-def fixture_library(name: str) -> Path:
-    """``lib<name>`` of the folder :data:`FIXTURES_ENV` states. A row is skipped where no folder is stated; a stated folder
-    that lacks the library fails it."""
+def fixture_library(stem: str) -> Path:
+    """The library ``<stem>.<suffix>``, ``stem`` a path under the folder :data:`FIXTURES_ENV` states. A row is skipped where no
+    folder is stated; a stated folder that lacks the library fails it."""
     stated = os.environ.get(FIXTURES_ENV, "")
     if not stated:
         pytest.skip(f"{FIXTURES_ENV} states no folder of fixture libraries")
-    library = Path(stated) / f"lib{name}.{SUFFIX}"
+    library = Path(stated) / f"{stem}.{SUFFIX}"
     assert library.is_file(), f"{FIXTURES_ENV}={stated} holds no {library.name}"
     return library
 
@@ -175,25 +175,16 @@ def test_a_third_party_folder_is_loaded_and_answers_as_the_library_it_copies(
 def test_a_library_of_another_door_version_is_refused_by_name_with_its_folder(
     tmp_path, searched
 ):
-    other = fixture_library("abi1")
+    other = fixture_library("abi1/libaerie_abi1")
     searched(copied(tmp_path, "oldabi", library=other))
-    with pytest.raises(HawkError, match=r"oldabi.*abi number 1"):
-        ask(backends.serving("host"), tmp_path)
-
-
-def test_a_library_of_another_contract_version_is_refused_by_name_with_its_folder(
-    tmp_path, searched
-):
-    other = fixture_library("contract0")
-    searched(copied(tmp_path, "oldcontract", library=other))
-    with pytest.raises(HawkError, match=r"oldcontract.*contract version"):
+    with pytest.raises(HawkError, match=r"oldabi.*cannot be opened: open: the library speaks backend door 1, this binding speaks \d+; install the backend of this binding's release"):
         ask(backends.serving("host"), tmp_path)
 
 
 def test_a_library_without_the_entry_symbol_is_refused_by_name_with_its_folder_and_the_symbol(
     tmp_path, searched
 ):
-    other = fixture_library("fixture_unit")
+    other = fixture_library("libfixture_unit")
     searched(copied(tmp_path, "nosymbol", library=other))
     with pytest.raises(HawkError, match=r"nosymbol.*aerie_v1"):
         ask(backends.serving("host"), tmp_path)

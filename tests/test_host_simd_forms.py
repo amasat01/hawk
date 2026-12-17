@@ -63,7 +63,7 @@ def _packed_single_ops(so, entry):
 
 def _lane_guards_taken(cache_dir, source):
     """Whether the unit ``source`` took its lane-guarded loop: the compiler's own answer, on the command line the build recorded."""
-    records = (json.loads(path.read_text()) for path in Path(cache_dir).glob("*/*/record.json"))
+    records = (json.loads(path.read_text()) for path in Path(cache_dir).glob("units/*/*/record.json"))
     argv = next(r["meta"]["argv"] for r in records if source.name in r["files"])
     macros = subprocess.run([*argv[: argv.index("-MD")], "-dM", "-E", str(source)], capture_output=True, text=True, check=True)
     found = re.search(r"^#define HAWK_HOST_LANE_GUARDS (\d)$", macros.stdout, re.M)

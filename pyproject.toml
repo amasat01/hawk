@@ -32,11 +32,12 @@ classifiers = [
     "Topic :: Scientific/Engineering",
     "Topic :: Scientific/Engineering :: Mathematics",
 ]
-# Runtime dependencies: numpy (hawk never imports it, but the host route and every example pass NumPy arrays), the compiled binding
+# Runtime dependencies: numpy (hawk never imports it, but the host route and every example pass NumPy arrays), packaging (reads the
+# range below when the binding is first used), the compiled binding
 # `raptor-backend` (module `_aerie`, with the base backend inside), and the cpu backend. Every backend is a distribution of its own that
 # declares its folder under the entry-point group `hawk.backends`, which hawk finds at run time. One range for all of them: the backends
 # repository gives its four wheels one version.
-dependencies = ["numpy>=2.2.5", "raptor-backend>=0.8.0.dev0,<0.9", "raptor-backend-cpu>=0.8.0.dev0,<0.9"]
+dependencies = ["numpy>=2.2.5", "packaging>=22", "raptor-backend>=0.8.0.dev0,<0.9", "raptor-backend-cpu>=0.8.0.dev0,<0.9"]
 
 [project.optional-dependencies]
 # the embedded C backend (a source exporter, no vendor packages)

@@ -258,14 +258,13 @@ def default_cache_dir() -> Path:
 def cache_stats(cache_dir=None) -> dict:
     """``{backend name: the counters of its store}`` under ``cache_dir`` (default: :func:`default_cache_dir`), as the libraries state them."""
     root = Path(cache_dir) if cache_dir else default_cache_dir()
-    return {name: backend.state("stats", root) for name, backend in backends.found().items()}
+    return {name: backend.stats(root) for name, backend in backends.found().items()}
 
 
 def reset(cache_dir=None) -> None:
     """Empty every backend's store under ``cache_dir`` (default: :func:`default_cache_dir`)."""
     root = Path(cache_dir) if cache_dir else default_cache_dir()
-    for backend in backends.found().values():
-        backend.state("reset", root)
+    backends.reset_store(root)
 
 
 def build_key(kernels, *, targets, mode: str = "float64", options: Mapping | None = None, opt_level: str = "",
@@ -532,16 +531,15 @@ def _link_set(drafts, answers, built, *, targets, stem: str, root: Path) -> _Lib
     order = sorted(targets, key=lambda t: t != host)
     linker = _linker(targets)
     written = iter(built)
-    parts, metas = [], []
+    parts = []
     for unit in (u for answer in answers for u in answer["units"]):
-        metas.append(unit["meta"])
         if unit["texts"]:
             row = next(written)
             parts.extend(row[target] for target in order)
     name = f"{stem}.so"
     # The store keys a link by what it links, never by the name asked: another build's name may be the one its file carries, so the
     # published file is named here, from the name this call asked for.
-    path = Path(linker.link(parts, linker.set_text(metas, [len(answer["units"]) for answer in answers]), name, root)["library"])
+    path = Path(linker.link(parts, answers, name, root)["library"])
     digest = _digest_file(path)
     links = tuple(UnitFile(f"{d.name}.so", digest, link_to=name) for d in drafts if f"{d.name}.so" != name)
     return _Library(name, host, (UnitFile(name, digest, source_path=path), *links))
