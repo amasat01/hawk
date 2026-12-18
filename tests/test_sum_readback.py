@@ -86,7 +86,7 @@ def _tol(mode):
 def test_x_over_its_row_sum_matches_numpy(tmp_path, cache_dir, mode, which):
     bundle = _bundle([which], tmp_path, mode, cache_dir)
     assert [a.name for a in bundle.artifacts] == [which.name, f"{which.name}_2"]
-    assert list(bundle.artifacts[0].sidecar["keyed"]) == ["cut0"]
+    assert list(bundle.artifacts[0].description["keyed"]) == ["cut0"]
     x = _x(mode)
     z = np.zeros(N, dtype=mode)
     _run(bundle, which.name, x=x, out=z)
@@ -109,7 +109,7 @@ def test_x_minus_its_row_mean_matches_numpy(tmp_path, cache_dir, mode):
 @pytest.mark.parametrize("mode", ["float64", "float32"])
 def test_a_vector_payload_is_read_back_per_component(tmp_path, cache_dir, mode):
     bundle = _bundle([pair], tmp_path, mode, cache_dir)
-    assert bundle.artifacts[0].sidecar["keyed"]["cut0"]["width"] == 2
+    assert bundle.artifacts[0].description["keyed"]["cut0"]["width"] == 2
     x = _x(mode)
     z = np.zeros((2, N), dtype=mode)
     _run(bundle, "pair", x=x, out=z)
@@ -139,7 +139,7 @@ def test_the_row_sum_is_within_the_fsum_contract(tmp_path, cache_dir, mode, whic
 
 def test_the_vjp_has_three_stages_and_matches_central_differences(tmp_path, cache_dir):
     fwd = _bundle([share], tmp_path / "f", "float64", cache_dir)
-    grad = Kernel("share_vjp", hawk.diff.vjp(share, primal_unit=fwd.digest))
+    grad = Kernel("share_vjp", hawk.diff.vjp(share, primal_unit=fwd.key))
     bundle = _bundle([grad], tmp_path / "g", "float64", cache_dir)
     assert len(sidecar_of(bundle, grad.name)["stages"]) == 3
     x = _x("float64")
@@ -162,7 +162,7 @@ def test_the_vjp_has_three_stages_and_matches_central_differences(tmp_path, cach
 
 def test_the_jvp_matches_central_differences(tmp_path, cache_dir):
     fwd = _bundle([share], tmp_path / "f", "float64", cache_dir)
-    tan = Kernel("share_jvp", hawk.diff.jvp(share, primal_unit=fwd.digest))
+    tan = Kernel("share_jvp", hawk.diff.jvp(share, primal_unit=fwd.key))
     bundle = _bundle([tan], tmp_path / "t", "float64", cache_dir)
     x = _x("float64")
     dx = np.random.default_rng(5).uniform(-1, 1, N)

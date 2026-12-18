@@ -20,8 +20,8 @@ def _segmented(k: hawk.Index, b0: hawk.Scalar, b1: hawk.Scalar, y: hawk.Mutable[
     y = hawk.math.dispatch(k, [b0, b1], strategy="segmented")
 
 
-def test_a_segmented_dispatch_is_refused_naming_the_bundle_it_needs(tmp_path, cache_dir):
-    with pytest.raises(HawkError, match="carries a segmented dispatch"):
+def test_a_segmented_dispatch_is_refused_by_the_backend_naming_the_kernel(tmp_path, cache_dir):
+    with pytest.raises(HawkError, match="refuses '_segmented': .*writes the unit whole"):
         export(_segmented, tmp_path, cache_dir=cache_dir)
 
 

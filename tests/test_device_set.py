@@ -140,7 +140,7 @@ def test_a_plane_made_for_a_device_states_the_member_of_its_place():
 
 
 @pytest.mark.skipif(
-    any(runs_here(t.id)[0] for t in TARGETS.values() if t.device),
+    any(runs_here(t.id)[0] for t in TARGETS.values() if t.entry == "device"),
     reason="a device runs here",
 )
 def test_a_call_follows_its_planes_and_the_library_answers_for_a_member_that_does_not_run_here():
@@ -156,7 +156,7 @@ def test_a_call_follows_its_planes_and_the_library_answers_for_a_member_that_doe
         def __dlpack_device__(self):
             return (2, 1)
 
-    device = next(t.id for t in TARGETS.values() if t.device)
+    device = next(t.id for t in TARGETS.values() if t.entry == "device")
     with pytest.raises(HawkError, match=re.escape(runs_here(device)[1])):
         hawk.reduce(Elsewhere(np.zeros((3, 6))), "sum")
 

@@ -10,20 +10,19 @@ import os
 from types import SimpleNamespace
 
 import pytest
-from _unit_sidecar import sidecar_of_kernel
 
 from hawk import backends
 from hawk.errors import HawkError, ToolchainAbsent
-from hawk.targets import TARGETS, host_target
+from hawk.targets import TARGETS
 
-HOST_ROW = {"request": "host", "target": "Host", "about": "for the CPU", "device": False, "entry": "host", "format": "host"}
-DEVICE_ROW = {"request": "cuda", "target": "Device", "about": "builds for the GPU", "device": True, "entry": "device", "format": "ptx"}
+HOST_ROW = {"request": "host", "about": "for the CPU", "cut": "follows", "entry": "host", "format": "host"}
+DEVICE_ROW = {"request": "cuda", "about": "builds for the GPU", "cut": "leads", "entry": "device", "format": "ptx"}
 
 
 def write_aerie(folder, name, targets, **extra):
     """Write a backend folder holding a manifest (the library is not needed to be found); ``targets`` maps id to row."""
     folder.mkdir(parents=True, exist_ok=True)
-    manifest = {"name": name, "version": "0", "door": "1", "targets": list(targets.values()), **extra}
+    manifest = {"name": name, "version": "0", "targets": list(targets.values()), **extra}
     (folder / "aerie.json").write_text(json.dumps(manifest))
     return folder
 
@@ -72,7 +71,7 @@ def test_a_manifest_that_names_python_wings_is_refused(tmp_path, searched):
     assert "Python wing is refused" in next(iter(backends.refused().values()), "")
 
 
-@pytest.mark.parametrize("drop", ["name", "version", "door", "targets"])
+@pytest.mark.parametrize("drop", ["name", "version", "targets"])
 def test_a_manifest_missing_a_member_is_refused_naming_it(tmp_path, searched, drop):
     folder = write_aerie(tmp_path / "m", "m", {"host": HOST_ROW})
     manifest = json.loads((folder / "aerie.json").read_text())
@@ -85,8 +84,8 @@ def test_a_manifest_missing_a_member_is_refused_naming_it(tmp_path, searched, dr
 def test_the_targets_table_is_what_the_found_backends_serve(tmp_path, searched):
     searched(write_aerie(tmp_path / "cuda", "cuda", {"cuda": DEVICE_ROW}), write_aerie(tmp_path / "cpu", "cpu", {"host": HOST_ROW}))
     assert list(TARGETS) == ["cuda", "host"]
-    assert TARGETS["cuda"].device and TARGETS["cuda"].target == "Device" and TARGETS["host"].host_entry
-    assert host_target().id == "host"
+    assert TARGETS["cuda"].entry == "device" and TARGETS["cuda"].cut == "leads" and TARGETS["host"].host_entry
+    assert backends.host_id() == "host"
     assert "tpu" not in TARGETS
 
 
@@ -126,10 +125,9 @@ def test_a_build_for_an_unserved_target_is_refused_by_name_before_any_lowering(t
         build_bundle([D.axpb], tmp_path / "out", targets=("cuda",))
 
 
-def test_the_sidecar_stores_what_the_backend_stated_and_built_as_given():
-    import _deployable as D
-
-    tool, stated = {"cpu": {"figures": [1, 2, 3]}}, {"cpu": {"isa": "x"}}
-    sidecar = sidecar_of_kernel(D.axpb, tool=tool, stated=stated, measured={"local_bytes": 64})
-    assert sidecar["tool"] == tool and sidecar["stated"] == stated
-    assert sidecar["launch"]["local_bytes"] == 64
+def test_a_search_again_keeps_the_backend_objects_it_found_before(tmp_path, searched):
+    folder = write_aerie(tmp_path / "cpu", "cpu", {"host": HOST_ROW})
+    searched(folder)
+    before = backends.found()["cpu"]
+    searched(folder)
+    assert backends.found()["cpu"] is before

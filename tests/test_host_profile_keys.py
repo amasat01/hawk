@@ -9,14 +9,16 @@ profiles never share a cache entry and a build asked for the default is the buil
 
 from __future__ import annotations
 
+import importlib
 import platform
 
 import pytest
 
 from hawk import HawkError, Mutable, Scalar, kernel
-from hawk.artifact import build_bundle, build_key, emit_source
-from hawk.artifact import bundle as _bundle
+from _unit_sidecar import build_key
+from hawk.artifact import build_bundle, emit_source
 
+_build = importlib.import_module("hawk.artifact.build")
 HOST = ("host",)
 PROFILES = ("native", "portable")
 
@@ -28,8 +30,8 @@ def axpb(x: Scalar, y: Mutable[Scalar]):
 
 def host_machine(tmp_path, options=None, opt_level=""):
     """The host machine answer of the library for the ask of ``options`` and ``opt_level``."""
-    asked = _bundle._user_options(options)
-    return _bundle._machines(HOST, asked, opt_level, tmp_path)["host"]
+    asked = _build._user_options(options)
+    return _build._machines(HOST, asked, opt_level, tmp_path)["host"]
 
 
 def test_the_two_exact_profiles_never_share_a_key():
@@ -99,4 +101,4 @@ def test_a_host_build_compiles_at_every_level_of_the_ladder(tmp_path, level):
         cache_dir=str(tmp_path / "store"),
         opt_level=level,
     )
-    assert (built.directory / "manifest.json").is_file()
+    assert (built.directory / "published.json").is_file()

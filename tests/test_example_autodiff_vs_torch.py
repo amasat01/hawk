@@ -77,7 +77,7 @@ def test_the_host_arm_runs_without_cupy_or_torch(example, monkeypatch):
     results = example.run_demo(batch=64, dt=0.02, seed=0, target="host", verbose=False)
 
     assert results["target"] == "host"
-    assert results["exec_targets"] == ["host"]
+    assert results["targets"] == ["host"]
     assert results["torch_available"] is False
     assert results["vjp_fd_rel_err"] <= example.REL_TOL
     assert results["jvp_fd_rel_err"] <= example.REL_TOL
@@ -108,7 +108,7 @@ def test_the_device_arm_matches_torch_and_zero_copy_holds(example):
                                verbose=False)
 
     assert results["target"] == "device"
-    assert results["exec_targets"] == ["device"]
+    assert results["targets"] == ["cuda"]
     assert results["primal_torch_rel_err"] <= example.REL_TOL
     assert results["vjp_torch_rel_err"] <= example.REL_TOL
     assert results["jvp_torch_rel_err"] <= example.REL_TOL
@@ -188,7 +188,7 @@ def test_the_traced_derivative_kernels_declare_the_expected_planes(example):
     # each derivative's sidecar names its OWN primal and direction.
     vjp_sidecar = example._sidecar(bundle, example.VJP_NAME)
     jvp_sidecar = example._sidecar(bundle, example.JVP_NAME)
-    assert vjp_sidecar["derivative"] == {"kind": "vjp", "wrt": list(example.WRT),
-                                         "primal": example.KERNEL_NAME, "primal_unit": None}
-    assert jvp_sidecar["derivative"] == {"kind": "jvp", "wrt": list(example.WRT),
-                                         "primal": example.KERNEL_NAME, "primal_unit": None}
+    assert vjp_sidecar["derivative"] == {"kind": "Vjp", "wrt": list(example.WRT),
+                                         "primal": example.KERNEL_NAME}
+    assert jvp_sidecar["derivative"] == {"kind": "Jvp", "wrt": list(example.WRT),
+                                         "primal": example.KERNEL_NAME}

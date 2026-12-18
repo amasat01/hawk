@@ -6,6 +6,7 @@ target. This module only asks for the build and names the files that come back; 
 
 from __future__ import annotations
 
+import json
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -16,7 +17,13 @@ from ..errors import HawkError
 #: The caps of a profile: ``None`` (no cap) or a non-negative ``int``.
 _CAPS = ("max_trips", "max_ops", "max_stack_bytes")
 #: The allowed values of each policy field.
-_CHOICES = MappingProxyType({"fp_domain": ("record", "refuse"), "index_policy": ("clamp", "refuse"), "c_std": ("c99", "c11")})
+_CHOICES = MappingProxyType(
+    {
+        "fp_domain": ("record", "refuse"),
+        "index_policy": ("clamp", "refuse"),
+        "c_std": ("c99", "c11"),
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -41,11 +48,17 @@ class EmbeddedProfile:
     def __post_init__(self) -> None:
         for field in _CAPS:
             value = getattr(self, field)
-            if value is not None and (isinstance(value, bool) or not isinstance(value, int) or value < 0):
-                raise HawkError(f"EmbeddedProfile({field}={value!r}): {field} is None (no cap) or a non-negative int")
+            if value is not None and (
+                isinstance(value, bool) or not isinstance(value, int) or value < 0
+            ):
+                raise HawkError(
+                    f"EmbeddedProfile({field}={value!r}): {field} is None (no cap) or a non-negative int"
+                )
         for field, allowed in _CHOICES.items():
             if getattr(self, field) not in allowed:
-                raise HawkError(f"EmbeddedProfile({field}={getattr(self, field)!r}): {field} is one of {', '.join(map(repr, allowed))}")
+                raise HawkError(
+                    f"EmbeddedProfile({field}={getattr(self, field)!r}): {field} is one of {', '.join(map(repr, allowed))}"
+                )
 
 
 @dataclass(frozen=True)
@@ -91,8 +104,7 @@ def export(
     has no C spelling for. A re-export of the same kernel writes the same bytes. ``profile`` states the caps and policies the unit is
     built under (:class:`EmbeddedProfile`); a cap the unit exceeds is refused by name.
     """
-    from .. import backends
-    from ..artifact import build
+    from ..artifact import build_source
 
     # This module exists to call the embedded C backend, so it is the one place that spells its target; the id the build
     # answers by is the binding's canonical form of that spelling.
@@ -100,7 +112,7 @@ def export(
     if profile is not None:
         options = {**(options or {}), f"{target}.profile": profile}
 
-    artifact = build(
+    units = build_source(
         kernel,
         directory,
         mode=mode,
@@ -111,20 +123,20 @@ def export(
         opt_level=opt_level,
         cache_dir=cache_dir,
     )
-    return _unit_of(artifact, backends.target_id(target))
+    return _artifact_of(units)
 
 
-def _unit_of(artifact, target_id: str) -> EmbeddedArtifact:
-    """The C unit of a built artifact, with the units of its later launches."""
-    entry = artifact.entries[target_id]
+def _artifact_of(units: tuple) -> EmbeddedArtifact:
+    """The exported unit of the first launch, with the units of its later launches."""
+    first, *later = units
     return EmbeddedArtifact(
-        artifact.name,
-        artifact.directory,
-        entry.artifact,
-        entry.source,
-        artifact.sidecar_path,
-        artifact.sidecar,
-        tuple(_unit_of(later, target_id) for later in artifact.later),
+        first.name,
+        first.source.parent,
+        first.source,
+        first.header,
+        first.report,
+        json.loads(first.report.read_text()),
+        tuple(_artifact_of((unit,)) for unit in later),
     )
 
 

@@ -691,7 +691,7 @@ def test_the_vjp_through_a_block_sum_matches_finite_differences(cache, make, tar
     targets = ("host",) if target == "host" else ("cuda", "host")
     first = build_bundle([primal], cache / f"vjp_primal_{primal.name}_{target}", targets=targets, options={"host.profile": "native"})
     bundle = build_bundle([pull], cache / f"vjp_pull_{primal.name}_{target}", targets=targets, options={"host.profile": "native"},
-                          derivative={pull.name: (primal.name, first.digest)})
+                          derivative={pull.name: (primal.name, first.key)})
     j, r = _rows(p)
     rng = np.random.default_rng(9)
     gram = make is gram_kernel
@@ -856,7 +856,7 @@ def test_a_product_sum_over_every_lane_at_p71_lowers_to_one_block_sum_of_one_key
 def _planned_team_stages(kernel, form="auto"):
     """The ``team`` records of the stages the plan of ``kernel`` states for the host, in launch order: the sidecar of
     ``emit_source``, which compiles nothing (the stages are a fact of the plan, not of a compile)."""
-    side = hawk.artifact.emit_source(kernel, targets=("host",), settings=BuildSettings(linalg_form=form)).sidecar
+    side = hawk.artifact.emit_source(kernel, targets=("host",), settings=BuildSettings(linalg_form=form)).description
     return [s["team"] for s in side.get("stages", []) if "team" in s]
 
 

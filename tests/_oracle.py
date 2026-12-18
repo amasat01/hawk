@@ -8,7 +8,7 @@ belongs to whoever owns the run. This module is the CONSUMER half: it allocates
 the planes, calls ``hawk.runtime.run`` once over the whole range, and hands back
 the outputs in ``arg_spec`` order.
 
-WHY THE ALLOCATION RULE IS COPIED FROM EAGLE, LINE FOR LINE. Rows 
+WHY THE ALLOCATION RULE IS COPIED FROM EAGLE, LINE FOR LINE. Rows
 compare this arm against ``eagle.plan``'s, and a paired comparison is only
 worth anything if the arms differ in exactly ONE variable — the execution
 structure. So the plane shapes, the dtypes, the "an integer or bool array is
@@ -25,12 +25,11 @@ allocation policy is a consumer's, not the toolchain's.
 
 from __future__ import annotations
 
-import json
-import pathlib
 
 import numpy as np
 
 from hawk import runtime
+from hawk.artifact import read_published
 
 #: The roles eagle ALLOCATES an output plane for and returns, in ``arg_spec``
 #: order (``eagle.plan._OUTPUT_ROLES``).
@@ -43,7 +42,10 @@ _NP_DTYPE = {"float64": np.float64, "float32": np.float32}
 
 
 def sidecar_at(directory, kernel: str) -> dict:
-    return json.loads((pathlib.Path(directory) / f"{kernel}.json").read_text())
+    """The description of the unit ``kernel`` in the build stored in ``directory``, as its ``published.json`` states it."""
+    return next(
+        a.description for a in read_published(directory).artifacts if a.name == kernel
+    )
 
 
 def load(directory, kernel: str, sidecar: dict | None = None):
@@ -63,24 +65,36 @@ def planes(kernel, n: int, kw: dict) -> dict:
     widths = {str(k): int(v) for k, v in kernel.sidecar.get("arg_widths", {}).items()}
     # An INTEGER-typed `Mutable` (the dispatch fixture: a dispatch over
     # integer branches) declares its dtype in the sidecar's own `mutables`
-    # block ("int", `hawk/artifact/sidecar.py`'s `_mutable_dtype`) -- an
+    # block ("int", the description's own) -- an
     # auto-allocated output plane must honour it, or the C++ side reads an
     # int64 wire out of a float64-sized buffer and computes a pointer's bytes
     # back as a double (the "6.94e-310 signature" this codebase already knows
     # by name, `hawk/_bind_checks.py`'s `_n_from` docstring).
-    int_mutables = {m["name"] for m in kernel.sidecar.get("mutables", ())
-                    if m.get("dtype") == "int"}
-    group_planes = {entry[key] for entry in kernel.sidecar.get("dispatch", ()) if entry["strategy"] == "segmented"
-                    for key in ("class", "stale", "offsets")}
+    int_mutables = {
+        m["name"] for m in kernel.sidecar.get("mutables", ()) if m.get("dtype") == "int"
+    }
+    group_planes = {
+        entry[key]
+        for entry in kernel.sidecar.get("dispatch", ())
+        if entry["strategy"] == "segmented"
+        for key in ("class", "stale", "offsets")
+    }
     bound = {}
-    for role, name in kernel.bind_spec:     # the unit's own planes and those of the units its group runs with
+    for (
+        role,
+        name,
+    ) in (
+        kernel.bind_spec
+    ):  # the unit's own planes and those of the units its group runs with
         if name in (kernel.sidecar.get("team_planes") or ()) or name in group_planes:
-            continue                    # the scratch between stages and a segmented group's planes are the library's
+            continue  # the scratch between stages and a segmented group's planes are the library's
         if role in OUTPUT_ROLES:
             out_dtype = np.dtype(np.int64) if name in int_mutables else dtype
-            bound[name] = (np.ascontiguousarray(kw[name]) if name in kw
-                           else np.zeros(_shape(widths.get(name, 1), n),
-                                        dtype=out_dtype))
+            bound[name] = (
+                np.ascontiguousarray(kw[name])
+                if name in kw
+                else np.zeros(_shape(widths.get(name, 1), n), dtype=out_dtype)
+            )
         elif role in INPUT_ROLES:
             bound[name] = _host_plane(kw[name], dtype)
         elif role == "uniform":
@@ -101,8 +115,9 @@ def run(directory, kernel_name: str, n: int, sidecar: dict | None = None, **kw):
 def run_kernel(kernel, n: int, *, base: int = 0, count: int | None = None, **kw):
     """The same, on an already-loaded :class:`hawk.runtime.LoadedKernel`."""
     bound = planes(kernel, n, kw)
-    runtime.run(kernel, base=base, count=n if count is None else count,
-                n_samples=n, **bound)
+    runtime.run(
+        kernel, base=base, count=n if count is None else count, n_samples=n, **bound
+    )
     return returned(kernel, bound)
 
 

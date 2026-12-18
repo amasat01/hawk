@@ -199,7 +199,7 @@ def shapes(tmp_path_factory):
 
 
 def _exported_tile(bundle, name) -> int:
-    lib = ctypes.CDLL(str(bundle.directory / f"{name}.so"))
+    lib = ctypes.CDLL(str(bundle.library))
     return ctypes.c_int64.in_dll(lib, f"{name}_host_tile").value
 
 
@@ -417,7 +417,7 @@ def _counting(text: str) -> str:
 
 def _trips(bundle, name, planes, words):
     """What every launch of ``words`` leaves in the planes, and the counter of lane-trips the unit ran in all."""
-    library = ctypes.CDLL(str(bundle.directory / f"{name}.so"))
+    library = ctypes.CDLL(str(bundle.library))
     return _launches(bundle, name, planes, words), ctypes.c_longlong.in_dll(library, "hawk_lane_trips")
 
 

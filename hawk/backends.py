@@ -4,10 +4,9 @@
 """Finding and opening the backend libraries a build calls.
 
 A backend is a folder ``aerie_<name>/`` holding ``aerie.json``, its facts and one compiled library
-``libaerie_<name>``. The manifest states ``name``, ``version`` and ``targets``: a list of rows ``{"request": what users write (the target's id: host, cuda), "target": the library's own name for
-it (the name its requests and answers spell it by), "about": a phrase, "device": whether it builds for a
-device, "entry": "host" or "device" (how a runtime enters it), "format": the manifest's word for
-its object}``. Which manifests are valid and how a target id is spelled are decided by the binding; hawk passes it folder paths
+``libaerie_<name>``. The manifest states ``name``, ``version`` and ``targets``: a list of rows ``{"request": what users write (the target's id: host, cuda),
+"about": a phrase, "cut": whether the target "leads" the lowering of a build or "follows" the one that does, "entry": "host" or
+"device" (how a runtime enters it), "format": the manifest's word for its object}``. Which manifests are valid and how a target id is spelled are decided by the binding; hawk passes it folder paths
 and raw names and takes its checked answers and refusals as they are.
 
 hawk looks in the folders that installed distributions declare under the entry-point group
@@ -123,8 +122,8 @@ class Backend:
         return self._opened()[2]
 
     def serves_a_device(self) -> bool:
-        """Whether the manifest states a target built for a device."""
-        return any(row["device"] for row in self.targets.values())
+        """Whether the manifest states a target a runtime enters on a device."""
+        return any(row["entry"] == "device" for row in self.targets.values())
 
     def runtime_door(self, device: int | None = None):
         """Return the runtime door of this library: one :class:`_aerie.Door` for the host (``device=None``) or one for each
@@ -219,9 +218,20 @@ class Backend:
         except (module.NotWritten, module.BadRequest, module.Fault) as refusal:
             raise self._refused(f"the kernel {name!r}", refusal) from refusal
 
-    def merge(self, answers: list) -> dict:
-        """Return the one answer this backend makes of the lowering ``answers`` of every backend of a build, as given."""
-        return self._call("merge", json.dumps(answers))
+    def merge(self, plan: dict, answers: list) -> dict:
+        """Return the one answer this backend makes of the lowering ``answers`` of every step of ``plan``, as given; it orders them
+        by the plan and states the build calls."""
+        return self._call("merge", json.dumps({"plan": plan, "answers": answers}))
+
+    def identity(self) -> str:
+        """The identity of the opened library (64 hex digits), which names the code a build ran in."""
+        module, context, library = self._opened()
+        return context.backend_identity(library)
+
+    def publish(self, inputs: dict, folder: Path) -> dict:
+        """Publish the build ``inputs`` states (key, name, merged answer, build answers, link answer) into ``folder`` and return
+        the record the folder holds; a folder that already holds the build is answered as it is."""
+        return self._call("publish", json.dumps(inputs), str(folder))
 
     def link(self, parts: list, answers: list, name: str, root: Path) -> dict:
         """Link the units' ``parts`` into the set library ``name``; return ``{"library": path}``.
@@ -257,14 +267,33 @@ def _roster() -> tuple:
 
 
 @functools.lru_cache(maxsize=None)
+def _backend(row: str) -> Backend:
+    """The one :class:`Backend` of a roster row (its JSON text); it is kept for the process, so a search again hands back the
+    same object, with its opened library and its doors, for a row that did not change."""
+    manifest = json.loads(row)
+    return Backend(Path(manifest["folder"]), manifest)
+
+
 def found() -> dict:
     """Return ``{backend name: Backend}`` of every backend the search list holds, each manifest as the binding checked it."""
-    return {m["name"]: Backend(Path(m["folder"]), m) for m in _roster()[1]["aeries"]}
+    return {m["name"]: _backend(json.dumps(m, sort_keys=True)) for m in _roster()[1]["aeries"]}
 
 
 def refused() -> dict:
     """Return ``{folder: why}`` of every folder of the search list that cannot be used, each with its refusal sentence."""
     return dict(_roster()[1]["refused"])
+
+
+def build_key(inputs: dict) -> str:
+    """The key of a build, as the binding states it over ``inputs``: each step's identity and machine key, the requests and the
+    dumps."""
+    return json.loads(_ask("build_key", json.dumps(inputs)))["key"]
+
+
+def published(folder: Path) -> str:
+    """The text of the record ``folder`` holds of a published build, after the binding checked every file against its digest; a
+    folder with no build, or a file that changed, is refused by the binding's sentence."""
+    return _ask("published", str(folder))
 
 
 def reset_store(root: Path) -> None:
@@ -274,10 +303,11 @@ def reset_store(root: Path) -> None:
 
 
 def forget() -> None:
-    """Search again on the next call (the environment or the installed distributions changed)."""
+    """Search again on the next call (the environment or the installed distributions changed). A backend found again keeps its
+    :class:`Backend`, its opened library and its doors."""
     _roster.cache_clear()
-    found.cache_clear()
     serving.cache_clear()
+    plan.cache_clear()
     _target_id.cache_clear()
 
 
@@ -300,3 +330,27 @@ def serving(target: str) -> Backend:
         places = f"the {ENTRY_POINT_GROUP} entry points and ${SEARCH_ENV}"
         raise HawkError(f"{refusal}; backend folders are found through {places}") from refusal
     return found()[json.loads(answer)["aerie"]]
+
+
+def host_id() -> str:
+    """The id of the one target a runtime enters as a host symbol, as the roster's rows state it. None, or two, are refused by
+    name."""
+    from .targets import TARGETS    # the targets table reads this module: a module-level import would be a cycle
+
+    entered = sorted(row.id for row in TARGETS.values() if row.host_entry)
+    if len(entered) != 1:
+        raise HawkError(f"a build links its units into one library with the one backend a runtime enters by symbol: {len(entered)} are served"
+                        + (f" ({', '.join(entered)})" if entered else ""))
+    return entered[0]
+
+
+def host() -> Backend:
+    """The backend serving :func:`host_id`: its door makes the planes and runs the units of host memory."""
+    return serving(host_id())
+
+
+@functools.lru_cache(maxsize=None)
+def plan(targets: tuple) -> dict:
+    """The binding's plan of a build for ``targets`` (canonical ids): one step per target, the leader first, the linking and
+    loading backend, and the targets built alone. Asked once per roster and set of ids."""
+    return json.loads(_ask("plan", _roster()[0], json.dumps(list(targets))))

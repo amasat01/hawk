@@ -100,10 +100,11 @@ def _run(kernel, planes, tmp_path, cache_dir, defines=()):
 def test_bool_arithmetic_is_numpys_in_the_primal_and_its_derivative(name, tmp_path, cache_dir):
     kernel, want, want_d = CASES[name]
     x = np.linspace(-1.0, 4.0, N)
-    for defines in ((), ("HAWK_HOST_INTERCHANGE=0",)):
-        assert np.array_equal(_run(kernel, {"x": x.copy(), "y": np.zeros(N)}, tmp_path / "p", cache_dir, defines), want(x))
-        got = _run(_derived(kernel), {"x": x.copy(), "dot_x": np.ones(N), "dot_y": np.zeros(N)}, tmp_path / "d", cache_dir,
-                   defines)
+    for at, defines in enumerate(((), ("HAWK_HOST_INTERCHANGE=0",))):
+        # a folder holds one build: each set of defines publishes into its own
+        assert np.array_equal(_run(kernel, {"x": x.copy(), "y": np.zeros(N)}, tmp_path / f"p{at}", cache_dir, defines), want(x))
+        got = _run(_derived(kernel), {"x": x.copy(), "dot_x": np.ones(N), "dot_y": np.zeros(N)}, tmp_path / f"d{at}",
+                   cache_dir, defines)
         assert np.array_equal(got, want_d(x)), f"{name}: the derivative differs from the analytic one"
 
 

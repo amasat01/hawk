@@ -107,7 +107,7 @@ def test_the_native_build_is_simd(native, native_cache):
     assert "for (aether::offset_t hawk_j" in cpp
     assert "hawk_abi::HostMask trm_terminated" in cpp
     if _lane_guards_taken(native_cache, native.directory / "osc_step.cpp"):
-        assert _packed_double_ops(native.directory / "osc_step.so") > 0
+        assert _packed_double_ops(native.library) > 0
 
 
 def test_the_guard_is_lane_wide_and_nothing_spills(native):
@@ -115,14 +115,14 @@ def test_the_guard_is_lane_wide_and_nothing_spills(native):
     assert "#if HAWK_HOST_LANE_GUARDS" in cpp
     assert "const hawk_abi::HostLaneMask trm_terminated = hawk_lane0;" in cpp
     # a byte guard widens the vector to 64 samples and spills thousands of bytes; a lane-wide guard keeps the frame small
-    assert _stack_frame(native.directory / "osc_step.so") < 1024
+    assert _stack_frame(native.library) < 1024
 
 
 def test_the_identity_map_takes_the_vector_loop(mapped, mapped_cache):
     cpp = (mapped.directory / "osc_step.cpp").read_text()
     assert "auto hawk_sample = [&]" in cpp and "hawk_strays |=" in cpp
     if _lane_guards_taken(mapped_cache, mapped.directory / "osc_step.cpp"):
-        assert _packed_double_ops(mapped.directory / "osc_step.so") > 0
+        assert _packed_double_ops(mapped.library) > 0
 
 
 @hawk.kernel
@@ -137,7 +137,8 @@ def short_loop(x: Mutable[Scalar], t: Mutable[Scalar], terminated: Terminated):
 
 def test_a_float32_host_loop_vectorises_with_packed_arithmetic(tmp_path):
     """A guarded, finishing float32 kernel: the lane guards are as wide as the state, so the sample loop is not left scalar."""
-    bundle = build_bundle([short_loop], tmp_path, mode="float32", targets=("host",), cache_dir=str(tmp_path / "c"),
+    # the cache is a folder of its own: a build publishes into a folder that holds nothing else
+    bundle = build_bundle([short_loop], tmp_path / "built", mode="float32", targets=("host",), cache_dir=str(tmp_path / "c"),
                           options={"host.profile": "native"}, defines=("HAWK_HOST_INTERCHANGE=0",))
     if _lane_guards_taken(tmp_path / "c", bundle.directory / "short_loop.cpp"):
-        assert _packed_single_ops(bundle.directory / "short_loop.so", "short_loop_host") > 0
+        assert _packed_single_ops(bundle.library, "short_loop_host") > 0

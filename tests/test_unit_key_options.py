@@ -4,7 +4,7 @@
 """Every user option of a built target moves the build key, and the same options in another order give the same key.
 
 ``options={"<target id>.<key>": value}`` is stated to the backend that serves the target, which puts it into the key it answers
-for the machine; ``hawk.artifact.build_key`` reads that key without compiling anything. The options are those the shipped
+for the machine; the test helper ``build_key`` reads that key without compiling anything. The options are those the shipped
 backends declare: ``host.profile`` and ``cuda.literal_table`` / ``cuda.arch``.
 """
 
@@ -14,7 +14,7 @@ import pytest
 
 import hawk
 from hawk import Scalar
-from hawk.artifact import build_key
+from _unit_sidecar import build_key
 
 
 @hawk.kernel

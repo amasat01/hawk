@@ -78,11 +78,21 @@ def refuse_choice(key: str, value) -> None:
         raise SettingError(f"{key} must be one of {CHOICES[key]}, got {value!r}")
 
 
+def _is_count(n) -> bool:
+    """Whether ``n`` is a positive whole number (a ``bool`` is not one here)."""
+    return isinstance(n, int) and not isinstance(n, bool) and n > 0
+
+
 def check(settings: Settings) -> Settings:
-    """``settings`` with its choices validated, refused by name."""
+    """``settings`` with its choices validated, refused by name; ``launch_bounds`` must be two positive whole numbers, and is kept as a tuple."""
     for key, value in (("emit_form", settings.form), ("linalg_form", settings.linalg_form), ("wide_form", settings.wide_form)):
         refuse_choice(key, value)
-    return settings
+    bounds = settings.launch_bounds
+    if bounds is None:
+        return settings
+    if not isinstance(bounds, (tuple, list)) or len(bounds) != 2 or not all(_is_count(n) for n in bounds):
+        raise SettingError(f"launch_bounds must be two positive whole numbers (threads, blocks_per_sm), got {bounds!r}")
+    return replace(settings, launch_bounds=tuple(bounds))
 
 
 def default_settings() -> Settings:

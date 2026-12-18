@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import logging
 import stat
-from pathlib import Path
 
 import pytest
 
@@ -67,11 +66,12 @@ def test_a_machine_with_no_host_compiler_is_refused_listing_each_place_looked_in
     assert "$CXX (unset), g++ on PATH (absent)" in str(refused.value)
 
 
-def test_a_failed_tool_run_keeps_its_command_and_complaint_and_ends_with_its_folder_and_the_way_out(
+def test_a_failed_tool_run_keeps_its_command_and_complaint_and_ends_with_the_way_out(
     monkeypatch, tmp_path
 ):
-    """A compiler that answers ``--version`` and fails every run gives a refusal with the command and the error text, ending in
-    the folder the run was in and the tool table's own way out (set ``HAWK_CXX``, ``CXX`` or put ``g++`` on ``PATH``)."""
+    """A compiler that answers ``--version`` and fails every run gives a refusal with the command and the error text, then the
+    tool table's own way out (set ``HAWK_CXX``, ``CXX`` or put ``g++`` on ``PATH``). The family probe runs in no folder, so
+    this refusal names none."""
     failing = tmp_path / "failing-c++"
     write_compiler(
         failing,
@@ -82,9 +82,9 @@ def test_a_failed_tool_run_keeps_its_command_and_complaint_and_ends_with_its_fol
         build_on_host(tmp_path)
     message = str(refused.value)
     assert f"$ {failing} " in message and "error: boom" in message
-    folder, _, way_out = message.rpartition("ran in ")[2].partition("; ")
-    assert Path(folder).name.startswith("toolkit-probe-")
-    assert way_out == "set HAWK_CXX to a C++23 compiler, or CXX, or put g++ on PATH"
+    way_out = "set HAWK_CXX to a C++23 compiler, or CXX, or put g++ on PATH"
+    assert way_out in message.splitlines()
+    assert message.index("error: boom") < message.index(way_out)
 
 
 def test_a_first_build_logs_one_line_naming_its_directory_and_a_second_build_logs_nothing(

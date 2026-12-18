@@ -25,8 +25,12 @@ N = 5
 
 
 @hawk.kernel
-def switch_gather(x: hawk.Scalar, kind: hawk.Scalar,
-                  tab: hawk.Table["row":N, "col":2], out: hawk.Mutable[hawk.Scalar]):
+def switch_gather(
+    x: hawk.Scalar,
+    kind: hawk.Scalar,
+    tab: hawk.Table["row":N, "col":2],
+    out: hawk.Mutable[hawk.Scalar],
+):
     s = x
     for k in range(N):
         cases = [s * tab.at(row=k, col=0), tab.at(row=k, col=1) * m.sin(s), s + 0.5]
@@ -49,20 +53,33 @@ def _fd(f, v, h=1e-6):
 @pytest.mark.parametrize("kind", [0, 1, 2])
 def test_the_gradient_matches_finite_differences(kind):
     tab = np.random.default_rng(1).uniform(0.5, 1.2, 2 * N)
-    got = evaluate(vjp(switch_gather, wrt=("x", "tab")),
-                   {"x": 0.4, "kind": float(kind), "tab": tab.reshape(N, 2), "terminated": False,
-                    "bar_out": 1.0}, lanes=2 * N, shapes={"bar_tab": (N, 2)})
+    got = evaluate(
+        vjp(switch_gather, wrt=("x", "tab")),
+        {
+            "x": 0.4,
+            "kind": float(kind),
+            "tab": tab.reshape(N, 2),
+            "terminated": False,
+            "bar_out": 1.0,
+        },
+        lanes=2 * N,
+        shapes={"bar_tab": (N, 2)},
+    )
     want_x = _fd(lambda v: _primal(v[0], kind, tab), np.array([0.4]))[0]
     want_t = _fd(lambda v: _primal(0.4, kind, v), tab)
     assert abs(got["bar_x"] - want_x) < 1e-8
     np.testing.assert_allclose(got["bar_tab"].reshape(-1), want_t, atol=1e-8)
-    if kind == 2:                         # the branch with no gather
+    if kind == 2:  # the branch with no gather
         assert not np.any(got["bar_tab"])
 
 
 @hawk.kernel
-def far_row(x: hawk.Scalar, kind: hawk.Scalar,
-            tab: hawk.Table["row":N], out: hawk.Mutable[hawk.Scalar]):
+def far_row(
+    x: hawk.Scalar,
+    kind: hawk.Scalar,
+    tab: hawk.Table["row":N],
+    out: hawk.Mutable[hawk.Scalar],
+):
     s = x
     for k in range(2):
         # branch 0 reads a row only valid when x is small; branch 1 never reads tab
@@ -77,36 +94,61 @@ def test_an_untaken_branchs_row_is_never_committed_out_of_range():
     IndexError on any out-of-range commit)."""
     d = vjp(far_row, wrt=("x", "tab"))
     tab = np.arange(1.0, N + 1)
-    taken = evaluate(d, {"x": 0.6, "kind": 1.0, "tab": tab, "terminated": False,
-                         "bar_out": 1.0}, lanes=N)
+    taken = evaluate(
+        d,
+        {"x": 0.6, "kind": 1.0, "tab": tab, "terminated": False, "bar_out": 1.0},
+        lanes=N,
+    )
     assert not np.any(taken["bar_tab"])
-    ok = evaluate(d, {"x": 0.04, "kind": 0.0, "tab": tab, "terminated": False,
-                      "bar_out": 1.0}, lanes=N)
+    ok = evaluate(
+        d,
+        {"x": 0.04, "kind": 0.0, "tab": tab, "terminated": False, "bar_out": 1.0},
+        lanes=N,
+    )
     assert ok["bar_tab"][4] != 0.0 and not np.any(ok["bar_tab"][:4])
-    derived = SimpleNamespace(name="far_row_vjp", sinks=tuple(d), walk=_ir.canonical(tuple(d)),
-                              gradients=d.gradients, cotangents=d.cotangents, next_values=d.next_values, tangents=d.tangents)
+    derived = SimpleNamespace(
+        name="far_row_vjp",
+        sinks=tuple(d),
+        walk=_ir.canonical(tuple(d)),
+        gradients=d.gradients,
+        cotangents=d.cotangents,
+        next_values=d.next_values,
+        tangents=d.tangents,
+        reads_first=frozenset(_ir.prior_reads(_ir.canonical(tuple(d)))),
+    )
     assert "bar_tab" in emit_source(derived, targets=("host",)).sources["host"].text
 
 
 def test_a_dispatch_inside_a_dispatch_branch_with_a_gather_is_refused_by_name():
     @hawk.kernel
-    def nested(x: hawk.Scalar, kind: hawk.Scalar,
-               tab: hawk.Table["row":N], out: hawk.Mutable[hawk.Scalar]):
+    def nested(
+        x: hawk.Scalar,
+        kind: hawk.Scalar,
+        tab: hawk.Table["row":N],
+        out: hawk.Mutable[hawk.Scalar],
+    ):
         s = x
         for k in range(2):
             inner = m.dispatch(m.int32(kind), [tab.at(row=k), s], strategy="switch")
             s = m.dispatch(m.int32(kind), [inner * s, s + 1.0], strategy="switch")
         out = s
 
-    with pytest.raises(HawkError, match="inside a `dispatch` inside a `dispatch` branch|dispatch"):
+    with pytest.raises(
+        HawkError, match="inside a `dispatch` inside a `dispatch` branch|dispatch"
+    ):
         vjp(nested, wrt=("x", "tab"))
 
 
 # -- every gather guarded by a branch or a condition stays inside it -------------------
 
+
 @hawk.kernel
-def straight_far(x: hawk.Scalar, kind: hawk.Scalar, tab: hawk.Table["row":N],
-                 out: hawk.Mutable[hawk.Scalar]):
+def straight_far(
+    x: hawk.Scalar,
+    kind: hawk.Scalar,
+    tab: hawk.Table["row":N],
+    out: hawk.Mutable[hawk.Scalar],
+):
     cases = [x * tab.at(m.int32(x * 100.0)), x * 2.0]
     out = m.dispatch(m.int32(kind), cases, strategy="switch")
 
@@ -118,8 +160,12 @@ def where_raw(x: hawk.Scalar, tab: hawk.Table["row":N], out: hawk.Mutable[hawk.S
 
 
 @hawk.kernel
-def invariant_far(x: hawk.Scalar, kind: hawk.Scalar, tab: hawk.Table["row":N],
-                  out: hawk.Mutable[hawk.Scalar]):
+def invariant_far(
+    x: hawk.Scalar,
+    kind: hawk.Scalar,
+    tab: hawk.Table["row":N],
+    out: hawk.Mutable[hawk.Scalar],
+):
     s = x
     for _k in range(2):
         cases = [s * tab.at(m.int32(x * 100.0)), s * 2.0]
@@ -132,18 +178,34 @@ TAB = np.arange(1.0, N + 1)
 
 def test_a_straight_line_dispatch_never_scatters_out_of_range():
     d = vjp(straight_far, wrt=("x", "tab"))
-    far = evaluate(d, {"x": 0.6, "kind": 1.0, "tab": TAB, "terminated": False, "bar_out": 1.0}, lanes=N)
+    far = evaluate(
+        d,
+        {"x": 0.6, "kind": 1.0, "tab": TAB, "terminated": False, "bar_out": 1.0},
+        lanes=N,
+    )
     assert not np.any(far["bar_tab"]) and abs(far["bar_x"] - 2.0) < 1e-12
-    near = evaluate(d, {"x": 0.04, "kind": 0.0, "tab": TAB, "terminated": False, "bar_out": 1.0}, lanes=N)
+    near = evaluate(
+        d,
+        {"x": 0.04, "kind": 0.0, "tab": TAB, "terminated": False, "bar_out": 1.0},
+        lanes=N,
+    )
     assert near["bar_tab"][4] == pytest.approx(0.04) and not np.any(near["bar_tab"][:4])
 
 
 def test_the_reverse_of_a_where_reads_and_scatters_only_where_its_condition_holds():
     d = vjp(where_raw, wrt=("x", "tab"))
-    far = evaluate(d, {"x": 0.6, "tab": TAB, "terminated": False, "bar_out": 1.0}, lanes=N)
-    assert not np.any(far["bar_tab"]) and abs(far["bar_x"] - 2.0) < 1e-12     # the else arm
-    near = evaluate(d, {"x": 0.04, "tab": TAB, "terminated": False, "bar_out": 1.0}, lanes=N)
-    assert near["bar_x"] == pytest.approx(TAB[4]) and near["bar_tab"][4] == pytest.approx(0.04)
+    far = evaluate(
+        d, {"x": 0.6, "tab": TAB, "terminated": False, "bar_out": 1.0}, lanes=N
+    )
+    assert (
+        not np.any(far["bar_tab"]) and abs(far["bar_x"] - 2.0) < 1e-12
+    )  # the else arm
+    near = evaluate(
+        d, {"x": 0.04, "tab": TAB, "terminated": False, "bar_out": 1.0}, lanes=N
+    )
+    assert near["bar_x"] == pytest.approx(TAB[4]) and near["bar_tab"][
+        4
+    ] == pytest.approx(0.04)
     assert not np.any(near["bar_tab"][:4])
 
 
@@ -151,7 +213,8 @@ def test_a_loop_invariant_gather_inside_a_branch_is_not_hoisted_out_of_it():
     """Primal and reverse, kind 1 with a row (60) that only branch 0 may read."""
     env = {"x": 0.6, "kind": 1.0, "tab": TAB, "terminated": False}
     assert float(evaluate(invariant_far.sinks, env, lanes=N)["out"]) == pytest.approx(
-        ((0.6 * 2 + 0.1) * 2 + 0.1))
+        ((0.6 * 2 + 0.1) * 2 + 0.1)
+    )
     r = evaluate(vjp(invariant_far, wrt=("x", "tab")), {**env, "bar_out": 1.0}, lanes=N)
     assert not np.any(r["bar_tab"]) and r["bar_x"] == pytest.approx(4.0)
     # branch 0: the hoisted-in gather still differentiates

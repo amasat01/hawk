@@ -38,7 +38,8 @@ def _scale():
 
 
 def _bundles(cache):
-    return sorted(p.name for p in cache.rglob("*") if p.suffix == ".so")
+    # each stored build is a folder with its record (record.md 3.7)
+    return sorted(p.parent.name for p in cache.rglob("published.json"))
 
 
 def test_kernel_call_cpu(private_cache):

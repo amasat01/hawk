@@ -97,7 +97,7 @@ def _whole(description: dict) -> dict:
     answered as it is."""
     if "source" not in description:
         return description
-    later = [stage["sidecar"] for stage in description["stages"][1:]]
+    later = [stage["description"] for stage in description["stages"][1:]]
     merged = declared_over([description, *later])
     role_of = {}
     for record in (description, *later):

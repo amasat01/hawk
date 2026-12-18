@@ -45,19 +45,33 @@ from _device_file import device_artifact
 from conftest import refuse_device_row
 
 import hawk
+from hawk import Mutable, Scalar, kernel
 from hawk.artifact import build_bundle
+from hawk.math import n_samples
 
 #: The layout array's positional index of ``sizeof(aether::idx_t)``.
 IDX_FIELD = 3
 
-WIDE = ("AETHER_INDEX_T=std::uint64_t",)
+
+def _fraction_stating_64_bit_indices():
+    """``D.fraction`` with its index width stated: its units are built with the 64-bit address type."""
+
+    @kernel(index_width=64)
+    def fraction(x: Scalar, y: Mutable[Scalar]):
+        y = x / n_samples()
+
+    return fraction
 
 
 @pytest.fixture(scope="module")
 def wide_bundle(tmp_path_factory, cache_dir):
-    """The SAME kernel, built under a 64-bit aether index."""
-    return build_bundle([D.fraction], tmp_path_factory.mktemp("hawk_wideidx"),
-                        targets=("cuda", "host"), cache_dir=cache_dir, defines=WIDE)
+    """The SAME kernel, stating a 64-bit index width."""
+    return build_bundle(
+        [_fraction_stating_64_bit_indices()],
+        tmp_path_factory.mktemp("hawk_wideidx"),
+        targets=("cuda", "host"),
+        cache_dir=cache_dir,
+    )
 
 
 # --------------------------------------------------------------------------- #
@@ -68,8 +82,10 @@ def test_the_mandated_include_order_is_aether_first(built):
     for suffix in (".cu", ".cpp"):
         text = (built["fraction"].directory / f"fraction{suffix}").read_text()
         lines = text.splitlines()
-        aether = min(i for i, ln in enumerate(lines) if ln.startswith("#include <aether/"))
-        eagle = next(i for i, ln in enumerate(lines) if 'plugin/gref_layout.h' in ln)
+        aether = min(
+            i for i, ln in enumerate(lines) if ln.startswith("#include <aether/")
+        )
+        eagle = next(i for i, ln in enumerate(lines) if "plugin/gref_layout.h" in ln)
         assert aether < eagle, (
             "aether must be included FIRST -- EAGLE_ABI_INDEX_T binds to "
             "AETHER_INDEX_T only if that macro is already visible, and the reverse "
@@ -78,7 +94,7 @@ def test_the_mandated_include_order_is_aether_first(built):
 
 
 @pytest.mark.gpu
-def test_the_exported_width_follows_the_define(built, wide_bundle):
+def test_the_exported_width_follows_the_stated_index_width(built, wide_bundle):
     """The observation: the artifact reports its OWN index width, and it is
     the compile's, not a hand-written number."""
     import cupy as cp
@@ -93,10 +109,46 @@ def test_the_exported_width_follows_the_define(built, wide_bundle):
     )
     module = cp.RawModule(path=str(device_artifact(wide_bundle.directory, "fraction")))
     module.get_function("fraction_device")
-    sizes = [int(v) for v in cp.ndarray(
-        (5,), dtype=cp.uint64,
-        memptr=module.get_global("eagle_layout_sizes")).get()]
+    sizes = [
+        int(v)
+        for v in cp.ndarray(
+            (5,), dtype=cp.uint64, memptr=module.get_global("eagle_layout_sizes")
+        ).get()
+    ]
     assert sizes[IDX_FIELD] == 8, sizes
+
+
+@pytest.mark.parametrize("width", [16, 128, "64", 0, True])
+def test_an_index_width_other_than_32_or_64_is_refused_at_the_decoration(width):
+    with pytest.raises(
+        hawk.HawkError, match=r"kernel 'fraction': index_width is 32 or 64, got"
+    ):
+
+        @kernel(index_width=width)
+        def fraction(x: Scalar, y: Mutable[Scalar]):
+            y = x
+
+
+def _derivative_request(width):
+    """The request of the reverse derivative of ``y = x * x`` declared with ``index_width=width`` (``None``: not stated)."""
+    from hawk.diff import vjp
+    from hawk.trace.kernel import Kernel
+    from test_request_builder import built
+
+    @kernel(index_width=width)
+    def square(x: Scalar, y: Mutable[Scalar]):
+        y = x * x
+
+    return built(Kernel("square_vjp", vjp(square)))
+
+
+@pytest.mark.parametrize("width", [32, 64])
+def test_a_derivative_states_the_index_width_of_the_kernel_it_derives_from(width):
+    assert _derivative_request(width)["index_width"] == width
+
+
+def test_a_derivative_of_a_kernel_that_states_no_width_states_none():
+    assert "index_width" not in _derivative_request(None)
 
 
 def _layout(so):
@@ -122,7 +174,7 @@ def test_the_nsamples_role_is_spelled_at_the_abi_index_width(built):
     assert "std::int64_t base" in cpp and "std::int64_t nSamples" in cpp
 
 
-def test_the_role_width_tracks_the_macro_not_a_literal(built, wide_bundle):
+def test_the_role_width_tracks_the_stated_width_not_a_literal(built, wide_bundle):
     """The SAME emitted spelling under both builds; only the macro moved. That
     is what makes the width a property of the build rather than of the emitter
     (and the exported field above is the measurement)."""
@@ -132,8 +184,10 @@ def test_the_role_width_tracks_the_macro_not_a_literal(built, wide_bundle):
     assert "EAGLE_ABI_INDEX_T p_nsm_n_samples" in narrow
     assert "EAGLE_ABI_INDEX_T p_nsm_n_samples" in wide
     assert narrow == wide, "the DEFINE is a compile flag, never an emitter branch"
-    assert _layout(built["fraction"].directory / "fraction.so")[IDX_FIELD] !=\
-        _layout(wide_bundle.directory / "fraction.so")[IDX_FIELD]
+    assert (
+        _layout(built["fraction"].directory / "fraction.so")[IDX_FIELD]
+        != _layout(wide_bundle.directory / "fraction.so")[IDX_FIELD]
+    )
 
 
 def test_the_parameter_block_is_not_shifted_at_the_default_width(built):

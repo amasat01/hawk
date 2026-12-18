@@ -24,7 +24,6 @@ Rows:
 
 from __future__ import annotations
 
-import json
 import pathlib
 
 import numpy as np
@@ -38,12 +37,19 @@ from hawk.diff import jvp, tape
 from hawk.diff.tape import refine_entry, taped_planes
 from hawk.errors import HawkError
 from hawk import _ir
+from _oracle import sidecar_at
 
 N = 29
 
 
-def osc(dt: Param, a: Param, terminated: Terminated,
-              x: Mutable[Scalar], v: Mutable[Scalar], t: Mutable[Scalar]):
+def osc(
+    dt: Param,
+    a: Param,
+    terminated: Terminated,
+    x: Mutable[Scalar],
+    v: Mutable[Scalar],
+    t: Mutable[Scalar],
+):
     v_start = v
     v = v_start - dt * x
     x = x + dt * v_start
@@ -74,24 +80,28 @@ def test_the_declaration_leaves_the_plain_kernel_unchanged():
 
 def test_the_structural_check_refuses_other_updates():
     with pytest.raises(HawkError, match=r"must advance as `t = t \+ dt`"):
+
         @kernel(steps=1, time="t", time_step="dt")
         def doubled(dt: Param, x: Mutable[Scalar], t: Mutable[Scalar]):
             x = x + dt
             t = t + 2.0 * dt
 
     with pytest.raises(HawkError, match=r"needs time_step="):
+
         @kernel(steps=1, time="t")
         def no_step(dt: Param, x: Mutable[Scalar], t: Mutable[Scalar]):
             x = x + dt
             t = t + dt
 
     with pytest.raises(HawkError, match=r"must name a scalar floating-point input"):
+
         @kernel(steps=1, time="t", time_step="h")
         def unread(dt: Param, x: Mutable[Scalar], t: Mutable[Scalar]):
             x = x + dt
             t = t + dt
 
     with pytest.raises(HawkError, match=r"is read but never updated"):
+
         @kernel(steps=1, time="t", time_step="dt")
         def frozen(dt: Param, t: Scalar, x: Mutable[Scalar]):
             x = x + dt * t
@@ -113,18 +123,31 @@ def test_the_twin_promotes_the_step_and_writes_index_form_time():
 @pytest.fixture(scope="module")
 def built(tmp_path_factory, cache_dir):
     root = pathlib.Path(tmp_path_factory.mktemp("time_plane"))
-    kernels = [tape(osc, 64), tape(fall, 64), refine_entry(osc),
-               Kernel("osc_refine_jvp", jvp(refine_entry(osc), wrt=("dt_tau",)))]
-    hawk.build(kernels, root, targets=("cuda", "host"), cache_dir=cache_dir,
-               options={"host.profile": "native"})
+    kernels = [
+        tape(osc, 64),
+        tape(fall, 64),
+        refine_entry(osc),
+        Kernel("osc_refine_jvp", jvp(refine_entry(osc), wrt=("dt_tau",))),
+    ]
+    hawk.build(
+        kernels,
+        root,
+        targets=("cuda", "host"),
+        cache_dir=cache_dir,
+        options={"host.profile": "native"},
+    )
     return root
 
 
 def _run_twin(root, name, planes, dt, t0, *, a=None):
     n = len(dt)
-    planes = dict(planes, terminated=np.zeros(n, dtype=bool),
-                  applied_steps=np.zeros(n, dtype=np.int64),
-                  tape=np.zeros((64 * 3, n)), tape_on=0)
+    planes = dict(
+        planes,
+        terminated=np.zeros(n, dtype=bool),
+        applied_steps=np.zeros(n, dtype=np.int64),
+        tape=np.zeros((64 * 3, n)),
+        tape_on=0,
+    )
     kw = {"dt": dt, "t_0": t0} if name == "osc_tape" else {"h": dt, "t_0": t0}
     if a is not None:
         kw["a"] = a
@@ -140,8 +163,11 @@ def test_twin_time_is_index_form_bitwise_per_sample(built):
     rng = np.random.default_rng(5)
     dt = rng.uniform(0.01, 0.1, N)
     t0 = rng.uniform(0.0, 3.0, N)
-    planes = {"x": rng.uniform(0.2, 1.0, N), "v": rng.uniform(-1.0, 1.0, N),
-              "t": t0.copy()}
+    planes = {
+        "x": rng.uniform(0.2, 1.0, N),
+        "v": rng.uniform(-1.0, 1.0, N),
+        "t": t0.copy(),
+    }
     got = _run_twin(built, "osc_tape", planes, dt, t0, a=0.05)
     k = got["applied_steps"]
     assert (k > 1).all() and len(set(k.tolist())) > 1
@@ -165,8 +191,16 @@ def test_a_minted_time_plane_is_index_form_too(built):
 
 def test_refine_entry_dt_dtau_is_one_symbolically():
     derived = jvp(refine_entry(osc), wrt=("dt_tau",))
-    env = {"x": 0.3, "v": -0.7, "dt": 0.05, "dt_tau": 0.021, "t_0": 1.5,
-           "applied_steps": 12, "a": 0.4, "dot_dt_tau": 1.0}
+    env = {
+        "x": 0.3,
+        "v": -0.7,
+        "dt": 0.05,
+        "dt_tau": 0.021,
+        "t_0": 1.5,
+        "applied_steps": 12,
+        "a": 0.4,
+        "dot_dt_tau": 1.0,
+    }
     got = evaluate(derived, env)
     assert got["dot_t_refined"] == 1.0
     assert got["dot_x_refined"] == env["v"]
@@ -179,12 +213,15 @@ def test_refine_entry_compiled_dt_dtau_is_one_and_tau_h_is_the_step(built):
     dt = rng.uniform(0.01, 0.1, N)
     t0 = rng.uniform(0.0, 3.0, N)
     k = rng.integers(0, 50, N).astype(np.int64)
-    out = {n: np.zeros(N) for n in ("x_refined", "v_refined", "t_refined",
-                                    "event_g0")}
+    out = {n: np.zeros(N) for n in ("x_refined", "v_refined", "t_refined", "event_g0")}
     dots = {f"dot_{n}": np.zeros(N) for n in out}
     common = dict(x=x, v=v, dt=dt, t_0=t0, applied_steps=k, a=0.4)
     kernel = hawk.load(built, "osc_refine_jvp")
-    hawk.run(kernel, **declared(kernel, {"dt_tau": 0.5 * dt, "dot_dt_tau": np.ones(N), **common}), **dots)
+    hawk.run(
+        kernel,
+        **declared(kernel, {"dt_tau": 0.5 * dt, "dot_dt_tau": np.ones(N), **common}),
+        **dots,
+    )
     assert (dots["dot_t_refined"] == 1.0).all()
     hawk.run(hawk.load(built, "osc_refine"), dt_tau=dt, **common, **out)
     # the stepping path, one step from the same state at k
@@ -192,8 +229,9 @@ def test_refine_entry_compiled_dt_dtau_is_one_and_tau_h_is_the_step(built):
     np.testing.assert_array_equal(out["v_refined"], v - dt * x)
     stepped_t = t0 + (k + 1) * dt
     assert (np.abs(out["t_refined"] - stepped_t) <= np.spacing(stepped_t)).all()
-    np.testing.assert_array_equal(out["event_g0"],
-                                  out["x_refined"] - 0.4 * out["t_refined"])
+    np.testing.assert_array_equal(
+        out["event_g0"], out["x_refined"] - 0.4 * out["t_refined"]
+    )
 
 
 def test_refine_entry_refusals():
@@ -216,18 +254,22 @@ def test_refine_entry_dt_dtau_is_one_on_the_device(built):
     import cupy as cp
 
     name = "osc_refine_jvp"
-    sidecar = json.loads((built / f"{name}.json").read_text())
+    sidecar = sidecar_at(built, f"{name}")
     plan = hawk.plan(hawk.load(built, name), hawk.DeviceKernel)
     rng = np.random.default_rng(9)
-    planes = {"x": cp.asarray(rng.uniform(0.2, 1.0, N)),
-              "v": cp.asarray(rng.uniform(-1.0, 1.0, N)),
-              "dt": cp.asarray(rng.uniform(0.01, 0.1, N)),
-              "t_0": cp.asarray(rng.uniform(0.0, 3.0, N)),
-              "applied_steps": cp.asarray(rng.integers(0, 50, N).astype(np.int64)),
-              "dt_tau": cp.asarray(rng.uniform(0.0, 0.01, N)),
-              "dot_dt_tau": cp.ones(N)}
-    outs = {f"dot_{n}": cp.zeros(N) for n in ("x_refined", "v_refined", "t_refined",
-                                              "event_g0")}
+    planes = {
+        "x": cp.asarray(rng.uniform(0.2, 1.0, N)),
+        "v": cp.asarray(rng.uniform(-1.0, 1.0, N)),
+        "dt": cp.asarray(rng.uniform(0.01, 0.1, N)),
+        "t_0": cp.asarray(rng.uniform(0.0, 3.0, N)),
+        "applied_steps": cp.asarray(rng.integers(0, 50, N).astype(np.int64)),
+        "dt_tau": cp.asarray(rng.uniform(0.0, 0.01, N)),
+        "dot_dt_tau": cp.ones(N),
+    }
+    outs = {
+        f"dot_{n}": cp.zeros(N)
+        for n in ("x_refined", "v_refined", "t_refined", "event_g0")
+    }
     # A derivative binds only the planes it reads: d t / d tau needs no t_0,
     # applied_steps or dt, so the derived kernel does not declare them.
     declared = {n for _, n in sidecar["arg_spec"]}

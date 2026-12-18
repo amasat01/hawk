@@ -14,6 +14,7 @@ import pytest
 
 import hawk
 import hawk.math as M
+from hawk.artifact import read_published
 from hawk import HawkError, Index, Mutable, Param, Scalar, Terminated, Vector
 from hawk.ext import Guard, Kind
 
@@ -216,22 +217,23 @@ def test_the_segmented_set_is_built_for_a_runner_and_a_plain_deploy_builds_none(
     monkeypatch.setenv("HAWK_CACHE_DIR", str(tmp_path))
 
     def units() -> set:
-        return {path.stem for path in tmp_path.glob("deploy/*/*.json") if path.stem != "manifest"}
+        # every stored build is a folder under builds/ (record.md 3.7), whose record names its units
+        return {a.name for folder in tmp_path.glob("builds/*") for a in read_published(folder).artifacts}
 
     hawk.deploy(grow)
     assert units() == {"grow"}
     _run()
     assert units() == {"grow", "grow__k0", "grow__k1", "grow__k2", "grow__cls"}
-    builds = len(list(tmp_path.glob("deploy/*")))
+    builds = len(list(tmp_path.glob("builds/*")))
     _run()
-    assert len(list(tmp_path.glob("deploy/*"))) == builds           # a second run of the same model builds nothing
+    assert len(list(tmp_path.glob("builds/*"))) == builds           # a second run of the same model builds nothing
 
 
 def test_a_runner_over_a_kernel_with_no_automatic_group_builds_nothing_more(tmp_path, monkeypatch):
     monkeypatch.setenv("HAWK_CACHE_DIR", str(tmp_path))
     hawk.simulate(other, max_steps=2, y=np.zeros(N))
-    assert {path.stem for path in tmp_path.glob("deploy/*/*.json") if path.stem != "manifest"} == {"other"}
-    assert len(list(tmp_path.glob("deploy/*"))) == 1
+    assert {a.name for folder in tmp_path.glob("builds/*") for a in read_published(folder).artifacts} == {"other"}
+    assert len(list(tmp_path.glob("builds/*"))) == 1
 
 
 # the rows that need a card to prefer the split form (Linux lane: `-m gpu` on a machine with a device)

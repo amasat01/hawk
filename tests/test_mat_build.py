@@ -12,7 +12,6 @@ device source compiling. Derivatives are rows of ``test_autodiff_matrix``.
 
 from __future__ import annotations
 
-import pathlib
 
 import numpy as np
 import pytest
@@ -76,10 +75,9 @@ def _plane(a):
 
 @pytest.fixture(scope="module")
 def build(tmp_path_factory, cache_dir):
-    root = tmp_path_factory.mktemp("mat")
-
     def make(kernel, targets=("host",), mode="float64"):
-        bundle = build_bundle([kernel], pathlib.Path(root) / f"{kernel.name}_{mode}", targets=targets,
+        # a folder holds one build: each call publishes into its own
+        bundle = build_bundle([kernel], tmp_path_factory.mktemp(f"{kernel.name}_{mode}"), targets=targets,
                               cache_dir=cache_dir, options={"host.profile": "native"}, mode=mode)
         return bundle, (rt.load(bundle.directory, kernel.name, sidecar_of(bundle, kernel.name))
                         if "host" in targets else None)

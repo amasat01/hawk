@@ -49,7 +49,6 @@ batch sizes.
 from __future__ import annotations
 
 import argparse
-import json
 import pathlib
 import statistics
 import tempfile
@@ -163,20 +162,11 @@ def build_artifact(directory, targets) -> object:
                         mode="float32", targets=tuple(targets))
 
 
-def check_manifest(bundle) -> dict:
-    """Read the published manifest back and check its top-level keys come in the contractual order."""
-    from hawk.artifact import TOP_LEVEL_KEY_ORDER_V2
-
-    doc = json.loads(pathlib.Path(bundle.manifest_path).read_text())
-    assert list(doc) == [key for key in TOP_LEVEL_KEY_ORDER_V2 if key in doc], list(doc)
-    return doc
-
-
 # --------------------------------------------------------------------------- #
 # The consumer side: load the artifact and run it.
 # --------------------------------------------------------------------------- #
 def _sidecar(bundle, name: str) -> dict:
-    return next(a.sidecar for a in bundle.artifacts if a.name == name)
+    return next(a.description for a in bundle.artifacts if a.name == name)
 
 
 def loaded_kernel(bundle, name: str):
@@ -661,7 +651,7 @@ def run_demo(batch: int | None = None, dt: float = 0.01, seed: int = 0,
     with tempfile.TemporaryDirectory() as tmpdir:
         where = pathlib.Path(build_dir or tmpdir) / "autodiff_vs_torch"
         bundle = build_artifact(where, targets)
-        manifest = check_manifest(bundle)
+        built_targets = sorted(bundle.artifacts[0].description["targets"])
         if target == "host":
             arm = run_host(bundle, state, dt)
             timing = None
@@ -670,7 +660,7 @@ def run_demo(batch: int | None = None, dt: float = 0.01, seed: int = 0,
             timing = _time_derivatives(bundle, batch, dt, reps, seed=seed)
 
     results = {"target": target, "batch": batch, "dt": dt,
-              "exec_targets": manifest["exec_targets"], "timing": timing, **arm}
+              "targets": built_targets, "timing": timing, **arm}
     if verbose:
         report(results)
 
@@ -707,7 +697,7 @@ def run_demo(batch: int | None = None, dt: float = 0.01, seed: int = 0,
 def report(results: dict) -> None:
     """Print the agreement lines, the zero-copy lines and the timing table."""
     print(f"target            : {results['target']} "
-          f"(manifest exec_targets {results['exec_targets']})")
+          f"(built for {results['targets']})")
     print(f"batch x dt        : {results['batch']} x {results['dt']}")
     print(f"vjp vs float64 FD ({FD_SAMPLES} samples): max relative error = "
           f"{results['vjp_fd_rel_err']:.3e} (tolerance {REL_TOL:.0e})")

@@ -10,7 +10,7 @@ Two halves, both load-bearing:
 * **the declarations.** ``mutable`` resolves BY CONTEXT: a 40-byte mirror if the
   name is in the sidecar's matrix-mutable or vector ones, else a 32-byte handle. Without the declaration a
   ``Mutable[Vector[3]]`` would be a handle where the kernel expects a mirror — so the row asserts
-  the block, the ``plan_view`` projection of it, the shape it produces, the BYTE
+  the block, the vector names read from it, the shape it produces, the BYTE
   size of the box that shape means, and finally that the kernel computes the
   right answer through it.
 
@@ -27,7 +27,6 @@ import pytest
 from conftest import sidecar_of
 
 import hawk
-from hawk.artifact import plan_view
 from hawk import _ir
 
 TensorType = _ir.TensorType
@@ -56,6 +55,11 @@ _MIRRORS = {
 }
 
 
+def vector_mutables(description: dict) -> frozenset:
+    """The names of the mutables the description declares as vectors."""
+    return frozenset(m["name"] for m in description["mutables"] if m["dtype"] == "vector")
+
+
 @pytest.mark.parametrize("name,kernel", sorted({(c[0], c[1]) for c in D.cases(8)}), ids=lambda p: p)
 def test_the_stated_mirror_of_every_slot_is_what_its_role_and_width_give(built, name, kernel):
     """Each slot's ``arg_mirrors`` entry equals the literal table: the shape the kernel's declared element gives it."""
@@ -66,11 +70,10 @@ def test_a_vector_mutable_carries_its_dtype_declaration(built):
     sc = sidecar_of(built["vec3"], "vec3_scale")
     assert sc["mutables"] == [
         {"name": "y", "dtype": "vector", "width": 3, "default": None}]
-    view = plan_view(sc)
-    assert view["vec_mutables"] == frozenset({"y"})
+    assert vector_mutables(sc) == frozenset({"y"})
     # `arg_widths` is COMPLETE over every plane-bound slot, so the
     # plane_in input `x` carries its own width beside the mutable output `y`'s.
-    assert view["arg_widths"] == {"x": 3, "y": 3}
+    assert sc["arg_widths"] == {"x": 3, "y": 3}
 
 
 def test_the_declaration_is_what_makes_the_box_forty_bytes(built):
@@ -78,11 +81,11 @@ def test_the_declaration_is_what_makes_the_box_forty_bytes(built):
     vector mirror; a scalar mutable, which declares none, is the scalar
     handle the kernel decodes at its own offsets."""
     declared = sidecar_of(built["vec3"], "vec3_scale")
-    assert plan_view(declared)["vec_mutables"] == frozenset({"y"})
+    assert vector_mutables(declared) == frozenset({"y"})
     assert declared["arg_mirrors"]["y"] == "GRefMirror"
 
     undeclared = sidecar_of(built["multi"], "two_outputs")
-    assert "s" not in plan_view(undeclared)["vec_mutables"]
+    assert "s" not in vector_mutables(undeclared)
     assert undeclared["arg_mirrors"]["s"] == "ScalarHandle"
 
 
@@ -91,7 +94,7 @@ def test_a_scalar_and_a_matrix_mutable_declare_their_own_dtypes(built):
     by_name = {m["name"]: m for m in multi["mutables"]}
     assert by_name["s"]["dtype"] == "scalar" and by_name["s"]["width"] == 1
     assert by_name["y"]["dtype"] == "vector" and by_name["y"]["width"] == 3
-    assert plan_view(multi)["vec_mutables"] == frozenset({"y"})
+    assert vector_mutables(multi) == frozenset({"y"})
 
 
 def test_the_declared_kernel_computes_the_right_answer_through_the_mirror(built):

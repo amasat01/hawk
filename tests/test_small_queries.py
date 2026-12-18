@@ -46,7 +46,7 @@ class _Door:
 def test_device_props_hands_over_exactly_what_the_door_states_as_a_read_only_mapping(
     monkeypatch,
 ):
-    served = next(t.id for t in plans_module.TARGETS.values() if t.device)
+    served = next(t.id for t in plans_module.TARGETS.values() if t.entry == "device")
     monkeypatch.setattr(
         plans_module._place, "open_door", lambda target, ordinal: _Door()
     )
@@ -66,8 +66,10 @@ def test_device_props_keeps_the_members_of_a_backend_that_states_other_keys(
         def device_props(self, ordinal):
             return dict(stated)
 
-    served = next(t.id for t in plans_module.TARGETS.values() if t.device)
-    monkeypatch.setattr(plans_module._place, "open_door", lambda target, ordinal: Door())
+    served = next(t.id for t in plans_module.TARGETS.values() if t.entry == "device")
+    monkeypatch.setattr(
+        plans_module._place, "open_door", lambda target, ordinal: Door()
+    )
     assert dict(hawk.device_props(f"{served}:0")) == stated
 
 
@@ -119,7 +121,9 @@ def test_to_numpy_of_a_call_converts_every_array():
     out = hawk.to_numpy(plan(x, a=3.0))
     assert isinstance(out, np.ndarray)
     np.testing.assert_array_equal(out, 3.0 * x)
-    np.testing.assert_array_equal(hawk.to_numpy(affine(x, a=3.0)), 3.0 * x)  # the direct call is the plan's
+    np.testing.assert_array_equal(
+        hawk.to_numpy(affine(x, a=3.0)), 3.0 * x
+    )  # the direct call is the plan's
 
 
 @hawk.kernel
@@ -145,7 +149,10 @@ def test_to_numpy_of_a_simulation_converts_its_state_and_leaves_its_report():
     result = hawk.simulate(kernel, max_steps=40, rate=rate, goal=3.0, x=np.zeros(9))
     converted = hawk.to_numpy(result)
     assert all(isinstance(v, np.ndarray) for v in converted.state.values())
-    assert np.shares_memory(converted.state["x"], result.state["x"]) and converted.report is result.report
+    assert (
+        np.shares_memory(converted.state["x"], result.state["x"])
+        and converted.report is result.report
+    )
     steps = np.ceil(3.0 / rate)
     np.testing.assert_allclose(converted.x, steps * rate, rtol=1e-12)
 
@@ -154,9 +161,11 @@ def test_to_numpy_of_a_whole_result_equals_the_conversion_of_each_array():
     x = np.arange(5.0)
     whole = {"y": x + 1.0, "pair": (x, [x * 2.0, None, 3]), "report": "kept"}
     got = hawk.to_numpy(whole)
-    assert got is whole                     # nothing in it needed converting
+    assert got is whole  # nothing in it needed converting
     assert type(got["pair"]) is tuple and type(got["pair"][1]) is list
-    assert got["pair"][1][1] is None and got["pair"][1][2] == 3 and got["report"] == "kept"
+    assert (
+        got["pair"][1][1] is None and got["pair"][1][2] == 3 and got["report"] == "kept"
+    )
 
 
 def test_to_numpy_of_the_result_of_a_run_with_two_outputs_equals_each_conversion():

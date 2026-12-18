@@ -44,7 +44,7 @@ def bundles(tmp_path_factory, cache_dir):
                                options={"host.profile": "native"})}
     sq = build_bundle([add_sq], root / "sq", targets=("cuda", "host"), cache_dir=cache_dir,
                       options={"host.profile": "native"})
-    back = vjp(add_sq, wrt=("x",), primal_unit=sq.digest)
+    back = vjp(add_sq, wrt=("x",), primal_unit=sq.key)
     from hawk import Kernel
 
     grad = Kernel("add_sq_grad", back)

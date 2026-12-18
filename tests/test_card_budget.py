@@ -135,10 +135,10 @@ def _compile(arch, tmp) -> dict:
                           options={"cuda.arch": arch})
     art = next(a for a in bundle.artifacts if a.name == rkf78_attempt.name)
     entries = {}
-    for name, figures in art.sidecar["tool"]["cuda"].items():
+    for name, figures in art.description["tool"]["cuda"].items():
         entries[name] = {"ops": collections.Counter(), "regs": figures["regs"], "stack": figures["stack_B"],
                          "spill": (figures["spill_store_B"] or 0) + (figures["spill_load_B"] or 0),
-                         "local": art.sidecar["launch"].get("local_bytes") or 0}
+                         "local": art.description["launch"].get("local_bytes") or 0}
     sass = subprocess.run([_cuobjdump(), "-sass", str(art.entries["cuda"].artifact)], capture_output=True, text=True,
                           check=True).stdout
     current = None

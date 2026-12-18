@@ -202,7 +202,7 @@ def _derivative_bundle(kernels, tmp_path, cache_dir):
 def test_the_forward_derivative_of_a_vector_sum_adds_the_tangents_at_the_same_keys(tmp_path, cache_dir):
     primal = KERNELS[1]
     built = _derivative_bundle([primal], tmp_path / "p", cache_dir)
-    tangent = Kernel("vector_jvp", hawk.diff.jvp(primal, primal_unit=built.digest))
+    tangent = Kernel("vector_jvp", hawk.diff.jvp(primal, primal_unit=built.key))
     bundle = _derivative_bundle([tangent], tmp_path / "t", cache_dir)
     rng = np.random.default_rng(10)
     key, dot_v = _crowded(rng, CELLS), rng.normal(size=(3, N))
@@ -214,7 +214,7 @@ def test_the_forward_derivative_of_a_vector_sum_adds_the_tangents_at_the_same_ke
 def test_the_reverse_derivative_of_a_vector_sum_gathers_the_adjoint_at_the_key(tmp_path, cache_dir):
     primal = KERNELS[1]
     built = _derivative_bundle([primal], tmp_path / "p", cache_dir)
-    adjoint = Kernel("vector_vjp", hawk.diff.vjp(primal, primal_unit=built.digest))
+    adjoint = Kernel("vector_vjp", hawk.diff.vjp(primal, primal_unit=built.key))
     bundle = _derivative_bundle([adjoint], tmp_path / "t", cache_dir)
     rng = np.random.default_rng(11)
     key, bar_acc = _crowded(rng, CELLS), rng.normal(size=(3, CELLS))

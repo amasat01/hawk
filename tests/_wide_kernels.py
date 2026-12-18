@@ -28,12 +28,13 @@ import hawk
 import hawk.math as m
 from hawk import Index, Mutable, Scalar, Table, Terminated, Vector
 from hawk.ext import Guard, IndexSet, Kind
+from _oracle import sidecar_at
 
-W = 512                         # the wide value
-ROWS = 24                       # rows of the matrix
-TERMS = 384                     # terms of the masked sum
-OUT = 51                        # width of the wide output
-TABLE = 64                      # entries of the index-set kernel's tables
+W = 512  # the wide value
+ROWS = 24  # rows of the matrix
+TERMS = 384  # terms of the masked sum
+OUT = 51  # width of the wide output
+TABLE = 64  # entries of the index-set kernel's tables
 
 
 def zeros(n: int):
@@ -86,7 +87,9 @@ def rt_write(a: Scalar, s: Vector[8], y: Mutable[Vector[W]]):
 
 
 @hawk.kernel
-def matvec_computed(a: Scalar, swg: Table["i":W], w: Table["o":ROWS, "i":W], y: Mutable[Vector[ROWS]]):
+def matvec_computed(
+    a: Scalar, swg: Table["i":W], w: Table["o":ROWS, "i":W], y: Mutable[Vector[ROWS]]
+):
     bf = zeros(W)
     for j in range(W):
         bf[j] = a * (j + 1.5)
@@ -98,14 +101,23 @@ def matvec_computed(a: Scalar, swg: Table["i":W], w: Table["o":ROWS, "i":W], y: 
 
 
 @hawk.kernel
-def masked_sum(f1: Scalar, f2: Scalar, f3: Scalar, gf: Vector[TERMS], sfx: Table["j":TERMS],
-               beta: Table["j":TERMS], y: Mutable[Scalar]):
+def masked_sum(
+    f1: Scalar,
+    f2: Scalar,
+    f3: Scalar,
+    gf: Vector[TERMS],
+    sfx: Table["j":TERMS],
+    beta: Table["j":TERMS],
+    y: Mutable[Scalar],
+):
     total = 0.0
     for j in range(TERMS):
         mi = m.int32(sfx.at(j))
         g = gf[j]
         b = beta.at(j)
-        total = total + m.dispatch(mi, [0.0, b * g * f1, b * g * f2, b * g * f3], strategy="predicated")
+        total = total + m.dispatch(
+            mi, [0.0, b * g * f1, b * g * f2, b * g * f3], strategy="predicated"
+        )
     y = total
 
 
@@ -118,13 +130,13 @@ def wide51(a: Scalar, c: Vector[OUT], y: Mutable[Vector[OUT]]):
     y = r
 
 
-
 def doubled(x, n: int):
     """``x`` doubled, as a value built from parts."""
     return m.vec([x[j] * 2.0 for j in range(n)])
 
 
 # -- the narrow shapes: a vector of a handful of elements, written in a loop and read at a runtime index ---------
+
 
 @hawk.kernel
 def narrow4(a: Scalar, s: Scalar, swg: Table["i":4], y: Mutable[Vector[4]]):
@@ -177,7 +189,13 @@ def rotate16(x: Vector[16], s: Scalar, y: Mutable[Vector[16]]):
 STEPS_TO_FINISH = 8
 
 
-def steps_fill_body(a: Scalar, swg: Table["i":W], terminated: Terminated, c: Mutable[Scalar], bf: Mutable[Vector[W]]):
+def steps_fill_body(
+    a: Scalar,
+    swg: Table["i":W],
+    terminated: Terminated,
+    c: Mutable[Scalar],
+    bf: Mutable[Vector[W]],
+):
     r = zeros(W)
     for j in range(W):
         r[j] = a * (j + 1.5)
@@ -187,8 +205,14 @@ def steps_fill_body(a: Scalar, swg: Table["i":W], terminated: Terminated, c: Mut
     terminated = cn >= 8.0
 
 
-def steps_early_body(a: Scalar, lim: Scalar, swg: Table["i":W], terminated: Terminated, c: Mutable[Scalar],
-                     bf: Mutable[Vector[W]]):
+def steps_early_body(
+    a: Scalar,
+    lim: Scalar,
+    swg: Table["i":W],
+    terminated: Terminated,
+    c: Mutable[Scalar],
+    bf: Mutable[Vector[W]],
+):
     """Lanes finish at different steps of one launch: each must leave the plane the step it finished on wrote."""
     r = zeros(W)
     for j in range(W):
@@ -199,8 +223,13 @@ def steps_early_body(a: Scalar, lim: Scalar, swg: Table["i":W], terminated: Term
     terminated = cn >= lim
 
 
-def steps_matvec_body(x: Vector[W], w: Table["o":ROWS, "i":W], terminated: Terminated, c: Mutable[Scalar],
-                      y: Mutable[Vector[ROWS]]):
+def steps_matvec_body(
+    x: Vector[W],
+    w: Table["o":ROWS, "i":W],
+    terminated: Terminated,
+    c: Mutable[Scalar],
+    y: Mutable[Vector[ROWS]],
+):
     acc = zeros(ROWS)
     for r in range(ROWS):
         acc[r] = m.sum(x * row_vec(w, r, W))
@@ -215,7 +244,6 @@ steps_fill_k8 = hawk.kernel(steps_fill_body, steps=8)
 steps_early_k8 = hawk.kernel(steps_early_body, steps=8)
 steps_matvec_k1 = hawk.kernel(steps_matvec_body, steps=1)
 steps_matvec_k8 = hawk.kernel(steps_matvec_body, steps=8)
-
 
 
 # -- the derivatives (vjp, jvp) of the same shapes ---------------------------------------------------------------
@@ -260,8 +288,13 @@ matvec_in_vjp = matvec_in_vjp_kernel()
 matvec_in_jvp = matvec_in_jvp_kernel()
 
 
-
-def steps_acc_body(a: Scalar, swg: Table["i":W], terminated: Terminated, c: Mutable[Scalar], bf: Mutable[Vector[W]]):
+def steps_acc_body(
+    a: Scalar,
+    swg: Table["i":W],
+    terminated: Terminated,
+    c: Mutable[Scalar],
+    bf: Mutable[Vector[W]],
+):
     """A step that adds to a wide state plane it reads."""
     r = zeros(W)
     for j in range(W):
@@ -294,25 +327,38 @@ steps_acc_jvp_k8 = steps_acc_jvp_k8_kernel()
 GROUP = 32
 GROUP_KIND = Kind("wide_group", guard=Guard(active_set=True))
 BRANCHES = 3
-SEG_STEPS = 8.0         # a segmented row runs this many steps, so the launches of its units outweigh the run's set-up
+SEG_STEPS = 8.0  # a segmented row runs this many steps, so the launches of its units outweigh the run's set-up
 
 
-def fill_mask_grp(a: Scalar, swg: Table["i":W], terminated: Terminated, bf: Mutable[Vector[W]]):
+def fill_mask_grp(
+    a: Scalar, swg: Table["i":W], terminated: Terminated, bf: Mutable[Vector[W]]
+):
     r = zeros(W)
     for j in range(W):
         r[j] = a * (j + 1.5)
     bf = r * mask_vec(swg, W)
 
 
-def matvec_in_grp(x: Vector[W], w: Table["o":ROWS, "i":W], terminated: Terminated, y: Mutable[Vector[ROWS]]):
+def matvec_in_grp(
+    x: Vector[W],
+    w: Table["o":ROWS, "i":W],
+    terminated: Terminated,
+    y: Mutable[Vector[ROWS]],
+):
     acc = zeros(ROWS)
     for r in range(ROWS):
         acc[r] = m.sum(x * row_vec(w, r, W))
     y = acc
 
 
-def fill_mask_seg(k: Mutable[Index], a: Scalar, swg: Table["i":W], terminated: Terminated, c: Mutable[Scalar],
-                  bf: Mutable[Vector[W]]):
+def fill_mask_seg(
+    k: Mutable[Index],
+    a: Scalar,
+    swg: Table["i":W],
+    terminated: Terminated,
+    c: Mutable[Scalar],
+    bf: Mutable[Vector[W]],
+):
     r = zeros(W)
     for j in range(W):
         r[j] = a * (j + 1.5)
@@ -323,8 +369,14 @@ def fill_mask_seg(k: Mutable[Index], a: Scalar, swg: Table["i":W], terminated: T
     terminated = cn >= SEG_STEPS
 
 
-def matvec_in_seg(k: Mutable[Index], x: Vector[W], w: Table["o":ROWS, "i":W], terminated: Terminated, c: Mutable[Scalar],
-                  y: Mutable[Vector[ROWS]]):
+def matvec_in_seg(
+    k: Mutable[Index],
+    x: Vector[W],
+    w: Table["o":ROWS, "i":W],
+    terminated: Terminated,
+    c: Mutable[Scalar],
+    y: Mutable[Vector[ROWS]],
+):
     acc = zeros(ROWS)
     for r in range(ROWS):
         acc[r] = m.sum(x * row_vec(w, r, W))
@@ -362,23 +414,106 @@ def _live_offsets(seg, perm, kinds, k: int):
     return out
 
 
-def index_set(lane: hawk.Index, seg: Table[hawk.Scalar], perm: Table[hawk.Scalar], kinds: Table[hawk.Scalar],
-              th: Table[hawk.Scalar], y: Mutable[Vector[4]]):
-    o0, o1, o2, o3, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, o15, o16, o17, o18, o19, o20, o21, o22, o23, o24, o25, o26, o27, o28, o29, o30, o31, o32, o33, o34, o35, o36, o37, o38, o39 = _live_offsets(
-        seg, perm, kinds, 40)
+def index_set(
+    lane: hawk.Index,
+    seg: Table[hawk.Scalar],
+    perm: Table[hawk.Scalar],
+    kinds: Table[hawk.Scalar],
+    th: Table[hawk.Scalar],
+    y: Mutable[Vector[4]],
+):
+    (
+        o0,
+        o1,
+        o2,
+        o3,
+        o4,
+        o5,
+        o6,
+        o7,
+        o8,
+        o9,
+        o10,
+        o11,
+        o12,
+        o13,
+        o14,
+        o15,
+        o16,
+        o17,
+        o18,
+        o19,
+        o20,
+        o21,
+        o22,
+        o23,
+        o24,
+        o25,
+        o26,
+        o27,
+        o28,
+        o29,
+        o30,
+        o31,
+        o32,
+        o33,
+        o34,
+        o35,
+        o36,
+        o37,
+        o38,
+        o39,
+    ) = _live_offsets(seg, perm, kinds, 40)
     acc = m.vec(0.0, 0.0, 0.0, 0.0)
     for t in range(96):
-        v = (th.at((o0 + t) % TABLE) + th.at((o1 + t) % TABLE) + th.at((o2 + t) % TABLE) + th.at((o3 + t) % TABLE) +
-             th.at((o4 + t) % TABLE) + th.at((o5 + t) % TABLE) + th.at((o6 + t) % TABLE) + th.at((o7 + t) % TABLE) +
-             th.at((o8 + t) % TABLE) + th.at((o9 + t) % TABLE) + th.at((o10 + t) % TABLE) + th.at((o11 + t) % TABLE) +
-             th.at((o12 + t) % TABLE) + th.at((o13 + t) % TABLE) + th.at((o14 + t) % TABLE) + th.at((o15 + t) % TABLE) +
-             th.at((o16 + t) % TABLE) + th.at((o17 + t) % TABLE) + th.at((o18 + t) % TABLE) + th.at((o19 + t) % TABLE) +
-             th.at((o20 + t) % TABLE) + th.at((o21 + t) % TABLE) + th.at((o22 + t) % TABLE) + th.at((o23 + t) % TABLE) +
-             th.at((o24 + t) % TABLE) + th.at((o25 + t) % TABLE) + th.at((o26 + t) % TABLE) + th.at((o27 + t) % TABLE) +
-             th.at((o28 + t) % TABLE) + th.at((o29 + t) % TABLE) + th.at((o30 + t) % TABLE) + th.at((o31 + t) % TABLE) +
-             th.at((o32 + t) % TABLE) + th.at((o33 + t) % TABLE) + th.at((o34 + t) % TABLE) + th.at((o35 + t) % TABLE) +
-             th.at((o36 + t) % TABLE) + th.at((o37 + t) % TABLE) + th.at((o38 + t) % TABLE) + th.at((o39 + t) % TABLE))
-        acc = m.vec(acc[0] + v, acc[1] + v * 2.0, acc[2] + th.at((o0 + t * 3) % TABLE), acc[3] - v)
+        v = (
+            th.at((o0 + t) % TABLE)
+            + th.at((o1 + t) % TABLE)
+            + th.at((o2 + t) % TABLE)
+            + th.at((o3 + t) % TABLE)
+            + th.at((o4 + t) % TABLE)
+            + th.at((o5 + t) % TABLE)
+            + th.at((o6 + t) % TABLE)
+            + th.at((o7 + t) % TABLE)
+            + th.at((o8 + t) % TABLE)
+            + th.at((o9 + t) % TABLE)
+            + th.at((o10 + t) % TABLE)
+            + th.at((o11 + t) % TABLE)
+            + th.at((o12 + t) % TABLE)
+            + th.at((o13 + t) % TABLE)
+            + th.at((o14 + t) % TABLE)
+            + th.at((o15 + t) % TABLE)
+            + th.at((o16 + t) % TABLE)
+            + th.at((o17 + t) % TABLE)
+            + th.at((o18 + t) % TABLE)
+            + th.at((o19 + t) % TABLE)
+            + th.at((o20 + t) % TABLE)
+            + th.at((o21 + t) % TABLE)
+            + th.at((o22 + t) % TABLE)
+            + th.at((o23 + t) % TABLE)
+            + th.at((o24 + t) % TABLE)
+            + th.at((o25 + t) % TABLE)
+            + th.at((o26 + t) % TABLE)
+            + th.at((o27 + t) % TABLE)
+            + th.at((o28 + t) % TABLE)
+            + th.at((o29 + t) % TABLE)
+            + th.at((o30 + t) % TABLE)
+            + th.at((o31 + t) % TABLE)
+            + th.at((o32 + t) % TABLE)
+            + th.at((o33 + t) % TABLE)
+            + th.at((o34 + t) % TABLE)
+            + th.at((o35 + t) % TABLE)
+            + th.at((o36 + t) % TABLE)
+            + th.at((o37 + t) % TABLE)
+            + th.at((o38 + t) % TABLE)
+            + th.at((o39 + t) % TABLE)
+        )
+        acc = m.vec(
+            acc[0] + v,
+            acc[1] + v * 2.0,
+            acc[2] + th.at((o0 + t * 3) % TABLE),
+            acc[3] - v,
+        )
     y = acc
 
 
@@ -407,8 +542,11 @@ class Entry:
     planes: object
     want: object
     kind: object = None
-    segmented: bool = False        # run through ``eagle.simulate(..., dispatch='segmented')``; built as its branch units
-    modes: tuple = ("float32", "float64")      # the scalar modes it runs in (the dispatch door builds the units in float64 alone)
+    segmented: bool = False  # run through ``eagle.simulate(..., dispatch='segmented')``; built as its branch units
+    modes: tuple = (
+        "float32",
+        "float64",
+    )  # the scalar modes it runs in (the dispatch door builds the units in float64 alone)
 
 
 def _ints(rng, shape, hi, dtype):
@@ -418,7 +556,11 @@ def _ints(rng, shape, hi, dtype):
 def _vals(rng, shape, hi, dtype, exact):
     """A data plane: small integers (every sum exact), or, for a twin run that compares one build with another, reals
     in ``[0, hi)`` (a sum then rounds, and the two builds must round alike)."""
-    return _ints(rng, shape, hi, dtype) if exact else (rng.random(size=shape) * hi).astype(dtype)
+    return (
+        _ints(rng, shape, hi, dtype)
+        if exact
+        else (rng.random(size=shape) * hi).astype(dtype)
+    )
 
 
 def _fill_mask_planes(rng, dtype, n, exact=True):
@@ -431,7 +573,10 @@ def _fill_mask_want(dtype, p, n):
 
 
 def _matvec_in_planes(rng, dtype, n, exact=True):
-    return {"x": _vals(rng, (W, n), 8, dtype, exact), "w": _vals(rng, (ROWS, W), 3, dtype, exact)}
+    return {
+        "x": _vals(rng, (W, n), 8, dtype, exact),
+        "w": _vals(rng, (ROWS, W), 3, dtype, exact),
+    }
 
 
 def _matvec_in_want(dtype, p, n):
@@ -440,11 +585,15 @@ def _matvec_in_want(dtype, p, n):
 
 def _dot_norm_want(dtype, p, n):
     x = p["x"].astype(np.float64)
-    return np.stack([p["w"][1].astype(np.float64) @ x, np.sqrt((x * x).sum(axis=0))]).astype(dtype)
+    return np.stack(
+        [p["w"][1].astype(np.float64) @ x, np.sqrt((x * x).sum(axis=0))]
+    ).astype(dtype)
 
 
 def _rt_write_planes(rng, dtype, n, exact=True):
-    where = np.stack([rng.permutation(W)[:8] for _ in range(n)], axis=1).astype(dtype)      # distinct elements: no write is overwritten
+    where = np.stack([rng.permutation(W)[:8] for _ in range(n)], axis=1).astype(
+        dtype
+    )  # distinct elements: no write is overwritten
     return {"a": _vals(rng, (n,), 8, dtype, exact), "s": where}
 
 
@@ -456,7 +605,10 @@ def _rt_write_want(dtype, p, n):
 
 
 def _matvec_computed_planes(rng, dtype, n, exact=True):
-    return {**_fill_mask_planes(rng, dtype, n, exact), "w": _vals(rng, (ROWS, W), 3, dtype, exact)}
+    return {
+        **_fill_mask_planes(rng, dtype, n, exact),
+        "w": _vals(rng, (ROWS, W), 3, dtype, exact),
+    }
 
 
 def _matvec_computed_want(dtype, p, n):
@@ -464,9 +616,14 @@ def _matvec_computed_want(dtype, p, n):
 
 
 def _masked_sum_planes(rng, dtype, n, exact=True):
-    return {"f1": _vals(rng, (n,), 4, dtype, exact), "f2": _vals(rng, (n,), 4, dtype, exact),
-            "f3": _vals(rng, (n,), 4, dtype, exact), "gf": _vals(rng, (TERMS, n), 4, dtype, exact),
-            "sfx": _ints(rng, (TERMS,), 4, dtype), "beta": _vals(rng, (TERMS,), 4, dtype, exact)}
+    return {
+        "f1": _vals(rng, (n,), 4, dtype, exact),
+        "f2": _vals(rng, (n,), 4, dtype, exact),
+        "f3": _vals(rng, (n,), 4, dtype, exact),
+        "gf": _vals(rng, (TERMS, n), 4, dtype, exact),
+        "sfx": _ints(rng, (TERMS,), 4, dtype),
+        "beta": _vals(rng, (TERMS,), 4, dtype, exact),
+    }
 
 
 def _masked_sum_want(dtype, p, n):
@@ -488,10 +645,14 @@ def _wide51_want(dtype, p, n):
     return np.where(p["c"] > 0.5, r, dtype(0.0)).astype(dtype)
 
 
-
 def _narrow_planes(n):
     def planes(rng, dtype, count, exact=True):
-        return {"a": _vals(rng, (count,), 5, dtype, exact), "s": _ints(rng, (count,), n, dtype), "swg": _ints(rng, (n,), 2, dtype)}
+        return {
+            "a": _vals(rng, (count,), 5, dtype, exact),
+            "s": _ints(rng, (count,), n, dtype),
+            "swg": _ints(rng, (n,), 2, dtype),
+        }
+
     return planes
 
 
@@ -501,6 +662,7 @@ def _narrow_want(n):
         k = p["s"].astype(int)
         q = np.stack([r[(j + k) % n, np.arange(count)] for j in range(n)])
         return (q * p["swg"][:, None]).astype(dtype)
+
     return want
 
 
@@ -518,9 +680,15 @@ def _rotate16_want(dtype, p, n):
 
 def _stepping(planes):
     """``planes`` with the state a stepping kernel needs: its step counter, finish mask and finished count."""
+
     def make(rng, dtype, n, exact=True):
-        return {**planes(rng, dtype, n, exact), "c": np.zeros(n, dtype), "terminated": np.zeros(n, bool),
-                "finished_count": np.zeros(1, np.uint32)}
+        return {
+            **planes(rng, dtype, n, exact),
+            "c": np.zeros(n, dtype),
+            "terminated": np.zeros(n, bool),
+            "finished_count": np.zeros(1, np.uint32),
+        }
+
     return make
 
 
@@ -528,28 +696,39 @@ def _steps_fill_want(steps):
     def want(dtype, p, n):
         r = p["a"][None, :] * (np.arange(W, dtype=dtype)[:, None] + dtype(1.5))
         return (r * p["swg"][:, None] + dtype(steps - 1)).astype(dtype)
+
     return want
 
 
 def _early_planes(rng, dtype, n, exact=True):
-    return {**_fill_mask_planes(rng, dtype, n, exact), "lim": _ints(rng, (n,), 11, dtype)}
+    return {
+        **_fill_mask_planes(rng, dtype, n, exact),
+        "lim": _ints(rng, (n,), 11, dtype),
+    }
 
 
 def _early_want(dtype, p, n):
-    stopped = np.clip(p["lim"], 1, STEPS_TO_FINISH)             # a lane finishes at step ``lim`` (at the first, if it asks for none)
+    stopped = np.clip(
+        p["lim"], 1, STEPS_TO_FINISH
+    )  # a lane finishes at step ``lim`` (at the first, if it asks for none)
     r = p["a"][None, :] * (np.arange(W, dtype=dtype)[:, None] + dtype(1.5))
     return (r * p["swg"][:, None] + (stopped[None, :] - dtype(1))).astype(dtype)
 
 
 def _steps_matvec_want(steps):
     def want(dtype, p, n):
-        return (p["w"].astype(np.float64) @ p["x"].astype(np.float64) + (steps - 1)).astype(dtype)
+        return (
+            p["w"].astype(np.float64) @ p["x"].astype(np.float64) + (steps - 1)
+        ).astype(dtype)
+
     return want
 
 
-
 def _fill_mask_vjp_planes(rng, dtype, n, exact=True):
-    return {"swg": _ints(rng, (W,), 2, dtype), "bar_bf": _vals(rng, (W, n), 3, dtype, exact)}
+    return {
+        "swg": _ints(rng, (W,), 2, dtype),
+        "bar_bf": _vals(rng, (W, n), 3, dtype, exact),
+    }
 
 
 def _fill_mask_vjp_want(dtype, p, n):
@@ -558,7 +737,11 @@ def _fill_mask_vjp_want(dtype, p, n):
 
 
 def _fill_mask_jvp_planes(rng, dtype, n, exact=True):
-    return {"swg": _ints(rng, (W,), 2, dtype), "a": _vals(rng, (n,), 5, dtype, exact), "dot_a": _vals(rng, (n,), 4, dtype, exact)}
+    return {
+        "swg": _ints(rng, (W,), 2, dtype),
+        "a": _vals(rng, (n,), 5, dtype, exact),
+        "dot_a": _vals(rng, (n,), 4, dtype, exact),
+    }
 
 
 def _fill_mask_jvp_want(dtype, p, n):
@@ -567,7 +750,10 @@ def _fill_mask_jvp_want(dtype, p, n):
 
 
 def _matvec_in_vjp_planes(rng, dtype, n, exact=True):
-    return {"w": _vals(rng, (ROWS, W), 3, dtype, exact), "bar_y": _vals(rng, (ROWS, n), 4, dtype, exact)}
+    return {
+        "w": _vals(rng, (ROWS, W), 3, dtype, exact),
+        "bar_y": _vals(rng, (ROWS, n), 4, dtype, exact),
+    }
 
 
 def _matvec_in_vjp_want(dtype, p, n):
@@ -575,19 +761,28 @@ def _matvec_in_vjp_want(dtype, p, n):
 
 
 def _matvec_in_jvp_planes(rng, dtype, n, exact=True):
-    return {"w": _vals(rng, (ROWS, W), 3, dtype, exact), "x": _vals(rng, (W, n), 8, dtype, exact),
-            "dot_x": _vals(rng, (W, n), 4, dtype, exact)}
+    return {
+        "w": _vals(rng, (ROWS, W), 3, dtype, exact),
+        "x": _vals(rng, (W, n), 8, dtype, exact),
+        "dot_x": _vals(rng, (W, n), 4, dtype, exact),
+    }
 
 
 def _matvec_in_jvp_want(dtype, p, n):
     return (p["w"].astype(np.float64) @ p["dot_x"].astype(np.float64)).astype(dtype)
 
 
-
 def _steps_acc_jvp_planes(rng, dtype, n, exact=True):
-    return {"a": _vals(rng, (n,), 5, dtype, exact), "dot_a": _vals(rng, (n,), 4, dtype, exact), "swg": _ints(rng, (W,), 2, dtype),
-            "bf": np.zeros((W, n), dtype), "c": np.zeros(n, dtype), "dot_c": np.zeros(n, dtype),
-            "terminated": np.zeros(n, bool), "finished_count": np.zeros(1, np.uint32)}
+    return {
+        "a": _vals(rng, (n,), 5, dtype, exact),
+        "dot_a": _vals(rng, (n,), 4, dtype, exact),
+        "swg": _ints(rng, (W,), 2, dtype),
+        "bf": np.zeros((W, n), dtype),
+        "c": np.zeros(n, dtype),
+        "dot_c": np.zeros(n, dtype),
+        "terminated": np.zeros(n, bool),
+        "finished_count": np.zeros(1, np.uint32),
+    }
 
 
 def _steps_acc_jvp_want(dtype, p, n):
@@ -596,15 +791,21 @@ def _steps_acc_jvp_want(dtype, p, n):
 
 
 def _index_set_planes(rng, dtype, n, exact=True):
-    return {"seg": _ints(rng, (1,), TABLE, dtype), "perm": _ints(rng, (TABLE,), TABLE, dtype),
-            "kinds": _ints(rng, (TABLE,), 4, dtype), "th": _vals(rng, (TABLE,), 5, dtype, exact),
-            "active_map": np.arange(0, n, 3, dtype=np.int32),
-            "active_count": np.array([len(range(0, n, 3))], dtype=np.uint32)}
+    return {
+        "seg": _ints(rng, (1,), TABLE, dtype),
+        "perm": _ints(rng, (TABLE,), TABLE, dtype),
+        "kinds": _ints(rng, (TABLE,), 4, dtype),
+        "th": _vals(rng, (TABLE,), 5, dtype, exact),
+        "active_map": np.arange(0, n, 3, dtype=np.int32),
+        "active_count": np.array([len(range(0, n, 3))], dtype=np.uint32),
+    }
 
 
 def _index_set_want(dtype, p, n):
     """``(4, n)``: the kernel on each lane of the map, zero elsewhere."""
-    seg, perm, kinds, th = (p[k].astype(np.int64) for k in ("seg", "perm", "kinds", "th"))
+    seg, perm, kinds, th = (
+        p[k].astype(np.int64) for k in ("seg", "perm", "kinds", "th")
+    )
     lanes = p["active_map"].astype(np.int64)
     at, offs = int(seg[0]) + lanes // TABLE, []
     for j in range(40):
@@ -626,6 +827,7 @@ def _grouped(planes, want):
     """``planes`` and ``want`` for a kernel on the groups of GROUP lanes whose number is not 1 mod 3 (``terminated`` marks the
     others; the run compacts them into the active map, :func:`run_device`); the lanes of the other groups keep the zeros of the
     output plane."""
+
     def make(rng, dtype, n, exact=True):
         dead = np.repeat(np.arange(n // GROUP) % 3 == 1, GROUP)
         return {**planes(rng, dtype, n, exact), "terminated": dead}
@@ -634,48 +836,169 @@ def _grouped(planes, want):
         out = want(dtype, p, n)
         dead = np.repeat(np.arange(n // GROUP) % 3 == 1, GROUP)
         return np.where(dead, dtype(0), out).astype(dtype)
+
     return make, reference
 
 
 def _selected(planes, want):
     """``planes`` and ``want`` for a segmented row: ``k`` the branch of each lane (0..2), ``c`` its step count; each step puts
     ``k`` into the output, and ``k`` is rewritten (to itself, in effect: that makes the selector state-dependent, so each unit guards its commit, with no lane changing branch)."""
+
     def make(rng, dtype, n, exact=True):
-        return {"k": rng.integers(0, BRANCHES, size=(n,)).astype(np.int64), **planes(rng, dtype, n, exact), "c": np.zeros(n, dtype)}
+        return {
+            "k": rng.integers(0, BRANCHES, size=(n,)).astype(np.int64),
+            **planes(rng, dtype, n, exact),
+            "c": np.zeros(n, dtype),
+        }
 
     def reference(dtype, p, n):
         return (want(dtype, p, n) + p["k"].astype(dtype)[None, :]).astype(dtype)
+
     return make, reference
 
 
 CORPUS = {
-    "fill_mask": Entry(fill_mask, "bf", lambda n: (W, n), _fill_mask_planes, _fill_mask_want),
-    "matvec_in": Entry(matvec_in, "y", lambda n: (ROWS, n), _matvec_in_planes, _matvec_in_want),
-    "rt_write": Entry(rt_write, "y", lambda n: (W, n), _rt_write_planes, _rt_write_want),
-    "dot_norm": Entry(dot_norm, "y", lambda n: (2, n), _matvec_in_planes, _dot_norm_want),
-    "matvec_computed": Entry(matvec_computed, "y", lambda n: (ROWS, n), _matvec_computed_planes, _matvec_computed_want),
-    "masked_sum": Entry(masked_sum, "y", lambda n: (n,), _masked_sum_planes, _masked_sum_want),
+    "fill_mask": Entry(
+        fill_mask, "bf", lambda n: (W, n), _fill_mask_planes, _fill_mask_want
+    ),
+    "matvec_in": Entry(
+        matvec_in, "y", lambda n: (ROWS, n), _matvec_in_planes, _matvec_in_want
+    ),
+    "rt_write": Entry(
+        rt_write, "y", lambda n: (W, n), _rt_write_planes, _rt_write_want
+    ),
+    "dot_norm": Entry(
+        dot_norm, "y", lambda n: (2, n), _matvec_in_planes, _dot_norm_want
+    ),
+    "matvec_computed": Entry(
+        matvec_computed,
+        "y",
+        lambda n: (ROWS, n),
+        _matvec_computed_planes,
+        _matvec_computed_want,
+    ),
+    "masked_sum": Entry(
+        masked_sum, "y", lambda n: (n,), _masked_sum_planes, _masked_sum_want
+    ),
     "wide51": Entry(wide51, "y", lambda n: (OUT, n), _wide51_planes, _wide51_want),
-    "steps_fill_k1": Entry(steps_fill_k1, "bf", lambda n: (W, n), _stepping(_fill_mask_planes), _steps_fill_want(1)),
-    "steps_fill_k8": Entry(steps_fill_k8, "bf", lambda n: (W, n), _stepping(_fill_mask_planes), _steps_fill_want(8)),
-    "steps_early_k8": Entry(steps_early_k8, "bf", lambda n: (W, n), _stepping(_early_planes), _early_want),
-    "steps_matvec_k1": Entry(steps_matvec_k1, "y", lambda n: (ROWS, n), _stepping(_matvec_in_planes), _steps_matvec_want(1)),
-    "steps_matvec_k8": Entry(steps_matvec_k8, "y", lambda n: (ROWS, n), _stepping(_matvec_in_planes), _steps_matvec_want(8)),
-    "narrow4": Entry(narrow4, "y", lambda n: (4, n), _narrow_planes(4), _narrow_want(4)),
-    "narrow8": Entry(narrow8, "y", lambda n: (8, n), _narrow_planes(8), _narrow_want(8)),
-    "narrow16": Entry(narrow16, "y", lambda n: (16, n), _narrow_planes(16), _narrow_want(16)),
-    "rotate16": Entry(rotate16, "y", lambda n: (16, n), _rotate16_planes, _rotate16_want),
-    "fill_mask_vjp": Entry(fill_mask_vjp, "bar_a", lambda n: (n,), _fill_mask_vjp_planes, _fill_mask_vjp_want),
-    "fill_mask_jvp": Entry(fill_mask_jvp, "dot_bf", lambda n: (W, n), _fill_mask_jvp_planes, _fill_mask_jvp_want),
-    "matvec_in_vjp": Entry(matvec_in_vjp, "bar_x", lambda n: (W, n), _matvec_in_vjp_planes, _matvec_in_vjp_want),
-    "matvec_in_jvp": Entry(matvec_in_jvp, "dot_y", lambda n: (ROWS, n), _matvec_in_jvp_planes, _matvec_in_jvp_want),
-    "steps_acc_jvp_k8": Entry(steps_acc_jvp_k8, "dot_bf", lambda n: (W, n), _steps_acc_jvp_planes, _steps_acc_jvp_want),
-    "index_set": Entry(index_set_kernel, "y", lambda n: (4, n), _index_set_planes, _index_set_want, LANE_SET),
-    "fill_mask_grp": Entry(fill_mask_grp, "bf", lambda n: (W, n), *_grouped(_fill_mask_planes, _fill_mask_want), kind=GROUP_KIND),
-    "matvec_in_grp": Entry(matvec_in_grp, "y", lambda n: (ROWS, n), *_grouped(_matvec_in_planes, _matvec_in_want), kind=GROUP_KIND),
-    "fill_mask_seg": Entry(fill_mask_seg, "bf", lambda n: (W, n), *_selected(_fill_mask_planes, _fill_mask_want), segmented=True, modes=("float64",)),
-    "matvec_in_seg": Entry(matvec_in_seg, "y", lambda n: (ROWS, n), *_selected(_matvec_in_planes, _matvec_in_want), segmented=True, modes=("float64",)),
+    "steps_fill_k1": Entry(
+        steps_fill_k1,
+        "bf",
+        lambda n: (W, n),
+        _stepping(_fill_mask_planes),
+        _steps_fill_want(1),
+    ),
+    "steps_fill_k8": Entry(
+        steps_fill_k8,
+        "bf",
+        lambda n: (W, n),
+        _stepping(_fill_mask_planes),
+        _steps_fill_want(8),
+    ),
+    "steps_early_k8": Entry(
+        steps_early_k8, "bf", lambda n: (W, n), _stepping(_early_planes), _early_want
+    ),
+    "steps_matvec_k1": Entry(
+        steps_matvec_k1,
+        "y",
+        lambda n: (ROWS, n),
+        _stepping(_matvec_in_planes),
+        _steps_matvec_want(1),
+    ),
+    "steps_matvec_k8": Entry(
+        steps_matvec_k8,
+        "y",
+        lambda n: (ROWS, n),
+        _stepping(_matvec_in_planes),
+        _steps_matvec_want(8),
+    ),
+    "narrow4": Entry(
+        narrow4, "y", lambda n: (4, n), _narrow_planes(4), _narrow_want(4)
+    ),
+    "narrow8": Entry(
+        narrow8, "y", lambda n: (8, n), _narrow_planes(8), _narrow_want(8)
+    ),
+    "narrow16": Entry(
+        narrow16, "y", lambda n: (16, n), _narrow_planes(16), _narrow_want(16)
+    ),
+    "rotate16": Entry(
+        rotate16, "y", lambda n: (16, n), _rotate16_planes, _rotate16_want
+    ),
+    "fill_mask_vjp": Entry(
+        fill_mask_vjp,
+        "bar_a",
+        lambda n: (n,),
+        _fill_mask_vjp_planes,
+        _fill_mask_vjp_want,
+    ),
+    "fill_mask_jvp": Entry(
+        fill_mask_jvp,
+        "dot_bf",
+        lambda n: (W, n),
+        _fill_mask_jvp_planes,
+        _fill_mask_jvp_want,
+    ),
+    "matvec_in_vjp": Entry(
+        matvec_in_vjp,
+        "bar_x",
+        lambda n: (W, n),
+        _matvec_in_vjp_planes,
+        _matvec_in_vjp_want,
+    ),
+    "matvec_in_jvp": Entry(
+        matvec_in_jvp,
+        "dot_y",
+        lambda n: (ROWS, n),
+        _matvec_in_jvp_planes,
+        _matvec_in_jvp_want,
+    ),
+    "steps_acc_jvp_k8": Entry(
+        steps_acc_jvp_k8,
+        "dot_bf",
+        lambda n: (W, n),
+        _steps_acc_jvp_planes,
+        _steps_acc_jvp_want,
+    ),
+    "index_set": Entry(
+        index_set_kernel,
+        "y",
+        lambda n: (4, n),
+        _index_set_planes,
+        _index_set_want,
+        LANE_SET,
+    ),
+    "fill_mask_grp": Entry(
+        fill_mask_grp,
+        "bf",
+        lambda n: (W, n),
+        *_grouped(_fill_mask_planes, _fill_mask_want),
+        kind=GROUP_KIND,
+    ),
+    "matvec_in_grp": Entry(
+        matvec_in_grp,
+        "y",
+        lambda n: (ROWS, n),
+        *_grouped(_matvec_in_planes, _matvec_in_want),
+        kind=GROUP_KIND,
+    ),
+    "fill_mask_seg": Entry(
+        fill_mask_seg,
+        "bf",
+        lambda n: (W, n),
+        *_selected(_fill_mask_planes, _fill_mask_want),
+        segmented=True,
+        modes=("float64",),
+    ),
+    "matvec_in_seg": Entry(
+        matvec_in_seg,
+        "y",
+        lambda n: (ROWS, n),
+        *_selected(_matvec_in_planes, _matvec_in_want),
+        segmented=True,
+        modes=("float64",),
+    ),
 }
+
 
 #: The trivial wide kernel of the memory check (:func:`raptor.wings.base.wide`): a 512-wide plane scaled.
 @hawk.kernel
@@ -688,29 +1011,45 @@ def finite_difference(name: str, planes: dict, n: int, h: float = 0.5) -> np.nda
     the differentiated input, so the steps are exact): a ``jvp`` row is ``(F(x + h t) - F(x - h t)) / 2h``, a ``vjp`` row the
     same of ``<bar, F(x)>`` along each input component."""
     f64 = np.float64
-    p = {k: np.asarray(v, f64) if np.asarray(v).dtype.kind == "f" else v for k, v in planes.items()}
+    p = {
+        k: np.asarray(v, f64) if np.asarray(v).dtype.kind == "f" else v
+        for k, v in planes.items()
+    }
     if name == "fill_mask_jvp":
-        up, dn = {**p, "a": p["a"] + h * p["dot_a"]}, {**p, "a": p["a"] - h * p["dot_a"]}
+        up, dn = (
+            {**p, "a": p["a"] + h * p["dot_a"]},
+            {**p, "a": p["a"] - h * p["dot_a"]},
+        )
         return (_fill_mask_want(f64, up, n) - _fill_mask_want(f64, dn, n)) / (2 * h)
     if name == "matvec_in_jvp":
-        up, dn = {**p, "x": p["x"] + h * p["dot_x"]}, {**p, "x": p["x"] - h * p["dot_x"]}
+        up, dn = (
+            {**p, "x": p["x"] + h * p["dot_x"]},
+            {**p, "x": p["x"] - h * p["dot_x"]},
+        )
         return (_matvec_in_want(f64, up, n) - _matvec_in_want(f64, dn, n)) / (2 * h)
     if name == "fill_mask_vjp":
         base = {"a": np.ones(n), "swg": p["swg"]}
         up, dn = {**base, "a": base["a"] + h}, {**base, "a": base["a"] - h}
-        return (((_fill_mask_want(f64, up, n) - _fill_mask_want(f64, dn, n)) / (2 * h)) * p["bar_bf"]).sum(axis=0)
+        return (
+            ((_fill_mask_want(f64, up, n) - _fill_mask_want(f64, dn, n)) / (2 * h))
+            * p["bar_bf"]
+        ).sum(axis=0)
     if name == "matvec_in_vjp":
         out = np.zeros((W, n))
         for i in range(W):
             e = np.zeros((W, n))
             e[i] = h
             up, dn = {"w": p["w"], "x": e}, {"w": p["w"], "x": -e}
-            out[i] = (((_matvec_in_want(f64, up, n) - _matvec_in_want(f64, dn, n)) / (2 * h)) * p["bar_y"]).sum(axis=0)
+            out[i] = (
+                ((_matvec_in_want(f64, up, n) - _matvec_in_want(f64, dn, n)) / (2 * h))
+                * p["bar_y"]
+            ).sum(axis=0)
         return out
     raise KeyError(name)
 
 
 # -- building and running an entry ----------------------------------------------------------------
+
 
 def build(name: str, dtype: str, arch: str, directory, cache_dir, **options):
     """The bundle of corpus entry ``name`` for the device in scalar mode ``dtype`` (``float32``/``float64``) at ``arch``."""
@@ -719,8 +1058,16 @@ def build(name: str, dtype: str, arch: str, directory, cache_dir, **options):
     entry = CORPUS[name]
     kind = {} if entry.kind is None else {"kind": entry.kind}
     kernel = segmented_units(entry.kernel)[0] if entry.segmented else entry.kernel
-    return build_bundle([kernel], directory, mode=dtype, targets=("cuda",), options={"cuda.arch": arch},
-                        cache_dir=cache_dir, **kind, **options)
+    return build_bundle(
+        [kernel],
+        directory,
+        mode=dtype,
+        targets=("cuda",),
+        options={"cuda.arch": arch},
+        cache_dir=cache_dir,
+        **kind,
+        **options,
+    )
 
 
 def unit_names(name: str) -> tuple:
@@ -733,21 +1080,29 @@ def unit_text(bundle, name: str) -> str:
     """The device text of corpus entry ``name`` as built: its units' texts, one after another."""
     import pathlib
 
-    return "".join((pathlib.Path(bundle.directory) / f"{u}.cu").read_text() for u in unit_names(name))
+    return "".join(
+        (pathlib.Path(bundle.directory) / f"{u}.cu").read_text()
+        for u in unit_names(name)
+    )
 
 
 def resources(bundle, name: str) -> dict:
     """``{regs, stack_B, spill_store_B, spill_load_B, local_bytes}`` of corpus entry ``name`` as the sidecar records them
     (the ptxas frame itself, not the ``spills`` flag, which a frame with no spill store leaves false); the largest of its units."""
-    import json
-    import pathlib
 
     rows = []
     for unit in unit_names(name):
-        side = json.loads((pathlib.Path(bundle.directory) / f"{unit}.json").read_text())
+        side = sidecar_at(bundle.directory, unit)
         row = side["tool"]["cuda"][unit]
-        rows.append({"regs": row["regs"], "stack_B": row["stack_B"], "spill_store_B": row["spill_store_B"],
-                     "spill_load_B": row["spill_load_B"], "local_bytes": side["launch"]["local_bytes"]})
+        rows.append(
+            {
+                "regs": row["regs"],
+                "stack_B": row["stack_B"],
+                "spill_store_B": row["spill_store_B"],
+                "spill_load_B": row["spill_load_B"],
+                "local_bytes": side["launch"]["local_bytes"],
+            }
+        )
     return {k: max(r[k] for r in rows) for k in rows[0]}
 
 
@@ -757,7 +1112,13 @@ def _run_segmented(entry, dtype, planes, n, cache_dir, repeats, up) -> tuple:
     import statistics
 
     real = np.float32 if dtype == "float32" else np.float64
-    plan = hawk.deploy(entry.kernel, dispatch="segmented", targets=("host", "cuda"), scalar_type=dtype, cache_dir=str(cache_dir))
+    plan = hawk.deploy(
+        entry.kernel,
+        dispatch="segmented",
+        targets=("host", "cuda"),
+        scalar_type=dtype,
+        cache_dir=str(cache_dir),
+    )
     times, out = [], None
     for _ in range(repeats + 1):
         kw = {k: up(v) for k, v in planes.items()}
@@ -765,7 +1126,9 @@ def _run_segmented(entry, dtype, planes, n, cache_dir, repeats, up) -> tuple:
         hawk.synchronize()
         res = hawk.simulate(plan, max_steps=int(SEG_STEPS), **kw)
         hawk.synchronize()
-        times.append(res.wall_s)        # the run itself: the build and the binding are not the kernels' time
+        times.append(
+            res.wall_s
+        )  # the run itself: the build and the binding are not the kernels' time
         out = np.asarray(res.state[entry.out].get())
     return out, statistics.median(times[1:]) * 1e9 / n
 
@@ -780,7 +1143,9 @@ def reference_digest(name: str, dtype: str, n: int, planes: dict, want_dir=None)
     real = np.float32 if dtype == "float32" else np.float64
     if want_dir is None:
         return array_digest(CORPUS[name].want(real, planes, n))
-    key = hashlib.sha1(pathlib.Path(__file__).read_bytes() + np.__version__.encode()).hexdigest()[:16]
+    key = hashlib.sha1(
+        pathlib.Path(__file__).read_bytes() + np.__version__.encode()
+    ).hexdigest()[:16]
     kept = pathlib.Path(want_dir) / key / f"{name}_{dtype}_{n}.sha"
     if not kept.exists():
         kept.parent.mkdir(parents=True, exist_ok=True)
@@ -788,8 +1153,17 @@ def reference_digest(name: str, dtype: str, n: int, planes: dict, want_dir=None)
     return kept.read_text()
 
 
-def run_device(name: str, dtype: str, n: int, *, cache_dir, repeats: int = 5, seed: int = 7, exact: bool = True,
-               want_dir=None) -> dict:
+def run_device(
+    name: str,
+    dtype: str,
+    n: int,
+    *,
+    cache_dir,
+    repeats: int = 5,
+    seed: int = 7,
+    exact: bool = True,
+    want_dir=None,
+) -> dict:
     """Run corpus entry ``name`` over ``n`` lanes on the device through hawk's own verbs: ``{"out", "want", "ns"}``, the plane the
     kernel wrote, the reference (``None`` unless ``exact``: the data are then reals no reference rounds as the device does)
     and the median nanoseconds a lane takes to launch."""
@@ -814,7 +1188,9 @@ def run_device(name: str, dtype: str, n: int, *, cache_dir, repeats: int = 5, se
     def bind():
         kw = {k: up(v) for k, v in planes.items()}
         kw[entry.out] = up(np.zeros(entry.shape(n), real))
-        if entry.kernel.group > 1:      # the group map comes from the ActiveSet, which reads the group the kernel was built for
+        if (
+            entry.kernel.group > 1
+        ):  # the group map comes from the ActiveSet, which reads the group the kernel was built for
             made = hawk.ActiveSet(planes["terminated"]).planes(plan)
             kw.update({k: up(v) for k, v in made.items()})
         return kw, plan.bind(**kw)
@@ -822,8 +1198,15 @@ def run_device(name: str, dtype: str, n: int, *, cache_dir, repeats: int = 5, se
     if entry.segmented:
         out, ns = _run_segmented(entry, dtype, planes, n, cache_dir, repeats, up)
         return {"out": out, "want": want, "want_sha": want_sha, "ns": ns}
-    plan = hawk.deploy(entry.kernel, targets=("host", "cuda"), scalar_type=dtype, cache_dir=str(cache_dir))
-    stepping = "terminated" in planes        # a stepping kernel leaves its lanes finished: every timed launch starts afresh
+    plan = hawk.deploy(
+        entry.kernel,
+        targets=("host", "cuda"),
+        scalar_type=dtype,
+        cache_dir=str(cache_dir),
+    )
+    stepping = (
+        "terminated" in planes
+    )  # a stepping kernel leaves its lanes finished: every timed launch starts afresh
     kw, bound = bind()
     bound.launch()
     synchronize()
@@ -837,23 +1220,59 @@ def run_device(name: str, dtype: str, n: int, *, cache_dir, repeats: int = 5, se
         bound.launch()
         synchronize()
         times.append(time.perf_counter() - start)
-    return {"out": out, "want": want, "want_sha": want_sha, "ns": statistics.median(times) * 1e9 / n}
+    return {
+        "out": out,
+        "want": want,
+        "want_sha": want_sha,
+        "ns": statistics.median(times) * 1e9 / n,
+    }
 
 
 # -- the same corpus in another environment (the gate runs it in the 0.7.2 wheel's, which has none of the pass) ----------
 
-LANES = {"fill_mask": 8192, "matvec_in": 16384, "dot_norm": 16384, "rt_write": 8192, "matvec_computed": 16384, "masked_sum": 16384, "wide51": 16384,
-         "steps_fill_k1": 8192, "steps_fill_k8": 8192, "steps_early_k8": 8192, "steps_matvec_k1": 16384,
-         "steps_matvec_k8": 16384, "narrow4": 1048576, "narrow8": 1048576, "narrow16": 1048576, "rotate16": 1048576, "fill_mask_vjp": 8192, "fill_mask_jvp": 8192, "matvec_in_vjp": 8192, "matvec_in_jvp": 8192,
-         "steps_acc_jvp_k8": 8192, "index_set": 131072,
-         "fill_mask_grp": 8192, "matvec_in_grp": 16384, "fill_mask_seg": 32768, "matvec_in_seg": 32768}
+LANES = {
+    "fill_mask": 8192,
+    "matvec_in": 16384,
+    "dot_norm": 16384,
+    "rt_write": 8192,
+    "matvec_computed": 16384,
+    "masked_sum": 16384,
+    "wide51": 16384,
+    "steps_fill_k1": 8192,
+    "steps_fill_k8": 8192,
+    "steps_early_k8": 8192,
+    "steps_matvec_k1": 16384,
+    "steps_matvec_k8": 16384,
+    "narrow4": 1048576,
+    "narrow8": 1048576,
+    "narrow16": 1048576,
+    "rotate16": 1048576,
+    "fill_mask_vjp": 8192,
+    "fill_mask_jvp": 8192,
+    "matvec_in_vjp": 8192,
+    "matvec_in_jvp": 8192,
+    "steps_acc_jvp_k8": 8192,
+    "index_set": 131072,
+    "fill_mask_grp": 8192,
+    "matvec_in_grp": 16384,
+    "fill_mask_seg": 32768,
+    "matvec_in_seg": 32768,
+}
 
 
 #: Lanes of a host row (a short run: the host tests compare two builds bit for bit, not time them).
 LANES_HOST = 301
 
 #: Timed launches per row where the default seven leave the median within the timing noise of the 0.98x line.
-REPEATS = {"fill_mask_seg": 3, "matvec_in_seg": 3, "index_set": 25, "narrow4": 15, "narrow8": 15, "narrow16": 15, "rotate16": 15}
+REPEATS = {
+    "fill_mask_seg": 3,
+    "matvec_in_seg": 3,
+    "index_set": 25,
+    "narrow4": 15,
+    "narrow8": 15,
+    "narrow16": 15,
+    "rotate16": 15,
+}
 
 
 def device_arch() -> str:
@@ -877,8 +1296,15 @@ def _prebuild(cache) -> None:
 
     def build_one(job):
         entry, mode = job
-        hawk.deploy(CORPUS[entry].kernel, targets=("host", "cuda"), scalar_type=mode, cache_dir=str(cache))
-        if CORPUS[entry].segmented:     # the door builds the branch units on its first run: a short one builds them here, beside the rest
+        hawk.deploy(
+            CORPUS[entry].kernel,
+            targets=("host", "cuda"),
+            scalar_type=mode,
+            cache_dir=str(cache),
+        )
+        if CORPUS[
+            entry
+        ].segmented:  # the door builds the branch units on its first run: a short one builds them here, beside the rest
             run_device(entry, mode, 256, cache_dir=cache, repeats=1)
 
     with ThreadPoolExecutor(int(os.environ.get("HAWK_GATE_JOBS", "6"))) as pool:
@@ -902,21 +1328,46 @@ def twin_run(root, cache=None) -> None:
 
     root = pathlib.Path(root)
     cache = root / "cache" if cache is None else pathlib.Path(cache)
-    digest = hashlib.sha1(pathlib.Path(__file__).read_bytes() + str(getattr(hawk, "__version__", "")).encode()).hexdigest()[:16]
+    digest = hashlib.sha1(
+        pathlib.Path(__file__).read_bytes()
+        + str(getattr(hawk, "__version__", "")).encode()
+    ).hexdigest()[:16]
     kept = cache / "results" / digest
     kept.mkdir(parents=True, exist_ok=True)
-    kept_texts = json.loads((kept / "texts.json").read_text()) if (kept / "texts.json").exists() else {}
+    kept_texts = (
+        json.loads((kept / "texts.json").read_text())
+        if (kept / "texts.json").exists()
+        else {}
+    )
     times, texts = {}, {}
     _prebuild(cache)
     for entry in CORPUS:
         started = time.perf_counter()
         for mode in CORPUS[entry].modes:
-            got = run_device(entry, mode, LANES[entry], cache_dir=cache, exact=True, repeats=REPEATS.get(entry, 7))
+            got = run_device(
+                entry,
+                mode,
+                LANES[entry],
+                cache_dir=cache,
+                exact=True,
+                repeats=REPEATS.get(entry, 7),
+            )
             (root / f"{entry}_{mode}_1.sha").write_text(array_digest(got["out"]))
             times[f"{entry}_{mode}_1"] = got["ns"]
             rounding = kept / f"{entry}_{mode}_0.sha"
             if not rounding.exists():
-                rounding.write_text(array_digest(run_device(entry, mode, LANES[entry], cache_dir=cache, exact=False, repeats=1)["out"]))
+                rounding.write_text(
+                    array_digest(
+                        run_device(
+                            entry,
+                            mode,
+                            LANES[entry],
+                            cache_dir=cache,
+                            exact=False,
+                            repeats=1,
+                        )["out"]
+                    )
+                )
             shutil.copy(rounding, root / f"{entry}_{mode}_0.sha")
             key = f"{entry}_{mode}"
             if key not in kept_texts:
@@ -925,7 +1376,11 @@ def twin_run(root, cache=None) -> None:
                 (kept / "texts.json").write_text(json.dumps(kept_texts))
             texts[key] = kept_texts[key]
         if os.environ.get("HAWK_GATE_TRACE"):
-            print(f"twin {entry} {time.perf_counter() - started:.1f}s", file=sys.stderr, flush=True)
+            print(
+                f"twin {entry} {time.perf_counter() - started:.1f}s",
+                file=sys.stderr,
+                flush=True,
+            )
     (root / "times.json").write_text(json.dumps(times))
     (root / "texts.json").write_text(json.dumps(texts))
 
@@ -939,7 +1394,7 @@ def memory_delta(mode: str) -> float:
     def used():
         hawk.synchronize()
         free, total = cp.cuda.Device().mem_info
-        return (total - free) / 2 ** 20
+        return (total - free) / 2**20
 
     real, n = (np.float32 if mode == "float32" else np.float64), 65536
     plan = hawk.deploy(trivial, targets=("host", "cuda"), scalar_type=mode)

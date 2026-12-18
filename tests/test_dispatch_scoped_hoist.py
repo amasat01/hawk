@@ -22,18 +22,27 @@ import hawk
 import hawk.math as M
 from hawk import _ir
 
+
 @hawk.kernel
-def _dk_switch(k: hawk.Index, a: hawk.Scalar, x: hawk.Scalar, b: hawk.Scalar,
-               y: hawk.Mutable[hawk.Scalar]):
-    y = M.dispatch(k, [a * x, M.exp(x), M.log(x * x + 1.0) * b],
-                        strategy="switch")
+def _dk_switch(
+    k: hawk.Index,
+    a: hawk.Scalar,
+    x: hawk.Scalar,
+    b: hawk.Scalar,
+    y: hawk.Mutable[hawk.Scalar],
+):
+    y = M.dispatch(k, [a * x, M.exp(x), M.log(x * x + 1.0) * b], strategy="switch")
 
 
 @hawk.kernel
-def _dk_predicated(k: hawk.Index, a: hawk.Scalar, x: hawk.Scalar, b: hawk.Scalar,
-                   y: hawk.Mutable[hawk.Scalar]):
-    y = M.dispatch(k, [a * x, M.exp(x), M.log(x * x + 1.0) * b],
-                        strategy="predicated")
+def _dk_predicated(
+    k: hawk.Index,
+    a: hawk.Scalar,
+    x: hawk.Scalar,
+    b: hawk.Scalar,
+    y: hawk.Mutable[hawk.Scalar],
+):
+    y = M.dispatch(k, [a * x, M.exp(x), M.log(x * x + 1.0) * b], strategy="predicated")
 
 
 # --------------------------------------------------------------------------- #
@@ -75,8 +84,17 @@ def test_switch_numeric_matches_numpy_on_the_host(tmp_path_factory, cache_dir):
     a = rng.standard_normal(n)
     x = rng.standard_normal(n)
     b = rng.standard_normal(n)
-    got = O.run(bundle.directory, "_dk_switch", n, sidecar_of(bundle, "_dk_switch"),
-               k=kind, a=a, x=x, b=b, y=np.zeros(n, dtype=np.float64))
+    got = O.run(
+        bundle.directory,
+        "_dk_switch",
+        n,
+        sidecar_of(bundle, "_dk_switch"),
+        k=kind,
+        a=a,
+        x=x,
+        b=b,
+        y=np.zeros(n, dtype=np.float64),
+    )
     got = np.asarray(got)
     clamped = np.clip(kind, 0, 2)
     branch0 = a * x
@@ -110,8 +128,11 @@ def _dk_switch_in_loop(k: hawk.Index, x: hawk.Scalar, y: hawk.Mutable[hawk.Scala
     acc = 0.0
     for t in range(4):
         xv = x + 0.25 * t
-        acc = acc + M.dispatch(k, [_twice(M.exp(xv), xv), _twice(M.log(xv * xv + 1.0), xv), xv],
-                               strategy="switch")
+        acc = acc + M.dispatch(
+            k,
+            [_twice(M.exp(xv), xv), _twice(M.log(xv * xv + 1.0), xv), xv],
+            strategy="switch",
+        )
     y = acc
 
 
@@ -122,19 +143,35 @@ def test_a_switch_in_a_loop_body_matches_numpy_on_the_host(tmp_path_factory, cac
     from hawk.artifact import build_bundle
 
     root = tmp_path_factory.mktemp("hawk_disp_loop")
-    bundle = build_bundle([_dk_switch_in_loop], root, targets=("host",), cache_dir=cache_dir)
+    bundle = build_bundle(
+        [_dk_switch_in_loop], root, targets=("host",), cache_dir=cache_dir
+    )
     n = 48
     rng = np.random.default_rng(20261025)
     kind = rng.integers(0, 3, size=n).astype(np.int32)
     x = rng.uniform(0.1, 0.9, n)
-    got = np.asarray(O.run(bundle.directory, "_dk_switch_in_loop", n,
-                           sidecar_of(bundle, "_dk_switch_in_loop"),
-                           k=kind, x=x, y=np.zeros(n, dtype=np.float64)))
+    got = np.asarray(
+        O.run(
+            bundle.directory,
+            "_dk_switch_in_loop",
+            n,
+            sidecar_of(bundle, "_dk_switch_in_loop"),
+            k=kind,
+            x=x,
+            y=np.zeros(n, dtype=np.float64),
+        )
+    )
     want = np.zeros(n)
     for t in range(4):
         xv = x + 0.25 * t
-        want += np.choose(kind, [np.exp(xv) * xv + np.exp(xv),
-                                 np.log(xv * xv + 1.0) * xv + np.log(xv * xv + 1.0), xv])
+        want += np.choose(
+            kind,
+            [
+                np.exp(xv) * xv + np.exp(xv),
+                np.log(xv * xv + 1.0) * xv + np.log(xv * xv + 1.0),
+                xv,
+            ],
+        )
     np.testing.assert_allclose(got, want, rtol=1e-14, atol=0.0)
 
 
@@ -143,8 +180,13 @@ def test_a_switch_in_a_loop_body_matches_numpy_on_the_host(tmp_path_factory, cac
 #     switch; one whose costly work inlines into `?:` stays a select.
 # --------------------------------------------------------------------------- #
 @hawk.kernel
-def _dk_ladder(k: hawk.Index, x: hawk.Scalar, y: hawk.Mutable[hawk.Scalar],
-               z: hawk.Mutable[hawk.Scalar], w: hawk.Mutable[hawk.Scalar]):
+def _dk_ladder(
+    k: hawk.Index,
+    x: hawk.Scalar,
+    y: hawk.Mutable[hawk.Scalar],
+    z: hawk.Mutable[hawk.Scalar],
+    w: hawk.Mutable[hawk.Scalar],
+):
     v = 0.0
     if k == 0:
         v = _twice(M.exp(x), x)
@@ -153,13 +195,13 @@ def _dk_ladder(k: hawk.Index, x: hawk.Scalar, y: hawk.Mutable[hawk.Scalar],
     else:
         v = _twice(M.tanh(x), x)
     y = v
-    u = 0.0                                  # no `else`: k == 0 keeps the zero
+    u = 0.0  # no `else`: k == 0 keeps the zero
     if k == 1:
         u = _twice(M.sin(x), x)
     elif k == 2:
         u = _twice(M.cos(x), x)
     z = u
-    if x > 0.5:                              # not an equality on a kind
+    if x > 0.5:  # not an equality on a kind
         s = _twice(M.exp(-x), x)
     else:
         s = _twice(M.sqrt(x) / (x + 1.0), x)
@@ -167,20 +209,33 @@ def _dk_ladder(k: hawk.Index, x: hawk.Scalar, y: hawk.Mutable[hawk.Scalar],
 
 
 @hawk.kernel
-def _dk_ladder_explicit(k: hawk.Index, x: hawk.Scalar, y: hawk.Mutable[hawk.Scalar],
-                        z: hawk.Mutable[hawk.Scalar], w: hawk.Mutable[hawk.Scalar]):
-    y = M.dispatch(k, [_twice(M.exp(x), x), _twice(M.log(x * x + 1.0), x),
-                       _twice(M.tanh(x), x)], strategy="switch")
-    z = M.dispatch(k, [0.0, _twice(M.sin(x), x), _twice(M.cos(x), x)], strategy="switch")
-    w = M.dispatch(M.int32(M.where(x > 0.5, 0.0, 1.0)),
-                   [_twice(M.exp(-x), x), _twice(M.sqrt(x) / (x + 1.0), x)], strategy="switch")
+def _dk_ladder_explicit(
+    k: hawk.Index,
+    x: hawk.Scalar,
+    y: hawk.Mutable[hawk.Scalar],
+    z: hawk.Mutable[hawk.Scalar],
+    w: hawk.Mutable[hawk.Scalar],
+):
+    y = M.dispatch(
+        k,
+        [_twice(M.exp(x), x), _twice(M.log(x * x + 1.0), x), _twice(M.tanh(x), x)],
+        strategy="switch",
+    )
+    z = M.dispatch(
+        k, [0.0, _twice(M.sin(x), x), _twice(M.cos(x), x)], strategy="switch"
+    )
+    w = M.dispatch(
+        M.int32(M.where(x > 0.5, 0.0, 1.0)),
+        [_twice(M.exp(-x), x), _twice(M.sqrt(x) / (x + 1.0), x)],
+        strategy="switch",
+    )
 
 
 @hawk.kernel
 def _dk_ladder_rewritten(k: hawk.Index, x: hawk.Scalar, y: hawk.Mutable[hawk.Scalar]):
     v = 0.0
     if k == 0:
-        v = M.exp(x) * M.exp(x) + M.exp(x)            # one value, written three times
+        v = M.exp(x) * M.exp(x) + M.exp(x)  # one value, written three times
     elif k == 1:
         v = x * 3.0
     else:
@@ -197,13 +252,20 @@ def test_a_scalar_chain_switch_keeps_its_value_and_its_derivatives():
     for kind in range(3):
         for x in (0.3, 0.7):
             want = [np.exp(x) ** 2 + np.exp(x), 3.0 * x, x][kind]
-            assert evaluate(_dk_ladder_rewritten.sinks, {"k": kind, "x": x})["y"] == pytest.approx(
-                want, rel=1e-14)
-            slope = (evaluate(_dk_ladder_rewritten.sinks, {"k": kind, "x": x + h})["y"]
-                     - evaluate(_dk_ladder_rewritten.sinks, {"k": kind, "x": x - h})["y"]) / (2 * h)
-            rev = evaluate(vjp(_dk_ladder_rewritten.sinks), {"k": kind, "x": x, "bar_y": 1.0})["bar_x"]
+            assert evaluate(_dk_ladder_rewritten.sinks, {"k": kind, "x": x})[
+                "y"
+            ] == pytest.approx(want, rel=1e-14)
+            slope = (
+                evaluate(_dk_ladder_rewritten.sinks, {"k": kind, "x": x + h})["y"]
+                - evaluate(_dk_ladder_rewritten.sinks, {"k": kind, "x": x - h})["y"]
+            ) / (2 * h)
+            rev = evaluate(
+                vjp(_dk_ladder_rewritten.sinks), {"k": kind, "x": x, "bar_y": 1.0}
+            )["bar_x"]
             assert rev == pytest.approx(slope, rel=1e-6)
-            fwd = evaluate(jvp(_dk_ladder_rewritten.sinks), {"k": kind, "x": x, "dot_x": 1.0})["dot_y"]
+            fwd = evaluate(
+                jvp(_dk_ladder_rewritten.sinks), {"k": kind, "x": x, "dot_x": 1.0}
+            )["dot_y"]
             assert fwd == pytest.approx(slope, rel=1e-6)
 
 
@@ -219,14 +281,17 @@ def test_a_ladder_equals_its_explicit_dispatch_on_the_host(tmp_path_factory, cac
     from hawk.artifact import build_bundle
 
     root = tmp_path_factory.mktemp("hawk_ladder_host")
-    bundle = build_bundle([_dk_ladder, _dk_ladder_explicit], root, targets=("host",),
-                          cache_dir=cache_dir)
+    bundle = build_bundle(
+        [_dk_ladder, _dk_ladder_explicit], root, targets=("host",), cache_dir=cache_dir
+    )
     n = 64
     kind, x = _ladder_inputs(n)
     outs = []
     for name in ("_dk_ladder", "_dk_ladder_explicit"):
         planes = {p: np.zeros(n) for p in ("y", "z", "w")}
-        O.run(bundle.directory, name, n, sidecar_of(bundle, name), k=kind, x=x, **planes)
+        O.run(
+            bundle.directory, name, n, sidecar_of(bundle, name), k=kind, x=x, **planes
+        )
         outs.append(planes)
     for p in ("y", "z", "w"):
         np.testing.assert_array_equal(outs[0][p], outs[1][p])
@@ -253,10 +318,18 @@ def test_the_reverse_of_a_ladder_is_scoped_and_matches_a_finite_difference():
         y = v
 
     derived = vjp(ladder.sinks)
-    kernel = SimpleNamespace(name="ladder_vjp", sinks=tuple(derived), walk=_ir.canonical(derived),
-                             gradients=derived.gradients, cotangents=derived.cotangents, next_values=derived.next_values, tangents=derived.tangents)
+    kernel = SimpleNamespace(
+        name="ladder_vjp",
+        sinks=tuple(derived),
+        walk=_ir.canonical(derived),
+        gradients=derived.gradients,
+        cotangents=derived.cotangents,
+        next_values=derived.next_values,
+        tangents=derived.tangents,
+        reads_first=frozenset(_ir.prior_reads(_ir.canonical(derived))),
+    )
     text = emit_source(kernel, targets=("host",)).sources["host"].text
-    assert "aether::math::" not in text[:text.index("switch (")]
+    assert "aether::math::" not in text[: text.index("switch (")]
     h = 1e-6
     for kind in range(3):
         for x in (0.3, 0.7):
@@ -267,22 +340,25 @@ def test_the_reverse_of_a_ladder_is_scoped_and_matches_a_finite_difference():
 
 
 @pytest.mark.gpu
-def test_a_ladder_equals_its_explicit_dispatch_on_the_device(tmp_path_factory, cache_dir):
+def test_a_ladder_equals_its_explicit_dispatch_on_the_device(
+    tmp_path_factory, cache_dir
+):
     import cupy as cp
     from hawk.artifact import build_bundle
 
     root = tmp_path_factory.mktemp("hawk_ladder_cuda")
-    bundle = build_bundle([_dk_ladder, _dk_ladder_explicit], root, targets=("cuda",),
-                          cache_dir=cache_dir)
+    bundle = build_bundle(
+        [_dk_ladder, _dk_ladder_explicit], root, targets=("cuda",), cache_dir=cache_dir
+    )
     n = 256
     kind, x = _ladder_inputs(n)
     outs = []
     for name in ("_dk_ladder", "_dk_ladder_explicit"):
-        plan = hawk.plan(hawk.load(bundle.directory, name), hawk.DeviceKernel, npartitions=1)
+        plan = hawk.plan(
+            hawk.load(bundle.directory, name), hawk.DeviceKernel, npartitions=1
+        )
         planes = {p: cp.zeros(n) for p in ("y", "z", "w")}
         plan.run(k=cp.asarray(kind), x=cp.asarray(x), **planes)
         outs.append({p: v.get() for p, v in planes.items()})
     for p in ("y", "z", "w"):
         np.testing.assert_array_equal(outs[0][p], outs[1][p])
-
-

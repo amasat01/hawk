@@ -23,7 +23,6 @@ import hawk
 from hawk import HawkError, Mutable, Param, Scalar, Terminated, backends
 from hawk.graph import GraphPipeline
 from hawk.runtime import PlaneStore
-from hawk.targets import host_target
 
 N = 13
 X = np.linspace(0.5, 2.5, N)
@@ -80,7 +79,7 @@ class _StandInDevice:
     a door like any other. It is the one door of the graph a row moves to, so a kernel made through it is a kernel made again."""
 
     def __init__(self):
-        host = backends.serving(host_target().id)
+        host = backends.host()
         manifest = next(m for m in backends._roster()[1]["aeries"] if m["name"] == host.name)
         self._backend = backends.Backend(Path(manifest["folder"]), manifest)
         self._door = self._backend.runtime_door()
@@ -395,5 +394,5 @@ def test_a_plan_over_device_arrays_states_the_device_backend_and_one_over_host_a
     on_device = TWICE.bind(x=cupy.asarray(X), y=cupy.zeros(N))
     on_host = TWICE.bind(x=X.copy(), y=np.zeros(N))
     assert on_device.backend != on_host.backend
-    assert on_device.backend in backends.found() and on_host.backend == backends.serving(host_target().id).name
+    assert on_device.backend in backends.found() and on_host.backend == backends.host().name
     assert backends.found()[on_device.backend].serves_a_device()

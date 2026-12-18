@@ -150,7 +150,7 @@ The gradient of a by-value parameter (`Param`) is one number in one order, which
 | `HostKernel` | `LoadedKernel` | what `hawk.load` returns |
 | `hawk.artifact.plugins` | `hawk.load`, `hawk.deploy` | |
 | `hawk._core` (`HostLibrary`, `ArgBlock`, `layout_sizes`, `build_digest`) | `hawk.load`, `hawk.runtime`, the binding | the compiled extension is gone: hawk is pure Python and reaches a backend only through its binding; `import hawk` runs no build-digest or layout check |
-| `hawk._contracts` | none | the layout sizes are the backend's; the two stamps hawk writes are `hawk.artifact.manifest.SCHEMA_VERSION` and `ABI_TAG` |
+| `hawk._contracts` | none | the layout sizes are the backend's; hawk writes no stamps: a stored build is keyed by the library's identity |
 | `build(..., device_arch="sm_90")`, same on `build_bundle`, `emit_source` | `options={"cuda.arch": "sm_90"}` | the keyword is no longer accepted |
 | `build(..., literal_table=True)`, same on `build_bundle`, `emit_source` | `options={"cuda.literal_table": True}` | the keyword is no longer accepted |
 | `build(..., host_profile="native")`, same on `build_bundle` | `options={"host.profile": "native"}` | the keyword is no longer accepted |

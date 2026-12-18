@@ -19,7 +19,8 @@ import pytest
 
 import hawk
 from hawk import Mutable, Table, Vector
-from hawk.artifact import build_key, emit_source
+from _unit_sidecar import build_key
+from hawk.artifact import emit_source
 from hawk.build_settings import BuildSettings, SettingError
 
 BOTH = ("cuda", "host")
@@ -29,7 +30,7 @@ ARCH = "sm_61"
 def _sidecar(entry, *, targets=BOTH, mode="float64", settings=None, arch=ARCH):
     kernel = entry.kernel if hasattr(entry, "kernel") else entry
     kind = {} if getattr(entry, "kind", None) is None else {"kind": entry.kind}
-    side = emit_source(kernel, targets=targets, options={"cuda.arch": arch}, mode=mode, settings=settings, **kind).sidecar
+    side = emit_source(kernel, targets=targets, options={"cuda.arch": arch}, mode=mode, settings=settings, **kind).description
     return side if isinstance(side, dict) else json.loads(side)
 
 

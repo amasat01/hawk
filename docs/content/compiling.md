@@ -86,8 +86,8 @@ library: read nothing from them.
 `hawk.artifact.cache_stats()` returns each library's counters and `hawk.artifact.reset()` empties the cache. Deleting the
 folder does the same.
 
-A unit published to a folder holds a stamp file, `.hawk_stamp` (its name is `hawk.artifact.STAMP_NAME`). It is JSON: the
-unit's digest (`Bundle.digest`) and the digest of each published file, so you can check the files against what hawk
+A unit published to a folder holds a record file, `published.json`. It is JSON: the
+build's key (`Bundle.key`) and the digest of each published file, so you can check the files against what hawk
 published. Building the same unit again into a folder that already holds it leaves the folder alone.
 
 The first build of a kernel logs one line at INFO level on the `hawk` logger, naming the kernel, the target and the cache

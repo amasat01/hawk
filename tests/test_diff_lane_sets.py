@@ -235,7 +235,7 @@ def test_a_derivative_states_the_lanes_of_its_primal_and_nothing_else():
 def test_a_build_takes_a_kind_over_the_same_set_for_a_derivative(tmp_path, cache_dir):
     adjoint = Kernel("square_vjp", vjp(hawk.kernel(_square, kind=SET)))
     built = build(adjoint, tmp_path, targets=("host",), cache_dir=cache_dir, kind=SET)
-    assert built.sidecar["launch"]["index_set"] == {"width": 32}
+    assert built.description["launch"]["index_set"] == {"width": 32}
 
 
 def _kernel_under(kind, tmp_path, cache_dir):

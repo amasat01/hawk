@@ -22,15 +22,14 @@ from types import SimpleNamespace
 import pytest
 
 from hawk import backends
-from hawk.artifact import build_key
+from _unit_sidecar import build_key
 from hawk.errors import HawkError
 
 SUFFIX = "dylib" if sys.platform == "darwin" else "so"
 TPU_ROW = {
     "request": "tpu",
-    "target": "Tpu",
     "about": "a third-party target",
-    "device": False,
+    "cut": "follows",
     "entry": "host",
     "format": "host",
 }
@@ -133,7 +132,7 @@ def test_a_folder_without_a_manifest_is_refused_naming_the_file(tmp_path, search
 
 
 @pytest.mark.parametrize(
-    "drop", ["request", "target", "about", "device", "entry", "format"]
+    "drop", ["request", "about", "cut", "entry", "format"]
 )
 def test_a_target_row_missing_a_member_is_refused_naming_the_folder_and_the_member(
     tmp_path, searched, drop
@@ -243,7 +242,7 @@ def test_a_host_only_search_list_builds_and_refuses_the_device_target_by_name(
     searched(real_folders()["cpu"])
     assert list(backends.targets()) == ["host"]
     bundle = build_bundle([D.axpb], tmp_path / "out", options=None)
-    assert bundle.manifest is not None
+    assert [a.name for a in bundle.artifacts] == ["axpb"]
     with pytest.raises(HawkError, match="target 'cuda' is served by no backend found"):
         build_bundle([D.axpb], tmp_path / "device", targets=("cuda",))
 

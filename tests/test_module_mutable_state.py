@@ -54,7 +54,6 @@ VALUE = "an immutable payload type: a slotless TensorType, never changed"
 BASELINE = {
     "__init__.py": ("_TOP_LEVEL_DOORS",),
     "_bind_checks.py": ("_FORMAT_KIND", "_NP_DTYPE_LITERAL", "_WIRE_SPEC"),
-    "artifact/sidecar.py": ("MUTABLE_DTYPES", "_FIXED_WIRE_DTYPE"),
     "diff/event.py": ("_OPS", "_SIGN"),
     "diff/jump.py": ("_ORDERED",),
     "ext/__init__.py": ("SINK_POLICIES", "_UNBUILT_SINKS"),
@@ -67,13 +66,34 @@ BASELINE = {
     "trace/value.py": ("_INT_RANGE",),
 }
 ALLOWED = {
-    ("graph_builder.py", "_ACTIVE"): "the recorder of the running builder: a context variable, one value per thread or task",
-    ("graph_builder.py", "_HG"): "the runtime the rewritten builder code calls: static methods only, no state of its own",
-    ("graph_builder.py", "_MEMO"): "the compiled code of each builder function, keyed by its code object; a repeat only recompiles",
-    ("frameworks/torch.py", "_TRACED"): "the functions a traced torch call names to the one operator, by a string key (an operator argument cannot be an object): weak references, each operation one atomic call, an entry gone with its function",
-    ("frameworks/cupy.py", "_WRAPPERS"): "one CuPy wrapper per raw stream handle of the process, so a handle is wrapped once: every read and write holds the module lock",
-    ("frameworks/jax.py", "_LIVE"): "the recipes registered with the library in this process, by their key: a recipe must outlive every lowered module that names it, so it is freed at exit and not with an object",
-    ("streams.py", "_SCOPE"): "the stream scope of the running thread: a context variable, one value per thread or task",
+    (
+        "graph_builder.py",
+        "_ACTIVE",
+    ): "the recorder of the running builder: a context variable, one value per thread or task",
+    (
+        "graph_builder.py",
+        "_HG",
+    ): "the runtime the rewritten builder code calls: static methods only, no state of its own",
+    (
+        "graph_builder.py",
+        "_MEMO",
+    ): "the compiled code of each builder function, keyed by its code object; a repeat only recompiles",
+    (
+        "frameworks/torch.py",
+        "_TRACED",
+    ): "the functions a traced torch call names to the one operator, by a string key (an operator argument cannot be an object): weak references, each operation one atomic call, an entry gone with its function",
+    (
+        "frameworks/cupy.py",
+        "_WRAPPERS",
+    ): "one CuPy wrapper per raw stream handle of the process, so a handle is wrapped once: every read and write holds the module lock",
+    (
+        "frameworks/jax.py",
+        "_LIVE",
+    ): "the recipes registered with the library in this process, by their key: a recipe must outlive every lowered module that names it, so it is freed at exit and not with an object",
+    (
+        "streams.py",
+        "_SCOPE",
+    ): "the stream scope of the running thread: a context variable, one value per thread or task",
     ("targets/__init__.py", "TARGETS"): VIEW,
     ("targets/__init__.py", "DEFAULT_TARGETS"): VIEW,
     **{

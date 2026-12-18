@@ -19,7 +19,8 @@ from conftest import sidecar_of
 import hawk
 from hawk import Index, Mutable, Scalar, Sorted, _ir
 from hawk import runtime as rt
-from hawk.artifact import build_bundle, build_key
+from _unit_sidecar import build_key
+from hawk.artifact import build_bundle
 
 SEGMENTS = 5
 

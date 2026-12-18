@@ -72,7 +72,7 @@ def _build(dtype, root, source):
     """``(dtype, bundle of the gradient kernel, the gradient kernel)`` of the loss ``source``, built for the host."""
     loss = Kernel(f"{source.name}_{dtype}", source.sinks, source.planes)
     home = build_bundle([loss], root / "loss", targets=("host",), mode=dtype, options={"host.profile": "native"})
-    grad = Kernel(f"{source.name}_g_{dtype}", vjp(loss, wrt=("W",), primal_unit=home.digest))
+    grad = Kernel(f"{source.name}_g_{dtype}", vjp(loss, wrt=("W",), primal_unit=home.key))
     return dtype, build_bundle([grad], root / "grad", targets=("host",), mode=dtype, options={"host.profile": "native"}), grad
 
 

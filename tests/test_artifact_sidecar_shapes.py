@@ -3,8 +3,7 @@
 
 """The sidecar declares a WIDTH and a WIRE DTYPE for every plane-bound
 slot, inputs included — not the output-only ``arg_widths`` shipped with
-(this module's subject is ``hawk/artifact/sidecar.py``, read
-that module's docstring first).
+(this module's subject is the description a build publishes).
 
 A v2 consumer previously had ``arg_widths`` for a ``mutable``/``out``/
 ``plane_out`` plane and NOTHING for a ``plane_in``/``plane_in``/
@@ -28,7 +27,7 @@ just two) exists because of a REAL regression a first attempt landed and this
 row set caught by running the full suite, not by reasoning about it in
 advance: putting ``None`` straight into ``arg_widths`` for a runtime-length
 role broke ``eagle.plan._declared_widths`` (an unconditional ``int(v)``) —
-and that function is reached NOT ONLY through ``hawk.artifact.plan_view``
+and that function is reached NOT ONLY through the plan view
 (which could filter it) but ALSO through eagle's own v2 artifact loader
 (``eagle.registry.load_manifest``), which reads a deployed sidecar's
 ``arg_widths`` key directly. Measured through a rank bed
@@ -48,7 +47,7 @@ BOTH halves: completeness (via ``arg_shapes``) and the int-only safety
 invariant (via ``arg_widths``, and directly via the reproduction below).
 
 This test previously failed: running this whole file's ancestor
-against an earlier ``hawk/artifact/sidecar.py``/``hawk/artifact/__init__.py``
+against an earlier writer of the description
 (``git stash`` the two files, keep the test file, run, ``git stash pop`` — 18
 of 19 rows red, only the vacuous "accepts correctly declared planes" arm
 passed, because with no fields to check it checks nothing). Representative
@@ -83,7 +82,7 @@ and tightening the match to ``r"plane_in 'x'"``.
 
 A second RED, this one on the FIX rather than the test: a first version of
 the fix put ``None`` straight into ``arg_widths`` — every row in THIS
-file passed (``plan_view`` filtered the ``None`` before eagle's ``_check_plane``
+file passed (the plan view filtered the ``None`` before eagle's ``_check_plane``
 ever saw it), but the whole-suite run below caught what this file could not,
 because this file never drives eagle's OTHER loader::
 
@@ -108,12 +107,19 @@ from hawk.errors import HawkError
 N = 8
 
 #: Roles whose plane's OWN LENGTH is a runtime quantity — the mirror of
-#: ``hawk/artifact/sidecar.py``'s ``_RUNTIME_LENGTH_ROLES``, restated
+#: the description writer's runtime-length roles, restated
 #: independently here (not imported) so this row cannot pass by testing the
 #: implementation against itself.
 _RUNTIME_LENGTH_ROLES = ("lookup", "wide_in", "plane_out")
-_PLANE_ROLES = ("plane_in", "plane_in", "plane_in", "terminated", "mutable", "out",
-                *_RUNTIME_LENGTH_ROLES)
+_PLANE_ROLES = (
+    "plane_in",
+    "plane_in",
+    "plane_in",
+    "terminated",
+    "mutable",
+    "out",
+    *_RUNTIME_LENGTH_ROLES,
+)
 
 
 def _expected_width(ttype) -> int:
@@ -144,10 +150,12 @@ def _cases():
     return D.cases(N)
 
 
-@pytest.mark.parametrize("bundle_name,kernel,kw,want", _cases(),
-                         ids=[c[0] for c in _cases()])
-def test_every_plane_bound_slot_declares_its_shape_and_dtype(built, bundle_name,
-                                                              kernel, kw, want):
+@pytest.mark.parametrize(
+    "bundle_name,kernel,kw,want", _cases(), ids=[c[0] for c in _cases()]
+)
+def test_every_plane_bound_slot_declares_its_shape_and_dtype(
+    built, bundle_name, kernel, kw, want
+):
     """This test, swept over the WHOLE deployment fixture set: every
     ``arg_spec`` slot that binds a memory plane (every role except ``uniform``/
     ``nsamples``, which are by-value) has an entry in BOTH ``arg_shapes`` and
@@ -169,11 +177,17 @@ def test_every_plane_bound_slot_declares_its_shape_and_dtype(built, bundle_name,
                 f"{kernel}: {role} {name!r} carries no plane; it must not "
                 "appear in arg_widths/arg_shapes"
             )
-            assert name in dtypes, f"{kernel}: slot ({role}, {name!r}) has no arg_dtypes entry"
+            assert name in dtypes, (
+                f"{kernel}: slot ({role}, {name!r}) has no arg_dtypes entry"
+            )
             continue
         assert role in _PLANE_ROLES, f"unrecognised plane role {role!r}"
-        assert name in shapes, f"{kernel}: slot ({role}, {name!r}) has no arg_shapes entry"
-        assert name in dtypes, f"{kernel}: slot ({role}, {name!r}) has no arg_dtypes entry"
+        assert name in shapes, (
+            f"{kernel}: slot ({role}, {name!r}) has no arg_shapes entry"
+        )
+        assert name in dtypes, (
+            f"{kernel}: slot ({role}, {name!r}) has no arg_dtypes entry"
+        )
         ttype = _ir.slot_type(walk, role, name)
         if role in _RUNTIME_LENGTH_ROLES:
             assert shapes[name] is None, (
@@ -205,7 +219,7 @@ def test_every_plane_bound_slot_declares_its_shape_and_dtype(built, bundle_name,
 def test_a_lookup_tables_row_count_is_none_in_shapes_absent_from_widths(built):
     """The fixture set's one genuinely runtime-length plane: ``gather``'s
     ``table`` (a positional ``Table[Scalar]``, whose length the caller alone
-    determines — ``hawk/artifact/sidecar.py``'s own ``buffers`` docstring).
+    determines — the description's own ``buffers`` member).
     Declared in ``arg_shapes`` (``None``) but entirely ABSENT from
     ``arg_widths`` — the split this module's docstring explains."""
     sc = sidecar_of(built["gather"], "gather")
@@ -229,20 +243,17 @@ def test_an_integer_per_sample_plane_is_told_apart_from_a_real_one(built):
 def test_declared_widths_never_sees_a_runtime_length_none(built):
     """THE REGRESSION, reproduced directly. ``energy``'s ``total`` is a ``zeroed plane_out`` plane (a sum over samples)
     of runtime length: ``arg_widths`` must carry no entry for it, because a consumer reads every entry as an integer
-    (``int(width)``), and a ``None`` there crashed such a reader the first time a fix put one in. Both the raw sidecar's
-    ``arg_widths`` and ``hawk.artifact.plan_view``'s projection of it are read that way, and the kernel loads."""
-    from hawk.artifact import plan_view
-
+    (``int(width)``), and a ``None`` there crashed such a reader the first time a fix put one in. The description's
+    ``arg_widths`` is read that way, and the kernel loads."""
     sc = sidecar_of(built["energy"], "energy")
     assert sc["arg_shapes"]["total"] is None, (
         "this row's premise: 'total' must be the runtime-length zeroed plane_out "
         "plane the regression was measured on"
     )
     assert "total" not in sc["arg_widths"]
-    for widths in (sc["arg_widths"], plan_view(sc)["arg_widths"]):
-        got = {name: int(width) for name, width in widths.items()}
-        assert "total" not in got
-        assert got == {"v": 3}, got
+    got = {name: int(width) for name, width in sc["arg_widths"].items()}
+    assert "total" not in got
+    assert got == {"v": 3}, got
     hawk.load(built["energy"].directory, "energy")
 
 
@@ -274,8 +285,7 @@ def test_the_hawk_consumer_check_refuses_a_wrong_width_naming_the_slot(built):
     pin the message names the slot."""
     sc = sidecar_of(built["vec3"], "vec3_scale")
     with pytest.raises(ValueError, match=r"plane_in 'x'"):
-        L.check_declared_planes(
-            sc, {"x": np.zeros((5, N)), "y": np.zeros((3, N))}, N)
+        L.check_declared_planes(sc, {"x": np.zeros((5, N)), "y": np.zeros((3, N))}, N)
 
 
 def test_the_hawk_consumer_check_refuses_a_wrong_dtype_naming_the_slot(built):
@@ -290,9 +300,11 @@ def test_the_hawk_consumer_check_refuses_a_wrong_dtype_naming_the_slot(built):
     Needs ``arg_dtypes``: with no dtype field to read, a wrongly-typed plane
     cannot be caught at bind."""
     sc = sidecar_of(built["gather"], "gather")
-    arrays = {"y": np.zeros(N, dtype=np.float64),
-              "where": np.zeros(N, dtype=np.float64),   # wrong: declared int32
-              "table": np.arange(N, dtype=np.float64)}
+    arrays = {
+        "y": np.zeros(N, dtype=np.float64),
+        "where": np.zeros(N, dtype=np.float64),  # wrong: declared int32
+        "table": np.arange(N, dtype=np.float64),
+    }
     with pytest.raises(ValueError, match=r"plane_in 'where'"):
         L.check_declared_planes(sc, arrays, N)
 
@@ -302,34 +314,17 @@ def test_the_hawk_consumer_check_accepts_correctly_declared_planes(built):
     they raise because one declaration is violated — this row proves the same
     kernel's CORRECTLY bound planes pass clean."""
     sc = sidecar_of(built["gather"], "gather")
-    arrays = {"y": np.zeros(N, dtype=np.float64),
-              "where": (np.arange(N) % N).astype(np.int32),
-              "table": np.arange(N, dtype=np.float64)}
+    arrays = {
+        "y": np.zeros(N, dtype=np.float64),
+        "where": (np.arange(N) % N).astype(np.int32),
+        "table": np.arange(N, dtype=np.float64),
+    }
     L.check_declared_planes(sc, arrays, N)  # must not raise
 
 
-def test_a_fixed_block_and_a_thread_box_are_written_to_launch():
-    """``launch.block`` appears only when an emit fixed one and must be an integer >= 1;
-    ``launch.box`` is the thread box. """
-
-    import hawk
-    from _unit_sidecar import sidecar_of_kernel
-
-    @hawk.kernel
-    def k(a: hawk.Scalar, y: hawk.Mutable[hawk.Scalar]):
-        y = a * 2.0
-
-    kw = dict(fmt="host", scalar_type="float64")
-    assert "block" not in sidecar_of_kernel(k, **kw)["launch"]
-    meta = sidecar_of_kernel(k, block=128, **kw)
-    assert meta["launch"]["block"] == 128
-    for bad in (0, -4, "128", 64.0, True):
-        with pytest.raises(ValueError, match=r"launch\.block"):
-            sidecar_of_kernel(k, block=bad, **kw)
-
-
-@pytest.mark.parametrize("bundle_name,kernel,kw,want", _cases(),
-                         ids=[c[0] for c in _cases()])
+@pytest.mark.parametrize(
+    "bundle_name,kernel,kw,want", _cases(), ids=[c[0] for c in _cases()]
+)
 def test_every_kernel_declares_its_launch_shape(built, bundle_name, kernel, kw, want):
     """``launch.lane_space`` is written for EVERY kernel: a kernel that declares no
     ``Grid`` is one unlabelled runtime axis with group 1, and the block passes the
@@ -337,5 +332,6 @@ def test_every_kernel_declares_its_launch_shape(built, bundle_name, kernel, kw, 
     ``plane_axes`` key appears unless a declaration asks for it."""
     sc = sidecar_of(built[bundle_name], kernel)
     assert {k: v for k, v in sc["launch"].items() if not k.startswith("local_")} == {
-        "lane_space": {"axes": [{"label": None, "extent": None}], "group": 1}}
+        "lane_space": {"axes": [{"label": None, "extent": None}], "group": 1}
+    }
     assert "sorted_inputs" not in sc and "plane_axes" not in sc

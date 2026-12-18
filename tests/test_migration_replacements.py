@@ -7,13 +7,13 @@ replacement."""
 
 from __future__ import annotations
 
-import os
 
 import numpy as np
 import pytest
 from _event_models import GRAVITY, fall
 
 import hawk
+from hawk.artifact import read_published
 import hawk.math as hm
 from hawk import HawkError, Int32, Kernel, Mutable, Param, Scalar, Terminated
 from hawk.diff import tape, vjp
@@ -243,7 +243,8 @@ def test_the_refined_tape_has_its_own_name_and_the_old_name_is_refused_with_the_
     assert hawk.load(tmp_path, refined.name) is not None
     with pytest.raises(HawkError, match=r"no built kernel 'horizon_tape' \(built: \['horizon_tape_refine'\]\).*_tape_refine"):
         hawk.load(tmp_path, "horizon_tape")
-    assert os.path.exists(tmp_path / "horizon_tape_refine.json")
+    # the stored build names the unit by the tape's own name (record.md 3.7)
+    assert [a.name for a in read_published(tmp_path).artifacts] == ["horizon_tape_refine"]
 
 
 # j. a derivative kernel reads the primal's input

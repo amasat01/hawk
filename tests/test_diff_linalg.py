@@ -400,7 +400,7 @@ def host(tmp_path_factory, cache_dir):
         kernel = Kernel(f"{primal.name}_{tag}", derived)
         bundle = build_bundle([kernel], pathlib.Path(root) / kernel.name,
                               targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"},
-                              derivative={kernel.name: (primal.name, home.digest)})
+                              derivative={kernel.name: (primal.name, home.key)})
         return kernel, rt.load(bundle.directory, kernel.name, sidecar_of(bundle, kernel.name))
     return build
 

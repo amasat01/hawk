@@ -121,6 +121,7 @@ def _select(cond, on_true, on_false, ttype):
     """``cond ? on_true : on_false`` of type ``ttype``."""
     return _ir.make_node("Select", ttype, [cond, on_true, on_false])
 
+
 #: Samples per case. Small because every case is also evaluated sample by sample
 #: by the scratch interpreter; seven is enough that a body reading a fixed column
 #: cannot coincide with the right answer anywhere but that column.
@@ -142,8 +143,15 @@ FANOUTS = (1, 2)
 # --------------------------------------------------------------------------- #
 # Which kinds are rank-collapsing — computed from ops.py, never listed by hand.
 # --------------------------------------------------------------------------- #
-_PROBE_TYPES = (S, V3, _ir.TensorType((4,), "f64", "quaternion"), M22, M33,
-                _ir.TensorType((3, 2), "f64"), _ir.TensorType((), "bool"))
+_PROBE_TYPES = (
+    S,
+    V3,
+    _ir.TensorType((4,), "f64", "quaternion"),
+    M22,
+    M33,
+    _ir.TensorType((3, 2), "f64"),
+    _ir.TensorType((), "bool"),
+)
 _PROBE_LITERALS = (None, 0, (3,))
 
 #: ``at`` is excluded from the probe's answer, and the exclusion is CHECKED
@@ -168,13 +176,17 @@ def collapsing_kinds() -> frozenset:
         for arity in (1, 2, 3):
             for operands in itertools.product(_PROBE_TYPES, repeat=arity):
                 for literal in _PROBE_LITERALS:
-                    leaves = [_leaf("vocab_read", _ROLE[len(t.shape)], f"p{i}", t, scratch)
-                              for i, t in enumerate(operands)]
+                    leaves = [
+                        _leaf("vocab_read", _ROLE[len(t.shape)], f"p{i}", t, scratch)
+                        for i, t in enumerate(operands)
+                    ]
                     try:
                         node = mk(kind, leaves, literal)
                     except Exception:
                         continue
-                    if len(_ir.type_of(node).shape) < max(len(t.shape) for t in operands):
+                    if len(_ir.type_of(node).shape) < max(
+                        len(t.shape) for t in operands
+                    ):
                         found.add(kind)
     return frozenset(found) - _INDEX_TAKING
 
@@ -184,9 +196,18 @@ def collapsing_kinds() -> frozenset:
 # --------------------------------------------------------------------------- #
 #: ``(kind, rank)`` groups, one emitted kernel each. The rank axis carries the
 #: ranks the kind's own type rule admits for the operand under test.
-GROUPS = (("norm", 1), ("dot", 1), ("sum", 1), ("sum", 2),
-          ("component", 1), ("mv", 1), ("mv", 2),
-          ("lstsq", 2), ("lstsq_gram_solve", 2), ("lstsq_info", 2))
+GROUPS = (
+    ("norm", 1),
+    ("dot", 1),
+    ("sum", 1),
+    ("sum", 2),
+    ("component", 1),
+    ("mv", 1),
+    ("mv", 2),
+    ("lstsq", 2),
+    ("lstsq_gram_solve", 2),
+    ("lstsq_info", 2),
+)
 
 
 def _ttype(kind: str, rank: int) -> _ir.TensorType:
@@ -224,11 +245,16 @@ def _collapse(kind: str, operand, tag: str) -> tuple:
     if kind == "dot":
         other = _leaf("vocab_read", "plane_in", f"{tag}_c", V3)
         return mk("dot", (operand, other)), (other,)
-    if kind in ("lstsq", "lstsq_gram_solve"):         # the matrix J is under test; the right-hand side is a vector leaf
+    if kind in (
+        "lstsq",
+        "lstsq_gram_solve",
+    ):  # the matrix J is under test; the right-hand side is a vector leaf
         other = _leaf("vocab_read", "plane_in", f"{tag}_c", V3)
         return mk(kind, (operand, other)), (other,)
     if kind == "lstsq_info":
-        return mk("cast", (mk("lstsq_info", (operand,)),), "f64"), ()      # the harness compares floating outputs
+        return mk(
+            "cast", (mk("lstsq_info", (operand,)),), "f64"
+        ), ()  # the harness compares floating outputs
     # mv: the operand under test is the MATRIX on the rank-2 arm and the VECTOR
     # on the rank-1 arm, so both of a rank-changing binary's sides are covered.
     if len(_ir.type_of(operand).shape) == 2:
@@ -258,9 +284,14 @@ def _group_sinks(kind: str, rank: int) -> tuple:
             # the same leaf, which is what used to buy it a materialisation.
             echo = f"echo_{tag}"
             sinks.append(_assign(echo, under_test, _ir.type_of(under_test)))
-        cases.append({"id": f"{kind}/rank{rank}/{form}/fanout{fanout}",
-                      "out": out, "echo": echo,
-                      "leaves": tuple(leaves) + tuple(extra)})
+        cases.append(
+            {
+                "id": f"{kind}/rank{rank}/{form}/fanout{fanout}",
+                "out": out,
+                "echo": echo,
+                "leaves": tuple(leaves) + tuple(extra),
+            }
+        )
     return tuple(sinks), tuple(cases)
 
 
@@ -276,10 +307,18 @@ def _vjp_group() -> tuple:
     m = _leaf("vocab_read", "plane_in", "vjpk_m", M22)
     primal = (_assign("vjpk_W", mk("mul", (k, m)), M22),)
     return vjp(primal), (
-        {"id": "vjp/scalar_times_rank2", "out": "bar_vjpk_k", "echo": None,
-         "leaves": (k, m, _leaf("vocab_read", "plane_in", "bar_vjpk_W", M22))},
-        {"id": "vjp/scalar_times_rank2/matrix_adjoint", "out": "bar_vjpk_m",
-         "echo": None, "leaves": ()},
+        {
+            "id": "vjp/scalar_times_rank2",
+            "out": "bar_vjpk_k",
+            "echo": None,
+            "leaves": (k, m, _leaf("vocab_read", "plane_in", "bar_vjpk_W", M22)),
+        },
+        {
+            "id": "vjp/scalar_times_rank2/matrix_adjoint",
+            "out": "bar_vjpk_m",
+            "echo": None,
+            "leaves": (),
+        },
     )
 
 
@@ -316,9 +355,11 @@ def _inputs(cases) -> dict:
         for leaf in case["leaves"]:
             if leaf.field_text("name") in bound:
                 continue
-            bound[leaf.field_text("name")] = (float(_plane(leaf.field_text("name"), _ir.type_of(leaf), 1)[0]) + 0.37
-                                if leaf.field_text("role") == "uniform"
-                                else _plane(leaf.field_text("name"), _ir.type_of(leaf), N))
+            bound[leaf.field_text("name")] = (
+                float(_plane(leaf.field_text("name"), _ir.type_of(leaf), 1)[0]) + 0.37
+                if leaf.field_text("role") == "uniform"
+                else _plane(leaf.field_text("name"), _ir.type_of(leaf), N)
+            )
     return bound
 
 
@@ -340,7 +381,9 @@ def _expected(sinks, cases, bound: dict) -> list:
         env = {}
         for case in cases:
             for leaf in case["leaves"]:
-                env[leaf.field_text("name")] = _column(bound[leaf.field_text("name")], _ir.type_of(leaf), i)
+                env[leaf.field_text("name")] = _column(
+                    bound[leaf.field_text("name")], _ir.type_of(leaf), i
+                )
         out.append(evaluate(sinks, env))
     return out
 
@@ -358,7 +401,17 @@ class _Built:
 
         self.cases = cases
         self.sinks = sinks
-        kernel = SimpleNamespace(name=name, sinks=sinks, walk=_ir.canonical(sinks), gradients={}, cotangents={}, next_values={}, tangents={})
+        walk = _ir.canonical(sinks)
+        kernel = SimpleNamespace(
+            name=name,
+            sinks=sinks,
+            walk=walk,
+            gradients={},
+            cotangents={},
+            next_values={},
+            tangents={},
+            reads_first=frozenset(_ir.prior_reads(walk)),
+        )
         build(kernel, directory, targets=("host",), cache_dir=cache_dir)
         loaded = O.load(directory, name)
         self.bound = _inputs(cases)
@@ -382,16 +435,19 @@ class _Builder:
     def __getitem__(self, group: str) -> _Built:
         if group not in self._made:
             sinks, cases = CORPUS[group]
-            self._made[group] = _Built(group, sinks, cases,
-                                       self.root / group, self.cache)
+            self._made[group] = _Built(
+                group, sinks, cases, self.root / group, self.cache
+            )
         return self._made[group]
 
 
 @pytest.fixture(scope="module")
 def built(tmp_path_factory) -> _Builder:
     """Every group, emitted, compiled and run once — on first use."""
-    return _Builder(tmp_path_factory.mktemp("hawk_subscript"),
-                    str(tmp_path_factory.mktemp("hawk_subscript_cache")))
+    return _Builder(
+        tmp_path_factory.mktemp("hawk_subscript"),
+        str(tmp_path_factory.mktemp("hawk_subscript_cache")),
+    )
 
 
 def _ids() -> list:
@@ -414,7 +470,9 @@ def test_every_sample_gets_its_own_reduction(built, group, case):
     for i in range(N):
         want = np.asarray(b.expected[i][case["out"]], dtype=float)
         mine = got[i] if got.ndim == 1 else got[:, i].reshape(want.shape)
-        tol = 1e-6 if case["id"].startswith("lstsq") else 1e-12      # a solve on a random 3x3 loses digits; a whole-plane fold is O(1) off
+        tol = (
+            1e-6 if case["id"].startswith("lstsq") else 1e-12
+        )  # a solve on a random 3x3 loses digits; a whole-plane fold is O(1) off
         assert np.allclose(mine, want, rtol=tol, atol=tol), (
             f"{case['id']} sample {i}: the host path gave {mine!r}, the "
             f"interpreter gives {want!r}. A rank>=1 operand folded at aether's "
@@ -433,17 +491,18 @@ def test_the_corpus_covers_every_rank_collapsing_kind():
     assert not missing, (
         "these op kinds collapse rank and no case in this row exercises them: "
         f"{missing}. Every rank>=1 operand of a collapsing op must be read at "
-        "the body's own sample, so each such kind needs a group above")
+        "the body's own sample, so each such kind needs a group above"
+    )
 
 
 def test_the_corpus_enumerates_both_fanouts_and_all_four_forms():
     """The corpus cannot quietly shrink: the cross product is asserted whole."""
     for kind, rank in GROUPS:
         _sinks, cases = CORPUS[f"{kind}{rank}"]
-        want = {f"{kind}/rank{rank}/{f}/fanout{n}"
-                for f in FORMS for n in FANOUTS}
+        want = {f"{kind}/rank{rank}/{f}/fanout{n}" for f in FORMS for n in FANOUTS}
         assert {c["id"] for c in cases} == want, (
-            f"{kind}/rank{rank} no longer enumerates every (form, fan-out) pair")
+            f"{kind}/rank{rank} no longer enumerates every (form, fan-out) pair"
+        )
 
 
 def _wide_kernel(width: int, *, whole_use: bool = False) -> tuple:
@@ -456,10 +515,13 @@ def _wide_kernel(width: int, *, whole_use: bool = False) -> tuple:
         return mk("component", (p,), k)
 
     a = _select(mk("gt", (x, mk("sub", (x, x)))), mk("mul", (c(3), x)), c(width - 1), S)
-    b = _select(mk("lt", (x, c(0))), mk("add", (c(1), c(2))), mk("mul", (c(3), c(width // 2))), S)
+    b = _select(
+        mk("lt", (x, c(0))),
+        mk("add", (c(1), c(2))),
+        mk("mul", (c(3), c(width // 2))),
+        S,
+    )
     sinks = [_assign("out_a", a, S), _assign("out_b", b, S)]
     if whole_use:
         sinks.append(_assign("echo", p, _ir.type_of(p)))
     return tuple(sinks)
-
-

@@ -21,7 +21,6 @@ A switch ``if x < t`` passes ``K(x - t) * ybar * (a - b)`` to ``t`` (Epanechniko
 
 from __future__ import annotations
 
-import json
 import math
 
 import numpy as np
@@ -32,6 +31,7 @@ from hawk import HawkError, Kernel, Mutable, Param, Scalar, Terminated, Vector, 
 from hawk.diff import jvp, vjp
 from hawk.math import floor, land, lor, real, tanh, where
 from hawk import _ir
+from _oracle import sidecar_at
 
 H = 0.04
 LOOP, STEP = 4, 0.25
@@ -47,7 +47,7 @@ def K(d, h=H):
 def F(z, h=H):
     """The CDF of ``K``: the smoothed step."""
     u = np.clip(z / (math.sqrt(5.0) * h), -1.0, 1.0)
-    return 0.5 + 0.75 * u - 0.25 * u ** 3
+    return 0.5 + 0.75 * u - 0.25 * u**3
 
 
 # --------------------------------------------------------------------------- #
@@ -120,8 +120,9 @@ def k_vec(x: Vector[3], t: Param, y: Mutable[Vector[3]]):
 
 
 @kernel(jump=H)
-def k_three(x: Scalar, t: Param, y1: Mutable[Scalar], y2: Mutable[Scalar],
-            y3: Mutable[Scalar]):
+def k_three(
+    x: Scalar, t: Param, y1: Mutable[Scalar], y2: Mutable[Scalar], y3: Mutable[Scalar]
+):
     if x < t:
         y1, y2, y3 = A, 2.0 * A, 3.0 * A
     else:
@@ -183,12 +184,15 @@ THETA = hawk.Table["edge":N_IN, "basis":NB]
 
 def _spline(xe, theta, e):
     """One edge's spline (a plain helper: its comprehensions run at trace time)."""
-    level = [where(land(xe >= KN[i], xe < KN[i + 1]), 1.0, 0.0)
-             for i in range(len(KN) - 1)]
+    level = [
+        where(land(xe >= KN[i], xe < KN[i + 1]), 1.0, 0.0) for i in range(len(KN) - 1)
+    ]
     for d in range(1, KO + 1):
-        level = [((xe - KN[i]) / (KN[i + d] - KN[i])) * level[i]
-                 + ((KN[i + d + 1] - xe) / (KN[i + d] - KN[i])) * level[i + 1]
-                 for i in range(len(level) - 1)]
+        level = [
+            ((xe - KN[i]) / (KN[i + d] - KN[i])) * level[i]
+            + ((KN[i + d + 1] - xe) / (KN[i + d] - KN[i])) * level[i + 1]
+            for i in range(len(level) - 1)
+        ]
     spline = level[0] * theta.at(edge=e, basis=0)
     for b in range(1, NB):
         spline = spline + level[b] * theta.at(edge=e, basis=b)
@@ -196,8 +200,7 @@ def _spline(xe, theta, e):
 
 
 @kernel(jump=0.02)
-def k_spline(x: Vector[N_IN], theta: THETA, g: Param,
-          y: Mutable[Scalar]):
+def k_spline(x: Vector[N_IN], theta: THETA, g: Param, y: Mutable[Scalar]):
     total = 0.0
     for e in range(N_IN):
         total = total + tanh(_spline(x[e] * g, theta, e))
@@ -210,16 +213,24 @@ def spline_dual(x, theta, g, h=0.02):
     tot, dtot = 0.0, 0.0
     for e in range(N_IN):
         xe, dxe = x[e] * g, x[e]
-        lev = [(((xe >= KN[i]) & (xe < KN[i + 1])) * 1.0, 0.0 * xe)
-               for i in range(len(KN) - 1)]
+        lev = [
+            (((xe >= KN[i]) & (xe < KN[i + 1])) * 1.0, 0.0 * xe)
+            for i in range(len(KN) - 1)
+        ]
         for d in range(1, KO + 1):
             nxt = []
             for i in range(len(lev) - 1):
                 den = KN[i + d] - KN[i]
                 lo, hi = (xe - KN[i]) / den, (KN[i + d + 1] - xe) / den
-                nxt.append((lo * lev[i][0] + hi * lev[i + 1][0],
-                            dxe / den * lev[i][0] + lo * lev[i][1]
-                            - dxe / den * lev[i + 1][0] + hi * lev[i + 1][1]))
+                nxt.append(
+                    (
+                        lo * lev[i][0] + hi * lev[i + 1][0],
+                        dxe / den * lev[i][0]
+                        + lo * lev[i][1]
+                        - dxe / den * lev[i + 1][0]
+                        + hi * lev[i + 1][1],
+                    )
+                )
             lev = nxt
         s = sum(lev[b][0] * theta[e * NB + b] for b in range(NB))
         ds = sum(lev[b][1] * theta[e * NB + b] for b in range(NB))
@@ -234,16 +245,18 @@ def spline_flips(x, theta, g, h=0.02):
     comparison forced (the other indicator comparisons keep their outcome)."""
     _, total = spline_dual(x, theta, g, h)
     for e in range(N_IN):
-        xe, th = x[e] * g, theta[e * NB:(e + 1) * NB]
+        xe, th = x[e] * g, theta[e * NB : (e + 1) * NB]
         ge = [xe >= KN[i] for i in range(len(KN) - 1)]
         lt = [xe < KN[i + 1] for i in range(len(KN) - 1)]
 
         def loss(ge_, lt_):
             level = [(a & b) * 1.0 for a, b in zip(ge_, lt_)]
             for d in range(1, KO + 1):
-                level = [((xe - KN[i]) / (KN[i + d] - KN[i])) * level[i]
-                         + ((KN[i + d + 1] - xe) / (KN[i + d] - KN[i])) * level[i + 1]
-                         for i in range(len(level) - 1)]
+                level = [
+                    ((xe - KN[i]) / (KN[i + d] - KN[i])) * level[i]
+                    + ((KN[i + d + 1] - xe) / (KN[i + d] - KN[i])) * level[i + 1]
+                    for i in range(len(level) - 1)
+                ]
             return np.tanh(sum(level[b] * th[b] for b in range(NB)))
 
         on, off = np.ones_like(xe, dtype=bool), np.zeros_like(xe, dtype=bool)
@@ -279,8 +292,12 @@ def rig(tmp_path_factory, cache_dir):
             d = root / f"{primal.name}_{direction}_{'_'.join(wrt)}"
             d.mkdir(exist_ok=True)
             derive = vjp if direction == "vjp" else jvp
-            hawk.build([primal, Kernel("g", derive(primal, wrt=wrt))], d,
-                       targets=("host",), cache_dir=cache_dir)
+            hawk.build(
+                [primal, Kernel("g", derive(primal, wrt=wrt))],
+                d,
+                targets=("host",),
+                cache_dir=cache_dir,
+            )
             built[key] = d
         return built[key]
 
@@ -289,8 +306,10 @@ def rig(tmp_path_factory, cache_dir):
         d = unit(primal, "vjp", wrt)
         n = np.shape(next(iter(seeds.values())))[-1]
         bars = {f"bar_{w}": np.zeros(n) for w in wrt}
-        arrs = {k: (float(v) if np.ndim(v) == 0 else np.asarray(v, dtype=float))
-                for k, v in inputs.items()}
+        arrs = {
+            k: (float(v) if np.ndim(v) == 0 else np.asarray(v, dtype=float))
+            for k, v in inputs.items()
+        }
         kernel = hawk.load(d, "g")
         arrs = _declared(kernel, arrs)
         hawk.run(kernel, **seeds, **bars, **arrs)
@@ -300,24 +319,36 @@ def rig(tmp_path_factory, cache_dir):
         d = unit(primal, "jvp", wrt)
         n = next(np.shape(v)[-1] for v in dots.values() if np.ndim(v))
         res = {f"dot_{o}": np.zeros(n) for o in out}
-        arrs = {k: (float(v) if np.ndim(v) == 0 else np.asarray(v, dtype=float))
-                for k, v in inputs.items()}
-        tans = {f"dot_{k}": (float(v) if np.ndim(v) == 0 else np.asarray(v, dtype=float))
-                for k, v in dots.items()}
+        arrs = {
+            k: (float(v) if np.ndim(v) == 0 else np.asarray(v, dtype=float))
+            for k, v in inputs.items()
+        }
+        tans = {
+            f"dot_{k}": (float(v) if np.ndim(v) == 0 else np.asarray(v, dtype=float))
+            for k, v in dots.items()
+        }
         kernel = hawk.load(d, "g")
         hawk.run(kernel, **tans, **res, **_declared(kernel, arrs))
         return {o: res[f"dot_{o}"] for o in out}
 
     def sidecar(primal, direction, wrt):
         d = unit(primal, direction, wrt)
-        return json.loads((d / "g.json").read_text())
+        return sidecar_at(d, "g")
 
     def text(primal, direction, wrt):
         return (unit(primal, direction, wrt) / "g.cpp").read_text()
 
-    return type("Rig", (), {"grad": staticmethod(grad), "tangent": staticmethod(tangent),
-                            "sidecar": staticmethod(sidecar), "text": staticmethod(text),
-                            "unit": staticmethod(unit)})
+    return type(
+        "Rig",
+        (),
+        {
+            "grad": staticmethod(grad),
+            "tangent": staticmethod(tangent),
+            "sidecar": staticmethod(sidecar),
+            "text": staticmethod(text),
+            "unit": staticmethod(unit),
+        },
+    )
 
 
 def _data(n, seed):
@@ -339,8 +370,12 @@ def _rel(got, want):
 # -- the oracle
 # --------------------------------------------------------------------------- #
 #: comparison -> (primal, numpy predicate, sign of bar_t per K*ybar*(a-b))
-_TABLE = {"lt": (k_lt, np.less, 1.0), "le": (k_le, np.less_equal, 1.0),
-          "gt": (k_gt, np.greater, -1.0), "ge": (k_ge, np.greater_equal, -1.0)}
+_TABLE = {
+    "lt": (k_lt, np.less, 1.0),
+    "le": (k_le, np.less_equal, 1.0),
+    "gt": (k_gt, np.greater, -1.0),
+    "ge": (k_ge, np.greater_equal, -1.0),
+}
 
 
 @pytest.mark.parametrize("seed", range(5))
@@ -358,7 +393,7 @@ def test_bar_t_is_the_kernel_weighted_jump(rig, op, n, seed):
     off = rig.grad(k_lt_off, ("t", "a", "b"), {"bar_y": ybar}, x=x, t=T, a=A, b=B)
     if op == "lt":
         assert np.array_equal(g["a"], off["a"]) and np.array_equal(g["b"], off["b"])
-        assert not off["t"].any()        # jump-off: a switch has derivative zero
+        assert not off["t"].any()  # jump-off: a switch has derivative zero
     else:
         assert np.array_equal(g["a"], np.where(pred(x, T), ybar, 0.0))
         assert np.array_equal(g["b"], np.where(pred(x, T), 0.0, ybar))
@@ -369,7 +404,7 @@ def test_bar_t_matches_the_smoothed_loss_difference(rig):
     x = _data(n, 7)
     ystar = np.where(x < TSTAR, A, B)
 
-    def loss(t):                     # L_h(t): the switch replaced by its CDF
+    def loss(t):  # L_h(t): the switch replaced by its CDF
         y = B + (A - B) * F(t - x)
         return np.mean((y - ystar) ** 2)
 
@@ -385,8 +420,12 @@ def test_plain_descent_finds_the_switch(rig):
     x = _data(n, 11)
     for _ in range(200):
         y = np.where(x < t, A, B)
-        t -= 0.1 * rig.grad(k_lt, ("t",), {"bar_y": _ybar(y, x, n)},
-                            x=x, t=t, a=A, b=B)["t"].sum()
+        t -= (
+            0.1
+            * rig.grad(k_lt, ("t",), {"bar_y": _ybar(y, x, n)}, x=x, t=t, a=A, b=B)[
+                "t"
+            ].sum()
+        )
     assert abs(t - TSTAR) < 0.02
 
 
@@ -395,20 +434,25 @@ def test_and_or_nested_and_vector_conditions(rig, seed):
     n = 512
     rng = np.random.default_rng(100 + seed)
     x = rng.uniform(-1, 1, n)
-    t = x + rng.uniform(-0.1, 0.1, n)            # most samples near the switch
+    t = x + rng.uniform(-0.1, 0.1, n)  # most samples near the switch
     u, v = rng.uniform(-1, 1, n), rng.uniform(-1, 1, n)
     ybar = rng.normal(size=n)
-    jumped = (A * x - B * t) * K(x - t)            # (a - b) K, a = A x, b = B t
+    jumped = (A * x - B * t) * K(x - t)  # (a - b) K, a = A x, b = B t
     g = rig.grad(k_and, ("t",), {"bar_y": ybar}, x=x, t=t, u=u, v=v)["t"]
     plain = np.where((x < t) & (u < v), 0.0, B * ybar)
-    np.testing.assert_allclose(g, plain + ybar * jumped * (u < v), rtol=1e-12, atol=1e-15)
+    np.testing.assert_allclose(
+        g, plain + ybar * jumped * (u < v), rtol=1e-12, atol=1e-15
+    )
     g = rig.grad(k_or, ("t",), {"bar_y": ybar}, x=x, t=t, u=u, v=v)["t"]
     plain = np.where((x < t) | (u < v), 0.0, B * ybar)
-    np.testing.assert_allclose(g, plain + ybar * jumped * (u >= v), rtol=1e-12, atol=1e-15)
+    np.testing.assert_allclose(
+        g, plain + ybar * jumped * (u >= v), rtol=1e-12, atol=1e-15
+    )
     tp = 0.1
     g = rig.grad(k_nested, ("t",), {"bar_y": ybar}, x=x, t=tp, u=u, v=v)["t"]
-    np.testing.assert_allclose(g, (u < v) * ybar * (A - B) * K(x - tp),
-                               rtol=1e-12, atol=1e-300)
+    np.testing.assert_allclose(
+        g, (u < v) * ybar * (A - B) * K(x - tp), rtol=1e-12, atol=1e-300
+    )
     xv = rng.uniform(-0.2, 0.2, (3, n))
     yb = rng.normal(size=(3, n))
     g = rig.grad(k_vec, ("t",), {"bar_y": yb}, x=xv, t=0.05)["t"]
@@ -422,13 +466,14 @@ def test_jvp_is_the_transpose_of_vjp(rig, primal, seed):
     n = 512
     rng = np.random.default_rng(200 + seed)
     x = rng.uniform(-1, 1, n)
-    t = x + rng.uniform(-0.1, 0.1, n)            # most samples near the switch
+    t = x + rng.uniform(-0.1, 0.1, n)  # most samples near the switch
     u, v = rng.uniform(-1, 1, n), rng.uniform(-1, 1, n)
     ybar = rng.normal(size=n)
     dx, dt = rng.normal(size=n), rng.normal(size=n)
     g = rig.grad(primal, ("x", "t"), {"bar_y": ybar}, x=x, t=t, u=u, v=v)
-    dy = rig.tangent(primal, ("x", "t"), {"x": dx, "t": dt}, ("y",),
-                     x=x, t=t, u=u, v=v)["y"]
+    dy = rig.tangent(
+        primal, ("x", "t"), {"x": dx, "t": dt}, ("y",), x=x, t=t, u=u, v=v
+    )["y"]
     lhs, rhs = ybar * dy, g["x"] * dx + g["t"] * dt
     scale = np.abs(ybar * dy).sum() + np.abs(rhs).sum()
     assert np.all(np.abs(lhs - rhs) <= 1e-10 * (np.abs(lhs) + np.abs(rhs)) + 1e-300)
@@ -463,8 +508,9 @@ def test_a_switch_in_a_loop_body_gets_its_jump(rig, primal, seed):
     np.testing.assert_allclose(gx["x"], -want, rtol=1e-12, atol=1e-14)
     dx = rng.normal(size=n)
     dy = rig.tangent(primal, ("x", "t"), {"x": dx, "t": 0.7}, ("y",), x=x, t=T)["y"]
-    np.testing.assert_allclose(ybar * dy, gx["x"] * dx + gx["t"] * 0.7, rtol=1e-10,
-                               atol=1e-13)
+    np.testing.assert_allclose(
+        ybar * dy, gx["x"] * dx + gx["t"] * 0.7, rtol=1e-10, atol=1e-13
+    )
 
 
 def test_a_loop_switch_matches_the_smoothed_loss_difference(rig):
@@ -481,8 +527,9 @@ def test_a_loop_switch_matches_the_smoothed_loss_difference(rig):
     # derivative (four switches per sample: the staircase residual's own bias
     # is about 3% here, against about 1% for one switch)
     y = (B + (A - B) * F(T - xs)).sum(0)
-    g = rig.grad(k_loop_carried, ("t",), {"bar_y": 2.0 * (y - ystar) / n},
-                 x=x, t=T)["t"]
+    g = rig.grad(k_loop_carried, ("t",), {"bar_y": 2.0 * (y - ystar) / n}, x=x, t=T)[
+        "t"
+    ]
     fd = (loss(T + 1e-5) - loss(T - 1e-5)) / 2e-5
     assert _rel(g.sum(), fd) < 0.02
 
@@ -547,13 +594,15 @@ def _sd(d):
 def _auto(rig, primal, wrt, **inputs):
     """``(gradients, cells)`` of one host run of ``primal``'s auto vjp."""
     d = rig.unit(primal, "vjp", wrt)
-    side = json.loads((d / "g.json").read_text())
+    side = sidecar_at(d, "g")
     seeds = {k: inputs.pop(k) for k in list(inputs) if k.startswith("bar_")}
     n = np.shape(next(iter(seeds.values())))[-1]
     bars = {f"bar_{w}": np.zeros(n) for w in wrt}
     cells = {c: np.zeros(1) for c in side["cells"] if c.startswith("jump_")}
-    arrs = {k: (float(v) if np.ndim(v) == 0 else np.asarray(v, dtype=float))
-            for k, v in inputs.items()}
+    arrs = {
+        k: (float(v) if np.ndim(v) == 0 else np.asarray(v, dtype=float))
+        for k, v in inputs.items()
+    }
     hawk.run(hawk.load(d, "g"), **seeds, **bars, **arrs, **cells)
     return {w: bars[f"bar_{w}"] for w in wrt}, {c: v[0] for c, v in cells.items()}
 
@@ -564,8 +613,12 @@ def test_auto_is_two_stages_and_its_sidecar_says_so(rig):
     assert side["stages"][0]["cells_out"] == ["jump_sd0_0", "jump_sd0_1", "jump_sd0_2"]
     assert side["stages"][1]["cells_out"] == ["jump_near0", "jump_h0"]
     jump = side["derivative"]["jump"]
-    assert (jump["rule"], jump["h"], jump["constant"], jump["param"]) == \
-        ("spread_v1", None, SPREAD, None)
+    assert (jump["rule"], jump["h"], jump["constant"], jump["param"]) == (
+        "spread_v1",
+        None,
+        SPREAD,
+        None,
+    )
 
 
 @pytest.mark.parametrize("seed", range(3))
@@ -577,8 +630,9 @@ def test_auto_width_is_the_batch_spread_and_the_oracle_holds(rig, n, seed):
     h = SPREAD * _sd(x - T)
     assert _rel(cells["jump_h0"], h) <= 1e-12
     assert cells["jump_sd0_2"] == n
-    np.testing.assert_allclose(g["t"], ybar * (A - B) * K(x - T, h), rtol=1e-12,
-                               atol=1e-300)
+    np.testing.assert_allclose(
+        g["t"], ybar * (A - B) * K(x - T, h), rtol=1e-12, atol=1e-300
+    )
     assert np.array_equal(g["a"], np.where(x < T, ybar, 0.0))
 
 
@@ -591,22 +645,27 @@ def test_auto_pools_a_vector_comparison_into_one_width(rig):
     h = SPREAD * _sd((x - 0.05).ravel())
     assert sorted(c for c in cells if c.startswith("jump_h")) == ["jump_h0"]
     assert _rel(cells["jump_h0"], h) <= 1e-12 and cells["jump_sd0_2"] == 3 * n
-    np.testing.assert_allclose(g["t"], (yb * (A + B) * K(x - 0.05, h)).sum(0),
-                               rtol=1e-12, atol=1e-15)
+    np.testing.assert_allclose(
+        g["t"], (yb * (A + B) * K(x - 0.05, h)).sum(0), rtol=1e-12, atol=1e-15
+    )
 
 
 def test_auto_digest_is_batch_independent(rig):
     d = rig.unit(k_auto, "vjp", ("t",))
-    digest = json.loads((d / "g.json").read_text())["digest"]
+    digest = sidecar_at(d, "g")["digest"]
     for n, seed in ((300, 1), (5000, 2)):
         x = _data(n, seed)
         ybar = _ybar(np.where(x < T, A, B), x, n)
         g, cells = _auto(rig, k_auto, ("t",), bar_y=ybar, x=x, t=T, a=A, b=B)
-        np.testing.assert_allclose(g["t"], ybar * (A - B) * K(x - T, SPREAD * _sd(x - T)),
-                                   rtol=1e-12, atol=1e-300)
-    assert json.loads((d / "g.json").read_text())["digest"] == digest
-    again = rig.unit(k_auto, "vjp", ("t",))           # the same unit, whatever the batch
-    assert json.loads((again / "g.json").read_text())["digest"] == digest
+        np.testing.assert_allclose(
+            g["t"],
+            ybar * (A - B) * K(x - T, SPREAD * _sd(x - T)),
+            rtol=1e-12,
+            atol=1e-300,
+        )
+    assert sidecar_at(d, "g")["digest"] == digest
+    again = rig.unit(k_auto, "vjp", ("t",))  # the same unit, whatever the batch
+    assert sidecar_at(again, "g")["digest"] == digest
 
 
 class _Adam:
@@ -617,8 +676,11 @@ class _Adam:
         self.k += 1
         self.m = 0.9 * self.m + 0.1 * g
         self.v = 0.999 * self.v + 0.001 * g * g
-        return self.lr * (self.m / (1 - 0.9 ** self.k)) / (
-            math.sqrt(self.v / (1 - 0.999 ** self.k)) + 1e-8)
+        return (
+            self.lr
+            * (self.m / (1 - 0.9**self.k))
+            / (math.sqrt(self.v / (1 - 0.999**self.k)) + 1e-8)
+        )
 
 
 @pytest.mark.parametrize("seed", range(3))
@@ -628,7 +690,7 @@ def test_auto_trains_the_switch_on_concentrated_data(rig, seed):
     r = np.random.default_rng(seed)
     x = 2 * r.beta(2, 5, n) - 1
     f = np.where(x < ts, A, B)
-    y = f + 0.02 * np.sqrt(np.mean(f ** 2)) * r.standard_normal(n)
+    y = f + 0.02 * np.sqrt(np.mean(f**2)) * r.standard_normal(n)
     t, a, b = -0.4, 0.0, 0.0
     opt = {k: _Adam(0.01) for k in "tab"}
     first = None
@@ -644,8 +706,9 @@ def test_auto_trains_the_switch_on_concentrated_data(rig, seed):
     assert first is not None
 
 
-def test_auto_with_parameter_planes_sums_the_gradient_beside_the_width(tmp_path,
-                                                                        cache_dir):
+def test_auto_with_parameter_planes_sums_the_gradient_beside_the_width(
+    tmp_path, cache_dir
+):
     """A trainable Param's gradient (the sum of the cut stage, stored once into the
     one-element plane ``bar_t``) is made beside the width (a mean cell); ``bar_t``
     matches numpy, and the width, a mean of one value repeated n times, is within
@@ -655,18 +718,27 @@ def test_auto_with_parameter_planes_sums_the_gradient_beside_the_width(tmp_path,
     planes = param_planes(k_auto)
     derived = Kernel("g", vjp(planes, wrt=("t",), primal_unit="0" * 64))
     hawk.build([derived], tmp_path, targets=("host",), cache_dir=cache_dir)
-    side = json.loads((tmp_path / "g.json").read_text())
+    side = sidecar_at(tmp_path, "g")
     stage2 = side["stages"][1]["cells_out"]
     assert {"cut0", "jump_h0"} <= set(stage2)
-    assert "bar_t" not in side["cells"]                     # one stored number, not a cell the runtime finishes
-    assert side["cells"]["jump_h0"]["op"] == "sum"          # a mean: the sum of h / n
+    assert (
+        "bar_t" not in side["cells"]
+    )  # one stored number, not a cell the runtime finishes
+    assert side["cells"]["jump_h0"]["op"] == "sum"  # a mean: the sum of h / n
     n = 4096
     x = _data(n, 21)
     ybar = _ybar(np.where(x < T, A, B), x, n)
     cells = {c: np.zeros(1) for c in side["cells"] if not c.startswith("cut")}
     cells["bar_t"] = np.zeros(1)
-    hawk.run(hawk.load(tmp_path, "g"), bar_y=ybar, x=x, t=np.full(1, T),
-             a=np.full(1, A), b=np.full(1, B), **cells)
+    hawk.run(
+        hawk.load(tmp_path, "g"),
+        bar_y=ybar,
+        x=x,
+        t=np.full(1, T),
+        a=np.full(1, A),
+        b=np.full(1, B),
+        **cells,
+    )
     h = SPREAD * _sd(x - T)
     assert abs(cells["jump_h0"][0] - h) <= 4 * np.spacing(h)
     want = (ybar * (A - B) * K(x - T, cells["jump_h0"][0])).sum()
@@ -678,8 +750,12 @@ def test_auto_plain_descent_finds_the_switch(rig):
     x = _data(n, 11)
     for _ in range(200):
         y = np.where(x < t, A, B)
-        t -= 0.1 * _auto(rig, k_auto, ("t",), bar_y=_ybar(y, x, n), x=x, t=t, a=A,
-                         b=B)[0]["t"].sum()
+        t -= (
+            0.1
+            * _auto(rig, k_auto, ("t",), bar_y=_ybar(y, x, n), x=x, t=t, a=A, b=B)[0][
+                "t"
+            ].sum()
+        )
     assert abs(t - TSTAR) < 0.02
 
 
@@ -693,7 +769,8 @@ def test_auto_host_run_equals_the_eagle_plan_run(rig, cache_dir):
     derived = Kernel("g", vjp(k_auto, wrt=("t",), primal_unit="0" * 64))
     width = np.zeros(1)
     got = hawk.deploy(derived, targets=("host",), cache_dir=cache_dir).run(
-        bar_y=ybar, bar_t=np.zeros(n), x=x, t=T, a=A, b=B, jump_h0=width)
+        bar_y=ybar, bar_t=np.zeros(n), x=x, t=T, a=A, b=B, jump_h0=width
+    )
     assert np.asarray(got).tobytes() == g["t"].tobytes()
     assert float(width[0]) == cells["jump_h0"]
 
@@ -708,7 +785,8 @@ def test_auto_host_run_equals_the_deployed_plan_run(rig, cache_dir):
     derived = Kernel("g", vjp(k_auto, wrt=("t",), primal_unit="0" * 64))
     bar_t, width = np.zeros(n), np.zeros(1)
     hawk.deploy(derived, targets=("host",), cache_dir=cache_dir).bind(
-        bar_y=ybar, bar_t=bar_t, x=x, t=T, a=A, b=B, jump_h0=width).launch()
+        bar_y=ybar, bar_t=bar_t, x=x, t=T, a=A, b=B, jump_h0=width
+    ).launch()
     assert bar_t.tobytes() == g["t"].tobytes()
     assert float(width[0]) == cells["jump_h0"]
 
@@ -721,7 +799,8 @@ def _launch(cache_dir, primal, wrt, n, **planes):
     derived = Kernel("g", vjp(primal, wrt=wrt, primal_unit="0" * 64))
     bars = {f"bar_{w}": np.zeros(n) for w in wrt}
     bound = hawk.deploy(derived, targets=("host",), cache_dir=cache_dir).bind(
-        bar_y=np.ones(n), **bars, **planes)
+        bar_y=np.ones(n), **bars, **planes
+    )
     bound.launch()
     return bound, bars
 
@@ -734,14 +813,20 @@ def _near(d, h):
 @pytest.mark.parametrize("n", (1, 50, 5000))
 @pytest.mark.parametrize("form", ("fixed", "param", "auto"))
 def test_the_report_counts_the_samples_inside_the_width(cache_dir, form, n):
-    primal, extra = {"fixed": (k_lt, {}), "param": (k_param, {"h": H}), "auto": (k_auto, {})}[form]
+    primal, extra = {
+        "fixed": (k_lt, {}),
+        "param": (k_param, {"h": H}),
+        "auto": (k_auto, {}),
+    }[form]
     x = _data(n, 7)
     bound, _ = _launch(cache_dir, primal, ("t",), n, x=x, t=T, a=A, b=B, **extra)
     h = SPREAD * _sd(x - T) if form == "auto" and n > 1 else H
     (row,) = bound.jump_report()
     assert row.rule == "(x < t)" and row.samples == n
     if form == "auto" and n == 1:
-        assert row.near == 0       # a single sample has no spread: the width is 0 and no value is inside it
+        assert (
+            row.near == 0
+        )  # a single sample has no spread: the width is 0 and no value is inside it
         return
     assert row.near == _near(x - T, h)
     assert _rel(row.width, h) <= 1e-12
@@ -749,11 +834,15 @@ def test_the_report_counts_the_samples_inside_the_width(cache_dir, form, n):
 
 def test_no_sample_near_the_switch_reports_zero_and_contributes_nothing(cache_dir):
     n = 200
-    x = np.random.default_rng(3).uniform(T + 2 * W, T + 1.0, n)     # every sample beyond the support
+    x = np.random.default_rng(3).uniform(
+        T + 2 * W, T + 1.0, n
+    )  # every sample beyond the support
     bound, bars = _launch(cache_dir, k_lt, ("t",), n, x=x, t=T, a=A, b=B)
     (row,) = bound.jump_report()
     assert (row.samples, row.near) == (n, 0)
-    assert not bars["bar_t"].any()             # numpy: K(d) is zero for |d| >= w, so the sum is empty
+    assert not bars[
+        "bar_t"
+    ].any()  # numpy: K(d) is zero for |d| >= w, so the sum is empty
 
 
 def test_two_switches_give_two_rows_in_the_order_of_the_kernel(cache_dir):
@@ -773,10 +862,13 @@ def test_a_vector_comparison_counts_each_entry(cache_dir):
     x = np.random.default_rng(11).uniform(-1, 1, (3, n))
     derived = Kernel("g", vjp(k_vec, wrt=("t",), primal_unit="0" * 64))
     bound = hawk.deploy(derived, targets=("host",), cache_dir=cache_dir).bind(
-        bar_y=np.ones((3, n)), bar_t=np.zeros(n), x=x, t=0.05)
+        bar_y=np.ones((3, n)), bar_t=np.zeros(n), x=x, t=0.05
+    )
     bound.launch()
     rows = bound.jump_report()
-    assert len(rows) == 3         # one row per entry; the entries of one comparison share their numbers
+    assert (
+        len(rows) == 3
+    )  # one row per entry; the entries of one comparison share their numbers
     assert {(row.samples, row.near) for row in rows} == {(3 * n, _near(x - 0.05, H))}
 
 
@@ -801,7 +893,9 @@ def test_a_switch_in_a_loop_has_no_per_sample_count(cache_dir):
 def test_a_kernel_without_a_switch_reports_nothing(cache_dir):
     n = 8
     derived = Kernel("g", vjp(k_lt_off, wrt=("t",), primal_unit="0" * 64))
-    bound = hawk.deploy(derived, targets=("host",), cache_dir=cache_dir).bind(bar_t=np.zeros(n))
+    bound = hawk.deploy(derived, targets=("host",), cache_dir=cache_dir).bind(
+        bar_t=np.zeros(n)
+    )
     assert bound.jump_report() == ()
 
 
@@ -823,10 +917,15 @@ def test_a_comparison_off_every_wrt_path_derives_as_without_jump():
 
 def test_sidecar_jump_block_on_the_derived_unit_only(rig):
     jump = rig.sidecar(k_lt, "vjp", ("t", "a", "b"))["derivative"]["jump"]
-    assert jump == {"kernel": "epanechnikov", "rule": "fixed", "h": H,
-                    "constant": None, "param": None, "cells": ["jump_sd0_2", "jump_near0"],
-                    "sites": [{"name": "jump0", "cond": "(x < t)", "reaches": ["t"],
-                               "group": 0}]}
+    assert jump == {
+        "kernel": "epanechnikov",
+        "rule": "fixed",
+        "h": H,
+        "constant": None,
+        "param": None,
+        "cells": ["jump_sd0_2", "jump_near0"],
+        "sites": [{"name": "jump0", "cond": "(x < t)", "reaches": ["t"], "group": 0}],
+    }
     assert "jump" not in rig.sidecar(k_lt_off, "vjp", ("t",))["derivative"]
 
 
@@ -839,21 +938,28 @@ def test_width_param_is_bitwise_the_fixed_width(rig):
     ybar = _ybar(np.where(x < T, A, B), x, n)
     fixed = rig.grad(k_lt, ("t",), {"bar_y": ybar}, x=x, t=T, a=A, b=B)["t"]
     d = rig.unit(k_param, "vjp", ("t",))
-    side = json.loads((d / "g.json").read_text())
+    side = sidecar_at(d, "g")
     assert side["derivative"]["jump"]["rule"] == "param"
     assert side["derivative"]["jump"]["param"] == "h"
     assert side["derivative"]["wrt"] == ["t"]
-    assert sorted(side["cells"]) == ["jump_near0", "jump_sd0_0", "jump_sd0_1", "jump_sd0_2"]
+    assert sorted(side["cells"]) == [
+        "jump_near0",
+        "jump_sd0_0",
+        "jump_sd0_1",
+        "jump_sd0_2",
+    ]
     for h in (H, 0.01):
         bar_t = np.zeros(n)
         cells = {name: np.zeros(1) for name in side["cells"]}
-        hawk.run(hawk.load(d, "g"), bar_y=ybar, bar_t=bar_t, x=x, t=T, a=A, b=B, h=h,
-                 **cells)
+        hawk.run(
+            hawk.load(d, "g"), bar_y=ybar, bar_t=bar_t, x=x, t=T, a=A, b=B, h=h, **cells
+        )
         if h == H:
             assert np.array_equal(bar_t, fixed)
         else:
-            np.testing.assert_allclose(bar_t, ybar * (A - B) * K(x - T, h), rtol=1e-12,
-                                       atol=1e-300)
+            np.testing.assert_allclose(
+                bar_t, ybar * (A - B) * K(x - T, h), rtol=1e-12, atol=1e-300
+            )
         s = {j: cells[f"jump_sd0_{j}"][0] for j in range(3)}
         sd = math.sqrt(s[1] / s[2] - (s[0] / s[2]) ** 2)
         dd = x - T
@@ -872,8 +978,10 @@ def test_refuses_equality_on_a_differentiated_input():
     @kernel(jump=H)
     def k_eq(x: Scalar, t: Param, y: Mutable[Scalar]):
         y = 1.0 if x == t else 2.0
-    with pytest.raises(HawkError, match="a jump needs an ordered comparison; `==` "
-                                        "has no side to cross"):
+
+    with pytest.raises(
+        HawkError, match="a jump needs an ordered comparison; `==` has no side to cross"
+    ):
         vjp(k_eq, wrt=("t",))
 
 
@@ -886,8 +994,11 @@ def test_refuses_a_loop_exit_through_a_differentiated_input():
                 break
             s = s + 0.5
         y = s
-    with pytest.raises(HawkError, match="a loop exit through a differentiated input "
-                                        "is an event, not a jump"):
+
+    with pytest.raises(
+        HawkError,
+        match="a loop exit through a differentiated input is an event, not a jump",
+    ):
         vjp(k_exit, wrt=("t",))
 
 
@@ -895,8 +1006,11 @@ def test_refuses_a_rounding_on_the_compared_path():
     @kernel(jump=H)
     def k_floor(x: Scalar, t: Param, y: Mutable[Scalar]):
         y = 1.0 if floor(x * t) < 1.0 else 2.0
-    with pytest.raises(HawkError, match="a rounding, sign or integer cast sits "
-                                        "between a differentiated input"):
+
+    with pytest.raises(
+        HawkError,
+        match="a rounding, sign or integer cast sits between a differentiated input",
+    ):
         vjp(k_floor, wrt=("t",))
 
 
@@ -911,6 +1025,7 @@ def test_refuses_a_second_order():
 @pytest.mark.parametrize("bad", (-0.1, 0.0, math.inf, math.nan, True, "nope", [1]))
 def test_refuses_a_bad_width(bad):
     with pytest.raises(HawkError, match="jump="):
+
         @kernel(jump=bad)
         def k_bad(x: Scalar, t: Param, nope: Scalar, y: Mutable[Scalar]):
             y = 1.0 if x < t else 2.0
@@ -918,13 +1033,17 @@ def test_refuses_a_bad_width(bad):
 
 def test_refuses_a_width_param_that_is_not_one():
     with pytest.raises(HawkError, match="names no declared Param"):
+
         @kernel(jump="h")
         def k_plane(x: Scalar, t: Param, h: Scalar, y: Mutable[Scalar]):
             y = 1.0 if x < t else 2.0
+
     with pytest.raises(HawkError, match="a Param named 'auto'"):
+
         @kernel(jump=H)
         def k_auto(x: Scalar, auto: Param, y: Mutable[Scalar]):
             y = 1.0 if x < auto else 2.0
+
     with pytest.raises(HawkError, match="the jump width is not differentiable"):
         vjp(k_param, wrt=("t", "h"))
     with pytest.raises(HawkError, match="the jump width is not differentiable"):
@@ -938,10 +1057,14 @@ def test_auto_on_a_switch_inside_a_loop_is_refused():
         for k in range(LOOP):
             total = total + where(x + STEP * real(k) < t, A, B)
         y = total
+
     for derive in (vjp, jvp):
-        with pytest.raises(HawkError, match="'auto' needs a width from statistics "
-                                            "over samples; switches inside a `for` "
-                                            "take a number in this release"):
+        with pytest.raises(
+            HawkError,
+            match="'auto' needs a width from statistics "
+            "over samples; switches inside a `for` "
+            "take a number in this release",
+        ):
             derive(k_auto_loop, wrt=("t",))
 
 
@@ -970,6 +1093,7 @@ def test_a_finishing_step_with_jump_builds():
     def k_stop(x: Scalar, t: Param, terminated: Terminated, y: Mutable[Scalar]):
         y = x + (1.0 if x < t else 2.0)
         terminated = y > 3.0
+
     assert vjp(k_stop, wrt=("t",)) is not None
 
 
@@ -978,16 +1102,18 @@ def test_a_finishing_step_with_jump_builds():
 # --------------------------------------------------------------------------- #
 def test_the_jump_term_is_emitted_inside_one_support_switch(rig):
     text = rig.text(k_three, "vjp", ("t",))
-    dispatch = "switch (hawk_disp"      # the support switch; the cells' column store has its own
+    dispatch = (
+        "switch (hawk_disp"  # the support switch; the cells' column store has its own
+    )
     assert text.count(dispatch) == 1
-    body = text[text.index(dispatch):]
+    body = text[text.index(dispatch) :]
     case, rest = body.split("default:", 1)
-    before = text[:text.index(dispatch)]
-    for const in (0.75 / W, 0.75 / W / (W * W)):     # K = 3/(4w) - 3/(4w^3) d^2
+    before = text[: text.index(dispatch)]
+    for const in (0.75 / W, 0.75 / W / (W * W)):  # K = 3/(4w) - 3/(4w^3) d^2
         assert repr(const) in case
         assert repr(const) not in rest and repr(const) not in before
-    assert repr(W * W) in before                     # the support test, d^2 < w^2
-    assert "< 0 ? 0" not in before                   # a 0/1 selector is not clamped
+    assert repr(W * W) in before  # the support test, d^2 < w^2
+    assert "< 0 ? 0" not in before  # a 0/1 selector is not clamped
 
 
 # --------------------------------------------------------------------------- #
@@ -1005,13 +1131,25 @@ def test_device_matches_host(rig, tmp_path, cache_dir, op):
     x = _data(n, 0)
     ybar = _ybar(np.where(pred(x, T), A, B), x, n)
     host = rig.grad(primal, ("t",), {"bar_y": ybar}, x=x, t=T, a=A, b=B)["t"]
-    bundle = build_bundle([primal, Kernel("g", vjp(primal, wrt=("t",)))], tmp_path,
-                          targets=("cuda",), cache_dir=cache_dir)
+    bundle = build_bundle(
+        [primal, Kernel("g", vjp(primal, wrt=("t",)))],
+        tmp_path,
+        targets=("cuda",),
+        cache_dir=cache_dir,
+    )
     runs = []
     for _ in range(3):
-        planes = {"bar_y": cupy.asarray(ybar), "bar_t": cupy.zeros(n),
-                  "x": cupy.asarray(x), "t": T, "a": A, "b": B}
-        hawk.plan(hawk.load(bundle.directory, "g"), hawk.DeviceKernel).bind(**planes).launch()
+        planes = {
+            "bar_y": cupy.asarray(ybar),
+            "bar_t": cupy.zeros(n),
+            "x": cupy.asarray(x),
+            "t": T,
+            "a": A,
+            "b": B,
+        }
+        hawk.plan(hawk.load(bundle.directory, "g"), hawk.DeviceKernel).bind(
+            **planes
+        ).launch()
         runs.append(cupy.asnumpy(planes["bar_t"]))
     np.testing.assert_array_equal(runs[0], host)
     assert all(np.array_equal(r, runs[0]) for r in runs[1:])
@@ -1027,13 +1165,23 @@ def test_device_matches_host_through_a_loop(rig, tmp_path, cache_dir):
     x = np.random.default_rng(1).uniform(-1.5, 0.5, n)
     ybar = np.random.default_rng(2).normal(size=n)
     host = rig.grad(k_loop_carried, ("t",), {"bar_y": ybar}, x=x, t=T)["t"]
-    bundle = build_bundle([k_loop_carried, Kernel("g", vjp(k_loop_carried, wrt=("t",)))],
-                          tmp_path, targets=("cuda",), cache_dir=cache_dir)
+    bundle = build_bundle(
+        [k_loop_carried, Kernel("g", vjp(k_loop_carried, wrt=("t",)))],
+        tmp_path,
+        targets=("cuda",),
+        cache_dir=cache_dir,
+    )
     runs = []
     for _ in range(3):
-        planes = {"bar_y": cupy.asarray(ybar), "bar_t": cupy.zeros(n),
-                  "x": cupy.asarray(x), "t": T}
-        hawk.plan(hawk.load(bundle.directory, "g"), hawk.DeviceKernel).bind(**planes).launch()
+        planes = {
+            "bar_y": cupy.asarray(ybar),
+            "bar_t": cupy.zeros(n),
+            "x": cupy.asarray(x),
+            "t": T,
+        }
+        hawk.plan(hawk.load(bundle.directory, "g"), hawk.DeviceKernel).bind(
+            **planes
+        ).launch()
         runs.append(cupy.asnumpy(planes["bar_t"]))
     np.testing.assert_array_equal(runs[0], host)
     assert all(np.array_equal(r, runs[0]) for r in runs[1:])
@@ -1047,7 +1195,12 @@ def _card_unit(primal, direction, wrt, tmp_path, cache_dir):
     from hawk.artifact import build_bundle
 
     derive = vjp if direction == "vjp" else jvp
-    bundle = build_bundle([primal, Kernel("g", derive(primal, wrt=wrt))], tmp_path, targets=("cuda",), cache_dir=cache_dir)
+    bundle = build_bundle(
+        [primal, Kernel("g", derive(primal, wrt=wrt))],
+        tmp_path,
+        targets=("cuda",),
+        cache_dir=cache_dir,
+    )
     return hawk.load(bundle.directory, "g")
 
 
@@ -1055,9 +1208,14 @@ def _card_run(unit, **planes):
     """One launch of ``unit`` over ``planes`` (NumPy arrays and numbers): the arrays go to the card, and every array comes back."""
     import cupy
 
-    given = {k: (cupy.asarray(v) if isinstance(v, np.ndarray) else v) for k, v in planes.items()}
+    given = {
+        k: (cupy.asarray(v) if isinstance(v, np.ndarray) else v)
+        for k, v in planes.items()
+    }
     names = {n for _, n in unit.arg_spec}
-    hawk.plan(unit, hawk.DeviceKernel).bind(**{k: v for k, v in given.items() if k in names}).launch()
+    hawk.plan(unit, hawk.DeviceKernel).bind(
+        **{k: v for k, v in given.items() if k in names}
+    ).launch()
     hawk.synchronize()
     return {k: cupy.asnumpy(v) for k, v in given.items() if isinstance(v, cupy.ndarray)}
 
@@ -1072,8 +1230,20 @@ def test_the_card_bar_t_is_the_kernel_weighted_jump(tmp_path, cache_dir, op):
     x = _data(n, 3)
     ybar = _ybar(np.where(pred(x, T), A, B), x, n)
     unit = _card_unit(primal, "vjp", ("t", "a", "b"), tmp_path, cache_dir)
-    got = _card_run(unit, bar_y=ybar, bar_t=np.zeros(n), bar_a=np.zeros(n), bar_b=np.zeros(n), x=x, t=T, a=A, b=B)
-    np.testing.assert_allclose(got["bar_t"], sign * ybar * (A - B) * K(x - T), rtol=1e-12, atol=1e-300)
+    got = _card_run(
+        unit,
+        bar_y=ybar,
+        bar_t=np.zeros(n),
+        bar_a=np.zeros(n),
+        bar_b=np.zeros(n),
+        x=x,
+        t=T,
+        a=A,
+        b=B,
+    )
+    np.testing.assert_allclose(
+        got["bar_t"], sign * ybar * (A - B) * K(x - T), rtol=1e-12, atol=1e-300
+    )
     np.testing.assert_array_equal(got["bar_a"], np.where(pred(x, T), ybar, 0.0))
     np.testing.assert_array_equal(got["bar_b"], np.where(pred(x, T), 0.0, ybar))
     assert np.count_nonzero(got["bar_t"]) > 0
@@ -1090,10 +1260,26 @@ def test_the_card_jvp_is_the_transpose_of_the_card_vjp(tmp_path, cache_dir, prim
     t = x + rng.uniform(-0.1, 0.1, n)
     u, v = rng.uniform(-1, 1, n), rng.uniform(-1, 1, n)
     ybar, dx, dt = rng.normal(size=n), rng.normal(size=n), rng.normal(size=n)
-    back = _card_run(_card_unit(primal, "vjp", ("x", "t"), tmp_path / "vjp", cache_dir), bar_y=ybar,
-                     bar_x=np.zeros(n), bar_t=np.zeros(n), x=x, t=t, u=u, v=v)
-    forth = _card_run(_card_unit(primal, "jvp", ("x", "t"), tmp_path / "jvp", cache_dir), dot_x=dx, dot_t=dt,
-                      dot_y=np.zeros(n), x=x, t=t, u=u, v=v)
+    back = _card_run(
+        _card_unit(primal, "vjp", ("x", "t"), tmp_path / "vjp", cache_dir),
+        bar_y=ybar,
+        bar_x=np.zeros(n),
+        bar_t=np.zeros(n),
+        x=x,
+        t=t,
+        u=u,
+        v=v,
+    )
+    forth = _card_run(
+        _card_unit(primal, "jvp", ("x", "t"), tmp_path / "jvp", cache_dir),
+        dot_x=dx,
+        dot_t=dt,
+        dot_y=np.zeros(n),
+        x=x,
+        t=t,
+        u=u,
+        v=v,
+    )
     lhs, rhs = ybar * forth["dot_y"], back["bar_x"] * dx + back["bar_t"] * dt
     assert np.all(np.abs(lhs - rhs) <= 1e-10 * (np.abs(lhs) + np.abs(rhs)) + 1e-300)
     assert np.abs(rhs).sum() > 0
@@ -1104,9 +1290,14 @@ def _launch_on_card(cache_dir, primal, wrt, n, **planes):
     import cupy
 
     derived = Kernel("g", vjp(primal, wrt=wrt, primal_unit="0" * 64))
-    given = {k: (cupy.asarray(v) if isinstance(v, np.ndarray) else v) for k, v in planes.items()}
+    given = {
+        k: (cupy.asarray(v) if isinstance(v, np.ndarray) else v)
+        for k, v in planes.items()
+    }
     bars = {f"bar_{w}": cupy.zeros(n) for w in wrt}
-    bound = hawk.deploy(derived, targets=("cuda",), cache_dir=cache_dir).bind(bar_y=cupy.ones(n), **bars, **given)
+    bound = hawk.deploy(derived, targets=("cuda",), cache_dir=cache_dir).bind(
+        bar_y=cupy.ones(n), **bars, **given
+    )
     bound.launch()
     hawk.synchronize()
     return bound
@@ -1115,28 +1306,45 @@ def _launch_on_card(cache_dir, primal, wrt, n, **planes):
 @pytest.mark.gpu
 @pytest.mark.parametrize("form", ("fixed", "param", "auto"))
 @pytest.mark.parametrize("n", (50, 5000))
-def test_the_card_report_equals_the_host_runs_report_of_the_same_kernel(cache_dir, form, n):
+def test_the_card_report_equals_the_host_runs_report_of_the_same_kernel(
+    cache_dir, form, n
+):
     """The rows the card reports for a launch (rule, samples, near, width) equal those of the host run over the same arrays,
     and ``near`` equals numpy's count of ``|x - t| < sqrt(5) h``."""
-    primal, extra = {"fixed": (k_lt, {}), "param": (k_param, {"h": H}), "auto": (k_auto, {})}[form]
+    primal, extra = {
+        "fixed": (k_lt, {}),
+        "param": (k_param, {"h": H}),
+        "auto": (k_auto, {}),
+    }[form]
     x = _data(n, 7)
     planes = dict(x=x, t=T, a=A, b=B, **extra)
     card = _launch_on_card(cache_dir, primal, ("t",), n, **planes).jump_report()
     host = _launch(cache_dir, primal, ("t",), n, **planes)[0].jump_report()
     assert len(card) == len(host) == 1
-    assert (card[0].rule, card[0].samples, card[0].near) == (host[0].rule, host[0].samples, host[0].near)
+    assert (card[0].rule, card[0].samples, card[0].near) == (
+        host[0].rule,
+        host[0].samples,
+        host[0].near,
+    )
     assert _rel(card[0].width, host[0].width) <= 1e-12
     assert card[0].near == _near(x - T, card[0].width) > 0
 
 
 @pytest.mark.gpu
-def test_the_card_report_of_two_switches_and_of_a_vector_comparison_equals_the_hosts(cache_dir):
+def test_the_card_report_of_two_switches_and_of_a_vector_comparison_equals_the_hosts(
+    cache_dir,
+):
     n = 300
     rng = np.random.default_rng(5)
     x, u = rng.uniform(-1, 1, n), rng.uniform(-1, 1, n)
     t, v = np.full(n, T), np.full(n, -0.2)
-    card = _launch_on_card(cache_dir, k_and, ("t", "u", "v"), n, x=x, t=t, u=u, v=v).jump_report()
-    host = _launch(cache_dir, k_and, ("t", "u", "v"), n, x=x, t=t, u=u, v=v)[0].jump_report()
-    assert [(r.rule, r.samples, r.near) for r in card] == [(r.rule, r.samples, r.near) for r in host]
+    card = _launch_on_card(
+        cache_dir, k_and, ("t", "u", "v"), n, x=x, t=t, u=u, v=v
+    ).jump_report()
+    host = _launch(cache_dir, k_and, ("t", "u", "v"), n, x=x, t=t, u=u, v=v)[
+        0
+    ].jump_report()
+    assert [(r.rule, r.samples, r.near) for r in card] == [
+        (r.rule, r.samples, r.near) for r in host
+    ]
     assert [r.near for r in card] == [_near(x - t, H), _near(u - v, H)]
-

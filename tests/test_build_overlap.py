@@ -8,13 +8,14 @@ The libraries lower for real and no compiler runs: the build call of every backe
 
 from __future__ import annotations
 
+import importlib
 import threading
 
 import pytest
+from _unit_sidecar import lowered_job
 from test_host_interchange import oscillator
 
 from hawk import HawkError, backends
-from hawk.artifact import bundle
 
 pytest.importorskip("_aerie")
 try:
@@ -37,25 +38,21 @@ ANSWER = {
 
 
 def build_all(tmp_path):
-    """Lower ``oscillator`` for both targets and run the builds of its units."""
-    settings = bundle._resolved_settings(None, TARGETS)
-    kinds, machines, answers = bundle._lowered(
-        [oscillator], [oscillator.name], None, mode="float64", targets=TARGETS, cfg=settings,
-        options={}, opt_level="", root=tmp_path, tools_needed=False)  # fmt: skip
-    return bundle._build_units(
-        answers, targets=TARGETS, machines=machines, options={}, defines=(), opt_level="",
-        block=None, kinds=kinds, root=tmp_path)  # fmt: skip
+    """Lower ``oscillator`` for both targets and run the builds its merged answer asks for."""
+    build = importlib.import_module("hawk.artifact.build")
+    job, answers = lowered_job(oscillator, targets=TARGETS, root=tmp_path)
+    return build._run_builds(job, answers)
 
 
 def test_the_builds_of_the_two_targets_overlap(monkeypatch, tmp_path):
     meeting = threading.Barrier(2, timeout=10)
 
-    def wait_for_the_other(self, unit, root):
+    def wait_for_the_other(self, ask, root):
         meeting.wait()  # a sequential build never lets the second start: the wait breaks
         return ANSWER
 
     monkeypatch.setattr(backends.Backend, "build", wait_for_the_other)
-    assert len(build_all(tmp_path)[0]) == 1
+    assert len(build_all(tmp_path)) == 2
 
 
 def test_the_first_failing_target_is_raised_after_both_builds_finished(
@@ -63,8 +60,8 @@ def test_the_first_failing_target_is_raised_after_both_builds_finished(
 ):
     finished = []
 
-    def fail_on_the_host(self, unit, root):
-        finished.append(unit["target"])
+    def fail_on_the_host(self, ask, root):
+        finished.append(self.name)
         if self.name == "cpu":
             raise HawkError("cpu: the compile failed")
         return ANSWER

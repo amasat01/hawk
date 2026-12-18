@@ -31,7 +31,7 @@ def test_settings_launch_bounds_reach_the_build(tmp_path_factory, cache_dir):
     plain, b0 = _cu(tmp_path_factory.mktemp("a"), cache_dir)
     bounded, b1 = _cu(tmp_path_factory.mktemp("b"), cache_dir, settings=BuildSettings(launch_bounds=(128, 2)))
     assert "__launch_bounds__" not in plain
-    assert "__launch_bounds__(128, 2)" in bounded and b1.digest != b0.digest
+    assert "__launch_bounds__(128, 2)" in bounded and b1.key != b0.key
 
 
 

@@ -31,8 +31,7 @@ def finishing_unit(tmp_path_factory, cache_dir):
 
 
 def _unit_kernel(directory):
-    (so,) = [p for p in directory.rglob("*.so") if "finishing_step" in p.name]
-    return R.load(so.parent, so.stem)
+    return R.load(directory, "finishing_step")
 
 
 def test_a_finishing_kernel_runs_without_binding_its_counter(finishing_unit):

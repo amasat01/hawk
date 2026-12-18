@@ -80,41 +80,18 @@ def test_an_ordered_sum_over_a_leading_axis_has_the_right_values():
     np.testing.assert_allclose(got, want)
 
 
-def test_the_sidecar_states_the_axes_the_library_states_for_a_slot_in_the_form_of_a_declared_sink(
-    tmp_path, cache_dir, monkeypatch
+def test_the_description_states_the_kept_axis_of_a_sum_as_the_axes_of_its_declared_sink(
+    tmp_path, cache_dir
 ):
-    """The unit record of the lowering answer names axes by slot, label and extent (-1: a runtime one); the sidecar holds them as a
-    declared sink's axes (payload, then ``{label, extent}`` each, ``None`` for a runtime extent), and a declared sink keeps its own."""
-    import copy
-
-    import hawk.artifact.bundle as bundle_module
-    from hawk import Mutable
+    """A sum over ``a`` of a ``(a=3, b=4)`` Grid keeps ``b``: the published description names the output plane with no payload and the
+    one axis, label and extent, the shape a caller binds it at. Oracle: the kept axis of the NumPy sum, ``b`` of 4."""
     from hawk.artifact import build_bundle
 
-    @kernel
-    def stated(x: Scalar, y: Mutable[Scalar]):
-        y = x + 1.0
-
-    real = bundle_module.sidecar_of_unit
-
-    def with_stated_axes(k, unit, **rest):
-        unit = copy.deepcopy(
-            unit
-        )  # the compiled unit stays as the library made it: only what hawk reads is stated here
-        slot = [s["name"] for s in unit["meta"]["body"]["slots"]].index("y")
-        unit["meta"]["launch"]["plane_axes"] = [
-            {"slot": slot, "labels": ["a", "b"], "extents": [2, -1]}
-        ]
-        return real(k, unit, **rest)
-
-    monkeypatch.setattr(bundle_module, "sidecar_of_unit", with_stated_axes)
-    built = build_bundle([stated], tmp_path, targets=("host",), cache_dir=cache_dir)
-    axes = built.artifacts[0].sidecar["plane_axes"]
-    assert axes == {
-        "y": {
-            "payload": [],
-            "axes": [{"label": "a", "extent": 2}, {"label": "b", "extent": None}],
-        }
+    built = build_bundle(
+        [two_axes("a")], tmp_path, targets=("host",), cache_dir=cache_dir
+    )
+    assert built.artifacts[0].description["plane_axes"] == {
+        "out": {"payload": [], "axes": [{"label": "b", "extent": 4}]}
     }
 
 
@@ -171,7 +148,9 @@ def test_an_ordered_sum_of_an_outer_product_over_a_leading_or_a_middle_axis_adds
     """Oracle: ``j j^T`` of every lane, added left to right along the summed axis of the (2, 3, 4) grid."""
     j = np.random.default_rng(5).standard_normal((3, 24))
     terms = np.einsum("pl,ql->pql", j, j).reshape(3, 3, 2, 3, 4)
-    want = left_to_right(terms, axis + 2)    # payload first, then the kept axes, the plane's declared axes
+    want = left_to_right(
+        terms, axis + 2
+    )  # payload first, then the kept axes, the plane's declared axes
     got = np.zeros_like(want)
     make(j, out=got)
     np.testing.assert_array_equal(got, want)
@@ -181,23 +160,35 @@ LONG, ROWS, KEYS = 4100, 5, 3
 
 
 @kernel
-def long_ordered_over_row(lane: Grid["key", "row":ROWS], j: Vector[LONG], r: Scalar) -> Vector[LONG]:
+def long_ordered_over_row(
+    lane: Grid["key", "row":ROWS], j: Vector[LONG], r: Scalar
+) -> Vector[LONG]:
     return hawk.sum(j * r, over="row", contract="ordered")
 
 
 @kernel
-def long_default_over_row(lane: Grid["key", "row":ROWS], j: Vector[LONG], r: Scalar) -> Vector[LONG]:
+def long_default_over_row(
+    lane: Grid["key", "row":ROWS], j: Vector[LONG], r: Scalar
+) -> Vector[LONG]:
     return hawk.sum(j * r, over="row")
 
 
 @pytest.mark.parametrize("make", [long_ordered_over_row, long_default_over_row])
-def test_a_vector_sum_over_a_lane_axis_keeping_a_key_axis_of_run_time_length_has_the_numpy_values(make, cache_dir):
+def test_a_vector_sum_over_a_lane_axis_keeping_a_key_axis_of_run_time_length_has_the_numpy_values(
+    make, cache_dir
+):
     """The kept axis ``key`` is as long as the run, so the plane ``(LONG, KEYS)`` has no literal extent for it.
 
     Oracle: every key adds ``ROWS`` copies of the same term ``j * r``, so the plane is ``ROWS * j * r`` along the payload and
     repeated along the keys."""
     j = np.random.default_rng(11).standard_normal(LONG)
     r = 1.25
-    got = np.asarray(hawk.deploy(make, targets=("host",), cache_dir=cache_dir).run(j=j, r=r, key=KEYS))
+    got = np.asarray(
+        hawk.deploy(make, targets=("host",), cache_dir=cache_dir).run(
+            j=j, r=r, key=KEYS
+        )
+    )
     assert got.shape == (LONG, KEYS)
-    np.testing.assert_allclose(got, np.repeat((ROWS * j * r)[:, None], KEYS, axis=1), rtol=1e-13)
+    np.testing.assert_allclose(
+        got, np.repeat((ROWS * j * r)[:, None], KEYS, axis=1), rtol=1e-13
+    )

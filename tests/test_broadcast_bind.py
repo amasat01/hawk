@@ -89,9 +89,16 @@ def rng():
 
 
 def _artifact(kernel, root, cache_dir):
-    bundle = build_bundle([kernel], pathlib.Path(root) / kernel.name, targets=("host",),
-                          cache_dir=cache_dir, options={"host.profile": "native"})
-    return rt.load(bundle.directory, kernel.name, sidecar_of(bundle, kernel.name)), bundle
+    bundle = build_bundle(
+        [kernel],
+        pathlib.Path(root) / kernel.name,
+        targets=("host",),
+        cache_dir=cache_dir,
+        options={"host.profile": "native"},
+    )
+    return rt.load(
+        bundle.directory, kernel.name, sidecar_of(bundle, kernel.name)
+    ), bundle
 
 
 def _routed(kernel, **given):
@@ -103,6 +110,7 @@ def _routed(kernel, **given):
 
 # 1. a number binds as a uniform, an array that varies along no axis as a one-cell table
 
+
 def test_scalar_binds_as_uniform(run_cache):
     for given in (0.5, np.float64(0.5)):
         run, planes = _routed(affine, x=given, a=A)
@@ -111,7 +119,9 @@ def test_scalar_binds_as_uniform(run_cache):
     np.testing.assert_array_equal(affine(0.5, a=A), np.full(LANE, 2.0))
 
 
-def test_a_zero_dimensional_array_binds_as_a_one_cell_table_in_its_own_memory(run_cache):
+def test_a_zero_dimensional_array_binds_as_a_one_cell_table_in_its_own_memory(
+    run_cache,
+):
     cell = np.array(0.5)
     run, planes = _routed(affine, x=cell, a=A)
     assert run.planes["x"].form == "table" and run.planes["x"].axes == ()
@@ -129,7 +139,12 @@ def test_a_cell_keeps_the_array_it_is_given():
     """The plane a reverse sums into, given as a 0-d array: one cell, the given memory; a number stays a number."""
     given = np.array(0.5)
     cell = B.compact("bar_s", given, (False, False, False), (), "test")
-    assert isinstance(cell, np.ndarray) and cell.shape == (1,) and cell[0] == 0.5 and np.shares_memory(cell, given)
+    assert (
+        isinstance(cell, np.ndarray)
+        and cell.shape == (1,)
+        and cell[0] == 0.5
+        and np.shares_memory(cell, given)
+    )
     assert B.compact("bar_s", 0.5, B.BY_VALUE, (), "test") == 0.5
 
 
@@ -142,16 +157,20 @@ def test_a_device_cell_stays_on_the_device():
 
 # 2. a size-1 middle axis
 
+
 def test_size1_middle_axis_broadcasts(run_cache, rng):
     x = rng.random((A, 1, NC))
     np.testing.assert_array_equal(affine(x, a=A), 2.0 * _full(x) + 1.0)
     run, _planes = _routed(affine, x=x, a=A)
-    assert run.planes["x"].form == "table" and run.planes["x"].axes == ()   # the runtime axis is kept
+    assert (
+        run.planes["x"].form == "table" and run.planes["x"].axes == ()
+    )  # the runtime axis is kept
     named, _planes = _routed(affine, x=rng.random((1, NB, NC)), a=A)
     assert [d[0] for d in named.planes["x"].axes] == ["b", "c"]
 
 
 # 3. fewer axes align to the right
+
 
 @pytest.mark.parametrize("shape", [(NC,), (NB, NC)])
 def test_rank_lower_is_right_aligned(run_cache, rng, shape):
@@ -160,6 +179,7 @@ def test_rank_lower_is_right_aligned(run_cache, rng, shape):
 
 
 # 4. a column view keeps the runtime axis, through a flat table
+
 
 def test_column_view_keeps_runtime_axis(run_cache, rng):
     col = rng.random(A)
@@ -171,29 +191,40 @@ def test_column_view_keeps_runtime_axis(run_cache, rng):
 
 # 5. every axis of size 1 is a one-cell table, a number a uniform
 
+
 def test_all_size1_is_a_one_cell_table(run_cache):
     x = np.array([[[0.25]]])
     run, planes = _routed(affine, x=x, a=A)
-    assert run.planes["x"].form == "table" and planes["x"].shape == (1,) and np.shares_memory(planes["x"], x)
+    assert (
+        run.planes["x"].form == "table"
+        and planes["x"].shape == (1,)
+        and np.shares_memory(planes["x"], x)
+    )
     np.testing.assert_array_equal(affine(x, a=A), np.full(LANE, 1.5))
     np.testing.assert_array_equal(affine(0.25, a=A), np.full(LANE, 1.5))
 
 
 # 6. a Vector keeps its component axis exact; the lane axes broadcast
 
+
 def test_vector_head_exact_lanes_broadcast(run_cache, rng):
     v = rng.random((3, 1, NC))
     want = v[0] + 2.0 * v[1] + 3.0 * v[2]
     np.testing.assert_allclose(mix(v, a=A), _full(want))
     one = rng.random(3)
-    np.testing.assert_allclose(mix(one, a=A), np.full(LANE, one[0] + 2.0 * one[1] + 3.0 * one[2]))
+    np.testing.assert_allclose(
+        mix(one, a=A), np.full(LANE, one[0] + 2.0 * one[1] + 3.0 * one[2])
+    )
     with pytest.raises((HawkError, ValueError), match=r"\(1, 3, 4, 6\)"):
         mix(rng.random((1, A, NB, NC)), a=A)
 
 
 # 7. a shape that does not broadcast names both shapes, at both doors
 
-def test_incompatible_shape_names_both_shapes(run_cache, rng, tmp_path_factory, cache_dir):
+
+def test_incompatible_shape_names_both_shapes(
+    run_cache, rng, tmp_path_factory, cache_dir
+):
     with pytest.raises(HawkError, match=r"shape \(3, 2, 6\).*against \(a, 4, 6\)"):
         affine(rng.random((A, 2, NC)), a=A)
     with pytest.raises(HawkError, match=r"shape \(5, 1, 6\).*against \(a, 4, 6\)"):
@@ -201,27 +232,39 @@ def test_incompatible_shape_names_both_shapes(run_cache, rng, tmp_path_factory, 
     art, _bundle = _artifact(affine, tmp_path_factory.mktemp("bc_refuse"), cache_dir)
     with pytest.raises(HawkError, match=r"shape \(3, 2, 6\).*against \(a, 4, 6\)"):
         rt.run(art, x=rng.random((A, 2, NC)), out=np.zeros(LANE), a=A)
-    with pytest.raises(HawkError, match=r"broadcasts against \(a, 4, 6\) along \[a, c\]"):
+    with pytest.raises(
+        HawkError, match=r"broadcasts against \(a, 4, 6\) along \[a, c\]"
+    ):
         rt.run(art, x=rng.random((A, 1, NC)), out=np.zeros(LANE), a=A)
 
 
 # 8. written planes take the exact shape
 
-def test_mutable_and_output_refuse_broadcast(run_cache, rng, tmp_path_factory, cache_dir):
+
+def test_mutable_and_output_refuse_broadcast(
+    run_cache, rng, tmp_path_factory, cache_dir
+):
     x = rng.random(LANE)
-    with pytest.raises(HawkError, match=r"'out' has shape \(3, 1, 6\).*exact shape \(a, 4, 6\)"):
+    with pytest.raises(
+        HawkError, match=r"'out' has shape \(3, 1, 6\).*exact shape \(a, 4, 6\)"
+    ):
         affine(x, a=A, out=np.zeros((A, 1, NC)))
     art, _bundle = _artifact(affine, tmp_path_factory.mktemp("bc_exact"), cache_dir)
-    with pytest.raises(HawkError, match=r"'out' has shape \(3, 1, 6\).*exact shape \(a, 4, 6\)"):
+    with pytest.raises(
+        HawkError, match=r"'out' has shape \(3, 1, 6\).*exact shape \(a, 4, 6\)"
+    ):
         rt.run(art, x=x, out=np.zeros((A, 1, NC)), a=A)
 
 
 # 9. the twin binds the caller's memory
 
+
 def test_broadcast_binds_caller_buffer(run_cache, rng):
     x = rng.random((A, 1, NC))
     _run, planes = _routed(affine, x=x, a=A)
-    assert planes["x"].__array_interface__["data"][0] == x.__array_interface__["data"][0]
+    assert (
+        planes["x"].__array_interface__["data"][0] == x.__array_interface__["data"][0]
+    )
     assert np.shares_memory(planes["x"], x)
     strided = rng.random((A, 2, NC))[:, :1, :]
     with pytest.raises(HawkError, match="C-contiguous"):
@@ -229,6 +272,7 @@ def test_broadcast_binds_caller_buffer(run_cache, rng):
 
 
 # 10. one twin per pattern; the exact shape is the kernel itself
+
 
 def test_one_twin_per_pattern(run_cache, rng):
     before = len(affine._twins)
@@ -243,6 +287,7 @@ def test_one_twin_per_pattern(run_cache, rng):
 
 # 11. a plan bound to one pattern is not rebound to another
 
+
 def test_rebind_new_pattern_refused(rng):
     axes = affine.lane_space
     held = B.kept_axes((A, 1, NC), (), axes, A)
@@ -253,12 +298,17 @@ def test_rebind_new_pattern_refused(rng):
 
 # 12. the reverse of a broadcast input sums the axes it does not vary along
 
+
 def test_vjp_broadcast_input_sums_broadcast_axes(tmp_path_factory, cache_dir, rng):
     axes = square.lane_space
     kept = B.kept_axes((A, 1, NC), (), axes, A)
     var = B.twin(square, {"x": kept})
     d = Kernel("square_vjp", vjp(var, wrt=("x",)))
-    assert [s.field_text("summation") for s in d.sinks if _ir.is_accumulate(s) and s.field_text("name") == "bar_x"] == ["compensated"]
+    assert [
+        s.field_text("summation")
+        for s in d.sinks
+        if _ir.is_accumulate(s) and s.field_text("name") == "bar_x"
+    ] == ["compensated"]
     root = tmp_path_factory.mktemp("bc_vjp")
     art = _derived(var, vjp, "x", root, cache_dir)
     assert art.sidecar["companions"] == {"bar_x_c": "bar_x"}
@@ -266,10 +316,21 @@ def test_vjp_broadcast_input_sums_broadcast_axes(tmp_path_factory, cache_dir, rn
     g = rng.random(LANE) * 1e-8 - 0.5e-8
     got = np.zeros((A, 1, NC))
     rt.run(art, x=x.reshape(-1), bar_out=g.reshape(-1), bar_x=got.reshape(-1), a=A)
-    np.testing.assert_allclose(got, np.sum(2.0 * x * g, axis=1, keepdims=True), rtol=1e-12)
+    np.testing.assert_allclose(
+        got, np.sum(2.0 * x * g, axis=1, keepdims=True), rtol=1e-12
+    )
     # the sum over b is correctly rounded: within 1 ulp of the exact one, which a plain sum is not owed
-    exact = np.array([[[math.fsum(2.0 * x[i, 0, j] * g[i, k, j] for k in range(NB))
-                        for j in range(NC)]] for i in range(A)])
+    exact = np.array(
+        [
+            [
+                [
+                    math.fsum(2.0 * x[i, 0, j] * g[i, k, j] for k in range(NB))
+                    for j in range(NC)
+                ]
+            ]
+            for i in range(A)
+        ]
+    )
     assert np.max(np.abs(got - exact) / np.abs(exact)) < 4e-16
 
 
@@ -277,23 +338,33 @@ def test_vjp_broadcast_input_sums_broadcast_axes(tmp_path_factory, cache_dir, rn
 
 #: The patterns of a scalar input: ``(a, 1, c)``, ``(c,)``, a scalar, all size 1.
 PATTERNS = [(A, 1, NC), (NC,), (), (1, 1, 1)]
-FD_RTOL = 1e-6      # f64 central differences at h = 1e-6, away from a switch's edge
+FD_RTOL = 1e-6  # f64 central differences at h = 1e-6, away from a switch's edge
 
 
 def _derived(primal, make, wrt, root, cache_dir):
     """The artifact of ``make(primal)`` for ``wrt``, the primal built beside it."""
     d = Kernel(primal.name + "_" + make.__name__, make(primal, wrt=(wrt,)))
-    kw = dict(targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"})
+    kw = dict(
+        targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"}
+    )
     home = build_bundle([primal], pathlib.Path(root) / "primal", **kw)
-    bundle = build_bundle([d], pathlib.Path(root) / d.name,
-                          derivative={d.name: (primal.name, home.digest)}, **kw)
+    bundle = build_bundle(
+        [d],
+        pathlib.Path(root) / d.name,
+        derivative={d.name: (primal.name, home.key)},
+        **kw,
+    )
     return rt.load(bundle.directory, d.name, sidecar_of(bundle, d.name))
 
 
 def _bound(kernel, name, value, head=()):
     """``(twin, kept, the buffer it binds)`` for the array ``value`` given to ``name``."""
     kept = B.kept_axes(np.shape(value), head, kernel.lane_space, A)
-    return B.twin(kernel, {name: kept}), kept, B.compact(name, np.asarray(value), kept, head, "test")
+    return (
+        B.twin(kernel, {name: kept}),
+        kept,
+        B.compact(name, np.asarray(value), kept, head, "test"),
+    )
 
 
 def _summed(g, shape):
@@ -304,7 +375,9 @@ def _summed(g, shape):
 
 
 @pytest.mark.parametrize("shape", PATTERNS)
-def test_jvp_broadcast_input_equals_dense_jvp_of_broadcast_tangent(tmp_path_factory, cache_dir, rng, shape):
+def test_jvp_broadcast_input_equals_dense_jvp_of_broadcast_tangent(
+    tmp_path_factory, cache_dir, rng, shape
+):
     x, t = rng.random(shape) + 0.5, rng.random(shape) - 0.5
     var, kept, xb = _bound(square, "x", x)
     art = _derived(var, jvp, "x", tmp_path_factory.mktemp("bc_jvp"), cache_dir)
@@ -315,7 +388,9 @@ def test_jvp_broadcast_input_equals_dense_jvp_of_broadcast_tangent(tmp_path_fact
 
 
 @pytest.mark.parametrize("shape", PATTERNS)
-def test_vjp_broadcast_input_sums_broadcast_axes_for_every_pattern(tmp_path_factory, cache_dir, rng, shape):
+def test_vjp_broadcast_input_sums_broadcast_axes_for_every_pattern(
+    tmp_path_factory, cache_dir, rng, shape
+):
     x, g = rng.random(shape) + 0.5, rng.random(LANE) - 0.5
     var, kept, xb = _bound(square, "x", x)
     art = _derived(var, vjp, "x", tmp_path_factory.mktemp("bc_vjp_all"), cache_dir)
@@ -326,13 +401,17 @@ def test_vjp_broadcast_input_sums_broadcast_axes_for_every_pattern(tmp_path_fact
 
 
 @pytest.mark.parametrize("shape", [(3, 1, NC), (3,)])
-def test_vjp_broadcast_vector_input_sums_broadcast_axes(tmp_path_factory, cache_dir, rng, shape):
+def test_vjp_broadcast_vector_input_sums_broadcast_axes(
+    tmp_path_factory, cache_dir, rng, shape
+):
     v, g = rng.random(shape) + 0.5, rng.random(LANE) - 0.5
     var, kept, vb = _bound(vmix, "v", v, head=(3,))
     art = _derived(var, vjp, "v", tmp_path_factory.mktemp("bc_vjp_vec"), cache_dir)
     bar = np.zeros(v.size)
     rt.run(art, v=vb, bar_out=g.reshape(-1), bar_v=bar, a=A)
-    lane = np.broadcast_to(v.reshape(3, *(1,) * (3 - (v.ndim - 1)), *v.shape[1:]), (3, *LANE))
+    lane = np.broadcast_to(
+        v.reshape(3, *(1,) * (3 - (v.ndim - 1)), *v.shape[1:]), (3, *LANE)
+    )
     parts = np.stack([lane[1] * g, lane[0] * g, 2.0 * g])
     want = np.stack([_summed(p, v.shape[1:]) for p in parts])
     np.testing.assert_allclose(bar.reshape(v.shape), want, rtol=1e-12, atol=1e-13)
@@ -351,10 +430,16 @@ def _central(f, x, h=1e-6):
 
 def _switched_ref(x):
     full = _full(x)
-    return np.where(full < 1 / 3, full * full, np.where(full < 2 / 3, 3.0 * full + 1.0, np.sin(full)))
+    return np.where(
+        full < 1 / 3,
+        full * full,
+        np.where(full < 2 / 3, 3.0 * full + 1.0, np.sin(full)),
+    )
 
 
-def test_switch_reads_a_broadcast_input_vjp_and_jvp_match_finite_differences(tmp_path_factory, cache_dir, rng):
+def test_switch_reads_a_broadcast_input_vjp_and_jvp_match_finite_differences(
+    tmp_path_factory, cache_dir, rng
+):
     """The input sits well inside each switch branch, so the central difference
     sees one branch; relative tolerance ``FD_RTOL``."""
     x = np.array([[[0.15, 0.5, 0.85, 0.2, 0.45, 0.9]]] * A)
@@ -362,20 +447,31 @@ def test_switch_reads_a_broadcast_input_vjp_and_jvp_match_finite_differences(tmp
     var, kept, xb = _bound(switched, "x", x)
     root = tmp_path_factory.mktemp("bc_switch")
     bar = np.zeros(x.size)
-    rt.run(_derived(var, vjp, "x", root, cache_dir), x=xb, bar_out=g.reshape(-1), bar_x=bar,
-           a=A)
+    rt.run(
+        _derived(var, vjp, "x", root, cache_dir),
+        x=xb,
+        bar_out=g.reshape(-1),
+        bar_x=bar,
+        a=A,
+    )
     want = _central(lambda z: np.sum(g * _switched_ref(z)), x)
     np.testing.assert_allclose(bar.reshape(x.shape), want, rtol=FD_RTOL, atol=1e-9)
     dot = np.zeros(g.size)
-    rt.run(_derived(var, jvp, "x", root, cache_dir), x=xb, dot_x=B.compact("dot_x", t, kept, (), "test"),
-           dot_out=dot, a=A)
+    rt.run(
+        _derived(var, jvp, "x", root, cache_dir),
+        x=xb,
+        dot_x=B.compact("dot_x", t, kept, (), "test"),
+        dot_out=dot,
+        a=A,
+    )
     h = 1e-6
     fd = (_switched_ref(x + h * t) - _switched_ref(x - h * t)) / (2 * h)
     np.testing.assert_allclose(dot.reshape(LANE), fd, rtol=FD_RTOL, atol=1e-9)
 
 
 def test_per_lane_stop_reads_a_broadcast_input_vjp_and_jvp_match_finite_differences(
-        tmp_path_factory, cache_dir, rng):
+    tmp_path_factory, cache_dir, rng
+):
     """A terminated lane commits nothing, so it contributes nothing to either mode."""
     x = rng.random((A, 1, NC)) + 0.5
     t, g = rng.random(x.shape) - 0.5, rng.random(LANE) - 0.5
@@ -387,13 +483,25 @@ def test_per_lane_stop_reads_a_broadcast_input_vjp_and_jvp_match_finite_differen
         return np.where(stop, 0.0, _full(z) ** 3)
 
     bar = np.zeros(x.size)
-    rt.run(_derived(var, vjp, "x", root, cache_dir), x=xb, terminated=stop.reshape(-1),
-           bar_out=g.reshape(-1), bar_x=bar, a=A)
+    rt.run(
+        _derived(var, vjp, "x", root, cache_dir),
+        x=xb,
+        terminated=stop.reshape(-1),
+        bar_out=g.reshape(-1),
+        bar_x=bar,
+        a=A,
+    )
     want = _central(lambda z: np.sum(g * ref(z)), x)
     np.testing.assert_allclose(bar.reshape(x.shape), want, rtol=FD_RTOL, atol=1e-9)
     dot = np.zeros(g.size)
-    rt.run(_derived(var, jvp, "x", root, cache_dir), x=xb, terminated=stop.reshape(-1),
-           dot_x=B.compact("dot_x", t, kept, (), "test"), dot_out=dot, a=A)
+    rt.run(
+        _derived(var, jvp, "x", root, cache_dir),
+        x=xb,
+        terminated=stop.reshape(-1),
+        dot_x=B.compact("dot_x", t, kept, (), "test"),
+        dot_out=dot,
+        a=A,
+    )
     h = 1e-6
     fd = (ref(x + h * t) - ref(x - h * t)) / (2 * h)
     np.testing.assert_allclose(dot.reshape(LANE), fd, rtol=FD_RTOL, atol=1e-9)
@@ -401,35 +509,54 @@ def test_per_lane_stop_reads_a_broadcast_input_vjp_and_jvp_match_finite_differen
 
 # -- vjp(k) / jvp(k) called directly with a broadcast input ----------------------
 
+
 def _differentiated(kernel, make, wrt):
     return Kernel(f"{kernel.name}_{make.__name__}", make(kernel, wrt=(wrt,)))
 
 
 @pytest.mark.parametrize("shape", PATTERNS)
-def test_vjp_called_directly_returns_the_gradient_in_the_inputs_own_shape(run_cache, rng, shape):
-    x, g = np.asarray(rng.random(shape) + 0.5), rng.random(LANE) - 0.5     # an array, also when it has no axis
+def test_vjp_called_directly_returns_the_gradient_in_the_inputs_own_shape(
+    run_cache, rng, shape
+):
+    x, g = (
+        np.asarray(rng.random(shape) + 0.5),
+        rng.random(LANE) - 0.5,
+    )  # an array, also when it has no axis
     got = _differentiated(square, vjp, "x")(x=x, bar_out=g, a=A)
     assert got.shape == np.shape(x)
-    np.testing.assert_allclose(got, _summed(2.0 * _full(x) * g, np.shape(x)), rtol=1e-12, atol=1e-13)
+    np.testing.assert_allclose(
+        got, _summed(2.0 * _full(x) * g, np.shape(x)), rtol=1e-12, atol=1e-13
+    )
 
 
 def test_the_gradient_of_a_number_is_refused_by_name(run_cache, rng):
-    with pytest.raises(HawkError, match=r"argument 'x' is a Python number.*no gradient; pass a one-element array"):
+    with pytest.raises(
+        HawkError,
+        match=r"argument 'x' is a Python number.*no gradient; pass a one-element array",
+    ):
         _differentiated(square, vjp, "x")(x=0.5, bar_out=rng.random(LANE), a=A)
-    got = _differentiated(square, vjp, "x")(x=np.array([0.5]), bar_out=np.ones(LANE), a=A)
+    got = _differentiated(square, vjp, "x")(
+        x=np.array([0.5]), bar_out=np.ones(LANE), a=A
+    )
     np.testing.assert_allclose(got, [2.0 * 0.5 * A * NB * NC], rtol=1e-12)
 
 
 @pytest.mark.parametrize("shape", PATTERNS)
-def test_jvp_called_directly_equals_the_dense_jvp_of_the_broadcast_tangent(run_cache, rng, shape):
+def test_jvp_called_directly_equals_the_dense_jvp_of_the_broadcast_tangent(
+    run_cache, rng, shape
+):
     x, t = rng.random(shape) + 0.5, rng.random(shape) - 0.5
     got = _differentiated(square, jvp, "x")(x=x, dot_x=t, a=A)
     np.testing.assert_allclose(got, 2.0 * _full(x) * _full(t), rtol=1e-14)
 
 
 def test_a_tangent_must_vary_along_its_inputs_axes(run_cache, rng):
-    with pytest.raises(HawkError, match=r"'dot_x' must vary along the axes of 'x', \[a, c\]"):
-        _differentiated(square, jvp, "x")(x=rng.random((A, 1, NC)), dot_x=rng.random(NC), a=A)
+    with pytest.raises(
+        HawkError, match=r"'dot_x' must vary along the axes of 'x', \[a, c\]"
+    ):
+        _differentiated(square, jvp, "x")(
+            x=rng.random((A, 1, NC)), dot_x=rng.random(NC), a=A
+        )
 
 
 @pytest.mark.parametrize("shape", [(3, 1, NC), (3,)])
@@ -438,7 +565,9 @@ def test_vjp_called_directly_with_a_broadcast_vector(run_cache, rng, shape):
     got = _differentiated(vmix, vjp, "v")(v=v, bar_out=g, a=A)
     assert got.shape == v.shape
     lane = np.broadcast_to(v.reshape(3, *(1,) * (4 - v.ndim), *v.shape[1:]), (3, *LANE))
-    want = np.stack([_summed(p, v.shape[1:]) for p in (lane[1] * g, lane[0] * g, 2.0 * g)])
+    want = np.stack(
+        [_summed(p, v.shape[1:]) for p in (lane[1] * g, lane[0] * g, 2.0 * g)]
+    )
     np.testing.assert_allclose(got, want, rtol=1e-12, atol=1e-13)
 
 
@@ -449,7 +578,10 @@ def test_a_compensated_scatter_stays_compensated_under_a_terminated_mask():
     index = _ir.leaf(ctx, "vocab_read", "plane_in", "k", ((), "i32", None))
     scatter = _ir.update("acc", value, indices=(index,), summation="compensated")
     masked = _masked_sink(scatter, mask)
-    assert (masked.field_text("op"), masked.field_text("summation")) == ("add", "compensated")
+    assert (masked.field_text("op"), masked.field_text("summation")) == (
+        "add",
+        "compensated",
+    )
     plain = _ir.make_node("Assign", ((), "f64", None), (value,), name="y")
     assert _ir.is_a(_masked_sink(plain, mask), "assign")
 
@@ -457,11 +589,14 @@ def test_a_compensated_scatter_stays_compensated_under_a_terminated_mask():
 def test_rebinding_a_plan_to_another_pattern_is_refused(run_cache, rng):
     bound = hawk.deploy(affine).bind(x=rng.random((A, 1, NC)), out=np.zeros(LANE), a=A)
     bound.rebind(x=rng.random(A * NC))
-    with pytest.raises(HawkError, match=r"varying along \[a, c\].*rebound varying along \[c\]"):
+    with pytest.raises(
+        HawkError, match=r"varying along \[a, c\].*rebound varying along \[c\]"
+    ):
         bound.rebind(x=rng.random(NC))
 
 
 # 11. the routing of a call's planes: hawk._broadcast.routed
+
 
 def test_a_kernel_without_a_grid_comes_back_unchanged():
     @hawk.kernel
@@ -486,7 +621,9 @@ def test_a_broadcast_input_returns_its_twin_and_the_compacted_planes(run_cache, 
     assert np.shares_memory(planes["x"], x)
 
 
-def test_a_loaded_twin_binds_its_compact_plane_as_the_exact_shape_it_is(tmp_path, cache_dir):
+def test_a_loaded_twin_binds_its_compact_plane_as_the_exact_shape_it_is(
+    tmp_path, cache_dir
+):
     """A plan over a loaded twin has no source kernel: its compact table is an ordinary plane, so a rebind swaps another buffer
     for it, as for any table."""
     a, b, c = A, NB, NC
@@ -499,10 +636,14 @@ def test_a_loaded_twin_binds_its_compact_plane_as_the_exact_shape_it_is(tmp_path
     bound.launch()
     x2 = rng.random(a * c)
     bound.rebind(x=x2).launch()
-    np.testing.assert_array_equal(out, 2.0 * np.broadcast_to(x2.reshape(a, 1, c), (a, b, c)).reshape(-1) + 1.0)
+    np.testing.assert_array_equal(
+        out, 2.0 * np.broadcast_to(x2.reshape(a, 1, c), (a, b, c)).reshape(-1) + 1.0
+    )
 
 
-def test_a_deployed_plan_rebind_keeps_the_pattern_and_takes_any_shape_of_it(run_cache, rng):
+def test_a_deployed_plan_rebind_keeps_the_pattern_and_takes_any_shape_of_it(
+    run_cache, rng
+):
     """A plan deployed from a kernel binds ``x`` varying along ``[a, c]`` as the caller's buffer, compact; a rebind swaps any
     shape of that pattern, or the compact buffer, and refuses another pattern or the exact lane shape, each by name."""
     out = np.zeros(LANE)
@@ -512,7 +653,11 @@ def test_a_deployed_plan_rebind_keeps_the_pattern_and_takes_any_shape_of_it(run_
         x2 = rng.random(shape)
         bound.rebind(x=x2).launch()
         np.testing.assert_array_equal(out, 2.0 * _full(x2.reshape(A, 1, NC)) + 1.0)
-    with pytest.raises(HawkError, match=r"varying along \[a, c\].*rebound varying along \[c\]"):
+    with pytest.raises(
+        HawkError, match=r"varying along \[a, c\].*rebound varying along \[c\]"
+    ):
         bound.rebind(x=rng.random(NC))
-    with pytest.raises(HawkError, match=r"varying along \[a, c\].*rebound the exact lane shape"):
+    with pytest.raises(
+        HawkError, match=r"varying along \[a, c\].*rebound the exact lane shape"
+    ):
         bound.rebind(x=rng.random(LANE))

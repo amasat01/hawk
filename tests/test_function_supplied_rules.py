@@ -173,6 +173,7 @@ def test_the_derived_reverse_ir_deploys_and_runs(tmp_path, cache_dir):
         cotangents=sinks.cotangents,
         next_values=sinks.next_values,
         tangents=sinks.tangents,
+        reads_first=frozenset(_ir.prior_reads(_ir.canonical(sinks))),
     )
     x = RNG.uniform(-2.0, 2.0, size=N)
     bar = RNG.uniform(0.2, 1.4, size=N)

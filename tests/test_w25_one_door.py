@@ -17,7 +17,11 @@ from hawk.build_settings import BuildSettings
 from hawk import HawkError
 
 #: setting -> (value the keyword and the settings agree on, a different allowed value)
-SETTINGS = {"emit_form": ("rolled", "static"), "linalg_form": ("team", "thread"), "wide_form": ("thread", "auto")}
+SETTINGS = {
+    "emit_form": ("rolled", "static"),
+    "linalg_form": ("team", "thread"),
+    "wide_form": ("thread", "auto"),
+}
 
 
 @hawk.kernel
@@ -26,34 +30,69 @@ def solve3(A: Matrix[3, 3], b: Vector[3], x: Mutable[Vector[3]]):
 
 
 def _build(tmp_path, tag, cache_dir, **kw):
-    return build_bundle([solve3], tmp_path / tag, targets=("host",), cache_dir=cache_dir, **kw)
+    return build_bundle(
+        [solve3], tmp_path / tag, targets=("host",), cache_dir=cache_dir, **kw
+    )
 
 
 @pytest.mark.parametrize("key", sorted(SETTINGS))
 def test_an_agreeing_keyword_beside_the_settings_is_accepted(tmp_path, cache_dir, key):
     value, _ = SETTINGS[key]
-    _build(tmp_path, "agree", cache_dir, settings=BuildSettings(**{key: value}), **{key: value})
+    _build(
+        tmp_path,
+        "agree",
+        cache_dir,
+        settings=BuildSettings(**{key: value}),
+        **{key: value},
+    )
 
 
 @pytest.mark.parametrize("key", sorted(SETTINGS))
-def test_a_disagreeing_keyword_is_refused_by_name_with_both_values(tmp_path, cache_dir, key):
+def test_a_disagreeing_keyword_is_refused_by_name_with_both_values(
+    tmp_path, cache_dir, key
+):
     value, other = SETTINGS[key]
-    with pytest.raises(HawkError, match=rf"{key}={other!r} disagrees with settings\.{key}={value!r}"):
-        _build(tmp_path, "clash", cache_dir, settings=BuildSettings(**{key: value}), **{key: other})
+    with pytest.raises(
+        HawkError, match=rf"{key}={other!r} disagrees with settings\.{key}={value!r}"
+    ):
+        _build(
+            tmp_path,
+            "clash",
+            cache_dir,
+            settings=BuildSettings(**{key: value}),
+            **{key: other},
+        )
 
 
-def test_a_disagreeing_launch_bounds_keyword_is_refused_by_name_with_both_values(tmp_path, cache_dir):
-    with pytest.raises(HawkError, match=r"launch_bounds=\(128, 2\) disagrees with settings\.launch_bounds=\(256, 1\)"):
-        _build(tmp_path, "lb", cache_dir, settings=BuildSettings(launch_bounds=(256, 1)), launch_bounds=(128, 2))
+def test_a_disagreeing_launch_bounds_keyword_is_refused_by_name_with_both_values(
+    tmp_path, cache_dir
+):
+    with pytest.raises(
+        HawkError,
+        match=r"launch_bounds=\(128, 2\) disagrees with settings\.launch_bounds=\(256, 1\)",
+    ):
+        _build(
+            tmp_path,
+            "lb",
+            cache_dir,
+            settings=BuildSettings(launch_bounds=(256, 1)),
+            launch_bounds=(128, 2),
+        )
 
 
 @pytest.mark.parametrize("key", sorted(SETTINGS))
-def test_a_keyword_alone_and_the_settings_alone_make_the_same_unit(tmp_path, cache_dir, key):
+def test_a_keyword_alone_and_the_settings_alone_make_the_same_unit(
+    tmp_path, cache_dir, key
+):
     value, _ = SETTINGS[key]
     by_keyword = _build(tmp_path, "kw", cache_dir, **{key: value})
-    by_settings = _build(tmp_path, "pol", cache_dir, settings=BuildSettings(**{key: value}))
-    assert by_keyword.digest == by_settings.digest
-    assert (by_keyword.directory / "solve3.cpp").read_text() == (by_settings.directory / "solve3.cpp").read_text()
+    by_settings = _build(
+        tmp_path, "pol", cache_dir, settings=BuildSettings(**{key: value})
+    )
+    assert by_keyword.key == by_settings.key
+    assert (by_keyword.directory / "solve3.cpp").read_text() == (
+        by_settings.directory / "solve3.cpp"
+    ).read_text()
 
 
 def test_the_form_sets_are_validated_in_one_place():
@@ -64,3 +103,40 @@ def test_the_form_sets_are_validated_in_one_place():
             BuildSettings(**{key: "bogus"})
         with pytest.raises(ValueError, match=f"{key} must be one of"):
             build_settings.refuse_choice(key, "bogus")
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "128",
+        64.0,
+        128.9,
+        True,
+        (0, 0),
+        (-1, 1),
+        (1, 2, 3),
+        (128,),
+        ("128", 2),
+        (128, True),
+        (128.0, 2),
+        128,
+    ],
+)
+def test_launch_bounds_that_are_not_two_positive_whole_numbers_are_refused_by_name(bad):
+    from dataclasses import replace
+
+    from hawk.build_settings import check, default_settings
+
+    with pytest.raises(HawkError, match=r"launch_bounds.*two positive whole numbers"):
+        check(replace(default_settings(), launch_bounds=bad))
+
+
+@pytest.mark.parametrize("good", [(128, 2), [64, 1]])
+def test_launch_bounds_of_two_positive_whole_numbers_are_kept(good):
+    from dataclasses import replace
+
+    from hawk.build_settings import check, default_settings
+
+    assert check(
+        replace(default_settings(), launch_bounds=good)
+    ).launch_bounds == tuple(good)

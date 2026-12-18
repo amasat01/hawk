@@ -21,7 +21,6 @@ calling the plan) wait before they return, and :meth:`~hawk.runtime.BoundPlan.la
 
 from __future__ import annotations
 
-import hashlib
 import threading
 from collections.abc import Mapping
 from dataclasses import dataclass, fields, is_dataclass, replace
@@ -35,7 +34,7 @@ from . import _broadcast, _ir, _place, graph_builder, backends
 from ._bind_checks import expand_records
 from .errors import HawkError
 from .runtime import BoundPlan, LoadedKernel, load, through_door
-from .targets import TARGETS, host_target, runs_here
+from .targets import TARGETS, runs_here
 from .trace.kernel import Kernel, resolve_dispatch
 
 __all__ = ["DeviceKernel", "HostSerial", "HostTeam", "BufferRefused", "Partition", "Plan", "Requirements", "asarray", "banded_pack", "banded_unpack", "deploy", "device_props", "empty", "host_threads", "import_buffer", "pinned", "plan",
@@ -408,7 +407,7 @@ def deploy(kernels, *, targets=None, scalar_type: str = "float64", cache_dir=Non
     given to the backend that serves each target: the place to state what a build is made for when that is not this machine
     (the architecture of the device the published library will run on, say). They are part of what names the build.
     """
-    from .artifact import build_bundle, build_key, default_cache_dir
+    from .artifact import build_bundle, default_cache_dir
     from .build_settings import BuildSettings
 
     single = not isinstance(kernels, (list, tuple))
@@ -432,18 +431,14 @@ def deploy(kernels, *, targets=None, scalar_type: str = "float64", cache_dir=Non
         raise HawkError("deploy: refine= builds the units of a refined run beside a recorded one, so it goes with record=True")
     build_settings = BuildSettings(contraction=contraction, auto_segmented_set=True if asks else None)
     primals = _primal_units(kernels, settings) or None
-    key = build_key(kernels, targets=ids, mode=scalar_type, options=options, record=asked, derivative=primals,
-                    reverse=reverse, refine=refine, settings=build_settings)
-    directory = root / "deploy" / hashlib.sha256(key.encode()).hexdigest()
-    bundle = build_bundle(kernels, directory, mode=scalar_type, targets=ids, cache_dir=cache_dir,
-                          settings=build_settings, record=asked, derivative=primals, reverse=reverse,
-                          options=options, refine=refine)
+    bundle = build_bundle(kernels, mode=scalar_type, targets=ids, cache_dir=cache_dir, settings=build_settings, record=asked,
+                          derivative=primals, reverse=reverse, options=options, refine=refine)
     built = {artifact.name for artifact in bundle.artifacts}
     plans = []
     for kernel in kernels:
         unit = kernel.name if kernel.name in built else _group_unit(kernel, bundle)
         plans.append(Plan(load(bundle.directory, unit), HostTeam, None, None,
-                          deployed=_Deployed(kernel, settings, bundle.digest)))
+                          deployed=_Deployed(kernel, settings, bundle.key)))
     return plans[0] if single else tuple(plans)
 
 
@@ -493,10 +488,10 @@ def _group_unit(kernel: Kernel, bundle) -> str:
     """The unit to load for ``kernel``, which the bundle holds as the units of one segmented dispatch group: the first branch
     unit its records list, the one that names the group's other units; a group of a derived unit (a vjp built beside the
     kernel) is not the kernel's. Any other kernel that builds as several units is refused."""
-    derived = {record["kernel"] for artifact in bundle.artifacts for record in artifact.sidecar.get("derived") or ()}
+    derived = {record["kernel"] for artifact in bundle.artifacts for record in artifact.description.get("derived") or ()}
     groups = {}
     for artifact in bundle.artifacts:
-        for record in artifact.sidecar.get("dispatch") or ():
+        for record in artifact.description.get("dispatch") or ():
             if record["strategy"] == "segmented" and record.get("units") and record["units"][0] not in derived:
                 groups[record["name"]] = record["units"]
     if len(groups) != 1:
@@ -573,9 +568,9 @@ def _device_target(device: str, where: str) -> tuple:
     """``(target, ordinal)`` of ``device``, ``"<target>:<ordinal>"`` of a device target the backends serve, or a refusal by name."""
     target, _, ordinal = device.partition(":")
     served = TARGETS.get(target)
-    if served is None or not served.device or not (ordinal or "0").isdigit():
+    if served is None or served.entry != "device" or not (ordinal or "0").isdigit():
         raise HawkError(f"{where}: device={device!r} is not '<target>:<ordinal>' of a device target "
-                        f"({', '.join(t.id for t in TARGETS.values() if t.device) or 'none is served'})")
+                        f"({', '.join(t.id for t in TARGETS.values() if t.entry == "device") or 'none is served'})")
     return served, int(ordinal or 0)
 
 
@@ -690,7 +685,7 @@ class Requirements:
         """Refuse a dtype word or a device that is none, by name, before any buffer is looked at."""
         if self.dtype is not None:
             _place.dlpack_dtype(self.dtype)
-        if self.device not in (None, host_target().id):
+        if self.device not in (None, backends.host_id()):
             _device_target(self.device, "hawk.Requirements")
 
 
@@ -752,7 +747,7 @@ def _row_major(shape: tuple, strides: tuple) -> bool:
 
 def _is_at(device: str, where: tuple) -> bool:
     """Whether memory on the DLPack device ``where`` is the memory ``device`` (``"host"`` or ``"<target>:<ordinal>"``) names."""
-    if device == host_target().id:
+    if device == backends.host_id():
         return where == _place.HOST
     served, ordinal = _device_target(device, "hawk.Requirements")
     return where != _place.HOST and through_door(_place.door_of, where) is through_door(_place.open_door, served.id, ordinal)
@@ -779,7 +774,7 @@ def banded_pack(values):
     import numpy as np
 
     values = np.asarray(values, dtype=np.float64)
-    door = backends.serving(host_target().id).runtime_door()
+    door = backends.host().runtime_door()
     cells = through_door(door.banded_pack, values.tobytes())
     return np.frombuffer(cells, dtype=np.uint64).reshape(values.shape).copy()
 
@@ -789,6 +784,6 @@ def banded_unpack(cells):
     import numpy as np
 
     cells = np.asarray(cells, dtype=np.uint64)
-    door = backends.serving(host_target().id).runtime_door()
+    door = backends.host().runtime_door()
     values = through_door(door.banded_unpack, cells.tobytes())
     return np.frombuffer(values, dtype=np.float64).reshape(cells.shape).copy()

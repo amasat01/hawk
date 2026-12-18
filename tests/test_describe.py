@@ -4,12 +4,13 @@
 """``describe`` answers, before any build, the sidecar a build writes.
 
 Per kernel shape (an auto dispatch group, a kernel that splits into stages, a fused-steps kernel, a derived kernel) the
-document equals the built sidecar on every member both have; the members only a compile gives (``tool``, the unit's
-measured launch figures) are absent from it. One row runs ``describe`` with every tool hidden.
+document equals the built description on every member both have; the members only a compile gives (each target's
+``format``, ``figures``, ``measured`` and ``stated``, the unit's measured launch figures) are absent from it. One row runs ``describe`` with every tool hidden.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import subprocess
@@ -22,12 +23,12 @@ from conftest import sidecar_of
 import hawk
 import hawk.math as M
 from hawk import HawkError, Index, Matrix, Mutable, Scalar, Terminated, Vector, runtime
+from hawk import backends
 from hawk.artifact import build_bundle, describe
-from hawk.artifact.bundle import digest_bytes
 from hawk.diff import jvp, vjp
 
-#: The sidecar members that exist only after a build: the tool, and the index width the build answer states.
-AFTER_A_COMPILE = ("tool", "index_bytes")
+#: The members of each ``targets`` record that exist only after a build.
+AFTER_A_BUILD = {"format", "figures", "measured", "stated"}
 
 
 @hawk.kernel(steps=1)
@@ -74,23 +75,17 @@ SUBJECTS = {
 }
 
 
-def _without_stage_documents(value):
-    """``stages`` as the sidecar file states them: ``describe`` adds each stage's own unit document, a build writes it as its own file."""
-    if isinstance(value, list) and all(
-        isinstance(v, dict) and "sidecar" in v for v in value
-    ):
-        return [{k: v for k, v in stage.items() if k != "sidecar"} for stage in value]
-    return value
-
-
 def _same_where_both_have(described: dict, built: dict) -> None:
     for member, value in described.items():
-        if member in built:
-            assert built[member] == _without_stage_documents(value), member
+        if member in built and member != "targets":
+            assert built[member] == value, member
+    for target, record in described["targets"].items():
+        assert {
+            k: v for k, v in built["targets"][target].items() if k in record
+        } == record
+        assert set(built["targets"][target]) - set(record) == AFTER_A_BUILD
     for member in built:
-        assert member in described or member in AFTER_A_COMPILE or member == "launch", (
-            member
-        )
+        assert member in described or member == "launch", member
 
 
 @pytest.mark.parametrize("shape", SUBJECTS)
@@ -103,7 +98,7 @@ def test_describe_equals_the_built_sidecar_on_every_member_both_have(
         kernels, tmp_path / "out", targets=("host",), cache_dir=cache_dir
     )
     _same_where_both_have(described, sidecar_of(bundle, name))
-    assert not set(AFTER_A_COMPILE) & set(described)
+    assert not AFTER_A_BUILD & set(next(iter(described["targets"].values())))
 
 
 def test_an_auto_group_states_the_cost_of_each_branch():
@@ -117,6 +112,19 @@ def test_an_auto_group_states_the_cost_of_each_branch():
         branch["arith32"] >= 0 and branch["stores"] is not None
         for branch in cost["branches"]
     )
+
+
+def test_a_stepping_kernel_states_the_fp64_operation_count_of_one_step_before_and_after_a_build(
+    tmp_path, cache_dir
+):
+    """Oracle: the body of ``osc`` has two multiplies, an add and a subtract on floating-point values: four is the lower bound."""
+    described = describe([STEPPED], targets=("host",))[STEPPED.name]
+    built = build_bundle(
+        [STEPPED], tmp_path / "out", targets=("host",), cache_dir=cache_dir
+    )
+    count = sidecar_of(built, STEPPED.name)["fp64_ops_ir"]
+    assert described["fp64_ops_ir"] == count >= 4
+    assert "fp64_ops_ir" not in describe([square], targets=("host",))["square"]
 
 
 def test_the_planes_a_kernel_writes_and_the_shape_of_each_slot_are_stated():
@@ -224,11 +232,13 @@ def test_every_stage_of_a_split_kernel_carries_the_document_of_its_own_unit(
     bundle = build_bundle(
         [share], tmp_path / "out", targets=("host",), cache_dir=cache_dir
     )
-    built = {artifact.name: artifact.sidecar for artifact in bundle.artifacts}
+    built = {artifact.name: artifact.description for artifact in bundle.artifacts}
     assert len(document["stages"]) > 1
     for stage in document["stages"]:
-        assert stage["sidecar"]["kernel"] == stage["kernel"]
-        _same_where_both_have(stage["sidecar"], built[stage["kernel"]])
+        assert stage["description"]["kernel"] == stage["kernel"]
+        # a description cannot contain itself: the nested one states every member of the built one but ``stages``
+        own = {m: v for m, v in built[stage["kernel"]].items() if m != "stages"}
+        _same_where_both_have(stage["description"], own)
 
 
 def test_a_kernel_that_does_not_split_has_no_stage_documents():
@@ -244,9 +254,9 @@ def test_the_stated_machine_of_a_target_is_the_one_the_sidecar_of_a_build_carrie
     bundle = build_bundle(
         [square], tmp_path / "out", targets=("host",), cache_dir=cache_dir
     )
-    assert document and list(sidecar_of(bundle, "square")["stated"].values()) == [
-        document
-    ]
+    assert document and [
+        record["stated"] for record in sidecar_of(bundle, "square")["targets"].values()
+    ] == [document]
 
 
 def test_asking_the_machine_of_a_target_no_library_serves_is_refused_by_name():
@@ -294,32 +304,33 @@ def test_asking_the_machine_with_every_tool_hidden_raises_toolchain_absent(tmp_p
 
 
 def _published_unit(tmp_path, cache_dir):
-    from hawk.artifact import STAMP_NAME
-
     bundle = build_bundle(
         [square], tmp_path / "out", targets=("host",), cache_dir=cache_dir
     )
-    return bundle, json.loads((bundle.directory / STAMP_NAME).read_text())
+    return bundle, json.loads((bundle.directory / "published.json").read_text())
 
 
-def test_every_file_of_a_published_unit_digests_to_its_stamped_value(
+def test_every_file_of_a_published_unit_digests_to_its_recorded_value(
     tmp_path, cache_dir
 ):
-    bundle, stamp = _published_unit(tmp_path, cache_dir)
-    assert stamp["unit"] == bundle.digest
-    published = {path.name for path in bundle.files()}
-    assert published == set(stamp["files"])
-    for name, digest in stamp["files"].items():
-        assert digest_bytes((bundle.directory / name).read_bytes()) == digest, name
+    bundle, record = _published_unit(tmp_path, cache_dir)
+    assert record["key"] == bundle.key
+    published = {path.name for path in bundle.files()} - {"published.json"}
+    assert published == set(record["files"])
+    for name, digest in record["files"].items():
+        assert (
+            hashlib.sha256((bundle.directory / name).read_bytes()).hexdigest() == digest
+        ), name
 
 
-def test_a_changed_byte_of_a_published_file_no_longer_digests_to_its_stamp(
+def test_a_changed_byte_of_a_published_file_is_refused_by_name_when_the_folder_is_read(
     tmp_path, cache_dir
 ):
-    bundle, stamp = _published_unit(tmp_path, cache_dir)
-    sidecar = bundle.artifacts[0].sidecar_path
-    sidecar.write_bytes(sidecar.read_bytes() + b" ")
-    assert digest_bytes(sidecar.read_bytes()) != stamp["files"][sidecar.name]
+    bundle, record = _published_unit(tmp_path, cache_dir)
+    library = bundle.library
+    library.write_bytes(library.read_bytes() + b" ")
+    with pytest.raises(HawkError, match="does not match its digest"):
+        backends.published(bundle.directory)
 
 
 def test_every_stage_names_an_artifact_of_the_one_bundle_and_states_that_artifacts_document(
@@ -359,7 +370,9 @@ def test_the_stated_machine_of_a_build_carries_the_exact_word_of_its_resolved_pr
         [square], tmp_path / "out", targets=("host",), cache_dir=cache_dir
     )
     assert isinstance(stated["exact"], bool)
-    assert list(sidecar_of(bundle, "square")["stated"].values()) == [stated]
+    assert [
+        record["stated"] for record in sidecar_of(bundle, "square")["targets"].values()
+    ] == [stated]
 
 
 @hawk.kernel
@@ -461,7 +474,7 @@ def test_the_body_digest_is_the_identity_of_the_traced_body_alone(tmp_path, cach
     second = build_bundle(
         [square_again], tmp_path / "b", targets=("host",), cache_dir=cache_dir
     )
-    assert first.digest != second.digest
+    assert first.key != second.key
     with pytest.raises(AttributeError):
         square.body_digest = "x"
 
@@ -518,6 +531,7 @@ def test_an_unknown_opt_level_is_refused_by_name_from_the_call_and_from_the_vari
 
 # -- the planes of a reverse derivative: gradient -> input, cotangent -> forward output
 
+
 @hawk.kernel
 def _scalar_out(x: Scalar, y: Mutable[Scalar]):
     y = x * x
@@ -534,23 +548,35 @@ def _two_out(x: Scalar, a: Mutable[Scalar], b: Mutable[Scalar]):
     b = x * x
 
 
-@pytest.mark.parametrize("primal, seeds", [(_scalar_out, {"bar_y": "y"}), (_vector_out, {"bar_y": "y"}),
-                                            (_two_out, {"bar_a": "a", "bar_b": "b"})])
-def test_a_reverse_derivative_states_the_output_each_cotangent_plane_seeds(primal, seeds, tmp_path, cache_dir):
+@pytest.mark.parametrize(
+    "primal, seeds",
+    [
+        (_scalar_out, {"bar_y": "y"}),
+        (_vector_out, {"bar_y": "y"}),
+        (_two_out, {"bar_a": "a", "bar_b": "b"}),
+    ],
+)
+def test_a_reverse_derivative_states_the_output_each_cotangent_plane_seeds(
+    primal, seeds, tmp_path, cache_dir
+):
     derived = hawk.Kernel(f"{primal.name}_vjp", vjp(primal))
     described = describe([primal, derived], targets=("host",))
     assert described[derived.name]["cotangent_of"] == seeds
     assert "cotangent_of" not in described[primal.name]
-    bundle = build_bundle([primal, derived], tmp_path, targets=("host",), cache_dir=cache_dir)
+    bundle = build_bundle(
+        [primal, derived], tmp_path, targets=("host",), cache_dir=cache_dir
+    )
     assert sidecar_of(bundle, derived.name)["cotangent_of"] == seeds
     assert "cotangent_of" not in sidecar_of(bundle, primal.name)
 
 
-
 # -- the planes a transform names: gradient_of for every gradient, next_of for a step's next values
 
+
 @hawk.kernel(steps=1)
-def _two_carried(a: hawk.Param, terminated: Terminated, x: Mutable[Scalar], v: Mutable[Scalar]):
+def _two_carried(
+    a: hawk.Param, terminated: Terminated, x: Mutable[Scalar], v: Mutable[Scalar]
+):
     v = v + a * x
     x = x * a
     terminated = x < 0.0
@@ -563,7 +589,10 @@ def test_a_reverse_derivative_states_every_gradient_and_adjoint_like_only_the_lo
     sidecar = describe([node_gather, derived], targets=("host",))[derived.name]
     assert sidecar["gradient_of"] == {"bar_w": "w", "bar_x": "x"}
     assert sidecar["adjoint_like"] == {"bar_w": "w"}
-    assert "gradient_of" not in describe([node_gather], targets=("host",))[node_gather.name]
+    assert (
+        "gradient_of"
+        not in describe([node_gather], targets=("host",))[node_gather.name]
+    )
 
 
 def test_a_step_derivative_states_its_gradients_seeds_and_next_value_planes():
@@ -576,7 +605,9 @@ def test_a_step_derivative_states_its_gradients_seeds_and_next_value_planes():
 
 def test_a_fused_steps_derivative_states_its_gradients_and_next_value_planes():
     four = hawk.steps(_two_carried, 4)
-    fused = hawk.Kernel("two_fused_vjp", hawk.diff.step_vjp(four, steps_reverse="fused"))
+    fused = hawk.Kernel(
+        "two_fused_vjp", hawk.diff.step_vjp(four, steps_reverse="fused")
+    )
     sidecar = describe([four, fused], targets=("host",))[fused.name]
     assert sidecar["gradient_of"] == {"bar_a": "a", "bar_x": "x", "bar_v": "v"}
     assert sidecar["next_of"] == {"x_next": "x", "v_next": "v"}
@@ -591,9 +622,11 @@ def test_a_step_as_a_pure_map_states_the_carried_plane_of_each_next_value_plane(
 
 # -- a forward derivative states tangent_of for every tangent plane, inputs and outputs
 
+
 @hawk.kernel
 def _scaled(x: Scalar, a: Scalar, y: Mutable[Scalar]):
     y = a * x
+
 
 def test_a_forward_derivative_states_the_plane_each_tangent_plane_is_the_tangent_of():
     derived = hawk.Kernel("scaled_jvp", jvp(_scaled))
@@ -622,4 +655,7 @@ def test_a_derivative_with_its_primal_in_one_kernel_states_the_tangent_planes():
 
 def test_a_reverse_derivative_states_no_tangent_of():
     derived = hawk.Kernel("two_step_vjp", hawk.diff.step_vjp(_two_carried))
-    assert "tangent_of" not in describe([_two_carried, derived], targets=("host",))[derived.name]
+    assert (
+        "tangent_of"
+        not in describe([_two_carried, derived], targets=("host",))[derived.name]
+    )

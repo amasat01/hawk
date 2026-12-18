@@ -419,7 +419,7 @@ def keyed_bundle(tmp_path_factory, cache_dir):
     return build_bundle(
         [_reverse(keyed_add)],
         root / "reverse",
-        derivative={"keyed_add_vjp": ("keyed_add", home.digest)},
+        derivative={"keyed_add_vjp": ("keyed_add", home.key)},
         **options,
     )
 

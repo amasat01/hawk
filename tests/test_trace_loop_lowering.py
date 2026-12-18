@@ -129,8 +129,13 @@ def gathering(t: hawk.Table["row":ROWS, "col":COLS], y: hawk.Mutable[hawk.Scalar
 #: whose carry is read by arithmetic rather than by an addition).
 LOOP_CASES = [
     ("additive", additive, _ir.ACCUMULATOR, {"x": 0.7, "g": 1.3}, ("x", "g")),
-    ("two_accumulators", two_accumulators, _ir.ACCUMULATOR, {"x": 0.4, "g": 0.9},
-     ("x", "g")),
+    (
+        "two_accumulators",
+        two_accumulators,
+        _ir.ACCUMULATOR,
+        {"x": 0.4, "g": 0.9},
+        ("x", "g"),
+    ),
     ("chebyshev", chebyshev, _ir.RECURRENCE, {"z": 0.6}, ("z",)),
     ("saturating", saturating, _ir.RECURRENCE, {"x": 0.35, "g": 0.8}, ("x", "g")),
 ]
@@ -149,6 +154,7 @@ def test_a_bounded_for_is_ONE_node_whose_size_does_not_track_its_bound():
     difference is the bound must have the same node count — under the old
     unroll-by-execution the 64-bound one had eight times the 8-bound one's
     chain, which is what reached ptxas as a 25 GB function."""
+
     def cell(bound: int):
         @hawk.kernel
         def k(x: hawk.Scalar, g: hawk.Param, y: hawk.Mutable[hawk.Scalar]):
@@ -156,13 +162,18 @@ def test_a_bounded_for_is_ONE_node_whose_size_does_not_track_its_bound():
             for j in range(bound):
                 acc = acc + g * m.sin(x + j)
             y = acc
+
         return k
 
     small, large = cell(8), cell(64)
-    assert (len(_ir.canonical_nodes(small.sinks)[0])
-            == len(_ir.canonical_nodes(large.sinks)[0]))
+    assert len(_ir.canonical_nodes(small.sinks)[0]) == len(
+        _ir.canonical_nodes(large.sinks)[0]
+    )
     assert len(_loops(small)) == len(_loops(large)) == 1
-    assert (_loops(small)[0].field_int("trip"), _loops(large)[0].field_int("trip")) == (8, 64)
+    assert (_loops(small)[0].field_int("trip"), _loops(large)[0].field_int("trip")) == (
+        8,
+        64,
+    )
     assert _ir.is_a(small.sinks[0].operands[0], "loop_value")
 
 
@@ -177,13 +188,15 @@ def test_the_walk_visits_the_loop_once_and_the_bodys_leaves_are_its_leaves():
     body = _ir.body_nodes(_loops(gathering)[0])
     assert body and not any(n in order for n in body), (
         "a loop body's own nodes are the emitter's to render inside the scope; "
-        "hoisting them into the flat order would be the unroll again")
+        "hoisting them into the flat order would be the unroll again"
+    )
 
 
 def test_the_digest_covers_the_body_and_the_bound():
     """The walk digest is a content hash, so two bodies that differ
     only INSIDE the loop must not hash alike — and a second trace of the same
     source must hash identically (no object counter may leak into the key)."""
+
     def cell(bound: int, scale: float):
         @hawk.kernel
         def k(x: hawk.Scalar, y: hawk.Mutable[hawk.Scalar]):
@@ -191,6 +204,7 @@ def test_the_digest_covers_the_body_and_the_bound():
             for j in range(bound):
                 acc = acc + scale * m.sin(x + j)
             y = acc
+
         return k
 
     assert _ir.digest(cell(8, 1.0).walk) == _ir.digest(cell(8, 1.0).walk)
@@ -199,7 +213,7 @@ def test_the_digest_covers_the_body_and_the_bound():
 
 
 def test_a_gather_inside_a_loop_is_still_cross_sample_read():
-    """ soundness direction. The classifier must descend into the
+    """soundness direction. The classifier must descend into the
     scope: a kernel declared ``sample_local`` may be placed under a
     ``RankPartition`` that splits the plane it reads, which is a wrong answer
     rather than a placement cost."""
@@ -215,6 +229,7 @@ def test_a_zero_trip_for_collapses_to_the_values_it_started_with():
     """``range(0)`` runs the body no times. Emitting a loop no iteration of which
     runs would also size a reverse pass's tape at zero, which C++ cannot
     declare; collapsing is the same answer Python's own ``for`` gives."""
+
     @hawk.kernel
     def never(x: hawk.Scalar, y: hawk.Mutable[hawk.Scalar]):
         acc = x
@@ -303,37 +318,50 @@ def test_the_reverse_of_a_max_fold_is_the_branch_the_fold_took():
 def _traced(source: str, name: str = "k", **extra):
     filename = "<authored>"
     linecache.cache[filename] = (len(source), None, source.splitlines(True), filename)
-    scope: dict = {"kernel": hawk.kernel, "Scalar": hawk.Scalar, "Param": hawk.Param,
-                   "Mutable": hawk.Mutable, "Vector": hawk.Vector,
-                   "Table": hawk.Table, "m": m, **extra}
+    scope: dict = {
+        "kernel": hawk.kernel,
+        "Scalar": hawk.Scalar,
+        "Param": hawk.Param,
+        "Mutable": hawk.Mutable,
+        "Vector": hawk.Vector,
+        "Table": hawk.Table,
+        "m": m,
+        **extra,
+    }
     exec(compile(source, filename, "exec"), scope)
     return scope[name]
 
 
 REFUSALS = [
-    ("a loop-local name read after the loop",
-     "    acc = 0.0\n    for j in range(3):\n        term = acc + 1.0\n"
-     "        acc = term\n    out = term\n",
-     "loop-LOCAL"),
-    ("the loop variable read after the loop",
-     "    acc = 0.0\n    for j in range(3):\n        acc = acc + 1.0\n"
-     "    out = acc + j\n",
-     "loop VARIABLE"),
-    ("a loop that carries nothing",
-     "    for j in range(3):\n        z = x + 1.0\n    out = x\n",
-     "computes nothing observable"),
-    ("a runtime trip count",
-     "    acc = 0.0\n    for j in range(3):\n        acc = acc + x\n"
-     "    out = acc\n",
-     None),
+    (
+        "a loop-local name read after the loop",
+        "    acc = 0.0\n    for j in range(3):\n        term = acc + 1.0\n"
+        "        acc = term\n    out = term\n",
+        "loop-LOCAL",
+    ),
+    (
+        "the loop variable read after the loop",
+        "    acc = 0.0\n    for j in range(3):\n        acc = acc + 1.0\n"
+        "    out = acc + j\n",
+        "loop VARIABLE",
+    ),
+    (
+        "a loop that carries nothing",
+        "    for j in range(3):\n        z = x + 1.0\n    out = x\n",
+        "computes nothing observable",
+    ),
+    (
+        "a runtime trip count",
+        "    acc = 0.0\n    for j in range(3):\n        acc = acc + x\n    out = acc\n",
+        None,
+    ),
 ]
 
 
 @pytest.mark.parametrize("case", REFUSALS[:-1], ids=[c[0] for c in REFUSALS[:-1]])
 def test_every_loop_refusal_names_its_construct(case):
     _label, body, needle = case
-    source = ("@kernel\ndef k(x: Scalar, out: Mutable[Scalar]):\n"
-              + body)
+    source = "@kernel\ndef k(x: Scalar, out: Mutable[Scalar]):\n" + body
     with pytest.raises(HawkError) as excinfo:
         _traced(source)
     assert needle in str(excinfo.value), str(excinfo.value)
@@ -346,23 +374,40 @@ def test_a_gather_loops_reverse_scatters_once_per_iteration_in_the_same_scope():
     derived loop COMMITS, and the walk admits it as a statement root."""
     derived = vjp(gathering)
     assert len(derived) == 1 and _ir.is_a(derived[0], "loop")
-    assert [s.field_text("name") for s in derived[0].field_nodes("body_sinks")] == ["bar_t"]
+    assert [s.field_text("name") for s in derived[0].field_nodes("body_sinks")] == [
+        "bar_t"
+    ]
     walk = _ir.canonical(derived)
     assert ("plane_out", "bar_t") in _ir.arg_spec(walk)
     assert _ir.access_class(walk) == "cross_sample_write"
     table = (np.arange(ROWS * COLS, dtype=float) * 0.5 + 1.0).reshape(ROWS, COLS)
-    got = evaluate(derived, {"t": table, "bar_y": 1.0}, lanes=ROWS * COLS, shapes={"bar_t": (ROWS, COLS)})["bar_t"]
+    got = evaluate(
+        derived,
+        {"t": table, "bar_y": 1.0},
+        lanes=ROWS * COLS,
+        shapes={"bar_t": (ROWS, COLS)},
+    )["bar_t"]
     want = np.zeros((ROWS, COLS))
     for r in range(ROWS):
         want[r, 2] += 1.5
     np.testing.assert_allclose(got, want, rtol=1e-14, atol=1e-14)
-    kernel = SimpleNamespace(name="gather_vjp", sinks=derived, walk=walk, gradients=derived.gradients,
-                             cotangents=derived.cotangents, next_values=derived.next_values, tangents=derived.tangents)
+    kernel = SimpleNamespace(
+        name="gather_vjp",
+        sinks=derived,
+        walk=walk,
+        gradients=derived.gradients,
+        cotangents=derived.cotangents,
+        next_values=derived.next_values,
+        tangents=derived.tangents,
+        reads_first=frozenset(_ir.prior_reads(walk)),
+    )
     text = emit_source(kernel, targets=("host",)).sources["host"].text
-    commits = (text.count("hawk_abi::accum_add(aout_bar_t, ")
-               + text.count("aether::accum::run::add<32>(aout_bar_t, ")
-               + text.count("hawk_abi::accum_add_at(aout_bar_t(")
-               + text.count("aether::accum::run::addAt<32>(aout_bar_t("))
+    commits = (
+        text.count("hawk_abi::accum_add(aout_bar_t, ")
+        + text.count("aether::accum::run::add<32>(aout_bar_t, ")
+        + text.count("hawk_abi::accum_add_at(aout_bar_t(")
+        + text.count("aether::accum::run::addAt<32>(aout_bar_t(")
+    )
     # no ``text.count("for (") == 1`` here: the old count was on the body alone; the whole unit's text
     # also holds the sample loop of the wrapper, so it shows 2.
     assert commits == 1, text
@@ -370,6 +415,7 @@ def test_a_gather_loops_reverse_scatters_once_per_iteration_in_the_same_scope():
 
 def test_a_nested_for_emits_a_nested_scope():
     """Nesting is structural: an inner loop is a scope inside a scope and neither is unrolled."""
+
     @hawk.kernel
     def grid(t: hawk.Table["row":ROWS, "col":COLS], y: hawk.Mutable[hawk.Scalar]):
         total = 0.0
@@ -383,8 +429,7 @@ def test_a_nested_for_emits_a_nested_scope():
     emit_source(grid, targets=("host",))
     table = (np.arange(ROWS * COLS, dtype=float) * 0.25 + 1.0).reshape(ROWS, COLS)
     got = float(evaluate(grid.sinks, {"t": table})["y"])
-    want = sum(sum(table[r, c] for c in range(COLS)) ** 2
-               for r in range(ROWS))
+    want = sum(sum(table[r, c] for c in range(COLS)) ** 2 for r in range(ROWS))
     assert got == pytest.approx(want)
 
 
@@ -397,10 +442,12 @@ def test_a_mutable_committed_only_inside_the_loop_is_carried_not_refused():
     the first time control flow touches its name. The committed value is
     the LAST iteration's -- checked end to end against a numpy reference in
     this file's own host/device oracle rows."""
+
     @hawk.kernel
     def k(x: hawk.Scalar, out: hawk.Mutable[hawk.Scalar]):
         for j in range(3):
             out = x + j
+
     assert sorted(_ir.prior_reads(k.walk)) == ["out"]
     assert k.arg_spec == (("mutable", "out"), ("plane_in", "x"))
 
@@ -417,6 +464,7 @@ def test_a_rank_one_carry_is_declared_as_an_aether_Item():
 
     The type-AGREEMENT check still refuses: one carried slot has one type for
     the whole loop."""
+
     @hawk.kernel
     def carried(v: hawk.Vector[3], out: hawk.Mutable[hawk.Vector[3]]):
         acc = v
@@ -436,6 +484,7 @@ def test_a_nested_loop_differentiates_where_it_used_to_be_refused():
     forward carries the inner tangents. Exactness rows: tests/test_diff_nested_loops.py;
     what stays refused (`jump=`, an inner gather of a differentiated
     plane in reverse) is named there."""
+
     @hawk.kernel
     def grid(x: hawk.Scalar, out: hawk.Mutable[hawk.Scalar]):
         total = 0.0
@@ -446,9 +495,9 @@ def test_a_nested_loop_differentiates_where_it_used_to_be_refused():
             total = total + inner
         out = total
 
-    emit_source(grid, targets=("host",))          # emission is fine
+    emit_source(grid, targets=("host",))  # emission is fine
     got = evaluate(vjp(grid), {"x": 0.5, "terminated": False, "bar_out": 1.0})
-    np.testing.assert_allclose(got["bar_x"], 6.0)          # d/dx sum_r 2 r x = 2 (0+1+2)
+    np.testing.assert_allclose(got["bar_x"], 6.0)  # d/dx sum_r 2 r x = 2 (0+1+2)
 
 
 def test_second_order_through_a_loop_is_refused_rather_than_guessed():

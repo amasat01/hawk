@@ -66,7 +66,7 @@ class Kernel:
     """A traced kernel: its sink set, its canonical walk and its declarations."""
 
     __slots__ = ("name", "sinks", "walk", "planes", "kind", "step", "one_step",
-                 "time", "time_step", "source_digest", "jump", "returns",
+                 "time", "time_step", "source_digest", "jump", "index_width", "returns",
                  "lane_space", "group", "members", "gradients", "cotangents", "priors", "winner_planes", "companions", "next_values", "tangents", "steps", "broadcast", "team", "_twins", "_plan", "_lock")
 
     def __init__(self, name: str, sinks: tuple[Any, ...],
@@ -154,6 +154,9 @@ class Kernel:
         #: name; ``None`` (a switch has derivative zero) otherwise. Read by
         #: :mod:`hawk.diff`, never by the kernel's own emission.
         self.jump: Any = None
+        #: ``@hawk.kernel(index_width=...)``: 32 or 64, the width the kernel states for its sample index and addresses; ``None``
+        #: when the extents decide.
+        self.index_width: int | None = getattr(sinks, "index_width", None)
         #: What the body ``return``s, as the same tree of tuples / lists /
         #: dicts with each leaf replaced by its ``Mutable`` slot name (a bare
         #: name for one array); ``None`` for a kernel that commits through
@@ -210,7 +213,7 @@ def kernel(fn: Callable[..., None] | None = None, *, kind: Any = None,
            steps: Any = None, time: str | None = None,
            time_step: str | None = None, jump: Any = None,
            group: int | str = 1, name: str | None = None,
-           types: tuple | None = None) -> Any:
+           types: tuple | None = None, index_width: int | None = None) -> Any:
     """Trace ``fn`` into a :class:`Kernel`. Refusals fire here.
 
     ``fn`` is a ``def`` or a ``lambda``. A lambda is one expression whose value is the output ``out`` (a tuple: ``out0``,
@@ -261,13 +264,18 @@ def kernel(fn: Callable[..., None] | None = None, *, kind: Any = None,
     ``group`` is the compaction unit: a lane count (``group=32``) or the label of
     a ``Grid`` axis (``group="sample"``: that axis and every axis after it). A
     run that drops finished lanes keeps whole groups together. The default, 1,
-    compacts lane by lane."""
+    compacts lane by lane.
+
+    ``index_width`` is 32 or 64, the width of the kernel's sample index and of the addresses of its units: a kernel that runs
+    over more than 2**31 - 1 samples states 64, and the build refuses 32 where an extent needs 64. Omitted, the extents decide."""
     if fn is None:
         def decorate(f: Callable[..., None]) -> Any:
             return kernel(f, kind=kind, steps=steps, time=time, time_step=time_step,
-                          jump=jump, group=group, name=name, types=types)
+                          jump=jump, group=group, name=name, types=types, index_width=index_width)
         return decorate
     fn = _named_form(fn, name, types)
+    if index_width not in (None, 32, 64) or isinstance(index_width, bool):
+        raise HawkError(f"kernel {fn.__name__!r}: index_width is 32 or 64, got {index_width!r}")
     if time is not None and time_step is None:
         raise HawkError(
             f"kernel {fn.__name__!r}: time={time!r} needs time_step=, the "
@@ -277,6 +285,9 @@ def kernel(fn: Callable[..., None] | None = None, *, kind: Any = None,
     for k in (built, built.step, built.one_step):
         if k is not None:
             k.group = count
+    for k in (built, built.step, built.one_step):
+        if k is not None:
+            k.index_width = index_width
     if jump is not None:
         from ..diff.jump import check_jump
 
@@ -336,12 +347,12 @@ def resolve_dispatch(kernel: Kernel, strategies: dict[str, str]) -> Kernel:
                       kind=step.kind, source_digest=step.source_digest,
                       returns=step.returns)
     resolved.time, resolved.time_step = step.time, step.time_step
-    resolved.jump = step.jump
+    resolved.jump, resolved.index_width = step.jump, step.index_width
     if kernel.step is None or "segmented" in chosen.values():
         return resolved
     fused = default_steps(resolved)
     fused.time, fused.time_step = step.time, step.time_step
-    fused.jump = step.jump
+    fused.jump, fused.index_width = step.jump, step.index_width
     return fused
 
 

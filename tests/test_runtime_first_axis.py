@@ -74,10 +74,10 @@ def test_one_unit_serves_every_size(tmp_path, cache_dir):
         return counted
 
     digests = {build_bundle([kernel(n)], tmp_path / f"b{n}", targets=("host",),
-                            cache_dir=cache_dir).digest for n in (4, 9, 4)}
+                            cache_dir=cache_dir).key for n in (4, 9, 4)}
     assert len(digests) == 1
     assert build_bundle([count], tmp_path / "c", targets=("host",),
-                        cache_dir=cache_dir).artifacts[0].sidecar["plane_axes"]["b"]["axes"] \
+                        cache_dir=cache_dir).artifacts[0].description["plane_axes"]["b"]["axes"] \
         == [{"label": "node", "extent": None}]
 
 

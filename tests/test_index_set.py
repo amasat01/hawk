@@ -27,7 +27,7 @@ from hawk.ext import DEFAULT_KIND, IndexSet, Kind
 from hawk.errors import HawkError
 from conftest import refuse_device_row, sidecar_of
 
-B = importlib.import_module("hawk.artifact.bundle")
+B = importlib.import_module("hawk.artifact.build")
 
 SET = Kind("lane_set", lanes=IndexSet())
 N = 40
@@ -52,39 +52,77 @@ def test_a_lane_set_reads_the_map_prologue_without_a_mask():
 def _exports_block(text: str) -> str:
     """The exports block of ``text``: from its comment line to the closing of its sizes."""
     start = text.index("// The self-check exports")
-    return text[start:text.index("};\n", start) + len("};\n")]
+    return text[start : text.index("};\n", start) + len("};\n")]
 
 
-@pytest.mark.parametrize("kind", [SET, Kind("p", lanes=IndexSet(prefix=True)), Kind("w", lanes=IndexSet(width=64))],
-                         ids=["map", "prefix", "width64"])
-def test_emit_source_is_the_text_build_publishes_with_the_exports_block_and_the_same_sidecar(kind, tmp_path, cache_dir):
+@pytest.mark.parametrize(
+    "kind",
+    [SET, Kind("p", lanes=IndexSet(prefix=True)), Kind("w", lanes=IndexSet(width=64))],
+    ids=["map", "prefix", "width64"],
+)
+def test_emit_source_is_the_text_build_publishes_with_the_exports_block_and_the_same_sidecar(
+    kind, tmp_path, cache_dir
+):
     refuse_device_row()
     k = hawk.kernel(_square, kind=kind)
     # both ask the same machines: the sidecar's ``stated`` records the options asked, so a build and its emit state alike only when
     # they are given the same ones
     asked = {"host.profile": "native"}
     emitted = hawk.artifact.emit_source(k, options=asked)
-    built = hawk.artifact.build(k, tmp_path, targets=("cuda", "host"), cache_dir=cache_dir, options=asked)
+    built = hawk.artifact.build(
+        k, tmp_path, targets=("cuda", "host"), cache_dir=cache_dir, options=asked
+    )
     assert emitted.sources["cuda"].text == (tmp_path / f"{k.name}.cu").read_text()
     # a build's published text states no exports block (the linked library carries it); emit_source's host text states it itself,
     # followed by one blank line, so taking the block out of it leaves the text the build publishes
-    before, after = emitted.sources["host"].text.split(_exports_block(emitted.sources["host"].text) + "\n")
+    before, after = emitted.sources["host"].text.split(
+        _exports_block(emitted.sources["host"].text) + "\n"
+    )
     assert before + after == (tmp_path / f"{k.name}.cpp").read_text()
-    sidecar = {key: v for key, v in built.sidecar.items() if key not in ("tool", "format")}
-    sidecar["launch"] = {key: v for key, v in sidecar["launch"].items() if not key.startswith("local_") and key != "wide"}
-    assert {key: v for key, v in emitted.sidecar.items() if key != "format"} == sidecar     # format: the row's, not the object's
+    sidecar = {
+        key: v for key, v in built.description.items() if key not in ("tool", "format")
+    }
+    sidecar["launch"] = {
+        key: v
+        for key, v in sidecar["launch"].items()
+        if not key.startswith("local_") and key != "wide"
+    }
+    assert {
+        key: v for key, v in emitted.description.items() if key != "format"
+    } == sidecar  # format: the row's, not the object's
     assert "launch_bounds" not in emitted.sources["cuda"].text
     # the retired spelling of the embedded C target is refused by name, with the one to write
     with pytest.raises(HawkError, match='the target "c" is spelled "embedded-c"'):
         hawk.artifact.emit_source(k, targets=("c",))
 
 
+@pytest.mark.parametrize(
+    "kind, bytes_",
+    [
+        (SET, 4),
+        (Kind("p", lanes=IndexSet(prefix=True)), 4),
+        (Kind("w", lanes=IndexSet(width=64)), 4),
+    ],
+    ids=["map", "prefix", "width64"],
+)
+def test_describe_and_build_state_the_same_address_bytes(
+    kind, bytes_, tmp_path, cache_dir
+):
+    k = hawk.kernel(_square, kind=kind)
+    described = hawk.artifact.describe([k], targets=("host",))[k.name]
+    built = hawk.artifact.build(
+        k, tmp_path, targets=("host",), cache_dir=cache_dir
+    ).description
+    assert described["address_bytes"] == built["address_bytes"] == bytes_
+
+
 def test_a_32_bit_lane_set_keeps_the_sample_index_32_bit_and_a_64_bit_one_does_not():
     wide = Kind("sq", lanes=IndexSet(width=64))
     narrow_text = _sources(hawk.kernel(_square, kind=SET), SET)["cuda"].text
     wide_text = _sources(hawk.kernel(_square, kind=wide), wide)["cuda"].text
-    assert "const int hawk_i = reinterpret_cast<const std::int32_t*>" in narrow_text
-    assert "const long long hawk_i = static_cast<long long>(reinterpret_cast<const std::int64_t*>" in wide_text
+    # the set is read through a range-checked map read (run-door 3.4), which hands the checked entry on as ``hawk_w``
+    assert "const int hawk_i = hawk_w;" in narrow_text
+    assert "const long long hawk_i = static_cast<long long>(hawk_w);" in wide_text
 
 
 def test_the_unit_key_changes_only_for_the_kinds_that_declare_a_set():
@@ -94,12 +132,11 @@ def test_the_unit_key_changes_only_for_the_kinds_that_declare_a_set():
     assert repr(Kind("lane_set", lanes=IndexSet(width=32))) == repr(SET)
 
 
-
 # --------------------------------------------------------------------------- #
 # -- the dense-launch oracle: the same body under a dense and a set launch.
 # --------------------------------------------------------------------------- #
 MODES = ("float64", "float32")
-PAIRS = 12                       # items of the pair grid
+PAIRS = 12  # items of the pair grid
 NPAIR = PAIRS * (PAIRS - 1) // 2
 
 
@@ -115,7 +152,9 @@ def _grid2(lane: Grid["a", "b":8], x: Scalar, y: Mutable[Scalar]):
     y = x + lane.a * 10.0 + lane.b
 
 
-def _pair(lane: Grid["pair"], x: Table["node"], d: Mutable[Scalar], rs: Mutable["node"]):
+def _pair(
+    lane: Grid["pair"], x: Table["node"], d: Mutable[Scalar], rs: Mutable["node"]
+):
     i, j = m.pair_index()
     t = x.at(i) * x.at(j) * x.at(j) * x.at(i) + 0.25 * x.at(j)
     d = t
@@ -124,9 +163,18 @@ def _pair(lane: Grid["pair"], x: Table["node"], d: Mutable[Scalar], rs: Mutable[
 
 BODIES = {"plain": _plain, "flat": _flat, "grid2": _grid2, "pair": _pair}
 #: kernel -> (lanes in the dense space, launch extent keyword)
-SPACE = {"plain": (N, {}), "flat": (N, {"item": N}), "grid2": (32, {"a": 4}), "pair": (NPAIR, {"pair": NPAIR})}
-LIVE = {"plain": MAP, "flat": MAP, "grid2": np.array([30, 0, 9, 17], dtype=np.int32),
-        "pair": np.array([0, 4, 17, 44, 65], dtype=np.int32)}
+SPACE = {
+    "plain": (N, {}),
+    "flat": (N, {"item": N}),
+    "grid2": (32, {"a": 4}),
+    "pair": (NPAIR, {"pair": NPAIR}),
+}
+LIVE = {
+    "plain": MAP,
+    "flat": MAP,
+    "grid2": np.array([30, 0, 9, 17], dtype=np.int32),
+    "pair": np.array([0, 4, 17, 44, 65], dtype=np.int32),
+}
 
 
 def _named(fn, tag):
@@ -143,9 +191,14 @@ def bundles(request, tmp_path_factory, cache_dir):
         # a bundle has one execution axis: the keyed pair kernel builds apart
         for group in (("plain", "flat", "grid2"), ("pair",)):
             ks = [_named(BODIES[name], tag) for name in group]
-            bundle = build_bundle(ks, tmp_path_factory.mktemp(tag), mode=request.param,
-                                  targets=("cuda", "host"), cache_dir=cache_dir,
-                                  options={"host.profile": "native"})
+            bundle = build_bundle(
+                ks,
+                tmp_path_factory.mktemp(tag),
+                mode=request.param,
+                targets=("cuda", "host"),
+                cache_dir=cache_dir,
+                options={"host.profile": "native"},
+            )
             out.update({(tag, name): (bundle, k) for name, k in zip(group, ks)})
     return request.param, out
 
@@ -156,8 +209,15 @@ def bounded(tmp_path_factory, cache_dir):
     out = {}
     for tag, bounds in (("set", None), ("bounded", (128, 4))):
         k = SET(_plain)
-        bundle = build_bundle([k], tmp_path_factory.mktemp(tag), mode="float64", targets=("cuda", "host"),
-                              cache_dir=cache_dir, options={"host.profile": "native"}, launch_bounds=bounds)
+        bundle = build_bundle(
+            [k],
+            tmp_path_factory.mktemp(tag),
+            mode="float64",
+            targets=("cuda", "host"),
+            cache_dir=cache_dir,
+            options={"host.profile": "native"},
+            launch_bounds=bounds,
+        )
         out[tag, "plain"] = (bundle, k)
     return "float64", out
 
@@ -165,17 +225,28 @@ def bounded(tmp_path_factory, cache_dir):
 def test_launch_bounds_bound_the_kernel_and_name_the_block(bounded):
     refuse_device_row()
     (plain, k), (tight, _) = bounded[1]["set", "plain"], bounded[1]["bounded", "plain"]
-    text = lambda b, ext: (b.directory / f"{k.name}.{ext}").read_text()     # noqa: E731
-    assert "__launch_bounds__" not in text(plain, "cu") and "__launch_bounds__(128, 4)" in text(tight, "cu")
+    text = lambda b, ext: (b.directory / f"{k.name}.{ext}").read_text()  # noqa: E731
+    assert "__launch_bounds__" not in text(
+        plain, "cu"
+    ) and "__launch_bounds__(128, 4)" in text(tight, "cu")
     assert text(plain, "cpp") == text(tight, "cpp")
-    assert "block" not in sidecar_of(plain, k.name)["launch"] and sidecar_of(tight, k.name)["launch"]["block"] == 128
-    assert plain.digest != tight.digest
+    assert (
+        "block" not in sidecar_of(plain, k.name)["launch"]
+        and sidecar_of(tight, k.name)["launch"]["block"] == 128
+    )
+    assert plain.key != tight.key
 
 
 @pytest.mark.parametrize("bad", [(100, 2), (256, 9), (0, 1)])
 def test_launch_bounds_refuse_a_block_the_compiler_would(bad, tmp_path, cache_dir):
     with pytest.raises(ValueError, match="launch_bounds"):
-        build_bundle([SET(_plain)], tmp_path, targets=("host",), cache_dir=cache_dir, launch_bounds=bad)
+        build_bundle(
+            [SET(_plain)],
+            tmp_path,
+            targets=("host",),
+            cache_dir=cache_dir,
+            launch_bounds=bad,
+        )
 
 
 def test_the_bound_leaves_the_host_values_equal_on_the_host(bounded):
@@ -216,14 +287,23 @@ def _run_host(bundles, tag, name, live=None):
     ins, outs = _data(name, mode), _outputs(name, mode)
     _, extent = SPACE[name]
     if live is not None:
-        extent = dict(extent, active_map=live, active_count=np.array([len(live)], np.uint32))
-    rt.run(_host(built[tag, name]), **ins, **outs, **extent,
-           **({} if name != "plain" else {"n_samples": N}))
+        extent = dict(
+            extent, active_map=live, active_count=np.array([len(live)], np.uint32)
+        )
+    rt.run(
+        _host(built[tag, name]),
+        **ins,
+        **outs,
+        **extent,
+        **({} if name != "plain" else {"n_samples": N}),
+    )
     return ins, outs
 
 
 @pytest.mark.parametrize("name", list(BODIES))
-def test_a_lane_set_equals_the_dense_launch_on_the_listed_lanes_on_the_host(bundles, name):
+def test_a_lane_set_equals_the_dense_launch_on_the_listed_lanes_on_the_host(
+    bundles, name
+):
     mode = bundles[0]
     live = LIVE[name]
     _, dense = _run_host(bundles, "dense", name)
@@ -264,14 +344,18 @@ def _run_device(bundles, tag, name, live=None):
     if live is not None:
         planes["active_map"] = cp.asarray(live)
         planes["active_count"] = cp.asarray(np.array([len(live)], np.uint32))
-    hawk.plan(hawk.load(bundle.directory, k.name), hawk.DeviceKernel).bind(**extent, **planes).launch()
+    hawk.plan(hawk.load(bundle.directory, k.name), hawk.DeviceKernel).bind(
+        **extent, **planes
+    ).launch()
     hawk.synchronize()
     return {key: planes[key].get() for key in outs}
 
 
 @pytest.mark.gpu
 @pytest.mark.parametrize("name", list(BODIES))
-def test_a_lane_set_equals_the_dense_launch_on_the_listed_lanes_on_the_device(bundles, name):
+def test_a_lane_set_equals_the_dense_launch_on_the_listed_lanes_on_the_device(
+    bundles, name
+):
     mode = bundles[0]
     live = LIVE[name]
     dense = _run_device(bundles, "dense", name)
@@ -280,7 +364,9 @@ def test_a_lane_set_equals_the_dense_launch_on_the_listed_lanes_on_the_device(bu
     lane_out = "d" if name == "pair" else "y"
     want = np.zeros_like(dense[lane_out])
     want[live] = dense[lane_out][live]
-    assert np.array_equal(got[lane_out], want), "lane-local outputs match the dense device launch"
+    assert np.array_equal(got[lane_out], want), (
+        "lane-local outputs match the dense device launch"
+    )
     tol = 1e-5 if mode == "float32" else 1e-13
     np.testing.assert_allclose(got[lane_out], host[lane_out], rtol=tol, atol=tol)
     if name == "pair":
@@ -295,22 +381,37 @@ def _compact(x: Scalar, out: Mutable[Scalar], slot: Mutable[Index]):
     slot = hawk.sample_position()
 
 
-def test_sample_position_is_the_map_slot_under_a_set_and_the_lane_id_without_one(tmp_path, cache_dir):
+def test_sample_position_is_the_map_slot_under_a_set_and_the_lane_id_without_one(
+    tmp_path, cache_dir
+):
     plain = hawk.kernel(_compact)
     mapped = SET(_compact)
     src = _sources(mapped, SET, name="compact")
     assert "static_cast<Int>(hawk_t)" in src["cuda"].text
     assert "static_cast<Int>(hawk_t)" in src["host"].text
     assert "hawk_t" not in _sources(plain, DEFAULT_KIND, name="compact")["host"].text
-    bundle = build_bundle([mapped], tmp_path, targets=("host",), cache_dir=cache_dir,
-                          options={"host.profile": "native"})
+    bundle = build_bundle(
+        [mapped],
+        tmp_path,
+        targets=("host",),
+        cache_dir=cache_dir,
+        options={"host.profile": "native"},
+    )
     x = np.linspace(1.0, 2.0, N)
     slot = np.full(N, -1, np.int64)
     out = np.zeros(N)
-    rt.run(rt.load(bundle.directory, "_compact", sidecar_of(bundle, "_compact")),
-           x=x, out=out, slot=slot, n_samples=N, active_map=MAP,
-           active_count=np.array([len(MAP)], np.uint32))
-    assert list(slot[MAP]) == list(range(len(MAP))), "the slot a lane ran at, written at its own id"
+    rt.run(
+        rt.load(bundle.directory, "_compact", sidecar_of(bundle, "_compact")),
+        x=x,
+        out=out,
+        slot=slot,
+        n_samples=N,
+        active_map=MAP,
+        active_count=np.array([len(MAP)], np.uint32),
+    )
+    assert list(slot[MAP]) == list(range(len(MAP))), (
+        "the slot a lane ran at, written at its own id"
+    )
     assert (np.delete(slot, MAP) == -1).all()
 
 
@@ -320,18 +421,28 @@ def _pack(x: Scalar, packed: Mutable["slot"]):
 
 @pytest.fixture(scope="module")
 def pack_bundle(tmp_path_factory, cache_dir):
-    return build_bundle([SET(_pack)], tmp_path_factory.mktemp("pack"), targets=("cuda", "host"),
-                        cache_dir=cache_dir, options={"host.profile": "native"})
+    return build_bundle(
+        [SET(_pack)],
+        tmp_path_factory.mktemp("pack"),
+        targets=("cuda", "host"),
+        cache_dir=cache_dir,
+        options={"host.profile": "native"},
+    )
 
 
 def test_a_compacted_output_is_written_in_launch_order_on_the_host(pack_bundle):
     x = np.linspace(1.0, 2.0, N)
     packed = np.zeros(len(MAP) + 3)
-    rt.run(rt.load(pack_bundle.directory, "_pack", sidecar_of(pack_bundle, "_pack")),
-           x=x, packed=packed, n_samples=N, active_map=MAP,
-           active_count=np.array([len(MAP)], np.uint32))
-    np.testing.assert_array_equal(packed[:len(MAP)], x[MAP] * 2.0)
-    assert not packed[len(MAP):].any()
+    rt.run(
+        rt.load(pack_bundle.directory, "_pack", sidecar_of(pack_bundle, "_pack")),
+        x=x,
+        packed=packed,
+        n_samples=N,
+        active_map=MAP,
+        active_count=np.array([len(MAP)], np.uint32),
+    )
+    np.testing.assert_array_equal(packed[: len(MAP)], x[MAP] * 2.0)
+    assert not packed[len(MAP) :].any()
 
 
 @pytest.mark.gpu
@@ -340,11 +451,17 @@ def test_a_compacted_output_is_written_in_launch_order_on_the_device(pack_bundle
 
     x = np.linspace(1.0, 2.0, N)
     packed = cp.zeros(len(MAP) + 3)
-    planes = {"x": cp.asarray(x), "packed": packed, "active_map": cp.asarray(MAP),
-              "active_count": cp.asarray(np.array([len(MAP)], np.uint32))}
-    hawk.plan(hawk.load(pack_bundle.directory, "_pack"), hawk.DeviceKernel).bind(**planes).launch()
+    planes = {
+        "x": cp.asarray(x),
+        "packed": packed,
+        "active_map": cp.asarray(MAP),
+        "active_count": cp.asarray(np.array([len(MAP)], np.uint32)),
+    }
+    hawk.plan(hawk.load(pack_bundle.directory, "_pack"), hawk.DeviceKernel).bind(
+        **planes
+    ).launch()
     hawk.synchronize()
-    np.testing.assert_array_equal(packed.get()[:len(MAP)], x[MAP] * 2.0)
+    np.testing.assert_array_equal(packed.get()[: len(MAP)], x[MAP] * 2.0)
 
 
 # --------------------------------------------------------------------------- #
@@ -363,14 +480,19 @@ def wide_bundles(tmp_path_factory, cache_dir):
     out = {}
     for bits in (32, 64):
         kind = Kind("wide", lanes=IndexSet(width=bits))
-        out[bits] = build_bundle([kind(_wide)], tmp_path_factory.mktemp(f"w{bits}"),
-                                 targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"})
+        out[bits] = build_bundle(
+            [kind(_wide)],
+            tmp_path_factory.mktemp(f"w{bits}"),
+            targets=("host",),
+            cache_dir=cache_dir,
+            options={"host.profile": "native"},
+        )
     return out
 
 
 def test_the_64_bit_unit_is_a_second_unit_and_the_32_bit_key_is_unchanged(wide_bundles):
     narrow, wide = wide_bundles[32], wide_bundles[64]
-    assert narrow.digest != wide.digest
+    assert narrow.key != wide.key
     plain = Kind("wide", lanes=IndexSet())
     assert repr(plain) == repr(Kind("wide", lanes=IndexSet(width=32)))
     mapped = sidecar_of(wide, "_wide")
@@ -385,8 +507,14 @@ def test_a_four_entry_map_over_2_pow_31_lanes_runs_on_the_64_bit_unit(wide_bundl
     lanes = np.array([3, 2**31 + 1, 2**31 - 1, WIDE - 1], dtype=np.int64)
     x = np.linspace(0.5, 1.5, 70000)
     rs = np.zeros(70000)
-    rt.run(rt.load(bundle.directory, "_wide", sidecar_of(bundle, "_wide")), x=x, rs=rs,
-           pair=WIDE, active_map=lanes, active_count=np.array([4], np.uint32))
+    rt.run(
+        rt.load(bundle.directory, "_wide", sidecar_of(bundle, "_wide")),
+        x=x,
+        rs=rs,
+        pair=WIDE,
+        active_map=lanes,
+        active_count=np.array([4], np.uint32),
+    )
     want = np.zeros(70000)
     for k in lanes:
         i, j = _ij(int(k))
@@ -411,26 +539,39 @@ def test_the_width_follows_the_extent_and_refuses_by_name():
 
 @pytest.fixture(scope="module")
 def checked(tmp_path_factory, cache_dir):
-    bundle = build_bundle([SET(_square)], tmp_path_factory.mktemp("checked"), targets=("host",),
-                          cache_dir=cache_dir, options={"host.profile": "native"})
+    bundle = build_bundle(
+        [SET(_square)],
+        tmp_path_factory.mktemp("checked"),
+        targets=("host",),
+        cache_dir=cache_dir,
+        options={"host.profile": "native"},
+    )
     return rt.load(bundle.directory, "_square", sidecar_of(bundle, "_square"))
 
 
 def _bind(kernel, lanes, count=None, dtype=np.int32):
     x, y = np.ones(N), np.zeros(N)
     lanes = np.asarray(lanes, dtype=dtype)
-    rt.run(kernel, x=x, y=y, n_samples=N, active_map=lanes,
-           active_count=np.array([len(lanes) if count is None else count], np.uint32))
+    rt.run(
+        kernel,
+        x=x,
+        y=y,
+        n_samples=N,
+        active_map=lanes,
+        active_count=np.array([len(lanes) if count is None else count], np.uint32),
+    )
     return y
 
 
 def test_a_good_map_runs_and_only_the_live_count_is_checked(checked):
     assert _bind(checked, [3, 9, 1]).sum() == 6.0
-    assert _bind(checked, [3, 9, 9, 99], count=2).sum() == 4.0     # the tail is dead
+    assert _bind(checked, [3, 9, 9, 99], count=2).sum() == 4.0  # the tail is dead
 
 
 def test_an_out_of_range_lane_is_refused_with_its_position(checked):
-    with pytest.raises(HawkError, match=r"active_map\[2\] = 40 is outside the dense lanes \[0, 40\)"):
+    with pytest.raises(
+        HawkError, match=r"active_map\[2\] = 40 is outside the dense lanes \[0, 40\)"
+    ):
         _bind(checked, [1, 2, 40, 3])
     with pytest.raises(HawkError, match=r"active_map\[0\] = -1"):
         _bind(checked, [-1, 2])
@@ -447,10 +588,10 @@ def test_an_int64_map_over_a_32_bit_unit_is_refused_by_name(checked):
 
 
 def test_a_count_past_the_map_is_refused(checked):
-    with pytest.raises(HawkError, match="active_count is 5, but active_map holds only 2"):
+    with pytest.raises(
+        HawkError, match="active_count is 5, but active_map holds only 2"
+    ):
         _bind(checked, [1, 2], count=5)
-
-
 
 
 def test_a_lane_set_and_the_thinning_guard_are_not_declared_together():
@@ -469,11 +610,18 @@ def derived(tmp_path_factory, cache_dir):
     primal = SET(_pair)
     tangent = Kernel("pair_jvp", jvp(primal, wrt=("x",)), {}, kind=SET)
     adjoint = Kernel("pair_vjp", vjp(primal, wrt=("x",)), {}, kind=SET)
-    bundle = build_bundle([primal, tangent, adjoint], tmp_path_factory.mktemp("derived"),
-                          targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"},
-                          derivative={"pair_jvp": "_pair", "pair_vjp": "_pair"})
-    return {k: rt.load(bundle.directory, k, sidecar_of(bundle, k))
-            for k in ("_pair", "pair_jvp", "pair_vjp")}
+    bundle = build_bundle(
+        [primal, tangent, adjoint],
+        tmp_path_factory.mktemp("derived"),
+        targets=("host",),
+        cache_dir=cache_dir,
+        options={"host.profile": "native"},
+        derivative={"pair_jvp": "_pair", "pair_vjp": "_pair"},
+    )
+    return {
+        k: rt.load(bundle.directory, k, sidecar_of(bundle, k))
+        for k in ("_pair", "pair_jvp", "pair_vjp")
+    }
 
 
 def _live():
@@ -491,8 +639,15 @@ def test_the_tangent_of_a_keyed_sum_under_a_set_matches_central_differences(deri
     x = np.linspace(0.5, 1.5, PAIRS)
     v = np.random.default_rng(3).normal(size=PAIRS)
     dot_d, dot_rs = np.zeros(NPAIR), np.zeros(PAIRS)
-    rt.run(derived["pair_jvp"], x=x, dot_x=v, dot_d=dot_d, dot_rs=dot_rs,
-           pair=NPAIR, **_live())
+    rt.run(
+        derived["pair_jvp"],
+        x=x,
+        dot_x=v,
+        dot_d=dot_d,
+        dot_rs=dot_rs,
+        pair=NPAIR,
+        **_live(),
+    )
     h = 1e-6
     (pd, prs), (md, mrs) = _primal(derived, x + h * v), _primal(derived, x - h * v)
     np.testing.assert_allclose(dot_d, (pd - md) / (2 * h), rtol=1e-8, atol=1e-8)
@@ -505,7 +660,15 @@ def test_the_adjoint_of_a_keyed_sum_under_a_set_matches_central_differences(deri
     rng = np.random.default_rng(4)
     u_d, u_rs = rng.normal(size=NPAIR), rng.normal(size=PAIRS)
     bar_x = np.zeros(PAIRS)
-    rt.run(derived["pair_vjp"], x=x, bar_d=u_d, bar_rs=u_rs, bar_x=bar_x, pair=NPAIR, **_live())
+    rt.run(
+        derived["pair_vjp"],
+        x=x,
+        bar_d=u_d,
+        bar_rs=u_rs,
+        bar_x=bar_x,
+        pair=NPAIR,
+        **_live(),
+    )
     h = 1e-6
     want = np.zeros(PAIRS)
     for e in range(PAIRS):
@@ -547,16 +710,30 @@ def _pattern_inputs(name, mode):
     rng = np.random.default_rng(11)
     n = 24
     if name == "padded":
-        return n, {"v": rng.uniform(1, 2, n).astype(mode), "slot": rng.integers(0, WIDTH, n).astype(np.int32)}, \
-            lambda i: {"row": np.zeros((WIDTH, n), mode)}
+        return (
+            n,
+            {
+                "v": rng.uniform(1, 2, n).astype(mode),
+                "slot": rng.integers(0, WIDTH, n).astype(np.int32),
+            },
+            lambda i: {"row": np.zeros((WIDTH, n), mode)},
+        )
     table = rng.uniform(1, 2, 64).astype(mode)
     if name == "segment":
-        kind = np.sort(rng.integers(0, 6, n))                      # lanes sorted by kind
+        kind = np.sort(rng.integers(0, 6, n))  # lanes sorted by kind
         lo = np.cumsum(np.r_[0, rng.integers(0, KMAX + 3, 5)])[kind]
         hi = lo + np.minimum(rng.integers(0, KMAX + 3, 6), 7)[kind]
-        return n, {"lo": lo.astype(np.int32), "hi": hi.astype(np.int32), "t": table}, lambda i: {"y": np.zeros(n, mode)}
+        return (
+            n,
+            {"lo": lo.astype(np.int32), "hi": hi.astype(np.int32), "t": table},
+            lambda i: {"y": np.zeros(n, mode)},
+        )
     order = rng.permutation(n)
-    return n, {"inv": np.argsort(order).astype(np.int32), "t": table}, lambda i: {"y": np.zeros(n, mode)}
+    return (
+        n,
+        {"inv": np.argsort(order).astype(np.int32), "t": table},
+        lambda i: {"y": np.zeros(n, mode)},
+    )
 
 
 def _pattern_want(name, ins):
@@ -565,9 +742,17 @@ def _pattern_want(name, ins):
         want[ins["slot"], np.arange(len(ins["v"]))] = ins["v"]
         return want
     if name == "segment":
-        last = len(ins["t"]) - 1      # Table.at clamps its index: a run past the end reads the last entry
-        return np.array([ins["t"][np.minimum(np.arange(lo, lo + max(min(hi - lo, KMAX), 0)), last)].sum()
-                         for lo, hi in zip(ins["lo"], ins["hi"])])
+        last = (
+            len(ins["t"]) - 1
+        )  # Table.at clamps its index: a run past the end reads the last entry
+        return np.array(
+            [
+                ins["t"][
+                    np.minimum(np.arange(lo, lo + max(min(hi - lo, KMAX), 0)), last)
+                ].sum()
+                for lo, hi in zip(ins["lo"], ins["hi"])
+            ]
+        )
     return ins["t"][ins["inv"]] * 2.0
 
 
@@ -576,8 +761,14 @@ def pattern_bundles(request, tmp_path_factory, cache_dir):
     ks = [hawk.kernel(fn) for fn in PATTERNS.values()]
     out = {}
     for name, k in zip(PATTERNS, ks):
-        b = build_bundle([k], tmp_path_factory.mktemp(name), mode=request.param,
-                         targets=("cuda", "host"), cache_dir=cache_dir, options={"host.profile": "native"})
+        b = build_bundle(
+            [k],
+            tmp_path_factory.mktemp(name),
+            mode=request.param,
+            targets=("cuda", "host"),
+            cache_dir=cache_dir,
+            options={"host.profile": "native"},
+        )
         out[name] = (b, k)
     return request.param, out
 
@@ -588,9 +779,16 @@ def test_the_design_pattern_matches_numpy_on_the_host(pattern_bundles, name):
     bundle, k = built[name]
     n, ins, outs = _pattern_inputs(name, mode)
     outs = outs(0)
-    rt.run(rt.load(bundle.directory, k.name, sidecar_of(bundle, k.name)), **ins, **outs, n_samples=n)
+    rt.run(
+        rt.load(bundle.directory, k.name, sidecar_of(bundle, k.name)),
+        **ins,
+        **outs,
+        n_samples=n,
+    )
     got = next(iter(outs.values()))
-    np.testing.assert_allclose(got, _pattern_want(name, ins), rtol=1e-5 if mode == "float32" else 1e-13)
+    np.testing.assert_allclose(
+        got, _pattern_want(name, ins), rtol=1e-5 if mode == "float32" else 1e-13
+    )
 
 
 @pytest.mark.gpu
@@ -603,10 +801,14 @@ def test_the_design_pattern_matches_numpy_on_the_device(pattern_bundles, name):
     n, ins, outs = _pattern_inputs(name, mode)
     outs = outs(0)
     planes = {key: cp.asarray(v) for key, v in {**ins, **outs}.items()}
-    hawk.plan(hawk.load(bundle.directory, k.name), hawk.DeviceKernel).bind(**planes).launch()
+    hawk.plan(hawk.load(bundle.directory, k.name), hawk.DeviceKernel).bind(
+        **planes
+    ).launch()
     hawk.synchronize()
     got = planes[next(iter(outs))].get()
-    np.testing.assert_allclose(got, _pattern_want(name, ins), rtol=1e-5 if mode == "float32" else 1e-13)
+    np.testing.assert_allclose(
+        got, _pattern_want(name, ins), rtol=1e-5 if mode == "float32" else 1e-13
+    )
 
 
 # --------------------------------------------------------------------------- #
@@ -624,9 +826,12 @@ def test_sample_position_in_a_segmented_unit_is_refused(tmp_path, cache_dir):
         build_bundle([seg], tmp_path, targets=("host",), cache_dir=cache_dir)
 
 
-def test_the_exec_targets_of_a_sidecar_are_in_one_order_whatever_order_the_targets_were_asked():
-    """Device before host, the order the targets are named in, for an emit of either order (no compiler runs)."""
+def test_the_targets_a_description_states_do_not_depend_on_the_order_they_were_asked():
+    """The same targets in either order state the same description members (no compiler runs)."""
     import _kernels as K
 
-    asked = [hawk.artifact.emit_source(K.drag, targets=t).sidecar["exec_targets"] for t in (("host", "cuda"), ("cuda", "host"))]
-    assert asked == [["device", "host"], ["device", "host"]]
+    asked = [
+        hawk.artifact.emit_source(K.drag, targets=t).description["targets"]
+        for t in (("host", "cuda"), ("cuda", "host"))
+    ]
+    assert asked[0] == asked[1] and sorted(asked[0]) == ["cuda", "host"]

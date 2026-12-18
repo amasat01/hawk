@@ -144,8 +144,8 @@ class Level:
                         f"{self.who}: {self.label!r} has no differentiable input"
                     )
                 derivative = self._derive(which, wrt)
-                # the scattered gradient of a per-cell kernel cannot share a bundle with its
-                # primal (hawk builds one execution axis per bundle): it builds alone, untagged
+                # the scattered gradient of a per-cell kernel is not a member of its primal's
+                # derivative set: it builds alone, untagged
                 alone = self.sig.per_cell and which == "vjp"
                 kernel = Kernel(
                     f"{self.name}_{which}", tuple(derivative) if alone else derivative

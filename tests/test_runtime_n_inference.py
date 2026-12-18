@@ -85,7 +85,7 @@ def _mem(values, typecode="q"):
 #: is `cross_sample_write` where `gather` itself is `cross_sample_read`
 #: (the transpose), so refuses building the two in one bundle — this
 #: file only needs `gather_vjp` runnable ON ITS OWN, and this
-#: cross-unit rule (`hawk/artifact/bundle.py`'s `_per_kernel_derivative`) is
+#: cross-unit rule (the build's per-kernel derivative rule) is
 #: what makes that possible at all: a `Derived` kernel published without its
 #: primal alongside it must name SOME unit its primal lives in, real or not,
 #: for THIS module's purpose.
@@ -98,10 +98,10 @@ def gather_vjp_unit(tmp_path_factory, cache_dir):
     `_FAKE_PRIMAL_UNIT`). A fresh :class:`Kernel` (cheap) so this fixture
     never shares a mutable IR object with anything else."""
     vjp_kernel = Kernel(
-        "gather_vjp", vjp(D.gather, wrt=_WRT, primal_unit=_FAKE_PRIMAL_UNIT), {})
+        "gather_vjp", vjp(D.gather, wrt=_WRT, primal_unit=_FAKE_PRIMAL_UNIT), {}
+    )
     directory = tmp_path_factory.mktemp("gather_vjp_unit")
-    return build_bundle([vjp_kernel], directory, targets=("host",),
-                        cache_dir=cache_dir)
+    return build_bundle([vjp_kernel], directory, targets=("host",), cache_dir=cache_dir)
 
 
 # --------------------------------------------------------------------------- #
@@ -117,8 +117,7 @@ def test_a_lookup_led_arg_spec_infers_from_the_per_sample_plane_not_the_table():
     `arg_spec` order would be used instead: the table's own row count, 20,
     not the sample count."""
     arg_spec = (("lookup", "table"), ("plane_in", "where"), ("mutable", "y"))
-    arrays = {"table": _mem(range(20)), "where": _mem(range(8)),
-             "y": _mem([0] * 8)}
+    arrays = {"table": _mem(range(20)), "where": _mem(range(8)), "y": _mem([0] * 8)}
     assert R._n_from(arg_spec, arrays) == 8
 
 
@@ -131,10 +130,16 @@ def test_an_accum_led_arg_spec_infers_from_the_per_sample_plane_not_the_scatter_
     Without that, the scatter target's own length (5) would be used instead
     of the sample count -- `test_an_accum_led_kernel_is_silently_wrong_
     before_the_fix` below is this exact shape's real-kernel consequence."""
-    arg_spec = (("plane_out", "bar_table"), ("plane_in", "bar_y"),
-               ("plane_in", "where"))
-    arrays = {"bar_table": _mem(range(5)), "bar_y": _mem(range(8)),
-             "where": _mem(range(8))}
+    arg_spec = (
+        ("plane_out", "bar_table"),
+        ("plane_in", "bar_y"),
+        ("plane_in", "where"),
+    )
+    arrays = {
+        "bar_table": _mem(range(5)),
+        "bar_y": _mem(range(8)),
+        "where": _mem(range(8)),
+    }
     assert R._n_from(arg_spec, arrays) == 8
 
 
@@ -143,8 +148,7 @@ def test_disagreeing_per_sample_planes_are_refused_naming_both():
     resolved by refusing and naming both, never by silently picking one."""
     arg_spec = (("plane_in", "bar_y"), ("plane_in", "where"))
     arrays = {"bar_y": _mem(range(8)), "where": _mem(range(5))}
-    with pytest.raises(HawkError,
-                       match=r"(?=.*\('bar_y', 8\))(?=.*\('where', 5\))"):
+    with pytest.raises(HawkError, match=r"(?=.*\('bar_y', 8\))(?=.*\('where', 5\))"):
         R._n_from(arg_spec, arrays)
 
 
@@ -158,18 +162,28 @@ def test_a_kernel_with_no_per_sample_plane_requires_explicit_n_samples():
         R._n_from(arg_spec, arrays)
 
 
-def test_a_plain_buffer_is_refused_by_name_and_numpy_asarray_is_the_fix(gather_vjp_unit):
+def test_a_plain_buffer_is_refused_by_name_and_numpy_asarray_is_the_fix(
+    gather_vjp_unit,
+):
     """``hawk.run`` takes arrays: a plain buffer (``array.array``) exports no DLPack, so it is refused naming the
     argument and the fix, and the same values wrapped in ``numpy.asarray`` run."""
     from conftest import sidecar_of
 
-    kernel = R.load(gather_vjp_unit.directory, "gather_vjp", sidecar_of(gather_vjp_unit, "gather_vjp"))
+    kernel = R.load(
+        gather_vjp_unit.directory,
+        "gather_vjp",
+        sidecar_of(gather_vjp_unit, "gather_vjp"),
+    )
     where = array.array("i", [0, 1, 2])
     bar_y = np.array([1.0, 2.0, 3.0])
-    with pytest.raises(HawkError, match=r"'where'.*plain buffer.*wrap it in numpy.asarray\(where"):
+    with pytest.raises(
+        HawkError, match=r"'where'.*plain buffer.*wrap it in numpy.asarray\(where"
+    ):
         R.run(kernel, bar_y=bar_y, where=where, bar_table=np.zeros(3), n_samples=3)
     bar_table = np.zeros(3)
-    R.run(kernel, bar_y=bar_y, where=np.asarray(where), bar_table=bar_table, n_samples=3)
+    R.run(
+        kernel, bar_y=bar_y, where=np.asarray(where), bar_table=bar_table, n_samples=3
+    )
     np.testing.assert_allclose(bar_table, bar_y)
 
 
@@ -181,14 +195,17 @@ def test_explicit_n_samples_always_wins_over_the_bound_planes(gather_vjp_unit):
     knows better is never second-guessed by a vote it never asked for."""
     from conftest import sidecar_of
 
-    kernel = R.load(gather_vjp_unit.directory, "gather_vjp",
-                    sidecar_of(gather_vjp_unit, "gather_vjp"))
-    bar_y = np.array([1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0])   # 8 samples
+    kernel = R.load(
+        gather_vjp_unit.directory,
+        "gather_vjp",
+        sidecar_of(gather_vjp_unit, "gather_vjp"),
+    )
+    bar_y = np.array([1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0])  # 8 samples
     where = np.array([0, 1, 2, 0, 1, 2, 3, 4], dtype=np.int32)
     bar_table = np.zeros(5)
     R.run(kernel, bar_y=bar_y[:3], where=where[:3], bar_table=bar_table, n_samples=3)
     want = np.zeros(5)
-    np.add.at(want, where[:3], bar_y[:3])                        # only 3 scattered
+    np.add.at(want, where[:3], bar_y[:3])  # only 3 scattered
     np.testing.assert_allclose(bar_table, want)
     full = np.zeros(5)
     np.add.at(full, where, bar_y)
@@ -211,14 +228,17 @@ def test_an_accum_led_kernel_is_silently_wrong_before_the_fix(gather_vjp_unit):
     that is the safe choice for a test process)."""
     from conftest import sidecar_of
 
-    kernel = R.load(gather_vjp_unit.directory, "gather_vjp",
-                    sidecar_of(gather_vjp_unit, "gather_vjp"))
+    kernel = R.load(
+        gather_vjp_unit.directory,
+        "gather_vjp",
+        sidecar_of(gather_vjp_unit, "gather_vjp"),
+    )
     bar_y = np.array([1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0])
     where = np.array([0, 1, 2, 0, 1, 2, 3, 4], dtype=np.int32)
     bar_table = np.zeros(5)
     R.run(kernel, bar_y=bar_y, where=where, bar_table=bar_table)  # NO n_samples=
     want = np.zeros(5)
-    np.add.at(want, where, bar_y)   # scatter-add over ALL 8 samples
+    np.add.at(want, where, bar_y)  # scatter-add over ALL 8 samples
     np.testing.assert_allclose(bar_table, want)
 
 
@@ -232,4 +252,6 @@ def test_the_reverse_gather_kernel_declares_only_the_planes_it_reads(gather_vjp_
     bar_y = np.arange(1.0, 4.0)
     where = np.arange(3, dtype=np.int32)
     with pytest.raises(HawkError, match=r"\['table'\] are not planes it declares"):
-        R.run(kernel, bar_y=bar_y, where=where, bar_table=np.zeros(3), table=np.zeros(3))
+        R.run(
+            kernel, bar_y=bar_y, where=where, bar_table=np.zeros(3), table=np.zeros(3)
+        )

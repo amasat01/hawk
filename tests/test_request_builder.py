@@ -16,7 +16,18 @@ import pytest
 
 import hawk
 import hawk.math as m
-from hawk import Grid, Matrix, Mutable, Param, Scalar, Terminated, Vector, _broadcast, _ir, kernel
+from hawk import (
+    Grid,
+    Matrix,
+    Mutable,
+    Param,
+    Scalar,
+    Terminated,
+    Vector,
+    _broadcast,
+    _ir,
+    kernel,
+)
 from hawk.diff import jvp, vjp
 from hawk.trace.kernel import Kernel
 from hawk.artifact import request
@@ -149,7 +160,7 @@ def plain(name, sinks, declared=()):
 
 def test_a_plain_kernel_states_one_body_its_planes_one_step_and_its_machine():
     assert built(axpb) == {
-        "v": 1, "name": "axpb", "scalar": "Float64", "targets": ["Host"], "kind": KIND,
+        "name": "axpb", "scalar": "Float64", "targets": ["Host"], "kind": KIND,
         "body": plain("axpb", [5]), "planes": ["x", "y"], "steps": 1, "lane_space": [{}],
         "machine": {"Host": "M-host"},
     }  # fmt: skip
@@ -159,7 +170,7 @@ def test_a_chain_names_each_member_as_a_body():
     chained = hawk.chain(first, second, name="c12")
     members = chained.members
     assert built(chained) == {
-        "v": 1, "name": "c12", "scalar": "Float64", "targets": ["Host"], "kind": KIND,
+        "name": "c12", "scalar": "Float64", "targets": ["Host"], "kind": KIND,
         "body": {"Chain": [
             {"name": "first", "sinks": sinks_at(chained, members[0]), "declared": [], **BODY},
             {"name": "second", "sinks": sinks_at(chained, members[1]), "declared": [], **BODY},
@@ -179,7 +190,9 @@ def test_a_sink_with_named_axes_states_its_payload_in_the_ir_and_not_in_the_requ
     payload, so the request states no axes of its own."""
     assert "sink_axes" not in built(add_vec) and "sink_axes" not in built(add_one)
     vector = {_ir.field_pairs(s, "axes") for s in add_vec.sinks}
-    assert vector == {(("bin", 9),)} and {_ir.type_of(s).shape for s in add_vec.sinks} == {(3,)}
+    assert vector == {(("bin", 9),)} and {
+        _ir.type_of(s).shape for s in add_vec.sinks
+    } == {(3,)}
     scalar = {_ir.field_pairs(s, "axes") for s in add_one.sinks}
     assert scalar == {(("bin", 9),)}
 
@@ -236,21 +249,29 @@ def matrix_scale(lane: LANES, M: Matrix[2, 2], x: Scalar) -> Scalar:
     return M[0, 0] * M[1, 1] * x
 
 
-@pytest.mark.parametrize("make,planes", [
-    (lambda: Kernel("matrix_scale_vjp", vjp(matrix_scale, wrt=("M",))), {"M"}),
-    (lambda: Kernel("matrix_scale_jvp", jvp(matrix_scale, wrt=("M",))), {"M", "dot_M"}),
-])
-def test_a_derivative_of_a_broadcast_twin_states_the_pattern_of_the_matrix_it_binds(make, planes):
+@pytest.mark.parametrize(
+    "make,planes",
+    [
+        (lambda: Kernel("matrix_scale_vjp", vjp(matrix_scale, wrt=("M",))), {"M"}),
+        (
+            lambda: Kernel("matrix_scale_jvp", jvp(matrix_scale, wrt=("M",))),
+            {"M", "dot_M"},
+        ),
+    ],
+)
+def test_a_derivative_of_a_broadcast_twin_states_the_pattern_of_the_matrix_it_binds(
+    make, planes
+):
     twin = _broadcast.twin(make(), {"M": (True, False, True)})
     stated = {entry["plane"]: entry["axes"] for entry in built(twin)["broadcast"]}
     assert stated == dict.fromkeys(planes, [True, False, True])
 
 
 def test_a_compensated_keyed_add_declares_the_plane_its_correction_plane_corrects():
-    """Oracle: the request is read as written; the correction plane keeps the name the kernel gave it and states what it corrects."""
+    """Oracle: the request is read as written; the correction plane keeps the name the kernel gave it and states what it corrects,
+    and the index plane the add is keyed by is stated tagged ``index``, which is how the description lists it among its index planes."""
     declared = built(add_compensated)["body"]["Plain"]["declared"]
     assert declared == [{
         "role": "PlaneOut", "name": "acc_c", "dtype": "F64", "shape": [], "axes": [{"label": "bin", "extent": 9}],
         "companion_of": "acc",
-    }]  # fmt: skip
-
+    }, {"role": "PlaneIn", "name": "key", "dtype": "Int32", "shape": [], "tag": "index"}]  # fmt: skip

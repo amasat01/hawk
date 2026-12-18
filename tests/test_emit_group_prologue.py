@@ -24,7 +24,6 @@ exit and the run reads and writes past the planes.
 
 from __future__ import annotations
 
-import importlib
 
 import numpy as np
 import pytest
@@ -35,7 +34,6 @@ from hawk import Mutable, Param, Scalar, Terminated
 from hawk.artifact import build_bundle
 from hawk.ext import Guard, Kind
 
-B = importlib.import_module("hawk.artifact.bundle")
 
 MAP = Kind("group_rows", guard=Guard(active_set=True))
 G = 32

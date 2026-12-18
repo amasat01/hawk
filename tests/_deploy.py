@@ -18,10 +18,16 @@ from __future__ import annotations
 
 #: The sidecar's ``arg_dtypes`` string -> the numpy dtype a caller-bound array
 #: must present. Built from the SAME four-value vocabulary
-#: ``hawk/artifact/sidecar.py``'s ``_wire_dtype`` writes, so this door and the
-#: sidecar cannot silently drift about what a string like ``"int64"`` means.
-_NUMPY_OF_WIRE = {"float64": "float64", "float32": "float32", "int64": "int64",
-                  "int32": "int32", "uint32": "uint32", "bool": "bool"}
+#: the description writer uses for wire dtypes, so this door and the
+#: description cannot silently drift about what a string like ``"int64"`` means.
+_NUMPY_OF_WIRE = {
+    "float64": "float64",
+    "float32": "float32",
+    "int64": "int64",
+    "int32": "int32",
+    "uint32": "uint32",
+    "bool": "bool",
+}
 
 
 def check_declared_planes(sidecar: dict, arrays: dict, n_samples: int) -> None:
@@ -57,8 +63,7 @@ def check_declared_planes(sidecar: dict, arrays: dict, n_samples: int) -> None:
                 )
         want_width = widths.get(name)
         if want_width is not None:
-            want_shape = ((n_samples,) if want_width <= 1
-                          else (want_width, n_samples))
+            want_shape = (n_samples,) if want_width <= 1 else (want_width, n_samples)
             if tuple(arr.shape) != want_shape:
                 raise ValueError(
                     f"hawk consumer bind check: {role} {name!r} is declared "
@@ -68,10 +73,12 @@ def check_declared_planes(sidecar: dict, arrays: dict, n_samples: int) -> None:
                 )
 
 
-def resolve_primal(sidecar: dict, own_bundle, other_bundles: dict | None = None) -> dict:
+def resolve_primal(
+    sidecar: dict, own_bundle, other_bundles: dict | None = None
+) -> dict:
     """Resolve a derivative sidecar's ``{kind, wrt, primal, primal_unit}``
     back-reference to the PRIMAL's own sidecar — HAWK's producer-side
-    contract (``hawk/artifact/bundle.py``'s ``_per_kernel_derivative``) made
+    contract (the build's per-kernel derivative rule) made
     concrete on the CONSUMER's side, which is where the reference is actually
     walked: a producer names a unit by digest because it may not have that
     unit's ``Bundle`` object in hand any more (a build in a different process,
@@ -108,7 +115,7 @@ def resolve_primal(sidecar: dict, own_bundle, other_bundles: dict | None = None)
             )
     for artifact in bundle.artifacts:
         if artifact.name == primal_name:
-            return artifact.sidecar
+            return artifact.description
     raise ValueError(
         f"{sidecar.get('kernel')!r}'s derivative names primal {primal_name!r}, "
         f"which is not a member of the resolved unit (has: "

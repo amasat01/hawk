@@ -73,7 +73,7 @@ class Derived(tuple):
 
     A plain ``tuple`` subclass: every consumer of ``vjp``/``jvp`` only
     iterates the result or hands it to ``canonical()``, so tagging is
-    invisible to them. :func:`hawk.artifact.bundle.build_bundle` reads the tag
+    invisible to them. :func:`hawk.artifact.build_bundle` reads the tag
     to tell a derivative kernel from a primal one, and to let a derivative's
     primal live in a different unit named by that unit's digest rather than by
     bundle membership — needed because a VJP's scatter and its primal's
@@ -331,6 +331,7 @@ def _rederivable(derive):
         out.rebuild = lambda other: wrapped(other, **{**kw, "wrt": out.wrt})
         out.lane_space = getattr(primal, "lane_space", ((None, None),))
         out.group = getattr(primal, "group", 1)
+        out.index_width = getattr(primal, "index_width", None)
         lanes = _lanes_of(primal)
         if lanes is not None:
             out._kernel_kind = replace(out._kernel_kind or DEFAULT_KIND, lanes=lanes)
@@ -352,7 +353,7 @@ def vjp(
     :class:`Derived`, tagging ``primal``'s name and the resolved ``wrt``.
 
     ``primal_unit=`` names the digest of the unit ``primal`` was already
-    published into (:attr:`hawk.artifact.bundle.Bundle.digest`), when the
+    published into (:attr:`hawk.artifact.Bundle.key`), when the
     caller knows it. Left ``None``, it means either the primal will publish
     in the same bundle as this derivative, or the caller supplies the unit
     later through ``derivative={name: (primal_name, unit_digest)}``.

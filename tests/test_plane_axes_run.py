@@ -68,7 +68,7 @@ def test_a_two_axis_read_with_an_assigned_output_equals_numpy(tmp_path, cache_di
 def test_the_forward_derivative_equals_the_numpy_formula(tmp_path, cache_dir):
     primal = _bundle([scaled_read], tmp_path / "f", cache_dir)
     tangent = Kernel(
-        "scaled_read_jvp", hawk.diff.jvp(scaled_read, primal_unit=primal.digest)
+        "scaled_read_jvp", hawk.diff.jvp(scaled_read, primal_unit=primal.key)
     )
     bundle = _bundle([tangent], tmp_path / "t", cache_dir)
     d = _data()
@@ -83,7 +83,7 @@ def test_the_forward_derivative_equals_the_numpy_formula(tmp_path, cache_dir):
 def test_the_reverse_derivative_equals_the_numpy_formula(tmp_path, cache_dir):
     primal = _bundle([scaled_read], tmp_path / "f", cache_dir)
     adjoint = Kernel(
-        "scaled_read_vjp", hawk.diff.vjp(scaled_read, primal_unit=primal.digest)
+        "scaled_read_vjp", hawk.diff.vjp(scaled_read, primal_unit=primal.key)
     )
     bundle = _bundle([adjoint], tmp_path / "t", cache_dir)
     d = _data()

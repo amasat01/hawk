@@ -22,7 +22,7 @@ import _aerie
 from . import backends
 from ._plane_layout import MARK_ATTR
 from .errors import HawkError
-from .targets import host_target, runs_here
+from .targets import runs_here
 
 #: The DLPack device tuple of ordinary host memory, and the types whose memory the host reads: host and pinned host memory.
 HOST = (1, 0)
@@ -205,7 +205,7 @@ def door_of(device: tuple):
     host backend's for host memory, else the door of the installed device backend whose device ``id`` is of that type, made on
     first use and kept. A place no library serves is refused by name with each library's reason."""
     if device == HOST:
-        serving, place = [backends.serving(host_target().id)], None
+        serving, place = [backends.host()], None
     else:
         serving, place = [o for o in backends.found().values() if o.serves_a_device()], device
     try:
@@ -219,7 +219,7 @@ def backend_of(door) -> str:
     door with no stream, else the device backend whose door for the device ``door`` is on is this one (a library keeps one door
     for each device)."""
     if stream_of(door) is None:
-        return backends.serving(host_target().id).name
+        return backends.host().name
     ordinal = door.ctx_info()["device"]
     for backend in backends.found().values():
         if backend.serves_a_device() and backend.runtime_door(ordinal) is door:
@@ -233,7 +233,7 @@ def _absent(serving) -> list:
     said = []
     for backend in serving:
         for target, row in backend.targets.items():
-            runs, why = runs_here(target) if row["device"] else (True, "")
+            runs, why = runs_here(target) if row["entry"] == "device" else (True, "")
             if not runs:
                 said.append(f"the {backend.name} library does not run here: {why}")
                 break

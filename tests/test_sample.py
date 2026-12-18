@@ -192,8 +192,8 @@ def _away_from_cells(dimension, seed=11):
 def _derivative_bundles(dimension, edge, tmp_path, cache_dir, filter_="linear"):
     primal = _sampler(dimension, filter_, edge)
     built = build_bundle([primal], tmp_path / "p", cache_dir=cache_dir, targets=("host",), options={"host.profile": "native"})
-    forward = Kernel("fwd", hawk.diff.jvp(primal, primal_unit=built.digest))
-    reverse = Kernel("rev", hawk.diff.vjp(primal, primal_unit=built.digest))
+    forward = Kernel("fwd", hawk.diff.jvp(primal, primal_unit=built.key))
+    reverse = Kernel("rev", hawk.diff.vjp(primal, primal_unit=built.key))
     return {
         "fwd": build_bundle([forward], tmp_path / "f", cache_dir=cache_dir, targets=("host",), options={"host.profile": "native"}),
         "rev": build_bundle([reverse], tmp_path / "r", cache_dir=cache_dir, targets=("host",), options={"host.profile": "native"}),

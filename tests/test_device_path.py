@@ -42,7 +42,7 @@ class _Elsewhere:
 
 
 def _no_device_runs_here() -> bool:
-    return not any(runs_here(t.id)[0] for t in TARGETS.values() if t.device)
+    return not any(runs_here(t.id)[0] for t in TARGETS.values() if t.entry == "device")
 
 
 @pytest.fixture(scope="module")
@@ -148,7 +148,7 @@ def test_deploy_without_targets_builds_the_targets_that_run_here(cache_dir):
 
 @pytest.mark.skipif(not _no_device_runs_here(), reason="a device runs here")
 def test_asarray_onto_a_device_that_does_not_run_here_carries_the_reason():
-    device = next(t.id for t in TARGETS.values() if t.device)
+    device = next(t.id for t in TARGETS.values() if t.entry == "device")
     with pytest.raises(HawkError, match=re.escape(runs_here(device)[1])):
         hawk.asarray(np.arange(3.0), device=f"{device}:0")
 

@@ -18,9 +18,11 @@ from .. import _ir
 from ..errors import HawkError
 from ..ext import PLAIN, DEFAULT_GUARD, DATA_ONLY, DEFAULT_KIND, listed_lanes
 from ..trace import steps as _steps
-from ..trace.decl import Plane
+from ..trace.decl import Plane, role_of
 from ..targets import TARGETS
 from ..trace.kernel import _declared, correction_slots
+from ..diff import Derived
+from ..diff.tape import refine_plane_names, time_plane_names
 
 
 def _camel(word: str) -> str:
@@ -30,7 +32,12 @@ def _camel(word: str) -> str:
 
 def _slot(slot, axes=()) -> dict:
     """The request's spelling of a declared slot; ``axes`` are those of the plane the slot binds."""
-    out = {"role": _camel(slot.role), "name": slot.name, "dtype": _camel(slot.ttype.dtype), "shape": list(slot.ttype.shape)}
+    out = {
+        "role": _camel(slot.role),
+        "name": slot.name,
+        "dtype": _camel(slot.ttype.dtype),
+        "shape": list(slot.ttype.shape),
+    }
     if slot.ttype.tag is not None:
         out["tag"] = slot.ttype.tag
     if axes:
@@ -40,11 +47,72 @@ def _slot(slot, axes=()) -> dict:
     return out
 
 
+#: The request's spelling of the form of a grouped parameter.
+_GROUP_FORMS = MappingProxyType({"record": "Record", "rows": "Rows"})
+
+
+def _plane_facts(plane) -> dict:
+    """The members a declared plane states for a binder only: whether it is a sorted index input, its notes and the parameter
+    group it is a field of."""
+    out = {}
+    if plane.sorted:
+        out["sorted"] = True
+    if plane.meta:
+        out["notes"] = dict(plane.meta)
+    if plane.group:
+        parameter, field, form = plane.group
+        out["group"] = {
+            "parameter": parameter,
+            "field": field,
+            "form": _GROUP_FORMS[form],
+        }
+    return out
+
+
+def _refine(kernel) -> dict:
+    """The request's ``refine`` member: the four planes of the refine entry of a kernel that declares a time step, bound or not,
+    else nothing."""
+    time = time_plane_names(kernel)
+    if time is None:
+        return {}
+    return {
+        "refine": {
+            "time": time["plane"],
+            "step": time["step"],
+            **refine_plane_names(kernel),
+        }
+    }
+
+
+def _stated(body, declared: list) -> list:
+    """``declared`` with what the body's planes state for a binder (:func:`_plane_facts`), the index planes the walk binds
+    (tagged ``index``)."""
+    walk = body.walk
+    held = {slot["name"]: slot for slot in declared}
+    bound = {
+        name: (role, _ir.slot_type(walk, role, name))
+        for role, name in _ir.arg_spec(walk)
+        if role in _ir.LEAF_ROLES
+    }
+    for name, (role, ttype) in bound.items():
+        if ttype.tag == "index":
+            held.setdefault(name, _slot(_ir.Slot(role, name, ttype)))
+    planes = getattr(body, "planes", None) or {}
+    for name, plane in planes.items():
+        if isinstance(plane, Plane) and (facts := _plane_facts(plane)):
+            held.setdefault(name, _slot(_ir.Slot(role_of(plane), name, plane.ttype)))
+            held[name] = {**held[name], **facts}
+    return list(held.values())
+
+
 def _leaf_axes(walk) -> dict:
     """``{(role, name): the axes the walk's plane leaf states}`` for each plane with axes."""
     leaves = (n for n in _ir.walk_order(walk) if _ir.is_a(n, "leaf"))
-    return {(n.field_text("role"), n.field_text("name")): _ir.field_pairs(n, "axes") for n in leaves
-            if _ir.field_pairs(n, "axes")}
+    return {
+        (n.field_text("role"), n.field_text("name")): _ir.field_pairs(n, "axes")
+        for n in leaves
+        if _ir.field_pairs(n, "axes")
+    }
 
 
 def _own_planes(walk, claims: dict) -> list:
@@ -60,25 +128,64 @@ def _own_planes(walk, claims: dict) -> list:
     axes = _leaf_axes(walk)
     out = []
     for name, (sized_by, ranked) in made.items():
-        roles = {role for role, bound in _ir.arg_spec(walk) if bound == name and role in _ir.LEAF_ROLES}
+        roles = {
+            role
+            for role, bound in _ir.arg_spec(walk)
+            if bound == name and role in _ir.LEAF_ROLES
+        }
         roles |= {"plane_out"} if name in claims or sized_by else set()
         for role in sorted(roles):
-            slot = _slot(_ir.Slot(role, name, _ir.slot_type(walk, role, name)), axes.get(("lookup", name), ()))
-            out.append({**slot, **({"like": sized_by} if sized_by else {}), **({"winner_of": ranked} if ranked else {})})
+            slot = _slot(
+                _ir.Slot(role, name, _ir.slot_type(walk, role, name)),
+                axes.get(("lookup", name), ()),
+            )
+            out.append(
+                {
+                    **slot,
+                    **({"like": sized_by} if sized_by else {}),
+                    **({"winner_of": ranked} if ranked else {}),
+                }
+            )
     return out
 
 
 def _corrections(body) -> list:
     """The slots of the correction planes a body declares, each stating the plane it corrects."""
-    found = correction_slots(getattr(body, "planes", None) or {}, getattr(body, "companions", None) or {}, body.sinks)
+    found = correction_slots(
+        getattr(body, "planes", None) or {},
+        getattr(body, "companions", None) or {},
+        body.sinks,
+    )
     return [_slot(slot, axes) for slot, axes in found]
+
+
+def _whole_sinks(body) -> list:
+    """The slots of the sink planes a body binds with fewer dimensions than the kernel declares: the walk binds the payload and
+    the named axes apart, and the slot states the plane's whole type (the payload shape, then the extent of every axis, in
+    order) with no ``axes`` member, so the description splits payload from axes by the declared rank."""
+    planes = getattr(body, "planes", None) or {}
+    found = []
+    for role, name in _ir.arg_spec(body.walk):
+        plane = planes.get(name)
+        if role != "plane_out" or not isinstance(plane, Plane):
+            continue
+        bound = _ir.slot_type(body.walk, role, name)
+        if len(plane.ttype.shape) > len(bound.shape):
+            found.append(
+                _slot(_ir.Slot(role, name, replace(bound, shape=plane.ttype.shape)))
+            )
+    return found
 
 
 def _mixes(body) -> tuple:
     """The branch-mix plane of each ``auto`` dispatch the body's walk binds."""
     bound = _ir.slot_of(body.walk)
     found = (("lookup", name) for name in _ir.mix_slots(body.walk).values())
-    return tuple(_ir.Slot(role, name, _ir.slot_type(body.walk, role, name)) for role, name in found if (role, name) in bound)
+    return tuple(
+        _ir.Slot(role, name, _ir.slot_type(body.walk, role, name))
+        for role, name in found
+        if (role, name) in bound
+    )
 
 
 def _member(body, name: str, position: dict) -> dict:
@@ -88,20 +195,42 @@ def _member(body, name: str, position: dict) -> dict:
     planes = getattr(body, "planes", None)
     if planes is not None:
         declared = [_slot(slot) for slot in _declared(planes)]
+        declared += _whole_sinks(body)
         declared += [_slot(slot) for slot in _mixes(body)]
-        declared += [{**_slot(_ir.Slot("plane_out", name, plane.ttype), plane.axes), "counts": plane.counts}
-                     for name, plane in planes.items() if getattr(plane, "counts", "")]
-        declared += [{**_slot(_ir.Slot("plane_out", name, plane.ttype), plane.axes), "winner_of": plane.winner_of}
-                     for name, plane in planes.items() if getattr(plane, "winner_of", "")]
+        declared += [
+            {
+                **_slot(_ir.Slot("plane_out", name, plane.ttype), plane.axes),
+                "counts": plane.counts,
+            }
+            for name, plane in planes.items()
+            if getattr(plane, "counts", "")
+        ]
+        declared += [
+            {
+                **_slot(_ir.Slot("plane_out", name, plane.ttype), plane.axes),
+                "winner_of": plane.winner_of,
+            }
+            for name, plane in planes.items()
+            if getattr(plane, "winner_of", "")
+        ]
     else:
         axes = _leaf_axes(body.walk)
-        declared = [_slot(_ir.Slot(role, slot, _ir.slot_type(body.walk, role, slot)), axes.get((role, slot), ()))
-                    for role, slot in _ir.arg_spec(body.walk) if role in _ir.LEAF_ROLES]
+        declared = [
+            _slot(
+                _ir.Slot(role, slot, _ir.slot_type(body.walk, role, slot)),
+                axes.get((role, slot), ()),
+            )
+            for role, slot in _ir.arg_spec(body.walk)
+            if role in _ir.LEAF_ROLES
+        ]
     declared += _corrections(body)
+    declared = _stated(body, declared)
     claims = getattr(body, "winner_planes", None)
     if claims:
         own = _own_planes(body.walk, claims)
-        declared = [s for s in declared if s["name"] not in {o["name"] for o in own}] + own
+        declared = [
+            s for s in declared if s["name"] not in {o["name"] for o in own}
+        ] + own
     return {
         "name": name,
         "sinks": [position[sink] for sink in body.sinks],
@@ -119,19 +248,44 @@ def _kind(kind) -> dict:
         out = "DataOnly"
     else:
         out = {"Masks": list(guard.names)}
-    if kind.sink is PLAIN or (kind.sink.id == "plain" and kind.sink.compensation is None):
+    if kind.sink is PLAIN or (
+        kind.sink.id == "plain" and kind.sink.compensation is None
+    ):
         sink = "Plain"
     elif kind.sink.compensation is None:
-        raise HawkError(f"kind {kind.slug!r}: a sink policy of another form ({kind.sink.id!r}) is not built")
+        raise HawkError(
+            f"kind {kind.slug!r}: a sink policy of another form ({kind.sink.id!r}) is not built"
+        )
     else:
-        sink = {"Compensated": {"plane": kind.sink.compensation, "output_names": list(kind.output.names),
-                                **({} if kind.output.slot is None else {"output_slot": kind.output.slot})}}
-    return {"guard": out, "active_set": bool(guard.active_set), "sink": sink,
-            "lanes": None if kind.lanes is None else {"bits": kind.lanes.bits, "prefix": kind.lanes.prefix}}
+        sink = {
+            "Compensated": {
+                "plane": kind.sink.compensation,
+                "output_names": list(kind.output.names),
+                **(
+                    {}
+                    if kind.output.slot is None
+                    else {"output_slot": kind.output.slot}
+                ),
+            }
+        }
+    return {
+        "guard": out,
+        "active_set": bool(guard.active_set),
+        "sink": sink,
+        "lanes": None
+        if kind.lanes is None
+        else {"bits": kind.lanes.bits, "prefix": kind.lanes.prefix},
+    }
 
 
 def _axes(pairs) -> list:
-    return [{**({} if label is None else {"label": label}), **({} if extent is None else {"extent": extent})} for label, extent, *_ in pairs]
+    return [
+        {
+            **({} if label is None else {"label": label}),
+            **({} if extent is None else {"extent": extent}),
+        }
+        for label, extent, *_ in pairs
+    ]
 
 
 def _table_payload(plane, pattern) -> dict:
@@ -143,14 +297,18 @@ def _table_payload(plane, pattern) -> dict:
     if not isinstance(plane, Plane) or plane.form != "table":
         return {}
     kept = sum(flag is True for flag in pattern)
-    own = plane.axes[:max(len(plane.axes) - kept, 0)]
+    own = plane.axes[: max(len(plane.axes) - kept, 0)]
     return {"payload": [extent for _, extent, *_ in own]}
 
 
 def _settings(settings) -> dict:
     """The settings of the build that differ from the library's defaults."""
     out = {}
-    for key, value in (("fold_form", settings.form), ("wide_form", settings.wide_form), ("linalg_form", settings.linalg_form)):
+    for key, value in (
+        ("fold_form", settings.form),
+        ("wide_form", settings.wide_form),
+        ("linalg_form", settings.linalg_form),
+    ):
         if value != "auto":
             out[key] = _camel(value)
     if settings.launch_bounds is not None:
@@ -182,8 +340,17 @@ def sinks_of(kernel) -> list:
 
 
 #: The request's spelling of each role of a derived unit.
-_ROLE_WORDS = MappingProxyType({"tape": "Tape", "tape_fused": "TapeFused", "step_vjp": "StepVjp", "fused_vjp": "FusedVjp",
-                                "refine_newton": "RefineNewton", "refine_vjp": "RefineVjp", "state_guard_vjp": "StateGuardVjp"})
+_ROLE_WORDS = MappingProxyType(
+    {
+        "tape": "Tape",
+        "tape_fused": "TapeFused",
+        "step_vjp": "StepVjp",
+        "fused_vjp": "FusedVjp",
+        "refine_newton": "RefineNewton",
+        "refine_vjp": "RefineVjp",
+        "state_guard_vjp": "StateGuardVjp",
+    }
+)
 
 
 def _part(kernel, *, settings, position: dict) -> dict:
@@ -198,6 +365,9 @@ def _part(kernel, *, settings, position: dict) -> dict:
     planes = getattr(kernel, "planes", None) or {}
     if planes:
         out["planes"] = list(planes)
+    out |= _refine(kernel)
+    if getattr(kernel, "index_width", None) is not None:
+        out["index_width"] = kernel.index_width
     stated = _settings(settings)
     if stated:
         out["settings"] = stated
@@ -206,42 +376,141 @@ def _part(kernel, *, settings, position: dict) -> dict:
         out["steps"] = steps
     elif steps == "auto":
         out["steps"], out["steps_max"] = "auto", _steps.AUTO_K_MAX
-    lanes = _axes(getattr(kernel, "lane_space", ((None, None),)))   # the default the sidecar writer takes
+    lanes = _axes(
+        getattr(kernel, "lane_space", ((None, None),))
+    )  # the default the sidecar writer takes
     if lanes:
         out["lane_space"] = lanes
     shared = [n for n, p in planes.items() if isinstance(p, Plane) and p.shared]
     if shared:
         out["shared"] = shared
     bound = {name for _, name in _ir.arg_spec(kernel.walk)}
-    broadcast = [{"plane": n, "axes": [flag is True for flag in pattern], **_table_payload(planes.get(n), pattern)}
-                 for plane, pattern in (getattr(kernel, "broadcast", None) or {}).items()
-                 for n in (plane, *(t for t, p in kernel.tangents.items() if p == plane)) if n in bound]
+    broadcast = [
+        {
+            "plane": n,
+            "axes": [flag is True for flag in pattern],
+            **_table_payload(planes.get(n), pattern),
+        }
+        for plane, pattern in (getattr(kernel, "broadcast", None) or {}).items()
+        for n in (plane, *(t for t, p in kernel.tangents.items() if p == plane))
+        if n in bound
+    ]
     if broadcast:
         out["broadcast"] = broadcast
     return out
 
 
-def request(kernel, *, name: str, scalar: str, kind, targets, settings, position: dict, machines: dict,
-            exports_block: bool = True, derived=()) -> dict:
+def kind_word(target: str) -> str:
+    """The word the request spells the kind of ``target`` by: a target a runtime enters on a device is ``Device``, any other
+    ``Host``."""
+    return "Device" if TARGETS[target].entry == "device" else "Host"
+
+
+def relations(kernel, names: set) -> list:
+    """The rows of the request's ``relations``: every plane of ``names`` that is derived from another plane, with that plane's name
+    (``of``: the primal of a cotangent is not bound by its reverse kernel) and how it is derived. A gradient accumulated at a lookup plane's indices is read as an adjoint of it."""
+    walk = kernel.walk
+    reads = {name for role, name in _ir.arg_spec(walk) if role in ("lookup", "wide_in")}
+    writes = {name for role, name in _ir.arg_spec(walk) if role == "plane_out"}
+    # a next value whose cotangent the kernel binds is stated though the kernel binds no plane of it: a step's reverse reads it
+    seeded = set(kernel.cotangents.values())
+    rows = {}
+    for kind, derived in (
+        ("tangent", kernel.tangents),
+        ("cotangent", kernel.cotangents),
+        ("next", kernel.next_values),
+        ("gradient", kernel.gradients),
+    ):
+        for plane, of in derived.items():
+            if plane in names or (kind == "next" and plane in seeded):
+                rows[plane] = {
+                    "plane": plane,
+                    "of": of,
+                    "kind": "adjoint_like"
+                    if kind == "gradient" and plane in writes and of in reads
+                    else kind,
+                }
+    return sorted(rows.values(), key=lambda row: row["plane"])
+
+
+def _lanes(kernel) -> list:
+    """The ``lanes`` of a fused entry as the request states them."""
+    return [
+        {
+            "name": lane.name,
+            "slots": [list(pair) for pair in lane.slots],
+            "digest": lane.digest,
+        }
+        for lane in getattr(kernel, "lanes", None) or ()
+    ]
+
+
+def request(
+    kernel,
+    *,
+    name: str,
+    scalar: str,
+    kind,
+    targets,
+    settings,
+    position: dict,
+    machines: dict,
+    exports_block: bool = True,
+    derived=(),
+    derivative=None,
+    build=None,
+) -> dict:
     """The request of ``kernel`` for ``targets`` as a dict: ``name`` the unit name wanted, ``scalar`` the scalar mode's name,
     ``kind`` the kind the kernel is built under, ``settings`` the :class:`hawk.build_settings.Settings` of the build, ``position``
     the handle of each node (:func:`hawk._ir.dump_numbers`), ``machines`` ``{target: the machine answer of its backend}``. The texts carry the
     self-check block of a library unit unless ``exports_block`` is false, which a build asks: its units are linked with the text of the
     set, which carries the block once. ``derived`` are the :class:`hawk.diff.recording.DerivedUnit` built with ``kernel`` in one
-    library, each stated by its own kernel members and its facts."""
+    library, each stated by its own kernel members and its facts. ``derivative`` is the kernel's tag as its primal's
+    unit states it (:func:`hawk.artifact.derivative._per_kernel_derivative`), ``build`` the defines and block every
+    unit build is asked."""
     kind = kind if kind is not None else DEFAULT_KIND
     members = getattr(kernel, "members", None)
     if members and hasattr(members[0], "sinks"):
         body = {"Chain": [_member(m, m.name, position) for m in members]}
     else:
         body = {"Plain": _member(kernel, name, position)}
-    rows = {t: TARGETS[t] for t in targets}
-    out = {"v": 1, "name": name, "scalar": _camel(scalar), "targets": [row.target for row in rows.values()], "kind": _kind(kind),
-           "body": body}
+    words = {t: kind_word(t) for t in targets}
+    out = {
+        "name": name,
+        "scalar": _camel(scalar),
+        "targets": list(words.values()),
+        "kind": _kind(kind),
+        "body": body,
+    }
     out |= _part(kernel, settings=settings, position=position)
+    bound = {plane for _role, plane in _ir.arg_spec(kernel.walk)} | set(
+        getattr(kernel, "planes", None) or ()
+    )
+    if rows := relations(kernel, bound):
+        out["relations"] = rows
+    if reads := sorted(kernel.reads_first):
+        out["reads_first"] = reads
+    if stores := sorted(
+        {sink.field_text("name") for sink in sinks_of(kernel) if _ir.is_run_store(sink)}
+    ):
+        out["run_stores"] = stores
+    if lanes := _lanes(kernel):
+        out["lanes"] = lanes
+    if derivative is not None:
+        tag = {
+            key: derivative[key]
+            for key in ("kind", "wrt", "primal", "primal_unit", "jump", "steps_reverse")
+            if derivative.get(key) is not None
+        }
+        out["derivative"] = {**tag, "kind": _camel(tag["kind"])}
+    if build:
+        out["build"] = build
     if derived:
-        out["derived"] = [_derived_entry(unit, kind=kind, settings=settings, position=position) for unit in derived]
-    out["machine"] = {row.target: machines[t] for t, row in rows.items()}
+        out["derived"] = [
+            _derived_entry(unit, kind=kind, settings=settings, position=position)
+            for unit in derived
+        ]
+    out["machine"] = {word: machines[t] for t, word in words.items()}
     if not exports_block:
         out["exports_block"] = False
     return out
@@ -252,13 +521,31 @@ def _unit_kind(unit, kind):
     if unit.over == "primal" or (kind.lanes is None and not kind.guard.active_set):
         return kind
     guard = replace(kind.guard, active_set=False)
-    return replace(kind, lanes=listed_lanes(kind) if unit.over == "listed" else None, guard=guard)
+    return replace(
+        kind, lanes=listed_lanes(kind) if unit.over == "listed" else None, guard=guard
+    )
 
 
 def _derived_entry(unit, *, kind, settings, position: dict) -> dict:
     """One entry of the request's ``derived`` list: the unit's own body and kernel members, its role and its facts, under the
-    primal's kind, as far as the set it runs is concerned."""
+    primal's kind, as far as the set it runs is concerned. A vjp states its derivative tag (the inputs it differentiates and its
+    primal), and a unit of a refined run says so."""
     kind = _unit_kind(unit, kind)
-    entry = {"member": _member(unit.kernel, unit.kernel.name, position), "role": _ROLE_WORDS[unit.role], "kind": _kind(kind)}
+    entry = {
+        "member": _member(unit.kernel, unit.kernel.name, position),
+        "role": _ROLE_WORDS[unit.role],
+        "kind": _kind(kind),
+    }
+    sinks = unit.kernel.sinks
+    if isinstance(sinks, Derived) and sinks.kind == "vjp" and sinks.primal is not None:
+        entry["derivative"] = {
+            "kind": _camel(sinks.kind),
+            "wrt": list(sinks.wrt),
+            "primal": sinks.primal,
+        }
+    if unit.events != "step":
+        entry["events"] = _camel(unit.events)
     entry |= _part(unit.kernel, settings=settings, position=position)
-    return entry | {key: value for key, value in unit.facts.items() if value is not None}
+    return entry | {
+        key: value for key, value in unit.facts.items() if value is not None
+    }

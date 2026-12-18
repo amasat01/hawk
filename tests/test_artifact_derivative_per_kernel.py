@@ -69,13 +69,12 @@ def test_the_primal_carries_no_back_reference_and_its_derivatives_do(
         "R1's other half: a FORWARD kernel sharing a manifest with its own "
         "derivative must carry no back-reference of its own"
     )
-    # "primal_unit": None is the canonical "same bundle as this
-    # derivative" spelling — see tests/test_artifact_derivative_cross_unit.py
-    # for the non-None case, a primal published in a DIFFERENT unit.
-    assert vjp_sc["derivative"] == {"kind": "vjp", "wrt": list(_WRT),
-                                    "primal": "vec3_scale", "primal_unit": None}
-    assert jvp_sc["derivative"] == {"kind": "jvp", "wrt": list(_WRT),
-                                    "primal": "vec3_scale", "primal_unit": None}
+    # no "primal_unit" is the "same bundle as this derivative" spelling; the loaded kernel's `.derivative` states it as
+    # None. See tests/test_artifact_derivative_cross_unit.py for a primal published in a DIFFERENT unit.
+    assert vjp_sc["derivative"] == {"kind": "Vjp", "wrt": list(_WRT),
+                                    "primal": "vec3_scale"}
+    assert jvp_sc["derivative"] == {"kind": "Jvp", "wrt": list(_WRT),
+                                    "primal": "vec3_scale"}
     # the three blocks are not one shared object re-stamped three times (the
     # RED symptom): the vjp and jvp disagree on `kind`, which a single shared
     # value could never do.
@@ -98,8 +97,8 @@ def test_an_explicit_primal_override_is_honoured_over_the_auto_detected_one(
         derivative={"vec3_scale_vjp": "vec3_scale"},
     )
     vjp_sc = sidecar_of(bundle, "vec3_scale_vjp")
-    assert vjp_sc["derivative"] == {"kind": "vjp", "wrt": list(_WRT),
-                                    "primal": "vec3_scale", "primal_unit": None}
+    assert vjp_sc["derivative"] == {"kind": "Vjp", "wrt": list(_WRT),
+                                    "primal": "vec3_scale"}
 
 
 def test_a_mapping_naming_an_unknown_kernel_is_refused(tmp_path, cache_dir):

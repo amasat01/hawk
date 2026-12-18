@@ -29,7 +29,6 @@ Rows:
 
 from __future__ import annotations
 
-import json
 import pathlib
 
 import _oracle as O
@@ -43,6 +42,7 @@ import hawk.math as M
 from hawk import Index, Mutable, Scalar, Terminated, Vector
 from hawk.artifact import build_bundle
 from hawk import _ir
+from _oracle import sidecar_at
 
 N = 61
 K = 3
@@ -65,7 +65,7 @@ def mix_switch(k: Index, bs: Vector[K], terminated: Terminated, y: Mutable[Scala
 @hawk.kernel(steps=1)
 def mix_seg(k: Mutable[Index], bs: Vector[K], y: Mutable[Scalar]):
     y = M.dispatch(k, _branches(bs), strategy="segmented")
-    k = k * 1           # the step writes the selector's plane: state-dependent
+    k = k * 1  # the step writes the selector's plane: state-dependent
 
 
 @hawk.kernel(steps=1)
@@ -82,21 +82,27 @@ def plain_switch(k: Index, bs: Vector[K], y: Mutable[Scalar]):
 def built(tmp_path_factory, cache_dir):
     root = pathlib.Path(tmp_path_factory.mktemp("mix"))
     return {
-        "local": build_bundle([mix_auto, mix_switch, plain_switch], root / "local",
-                              targets=("cuda", "host"), cache_dir=cache_dir),
-        "seg": build_bundle([mix_seg], root / "seg", targets=("cuda", "host"),
-                            cache_dir=cache_dir),
-        "static": build_bundle([mix_static], root / "static", targets=("cuda", "host"),
-                               cache_dir=cache_dir),
+        "local": build_bundle(
+            [mix_auto, mix_switch, plain_switch],
+            root / "local",
+            targets=("cuda", "host"),
+            cache_dir=cache_dir,
+        ),
+        "seg": build_bundle(
+            [mix_seg], root / "seg", targets=("cuda", "host"), cache_dir=cache_dir
+        ),
+        "static": build_bundle(
+            [mix_static], root / "static", targets=("cuda", "host"), cache_dir=cache_dir
+        ),
     }
 
 
 def _sidecar(bundle, name):
-    return json.loads((bundle.directory / f"{name}.json").read_text())
+    return sidecar_at(bundle.directory, name)
 
 
 def _inputs(rng):
-    k = rng.integers(-2, K + 2, N).astype(np.int32)          # out of range clamps
+    k = rng.integers(-2, K + 2, N).astype(np.int32)  # out of range clamps
     bs = rng.uniform(0.5, 2.0, (K, N))
     stopped = rng.random(N) < 0.2
     return k, bs, stopped
@@ -108,16 +114,21 @@ def _host_mix(built):
     # The counters are K uint32 cells, declared uint32 by the sidecar.
     mix = np.zeros(K, dtype=np.uint32)
     y = np.zeros(N)
-    hawk.run(hawk.load(built["local"].directory, "mix_auto"), k=k, bs=bs,
-             terminated=stopped.copy(), y=y, dispatch0_mix=mix)
-    return mix, np.bincount(np.clip(k, 0, K - 1)[~stopped],
-                                                 minlength=K)
+    hawk.run(
+        hawk.load(built["local"].directory, "mix_auto"),
+        k=k,
+        bs=bs,
+        terminated=stopped.copy(),
+        y=y,
+        dispatch0_mix=mix,
+    )
+    return mix, np.bincount(np.clip(k, 0, K - 1)[~stopped], minlength=K)
 
 
 def test_the_mix_is_the_bincount_of_the_live_classes_on_the_host(built):
     got, want = _host_mix(built)
     np.testing.assert_array_equal(got, want)
-    assert want.min() > 0 and want.sum() < N           # every class, some stopped
+    assert want.min() > 0 and want.sum() < N  # every class, some stopped
 
 
 @pytest.mark.gpu
@@ -128,8 +139,12 @@ def test_the_mix_is_the_bincount_of_the_live_classes_on_the_device(built):
     k, bs, stopped = _inputs(rng)
     mix = cp.zeros(K, dtype=cp.uint32)
     hawk.plan(hawk.load(built["local"].directory, "mix_auto"), hawk.DeviceKernel).bind(
-        k=cp.asarray(k), bs=cp.asarray(bs), terminated=cp.asarray(stopped),
-        y=cp.zeros(N), dispatch0_mix=mix).launch()
+        k=cp.asarray(k),
+        bs=cp.asarray(bs),
+        terminated=cp.asarray(stopped),
+        y=cp.zeros(N),
+        dispatch0_mix=mix,
+    ).launch()
     hawk.synchronize()
     want = np.bincount(np.clip(k, 0, K - 1)[~stopped], minlength=K)
     np.testing.assert_array_equal(cp.asnumpy(mix), want)
@@ -144,17 +159,25 @@ def test_an_automatic_kernel_resolves_on_its_single_step():
     assert walker.step is not None
     resolved = hawk.resolve_dispatch(walker, {"dispatch0": "predicated"})
     assert resolved.name == "walker" and resolved.step is not None
-    assert [d.strategy for d in _ir.dispatch_groups(resolved.step.walk)] == ["predicated"]
+    assert [d.strategy for d in _ir.dispatch_groups(resolved.step.walk)] == [
+        "predicated"
+    ]
 
 
 def test_the_host_runtime_counts_into_scratch_when_the_mix_is_left_out(built):
     rng = np.random.default_rng(4)
     k, bs, _ = _inputs(rng)
     y = np.zeros(N)
-    hawk.run(hawk.load(built["local"].directory, "mix_auto"), k=k, bs=bs,
-             terminated=np.zeros(N, dtype=bool), y=y)
-    np.testing.assert_array_equal(y, bs[np.clip(k, 0, K - 1), np.arange(N)]
-                                  * (np.clip(k, 0, K - 1) + 1.0))
+    hawk.run(
+        hawk.load(built["local"].directory, "mix_auto"),
+        k=k,
+        bs=bs,
+        terminated=np.zeros(N, dtype=bool),
+        y=y,
+    )
+    np.testing.assert_array_equal(
+        y, bs[np.clip(k, 0, K - 1), np.arange(N)] * (np.clip(k, 0, K - 1) + 1.0)
+    )
 
 
 # -- a dispatch inside the fused automatic loop ---------------------------- #
@@ -185,10 +208,15 @@ def _fused_run(bundle, target, words):
     k = rng.integers(0, K, N).astype(np.int32)
     mix = xp.zeros(K, dtype=xp.uint32)
     word = xp.zeros(1, dtype=xp.int64)
-    planes = {"k": xp.asarray(k), "bs": xp.asarray(rng.uniform(0.5, 1.0, (K, N))),
-              "terminated": xp.zeros(N, dtype=bool), "x": xp.zeros(N),
-              "fused_steps": word, "dispatch0_mix": mix}
-    if target != "host":          # the host library keeps its own finished counter
+    planes = {
+        "k": xp.asarray(k),
+        "bs": xp.asarray(rng.uniform(0.5, 1.0, (K, N))),
+        "terminated": xp.zeros(N, dtype=bool),
+        "x": xp.zeros(N),
+        "fused_steps": word,
+        "dispatch0_mix": mix,
+    }
+    if target != "host":  # the host library keeps its own finished counter
         planes["finished_count"] = xp.zeros(1, dtype=xp.uint32)
     bound = _launch(bundle, "walker", target, planes)
     for w in words:
@@ -198,7 +226,9 @@ def _fused_run(bundle, target, words):
     return np.asarray(got), np.bincount(k, minlength=K)
 
 
-@pytest.mark.parametrize("target", ["host", pytest.param("cuda", marks=pytest.mark.gpu)])
+@pytest.mark.parametrize(
+    "target", ["host", pytest.param("cuda", marks=pytest.mark.gpu)]
+)
 def test_fused_loop_counts_mix(fused, target):
     """The group inside the fused loop is named and counted once per trip:
     a launch of ``w`` trips counts ``w`` times the class histogram, the same
@@ -213,8 +243,9 @@ def test_fused_loop_counts_mix(fused, target):
 
 def test_a_carried_selector_inside_the_fused_loop_is_not_static():
     @hawk.kernel
-    def drifter(bs: Vector[K], terminated: Terminated, x: Mutable[Scalar],
-                c: Mutable[Index]):
+    def drifter(
+        bs: Vector[K], terminated: Terminated, x: Mutable[Scalar], c: Mutable[Index]
+    ):
         x = x + M.dispatch(c, _branches(bs), strategy="auto")
         c = M.select(x > 1.0, c, c + 1)
         terminated = x > 1e9
@@ -233,12 +264,20 @@ def test_auto_segmented_runs_unfused(tmp_path, cache_dir):
     ref = hawk.resolve_dispatch(walker, {"dispatch0": "switch"}).step
     # exact profile: the unit and the switch step contract no multiply-add
     # differently, so they agree bit for bit
-    bundle = build_bundle([split], tmp_path / "split", targets=("host",),
-                          cache_dir=cache_dir, options={"host.profile": "native"})
-    ref_bundle = build_bundle([ref.__class__("walker_ref", ref.sinks, ref.planes,
-                                             kind=ref.kind)],
-                              tmp_path / "ref", targets=("host",), cache_dir=cache_dir,
-                              options={"host.profile": "native"})
+    bundle = build_bundle(
+        [split],
+        tmp_path / "split",
+        targets=("host",),
+        cache_dir=cache_dir,
+        options={"host.profile": "native"},
+    )
+    ref_bundle = build_bundle(
+        [ref.__class__("walker_ref", ref.sinks, ref.planes, kind=ref.kind)],
+        tmp_path / "ref",
+        targets=("host",),
+        cache_dir=cache_dir,
+        options={"host.profile": "native"},
+    )
     names = {a.name for a in bundle.artifacts}
     assert {f"walker__k{j}" for j in range(K)} <= names
     rng = np.random.default_rng(13)
@@ -252,7 +291,12 @@ def test_auto_segmented_runs_unfused(tmp_path, cache_dir):
         # one launch of a branch loaded with the group's units runs the whole group over the sorted samples: the
         # library plans it, and the class, offsets and stale planes are its own
         hawk.run(unit, k=k, bs=bs, x=x_split, terminated=stopped)
-        hawk.run(hawk.load(ref_bundle.directory, "walker_ref"), k=k, bs=bs, x=x_ref,
-                 terminated=np.zeros(N, dtype=bool))
+        hawk.run(
+            hawk.load(ref_bundle.directory, "walker_ref"),
+            k=k,
+            bs=bs,
+            x=x_ref,
+            terminated=np.zeros(N, dtype=bool),
+        )
         np.testing.assert_array_equal(x_split, x_ref)
     assert (x_ref > 0).all()

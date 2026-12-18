@@ -538,14 +538,14 @@ def test_training_switch_rewrites_the_kind_plane_without_rebuild_or_retrace(
     output is the NEW dispatch, and NOTHING about the artifact moved (the
     unit digest, the artifact directory's own files, and the graph object are
     all literally the SAME object/bytes across both launches), and
-    ``hawk.artifact.bundle.build_bundle`` is called ZERO times between them
+    ``hawk.artifact.build.build_bundle`` is called ZERO times between them
     (verified with a spy rather than by asserting the test never
     called it)."""
     import sys
 
     import cupy
     # the publisher module
-    _build = sys.modules["hawk.artifact.bundle"]
+    _build = sys.modules["hawk.artifact.build"]
 
     name = "disp_train_k4"
     K = 4
@@ -570,7 +570,7 @@ def test_training_switch_rewrites_the_kind_plane_without_rebuild_or_retrace(
         graph = stream.end_capture()
     graph_id = id(graph)
 
-    digest_before = dispatch_bundle.digest
+    digest_before = dispatch_bundle.key
     files_before = sorted(
         (str(q.relative_to(dispatch_bundle.directory)), q.read_bytes())
         for q in dispatch_bundle.directory.rglob("*") if q.is_file())
@@ -604,7 +604,7 @@ def test_training_switch_rewrites_the_kind_plane_without_rebuild_or_retrace(
         f"no rebuild/re-trace between the two launches — build_bundle "
         f"was called {calls['n']} time(s)"
     )
-    assert dispatch_bundle.digest == digest_before, (
+    assert dispatch_bundle.key == digest_before, (
         "the unit digest must not move between the two launches")
     files_after = sorted(
         (str(q.relative_to(dispatch_bundle.directory)), q.read_bytes())
@@ -644,7 +644,7 @@ def test_segmented_training_switch_rewrites_the_kind_plane_without_rebuild_or_re
     kind_first = np.concatenate(
         [np.full(counts_first[j], j, dtype=np.int32) for j in range(K)])
 
-    _build = sys.modules["hawk.artifact.bundle"]
+    _build = sys.modules["hawk.artifact.build"]
 
     bs_dev = cp.asarray(bs_host)
     y_dev = cp.zeros(n, dtype=np.float64)
@@ -653,7 +653,7 @@ def test_segmented_training_switch_rewrites_the_kind_plane_without_rebuild_or_re
     loaded = hawk.load(segmented_bundle.directory, f"{base_name}__k0")
     bound = hawk.plan(loaded, hawk.DeviceKernel).bind(k=kind_dev, bs=bs_dev, y=y_dev)
 
-    digest_before = segmented_bundle.digest
+    digest_before = segmented_bundle.key
     files_before = sorted(
         (str(q.relative_to(segmented_bundle.directory)), q.read_bytes())
         for q in segmented_bundle.directory.rglob("*") if q.is_file())
@@ -688,7 +688,7 @@ def test_segmented_training_switch_rewrites_the_kind_plane_without_rebuild_or_re
         f"no rebuild/re-trace between the two launches — build_bundle "
         f"was called {calls['n']} time(s)"
     )
-    assert segmented_bundle.digest == digest_before, (
+    assert segmented_bundle.key == digest_before, (
         "the unit digest must not move between the two launches")
     files_after = sorted(
         (str(q.relative_to(segmented_bundle.directory)), q.read_bytes())
@@ -779,7 +779,7 @@ def test_a_kernel_written_kind_plane_is_consumed_in_the_same_captured_graph(
         bound_consumer.launch()
         graph = stream.end_capture()
 
-    _build = sys.modules["hawk.artifact.bundle"]
+    _build = sys.modules["hawk.artifact.build"]
     calls = {"n": 0}
     real_build_bundle = _build.build_bundle
 

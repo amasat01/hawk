@@ -59,7 +59,7 @@ def test_the_partitions_of_a_split_the_library_cuts_are_refused_by_name(loaded):
 
 def test_a_bound_plan_states_the_backend_it_runs_on_by_the_name_backends_lists(loaded):
     backend = hawk.plan(loaded).bind(**_planes()).backend
-    assert backend == hawk.backends.serving(hawk.targets.host_target().id).name
+    assert backend == hawk.backends.host().name
     assert backend in hawk.backends.found()
 
 
@@ -143,9 +143,15 @@ def test_the_tile_count_read_before_a_launch_is_what_the_launch_then_runs(loaded
     assert hawk.plan(loaded, hawk.HostSerial).bind(**_planes()).tile_count() == 1
 
 
-def test_a_serial_plan_counts_one_tile_for_each_stated_partition_and_the_read_runs_nothing(loaded):
+def test_a_serial_plan_counts_one_tile_for_each_stated_partition_and_the_read_runs_nothing(
+    loaded,
+):
     """Oracle: the stated cut itself; a serial plan runs each partition whole, so three partitions are three tiles."""
-    cut = [hawk.Partition(0, 10, N), hawk.Partition(10, 10, N), hawk.Partition(20, N - 20, N)]
+    cut = [
+        hawk.Partition(0, 10, N),
+        hawk.Partition(10, 10, N),
+        hawk.Partition(20, N - 20, N),
+    ]
     planes = _planes()
     bound = hawk.plan(loaded, hawk.HostSerial, partitions=cut).bind(**planes)
     assert bound.tile_count() == len(cut)
@@ -154,9 +160,19 @@ def test_a_serial_plan_counts_one_tile_for_each_stated_partition_and_the_read_ru
     np.testing.assert_array_equal(planes["y"], 2.0 * planes["x"] + 1.0)
 
 
-def test_a_plan_whose_tiles_are_known_only_when_it_runs_refuses_the_count_by_name(tmp_path, cache_dir):
-    bundle = build_bundle([_share], tmp_path, targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"})
-    bound = hawk.plan(hawk.load(bundle.directory, "_share")).bind(x=np.arange(1.0, 8.0), y=np.zeros(7))
+def test_a_plan_whose_tiles_are_known_only_when_it_runs_refuses_the_count_by_name(
+    tmp_path, cache_dir
+):
+    bundle = build_bundle(
+        [_share],
+        tmp_path,
+        targets=("host",),
+        cache_dir=cache_dir,
+        options={"host.profile": "native"},
+    )
+    bound = hawk.plan(hawk.load(bundle.directory, "_share")).bind(
+        x=np.arange(1.0, 8.0), y=np.zeros(7)
+    )
     with pytest.raises(HawkError, match=r"known only when it runs"):
         bound.tile_count()
 
@@ -188,7 +204,10 @@ def test_a_device_plan_reports_the_samples_the_card_keeps_resident_and_launches_
         bound = hawk.deploy(_scaled).bind(x=x, a=3.0, y=y)
         reports = bound.entry_reports()
         block = reports["max_threads"]
-        per_sm = min(props["maxThreadsPerMultiProcessor"] // block, props["regsPerMultiprocessor"] // (reports["regs"] * block))
+        per_sm = min(
+            props["maxThreadsPerMultiProcessor"] // block,
+            props["regsPerMultiprocessor"] // (reports["regs"] * block),
+        )
         resident, wave = bound.device_capacity()
         assert resident == props["multiProcessorCount"] * per_sm * block
         assert 0 < wave <= resident and wave % block == 0
@@ -226,7 +245,9 @@ def test_a_host_launch_has_no_block_and_the_refusal_says_what_to_do(loaded):
 
 
 @pytest.mark.parametrize("block", [0, -1, 2.5, True, "64"])
-def test_a_block_that_is_no_positive_integer_is_refused_before_the_library(loaded, block):
+def test_a_block_that_is_no_positive_integer_is_refused_before_the_library(
+    loaded, block
+):
     bound = hawk.plan(loaded).bind(**_planes())
     with pytest.raises(HawkError, match=r"block must be a positive integer"):
         bound.launch(block=block)
@@ -297,7 +318,9 @@ def test_a_second_thread_on_a_busy_plan_waits_and_both_results_are_right(loaded)
         np.testing.assert_array_equal(seen, want)
 
 
-def test_two_threads_run_one_plan_over_their_own_arrays_and_each_result_is_right(loaded):
+def test_two_threads_run_one_plan_over_their_own_arrays_and_each_result_is_right(
+    loaded,
+):
     """Oracle: NumPy's ``2 x + 1`` of each thread's own input; the one plan is called by both at once, the second thread
     waiting for the first inside the library rather than being refused."""
     plan = hawk.plan(loaded)
@@ -316,7 +339,10 @@ def test_two_threads_run_one_plan_over_their_own_arrays_and_each_result_is_right
         except Exception as error:  # noqa: BLE001 - any refusal or wrong value is the failure under test
             errors.append(error)
 
-    threads = [threading.Thread(target=call, args=(label, scale)) for label, scale in (("one", 1.0), ("three", 3.0))]
+    threads = [
+        threading.Thread(target=call, args=(label, scale))
+        for label, scale in (("one", 1.0), ("three", 3.0))
+    ]
     for thread in threads:
         thread.start()
     for thread in threads:
@@ -333,14 +359,18 @@ def test_a_split_kernel_over_card_arrays_attaches_its_stages_and_loads_for_the_d
     want = x.get() / x.get().sum()
     deployed = hawk.deploy(_share)
     np.testing.assert_allclose(cupy.asnumpy(deployed(x)), want, rtol=1e-14)
-    np.testing.assert_allclose(cupy.asnumpy(deployed.on(hawk.DeviceKernel)(x)), want, rtol=1e-14)
+    np.testing.assert_allclose(
+        cupy.asnumpy(deployed.on(hawk.DeviceKernel)(x)), want, rtol=1e-14
+    )
     y = cupy.zeros(7)
     deployed.run(x=x, y=y)
     hawk.synchronize()
     np.testing.assert_allclose(y.get(), want, rtol=1e-14)
 
 
-def test_a_launch_that_enters_while_another_thread_is_inside_the_plan_waits_and_both_are_whole(loaded):
+def test_a_launch_that_enters_while_another_thread_is_inside_the_plan_waits_and_both_are_whole(
+    loaded,
+):
     """Two threads on one bound plan: ``first`` launches until ``second`` has finished its launches, ``second`` starts once
     ``first`` has begun. Oracle: the closed form ``2x + 1`` after every launch, and the launches' own entry and exit times
     (one clock), which must overlap at least once, so the second thread really entered while the first was inside the plan."""
@@ -371,6 +401,7 @@ def test_a_launch_that_enters_while_another_thread_is_inside_the_plan_waits_and_
         return len(spans["second"]) == 50
 
     first = threading.Thread(target=launches, args=("first", first_stop))
+
     def second_runs():
         begun.wait()
         launches("second", second_stop)

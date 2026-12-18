@@ -92,7 +92,9 @@ def ktst(x: Scalar, acc: Mutable[Scalar]):
 @hawk.kernel
 def ktst_c(x: Scalar, acc: Mutable[Scalar]):
     lane = m.sample_index()
-    hawk.scatter(acc, contract="compensated")[lane / 64] += x + 0.0 * (lane - (lane / 6) * 6)
+    hawk.scatter(acc, contract="compensated")[lane / 64] += x + 0.0 * (
+        lane - (lane / 6) * 6
+    )
 
 
 @hawk.kernel
@@ -161,34 +163,53 @@ def _vjp(primal, name):
     return Kernel(name, vjp(primal, wrt=("f",) if primal is kfem else ("th",)))
 
 
-VREAD, VAXIS, VFEM, VSPLINE = (_vjp(kread, "kread_vjp"), _vjp(kread_axis, "kread_axis_vjp"),
-                               _vjp(kfem, "kfem_vjp"), _vjp(kspline, "kspline_vjp"))
+VREAD, VAXIS, VFEM, VSPLINE = (
+    _vjp(kread, "kread_vjp"),
+    _vjp(kread_axis, "kread_axis_vjp"),
+    _vjp(kfem, "kfem_vjp"),
+    _vjp(kspline, "kspline_vjp"),
+)
 #: The compensated reverse: the kernel declares and binds the companion ``bar_th_c``.
-VREAD_C = Kernel("kread_vjp_c", vjp(kread, wrt=("th",)),
-                 kind=Kind("keyed_reverse_compensated",
-                           sink=sink_policy("compensated", into="bar_th_c")))
+VREAD_C = Kernel(
+    "kread_vjp_c",
+    vjp(kread, wrt=("th",)),
+    kind=Kind(
+        "keyed_reverse_compensated", sink=sink_policy("compensated", into="bar_th_c")
+    ),
+)
 
 #: kernel -> the call its keyed commit spells.
-CALLS = {kuni: "add<32>(aout_acc, ", kfb: "add<16>(aout_acc, ",
-         ktst: "addTested(aout_acc, ", ksrt: "addSorted(aout_acc, ",
-         kuni_c: "addCompensatedBlock(aout_acc, aout_acc_c, ",
-         kfb_c: "addCompensated<16>(aout_acc, aout_acc_c, ",
-         ktst_c: "addTestedCompensated(aout_acc, aout_acc_c, ",
-         ksrt_c: "addSortedCompensated(aout_acc, aout_acc_c, ",
-         kuni_a: "addCompensatedBlock(aout_acc, aout_acc_c, ",
-         kfb_a: "addCompensated<16>(aout_acc, aout_acc_c, ",
-         ktst_a: "addTestedCompensated(aout_acc, aout_acc_c, ",
-         ksrt_a: "addSortedCompensated(aout_acc, aout_acc_c, ",
-         VREAD: "addSorted(aout_bar_th, ", VAXIS: "add<32>(aout_bar_th, ",
-         VREAD_C: "addSortedCompensated(aout_bar_th, aout_bar_th_c, "}
+CALLS = {
+    kuni: "add<32>(aout_acc, ",
+    kfb: "add<16>(aout_acc, ",
+    ktst: "addTested(aout_acc, ",
+    ksrt: "addSorted(aout_acc, ",
+    kuni_c: "addCompensatedBlock(aout_acc, aout_acc_c, ",
+    kfb_c: "addCompensated<16>(aout_acc, aout_acc_c, ",
+    ktst_c: "addTestedCompensated(aout_acc, aout_acc_c, ",
+    ksrt_c: "addSortedCompensated(aout_acc, aout_acc_c, ",
+    kuni_a: "addCompensatedBlock(aout_acc, aout_acc_c, ",
+    kfb_a: "addCompensated<16>(aout_acc, aout_acc_c, ",
+    ktst_a: "addTestedCompensated(aout_acc, aout_acc_c, ",
+    ksrt_a: "addSortedCompensated(aout_acc, aout_acc_c, ",
+    VREAD: "addSorted(aout_bar_th, ",
+    VAXIS: "add<32>(aout_bar_th, ",
+    VREAD_C: "addSortedCompensated(aout_bar_th, aout_bar_th_c, ",
+}
 
 
 def test_a_step_kernel_never_holds_a_keyed_commit():
     """The run state is entry-local to one loop; a step kernel's two-path entry
     never needs it, because a keyed accumulate is not a step's commit."""
+
     @hawk.kernel
-    def stepped(x: Scalar, seg: Sorted[Index], terminated: Terminated,
-                k: Mutable[Scalar], acc: Mutable[Scalar]):
+    def stepped(
+        x: Scalar,
+        seg: Sorted[Index],
+        terminated: Terminated,
+        k: Mutable[Scalar],
+        acc: Mutable[Scalar],
+    ):
         hawk.scatter(acc)[seg] += x
         kn = k + 1.0
         k = kn
@@ -222,12 +243,16 @@ AUTO = {kuni: kuni_a, kfb: kfb_a, ktst: ktst_a, ksrt: ksrt_a}
 #: case -> (plain kernel, compensated kernel, n, key(l), the device's run commits)
 CASES = {
     "proven_8192": (kuni, kuni_c, N, (np.arange(N) // NS).astype(np.int32), N // 32),
-    "proven_48": (kfb, kfb_c, 1024 * 48, (np.arange(1024 * 48) // 48).astype(np.int32),
-                  1024 * 48 // 16),
+    "proven_48": (
+        kfb,
+        kfb_c,
+        1024 * 48,
+        (np.arange(1024 * 48) // 48).astype(np.int32),
+        1024 * 48 // 16,
+    ),
     "tested_64": (ktst, ktst_c, N, (np.arange(N) // 64).astype(np.int32), N // 32),
     "sorted_8192": (ksrt, ksrt_c, N, (np.arange(N) // NS).astype(np.int32), N // 32),
-    "sorted_mixed": (ksrt, ksrt_c, N, _mixed_runs(N),
-                     _warp_runs(_mixed_runs(N))),
+    "sorted_mixed": (ksrt, ksrt_c, N, _mixed_runs(N), _warp_runs(_mixed_runs(N))),
 }
 
 
@@ -236,11 +261,21 @@ def bundles(request, tmp_path_factory, cache_dir):
     root = tmp_path_factory.mktemp(f"keyed_{request.param}")
     #: built in name order: a set of kernels iterates by object hash, and a unit that two kernels share is emitted under the name of
     #: the first one built
-    kernels = sorted({k for c in CASES.values() for k in c[:2]} | set(AUTO.values()), key=lambda k: k.name)
-    out = {k.name: build_bundle([k], root / k.name, mode=request.param,
-                                targets=("cuda", "host"), cache_dir=cache_dir,
-                                defines=COUNT)
-           for k in kernels}
+    kernels = sorted(
+        {k for c in CASES.values() for k in c[:2]} | set(AUTO.values()),
+        key=lambda k: k.name,
+    )
+    out = {
+        k.name: build_bundle(
+            [k],
+            root / k.name,
+            mode=request.param,
+            targets=("cuda", "host"),
+            cache_dir=cache_dir,
+            defines=COUNT,
+        )
+        for k in kernels
+    }
     return out, request.param
 
 
@@ -249,16 +284,21 @@ def _commits(bundle, name, target):
     reads a loaded unit's device global, so a device row's counts are not asserted (``_device_counts_unread``)."""
     if target != "host":
         return None
-    cells = (ctypes.c_ulonglong * 2).in_dll(ctypes.CDLL(str(bundle.directory / f"{name}.so")), "aether_run_commits")
+    cells = (ctypes.c_ulonglong * 2).in_dll(
+        ctypes.CDLL(str(bundle.library)), "aether_run_commits"
+    )
 
     def reset():
         cells[0] = cells[1] = 0
+
     return (lambda: (int(cells[0]), int(cells[1]))), reset
 
 
 def _device_counts_unread():
     """Ends a device row after its value assertions: the commit counts need a hawk verb that reads a unit's device global."""
-    pytest.skip("the device commit counts need a hawk verb that reads a loaded unit's device global")
+    pytest.skip(
+        "the device commit counts need a hawk verb that reads a loaded unit's device global"
+    )
 
 
 def _launch(bundle, name, target, planes):
@@ -306,7 +346,9 @@ def _error(got, terms, key, slots, mode, what):
 @pytest.mark.parametrize("contract", ["plain", "compensated", "auto"])
 @pytest.mark.parametrize("case", list(CASES))
 @pytest.mark.parametrize("target", TARGET_ARMS)
-def test_one_commit_per_run_within_the_sum_contract(bundles, target, case, contract, check):
+def test_one_commit_per_run_within_the_sum_contract(
+    bundles, target, case, contract, check
+):
     """No contract binds a companion: the library owns it, and the target alone holds the compensated sum.
 
     ``values`` checks that sum against ``math.fsum`` on both targets; ``commits`` counts the run commits, which a device
@@ -327,15 +369,19 @@ def test_one_commit_per_run_within_the_sum_contract(bundles, target, case, contr
         planes["seg"] = xp.asarray(key)
     counts = _launch(built[kernel.name], kernel.name, target, planes)
     got = _host(planes["acc"]).astype(np.float64)
-    terms = x.astype(np.float64)        # the plane's values: exact terms on every arm
+    terms = x.astype(np.float64)  # the plane's values: exact terms on every arm
     what = f"{case} {contract} {target}"
     if check == "values":
-        assert _error(got, terms, key, slots, mode, what) <= _bound(compensated, case != "sorted_mixed")
+        assert _error(got, terms, key, slots, mode, what) <= _bound(
+            compensated, case != "sorted_mixed"
+        )
         return
     run, lane = counts
     assert lane == 0
     if target == "cuda" and compensated and case == "proven_8192":
-        assert n // 1024 <= run <= device_runs      # one commit per full block (a block spans at most 1024 lanes), not per warp
+        assert (
+            n // 1024 <= run <= device_runs
+        )  # one commit per full block (a block spans at most 1024 lanes), not per warp
     elif target == "cuda":
         assert run == device_runs
     else:
@@ -371,8 +417,9 @@ BIG_AUTO = {"unsorted": knon_a, "sorted": ksrt_a, "uniform": kone_a}
 
 def _plan(kernel, target, mode, tmp_path, cache_dir):
     """The plan of ``kernel``: under the host structure on the host, under the device structure on the device."""
-    bundle = build_bundle([kernel], tmp_path, mode=mode, targets=("cuda", "host"),
-                          cache_dir=cache_dir)
+    bundle = build_bundle(
+        [kernel], tmp_path, mode=mode, targets=("cuda", "host"), cache_dir=cache_dir
+    )
     if target == "host":
         return hawk.plan(hawk.load(bundle.directory, kernel.name))
     return hawk.plan(hawk.load(bundle.directory, kernel.name), hawk.DeviceKernel)
@@ -386,15 +433,24 @@ def _big_planes(keys, mode, xp):
     elif keys == "uniform":
         key = np.zeros(NBIG, np.int32)
     x = rng.uniform(0.5, 1.5, NBIG).astype(mode)
-    return key, x, {"x": xp.asarray(x), "key": xp.asarray(key), "seg": xp.asarray(key),
-                    "acc": xp.zeros(NB, mode)}
+    return (
+        key,
+        x,
+        {
+            "x": xp.asarray(x),
+            "key": xp.asarray(key),
+            "seg": xp.asarray(key),
+            "acc": xp.zeros(NB, mode),
+        },
+    )
 
 
 @pytest.mark.parametrize("mode", ["float32", "float64"])
 @pytest.mark.parametrize("keys", list(BIG_AUTO))
 @pytest.mark.parametrize("target", TARGET_ARMS)
-def test_a_default_keyed_sum_is_delivered_in_the_target_alone(target, keys, mode,
-                                                                tmp_path, cache_dir):
+def test_a_default_keyed_sum_is_delivered_in_the_target_alone(
+    target, keys, mode, tmp_path, cache_dir
+):
     """No companion is bound: the plan owns one, and the target alone holds the
     compensated sum, within 1 of ``eps * sum|t|`` per slot."""
     kernel = BIG_AUTO[keys]
@@ -409,13 +465,17 @@ def test_a_default_keyed_sum_is_delivered_in_the_target_alone(target, keys, mode
     slots = int(key.max()) + 1
     got = _host(planes["acc"])[:slots]
     what = f"{keys} {NBIG} into {slots} default {target}"
-    assert _error(got.astype(np.float64), x.astype(np.float64), key, slots, mode, what) <= 1.0
+    assert (
+        _error(got.astype(np.float64), x.astype(np.float64), key, slots, mode, what)
+        <= 1.0
+    )
 
 
 @pytest.mark.parametrize("kernel", [knon_a, knon_c], ids=["auto", "compensated"])
 @pytest.mark.parametrize("target", TARGET_ARMS)
-def test_replays_into_one_sink_keep_the_companion_across_launches(target, kernel, tmp_path,
-                                                                   cache_dir):
+def test_replays_into_one_sink_keep_the_companion_across_launches(
+    target, kernel, tmp_path, cache_dir
+):
     """The companion is zeroed once, at bind, and keeps the residual of the
     fold after each launch: the target alone stays within 1 of
     ``eps * sum|w|`` after 100 replays into the same sink."""
@@ -428,8 +488,17 @@ def test_replays_into_one_sink_keep_the_companion_across_launches(target, kernel
     graph.launch(R)
     hawk.synchronize()
     got = _host(planes["acc"])
-    assert _error(got, np.tile(x.astype(np.float64), R), np.tile(key, R), NB, "float64",
-                  f"{kernel.name} {R} replays {target}") <= 1.0
+    assert (
+        _error(
+            got,
+            np.tile(x.astype(np.float64), R),
+            np.tile(key, R),
+            NB,
+            "float64",
+            f"{kernel.name} {R} replays {target}",
+        )
+        <= 1.0
+    )
 
 
 @pytest.mark.gpu
@@ -449,18 +518,22 @@ def test_a_captured_replay_reuses_the_owned_companion(tmp_path, cache_dir):
     hawk.synchronize()
     got = planes["acc"].get()
     terms = np.tile(x.astype(np.float64), 3)
-    assert _error(got, terms, np.tile(key, 3), NB, "float64", "replay x3 default") <= 1.0
+    assert (
+        _error(got, terms, np.tile(key, 3), NB, "float64", "replay x3 default") <= 1.0
+    )
 
 
 @pytest.mark.parametrize("target", TARGET_ARMS)
-def test_the_owned_companion_is_not_returned_and_not_asked_for(target, tmp_path, cache_dir):
+def test_the_owned_companion_is_not_returned_and_not_asked_for(
+    target, tmp_path, cache_dir
+):
     xp = _xp(target)
     key, x, planes = _big_planes("sorted", "float64", xp)
     plan = _plan(ksrt_a, target, "float64", tmp_path, cache_dir)
     got = plan.run(x=planes["x"], seg=planes["seg"], acc=planes["acc"])
     assert not isinstance(got, dict) and got.shape == (NB,)
     assert ("plane_out", "acc_c") in _ir.arg_spec(ksrt_a.walk)
-    made = plan.run(x=planes["x"], seg=planes["seg"])      # the run makes the target too
+    made = plan.run(x=planes["x"], seg=planes["seg"])  # the run makes the target too
     for out in (got, made):
         out = np.asarray(out.get() if hasattr(out, "get") else out)[:NB]
         assert _error(out, x, key, NB, "float64", f"run sorted default {target}") <= 1.0
@@ -473,7 +546,9 @@ def test_hawks_own_host_door_folds_the_owned_companion(tmp_path, cache_dir):
 
     key, x, planes = _big_planes("unsorted", "float64", np)
     bundle = build_bundle([knon_a], tmp_path, targets=("host",), cache_dir=cache_dir)
-    runtime.run(runtime.load(bundle.directory, knon_a.name), x=x, key=key, acc=planes["acc"])
+    runtime.run(
+        runtime.load(bundle.directory, knon_a.name), x=x, key=key, acc=planes["acc"]
+    )
     assert _error(planes["acc"], x, key, NB, "float64", "hawk door default host") <= 1.0
 
 
@@ -491,7 +566,9 @@ def test_a_launch_allocates_nothing_for_the_owned_companion(tmp_path, cache_dir)
     before = tracemalloc.take_snapshot()
     for _ in range(100):
         bound.launch()
-    grown = sum(s.size_diff for s in tracemalloc.take_snapshot().compare_to(before, "filename"))
+    grown = sum(
+        s.size_diff for s in tracemalloc.take_snapshot().compare_to(before, "filename")
+    )
     tracemalloc.stop()
     assert grown < slots, f"a hundred launches grew memory by {grown} bytes"
 
@@ -499,7 +576,9 @@ def test_a_launch_allocates_nothing_for_the_owned_companion(tmp_path, cache_dir)
 @pytest.mark.parametrize("mode", ["float32", "float64"])
 @pytest.mark.parametrize("keys", list(BIG))
 @pytest.mark.parametrize("target", TARGET_ARMS)
-def test_a_compensated_keyed_sum_is_delivered_in_the_target_alone(target, keys, mode, tmp_path, cache_dir):
+def test_a_compensated_keyed_sum_is_delivered_in_the_target_alone(
+    target, keys, mode, tmp_path, cache_dir
+):
     """The library owns the companion of a compensated contract too, and the target alone is the compensated sum, within 1
     of ``eps * sum|t|`` per slot; a caller that binds the companion is refused."""
     kernel = BIG[keys]
@@ -508,14 +587,26 @@ def test_a_compensated_keyed_sum_is_delivered_in_the_target_alone(target, keys, 
     names = [nm for _, nm in _ir.arg_spec(kernel.walk) if nm != "acc_c"]
     assert ("plane_out", "acc_c") in _ir.arg_spec(kernel.walk)
     plan = _plan(kernel, target, mode, tmp_path, cache_dir)
-    with pytest.raises((HawkError, ValueError), match="companion or compensation plane"):
+    with pytest.raises(
+        (HawkError, ValueError), match="companion or compensation plane"
+    ):
         plan.bind(**{k: planes[k] for k in names}, acc_c=xp.zeros(NB, mode))
     bound = plan.bind(**{k: planes[k] for k in names})
     bound.launch()
     bound.wait()
     slots = int(key.max()) + 1
     what = f"{keys} {NBIG} into {slots} compensated {target}"
-    assert _error(_host(planes["acc"])[:slots].astype(np.float64), x.astype(np.float64), key, slots, mode, what) <= 1.0
+    assert (
+        _error(
+            _host(planes["acc"])[:slots].astype(np.float64),
+            x.astype(np.float64),
+            key,
+            slots,
+            mode,
+            what,
+        )
+        <= 1.0
+    )
 
 
 def test_a_compensated_reverse_declares_its_companion():
@@ -527,8 +618,9 @@ def test_a_compensated_reverse_declares_its_companion():
 @pytest.mark.parametrize("check", ["values", "commits"])
 @pytest.mark.parametrize("compensated", [False, True], ids=["plain", "compensated"])
 @pytest.mark.parametrize("target", TARGET_ARMS)
-def test_the_reverse_of_a_sorted_read_commits_once_per_run(target, compensated, check, tmp_path,
-                                                           cache_dir):
+def test_the_reverse_of_a_sorted_read_commits_once_per_run(
+    target, compensated, check, tmp_path, cache_dir
+):
     """``values``: the reverse sums to ``math.fsum`` per slot on both targets; ``commits``: the run commits are counted."""
     if check == "commits" and target != "host":
         _device_counts_unread()
@@ -536,19 +628,33 @@ def test_the_reverse_of_a_sorted_read_commits_once_per_run(target, compensated, 
     kernel = VREAD_C if compensated else VREAD
     kw = dict(mode=mode, targets=("cuda", "host"), cache_dir=cache_dir, defines=COUNT)
     primal = build_bundle([kread], tmp_path / "p", **kw)
-    bundle = build_bundle([kernel], tmp_path / "v",
-                          derivative={kernel.name: (kread.name, primal.digest)}, **kw)
+    bundle = build_bundle(
+        [kernel],
+        tmp_path / "v",
+        derivative={kernel.name: (kread.name, primal.key)},
+        **kw,
+    )
     xp = _xp(target)
     rng = np.random.default_rng(99)
     key = _mixed_runs(N)
     slots = int(key.max()) + 1
-    x, by = rng.uniform(0.5, 1.5, N), rng.uniform(0.5, 1.5, N)   # positive terms: no cancellation
-    planes = {"x": xp.asarray(x), "seg": xp.asarray(key), "bar_y": xp.asarray(by),
-              "bar_th": xp.zeros(slots)}     # the reverse reads no primal table: the adjoint's length is the clamp's
-    if compensated:     # the kind names ``bar_th_c`` as its own companion: the caller's, not one the library makes
+    x, by = (
+        rng.uniform(0.5, 1.5, N),
+        rng.uniform(0.5, 1.5, N),
+    )  # positive terms: no cancellation
+    planes = {
+        "x": xp.asarray(x),
+        "seg": xp.asarray(key),
+        "bar_y": xp.asarray(by),
+        "bar_th": xp.zeros(slots),
+    }  # the reverse reads no primal table: the adjoint's length is the clamp's
+    if compensated:  # the kind names ``bar_th_c`` as its own companion: the caller's, not one the library makes
         planes["bar_th_c"] = xp.zeros(slots)
     counts = _launch(bundle, kernel.name, target, planes)
-    got = sum(_host(planes[p]) for p in (("bar_th", "bar_th_c") if compensated else ("bar_th",)))
+    got = sum(
+        _host(planes[p])
+        for p in (("bar_th", "bar_th_c") if compensated else ("bar_th",))
+    )
     what = f"reverse {'compensated' if compensated else 'plain'} {target}"
     if check == "values":
         assert _error(got, by * x, key, slots, mode, what) <= _bound(compensated, False)
@@ -559,5 +665,3 @@ def test_the_reverse_of_a_sorted_read_commits_once_per_run(target, compensated, 
         assert run == _warp_runs(key)
     else:
         assert slots <= run < N // 8
-
-

@@ -34,7 +34,7 @@ def test_a_device_only_build_links_a_library_that_holds_no_host_entry(device_onl
     library = ctypes.CDLL(str(link))
     assert hasattr(library, "eg_unit_library_meta") and hasattr(library, "doubled__image")
     assert not hasattr(library, "doubled_host")
-    assert not device_only.artifacts[0].sidecar.get("host_entry")
+    assert not device_only.artifacts[0].description.get("host_entry")
 
 
 @pytest.mark.gpu

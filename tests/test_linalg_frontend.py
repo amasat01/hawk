@@ -43,7 +43,7 @@ def host(tmp_path_factory, cache_dir):
         extra = {}
         if primal is not None:
             home = build_bundle([primal], pathlib.Path(root) / primal.name, **kw)
-            extra = {"derivative": {kernel.name: (primal.name, home.digest)}}
+            extra = {"derivative": {kernel.name: (primal.name, home.key)}}
         bundle = build_bundle([kernel], pathlib.Path(root) / kernel.name, **kw, **extra)
         return rt.load(bundle.directory, kernel.name, sidecar_of(bundle, kernel.name))
     return build

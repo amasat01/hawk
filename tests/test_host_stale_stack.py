@@ -44,7 +44,7 @@ def kernel_so(tmp_path_factory):
     first = Kernel("drag_jvp", jvp(drag_guarded))
     work = tmp_path_factory.mktemp("stale_stack")
     bundle = build_bundle([drag_guarded, first, Kernel("drag_jj", jvp(first))], work / "bundle", targets=("host",), cache_dir=str(work / "cache"))
-    (work / "k.so").symlink_to(bundle.artifacts[0].entries["host"].artifact)
+    (work / "k.so").symlink_to(bundle.library)
     subprocess.run(["c++", "-O1", "-std=c++17", "-o", str(work / "harness"), str(HARNESS), "-ldl"], check=True)
     return work
 

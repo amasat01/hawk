@@ -21,16 +21,15 @@ ENTRY_KINDS = ("device", "host")
 
 @dataclass(frozen=True)
 class Target:
-    """One served target: ``id``, ``backend`` (the name of the backend that serves it), ``request`` (how the lowering request
-    spells it), ``about`` (what it builds, in words), ``device`` (built for a device) and ``entry`` (``"host"`` or ``"device"``:
-    how the library enters it), ``format`` (the manifest's word for its compiled object)."""
+    """One served target: ``id`` (how users and requests spell it), ``backend`` (the name of the backend that serves it),
+    ``about`` (what it builds, in words), ``cut`` (``"leads"`` or ``"follows"``: how a build with other targets is cut),
+    ``entry`` (``"host"``, ``"device"`` or ``"source"``: how the library enters it) and ``format`` (the manifest's word for its
+    compiled object)."""
 
     id: str
     backend: str
-    request: str
-    target: str
     about: str
-    device: bool
+    cut: str
     entry: str
     format: str
 
@@ -55,7 +54,7 @@ class _Targets(Mapping):
             raise KeyError(key) from None
         for backend in backends.found().values():
             if key in backend.targets:
-                return Target(key, backend.name, **{k: backend.targets[key][k] for k in ("request", "target", "about", "device", "entry", "format")})
+                return Target(key, backend.name, **{k: backend.targets[key][k] for k in ("about", "cut", "entry", "format")})
         raise KeyError(key)
 
     def __iter__(self):
@@ -84,14 +83,6 @@ class _Default(Sequence):
 
 TARGETS = _Targets()
 DEFAULT_TARGETS = _Default()
-
-
-def host_target() -> Target:
-    """The target whose backend links the library of a build: the first served target that the library enters as a host symbol."""
-    for target in TARGETS.values():
-        if target.host_entry:
-            return target
-    raise HawkError("a build links its units into one library with a host backend: none is found")
 
 
 def buildable(target: str) -> bool:
@@ -129,7 +120,7 @@ def machine(target: str, *, options=None, opt_level: str = "") -> dict:
     library's reason when the machine lacks the tools the target is built with, and :class:`~hawk.errors.HawkError` for a target
     no library serves.
     """
-    from ..artifact.bundle import _machines, _user_options, default_cache_dir    # the artifact package imports this one: a cycle
+    from ..artifact.build import _machines, _user_options, default_cache_dir    # the artifact package imports this one: a cycle
 
     target = backends.target_id(target)
     machine = _machines((target,), _user_options(options), opt_level, default_cache_dir())[target]

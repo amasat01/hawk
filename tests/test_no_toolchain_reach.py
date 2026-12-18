@@ -65,9 +65,9 @@ ENVIRONMENT = {
         "build_settings.py",
         "'HAWK_TEAM_THREADS'",
     ): "the number of threads a host run uses",
-    ("artifact/bundle.py", "'HAWK_CACHE_DIR'"): "where built units are kept",
+    ("artifact/build.py", "'HAWK_CACHE_DIR'"): "where built units are kept",
     (
-        "artifact/bundle.py",
+        "artifact/build.py",
         "'XDG_CACHE_HOME'",
     ): "the user's cache folder, when no folder for built units is given",
 }

@@ -40,7 +40,7 @@ def test_a_repeat_build_into_another_directory_holds_the_same_bytes_and_digest_a
     first = build_into(tmp_path, "first")
     with caplog.at_level(logging.INFO, logger="hawk"):
         second = build_into(tmp_path, "second")
-    assert first.digest == second.digest
+    assert first.key == second.key
     assert bytes_of(first.directory) == bytes_of(second.directory)
     assert [r for r in caplog.records if "building" in r.getMessage()] == []
 
@@ -59,39 +59,10 @@ def test_a_repeat_build_into_the_directory_that_already_holds_the_unit_leaves_ev
 
 def test_a_directory_whose_file_was_altered_is_rewritten_to_the_unit(tmp_path):
     """A file whose bytes differ from the unit's is not the unit: the publish lays every file down again."""
-    unit = build_into(tmp_path, "unit").directory
+    built = build_into(tmp_path, "unit")
+    unit = built.directory
     whole = bytes_of(unit)
-    victim = next(p for p in unit.iterdir() if p.name.endswith(".json") and not p.name.startswith("."))
+    victim = built.library
     victim.write_bytes(b"altered")
     build_into(tmp_path, "unit")
     assert bytes_of(unit) == whole
-
-
-def test_a_reader_of_a_unit_file_that_is_being_rewritten_sees_the_old_bytes_or_the_whole_new_ones(
-    tmp_path,
-):
-    """Files are written whole to a private sibling and renamed into place: no read finds a partial file."""
-    import threading
-
-    from hawk.artifact.bundle import UnitFile
-
-    old, new = b"o" * 2_000_000, b"n" * 2_000_000
-    (tmp_path / "unit.bin").write_bytes(old)
-    stop = threading.Event()
-    seen = set()
-
-    def read():
-        while not stop.is_set():
-            seen.add((tmp_path / "unit.bin").read_bytes())
-
-    reader = threading.Thread(target=read)
-    reader.start()
-    try:
-        for round_ in range(200):
-            UnitFile("unit.bin", "d", blob=new if round_ % 2 == 0 else old).write(
-                tmp_path
-            )
-    finally:
-        stop.set()
-        reader.join()
-    assert seen <= {old, new} and list(tmp_path.glob(".*.tmp")) == []

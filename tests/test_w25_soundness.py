@@ -20,7 +20,7 @@ LANES = 8
 
 def _run(bundle, name, **planes):
     art = next(a for a in bundle.artifacts if a.name == name)
-    rt.run(rt.load(bundle.directory, name, art.sidecar), **planes)
+    rt.run(rt.load(bundle.directory, name, art.description), **planes)
 
 
 @kernel

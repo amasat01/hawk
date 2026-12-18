@@ -35,7 +35,10 @@ def triple(x: Mutable):
 
 def two_members(outs, x, *, parallel: bool) -> hawk.Graph:
     """A built graph of ``twice`` then ``shift`` over ``x``, named ``a`` and ``b``, side by side when ``parallel``."""
-    a, b = (hawk.deploy(kernel).bind(x=x, y=out) for kernel, out in ((twice, outs[0]), (shift, outs[1])))
+    a, b = (
+        hawk.deploy(kernel).bind(x=x, y=out)
+        for kernel, out in ((twice, outs[0]), (shift, outs[1]))
+    )
     graph = hawk.Graph()
     if parallel:
         with graph.parallel() as region:
@@ -61,7 +64,7 @@ def test_a_graph_states_the_backend_it_runs_on_once_built_and_none_before():
     graph = hawk.Graph().add(hawk.deploy(twice).bind(x=X.copy(), y=np.zeros(N)))
     assert graph.backend is None
     graph.build()
-    host_backend = hawk.backends.serving(hawk.targets.host_target().id).name      # the backend that serves host memory
+    host_backend = hawk.backends.host().name  # the backend that serves host memory
     assert graph.backend == host_backend
     assert host_backend in hawk.backends.found()
     graph.close()
@@ -71,8 +74,12 @@ def test_a_graph_states_the_backend_it_runs_on_once_built_and_none_before():
 
 
 def test_a_member_nobody_named_is_refused_with_the_launches_listed(place):
-    graph = two_members([place.zeros(N), place.zeros(N)], place.array(X), parallel=False)
-    with pytest.raises(HawkError, match=r"no launch is named 'c'; the launches are \['a', 'b'\]"):
+    graph = two_members(
+        [place.zeros(N), place.zeros(N)], place.array(X), parallel=False
+    )
+    with pytest.raises(
+        HawkError, match=r"no launch is named 'c'; the launches are \['a', 'b'\]"
+    ):
         graph.member_nodes("c")
 
 
@@ -113,8 +120,12 @@ def test_a_replay_waits_for_an_event_recorded_on_another_stream():
     cupy.testing.assert_allclose(cupy.from_dlpack(y), 2.0 * X, rtol=1e-14)
 
 
-@pytest.mark.parametrize("pattern", [(True, False), (False, True), (False, False), (True, True)])
-def test_a_launch_switched_off_between_replays_leaves_its_outputs_alone_and_the_others_equal_the_plain_run(pattern):
+@pytest.mark.parametrize(
+    "pattern", [(True, False), (False, True), (False, False), (True, True)]
+)
+def test_a_launch_switched_off_between_replays_leaves_its_outputs_alone_and_the_others_equal_the_plain_run(
+    pattern,
+):
     outs = [np.full(N, UNTOUCHED), np.full(N, UNTOUCHED)]
     graph = two_members(outs, X, parallel=True)
     assert graph.is_member_toggleable("a") and graph.is_member_toggleable("b")

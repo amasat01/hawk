@@ -305,8 +305,9 @@ def _mixed_store(
 
 def _host_rows(tmp_path, cache_dir, kernel, name, **arrays):
     """Build ``kernel`` for the host and run it over the per-lane ``arrays``; the plane outputs are bound flat."""
+    # a folder holds one build: each kernel publishes into its own
     bundle = build_bundle(
-        [kernel], tmp_path, mode="float64", targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"}
+        [kernel], tmp_path / name, mode="float64", targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"}
     )
     runtime.run(runtime.load(bundle.directory, name), **arrays)
 

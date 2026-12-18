@@ -56,7 +56,9 @@ KINDS = pytest.mark.parametrize("kind", KERNELS)
 def _inputs(seed, kind):
     """Keys that repeat (the last cell is never hit), values with bit-equal and bit-different lanes, the lanes that are live."""
     rng = np.random.default_rng(seed)
-    key = np.where(rng.random(N) < 0.5, 0, rng.integers(0, CELLS - 1, N)).astype(np.int32)
+    key = np.where(rng.random(N) < 0.5, 0, rng.integers(0, CELLS - 1, N)).astype(
+        np.int32
+    )
     x = rng.choice(VALUES, N)
     # the looped kernel stores 1 + x/2 + ...: the bits of its stored value are not those of x, so its inputs have no NaN
     x = np.where(np.isnan(x), 0.25, x) if kind == "looped" else x
@@ -99,16 +101,25 @@ def _apply(sinks, planes, env, order):
             if len(sink.operands) == 1:
                 target[lane] = value
                 continue
-            at = _address([int(_value(i, scope, memo)) for i in sink.operands[1:]], target.shape, sink.field_text("edge"))
+            at = _address(
+                [int(_value(i, scope, memo)) for i in sink.operands[1:]],
+                target.shape,
+                sink.field_text("edge"),
+            )
             if at is not None:
-                target[at] = min(target[at], value) if sink.field_text("op") == "min" else value
+                target[at] = (
+                    min(target[at], value) if sink.field_text("op") == "min" else value
+                )
 
 
 def _in_launches(sinks, claims, planes, env, order):
     """The sinks as the launches the winner planes ``claims`` state: the stores of the ranked planes, the minimum of the lane
     numbers, then every other sink. The first two take their lanes in ``order``, the order the primal run's lanes arrived in."""
     stage = {ranked: 0 for ranked, _, _ in claims.values()} | dict.fromkeys(claims, 1)
-    first, second, rest = ([s for s in sinks if stage.get(s.field_text("name"), 2) == at] for at in range(3))
+    first, second, rest = (
+        [s for s in sinks if stage.get(s.field_text("name"), 2) == at]
+        for at in range(3)
+    )
     for launch, lanes in ((first, order), (second, order), (rest, range(N))):
         _apply(launch, planes, env, lanes)
 
@@ -129,7 +140,12 @@ def _finished(kind, key, x, live, order):
     primal = KERNELS[kind]
     for lane in order:
         if live[lane]:
-            env = {"key": key[lane], "x": x[lane], "terminated": False, "__lane__": lane}
+            env = {
+                "key": key[lane],
+                "x": x[lane],
+                "terminated": False,
+                "__lane__": lane,
+            }
             sink = primal.sinks[0]
             y[int(key[lane])] = _value(sink.operands[0], env, {})
     return y
@@ -137,18 +153,25 @@ def _finished(kind, key, x, live, order):
 
 @KINDS
 @pytest.mark.parametrize("seed", [1, 2, 3])
-def test_the_tangent_of_an_element_is_the_tangent_of_the_lowest_lane_whose_value_is_the_element(kind, seed):
+def test_the_tangent_of_an_element_is_the_tangent_of_the_lowest_lane_whose_value_is_the_element(
+    kind, seed
+):
     # oracle: the first-lane bit scan of the finished plane
     rng = np.random.default_rng(seed)
     order = rng.permutation(N)
     key, x, live = _inputs(seed, kind)
     finished = _finished(kind, key, x, live, order)
     won = _first_lane_winners(key, _stored(kind, x), live, finished)
-    assert (won[:CELLS - 1] >= 0).all()
+    assert (won[: CELLS - 1] >= 0).all()
     dx = rng.normal(size=N)
     derived = jvp(KERNELS[kind], wrt=("x",))
     planes = {"dot_y": np.full(CELLS, 7.5), **_made(derived, finished)}
-    env = lambda lane: {"key": key[lane], "x": x[lane], "dot_x": dx[lane], "terminated": not live[lane]}  # noqa: E731
+    env = lambda lane: {
+        "key": key[lane],
+        "x": x[lane],
+        "dot_x": dx[lane],
+        "terminated": not live[lane],
+    }  # noqa: E731
     _in_launches(derived, derived.winner_planes, planes, env, order)
     tangent_of_lane = dx * (0.125 if kind == "looped" else 1.0)
     want = np.where(won >= 0, tangent_of_lane[np.maximum(won, 0)], 7.5)
@@ -157,7 +180,9 @@ def test_the_tangent_of_an_element_is_the_tangent_of_the_lowest_lane_whose_value
 
 @KINDS
 @pytest.mark.parametrize("seed", [4, 5, 6])
-def test_only_the_lowest_lane_whose_value_is_the_element_receives_its_adjoint(kind, seed):
+def test_only_the_lowest_lane_whose_value_is_the_element_receives_its_adjoint(
+    kind, seed
+):
     # oracle: the closed form over the first-lane bit scan of the finished plane
     rng = np.random.default_rng(seed)
     order = rng.permutation(N)
@@ -186,7 +211,11 @@ def test_a_positive_and_a_negative_zero_are_different_winners():
         won = _first_lane_winners(key, x, live, finished)
         assert won[0] == (0 if np.signbit(finished[0]) else 1)
         derived = vjp(put, wrt=("x",))
-        planes = {"bar_x": np.zeros(N), "bar_y": np.ones(CELLS), **_made(derived, finished)}
+        planes = {
+            "bar_x": np.zeros(N),
+            "bar_y": np.ones(CELLS),
+            **_made(derived, finished),
+        }
         env = lambda lane: {"key": key[lane], "x": x[lane], "terminated": False}  # noqa: E731
         _in_launches(derived, derived.winner_planes, planes, env, order)
         assert np.flatnonzero(planes["bar_x"]).tolist() == [won[0]]
@@ -206,28 +235,58 @@ def test_a_kernel_made_with_its_derivative_stores_once_and_follows_the_lane_whos
         order = rng.permutation(N)
         key, x, live = _inputs(seed, "plain")
         dx = rng.normal(size=N)
-        planes = {"y": np.zeros(CELLS), "dot_y": np.full(CELLS, 7.5), **_made(both, np.zeros(CELLS))}
-        env = lambda lane: {"key": key[lane], "x": x[lane], "dot_x": dx[lane], "terminated": False}  # noqa: E731
+        planes = {
+            "y": np.zeros(CELLS),
+            "dot_y": np.full(CELLS, 7.5),
+            **_made(both, np.zeros(CELLS)),
+        }
+        env = lambda lane: {
+            "key": key[lane],
+            "x": x[lane],
+            "dot_x": dx[lane],
+            "terminated": False,
+        }  # noqa: E731
         _in_launches(both.sinks, both.winner_planes, planes, env, order)
         won = _first_lane_winners(key, x, live, planes["y"])
-        assert planes["y"].view(np.int64).tolist() == _finished("plain", key, x, live, order).view(np.int64).tolist()
-        assert planes["dot_y"].tolist() == np.where(won >= 0, dx[np.maximum(won, 0)], 7.5).tolist()
+        assert (
+            planes["y"].view(np.int64).tolist()
+            == _finished("plain", key, x, live, order).view(np.int64).tolist()
+        )
+        assert (
+            planes["dot_y"].tolist()
+            == np.where(won >= 0, dx[np.maximum(won, 0)], 7.5).tolist()
+        )
 
 
 def test_a_derivative_made_for_a_direct_run_ranks_the_plane_the_run_makes():
-    assert jvp(put, wrt=("x",)).winner_planes == {"dot_y_winner": ("dot_y_run", "dot_y", True)}
-    assert vjp(put, wrt=("x",)).winner_planes == {"bar_y_winner": ("bar_y_run", "bar_y", True)}
+    assert jvp(put, wrt=("x",)).winner_planes == {
+        "dot_y_winner": ("dot_y_run", "dot_y", True)
+    }
+    assert vjp(put, wrt=("x",)).winner_planes == {
+        "bar_y_winner": ("bar_y_run", "bar_y", True)
+    }
 
 
 def test_the_request_states_the_planes_the_run_makes_and_the_plane_each_takes_its_extents_from():
     from hawk.artifact.request import _member
 
     kernel_ = Kernel("put_vjp", vjp(put, wrt=("x",)))
-    declared = _member(kernel_, "put_vjp", {s: i for i, s in enumerate(kernel_.sinks)})["declared"]
+    declared = _member(kernel_, "put_vjp", {s: i for i, s in enumerate(kernel_.sinks)})[
+        "declared"
+    ]
     made = {slot["name"]: slot for slot in declared if "like" in slot}
-    assert {name: slot["like"] for name, slot in made.items()} == {"bar_y_run": "bar_y", "bar_y_winner": "bar_y"}
-    assert made["bar_y_winner"]["winner_of"] == "bar_y_run" and "winner_of" not in made["bar_y_run"]
-    assert made["bar_y_run"]["dtype"] == "F64" and made["bar_y_winner"]["dtype"] == "Uint32"
+    assert {name: slot["like"] for name, slot in made.items()} == {
+        "bar_y_run": "bar_y",
+        "bar_y_winner": "bar_y",
+    }
+    assert (
+        made["bar_y_winner"]["winner_of"] == "bar_y_run"
+        and "winner_of" not in made["bar_y_run"]
+    )
+    assert (
+        made["bar_y_run"]["dtype"] == "F64"
+        and made["bar_y_winner"]["dtype"] == "Uint32"
+    )
 
 
 def test_the_reverse_of_a_recorded_graph_ranks_the_plane_the_recorded_run_finished():
@@ -236,36 +295,41 @@ def test_the_reverse_of_a_recorded_graph_ranks_the_plane_the_recorded_run_finish
 
     unit = graph_reverse_unit(put)
     assert unit.kernel.winner_planes == {"bar_y_winner": ("y", "bar_y", False)}
-    assert ("y", "Finished") in {(link["slot"], link["form"]) for link in unit.facts["links"]}
-    declared = _member(unit.kernel, "put_vjp", {s: i for i, s in enumerate(unit.kernel.sinks)})["declared"]
+    assert ("y", "Finished") in {
+        (link["slot"], link["form"]) for link in unit.facts["links"]
+    }
+    declared = _member(
+        unit.kernel, "put_vjp", {s: i for i, s in enumerate(unit.kernel.sinks)}
+    )["declared"]
     assert {slot["role"] for slot in declared if slot["name"] == "y"} == {"Lookup"}
     assert {slot["name"] for slot in declared if "like" in slot} == {"bar_y_winner"}
 
 
-def test_every_stage_of_a_reverse_cut_into_stages_is_the_reverse_kernels_unit():
-    from hawk.artifact.bundle import _owners
+def test_every_stage_of_a_reverse_cut_into_stages_is_the_reverse_kernels_unit(
+    tmp_path, cache_dir
+):
+    """The primal's description names the unit the reverse kernel is loaded by, and that unit lists the reverse kernel's own
+    stages: the units after the one that carries the derived record are the reverse kernel's."""
     from hawk.diff.recording import graph_reverse_unit
 
-    recorded = (graph_reverse_unit(put),)
-    name = recorded[0].kernel.name
-
-    def unit(unit_name, stages=(), texts=("text",), derived=None):
-        meta = {"name": unit_name, "digest": unit_name, "stages": [{"unit": {"name": s}} for s in stages]}
-        if derived:
-            meta["derived"] = derived
-        return {"meta": meta, "texts": list(texts)}
-
-    # the unit that lists the stages carries the derived record, which starts the run of units the reverse kernel owns
-    lister = unit(f"{name}_source", (name, f"{name}_2"), texts=(), derived={"role": "step_vjp"})
-    answer = {"units": [unit("put"), lister, unit(name), unit(f"{name}_2")]}
-    owners = _owners(put, None, answer, recorded)
-    assert [own.name for own, _, _ in owners] == ["put", name, name]
-    assert owners[0][2] == [{"role": "step_vjp", "kernel": name, "digest": name}]
+    name = graph_reverse_unit(put).kernel.name
+    bundle = build_bundle(
+        [put], tmp_path, targets=("host",), cache_dir=cache_dir, reverse=True
+    )
+    described = {a.name: a.description for a in bundle.artifacts}
+    (record,) = described["put"]["derived"]
+    assert record["role"] == "step_vjp" and record["kernel"] == name
+    assert [stage["kernel"] for stage in described[name]["stages"]] == [
+        name,
+        f"{name}_2",
+    ]
 
 
 # -- the built bundles -----------------------------------------------------------------------------------------------------
 
-STRUCTURES = pytest.mark.parametrize("structure", [hawk.HostSerial, hawk.HostTeam], ids=["one_thread", "team"])
+STRUCTURES = pytest.mark.parametrize(
+    "structure", [hawk.HostSerial, hawk.HostTeam], ids=["one_thread", "team"]
+)
 
 
 @pytest.fixture(scope="module")
@@ -273,15 +337,28 @@ def built(tmp_path_factory, cache_dir):
     """The bundles of each primal and its two derivatives (a bundle holds one execution axis)."""
     out = {}
     for label, primal in KERNELS.items():
-        kernels = (primal, Kernel(f"{label}_jvp", jvp(primal, wrt=("x",), primal_unit=UNIT)),
-                   Kernel(f"{label}_vjp", vjp(primal, wrt=("x",), primal_unit=UNIT)))
-        out[label] = {k.name: build_bundle([k], tmp_path_factory.mktemp(k.name), mode="float64", targets=("host",),
-                                           cache_dir=cache_dir) for k in kernels}
+        kernels = (
+            primal,
+            Kernel(f"{label}_jvp", jvp(primal, wrt=("x",), primal_unit=UNIT)),
+            Kernel(f"{label}_vjp", vjp(primal, wrt=("x",), primal_unit=UNIT)),
+        )
+        out[label] = {
+            k.name: build_bundle(
+                [k],
+                tmp_path_factory.mktemp(k.name),
+                mode="float64",
+                targets=("host",),
+                cache_dir=cache_dir,
+            )
+            for k in kernels
+        }
     return out
 
 
 def _run(bundles, name, structure, **planes):
-    hawk.plan(hawk.load(bundles[name].directory, name), structure).bind(**planes).launch()
+    hawk.plan(hawk.load(bundles[name].directory, name), structure).bind(
+        **planes
+    ).launch()
 
 
 def _bundle_rows(bundles, label, structure, seed):
@@ -295,8 +372,19 @@ def _bundle_rows(bundles, label, structure, seed):
     won = _first_lane_winners(key, _stored(label, x), live, finished)
     dx, bar_y = rng.normal(size=N), rng.normal(size=CELLS)
     dot_y, bar_x = np.full(CELLS, 7.5), np.zeros(N)
-    _run(bundles, f"{label}_jvp", structure, key=key, x=x, dot_x=dx, dot_y=dot_y, **extra)
-    _run(bundles, f"{label}_vjp", structure, key=key, x=x, bar_y=bar_y, bar_x=bar_x, **extra)
+    _run(
+        bundles, f"{label}_jvp", structure, key=key, x=x, dot_x=dx, dot_y=dot_y, **extra
+    )
+    _run(
+        bundles,
+        f"{label}_vjp",
+        structure,
+        key=key,
+        x=x,
+        bar_y=bar_y,
+        bar_x=bar_x,
+        **extra,
+    )
     return key, won, (dx, dot_y), (bar_y, bar_x), (_stored(label, x), live)
 
 
@@ -304,15 +392,20 @@ def _first_lanes_by_value(key, stored, live):
     """For each element, the lowest live lane of each distinct stored value (by bits): the lanes a run may name the winner, since
     the lane that arrives last is the target's to choose and a derivative runs the store again."""
     bits = stored.view(np.int64)
-    return [{int(np.flatnonzero(live & (key == cell) & (bits == b))[0]) for b in np.unique(bits[live & (key == cell)])}
-            for cell in range(CELLS)]
+    return [
+        {
+            int(np.flatnonzero(live & (key == cell) & (bits == b))[0])
+            for b in np.unique(bits[live & (key == cell)])
+        }
+        for cell in range(CELLS)
+    ]
 
 
 def _assert_a_winner_each(key, stored, live, kind, rows):
     """Every element's tangent and its one adjoint lane belong to the first lane of one of the values the lanes hold."""
     (dx, dot_y), (bar_y, bar_x) = rows
     gain = 0.125 if kind == "looped" else 1.0
-    for cell, lanes in enumerate(_first_lanes_by_value(key, stored, live)[:CELLS - 1]):
+    for cell, lanes in enumerate(_first_lanes_by_value(key, stored, live)[: CELLS - 1]):
         assert dot_y[cell] in {gain * dx[lane] for lane in lanes}
         (lane,) = np.flatnonzero((bar_x != 0) & (key == cell))
         assert lane in lanes and bar_x[lane] == gain * bar_y[cell]
@@ -322,54 +415,88 @@ def _assert_a_winner_each(key, stored, live, kind, rows):
 @STRUCTURES
 @KINDS
 @pytest.mark.parametrize("seed", [1, 2])
-def test_the_built_derivatives_follow_the_lowest_lane_of_the_value_the_element_kept(built, kind, structure, seed):
+def test_the_built_derivatives_follow_the_lowest_lane_of_the_value_the_element_kept(
+    built, kind, structure, seed
+):
     # oracle: the first-lane bit scan of the stored values, whose finished plane is that of the primal run on one thread; on a
     # team each derivative makes its own run of the store, so the winner is the first lane of one of the values the lanes hold
-    key, won, (dx, dot_y), (bar_y, bar_x), (stored, live) = _bundle_rows(built[kind], kind, structure, seed)
+    key, won, (dx, dot_y), (bar_y, bar_x), (stored, live) = _bundle_rows(
+        built[kind], kind, structure, seed
+    )
     gain = 0.125 if kind == "looped" else 1.0
     _assert_a_winner_each(key, stored, live, kind, ((dx, dot_y), (bar_y, bar_x)))
     if structure is hawk.HostSerial:
-        assert dot_y.tolist() == np.where(won >= 0, gain * dx[np.maximum(won, 0)], 7.5).tolist()
-        assert bar_x.tolist() == np.where(won[key] == np.arange(N), gain * bar_y[key], 0.0).tolist()
+        assert (
+            dot_y.tolist()
+            == np.where(won >= 0, gain * dx[np.maximum(won, 0)], 7.5).tolist()
+        )
+        assert (
+            bar_x.tolist()
+            == np.where(won[key] == np.arange(N), gain * bar_y[key], 0.0).tolist()
+        )
 
 
-def test_the_built_reverse_is_the_transpose_of_the_built_forward_on_heavy_sharing(built):
+def test_the_built_reverse_is_the_transpose_of_the_built_forward_on_heavy_sharing(
+    built,
+):
     # oracle: <bar_y, J v> = <J^T bar_y, v> with J built by the forward kernel and J^T by the reverse kernel; one thread, where
     # both derivatives make the same run of the store
-    _, _, (dx, dot_y), (bar_y, bar_x), _ = _bundle_rows(built["plain"], "plain", hawk.HostSerial, 3)
+    _, _, (dx, dot_y), (bar_y, bar_x), _ = _bundle_rows(
+        built["plain"], "plain", hawk.HostSerial, 3
+    )
     seen = dot_y != 7.5
     assert np.isclose(bar_y[seen] @ dot_y[seen], bar_x @ dx, rtol=1e-12)
 
 
 @STRUCTURES
-def test_a_built_kernel_made_with_its_derivative_follows_the_lane_whose_value_it_stored(tmp_path, cache_dir, structure):
+def test_a_built_kernel_made_with_its_derivative_follows_the_lane_whose_value_it_stored(
+    tmp_path, cache_dir, structure
+):
     # oracle: the first-lane bit scan of the plane the same launch stored
     both = with_derivative(put, wrt=("x",))
-    bundle = build_bundle([both], tmp_path, mode="float64", targets=("host",), cache_dir=cache_dir)
+    bundle = build_bundle(
+        [both], tmp_path, mode="float64", targets=("host",), cache_dir=cache_dir
+    )
     rng = np.random.default_rng(1)
     key, x, live = _inputs(1, "plain")
     dx = rng.normal(size=N)
     y, dot_y = np.zeros(CELLS), np.full(CELLS, 7.5)
-    hawk.plan(hawk.load(bundle.directory, both.name), structure).bind(key=key, x=x, dot_x=dx, y=y, dot_y=dot_y).launch()
+    hawk.plan(hawk.load(bundle.directory, both.name), structure).bind(
+        key=key, x=x, dot_x=dx, y=y, dot_y=dot_y
+    ).launch()
     won = _first_lane_winners(key, x, live, y)
     assert dot_y.tolist() == np.where(won >= 0, dx[np.maximum(won, 0)], 7.5).tolist()
 
 
 @pytest.mark.gpu
 @KINDS
-def test_the_device_derivatives_follow_the_lowest_lane_whose_value_is_the_finished_element(kind, tmp_path, cache_dir):
+def test_the_device_derivatives_follow_the_lowest_lane_whose_value_is_the_finished_element(
+    kind, tmp_path, cache_dir
+):
     import cupy as cp
     from conftest import refuse_device_row
 
     refuse_device_row()
     primal = KERNELS[kind]
-    kernels = (Kernel(f"{kind}_jvp", jvp(primal, wrt=("x",), primal_unit=UNIT)),
-               Kernel(f"{kind}_vjp", vjp(primal, wrt=("x",), primal_unit=UNIT)))
-    bundles = {k.name: build_bundle([k], tmp_path / k.name, mode="float64", targets=("cuda", "host"), cache_dir=cache_dir)
-               for k in kernels}
+    kernels = (
+        Kernel(f"{kind}_jvp", jvp(primal, wrt=("x",), primal_unit=UNIT)),
+        Kernel(f"{kind}_vjp", vjp(primal, wrt=("x",), primal_unit=UNIT)),
+    )
+    bundles = {
+        k.name: build_bundle(
+            [k],
+            tmp_path / k.name,
+            mode="float64",
+            targets=("cuda", "host"),
+            cache_dir=cache_dir,
+        )
+        for k in kernels
+    }
 
     def run(name, **planes):
-        hawk.plan(hawk.load(bundles[name].directory, name), hawk.DeviceKernel).bind(**planes).launch()
+        hawk.plan(hawk.load(bundles[name].directory, name), hawk.DeviceKernel).bind(
+            **planes
+        ).launch()
         cp.cuda.Device().synchronize()
 
     rng = np.random.default_rng(1)
@@ -377,10 +504,26 @@ def test_the_device_derivatives_follow_the_lowest_lane_whose_value_is_the_finish
     extra = {"terminated": cp.asarray(~live)} if kind == "terminated" else {}
     dx, bar_y = rng.normal(size=N), rng.normal(size=CELLS)
     dot_y, bar_x = cp.full(CELLS, 7.5), cp.zeros(N)
-    run(f"{kind}_jvp", key=cp.asarray(key), x=cp.asarray(x), dot_x=cp.asarray(dx), dot_y=dot_y, **extra)
-    run(f"{kind}_vjp", key=cp.asarray(key), x=cp.asarray(x), bar_y=cp.asarray(bar_y), bar_x=bar_x, **extra)
+    run(
+        f"{kind}_jvp",
+        key=cp.asarray(key),
+        x=cp.asarray(x),
+        dot_x=cp.asarray(dx),
+        dot_y=dot_y,
+        **extra,
+    )
+    run(
+        f"{kind}_vjp",
+        key=cp.asarray(key),
+        x=cp.asarray(x),
+        bar_y=cp.asarray(bar_y),
+        bar_x=bar_x,
+        **extra,
+    )
     # each derivative makes its own run of the store on the card, so the winner is the first lane of one of the values held
-    _assert_a_winner_each(key, _stored(kind, x), live, kind, ((dx, dot_y.get()), (bar_y, bar_x.get())))
+    _assert_a_winner_each(
+        key, _stored(kind, x), live, kind, ((dx, dot_y.get()), (bar_y, bar_x.get()))
+    )
 
 
 def _recorded_reverse(kind, seed, device):
@@ -402,25 +545,38 @@ def _recorded_reverse(kind, seed, device):
     return key, x, live, to_host(y), to_host(seeds), to_host(got["x"])
 
 
-def _assert_the_lowest_lane_of_the_finished_element_is_the_one_given_the_cotangent(kind, seed, device):
+def _assert_the_lowest_lane_of_the_finished_element_is_the_one_given_the_cotangent(
+    kind, seed, device
+):
     # oracle: the first-lane bit scan of the stored values against the plane the recorded run finished; exact on any structure
     key, x, live, finished, seeds, gx = _recorded_reverse(kind, seed, device)
     key, x = (a.get() if device else a for a in (key, x))
     won = _first_lane_winners(key, _stored(kind, x), live, finished)
     gain = 0.125 if kind == "looped" else 1.0
-    assert gx.tolist() == np.where(won[key] == np.arange(N), gain * seeds[key], 0.0).tolist()
+    assert (
+        gx.tolist()
+        == np.where(won[key] == np.arange(N), gain * seeds[key], 0.0).tolist()
+    )
 
 
 @KINDS
 @pytest.mark.parametrize("seed", [1, 2])
-def test_the_reverse_of_a_recorded_graph_gives_the_cotangent_of_an_element_to_the_lowest_lane_that_stored_its_value(kind, seed):
-    _assert_the_lowest_lane_of_the_finished_element_is_the_one_given_the_cotangent(kind, seed, False)
+def test_the_reverse_of_a_recorded_graph_gives_the_cotangent_of_an_element_to_the_lowest_lane_that_stored_its_value(
+    kind, seed
+):
+    _assert_the_lowest_lane_of_the_finished_element_is_the_one_given_the_cotangent(
+        kind, seed, False
+    )
 
 
 @pytest.mark.gpu
 @KINDS
-def test_the_reverse_of_a_recorded_graph_on_a_card_follows_the_winners_of_the_finished_element(kind):
+def test_the_reverse_of_a_recorded_graph_on_a_card_follows_the_winners_of_the_finished_element(
+    kind,
+):
     from conftest import refuse_device_row
 
     refuse_device_row()
-    _assert_the_lowest_lane_of_the_finished_element_is_the_one_given_the_cotangent(kind, 1, True)
+    _assert_the_lowest_lane_of_the_finished_element_is_the_one_given_the_cotangent(
+        kind, 1, True
+    )

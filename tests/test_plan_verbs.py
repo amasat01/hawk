@@ -65,7 +65,12 @@ def loaded(tmp_path_factory, cache_dir):
     declares one execution axis)."""
     out = {}
     for kernels in ([axpb, two_outputs, total, ramp, share], [tally]):
-        bundle = build_bundle(kernels, tmp_path_factory.mktemp("plan_verbs"), targets=("host",), cache_dir=cache_dir)
+        bundle = build_bundle(
+            kernels,
+            tmp_path_factory.mktemp("plan_verbs"),
+            targets=("host",),
+            cache_dir=cache_dir,
+        )
         out |= {k.name: hawk.load(bundle.directory, k.name) for k in kernels}
     return out
 
@@ -96,7 +101,9 @@ def test_a_launch_writes_the_callers_own_memory_and_sees_a_changed_input(loaded)
     np.testing.assert_array_equal(planes["y"], 3.0 * (np.arange(N) + 1.0) - 2.0)
 
 
-@pytest.mark.parametrize("structure", [hawk.HostTeam, hawk.HostSerial], ids=["team", "serial"])
+@pytest.mark.parametrize(
+    "structure", [hawk.HostTeam, hawk.HostSerial], ids=["team", "serial"]
+)
 def test_every_host_structure_gives_the_values_of_the_closed_form(loaded, structure):
     planes = _axpb_planes()
     hawk.plan(loaded["axpb"], structure).bind(**planes).launch()
@@ -113,20 +120,30 @@ def test_the_team_and_the_serial_structure_give_equal_values(loaded):
 @pytest.mark.parametrize("parts", [1, 3, 5, N, N + 4])
 def test_npartitions_gives_the_values_of_the_whole_range(loaded, parts):
     planes = _axpb_planes()
-    hawk.plan(loaded["axpb"], hawk.HostSerial, npartitions=parts).bind(**planes).launch()
+    hawk.plan(loaded["axpb"], hawk.HostSerial, npartitions=parts).bind(
+        **planes
+    ).launch()
     assert planes["y"].tobytes() == _by_run(loaded["axpb"]).tobytes()
 
 
-def test_explicit_partitions_that_cover_the_range_give_the_values_of_the_whole_range(loaded):
+def test_explicit_partitions_that_cover_the_range_give_the_values_of_the_whole_range(
+    loaded,
+):
     planes = _axpb_planes()
-    cut = [hawk.Partition(0, 10, N), hawk.Partition(10, 20, N), hawk.Partition(30, N - 30, N)]
+    cut = [
+        hawk.Partition(0, 10, N),
+        hawk.Partition(10, 20, N),
+        hawk.Partition(30, N - 30, N),
+    ]
     hawk.plan(loaded["axpb"], hawk.HostSerial, partitions=cut).bind(**planes).launch()
     assert planes["y"].tobytes() == _by_run(loaded["axpb"]).tobytes()
 
 
 def test_one_partition_alone_writes_only_its_samples(loaded):
     planes = _axpb_planes()
-    hawk.plan(loaded["axpb"], hawk.HostSerial, partitions=[hawk.Partition(5, 7, N)]).bind(**planes).launch()
+    hawk.plan(
+        loaded["axpb"], hawk.HostSerial, partitions=[hawk.Partition(5, 7, N)]
+    ).bind(**planes).launch()
     want = np.zeros(N)
     want[5:12] = 3.0 * np.arange(5, 12) - 2.0
     np.testing.assert_array_equal(planes["y"], want)
@@ -134,12 +151,19 @@ def test_one_partition_alone_writes_only_its_samples(loaded):
 
 def test_a_partition_outside_the_range_is_refused_by_name(loaded):
     with pytest.raises(HawkError, match=r"partition 1 .*leaves the range \[0, 37\)"):
-        hawk.plan(loaded["axpb"], partitions=[hawk.Partition(0, 10, N), hawk.Partition(10, N, N)]).bind(**_axpb_planes())
+        hawk.plan(
+            loaded["axpb"],
+            partitions=[hawk.Partition(0, 10, N), hawk.Partition(10, N, N)],
+        ).bind(**_axpb_planes())
 
 
 def test_partitions_over_another_sample_count_than_the_planes_hold_are_refused(loaded):
-    with pytest.raises(HawkError, match=r"partitions are over n_samples=10, the planes hold 37"):
-        hawk.plan(loaded["axpb"], partitions=[hawk.Partition.whole(10)]).bind(**_axpb_planes())
+    with pytest.raises(
+        HawkError, match=r"partitions are over n_samples=10, the planes hold 37"
+    ):
+        hawk.plan(loaded["axpb"], partitions=[hawk.Partition.whole(10)]).bind(
+            **_axpb_planes()
+        )
 
 
 def test_partitions_and_npartitions_together_are_refused(loaded):
@@ -186,11 +210,18 @@ def test_rebind_changes_a_uniform_and_checks_what_it_is_given(loaded):
 
 def test_a_rebind_refuses_a_name_the_kernel_does_not_declare(loaded):
     bound = hawk.plan(loaded["axpb"]).bind(**_axpb_planes())
-    with pytest.raises(HawkError, match=re.escape("['zzz'] are not planes it declares (declared: ['a', 'b', 'x', 'y'])")):
+    with pytest.raises(
+        HawkError,
+        match=re.escape(
+            "['zzz'] are not planes it declares (declared: ['a', 'b', 'x', 'y'])"
+        ),
+    ):
         bound.rebind(zzz=np.zeros(N))
 
 
-def test_a_plan_launched_while_another_thread_rebinds_reads_one_whole_argument_set(loaded):
+def test_a_plan_launched_while_another_thread_rebinds_reads_one_whole_argument_set(
+    loaded,
+):
     """Two threads share one bound plan: one launches, the other moves it between ``(xa, a=2)`` and ``(xb, a=-3)``. Every
     launch must equal ``a * x + b`` of one of the two sets (NumPy); a plane of one set with the uniform of the other is a tear.
     The calls into the library are serialised, so this holds by construction; the row fails if a launch ever sees half a
@@ -223,12 +254,16 @@ def test_a_plan_launched_while_another_thread_rebinds_reads_one_whole_argument_s
         done.set()
         thread.join()
     assert failures == []
-    assert torn == 0, f"{torn} of 2000 launches read planes of one argument set with the uniform of the other"
+    assert torn == 0, (
+        f"{torn} of 2000 launches read planes of one argument set with the uniform of the other"
+    )
 
 
 def test_a_rebind_cannot_change_the_sample_count(loaded):
     bound = hawk.plan(loaded["axpb"]).bind(**_axpb_planes())
-    with pytest.raises(HawkError, match="rebind cannot change the sample count, bound for 37, got 8"):
+    with pytest.raises(
+        HawkError, match="rebind cannot change the sample count, bound for 37, got 8"
+    ):
         bound.rebind(x=np.zeros(8), y=np.zeros(8))
 
 
@@ -249,18 +284,30 @@ def test_a_closed_plan_refuses_to_launch_and_closing_twice_is_harmless(loaded):
 def test_the_counters_of_a_plan_state_the_finished_count_after_a_launch(loaded):
     n = 16
     rate = np.where(np.arange(n) < 6, 2.0, 0.5)
-    planes = {"rate": rate, "goal": 1.0, "terminated": np.zeros(n, dtype=bool), "x": np.zeros(n)}
+    planes = {
+        "rate": rate,
+        "goal": 1.0,
+        "terminated": np.zeros(n, dtype=bool),
+        "x": np.zeros(n),
+    }
     bound = hawk.plan(loaded["ramp"]).bind(**planes)
     assert bound.counters()["finished"] in (None, 0)
     bound.launch()
-    assert bound.counters()["finished"] == int(np.count_nonzero(planes["terminated"])) == 6
+    assert (
+        bound.counters()["finished"] == int(np.count_nonzero(planes["terminated"])) == 6
+    )
     assert set(bound.counters()) == {"finished", "steps", "mix"}
 
 
 def test_a_finished_counter_the_caller_binds_is_filled_after_every_launch(loaded):
     n = 16
-    planes = {"rate": np.full(n, 2.0), "goal": 1.0, "terminated": np.zeros(n, dtype=bool), "x": np.zeros(n),
-              "finished_count": np.zeros(1, dtype=np.uint32)}
+    planes = {
+        "rate": np.full(n, 2.0),
+        "goal": 1.0,
+        "terminated": np.zeros(n, dtype=bool),
+        "x": np.zeros(n),
+        "finished_count": np.zeros(1, dtype=np.uint32),
+    }
     bound = hawk.plan(loaded["ramp"]).bind(**planes)
     bound.launch()
     assert int(planes["finished_count"][0]) == n
@@ -283,7 +330,9 @@ def test_run_returns_a_dict_by_name_for_several_outputs(loaded):
 
 def test_run_makes_a_vector_output_of_a_batch_as_wide_as_itself(loaded):
     got = hawk.plan(loaded["two_outputs"]).run(x=np.arange(3.0))
-    np.testing.assert_array_equal(got["v"], np.array([[0, 1, 2], [0, 2, 4], [0, 3, 6.0]]))
+    np.testing.assert_array_equal(
+        got["v"], np.array([[0, 1, 2], [0, 2, 4], [0, 3, 6.0]])
+    )
 
 
 def test_run_writes_an_output_the_caller_binds_in_place_and_returns_it_as_given(loaded):
@@ -306,8 +355,12 @@ def test_run_makes_a_scatter_target_as_long_as_the_lanes(loaded):
     np.testing.assert_array_equal(got, np.bincount(lane, weights=x, minlength=12))
 
 
-@pytest.mark.parametrize("structure", [hawk.HostSerial, hawk.HostTeam], ids=["serial", "team"])
-def test_every_launch_of_a_split_kernel_equals_the_oracle_and_a_fresh_bind(loaded, structure):
+@pytest.mark.parametrize(
+    "structure", [hawk.HostSerial, hawk.HostTeam], ids=["serial", "team"]
+)
+def test_every_launch_of_a_split_kernel_equals_the_oracle_and_a_fresh_bind(
+    loaded, structure
+):
     """``share`` divides by a sum over every sample, so it runs as stages around a cell the caller never binds. The cell
     the plan keeps between launches must not leak: each launch, and the launch after a rebind, equals ``x / sum(x)`` for
     the inputs of that launch and equals a fresh bind, bit for bit."""
@@ -327,7 +380,9 @@ def test_every_launch_of_a_split_kernel_equals_the_oracle_and_a_fresh_bind(loade
 
 
 def test_to_numpy_of_a_run_hands_numpy_arrays_back(loaded):
-    got = hawk.to_numpy(hawk.plan(loaded["two_outputs"]).run(x=np.arange(N, dtype=np.float64)))
+    got = hawk.to_numpy(
+        hawk.plan(loaded["two_outputs"]).run(x=np.arange(N, dtype=np.float64))
+    )
     assert all(type(value) is np.ndarray for value in got.values())
 
 
@@ -353,7 +408,9 @@ def test_the_device_structure_over_host_arrays_is_refused_by_the_door(loaded):
 
 
 def test_a_structure_that_is_no_marker_is_refused_by_name(loaded):
-    with pytest.raises(HawkError, match="is none of hawk.HostTeam, hawk.HostSerial, hawk.DeviceKernel"):
+    with pytest.raises(
+        HawkError, match="is none of hawk.HostTeam, hawk.HostSerial, hawk.DeviceKernel"
+    ):
         hawk.plan(loaded["axpb"], "host_team")
 
 
@@ -367,7 +424,11 @@ def test_deploy_of_one_kernel_returns_a_plan_that_runs_it(cache_dir):
 def test_deploy_of_a_list_returns_a_tuple_of_plans_in_order(cache_dir):
     plans = hawk.deploy([total, axpb, two_outputs], cache_dir=cache_dir)
     assert isinstance(plans, tuple)
-    assert [plan.kernel.sidecar["kernel"] for plan in plans] == ["total", "axpb", "two_outputs"]
+    assert [plan.kernel.sidecar["kernel"] for plan in plans] == [
+        "total",
+        "axpb",
+        "two_outputs",
+    ]
     x = np.arange(N, dtype=np.float64)
     assert plans[0].run(x=x)[0] == x.sum()
     np.testing.assert_array_equal(plans[2].run(x=x)["y"], 2.0 * x)
@@ -382,7 +443,9 @@ def test_a_second_deploy_of_the_same_kernel_reuses_the_bundle(cache_dir):
 def _counting_compiler(folder):
     """A compiler in ``folder`` that appends a line to ``folder/runs`` for each invocation that writes an output file, then runs
     the real one: the count of compiler runs, kept by something the build does not control."""
-    real = shutil.which(shlex.split(os.environ.get("HAWK_CXX") or os.environ.get("CXX") or "c++")[0])
+    real = shutil.which(
+        shlex.split(os.environ.get("HAWK_CXX") or os.environ.get("CXX") or "c++")[0]
+    )
     wrapper = folder / "counting_cxx"
     wrapper.write_text(
         f'#!/bin/sh\ncase " $* " in *" -o "*) echo run >> "{folder}/runs" ;; esac\nexec "{real}" "$@"\n'
@@ -393,16 +456,19 @@ def _counting_compiler(folder):
 
 def test_a_second_build_of_the_same_set_runs_no_compiler(tmp_path, monkeypatch):
     """Oracle: the compiler's own invocation count, from a wrapper around it; the first build of the set runs it, the second
-    of the same set into another folder runs it no more, and every entry the second build states is a store answer."""
+    of the same set into another folder runs it no more."""
     wrapper, runs = _counting_compiler(tmp_path)
     monkeypatch.setenv("HAWK_CXX", str(wrapper))
     cache = str(tmp_path / "cache")
-    first = hawk.build([axpb, two_outputs], tmp_path / "first", targets=("host",), cache_dir=cache)
+    first = hawk.build(
+        [axpb, two_outputs], tmp_path / "first", targets=("host",), cache_dir=cache
+    )
     after_first = len(runs.read_text().split())
-    assert after_first > 0 and not all(a.entries["host"].hit for a in first.artifacts)
-    again = hawk.build([axpb, two_outputs], tmp_path / "second", targets=("host",), cache_dir=cache)
+    assert after_first > 0 and len(first.artifacts) == 2
+    again = hawk.build(
+        [axpb, two_outputs], tmp_path / "second", targets=("host",), cache_dir=cache
+    )
     assert len(runs.read_text().split()) == after_first
-    assert all(a.entries["host"].hit for a in again.artifacts)
 
 
 def test_a_deployed_plan_takes_no_structure(cache_dir):
@@ -412,27 +478,40 @@ def test_a_deployed_plan_takes_no_structure(cache_dir):
         hawk.plan(hawk.deploy(axpb, cache_dir=cache_dir), structure=hawk.HostSerial)
 
 
-@pytest.mark.parametrize("structure", [hawk.HostTeam, hawk.HostSerial], ids=["team", "serial"])
+@pytest.mark.parametrize(
+    "structure", [hawk.HostTeam, hawk.HostSerial], ids=["team", "serial"]
+)
 def test_a_deployed_cut_chain_equals_its_uncut_oracle(cache_dir, structure):
     """Ten members of one chain, which the host cuts into stages, run as the one kernel the chain is: ``out`` equals the
     long-double evaluation of the members one after the other, within a few ulp of the scalar type."""
     width, n_members = 16, 10
     chain = hawk.chain(*fan_in(n_members, width), name="cut")
-    plan = hawk.deploy(chain, targets=("host",), cache_dir=cache_dir)    # a build with a device takes the device's cut
-    assert plan.kernel.sidecar["stages"], "the host cuts this chain; the test needs the stages"
+    plan = hawk.deploy(
+        chain, targets=("host",), cache_dir=cache_dir
+    )  # a build with a device takes the device's cut
+    assert plan.kernel.sidecar["stages"], (
+        "the host cuts this chain; the test needs the stages"
+    )
     x = np.random.default_rng(3).uniform(0.1, 2.0, N)
-    planes = {name: x.copy() if name == "x" else np.zeros((width, N)) for _, name in chain.arg_spec}
+    planes = {
+        name: x.copy() if name == "x" else np.zeros((width, N))
+        for _, name in chain.arg_spec
+    }
     hawk.plan(plan.kernel, structure).bind(**planes).launch()
     want = _fan_in_oracle(x, n_members, width)
     error = np.max(np.abs(planes["out"].astype(np.longdouble) - want))
     assert error <= 16 * np.finfo(np.float64).eps * np.max(np.abs(want))
 
 
-def test_deploy_for_a_device_target_that_does_not_run_here_is_refused_with_the_librarys_reason(cache_dir):
+def test_deploy_for_a_device_target_that_does_not_run_here_is_refused_with_the_librarys_reason(
+    cache_dir,
+):
     runs, why = runs_here("cuda")
     if runs:
         pytest.skip("a device runs here")
-    with pytest.raises(HawkError, match=f"target 'cuda' does not run here: {re.escape(why)}"):
+    with pytest.raises(
+        HawkError, match=f"target 'cuda' does not run here: {re.escape(why)}"
+    ):
         hawk.deploy(axpb, targets=("cuda",), cache_dir=cache_dir)
 
 
@@ -467,7 +546,9 @@ class _Foreign(_HostCapsule):
         return memoryview(self._array)
 
     def reshape(self, *, shape):
-        raise AssertionError("an array that is not a NumPy array is handed over as it is: NumPy's reshape is never called on it")
+        raise AssertionError(
+            "an array that is not a NumPy array is handed over as it is: NumPy's reshape is never called on it"
+        )
 
 
 class _OnADevice(_HostCapsule):
@@ -475,25 +556,35 @@ class _OnADevice(_HostCapsule):
         return (2, 0)
 
 
-def test_an_array_of_another_library_that_exports_both_protocols_runs_through_dlpack(loaded):
+def test_an_array_of_another_library_that_exports_both_protocols_runs_through_dlpack(
+    loaded,
+):
     base = np.arange(N, dtype=np.float64)
     y = np.zeros(N)
     hawk.run(loaded["axpb"], x=_Foreign(base), a=3.0, b=-2.0, y=_Foreign(y))
     np.testing.assert_array_equal(y, 3.0 * base - 2.0)
     out = np.zeros(N)
-    hawk.plan(loaded["axpb"]).bind(x=_Foreign(base), a=3.0, b=-2.0, y=_Foreign(out)).launch()
+    hawk.plan(loaded["axpb"]).bind(
+        x=_Foreign(base), a=3.0, b=-2.0, y=_Foreign(out)
+    ).launch()
     np.testing.assert_array_equal(out, 3.0 * base - 2.0)
 
 
 def test_a_plain_buffer_is_refused_by_name(loaded):
     import array
 
-    with pytest.raises(HawkError, match=r"a plain buffer — wrap it in numpy.asarray\(x"):
-        hawk.run(loaded["axpb"], x=array.array("d", [1.0, 2.0]), a=1.0, b=0.0, y=np.zeros(2))
+    with pytest.raises(
+        HawkError, match=r"a plain buffer — wrap it in numpy.asarray\(x"
+    ):
+        hawk.run(
+            loaded["axpb"], x=array.array("d", [1.0, 2.0]), a=1.0, b=0.0, y=np.zeros(2)
+        )
 
 
 @pytest.mark.gpu
-def test_a_device_array_hawk_made_is_described_wrapped_and_read_any_number_of_times(cache_dir):
+def test_a_device_array_hawk_made_is_described_wrapped_and_read_any_number_of_times(
+    cache_dir,
+):
     """One array ``hawk.asarray`` made on the device is bound twice as an input and as the output of a launch, then read by an
     independent consumer, the device array library, twice: every read is the exact value."""
     refuse_device_row()
@@ -515,14 +606,18 @@ def test_a_device_array_hawk_made_is_described_wrapped_and_read_any_number_of_ti
 
 
 @pytest.mark.gpu
-def test_a_run_over_device_arrays_hawk_made_makes_its_omitted_output_in_that_memory(cache_dir):
+def test_a_run_over_device_arrays_hawk_made_makes_its_omitted_output_in_that_memory(
+    cache_dir,
+):
     """With no array library of the caller's own, the output a run makes is the object that exports it, on the device of the
     inputs; the independent consumer reads the exact value."""
     refuse_device_row()
     xp = _xp("cuda")
     values = np.linspace(-3.0, 5.0, N)
     x = hawk.asarray(values, device="cuda:0")
-    out = hawk.deploy(axpb, cache_dir=cache_dir, targets=("cuda", "host")).run(x=x, a=2.0, b=0.0)
+    out = hawk.deploy(axpb, cache_dir=cache_dir, targets=("cuda", "host")).run(
+        x=x, a=2.0, b=0.0
+    )
     assert out.__dlpack_device__() == x.__dlpack_device__()
     np.testing.assert_array_equal(xp.from_dlpack(out).get(), 2.0 * values)
 
@@ -544,7 +639,9 @@ def test_to_numpy_reads_an_array_that_exports_only_dlpack_without_a_copy():
 def test_to_numpy_refuses_an_array_on_a_device_no_library_runs_on_by_name():
     if runs_here("cuda")[0]:
         pytest.skip("a device runs here")
-    with pytest.raises(HawkError, match=r"no library serves the DLPack device \(2, 0\)"):
+    with pytest.raises(
+        HawkError, match=r"no library serves the DLPack device \(2, 0\)"
+    ):
         hawk.to_numpy(_OnADevice(np.arange(2.0)))
 
 
@@ -553,7 +650,9 @@ def test_synchronize_returns_with_nothing_pending():
 
 
 @pytest.mark.parametrize("shape", [(), (7,), (3, 4)])
-def test_banded_unpack_of_banded_pack_returns_the_float32_exact_values_in_their_shape(shape):
+def test_banded_unpack_of_banded_pack_returns_the_float32_exact_values_in_their_shape(
+    shape,
+):
     rng = np.random.default_rng(5)
     values = rng.uniform(-8.0, 8.0, shape).astype(np.float32).astype(np.float64)
     cells = hawk.banded_pack(values)
@@ -573,8 +672,14 @@ def _mix_after(plan_dir, words, preload):
     mix = np.full(K, preload, dtype=np.uint32)
     word = np.zeros(1, dtype=np.int64)
     bound = hawk.plan(hawk.load(plan_dir, "walker")).bind(
-        k=classes, bs=rng.uniform(0.5, 1.0, (K, lanes)), terminated=np.zeros(lanes, dtype=bool), x=np.zeros(lanes),
-        finished_count=np.zeros(1, dtype=np.uint32), fused_steps=word, dispatch0_mix=mix)
+        k=classes,
+        bs=rng.uniform(0.5, 1.0, (K, lanes)),
+        terminated=np.zeros(lanes, dtype=bool),
+        x=np.zeros(lanes),
+        finished_count=np.zeros(1, dtype=np.uint32),
+        fused_steps=word,
+        dispatch0_mix=mix,
+    )
     for w in words:
         word[0] = w
         bound.launch()
@@ -585,12 +690,21 @@ def _mix_after(plan_dir, words, preload):
 def walker_dir(tmp_path_factory, cache_dir):
     from test_dispatch_mix_and_guard import walker
 
-    return build_bundle([walker], tmp_path_factory.mktemp("walker_mix"), targets=("host",), cache_dir=cache_dir).directory
+    return build_bundle(
+        [walker],
+        tmp_path_factory.mktemp("walker_mix"),
+        targets=("host",),
+        cache_dir=cache_dir,
+    ).directory
 
 
 @pytest.mark.parametrize("preload", [0, 5])
-def test_the_mix_plane_adds_what_every_launch_counted_to_its_preload(walker_dir, preload):
+def test_the_mix_plane_adds_what_every_launch_counted_to_its_preload(
+    walker_dir, preload
+):
     one, hist = _mix_after(walker_dir, [7], preload)
     seven, _ = _mix_after(walker_dir, [1] * 7, preload)
-    np.testing.assert_array_equal(one, preload + 7 * hist)       # oracle: the classes' bincount, once per trip
+    np.testing.assert_array_equal(
+        one, preload + 7 * hist
+    )  # oracle: the classes' bincount, once per trip
     np.testing.assert_array_equal(seven, one)
