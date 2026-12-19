@@ -278,14 +278,7 @@ def _device_runner(bundle, arts):
 
     def run(name, **arrays):
         arrays = {k: v for k, v in arrays.items() if k in _decl(arts[name])}
-        dev = {
-            k: cp.asarray(
-                v.astype(np.int64) if v.dtype == np.int32 else v
-            )  # the wire is 64-bit
-            if isinstance(v, np.ndarray)
-            else v
-            for k, v in arrays.items()
-        }
+        dev = {k: cp.asarray(v) if isinstance(v, np.ndarray) else v for k, v in arrays.items()}
         sidecar = sidecar_of(bundle, name)
         if sidecar.get("finish"):
             dev["finished_count"] = cp.zeros(1, dtype=cp.uint32)
@@ -293,7 +286,7 @@ def _device_runner(bundle, arts):
             **dev
         ).launch()
         for k, v in arrays.items():
-            if isinstance(v, np.ndarray) and v.dtype != np.int32:
+            if isinstance(v, np.ndarray):
                 v[...] = dev[k].get()
 
     return run

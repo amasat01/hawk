@@ -116,7 +116,7 @@ def test_a_group_of_eight_is_right_for_a_short_only_group_a_whole_one_and_a_shor
 @pytest.mark.gpu
 def test_the_rank_and_the_size_of_a_lane_are_its_place_in_its_group_and_the_length_of_its_group(bundle):
     x = RNG.normal(size=19)
-    place, size, y = np.zeros(19, dtype=np.int64), np.zeros(19, dtype=np.int64), np.zeros(19)
+    place, size, y = np.zeros(19, dtype=np.int32), np.zeros(19, dtype=np.int32), np.zeros(19)
     _run(bundle, "ranked", x=x, place=place, size=size, y=y)
     np.testing.assert_array_equal(place, np.arange(19) % 8)
     np.testing.assert_array_equal(size, np.concatenate([np.full(len(g), len(g)) for g in _groups(x, 8)]))
