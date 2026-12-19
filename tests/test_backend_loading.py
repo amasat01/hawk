@@ -28,9 +28,9 @@ from hawk.errors import HawkError
 SUFFIX = "dylib" if sys.platform == "darwin" else "so"
 TPU_ROW = {
     "request": "tpu",
-    "about": "a third-party target",
+    "about": "a third-party accelerator",
     "cut": "follows",
-    "entry": "host",
+    "entry": "device",
     "format": "host",
 }
 

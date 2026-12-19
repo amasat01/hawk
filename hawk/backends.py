@@ -354,25 +354,23 @@ def serving(target: str) -> Backend:
     return found()[json.loads(answer)["aerie"]]
 
 
-def host_id() -> str:
-    """The id of the one target a runtime enters as a host symbol, as the roster's rows state it. None, or two, are refused by
-    name."""
-    from .targets import (
-        TARGETS,
-    )  # the targets table reads this module: a module-level import would be a cycle
-
-    entered = sorted(row.id for row in TARGETS.values() if row.host_entry)
-    if len(entered) != 1:
-        raise HawkError(
-            f"a build links its units into one library with the one backend a runtime enters by symbol: {len(entered)} are served"
-            + (f" ({', '.join(entered)})" if entered else "")
-        )
-    return entered[0]
+def place(text: str) -> tuple:
+    """``(backend, target id, ordinal)`` of the place ``text`` names, as the binding's serving answer reads it: a target id, or
+    ``"<target>:<ordinal>"`` of a target a device enters. ``ordinal`` is what the answer states (a device target's id alone is its
+    first device), ``None`` for a target no device enters; a text that is no place is refused by the binding's sentence."""
+    answer = json.loads(_ask("serving", _roster()[0], text))
+    return found()[answer["aerie"]], answer["id"], answer.get("ordinal")
 
 
 def host() -> Backend:
-    """The backend serving :func:`host_id`: its door makes the planes and runs the units of host memory."""
-    return serving(host_id())
+    """The backend whose library a runtime enters by symbol, as the roster names it: its door makes the planes and runs the units
+    of host memory, and a build links its units into its library. A search that holds none is refused by name."""
+    name = _roster()[1]["host"]
+    if name is None:
+        raise HawkError(
+            "a build links its units into one library with the one backend a runtime enters by symbol: 0 are served"
+        )
+    return found()[name]
 
 
 @functools.lru_cache(maxsize=None)

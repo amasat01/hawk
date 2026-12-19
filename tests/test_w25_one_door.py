@@ -131,6 +131,17 @@ def test_launch_bounds_that_are_not_two_positive_whole_numbers_are_refused_by_na
         check(replace(default_settings(), launch_bounds=bad))
 
 
+def test_launch_bounds_on_a_build_whose_targets_take_none_are_refused_by_the_library(
+    tmp_path, cache_dir
+):
+    """Which targets take launch bounds is each library's card: hawk forwards the setting and the library refuses it."""
+    with pytest.raises(
+        HawkError,
+        match='build settings key "launch_bounds" is declared by none of the targets',
+    ):
+        _build(tmp_path, "bounded", cache_dir, launch_bounds=(128, 2))
+
+
 @pytest.mark.parametrize("good", [(128, 2), [64, 1]])
 def test_launch_bounds_of_two_positive_whole_numbers_are_kept(good):
     from dataclasses import replace

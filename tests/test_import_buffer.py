@@ -121,7 +121,7 @@ def test_the_refusal_is_a_hawk_error():
 def test_a_requirement_that_names_no_dtype_or_device_is_refused_when_made():
     with pytest.raises(HawkError, match=r"the dtype 'complex128' has no DLPack form"):
         Requirements(dtype="complex128")
-    with pytest.raises(HawkError, match=r"hawk.Requirements: device='nowhere' is not"):
+    with pytest.raises(HawkError, match=r"hawk.Requirements: serving: target 'nowhere' is served by no backend"):
         Requirements(device="nowhere")
 
 

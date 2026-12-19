@@ -20,7 +20,7 @@ from ..errors import HawkError
 class Target:
     """One served target: ``id`` (how users and requests spell it), ``backend`` (the name of the backend that serves it),
     ``about`` (what it builds, in words), ``cut`` (``"leads"`` or ``"follows"``: how a build with other targets is cut),
-    ``entry`` (``"host"``, ``"device"`` or ``"source"``: how the library enters it) and ``format`` (the manifest's word for its
+    ``entry`` (``"host"``, ``"device"`` or ``"source"``: how the library enters it, shown as the manifest states it) and ``format`` (the manifest's word for its
     compiled object)."""
 
     id: str
@@ -29,16 +29,6 @@ class Target:
     cut: str
     entry: str
     format: str
-
-    @property
-    def host_entry(self) -> bool:
-        """Whether the library enters a host symbol of it."""
-        return self.entry == "host"
-
-    @property
-    def makes_source(self) -> bool:
-        """Whether it builds source text for a build of the reader's own, which eagle never loads."""
-        return self.entry == "source"
 
 
 class _Targets(Mapping):
@@ -69,13 +59,16 @@ class _Targets(Mapping):
 
 
 class _Default(Sequence):
-    """What ``build`` builds when ``targets`` is not given: every served target that eagle can load."""
+    """What ``build`` builds when ``targets`` is not given: every served target the binding's plan does not build alone, as
+    source, in the order the backends were found."""
 
     @staticmethod
     def _ids() -> tuple:
-        return tuple(
-            t for t, row in backends.targets().items() if row["entry"] != "source"
-        )
+        served = tuple(backends.targets())
+        if not served:
+            return ()
+        alone = {row["target"] for row in backends.plan(served)["alone"]}
+        return tuple(t for t in served if t not in alone)
 
     def __getitem__(self, i):
         return self._ids()[i]

@@ -63,7 +63,7 @@ def test_render_gives_the_texts_export_writes(tmp_path, cache_dir):
 
 def test_a_c_unit_is_not_among_the_targets_a_default_build_makes():
     assert "embeddedc" in hawk.targets.TARGETS and "embeddedc" not in hawk.targets.DEFAULT_TARGETS
-    assert hawk.targets.TARGETS["embedded-c"].makes_source
+    assert hawk.backends.plan(("embeddedc",))["stored"] is False
 
 
 def test_emit_source_and_describe_answer_for_the_c_target_without_a_compiler_run():

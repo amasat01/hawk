@@ -76,9 +76,7 @@ def _host_targets_only(build):
         device = tuple(
             t
             for t in asked
-            if TARGETS.get(t) is not None
-            and not TARGETS[t].host_entry
-            and not TARGETS[t].makes_source
+            if TARGETS.get(t) is not None and TARGETS[t].entry == "device"
         )
         kept = tuple(t for t in asked if t not in device)
         if not kept:

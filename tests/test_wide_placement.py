@@ -72,15 +72,20 @@ def test_launch_bounds_are_refused_on_a_warp_per_lane_kernel(tmp_path, cache_dir
         )
 
 
-def test_the_team_form_is_refused_by_name(tmp_path, cache_dir):
-    with pytest.raises(
-        HawkError,
-        match=r"wide_form=.team. \(a warp per lane\) is built for device targets only",
-    ):
+#: the refusal of a library whose card does not build the team form: which forms a target builds is its library's card
+TEAM_REFUSED = r'wide_form "team" is not one the target "host" builds: its card\'s wide_forms are \["auto", "thread"\]'
+
+
+@pytest.mark.parametrize("targets", [("host",), ("cuda", "host")])
+def test_the_team_form_is_refused_by_name_by_a_library_that_does_not_build_it(
+    tmp_path, cache_dir, targets
+):
+    """A device library leading the build does not lend the team form to the host step: each step's own card decides."""
+    with pytest.raises(HawkError, match=TEAM_REFUSED):
         build_bundle(
             [W.fill_mask],
             tmp_path,
-            targets=("host",),
+            targets=targets,
             cache_dir=cache_dir,
             wide_form="team",
         )

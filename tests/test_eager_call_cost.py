@@ -30,8 +30,7 @@ def test_a_hundred_eager_scans_build_the_manifest_context_once(monkeypatch):
     hawk.scan(
         x, "sum", out=out
     )  # opens the library once, which makes a context of its own
-    backends.serving.cache_clear()  # the answers kept from that first scan go too, so the manifest is asked again
-    backends._target_id.cache_clear()
+    backends.forget()  # the answers kept from that first scan go too, so the manifest is asked again
     backends._manifest_ctx.cache_clear()
     monkeypatch.setattr(_aerie, "Ctx", counting)
     for _ in range(100):

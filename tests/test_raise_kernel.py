@@ -463,7 +463,7 @@ def test_every_raise_call_works_in_a_folder_of_its_own(monkeypatch):
     """
     import hawk.raising as raising
 
-    real = raising.backends.serving
+    real = raising.backends.host
     seen = []
 
     class Watched:
@@ -474,9 +474,7 @@ def test_every_raise_call_works_in_a_folder_of_its_own(monkeypatch):
             seen.append((asked["out"], pathlib.Path(asked["out"]).is_dir()))
             return self._aerie.raise_kernels(asked)
 
-    monkeypatch.setattr(
-        raising.backends, "serving", lambda target: Watched(real(target))
-    )
+    monkeypatch.setattr(raising.backends, "host", lambda: Watched(real()))
     for _ in range(2):
         _raised("scaled")
     (first, first_there), (second, second_there) = seen

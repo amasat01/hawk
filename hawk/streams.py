@@ -88,8 +88,8 @@ def _door_of_device(device: str) -> Any:
     # plans imports the runtime, which calls apply: the import is made here to break that cycle.
     from . import plans
 
-    served, ordinal = plans._device_target(device, "hawk.Stream")
-    return through_door(_place.open_door, served.id, ordinal)
+    target, ordinal = plans._device_target(device, "hawk.Stream")
+    return through_door(_place.open_door, target, ordinal)
 
 
 def _raw_handle(theirs: Any) -> int:

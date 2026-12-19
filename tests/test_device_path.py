@@ -18,6 +18,7 @@ import pytest
 import hawk
 from hawk import HawkError, Mutable, Param, Scalar
 from hawk import _place as place
+from hawk import backends
 from hawk.targets import TARGETS, runs_here
 
 N = 16
@@ -143,7 +144,8 @@ def test_deploy_for_a_stated_device_target_carries_the_librarys_reason_unchanged
 
 def test_deploy_without_targets_builds_the_targets_that_run_here(cache_dir):
     plan = hawk.deploy(axpb, cache_dir=cache_dir)
-    assert plan._deployed.settings["targets"] == tuple(t for t, row in TARGETS.items() if not row.makes_source and runs_here(t)[0])
+    alone = {row["target"] for row in backends.plan(tuple(TARGETS))["alone"]}
+    assert plan._deployed.settings["targets"] == tuple(t for t in TARGETS if t not in alone and runs_here(t)[0])
 
 
 @pytest.mark.skipif(not _no_device_runs_here(), reason="a device runs here")
@@ -153,10 +155,24 @@ def test_asarray_onto_a_device_that_does_not_run_here_carries_the_reason():
         hawk.asarray(np.arange(3.0), device=f"{device}:0")
 
 
-@pytest.mark.parametrize("device", ["", "host:0", "nowhere:0", "cuda:x"])
-def test_asarray_names_the_form_of_a_device(device):
-    with pytest.raises(HawkError, match="is not '<target>:<ordinal>' of a device target"):
+@pytest.mark.parametrize(
+    "device, refused_by",
+    [("host:0", "serving: "), ("nowhere:0", "serving: "), ("cuda:x", "serving: "), ("embeddedc", "")],
+)
+def test_asarray_names_the_form_of_a_device(device, refused_by):
+    """The binding reads the place and its refusal is passed on as it arrives, its entry's name first: an ordinal on a target no
+    device enters, an unserved target, an ordinal that is no number. A target the binding states no ordinal for is no device
+    place, which hawk says in the same words."""
+    with pytest.raises(
+        HawkError, match=rf"hawk.asarray: {refused_by}the place '{device}' is not '<target>:<ordinal>' of a device target"
+    ):
         hawk.asarray(np.arange(3.0), device=device)
+
+
+@pytest.mark.parametrize("device", ["cuda:1", "cuda"])
+def test_a_device_place_is_read_by_the_binding_with_its_ordinal(device):
+    backend, target, ordinal = backends.place(device)
+    assert (backend.name, target, ordinal) == ("cuda", "cuda", int(device.partition(":")[2] or 0))
 
 
 class _Viewable:

@@ -59,7 +59,7 @@ def test_an_unknown_dtype_is_refused_by_name():
 def test_a_device_that_is_no_target_is_refused_by_name():
     with pytest.raises(
         HawkError,
-        match=r"hawk.zeros: device='nowhere:0' is not '<target>:<ordinal>' of a device target",
+        match=r"hawk.zeros: serving: the place 'nowhere:0' is not '<target>:<ordinal>' of a device target \(cuda\)",
     ):
         hawk.zeros(3, device="nowhere:0")
 
@@ -125,7 +125,7 @@ def test_a_host_only_context_refuses_pinned_memory_by_the_librarys_reason():
 def test_a_pinned_array_of_a_device_that_is_no_target_is_refused_by_name():
     with pytest.raises(
         HawkError,
-        match=r"hawk.pinned: device='nowhere:0' is not '<target>:<ordinal>' of a device target",
+        match=r"hawk.pinned: serving: the place 'nowhere:0' is not '<target>:<ordinal>' of a device target \(cuda\)",
     ):
         hawk.pinned(3, device="nowhere:0")
 

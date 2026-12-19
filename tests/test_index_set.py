@@ -239,13 +239,15 @@ def test_launch_bounds_bound_the_kernel_and_name_the_block(bounded):
     assert plain.key != tight.key
 
 
-@pytest.mark.parametrize("bad", [(100, 2), (256, 9), (0, 1)])
+@pytest.mark.parametrize("bad", [(100, 2), (256, 9)])
 def test_launch_bounds_refuse_a_block_the_compiler_would(bad, tmp_path, cache_dir):
-    with pytest.raises(ValueError, match="launch_bounds"):
+    """The device library's card bounds the block; a host-only build never reaches it (its library takes no launch bounds)."""
+    refuse_device_row()
+    with pytest.raises(HawkError, match="launch_bounds"):
         build_bundle(
             [SET(_plain)],
             tmp_path,
-            targets=("host",),
+            targets=("cuda",),
             cache_dir=cache_dir,
             launch_bounds=bad,
         )

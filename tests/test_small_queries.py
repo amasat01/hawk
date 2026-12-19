@@ -12,6 +12,7 @@ import pytest
 import hawk
 from hawk import HawkError, Mutable, Param, Scalar, Terminated
 from hawk import plans as plans_module
+from hawk.targets import TARGETS
 
 PROPS = dict(
     name="Test Device",
@@ -46,7 +47,7 @@ class _Door:
 def test_device_props_hands_over_exactly_what_the_door_states_as_a_read_only_mapping(
     monkeypatch,
 ):
-    served = next(t.id for t in plans_module.TARGETS.values() if t.entry == "device")
+    served = next(t.id for t in TARGETS.values() if t.entry == "device")
     monkeypatch.setattr(
         plans_module._place, "open_door", lambda target, ordinal: _Door()
     )
@@ -66,7 +67,7 @@ def test_device_props_keeps_the_members_of_a_backend_that_states_other_keys(
         def device_props(self, ordinal):
             return dict(stated)
 
-    served = next(t.id for t in plans_module.TARGETS.values() if t.entry == "device")
+    served = next(t.id for t in TARGETS.values() if t.entry == "device")
     monkeypatch.setattr(
         plans_module._place, "open_door", lambda target, ordinal: Door()
     )
@@ -76,7 +77,7 @@ def test_device_props_keeps_the_members_of_a_backend_that_states_other_keys(
 def test_device_props_refuses_a_device_that_is_not_a_served_device_target_by_name():
     with pytest.raises(
         HawkError,
-        match=r"hawk.device_props: device='nowhere:0' is not '<target>:<ordinal>' of a device target",
+        match=r"hawk.device_props: serving: the place 'nowhere:0' is not '<target>:<ordinal>' of a device target \(cuda\)",
     ):
         hawk.device_props("nowhere:0")
 

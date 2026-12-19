@@ -34,7 +34,7 @@ from . import _broadcast, _ir, _place, graph_builder, backends
 from ._bind_checks import expand_records
 from .errors import HawkError
 from .runtime import BoundPlan, LoadedKernel, load, through_door
-from .targets import TARGETS, runs_here
+from .targets import DEFAULT_TARGETS, runs_here
 from .trace.kernel import Kernel, resolve_dispatch
 
 __all__ = ["DeviceKernel", "HostSerial", "HostTeam", "BufferRefused", "Partition", "Plan", "Requirements", "asarray", "banded_pack", "banded_unpack", "deploy", "device_props", "empty", "host_threads", "import_buffer", "pinned", "plan",
@@ -517,14 +517,16 @@ def _targets_here(targets) -> tuple:
     """The target ids to build and run: every target whose backend says it runs here when ``targets`` is ``None``, else exactly
     the stated ones. A backend that does not run here is refused with its own reason, which is carried as it states it."""
     if targets is None:
-        states = {target: runs_here(target) for target, row in TARGETS.items() if not row.makes_source}
+        states = {target: runs_here(target) for target in DEFAULT_TARGETS}
         ids = tuple(target for target, (runs, _why) in states.items() if runs)
         if not ids:
             raise HawkError("no installed backend runs here: " + "; ".join(f"{t}: {why}" for t, (_runs, why) in states.items()))
         return ids
     ids = tuple(backends.target_id(t) for t in ([targets] if isinstance(targets, str) else targets))
+    plan = backends.plan(ids)
+    alone = {row["target"] for row in plan["alone"] + ([] if plan["stored"] else plan["steps"])}
     for target in ids:
-        if TARGETS[target].makes_source:
+        if target in alone:
             raise HawkError(f"target {target!r} writes source for a build of your own: build it with hawk.build or hawk.embedded.export, "
                             "a deploy runs what a library holds")
         runs, why = runs_here(target)
@@ -565,13 +567,15 @@ def to_numpy(x):
 
 
 def _device_target(device: str, where: str) -> tuple:
-    """``(target, ordinal)`` of ``device``, ``"<target>:<ordinal>"`` of a device target the backends serve, or a refusal by name."""
-    target, _, ordinal = device.partition(":")
-    served = TARGETS.get(target)
-    if served is None or served.entry != "device" or not (ordinal or "0").isdigit():
-        raise HawkError(f"{where}: device={device!r} is not '<target>:<ordinal>' of a device target "
-                        f"({', '.join(t.id for t in TARGETS.values() if t.entry == "device") or 'none is served'})")
-    return served, int(ordinal or 0)
+    """``(target id, ordinal)`` of the device place ``device`` (``"<target>:<ordinal>"``, or a device target's id for its first
+    device) as the binding reads it, or the binding's refusal by name. A target the binding states no ordinal for is no device."""
+    try:
+        _backend, target, ordinal = backends.place(device)
+    except HawkError as refusal:
+        raise HawkError(f"{where}: {refusal}") from None
+    if ordinal is None:
+        raise HawkError(f"{where}: the place {device!r} is not '<target>:<ordinal>' of a device target")
+    return target, ordinal
 
 
 def device_props(device: str) -> Mapping:
@@ -579,8 +583,8 @@ def device_props(device: str) -> Mapping:
     device library's door states them: a read-only mapping of exactly the members the door answers (the raw properties and the
     peaks and ridge points the library derives from them), whatever the library names them. hawk adds, renames and computes
     nothing. A device the library does not see is refused by its reason."""
-    served, ordinal = _device_target(device, "hawk.device_props")
-    door = through_door(_place.open_door, served.id, ordinal)
+    target, ordinal = _device_target(device, "hawk.device_props")
+    door = through_door(_place.open_door, target, ordinal)
     return MappingProxyType(through_door(door.device_props, ordinal))
 
 
@@ -609,13 +613,13 @@ def asarray(x, device: str | None = None):
 
     if device is None:
         return _host_array(x)
-    served, ordinal = _device_target(device, "hawk.asarray")
+    target, ordinal = _device_target(device, "hawk.asarray")
     here = _place.device_of(x)
     if here not in (None, _place.HOST):
-        if through_door(_place.door_of, here) is through_door(_place.open_door, served.id, ordinal):
+        if through_door(_place.door_of, here) is through_door(_place.open_door, target, ordinal):
             return x
         raise HawkError(f"hawk.asarray: the array is on the DLPack device {here}, not on {device!r}")
-    return through_door(_place.to_device, np.asarray(x), served.id, ordinal)
+    return through_door(_place.to_device, np.asarray(x), target, ordinal)
 
 
 def _dtype_word(dtype) -> str:
@@ -634,8 +638,8 @@ def zeros(shape, dtype: str = "float64", device: str | None = None):
     if device is None:
         maker = _place.Maker.at(_place.HOST)
     else:
-        served, ordinal = _device_target(device, "hawk.zeros")
-        maker = through_door(_place.maker_of, served.id, ordinal)
+        target, ordinal = _device_target(device, "hawk.zeros")
+        maker = through_door(_place.maker_of, target, ordinal)
     return through_door(maker.zeros, shape, _dtype_word(dtype))
 
 
@@ -654,8 +658,8 @@ def pinned(shape, dtype: str = "float64", device: str | None = None):
     if device is None:
         return zeros(shape, dtype)
     shape = (shape,) if isinstance(shape, int) else tuple(shape)
-    served, ordinal = _device_target(device, "hawk.pinned")
-    return through_door(through_door(_place.maker_of, served.id, ordinal).pinned, shape, _dtype_word(dtype))
+    target, ordinal = _device_target(device, "hawk.pinned")
+    return through_door(through_door(_place.maker_of, target, ordinal).pinned, shape, _dtype_word(dtype))
 
 
 class BufferRefused(HawkError):
@@ -685,7 +689,7 @@ class Requirements:
         """Refuse a dtype word or a device that is none, by name, before any buffer is looked at."""
         if self.dtype is not None:
             _place.dlpack_dtype(self.dtype)
-        if self.device not in (None, backends.host_id()):
+        if self.device is not None and self.device not in backends.host().targets:
             _device_target(self.device, "hawk.Requirements")
 
 
@@ -747,10 +751,10 @@ def _row_major(shape: tuple, strides: tuple) -> bool:
 
 def _is_at(device: str, where: tuple) -> bool:
     """Whether memory on the DLPack device ``where`` is the memory ``device`` (``"host"`` or ``"<target>:<ordinal>"``) names."""
-    if device == backends.host_id():
+    if device in backends.host().targets:
         return where == _place.HOST
-    served, ordinal = _device_target(device, "hawk.Requirements")
-    return where != _place.HOST and through_door(_place.door_of, where) is through_door(_place.open_door, served.id, ordinal)
+    target, ordinal = _device_target(device, "hawk.Requirements")
+    return where != _place.HOST and through_door(_place.door_of, where) is through_door(_place.open_door, target, ordinal)
 
 
 def _host_array(x):

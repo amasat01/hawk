@@ -106,16 +106,6 @@ def _reads_map(kind) -> bool:
     )
 
 
-def _has_device(targets) -> bool:
-    """Whether any target is entered on a device."""
-    return any(TARGETS[t].entry == "device" for t in targets)
-
-
-def _device_only(targets) -> bool:
-    """Whether every target is entered on a device."""
-    return all(TARGETS[t].entry == "device" for t in targets)
-
-
 def default_cache_dir() -> Path:
     """The folder the backends store built units under: ``$HAWK_CACHE_DIR``, else ``$XDG_CACHE_HOME/hawk``, else ``~/.cache/hawk``."""
     override = os.environ.get("HAWK_CACHE_DIR")
@@ -291,14 +281,6 @@ def _resolved_settings(
         ("wide_form", wide_form),
     ):
         refuse_choice(key, value)
-    if wide_form == "team" and not _device_only(targets):
-        raise HawkError(
-            "wide_form='team' (a warp per lane) is built for device targets only; use 'auto' for any other target"
-        )
-    if launch_bounds is not None and not _has_device(targets):
-        raise ValueError(
-            f"launch_bounds={launch_bounds!r}: launch bounds are a device setting, refused on a build with no device target"
-        )
     return _check_settings(
         replace(
             given,
@@ -358,18 +340,6 @@ class _Job:
     bases: list
     cfg: object
     root: Path
-
-
-def _source_plan(plan: dict) -> dict:
-    """The plan of a build of targets built alone, each of them a step that follows none: the lowering and the merge walk it as
-    they walk any plan. A build that mixes them with targets that are linked is refused by name."""
-    if plan["steps"]:
-        raise HawkError(
-            f"{plan['alone'][0]['target']!r} is built alone, as source, and cannot be asked for with "
-            f"{plan['steps'][0]['target']!r}, which is linked"
-        )
-    steps = [{**row, "companions": [], "follows": None} for row in plan["alone"]]
-    return {**plan, "steps": steps, "alone": [], "linker": steps[0]["aerie"]}
 
 
 def _machines(targets, options, opt_level: str, root: Path) -> dict:
@@ -463,20 +433,18 @@ def _job(
     root: Path,
     exports_block: bool,
     tools_needed: bool,
-    source: bool = False,
 ) -> _Job:
-    """The :class:`_Job` of a build; every refusal that needs no lowering is made here. ``source`` is a build of targets the plan
-    states alone: each is then lowered and merged as a step of its own."""
+    """The :class:`_Job` of a build; every refusal that needs no lowering is made here. The plan states the steps, a build of
+    targets built alone as source among them: a target built alone beside a linked one is refused by name."""
     explicit = kind is not None
     kind = _resolve_bundle_kind(names, kernels, kind)
     kinds = [_member_kind(k, kind, explicit) for k in kernels]
     plan = backends.plan(targets)
-    if plan["alone"] and not source:
+    if plan["alone"]:
         raise HawkError(
-            f"{plan['alone'][0]['target']!r} is built alone, as source, and a build of it is not published as a stored build"
+            f"{plan['alone'][0]['target']!r} is built alone, as source, and cannot be asked for with "
+            f"{plan['steps'][0]['target']!r}, which is linked"
         )
-    if source:
-        plan = _source_plan(plan)
     machines = _machines(targets, options, opt_level, root)
     if tools_needed:
         _require_tools(machines)
@@ -634,13 +602,12 @@ def _setup(
     reverse,
     refine,
     tools_needed: bool = True,
-    source: bool = False,
     untagged: bool = False,
 ) -> _Job:
-    """The :class:`_Job` of a build, with every refusal that needs no backend; ``untagged`` kernels state no derivative tag."""
+    """The :class:`_Job` of a build, with every refusal that needs no backend; ``untagged`` kernels state no derivative tag. The
+    targets were refused by the caller when no backend serves one."""
     options = _user_options(options)
     ids = targets
-    _refuse_targets(names[0] if names else "", ids)
     _refuse_segmented_position(kernels, names)
     if not kernels:
         raise HawkError("no kernel to build: a bundle holds at least one")
@@ -658,12 +625,11 @@ def _setup(
         recordings=_recordings(kernels, record, reverse, refine),
         # a source unit has no stored build to name a primal's unit in, so it states no derivative tag
         derivatives=[None] * len(kernels)
-        if source or untagged
+        if untagged or not backends.plan(ids)["stored"]
         else _per_kernel_derivative(kernels, names, derivative),
         root=root,
         exports_block=False,
         tools_needed=tools_needed,
-        source=source,
     )
 
 
@@ -781,6 +747,14 @@ def _bundle(
         and not derivative
     )
     ids = _target_ids(targets)
+    # a target nobody serves is refused before the plan is asked, with where the search looked
+    _refuse_targets(names[0] if names else "", ids)
+    plan = backends.plan(ids)
+    if plan["alone"] or not plan["stored"]:
+        raise HawkError(
+            f"{(plan['alone'] or plan['steps'])[0]['target']!r} is built alone, as source, and a build of it is not published "
+            "as a stored build"
+        )
     cfg = _resolved_settings(
         settings,
         ids,
@@ -848,6 +822,13 @@ def build_source(
     Nothing is linked or published: a source target has no library. Returns the :class:`SourceUnit` of each unit, in run order (a
     kernel that reads a value reduced over samples runs as several)."""
     ids = _target_ids(targets)
+    # a target nobody serves is refused before the plan is asked, with where the search looked
+    _refuse_targets(name or kernel.name, ids)
+    plan = backends.plan(ids)
+    if plan["stored"] and not plan["alone"]:
+        raise HawkError(
+            f"{ids[0]!r} is linked into a library and published as a stored build: build it with hawk.build"
+        )
     job = _setup(
         [kernel],
         mode=mode,
@@ -863,7 +844,6 @@ def build_source(
         record=None,
         reverse=False,
         refine=False,
-        source=True,
     )
     answers = _lower_all(job)
     calls = [call for answer in answers for call in answer["builds"]]
@@ -970,7 +950,6 @@ def _lowered_units(
         root=default_cache_dir(),
         exports_block=exports_block,
         tools_needed=False,
-        source=bool(backends.plan(ids)["alone"]),
     )
     return job, _lower_all(job)
 

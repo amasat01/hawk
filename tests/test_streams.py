@@ -69,7 +69,7 @@ def test_a_device_this_machine_does_not_run_is_refused_by_name():
 
 def test_a_device_text_that_names_no_device_target_is_refused_by_name():
     with pytest.raises(
-        HawkError, match=r"device='nowhere:0' is not '<target>:<ordinal>'"
+        HawkError, match=r"the place 'nowhere:0' is not '<target>:<ordinal>'"
     ):
         hawk.Stream(device="nowhere:0")
 

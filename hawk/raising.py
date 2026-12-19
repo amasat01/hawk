@@ -133,7 +133,7 @@ def _raise(
             f"raise_kernel: the request is a response file path or a mapping, not {type(request).__name__}"
         )
     asked["kernels"] = [name]
-    backend = backends.serving(backends.host_id() if target is None else target)
+    backend = backends.host() if target is None else backends.serving(target)
     work = default_cache_dir() / "raise"
     work.mkdir(parents=True, exist_ok=True)
     # The library builds and runs a program in the folder it is given, so every call gets a folder of its own: two
@@ -193,7 +193,7 @@ def write_kernel(
     sinks = tuple(kernel if isinstance(kernel, Derived) else kernel.sinks)
     if not named.isidentifier():
         raise HawkError(f"write_kernel: {named!r} is not a C++ identifier; pass name=")
-    backend = backends.serving(backends.host_id() if target is None else target)
+    backend = backends.host() if target is None else backends.serving(target)
     found = correction_slots(
         getattr(kernel, "planes", None) or {}, kernel.companions, sinks
     )

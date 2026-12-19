@@ -83,7 +83,7 @@ def test_the_key_changes_when_the_opt_level_changes():
 
 
 def test_the_key_changes_when_the_targets_change():
-    served = tuple(t for t in TARGETS if not backends.plan((t,))["alone"])
+    served = tuple(t for t in TARGETS if backends.plan((t,))["stored"])
     if len(served) < 2:
         pytest.skip("one served target: nothing to compare")
     one = make_axpb()

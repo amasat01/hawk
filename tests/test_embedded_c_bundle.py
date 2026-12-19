@@ -61,6 +61,36 @@ def test_a_source_build_asked_for_the_c_target_beside_host_is_refused_by_name_an
     assert _names(tmp_path) == []
 
 
+def test_the_plan_of_a_source_build_states_its_steps_and_linker_and_no_stored_build():
+    assert hawk.backends.plan(("embeddedc",)) == {
+        "steps": [
+            {
+                "target": "embeddedc",
+                "aerie": "embedded_c",
+                "companions": [],
+                "follows": None,
+            }
+        ],
+        "linker": "embedded_c",
+        "loads": None,
+        "alone": [],
+        "stored": False,
+    }
+    assert hawk.backends.plan(("host",))["stored"] is True
+
+
+def test_a_source_build_asked_for_a_linked_target_is_refused_by_name(
+    tmp_path, cache_dir
+):
+    from hawk.artifact import build_source
+
+    with pytest.raises(
+        HawkError,
+        match="'host' is linked into a library and published as a stored build",
+    ):
+        build_source(K.drag, tmp_path, targets=("host",), cache_dir=cache_dir)
+
+
 def test_a_second_export_of_the_same_unit_runs_no_compiler(tmp_path, cache_dir):
     export(K.drag, tmp_path / "first", cache_dir=cache_dir)
     before = hawk.artifact.cache_stats(cache_dir)["embedded_c"]

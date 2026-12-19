@@ -340,7 +340,8 @@ def test_the_tangent_of_a_minimum_is_the_tangent_of_the_lane_holding_it(bundle):
 
 def test_the_tangent_of_a_maximum_is_the_tangent_of_the_lane_holding_it(bundle):
     """Oracle: ``2 x dx`` of ``numpy.argmax`` of the squares per slice of 8, and a central difference (distinct squares)."""
-    x = (RNG.permutation(16).astype(float) - 5.5) * np.where(
+    # magnitudes 0.5 .. 15.5, each once: a sign flip never makes two squares equal
+    x = (RNG.permutation(16).astype(float) + 0.5) * np.where(
         RNG.random(16) < 0.5, 1.0, -1.0
     )
     dx = RNG.normal(size=16)

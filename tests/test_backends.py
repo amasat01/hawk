@@ -84,9 +84,24 @@ def test_a_manifest_missing_a_member_is_refused_naming_it(tmp_path, searched, dr
 def test_the_targets_table_is_what_the_found_backends_serve(tmp_path, searched):
     searched(write_aerie(tmp_path / "cuda", "cuda", {"cuda": DEVICE_ROW}), write_aerie(tmp_path / "cpu", "cpu", {"host": HOST_ROW}))
     assert list(TARGETS) == ["cuda", "host"]
-    assert TARGETS["cuda"].entry == "device" and TARGETS["cuda"].cut == "leads" and TARGETS["host"].host_entry
-    assert backends.host_id() == "host"
+    assert TARGETS["cuda"].entry == "device" and TARGETS["cuda"].cut == "leads" and TARGETS["host"].entry == "host"
+    assert backends.host().name == "cpu"
     assert "tpu" not in TARGETS
+
+
+def test_the_host_backend_is_the_library_the_roster_names_and_none_is_refused_by_name(tmp_path, searched):
+    searched(write_aerie(tmp_path / "cuda", "cuda", {"cuda": DEVICE_ROW}), write_aerie(tmp_path / "cpu", "cpu", {"host": HOST_ROW}))
+    assert backends.host() is backends.found()[backends._roster()[1]["host"]]
+    searched(write_aerie(tmp_path / "alone", "alone", {"cuda": DEVICE_ROW}))
+    with pytest.raises(HawkError, match="the one backend a runtime enters by symbol: 0 are served"):
+        backends.host()
+
+
+def test_two_libraries_that_enter_host_memory_are_refused_by_the_roster_naming_both(tmp_path, searched):
+    second = {**HOST_ROW, "request": "hostb"}
+    searched(write_aerie(tmp_path / "a", "a", {"host": HOST_ROW}), write_aerie(tmp_path / "b", "b", {"hostb": second}))
+    with pytest.raises(HawkError, match="two libraries enter host memory: a and b; remove one from the search path"):
+        backends.host()
 
 
 def test_a_machine_with_no_tools_is_stated_and_only_a_build_raises_toolchain_absent(tmp_path, searched, monkeypatch):
