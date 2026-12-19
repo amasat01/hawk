@@ -718,9 +718,9 @@ def _argmax_consumer_branches(x):
     return [x * 1.0, x * 2.0, x * 3.0, x * 4.0]
 
 
-# a plane a kernel WROTE (``Mutable[Index]``, 64-bit) is read back as ``Index[np.int64]``
+# a plane a kernel WROTE (``Mutable[Index]``, the stated 32-bit width) is read back as ``Index[np.int32]``
 @hawk.kernel
-def argmax_consumer(x: hawk.Scalar, kind: hawk.Index[np.int64], y: hawk.Mutable[hawk.Scalar]):
+def argmax_consumer(x: hawk.Scalar, kind: hawk.Index[np.int32], y: hawk.Mutable[hawk.Scalar]):
     y = M.dispatch(M.index(M.real(kind), 4), _argmax_consumer_branches(x), strategy="switch")
 
 
@@ -752,7 +752,7 @@ def test_a_kernel_written_kind_plane_is_consumed_in_the_same_captured_graph(
 
     sc_r = sidecar_of(bundle, "argmax_router")
     sc_c = sidecar_of(bundle, "argmax_consumer")
-    kind_host = np.zeros(n, dtype=np.int64)
+    kind_host = np.zeros(n, dtype=np.int32)
     RT.run(RT.load(bundle.directory, "argmax_router", sc_r), base=0, count=n,
            n_samples=n, logits=logits, kind=kind_host)
     assert np.array_equal(kind_host, want)
@@ -761,7 +761,7 @@ def test_a_kernel_written_kind_plane_is_consumed_in_the_same_captured_graph(
     router = hawk.plan(hawk.load(bundle.directory, "argmax_router"), hawk.DeviceKernel, npartitions=1)
     consumer = hawk.plan(hawk.load(bundle.directory, "argmax_consumer"), hawk.DeviceKernel, npartitions=1)
     logits_dev = cp.asarray(logits)
-    kind_dev = cp.zeros(n, dtype=np.int64)
+    kind_dev = cp.zeros(n, dtype=np.int32)
     x = np.arange(n, dtype=np.float64)
     x_dev = cp.asarray(x)
     y_dev = cp.zeros(n, dtype=np.float64)

@@ -437,7 +437,7 @@ def test_a_vector_read_from_a_plane_with_two_axes_equals_numpy_on_the_device(tmp
     from hawk.artifact import build_bundle
 
     lanes = 40
-    where = np.array([_draw(FIELD.shape[1:], edge) for _ in range(lanes)], dtype=np.int64)
+    where = np.array([_draw(FIELD.shape[1:], edge) for _ in range(lanes)], dtype=np.int32)
     bundle = build_bundle([hawk.Kernel(f"read_{edge}", _vector_read(edge))], tmp_path, targets=("cuda", "host"),
                           cache_dir=cache_dir)
     out = cp.zeros((3, lanes))
@@ -484,7 +484,7 @@ def test_a_zero_edge_read_of_another_lanes_vector_equals_numpy_on_the_device(tmp
     read = _ir.make_node("At", VALUE, [plane, i], edge="zero")
     sinks = (_ir.make_node("Assign", VALUE, [read], name="y"),)
     table = RNG.normal(size=(3, 13))
-    where = np.arange(-3, 10, dtype=np.int64)
+    where = np.arange(-3, 10, dtype=np.int32)
     out = _read_on_the_card(tmp_path, cache_dir, hawk.Kernel("zero_flat", sinks), p=table, i0=where,
                             y=np.zeros((3, len(where))))
     want = np.array([table[:, w] if 0 <= w < 13 else np.zeros(3) for w in where]).T
@@ -500,7 +500,7 @@ def test_a_flat_lookup_of_vectors_is_read_at_a_traced_index_on_the_device_under_
     (i,) = _index_leaves(1)
     read = _ir.make_node("At", VALUE, [plane, i], edge=edge)
     sinks = (_ir.make_node("Assign", VALUE, [read], name="y"),)
-    where = np.array([_draw((9,), edge)[0] for _ in range(30)], dtype=np.int64)
+    where = np.array([_draw((9,), edge)[0] for _ in range(30)], dtype=np.int32)
     out = _read_on_the_card(tmp_path, cache_dir, hawk.Kernel(f"flat_{edge}", sinks), p=table, i0=where,
                             y=np.zeros((3, len(where))))
     for lane, w in enumerate(where):
