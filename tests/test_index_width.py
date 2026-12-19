@@ -11,10 +11,11 @@ garbage, no crash. HAWK therefore emits the role at ``EAGLE_ABI_INDEX_T``, and t
 rows pin that spelling AND the width it resolves to, at the default and under
 ``-DRAPTOR_ADDRESS_BITS=64``, the build of a kernel stating ``index_width=64``.
 
-**The width is the build's, not the text's.** ``EAGLE_ABI_INDEX_T`` is the address type
-of the integer contract header, which both libraries include themselves, so the emitted
-text is the same at both widths and the artifact's exported ``eagle_layout_sizes[3]``
-(``sizeof(EAGLE_ABI_INDEX_T)``) is read back to measure it.
+**The role's spelling is the build's.** ``EAGLE_ABI_INDEX_T`` is the address type
+of the integer contract header, which both libraries include themselves, so the role's
+parameter is spelled the same at both widths and the artifact's exported
+``eagle_layout_sizes[3]`` (``sizeof(EAGLE_ABI_INDEX_T)``) is read back to measure it;
+the body reads the sample count at the kernel's stated width.
 """
 
 from __future__ import annotations
@@ -24,7 +25,6 @@ import ctypes
 import _deployable as D
 import numpy as np
 import pytest
-from _device_file import device_artifact
 from conftest import refuse_device_row
 
 import hawk
@@ -58,7 +58,7 @@ def wide_bundle(tmp_path_factory, cache_dir):
 
 
 @pytest.mark.gpu
-def test_the_exported_width_follows_the_stated_index_width(built, wide_bundle):
+def test_the_exported_width_follows_the_stated_index_width(built, wide_bundle, tmp_path):
     """The observation: the artifact reports its OWN index width, and it is
     the compile's, not a hand-written number."""
     import cupy as cp
@@ -71,7 +71,14 @@ def test_the_exported_width_follows_the_stated_index_width(built, wide_bundle):
         "under -DRAPTOR_ADDRESS_BITS=64 the exported "
         f"eagle_layout_sizes[{IDX_FIELD}] must report 8; got {wide}"
     )
-    module = cp.RawModule(path=str(device_artifact(wide_bundle.directory, "fraction")))
+    # the device image the published record's library holds for the unit, in the format the record states
+    library = ctypes.CDLL(str(wide_bundle.library))
+    size = ctypes.c_uint64.in_dll(library, "fraction__image_size").value
+    image = ctypes.string_at(ctypes.addressof(ctypes.c_char.in_dll(library, "fraction__image")), size)
+    fmt = wide_bundle.artifacts[0].description["targets"]["cuda"]["format"]
+    path = tmp_path / f"fraction.{fmt}"
+    path.write_bytes(image)
+    module = cp.RawModule(path=str(path))
     module.get_function("fraction_device")
     sizes = [
         int(v)
@@ -281,15 +288,18 @@ def test_the_nsamples_role_is_spelled_at_the_abi_index_width(built):
 
 
 def test_the_role_width_tracks_the_stated_width_not_a_literal(built, wide_bundle):
-    """The SAME emitted spelling under both builds; only the macro moved. That
-    is what makes the width a property of the build rather than of the emitter
-    (and the exported field above is the measurement)."""
+    """The role's parameter keeps the macro's spelling under both builds, and the body reads the sample count at
+    the kernel's stated width (int32 at the default, int64 under ``index_width=64``): the two texts differ in that
+    one read and nowhere else (the exported field above is the measurement)."""
     refuse_device_row()
     narrow = (built["fraction"].directory / "fraction.cu").read_text()
     wide = (wide_bundle.directory / "fraction.cu").read_text()
     assert "EAGLE_ABI_INDEX_T p_nsm_n_samples" in narrow
     assert "EAGLE_ABI_INDEX_T p_nsm_n_samples" in wide
-    assert narrow == wide, "the DEFINE is a compile flag, never an emitter branch"
+    read32, read64 = (f"static_cast<std::int{bits}_t>(nsm_n_samples)" for bits in (32, 64))
+    assert read32 in narrow and read64 not in narrow, narrow
+    assert read64 in wide and read32 not in wide, wide
+    assert narrow.replace(read32, read64) == wide, "the stated width moves the sample count's read only"
     assert (
         _layout(built["fraction"].library)[IDX_FIELD]
         != _layout(wide_bundle.library)[IDX_FIELD]
