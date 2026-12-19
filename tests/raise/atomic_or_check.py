@@ -30,5 +30,5 @@ if __name__ == "__main__":
     held = RNG.integers(0, 2**31 - 1, SLOTS, dtype=np.int32)
     want = held.copy()
     np.bitwise_or.at(want, slot, bits)
-    common.raised(out, "atomicOr")(slot, bits, held)
+    hawk.deploy(common.raised(out, "atomicOr"), targets=("host",))(slot, bits, held)
     print(f"atomicOr: {'equal to' if np.array_equal(held, want) else 'DIFFERENT from'} the reference")

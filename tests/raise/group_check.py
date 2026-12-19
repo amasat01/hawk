@@ -127,38 +127,38 @@ def values_checks() -> list[str]:
     x = RNG.normal(size=LANES)
     rows = blocks(x, 8)
 
-    got = np.asarray(raised("groupTotal")(x))
+    got = np.asarray(hawk.deploy(raised("groupTotal"), targets=("host",))(x))
     want = np.repeat(rows.sum(axis=1), 8)
     lines.append(summed("groupTotal", got, want, np.abs(rows).sum(axis=1)))
 
-    got = np.asarray(raised("groupRunning")(x))
+    got = np.asarray(hawk.deploy(raised("groupRunning"), targets=("host",))(x))
     want = np.cumsum(rows, axis=1).ravel()
     lines.append(summed("groupRunning", got, want, np.abs(rows).sum(axis=1)))
 
-    got = np.asarray(raised("groupBefore")(x))
+    got = np.asarray(hawk.deploy(raised("groupBefore"), targets=("host",))(x))
     want = (np.cumsum(rows, axis=1) - rows).ravel()
     lines.append(summed("groupBefore", got, want, np.abs(rows).sum(axis=1)))
 
-    got = np.asarray(raised("groupRing")(x))
+    got = np.asarray(hawk.deploy(raised("groupRing"), targets=("host",))(x))
     want = np.roll(rows, -1, axis=1).ravel()
     lines.append(ulp.verdict("groupRing", got, want, 1))
 
     vectors = RNG.normal(size=(LANES, 3))
-    got = np.asarray(raised("groupVectorTotal")(p=np.ascontiguousarray(vectors.T)))
+    got = np.asarray(hawk.deploy(raised("groupVectorTotal"), targets=("host",))(p=np.ascontiguousarray(vectors.T)))
     members = vectors.reshape(-1, 8, 3)
     want = np.repeat(np.linalg.norm(members.sum(axis=1), axis=1), 8)
     lines.append(summed("groupVectorTotal", got, want, np.abs(members).sum(axis=(1, 2))))
 
     grid_x = RNG.uniform(0.0, 1.0, size=(3, 4))
     y = np.zeros_like(grid_x)
-    raised("groupRows")(x=grid_x, y=y)
+    hawk.deploy(raised("groupRows"), targets=("host",))(x=grid_x, y=y)
     peak = grid_x.max(axis=1, keepdims=True)
     want = np.broadcast_to(np.where((grid_x > 0.5).any(axis=1, keepdims=True), peak, 0.0), grid_x.shape)
     lines.append(ulp.verdict("groupRows", y.ravel(), want.ravel(), 1))
 
     cell = RNG.permutation(np.arange(40) % 4).astype(np.int32)
     place, count = np.zeros(40, dtype=np.int32), np.zeros(40, dtype=np.int32)
-    raised("groupKeyed")(cell=cell, place=place, count=count)
+    hawk.deploy(raised("groupKeyed"), targets=("host",))(cell=cell, place=place, count=count)
     want_place, want_count = np.zeros(40, dtype=np.int64), np.zeros(40, dtype=np.int64)
     for key in range(4):
         lane = np.flatnonzero(cell == key)

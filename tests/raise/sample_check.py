@@ -84,9 +84,9 @@ def values_checks() -> list[str]:
     """The built unit on the positions, against NumPy."""
     position, table = positions(), RNG.normal(size=LENGTH)
     outputs = [np.zeros_like(position) for _ in range(4)]
-    common.raised(out, "tableSample")(position, table, *outputs)   # planes written are the arrays given
+    hawk.deploy(common.raised(out, "tableSample"), targets=("host",))(position, table, *outputs)   # planes written are the arrays given
     rise = np.zeros_like(position)
-    common.raised(out, "tableRise")(position, table, rise)
+    hawk.deploy(common.raised(out, "tableRise"), targets=("host",))(position, table, rise)
     return lines(outputs, position, table, out) + [rise_line("tableRise", rise, position, table)]
 
 

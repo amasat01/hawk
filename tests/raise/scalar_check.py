@@ -75,7 +75,7 @@ TWINS = {k.name: k for k in (mathUnary, mathRounding, mathBinary, mathFlags)}
 
 def run(name: str, *arguments):
     """The built unit of a raised kernel on the arguments."""
-    return np.asarray(common.raised(out, name)(*arguments))
+    return np.asarray(hawk.deploy(common.raised(out, name), targets=("host",))(*arguments))
 
 
 def values_checks() -> list[str]:
@@ -116,7 +116,7 @@ def values_checks() -> list[str]:
              wide << 3, wide >> 2, ~wide, np.minimum(wide, 7), np.maximum(b.astype(np.int64), -7))
     want = [w.astype(np.int32) for w in exact]
     got = [np.zeros(SIZE, dtype=np.int32) for _ in want]
-    common.raised(out, "integerHelpers")(a, b, *got)        # the planes it writes are the arrays given
+    hawk.deploy(common.raised(out, "integerHelpers"), targets=("host",))(a, b, *got)        # the planes it writes are the arrays given
     same = all(np.array_equal(g, w) for g, w in zip(got, want))
     lines.append(f"integerHelpers: {'equal to' if same else 'DIFFERENT from'} the reference")
     return lines

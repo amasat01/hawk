@@ -5,6 +5,7 @@ prints ``NOT EXPRESSIBLE: <what>: <the refusal as the path states it>``; those l
 name the independent NumPy reference (``reference.py``) and the bound they are held to.
 """
 
+import hawk
 import sys
 
 import numpy as np
@@ -70,7 +71,7 @@ def step1_and_2() -> None:
     # kernel and in the reference alike.
     bound = 2 * 64 * 2.0**-53
     plain = np.zeros((3, SAMPLES))
-    raise_pilot("j2Gravity")(
+    hawk.deploy(raise_pilot("j2Gravity"), targets=("host",))(
         position=columns(p),
         centre=zeros,
         mu=MU,
@@ -84,7 +85,7 @@ def step1_and_2() -> None:
         bound,
     )
     rotated = np.zeros((3, SAMPLES))
-    raise_pilot("j2GravityRotated")(
+    hawk.deploy(raise_pilot("j2GravityRotated"), targets=("host",))(
         position=columns(p),
         centre=zeros,
         attitude=columns(q),
@@ -106,7 +107,7 @@ def step3() -> None:
     c, s = ref.coefficient_table(4, RNG)
     turn = ref.rotation_matrices(q)
     got = np.zeros((3, count))
-    raise_pilot("harmonicGravity")(
+    hawk.deploy(raise_pilot("harmonicGravity"), targets=("host",))(
         position=columns(p),
         centre=np.zeros((3, count)),
         attitude=columns(q),
@@ -128,7 +129,7 @@ def step3() -> None:
     c, s = np.zeros((5, 5)), np.zeros((5, 5))
     c[0, 0], c[2, 0] = 1.0, -J2 / np.sqrt(5.0)
     identity = np.tile([1.0, 0.0, 0.0, 0.0], (count, 1))
-    raise_pilot("harmonicGravity")(
+    hawk.deploy(raise_pilot("harmonicGravity"), targets=("host",))(
         position=columns(p),
         centre=np.zeros((3, count)),
         attitude=columns(identity),
@@ -179,7 +180,7 @@ def step4() -> None:
                     continue
                 got = np.zeros((3, count))
                 try:
-                    kernel(
+                    hawk.deploy(kernel, targets=("host",))(
                         position=columns(p),
                         centre=np.zeros((3, count)),
                         attitude=columns(q),
@@ -225,7 +226,7 @@ def zonal(name: str, what: str) -> None:
     p, c = mid_latitudes(SAMPLES // 2), RNG.normal(size=9) * 1e-2
     for degree in (0, 3, 8):
         got = np.zeros(len(p))
-        kernel(
+        hawk.deploy(kernel, targets=("host",))(
             position=columns(p),
             header=np.array([degree], dtype=np.int32),
             coefficients=c,
@@ -257,7 +258,7 @@ def step5() -> None:
     p = positions(SAMPLES)
     before = np.random.default_rng(7).normal(size=(3, SAMPLES))
     got = before.copy()
-    added(
+    hawk.deploy(added, targets=("host",))(
         position=columns(p),
         centre=np.zeros((3, SAMPLES)),
         mu=MU,
@@ -279,7 +280,7 @@ def step5() -> None:
         p = positions(SAMPLES)
         finished = (np.arange(SAMPLES) % 3 == 0).astype(float)
         got = np.full((3, SAMPLES), -999.0)
-        kernel(
+        hawk.deploy(kernel, targets=("host",))(
             position=columns(p),
             centre=np.zeros((3, SAMPLES)),
             finished=finished,
@@ -300,7 +301,7 @@ def step5() -> None:
         )
     arithmetic = raise_pilot("integerArithmetic", "probes/integerArithmetic.cpp")
     got = np.zeros(SAMPLES)
-    arithmetic(header=np.array([5, 3], dtype=np.int32), out=got)
+    hawk.deploy(arithmetic, targets=("host",))(header=np.array([5, 3], dtype=np.int32), out=got)
     leg(
         "step 5 a traced integer times a plain integer, converted to a real, against the integer product in NumPy",
         float(np.max(np.abs(got - 2 * 5))),

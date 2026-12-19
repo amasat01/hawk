@@ -84,7 +84,7 @@ def values_checks() -> list[str]:
     lines = []
     for name, (want, magnitude) in wants.items():
         y = np.zeros_like(x)
-        raised(name)(x=x, y=y)
+        hawk.deploy(raised(name), targets=("host",))(x=x, y=y)
         worst = float(np.max(np.abs(y - want) / (10.0 * EPS * magnitude)))
         lines.append(f"{name}: worst difference is {worst:.3g} of its bound: {'within' if worst <= 1.0 else 'OUTSIDE'} the bound")
     return lines

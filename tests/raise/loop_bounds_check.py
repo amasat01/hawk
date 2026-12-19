@@ -51,5 +51,5 @@ if __name__ == "__main__":
         first, second = second, first + second
     for name in ("coupledLessEqual", "coupledNotEqual", "coupledDown", "coupledDownEqual"):
         y = np.zeros(SIZE)
-        common.raised(out, name)(x, y)
+        hawk.deploy(common.raised(out, name), targets=("host",))(x, y)
         print(common.within(name, out, y, first, np.abs(second)))

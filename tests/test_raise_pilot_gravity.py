@@ -4,8 +4,8 @@
 """The derivative of a gravity model raised from C++ is written back as C++ that raises again and runs.
 
 The kernels are the numerics library's pilot kernels (J2 with the axis along z, J2 in body axes, spherical harmonics to
-degree and order 4, and the same with the degree read from a table header), read from the numerics library's source checkout
-(``HAWK_AETHER_INCLUDE``, the root hawk builds against).
+degree and order 4, and the same with the degree read from a table header), kept beside these tests in
+``raise/pilot``; the backend that raises them brings the numerics library's headers.
 Per kernel a row checks the forward derivative with respect to the position: its written text raises again to the
 digest of the derivative it was written from; built natively it gives hawk's own run of that derivative within a
 rounding bound; and it agrees within a truncation bound with an independent derivative, central differences of NumPy
@@ -16,7 +16,6 @@ gravity gradient.
 from __future__ import annotations
 
 import importlib.util
-import os
 import pathlib
 import re
 
@@ -29,11 +28,7 @@ from hawk import _ir
 from hawk.diff import jvp, step_jvp, vjp
 from hawk.trace.kernel import Kernel
 
-PILOT = pathlib.Path(os.environ.get("HAWK_AETHER_INCLUDE", "/nonexistent")) / "tests" / "raise" / "pilot"
-pytestmark = pytest.mark.skipif(
-    not (PILOT / "reference.py").is_file(),
-    reason="HAWK_AETHER_INCLUDE names no source checkout of the numerics library with its pilot kernels",
-)
+PILOT = pathlib.Path(__file__).parent / "raise" / "pilot"
 
 N = 16
 RNG = np.random.default_rng(20261208)

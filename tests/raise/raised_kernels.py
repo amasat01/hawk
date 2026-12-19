@@ -1,5 +1,6 @@
 """The raised kernels through hawk with NO hawk twin: the plane declarations are built from
 what the raise stub reports of the C++ signature (role, name, scalar type)."""
+import hawk
 import os
 import pathlib
 
@@ -45,7 +46,7 @@ def main() -> None:
     for name, rows, params, columns in cases:
         kernel = raised(name)
         v = np.ascontiguousarray(np.tile(rows[:, 0], 1000))
-        got = kernel(v, *params)
+        got = hawk.deploy(kernel, targets=("host",))(v, *params)
         got = got if isinstance(got, (tuple, list)) else (got,)
         got = dict(zip(columns, got)) if not isinstance(got[0], dict) else got[0]
         text = (out / f"cpp_{name}.ir").read_text()

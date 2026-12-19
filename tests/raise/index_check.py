@@ -41,7 +41,7 @@ def values_checks() -> list[str]:
     """The built unit on random inputs of both signs and zero, against NumPy."""
     x = np.concatenate([RNG.uniform(-2.0, 2.0, SAMPLES - 1), [0.0]])
     got = np.zeros(SAMPLES)
-    common.raised(out, "indexBesideReal")(x, got)
+    hawk.deploy(common.raised(out, "indexBesideReal"), targets=("host",))(x, got)
     n = np.arange(5)[None]
     terms = (n * x[:, None] - n + (x[:, None] + n) / 2.0) * x[:, None] ** n
     want = terms.sum(axis=1)
@@ -50,7 +50,7 @@ def values_checks() -> list[str]:
     worst = float(np.max(np.abs(got - want) - bound))
     lines = [f"indexBesideReal: {'within the bound' if worst <= 0 else 'OUTSIDE the bound'} of the reference"]
     compared = np.zeros(SAMPLES)
-    common.raised(out, "indexCompared")(x, compared)
+    hawk.deploy(common.raised(out, "indexCompared"), targets=("host",))(x, compared)
     want = 5 * x * x + 3 * x
     same = bool(np.all(np.abs(compared - want) <= 8 * np.finfo(np.float64).eps * (5 * x * x + 3 * np.abs(x))))
     lines.append(f"indexCompared: {'within the bound' if same else 'OUTSIDE the bound'} of the reference")

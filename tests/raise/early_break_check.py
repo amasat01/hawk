@@ -104,5 +104,5 @@ if __name__ == "__main__":
         print(common.digest_line(out, name, twin))
         want, scale = reference(x, other)
         y = np.zeros(SIZE)
-        common.raised(out, name)(x, other, y)
+        hawk.deploy(common.raised(out, name), targets=("host",))(x, other, y)
         print(common.within(name, out, y, want, scale))

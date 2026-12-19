@@ -104,7 +104,7 @@ def ordered_refusal(directory: str, name: str, arguments: dict) -> str:
     """The line of a kernel that stores a sum of every sample under the ordered contract: a left fold in sample order, which the
     host text does not write, so building the kernel is refused by name."""
     try:
-        raised(directory, name)(**arguments)
+        hawk.deploy(raised(directory, name), targets=("host",))(**arguments)
     except Exception as refusal:  # the refusal is hawk's error; its type is not what is checked
         wanted = f"{name}_raised: a sum of every sample stored to a cell with contract 'ordered' is not written for the host text"
         return f"{name} ordered sum: {'refused by name' if wanted in str(refusal) else 'refused with ANOTHER message'}"
@@ -114,7 +114,7 @@ def ordered_refusal(directory: str, name: str, arguments: dict) -> str:
 def sample_values() -> list[str]:
     """samplePlace on ten samples: the oracle is `np.arange`, and the sample count."""
     index, position, count = (np.zeros(SAMPLES, dtype=np.int32) for _ in range(3))
-    raised("samples_driver", "samplePlace")(index=index, position=position, count=count)
+    hawk.deploy(raised("samples_driver", "samplePlace"), targets=("host",))(index=index, position=position, count=count)
     same = (np.array_equal(index, np.arange(SAMPLES)) and np.array_equal(position, np.arange(SAMPLES))
             and np.array_equal(count, np.full(SAMPLES, SAMPLES)))
     return [f"samplePlace: index, position and count {'equal' if same else 'DIFFER from'} the reference"]
@@ -127,7 +127,7 @@ def finish_values() -> list[str]:
     x = RNG.uniform(-1.0, 3.0, size=SAMPLES)
     before = np.arange(SAMPLES) % 3 == 0
     y, mask = np.zeros(SAMPLES), before.copy()
-    raised("finish_driver", "finishAbove")(x=x, y=y, terminated=mask)
+    hawk.deploy(raised("finish_driver", "finishAbove"), targets=("host",))(x=x, y=y, terminated=mask)
     want_y = np.where(before, 0.0, 2.0 * x)
     want_mask = before | (np.where(before, 0.0, 2.0 * x) > 3.0)
     same = np.array_equal(y, want_y) and np.array_equal(mask, want_mask)
@@ -153,7 +153,7 @@ def sum_values() -> list[str]:
     outputs = {name: np.zeros(SAMPLES) for name in ("total", "ordered", "compensated", "least", "greatest", "average")}
     lines = [ordered_refusal("sums_driver", "sampleSums", {"x": x, **outputs})]
     outputs.pop("ordered")
-    raised("sums_driver", "sampleSums", without=("ordered",))(x=x, **outputs)
+    hawk.deploy(raised("sums_driver", "sampleSums", without=("ordered",)), targets=("host",))(x=x, **outputs)
     magnitude = np.abs(x).sum()
     for name in ("total", "compensated"):
         lines.append(summed(f"sampleSums {name}", outputs[name], x + x.sum(), (SAMPLES + 2) * magnitude))
@@ -171,7 +171,7 @@ def total_values() -> list[str]:
     outputs = {name: np.zeros(1) for name in ("total", "ordered", "compensated", "least", "greatest")}
     lines = [ordered_refusal("totals_driver", "sampleTotals", {"x": x, **outputs})]
     outputs.pop("ordered")
-    raised("totals_driver", "sampleTotals", without=("ordered",))(x=x, **outputs)
+    hawk.deploy(raised("totals_driver", "sampleTotals", without=("ordered",)), targets=("host",))(x=x, **outputs)
     magnitude = np.abs(x).sum()
     lines += [summed(f"sampleTotals {name}", outputs[name], np.full(1, x.sum()), (SAMPLES + 1) * magnitude)
               for name in ("total", "compensated")]
@@ -194,7 +194,7 @@ def winner_values() -> list[str]:
         ("only NaN", np.full(SAMPLES, np.nan), (np.nan, SAMPLES, np.nan, SAMPLES)),
     ):
         outputs = [np.zeros(1) for _ in range(4)]
-        raised("winners_driver", "sampleWinners")(plane, *outputs)
+        hawk.deploy(raised("winners_driver", "sampleWinners"), targets=("host",))(plane, *outputs)
         got = [float(o[0]) for o in outputs]
         same = all(g == w or (np.isnan(g) and np.isnan(w)) for g, w in zip(got, wants))
         lines.append(f"sampleWinners {what}: {'equal' if same else 'DIFFER from'} the reference")
@@ -212,7 +212,7 @@ def scatter_values() -> list[str]:
     np.add.at(want, key, value)
     np.add.at(magnitude, key, np.abs(value))
     bins, ordered = np.zeros(bins_count), np.zeros(bins_count)
-    raised("scatter_driver", "scatterTotals")(key=key, value=value, bins=bins, orderedBins=ordered)
+    hawk.deploy(raised("scatter_driver", "scatterTotals"), targets=("host",))(key=key, value=value, bins=bins, orderedBins=ordered)
     return [summed("scatterTotals bins", bins, want, key.size * magnitude.max()),
             summed("scatterTotals orderedBins", ordered, want, key.size * magnitude.max())]
 

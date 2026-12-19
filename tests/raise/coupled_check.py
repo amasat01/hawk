@@ -31,7 +31,7 @@ if __name__ == "__main__":
     print(common.digest_line(out, "coupledPair", coupledPair))
     x = RNG.uniform(0.0, 1.0, SIZE)
     y = np.zeros(SIZE)
-    common.raised(out, "coupledPair")(x, y)               # the plane written is the array given
+    hawk.deploy(common.raised(out, "coupledPair"), targets=("host",))(x, y)               # the plane written is the array given
     first, second = x.copy(), np.ones(SIZE)
     for _ in range(STEPS):
         first, second = second, first + second

@@ -44,14 +44,14 @@ def values_checks() -> list[str]:
     row = RNG.integers(-LENGTH, 2 * LENGTH, SIZE, dtype=np.int32)
     table = RNG.normal(size=LENGTH)
     y = np.zeros(SIZE)
-    common.raised(out, "tableZero")(row, table, y)                   # the plane written is the array given
+    hawk.deploy(common.raised(out, "tableZero"), targets=("host",))(row, table, y)                   # the plane written is the array given
     inside = (row >= 0) & (row < LENGTH)
     want = np.where(inside, table[np.clip(row, 0, LENGTH - 1)], 0.0)
     lines = [f"tableZero: {'equal to' if np.array_equal(y, want) else 'DIFFERENT from'} the reference"]
 
     x = RNG.normal(size=SIZE)
     y = np.zeros(SIZE)
-    common.raised(out, "groupZero")(x, y)
+    hawk.deploy(common.raised(out, "groupZero"), targets=("host",))(x, y)
     groups = x.reshape(-1, LANES)
     want = np.concatenate([groups[:, 1:], np.zeros((len(groups), 1))], axis=1).ravel()
     lines.append(f"groupZero: {'equal to' if np.array_equal(y, want) else 'DIFFERENT from'} the reference")

@@ -47,7 +47,7 @@ if __name__ == "__main__":
     x = RNG.uniform(-2.0, 2.0, SIZE)
     start = RNG.uniform(-2.0, 2.0, SIZE)
     y = start.copy()
-    common.raised(out, "accumulateScalar")(x=x, gain=GAIN, y=y)
+    hawk.deploy(common.raised(out, "accumulateScalar"), targets=("host",))(x=x, gain=GAIN, y=y)
     print(
         common.within(
             "accumulateScalar",
@@ -58,7 +58,7 @@ if __name__ == "__main__":
         )
     )
     y = start.copy()
-    common.raised(out, "accumulateOnPlane")(x=x, gain=GAIN, y=y)
+    hawk.deploy(common.raised(out, "accumulateOnPlane"), targets=("host",))(x=x, gain=GAIN, y=y)
     print(
         common.within(
             "accumulateOnPlane",
@@ -71,7 +71,7 @@ if __name__ == "__main__":
     a = RNG.uniform(-2.0, 2.0, (3, SIZE))
     start3 = RNG.uniform(-2.0, 2.0, (3, SIZE))
     y3 = start3.copy()
-    common.raised(out, "accumulateVector")(a=a, gain=GAIN, y=y3)
+    hawk.deploy(common.raised(out, "accumulateVector"), targets=("host",))(a=a, gain=GAIN, y=y3)
     print(
         common.within(
             "accumulateVector",

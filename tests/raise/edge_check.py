@@ -53,7 +53,7 @@ def values_checks() -> list[str]:
     table = RNG.normal(size=LENGTH)
     clamped, wrapped, raw = (np.zeros(SIZE) for _ in range(3))
     size = np.zeros(SIZE, dtype=np.int32)
-    common.raised(out, "tableEdges")(row, inside, table, clamped, wrapped, raw, size)   # planes written are the arrays given
+    hawk.deploy(common.raised(out, "tableEdges"), targets=("host",))(row, inside, table, clamped, wrapped, raw, size)   # planes written are the arrays given
     want_clamped, want_wrapped, want_raw, length = reference(row, inside, table)
     same = (np.array_equal(clamped, want_clamped) and np.array_equal(wrapped, want_wrapped)
             and np.array_equal(raw, want_raw) and np.all(size == length))

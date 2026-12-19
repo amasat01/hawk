@@ -76,7 +76,7 @@ def fold_checks() -> list[str]:
     key = RNG.integers(0, LENGTH, SIZE, dtype=np.int32)
     for name, (_, ufunc, start) in FOLDS.items():
         bins = np.full(LENGTH, start)
-        common.raised(out, name)(key=key, value=value, bins=bins)
+        hawk.deploy(common.raised(out, name), targets=("host",))(key=key, value=value, bins=bins)
         want = np.full(LENGTH, start)
         ufunc.at(want, key, value)
         lines.append(f"{name}: {'equal to' if np.array_equal(bins, want) else 'DIFFERENT from'} the reference")
@@ -91,7 +91,7 @@ def values_checks() -> list[str]:
         inside = name == "scatterAuto"
         key = RNG.integers(0, LENGTH, SIZE, dtype=np.int32) if inside else RNG.integers(-LENGTH, 2 * LENGTH, SIZE, dtype=np.int32)
         bins = np.zeros(LENGTH)
-        common.raised(out, name)(key=key, value=value, bins=bins)
+        hawk.deploy(common.raised(out, name), targets=("host",))(key=key, value=value, bins=bins)
         where = key if inside else MAPS[name](key)
         want = np.zeros(LENGTH)
         np.add.at(want, where[where >= 0], value[where >= 0])

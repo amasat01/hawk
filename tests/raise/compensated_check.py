@@ -7,6 +7,7 @@ be OUTSIDE the same bound, so a compensation folded away by the raise or the bui
   - the library's error-free sum and Neumaier's loop (both gather each rounding error exactly):
     u|S| + gamma_(n-1)^2 sum|x|, with u = 2^-53 and gamma_k = k u / (1 - k u) (Ogita, Rump and Oishi);
   - Kahan's loop: (2u + 4 n u^2) sum|x| (Higham), used on `SMALL` where no term exceeds the running sum."""
+import hawk
 import math
 import os
 import pathlib
@@ -37,7 +38,7 @@ def kahan_bound(terms: np.ndarray) -> float:
 def run(name: str, terms: np.ndarray) -> float:
     """The worst difference from `math.fsum` of the kernel `name` on `terms`, started from zero."""
     got = np.zeros(SIZE)
-    common.raised(out, name)(np.zeros(SIZE), terms, got)
+    hawk.deploy(common.raised(out, name), targets=("host",))(np.zeros(SIZE), terms, got)
     return float(np.max(np.abs(got - math.fsum(terms))))
 
 

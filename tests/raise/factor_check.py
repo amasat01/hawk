@@ -161,7 +161,7 @@ def status_checks() -> list[str]:
     matrices = status_matrices()
     plane = np.ascontiguousarray(matrices.reshape(SIZE, 9).T)
     got = {name: np.zeros(SIZE) for name in ("luFailed", "luSecond", "cholFailed", "cholSecond", "eighSet", "eighClose")}
-    raised("factorStatus3")(a=plane, **got)
+    hawk.deploy(raised("factorStatus3"), targets=("host",))(a=plane, **got)
     lines = []
     for name, want in expected_status(matrices).items():
         lines.append(f"factorStatus3 {name}: {int(want.sum())} of {SIZE} set, "
@@ -180,7 +180,7 @@ def eigh_checks() -> list[str]:
     matrices = 0.5 * (base + base.transpose(0, 2, 1)) + np.diag([-4.0, 0.0, 4.0])
     plane = np.ascontiguousarray(matrices.reshape(SIZE, n * n).T)
     values, columns = np.zeros((n, SIZE)), [np.zeros((n, SIZE)) for _ in range(n)]
-    raised("eighParts")(a=plane, values=values, first=columns[0], second=columns[1], third=columns[2])
+    hawk.deploy(raised("eighParts"), targets=("host",))(a=plane, values=values, first=columns[0], second=columns[1], third=columns[2])
     want_w, want_v = np.linalg.eigh(matrices)
     # the library's sign: the largest component of each column positive
     largest = np.take_along_axis(want_v, np.abs(want_v).argmax(axis=1)[:, None, :], axis=1)
@@ -213,7 +213,7 @@ def values_checks() -> list[str]:
         tb, tc = samples(b, n), samples(c, n, 2)
         cond = np.linalg.cond(ta)
         x, xs, det = np.zeros((n, SIZE)), np.zeros((2 * n, SIZE)), np.zeros(SIZE)
-        raised(f"luSolve{n}")(a=a, b=b, c=c, x=x, xs=xs, det=det)
+        hawk.deploy(raised(f"luSolve{n}"), targets=("host",))(a=a, b=b, c=c, x=x, xs=xs, det=det)
         want = np.linalg.solve(ta, tb[..., None])[..., 0]
         lines.append(verdict(f"luSolve{n} vector solve", samples(x, n), want, np.abs(want).max(axis=1)[:, None],
                              cond[:, None], n))
@@ -227,7 +227,7 @@ def values_checks() -> list[str]:
         ts = samples(s, n, n)
         cond = np.linalg.cond(ts)
         x, lower = np.zeros((n, SIZE)), np.zeros((n * n, SIZE))
-        raised(f"choleskySolve{n}")(a=s, b=b, x=x, lower=lower)
+        hawk.deploy(raised(f"choleskySolve{n}"), targets=("host",))(a=s, b=b, x=x, lower=lower)
         want = np.linalg.solve(ts, tb[..., None])[..., 0]
         lines.append(verdict(f"choleskySolve{n} solve", samples(x, n), want, np.abs(want).max(axis=1)[:, None],
                              cond[:, None], n))
@@ -241,7 +241,7 @@ def values_checks() -> list[str]:
     a = np.ascontiguousarray(ta.reshape(SIZE, n * n).T)
     tb, tc = samples(b, n), samples(c, n, 2)
     x, xs = np.zeros((n, SIZE)), np.zeros((2 * n, SIZE))
-    raised("transposedSolve3")(a=a, b=b, c=c, x=x, xs=xs)
+    hawk.deploy(raised("transposedSolve3"), targets=("host",))(a=a, b=b, c=c, x=x, xs=xs)
     cond = np.linalg.cond(ta)
     want = np.linalg.solve(ta.transpose(0, 2, 1), tb[..., None])[..., 0]
     lines.append(verdict("transposedSolve3 vector solve", samples(x, n), want, np.abs(want).max(axis=1)[:, None],
@@ -253,7 +253,7 @@ def values_checks() -> list[str]:
     s = np.einsum("nij,nkj->nik", ta, ta) + n * np.eye(n)
     plane = np.ascontiguousarray(s.reshape(SIZE, n * n).T)
     x, xs = np.zeros((n, SIZE)), np.zeros((2 * n, SIZE))
-    raised("triangularSolve3")(a=plane, b=b, c=c, x=x, xs=xs)
+    hawk.deploy(raised("triangularSolve3"), targets=("host",))(a=plane, b=b, c=c, x=x, xs=xs)
     lower = np.linalg.cholesky(s)
     cond = np.linalg.cond(lower)
     want = np.linalg.solve(lower, tb[..., None])[..., 0]
@@ -268,7 +268,7 @@ def values_checks() -> list[str]:
     # the part above the diagonal is ignored: the plane keeps random values there
     plane = np.ascontiguousarray((tl + np.triu(samples(draw(n, n), n, n), 1)).reshape(SIZE, n * n).T)
     x = np.zeros((n, SIZE))
-    raised("choleskyFromSolve")(l=plane, b=b, x=x)
+    hawk.deploy(raised("choleskyFromSolve"), targets=("host",))(l=plane, b=b, x=x)
     ts = tl @ tl.transpose(0, 2, 1)
     want = np.linalg.solve(ts, samples(b, n)[..., None])[..., 0]
     lines.append(verdict("choleskyFromSolve solve", samples(x, n), want, np.abs(want).max(axis=1)[:, None],

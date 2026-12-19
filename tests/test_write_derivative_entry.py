@@ -6,8 +6,7 @@ check, the command line and the CMake function.
 
 A row for each way of giving the source (text, file, list of both), each direction, the record and its staleness, the
 refusal of the library, the command line and a CMake project built, edited and rebuilt. The pilot's J2 gravity kernel
-(``HAWK_AETHER_INCLUDE``) is written, compiled and run against the closed-form gravity gradient; without that checkout
-those rows are skipped.
+(``raise/pilot`` beside these tests) is written, compiled and run against the closed-form gravity gradient.
 """
 
 from __future__ import annotations
@@ -54,16 +53,7 @@ KERNEL_PART = (
     "}\n"
 )
 FORWARD = {"forward": jvp, "reverse": vjp}
-PILOT = (
-    pathlib.Path(os.environ.get("HAWK_AETHER_INCLUDE", "/nonexistent"))
-    / "tests"
-    / "raise"
-    / "pilot"
-)
-needs_pilot = pytest.mark.skipif(
-    not (PILOT / "reference.py").is_file(),
-    reason="HAWK_AETHER_INCLUDE names no source checkout of the numerics library with its pilot kernels",
-)
+PILOT = pathlib.Path(__file__).parent / "raise" / "pilot"
 
 
 def _sources(how: str, tmp_path: pathlib.Path):
@@ -294,7 +284,6 @@ def _pilot_source(how: str, tmp_path: pathlib.Path):
     return ['#include "aether/raise/real.h"\n', header]
 
 
-@needs_pilot
 @pytest.mark.parametrize("how", ["text", "path", "list"])
 @pytest.mark.parametrize("direction", ["forward", "reverse"])
 def test_the_derivative_of_j2_gravity_written_from_source_compiles_and_runs_to_the_closed_form(

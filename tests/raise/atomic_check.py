@@ -54,7 +54,7 @@ def values_checks() -> list[str]:
     want_low, want_high = lowest.copy(), highest.copy()
     np.minimum.at(want_low, slot, value)
     np.maximum.at(want_high, slot, value)
-    common.raised(out, "atomicFolds")(slot, value, lowest, highest)       # the planes it writes are the arrays given
+    hawk.deploy(common.raised(out, "atomicFolds"), targets=("host",))(slot, value, lowest, highest)       # the planes it writes are the arrays given
     same = np.array_equal(lowest, want_low) and np.array_equal(highest, want_high)
     lines.append(f"atomicFolds: {'equal to' if same else 'DIFFERENT from'} the reference")
 
@@ -64,7 +64,7 @@ def values_checks() -> list[str]:
     claimed[::2] = value[np.argsort(slot)][::2]          # half of the slots hold the value the lane expects
     start = (swapped.copy(), claimed.copy(), ticket.copy())
     seen = np.zeros(SIZE)
-    common.raised(out, "atomicOld")(slot, value, other, swapped, claimed, ticket, seen)
+    hawk.deploy(common.raised(out, "atomicOld"), targets=("host",))(slot, value, other, swapped, claimed, ticket, seen)
     at = slot
     want_swapped = np.empty(SIZE)
     want_swapped[at] = value
@@ -84,7 +84,7 @@ def values_checks() -> list[str]:
     want_kept, want_flipped = kept.copy(), flipped.copy()
     np.bitwise_and.at(want_kept, slot, bits)
     np.bitwise_xor.at(want_flipped, slot, bits)
-    common.raised(out, "atomicBits")(slot, bits, kept, flipped)
+    hawk.deploy(common.raised(out, "atomicBits"), targets=("host",))(slot, bits, kept, flipped)
     same = np.array_equal(kept, want_kept) and np.array_equal(flipped, want_flipped)
     lines.append(f"atomicBits: {'equal to' if same else 'DIFFERENT from'} the reference")
     return lines

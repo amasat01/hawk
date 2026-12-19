@@ -35,6 +35,6 @@ if __name__ == "__main__":
     for step in range(TRIPS):
         np.minimum.at(want_low, slot + step, value)
         np.maximum.at(want_high, slot + step, value)
-    common.raised(out, "loopStores")(slot, value, lowest, highest)       # the planes it writes are the arrays given
+    hawk.deploy(common.raised(out, "loopStores"), targets=("host",))(slot, value, lowest, highest)       # the planes it writes are the arrays given
     same = np.array_equal(lowest, want_low) and np.array_equal(highest, want_high)
     print(f"loopStores: {'equal to' if same else 'DIFFERENT from'} the reference")

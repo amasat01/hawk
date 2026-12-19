@@ -1,4 +1,5 @@
 """The kernels the driver raised from the example project, built and run by hawk, against the normal arm."""
+import hawk
 import os
 import pathlib
 
@@ -30,7 +31,7 @@ cases = (("drag", 1, (rows[:, 0], 0.47)), ("relax", 2, (np.abs(rows[:, 0]),)), (
          ("gear", 5, (gears, speeds)))
 for name, column, args in cases:
     first = args[0] if name == "gear" else np.ascontiguousarray(np.tile(args[0], 500))
-    got = raised(name)(first, *args[1:])
+    got = hawk.deploy(raised(name), targets=("host",))(first, *args[1:])
     got = got[0] if isinstance(got, (tuple, list)) else got
     text = (here / f"physics_{name}.ir").read_text()
     limit = ulp.bound(text, trips=8 if "|Loop|" in text else 1)   # every loop of the example runs at most 8 times

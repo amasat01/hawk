@@ -72,20 +72,33 @@ def test_launch_bounds_are_refused_on_a_warp_per_lane_kernel(tmp_path, cache_dir
         )
 
 
-#: the refusal of a library whose card does not build the team form: which forms a target builds is its library's card
-TEAM_REFUSED = r'wide_form "team" is not one the target "host" builds: its card\'s wide_forms are \["auto", "thread"\]'
+#: the host library's refusal: its own card does not build the team form
+TEAM_REFUSED_BY_THE_HOST = r'wide_form "team" is not one the target "host" builds: its card\'s wide_forms are \["auto", "thread"\]'
+#: the device library's refusal: it leads a bundle with a host target, and a warp per lane is for a bundle for the device alone
+TEAM_REFUSED_BY_THE_LEADER = r"the cuda backend refuses 'fill_mask': lower: not in this build: a warp per lane in a bundle with a host target"
 
 
-@pytest.mark.parametrize("targets", [("host",), ("cuda", "host")])
-def test_the_team_form_is_refused_by_name_by_a_library_that_does_not_build_it(
-    tmp_path, cache_dir, targets
-):
-    """A device library leading the build does not lend the team form to the host step: each step's own card decides."""
-    with pytest.raises(HawkError, match=TEAM_REFUSED):
+def test_a_host_build_refuses_the_team_form_from_the_host_card(tmp_path, cache_dir):
+    with pytest.raises(HawkError, match=TEAM_REFUSED_BY_THE_HOST):
         build_bundle(
             [W.fill_mask],
             tmp_path,
-            targets=targets,
+            targets=("host",),
+            cache_dir=cache_dir,
+            wide_form="team",
+        )
+
+
+def test_a_bundle_with_a_host_target_has_the_team_form_refused_by_the_device_library_that_leads_it(
+    tmp_path, cache_dir
+):
+    """The first library of the build that refuses answers: the device library leads and is asked first."""
+    refuse_device_row()
+    with pytest.raises(HawkError, match=TEAM_REFUSED_BY_THE_LEADER):
+        build_bundle(
+            [W.fill_mask],
+            tmp_path,
+            targets=TARGETS_BOTH,
             cache_dir=cache_dir,
             wide_form="team",
         )

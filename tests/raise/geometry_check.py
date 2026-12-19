@@ -107,7 +107,7 @@ def ray_lines() -> list[str]:
     planes["direction"] = np.ascontiguousarray(np.where(np.arange(SIZE)[:, None] % 2 == 0, d, bd).T)
     d_used = planes["direction"].T
     triangle, box, sphere = (np.zeros((4, SIZE)) for _ in range(3))
-    raised("rayHits")(**planes, radius=radius, reach=reach, triangle=triangle, box=box, sphere=sphere)
+    hawk.deploy(raised("rayHits"), targets=("host",))(**planes, radius=radius, reach=reach, triangle=triangle, box=box, sphere=sphere)
     lines = []
 
     # triangle: o + t d = a + u (b - a) + v (c - a), a 3 x 3 linear system (backward stable: 4 n^2 eps cond |x|)
@@ -162,7 +162,7 @@ def quaternion_lines() -> list[str]:
     q, p, v = unit(RNG.normal(size=(SIZE, 4))), RNG.normal(size=(SIZE, 4)), RNG.normal(size=(SIZE, 3))
     product, conjugate, reciprocal, pure = (np.zeros((4, SIZE)) for _ in range(4))
     rotated, vector_part = np.zeros((3, SIZE)), np.zeros((3, SIZE))
-    raised("quaternionOps")(q=np.ascontiguousarray(q.T), p=np.ascontiguousarray(p.T), v=np.ascontiguousarray(v.T),
+    hawk.deploy(raised("quaternionOps"), targets=("host",))(q=np.ascontiguousarray(q.T), p=np.ascontiguousarray(p.T), v=np.ascontiguousarray(v.T),
                             product=product, conjugate=conjugate, reciprocal=reciprocal, rotated=rotated,
                             pure=pure, vectorPart=vector_part)
     star = q * np.array([1.0, -1.0, -1.0, -1.0])

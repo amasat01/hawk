@@ -107,7 +107,7 @@ def values_checks() -> list[str]:
     a, x, b = draw(2, 3), draw(3), draw(3, 4)
     ta, tx, tb = samples(a, 2, 3), samples(x, 3), samples(b, 3, 4)
     applied, product = np.zeros((2, SIZE)), np.zeros((8, SIZE))
-    raised("matrixProducts")(a=a, x=x, b=b, applied=applied, product=product)
+    hawk.deploy(raised("matrixProducts"), targets=("host",))(a=a, x=x, b=b, applied=applied, product=product)
     lines = [
         verdict("matrixProducts matrix times vector", samples(applied, 2), np.einsum("nij,nj->ni", ta, tx),
                 3 * np.einsum("nij,nj->ni", np.abs(ta), np.abs(tx)), "matrixProducts"),
@@ -117,7 +117,7 @@ def values_checks() -> list[str]:
     y = draw(2)
     ty = samples(y, 2)
     flipped, pulled = np.zeros((6, SIZE)), np.zeros((3, SIZE))
-    raised("matrixTransposes")(a=a, y=y, flipped=flipped, pulled=pulled)
+    hawk.deploy(raised("matrixTransposes"), targets=("host",))(a=a, y=y, flipped=flipped, pulled=pulled)
     lines.append(verdict("matrixTransposes transpose", samples(flipped, 3, 2), ta.transpose(0, 2, 1),
                          np.abs(ta).transpose(0, 2, 1), "matrixTransposes"))
     lines.append(verdict("matrixTransposes transpose times vector", samples(pulled, 3), np.einsum("nji,nj->ni", ta, ty),
@@ -125,7 +125,7 @@ def values_checks() -> list[str]:
     p, q = draw(3, 3), draw(3, 3)
     tp, tq = samples(p, 3, 3), samples(q, 3, 3)
     product, entrywise = np.zeros((9, SIZE)), np.zeros((9, SIZE))
-    raised("matrixSquares")(a=p, b=q, product=product, entrywise=entrywise)
+    hawk.deploy(raised("matrixSquares"), targets=("host",))(a=p, b=q, product=product, entrywise=entrywise)
     lines.append(verdict("matrixSquares matrix times matrix", samples(product, 3, 3), tp @ tq,
                          3 * (np.abs(tp) @ np.abs(tq)), "matrixSquares"))
     lines.append(verdict("matrixSquares component-wise product", samples(entrywise, 3, 3), tp * tq,
@@ -133,7 +133,7 @@ def values_checks() -> list[str]:
     # A choice moves a value and rounds nothing, so each result equals the NumPy choice exactly (bound 0).
     t, level, a, b, q = draw(), draw(), draw(3), draw(3), draw(3, 3)
     kept, chosen, leveled, branched = np.zeros((3, SIZE)), np.zeros((3, SIZE)), np.zeros((9, SIZE)), np.zeros((3, SIZE))
-    raised("vectorChoices")(t=t[0], level=level[0], a=a, b=b, q=q, kept=kept, chosen=chosen, leveled=leveled,
+    hawk.deploy(raised("vectorChoices"), targets=("host",))(t=t[0], level=level[0], a=a, b=b, q=q, kept=kept, chosen=chosen, leveled=leveled,
                             branched=branched)
     above = (t[0] > 0.5)[:, None]
     ta, tb, tq = samples(a, 3), samples(b, 3), samples(q, 3, 3)

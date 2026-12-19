@@ -10,6 +10,7 @@ against the derivative NumPy computes in closed form (the oracle).
 usage  derivative_check.py <author_text binary> <work folder> <aether folder> <facts folder> <integer header folder>
        with CXX set; the raised kernels are the ones run.sh leaves under out/factors_driver
 """
+import hawk
 import os
 import pathlib
 import re
@@ -129,7 +130,7 @@ def check_derivative(name, derived, inputs, outputs, wants, limits, spelling) ->
     assert spelling in text, f"{name}: the text lacks {spelling}"
     zeros = {plane: np.zeros((int(np.prod(shape)), SIZE)) for plane, shape in outputs.items()}
     native = run_native(text, name, {**inputs, **zeros})
-    hawk_run = Kernel(name, derived)(**inputs)
+    hawk_run = hawk.deploy(Kernel(name, derived), targets=("host",))(**inputs)
     lines = []
     for plane, shape in outputs.items():
         got = samples(native[plane], *shape)

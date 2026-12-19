@@ -96,7 +96,7 @@ def arrays() -> dict:
 
 def run(name: str, **given):
     """Run the raised kernel through hawk; the arrays it writes are passed in, so they hold the result."""
-    return raised(name)(**given)
+    return hawk.deploy(raised(name), targets=("host",))(**given)
 
 
 def values_checks() -> list[str]:
