@@ -356,12 +356,19 @@ def _free_at_exit() -> None:
     atexit.register(_free_all)
 
 
-def _recipe_key(digest: str, device: tuple, mode: str, n: int, cells: int, convention: _Convention) -> int:
+def _recipe_key(
+    digest: str, device: tuple, mode: str, n: int, cells: int, convention: _Convention
+) -> int:
     """The key of the recipe of the unit ``digest`` for ``device``, float ``mode``, ``n`` samples and ``cells`` parameter
     cells, as ``convention`` binds the call's buffers (two levels may run one unit with different buffers). It is made of
     those facts alone, so every process that builds the kernel names the recipe by the same number and a lowered module can
     be run by a process that did not lower it."""
-    binding = [convention.operands, convention.results, convention.zero, convention.aliases]
+    binding = [
+        convention.operands,
+        convention.results,
+        convention.zero,
+        convention.aliases,
+    ]
     text = f"{digest}/{device[0]}:{device[1]}/{mode}/{n}/{cells}/{json.dumps(binding)}"
     return int.from_bytes(hashlib.sha256(text.encode()).digest()[:8], "big") >> 1
 
@@ -376,7 +383,10 @@ def _bind_placeholders(plan, device: tuple, spec: dict):
     }
     if spec["cell_plane"] is not None:
         # sample ``i`` reads cell ``i % cells``
-        index = np.tile(np.arange(spec["cells"], dtype=np.int64), spec["n"] // spec["cells"])
+        index = np.tile(
+            np.arange(spec["cells"], dtype=spec["cell_dtype"]),
+            spec["n"] // spec["cells"],
+        )
         planes[spec["cell_plane"]] = maker.copy_of(index)
     if plan.kernel.active_set or plan.kernel.lane_set:
         # every sample live, in order: the map and count the plan owns for this shape
@@ -437,6 +447,9 @@ class _Recipes:
             "n": n,
             "cells": cells,
             "cell_plane": sig.cell_plane if sig.per_cell else None,
+            "cell_dtype": sig.dtype(sig.cell_plane, mode).name
+            if sig.per_cell
+            else None,
             "planes": {
                 name: [list(sig.shape(name, n, cells)), sig.dtype(name, mode).name]
                 for name in (*sig.inputs, *sig.outputs)
@@ -447,7 +460,9 @@ class _Recipes:
         convention = _Convention(level, known, bound.kernel.slot)
         build = plan.kernel.path
         spec |= {
-            "key": _recipe_key(plan.kernel.sidecar["digest"], device, mode, n, cells, convention),
+            "key": _recipe_key(
+                plan.kernel.sidecar["digest"], device, mode, n, cells, convention
+            ),
             "kernel": build.stem,
             "operands": convention.operands,
             "results": convention.results,
@@ -467,10 +482,7 @@ class _Recipes:
 def _register_handler(door) -> None:
     """Register the launch handler with JAX for the platform of ``door``'s memory. Registering it again is harmless: the name
     and the capsule are the same."""
-    try:
-        platform = _aerie.launch_platform(door.ctx_info()["device_type"])
-    except ValueError as refusal:
-        raise HawkError(f"{_WHO}: {refusal}") from refusal
+    platform = door.ctx_info()["platform"]
     jax.ffi.register_ffi_target(TARGET, _aerie.launch_target(), platform=platform)
 
 
@@ -487,7 +499,9 @@ def preload(cache_dir) -> list:
             structure = hawk.HostTeam if device == _place.HOST else hawk.DeviceKernel
             plan = hawk.plan(hawk.load(path.parent, spec["kernel"]), structure)
             bound = _bind_placeholders(plan, device, spec)
-            _register_handler(bound.door)  # a process that never traced the function has not registered the handler either
+            _register_handler(
+                bound.door
+            )  # a process that never traced the function has not registered the handler either
             _register(spec, bound)
             keys.append(spec["key"])
     return keys
@@ -915,14 +929,16 @@ def node(
             )
     planes = {**reads, **writes}
     # asked here: the node's callback must not call the door on its context
-    host = _aerie.launch_platform(_place.door_of(_place.HOST).ctx_info()["device_type"])
+    host = _place.door_of(_place.HOST).ctx_info()["platform"]
 
     def run(**arrays) -> None:
         with _on_device_of(arrays):  # the thread's device is put back after the node
             # a written array is handed over as a copy: a result may alias its argument,
             # and would change while the results before it are copied
             given = [
-                _into_jax(where, k, arrays[k].copy() if k in writes else arrays[k], host)
+                _into_jax(
+                    where, k, arrays[k].copy() if k in writes else arrays[k], host
+                )
                 for k in reads
             ]
             results = jax.block_until_ready(fn(*given))

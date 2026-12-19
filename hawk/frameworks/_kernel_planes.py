@@ -30,6 +30,7 @@ from types import MappingProxyType
 
 import numpy as np
 
+from hawk import _integers
 from hawk.runtime import ACTIVE_SET_PLANES, declared_over
 
 __all__ = [
@@ -57,9 +58,10 @@ OUTPUT_ROLES = frozenset({"mutable", "out"})
 _FIXED_DTYPE = MappingProxyType(
     {
         "bool": np.dtype(np.bool_),
-        "int64": np.dtype(np.int64),
-        "int32": np.dtype(np.int32),
-        "uint32": np.dtype(np.uint32),
+        **{
+            _integers.wire_dtype(dtype): np.dtype(_integers.wire_dtype(dtype))
+            for dtype in _integers.BITS
+        },
     }
 )
 _FLOAT_DTYPES = frozenset({"float", "float64", "float32"})

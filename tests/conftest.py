@@ -44,8 +44,12 @@ _HOST_ONLY = False
 
 
 def pytest_addoption(parser):
-    parser.addoption("--host-only", action="store_true", default=False,
-                     help="build only the host targets of every fixture and skip the rows that need a device")
+    parser.addoption(
+        "--host-only",
+        action="store_true",
+        default=False,
+        help="build only the host targets of every fixture and skip the rows that need a device",
+    )
 
 
 def refuse_device_row() -> None:
@@ -61,6 +65,7 @@ _DEVICE_SETTINGS = ("fold_rows", "fast_entries", "launch_bounds")
 def _host_targets_only(build):
     """``build`` (``hawk.artifact.build`` or ``build_bundle``) asked for its host targets only: the device targets, and the
     settings and options that name a device, are left out of the call."""
+
     @functools.wraps(build)
     def host_only(*args, **kwargs):
         import dataclasses
@@ -68,16 +73,28 @@ def _host_targets_only(build):
         from hawk.targets import DEFAULT_TARGETS, TARGETS
 
         asked = tuple(kwargs.pop("targets", DEFAULT_TARGETS))
-        device = tuple(t for t in asked if TARGETS.get(t) is not None and not TARGETS[t].host_entry and not TARGETS[t].makes_source)
+        device = tuple(
+            t
+            for t in asked
+            if TARGETS.get(t) is not None
+            and not TARGETS[t].host_entry
+            and not TARGETS[t].makes_source
+        )
         kept = tuple(t for t in asked if t not in device)
         if not kept:
             pytest.skip("--host-only: this row builds for a device only")
         if device:
             kwargs.pop("launch_bounds", None)
             if kwargs.get("options"):
-                kwargs["options"] = {k: v for k, v in kwargs["options"].items() if k.partition(".")[0] not in device}
+                kwargs["options"] = {
+                    k: v
+                    for k, v in kwargs["options"].items()
+                    if k.partition(".")[0] not in device
+                }
             if kwargs.get("settings") is not None:
-                kwargs["settings"] = dataclasses.replace(kwargs["settings"], **dict.fromkeys(_DEVICE_SETTINGS))
+                kwargs["settings"] = dataclasses.replace(
+                    kwargs["settings"], **dict.fromkeys(_DEVICE_SETTINGS)
+                )
         return build(*args, targets=kept, **kwargs)
 
     return host_only
@@ -92,6 +109,7 @@ def pytest_configure(config):
         # the test modules import these names after this hook, so each gets the host-only form
         hawk.artifact.build = _host_targets_only(hawk.artifact.build)
         hawk.artifact.build_bundle = _host_targets_only(hawk.artifact.build_bundle)
+
 
 #: ``(bundle name, kernels, kwargs)`` — the fixture set rows ///
 #: / build between them.
@@ -134,9 +152,14 @@ def built(tmp_path_factory, cache_dir) -> dict:
     root = tmp_path_factory.mktemp("hawk_artifacts")
     out = {}
     for name, kernels, kw in _UNITS:
-        out[name] = hawk.artifact.build_bundle(kernels, pathlib.Path(root) / name,
-                                 targets=BOTH, cache_dir=cache_dir,
-                                 options={"host.profile": "native"}, **kw)
+        out[name] = hawk.artifact.build_bundle(
+            kernels,
+            pathlib.Path(root) / name,
+            targets=BOTH,
+            cache_dir=cache_dir,
+            options={"host.profile": "native"},
+            **kw,
+        )
     return out
 
 
@@ -155,18 +178,31 @@ def sidecar_of(bundle, name: str) -> dict:
     return next(a.description for a in bundle.artifacts if a.name == name)
 
 
+def cuda_target(desc: dict) -> dict:
+    """The cuda target's part of a unit description (its stated, measured and figures records)."""
+    return desc["targets"]["cuda"]
+
+
 def device_spill_stores(bundle, name: str, directory) -> list[int]:
     """The bytes each device entry of ``name`` spills to local memory: the sidecar's ptxas figures when the build made a
     CUBIN, else ``ptxas`` on the PTX it left (the frame the driver would build); the test is skipped when neither is there."""
-    figures = {}
-    if figures:
-        return [row["spill_store_B"] for row in figures.values()]
+    target = cuda_target(sidecar_of(bundle, name))
+    if target["format"] == "cubin":
+        return [row["spill_store_B"] for row in target["figures"].values()]
     tool = shutil.which("ptxas")
     if tool is None:
         pytest.skip("PTX only and no ptxas on PATH: no spill figures to read")
-    ptx = next(pathlib.Path(directory).rglob("*.ptx"))
+    found = next(pathlib.Path(directory).rglob("*.ptx"), None)
+    if found is None:
+        pytest.skip(f"the build left no .ptx under {directory}: no frame to read")
+    ptx = found
     arch = re.search(r"^\.target (sm_\d+)", ptx.read_text(), re.M).group(1)
-    log = subprocess.run([tool, "-v", f"-arch={arch}", str(ptx), "-o", os.devnull], capture_output=True, text=True, check=True).stderr
+    log = subprocess.run(
+        [tool, "-v", f"-arch={arch}", str(ptx), "-o", os.devnull],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stderr
     return [int(n) for n in re.findall(r"(\d+) bytes spill stores", log)]
 
 
@@ -183,7 +219,9 @@ def _launch(bundle, name, target, planes):
     if target == "host":
         return hawk.plan(hawk.load(bundle.directory, name)).bind(**planes)
     refuse_device_row()
-    return hawk.plan(hawk.load(bundle.directory, name), hawk.DeviceKernel).bind(**planes)
+    return hawk.plan(hawk.load(bundle.directory, name), hawk.DeviceKernel).bind(
+        **planes
+    )
 
 
 def deploy_for(kernels, cache_dir, targets):
@@ -206,7 +244,9 @@ def _xp(target):
     except ModuleNotFoundError as absent:
         if absent.name != "cupy":
             raise
-        raise ToolchainAbsent(f"a device row needs cupy: {absent}", toolchain="cupy") from absent
+        raise ToolchainAbsent(
+            f"a device row needs cupy: {absent}", toolchain="cupy"
+        ) from absent
     return cupy
 
 
@@ -255,7 +295,9 @@ def conditional_arms(place):
         return
     version = place.library.cuda.runtime.driverGetVersion()
     if version < CONDITIONAL_ARMS_DRIVER:
-        pytest.skip(f"conditional graph arms need a driver of CUDA 12.8 or later (this machine: {version // 1000}.{version % 1000 // 10})")
+        pytest.skip(
+            f"conditional graph arms need a driver of CUDA 12.8 or later (this machine: {version // 1000}.{version % 1000 // 10})"
+        )
 
 
 __all__ = ["BOTH", "sidecar_of"]
@@ -305,7 +347,7 @@ def run_threads(fns):
         barrier.wait()
         try:
             results[i] = fns[i]()
-        except BaseException as exc:                      # noqa: BLE001
+        except BaseException as exc:  # noqa: BLE001
             errors[i] = exc
 
     pool = [threading.Thread(target=work, args=(i,)) for i in range(len(fns))]
@@ -350,8 +392,14 @@ def toolchains() -> dict:
     linux = sys.platform.startswith("linux")
     return {
         "x86-64": (x86, f"host is {platform.machine()}, not x86-64"),
-        "linux": (linux and os.path.isdir("/proc"), f"host is {sys.platform}: no /proc, ulimit -v address cap, ldd or dynamic symbol table"),
-        "linux-tools": (linux and shutil.which("ldd") is not None, "ldd is not on PATH"),
+        "linux": (
+            linux and os.path.isdir("/proc"),
+            f"host is {sys.platform}: no /proc, ulimit -v address cap, ldd or dynamic symbol table",
+        ),
+        "linux-tools": (
+            linux and shutil.which("ldd") is not None,
+            "ldd is not on PATH",
+        ),
         "avx512": (avx512(), "no AVX-512"),
     }
 
@@ -381,14 +429,22 @@ def pytest_runtest_setup(item):
 
 
 def pytest_report_header(config):
-    return [f"toolchain absent: {name}: {what}" for name, (ok, what) in toolchains().items() if not ok]
+    return [
+        f"toolchain absent: {name}: {what}"
+        for name, (ok, what) in toolchains().items()
+        if not ok
+    ]
 
 
 @pytest.hookimpl(hookwrapper=True)
 def pytest_runtest_makereport(item, call):
     outcome = yield
     rep = outcome.get_result()
-    if rep.outcome == "failed" and call.excinfo is not None and not hasattr(rep, "wasxfail"):
+    if (
+        rep.outcome == "failed"
+        and call.excinfo is not None
+        and not hasattr(rep, "wasxfail")
+    ):
         name = absent_toolchain(call.excinfo.value)
         if name:
             rep.outcome = _ABSENT
@@ -407,4 +463,11 @@ def pytest_terminal_summary(terminalreporter):
     for r in rows:
         terminalreporter.write_line(f"TOOLCHAIN-ABSENT {r.nodeid} - {r.toolchain}")
         by[r.toolchain] = by.get(r.toolchain, 0) + 1
-    terminalreporter.write_line(f"{len(rows)} {_ABSENT}" + (" (" + ", ".join(f"{k}={v}" for k, v in sorted(by.items())) + ")" if by else ""))
+    terminalreporter.write_line(
+        f"{len(rows)} {_ABSENT}"
+        + (
+            " (" + ", ".join(f"{k}={v}" for k, v in sorted(by.items())) + ")"
+            if by
+            else ""
+        )
+    )

@@ -126,7 +126,7 @@ def _initial(which, xp):
                 "v": xp.array(rng.uniform(-1, 1, N)), "t": xp.zeros(N)}
     return {"limit": xp.array(rng.uniform(0.1, 0.8, N)),
             "r": xp.array(rng.uniform(0.4, 1.0, (3, N))), "s": xp.zeros(N),
-            "e": xp.zeros(N), "n": xp.zeros(N, dtype=xp.int64)}
+            "e": xp.zeros(N), "n": xp.zeros(N, dtype=xp.int32)}
 
 
 def _host(a):
@@ -151,11 +151,11 @@ class _Run:
             self.planes["dt"] = xp.asarray(rng.uniform(0.5, 1.5, N) * DT)
             self.planes["t_0"] = xp.zeros(N)
         if twin_width is not None:
-            self.planes["applied_steps"] = xp.zeros(N, dtype=xp.int64)  # Int wire
+            self.planes["applied_steps"] = xp.zeros(N, dtype=xp.int32)  # Index wire
             self.planes["tape"] = xp.full((window * twin_width, N), -7.0)
             uniforms["tape_on"] = tape_on
         if sidecar.get("finish", {}).get("steps") == "auto":
-            extra["fused_steps"] = xp.zeros(1, dtype=xp.int64)
+            extra["fused_steps"] = xp.zeros(1, dtype=xp.int32)
         self.extra = extra
         self.bound = _launch(bundle, name, target, {"finished_count": self.counter, **uniforms, **self.planes, **extra})
 

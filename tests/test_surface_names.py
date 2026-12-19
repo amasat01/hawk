@@ -27,7 +27,13 @@ def retired_table():
 
 def fresh(code: str) -> str:
     """The output of ``code`` in a new interpreter that has imported nothing else of hawk."""
-    done = subprocess.run([sys.executable, "-c", code], env=dict(os.environ), capture_output=True, text=True, check=False)
+    done = subprocess.run(
+        [sys.executable, "-c", code],
+        env=dict(os.environ),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
     assert done.returncode == 0, done.stderr
     return done.stdout.strip()
 
@@ -44,15 +50,28 @@ def test_math_is_listed_among_the_names_of_hawk():
     assert "math" in dir(hawk) and "math" in hawk.__all__
 
 
-@pytest.mark.parametrize("alias, target", [("where", "select"), ("max", "maximum"), ("min", "minimum"),
-                                           ("abs", "absolute"), ("pow", "power")])
+@pytest.mark.parametrize(
+    "alias, target",
+    [
+        ("where", "select"),
+        ("max", "maximum"),
+        ("min", "minimum"),
+        ("abs", "absolute"),
+        ("pow", "power"),
+    ],
+)
 def test_each_math_alias_is_its_target(alias, target):
     assert getattr(hm, alias) is getattr(hm, target)
 
 
 def test_the_kernel_door_of_hawk_is_still_the_decorator_and_the_trace_submodule_is_a_module():
-    assert fresh("import hawk, hawk.trace as t, types; print(isinstance(t.kernel, types.ModuleType), "
-                 "callable(hawk.kernel), hawk.kernel is t.kernel.kernel)") == "True True True"
+    assert (
+        fresh(
+            "import hawk, hawk.trace as t, types; print(isinstance(t.kernel, types.ModuleType), "
+            "callable(hawk.kernel), hawk.kernel is t.kernel.kernel)"
+        )
+        == "True True True"
+    )
 
 
 def _all_samples():
@@ -92,7 +111,10 @@ TRIGGERS = {
     "all_samples": (_all_samples, {}),
     "all_samples store": (_store_through_the_view, {"line": 0}),
     "axis='samples'": (_samples_axis, {"op": "sum"}),
-    "contract='or'": (_or_contract, {"where": "hawk.scatter(bits)[key] |= v", "name": "bits"}),
+    "contract='or'": (
+        _or_contract,
+        {"where": "hawk.scatter(bits)[key] |= v", "name": "bits"},
+    ),
 }
 
 
@@ -120,7 +142,10 @@ def test_the_store_refusal_names_the_line_of_the_store():
 
 
 def test_refuse_retired_raises_the_row_with_its_names_filled_in():
-    with pytest.raises(HawkError, match=r"x\.max\(axis='samples'\) is gone: the max over every lane is hawk\.max\(x\)"):
+    with pytest.raises(
+        HawkError,
+        match=r"x\.max\(axis='samples'\) is gone: the max over every lane is hawk\.max\(x\)",
+    ):
         retired_table().refuse_retired("axis='samples'", op="max")
 
 
@@ -138,26 +163,49 @@ PINNED_MOVED = {
     "reduce comp=": 'there is no companion plane; contract="compensated" (the default) keeps the partial error inside the reduction',
     "reverse returns=": "gradients are NumPy arrays on the host: convert one with hawk.to_numpy(gradient)",
     "graph target options": "a graph runs where its arrays live: place them with hawk.asarray(device=), or choose targets and dispatch per kernel "
-                            "with hawk.deploy(targets=, dispatch=)",
+    "with hawk.deploy(targets=, dispatch=)",
 }
 
 
-def test_the_moved_keyword_and_mode_refusals_keep_their_words():
-    from hawk import collectives, compose, graph
+def _moved_refusals() -> dict:
+    """``{row of the retired table: the message of the refusal that reads it}`` for each moved keyword, raised by its reader."""
+    from hawk import collectives, graph
 
-    assert [str(raised(lambda m=m: compose.GraphComposer(mode=m))) for m in ("enabled", "rebuild")] == [
-        f"GraphComposer: mode {m!r} is not offered; {PINNED_MOVED[f'mode {m!r}']}" for m in ("enabled", "rebuild")]
-    assert collectives._REDUCE_MOVED == {"policy": PINNED_MOVED["reduce policy="], "comp": PINNED_MOVED["reduce comp="]}
-    assert graph._REVERSE_MOVED == {"returns": PINNED_MOVED["reverse returns="]}
-    assert graph._TARGET_OPTIONS_MOVED == dict.fromkeys(("backend", "device", "dispatch"), PINNED_MOVED["graph target options"])
+    return {
+        "reduce policy=": str(
+            raised(lambda: collectives.reduce(None, "sum", policy="x"))
+        ),
+        "reduce comp=": str(raised(lambda: collectives.reduce(None, "sum", comp="x"))),
+        "reverse returns=": str(raised(lambda: graph.reverse(None, {}, returns=True))),
+        "graph target options": str(raised(lambda: hawk.Graph().build(device=0))),
+    }
+
+
+def test_the_moved_keyword_and_mode_refusals_keep_their_words():
+    from hawk import compose
+
+    assert [
+        str(raised(lambda m=m: compose.GraphComposer(mode=m)))
+        for m in ("enabled", "rebuild")
+    ] == [
+        f"GraphComposer: mode {m!r} is not offered; {PINNED_MOVED[f'mode {m!r}']}"
+        for m in ("enabled", "rebuild")
+    ]
+    for row, message in _moved_refusals().items():
+        assert PINNED_MOVED[row] in message, (row, message)
 
 
 def test_the_sink_method_refusals_keep_their_words():
     from hawk.trace.value import retired_sink_method
 
-    assert retired_sink_method("t", "contribute") == "'t': write t = hawk.sum(v) (or hawk.max/min/mean)"
+    assert (
+        retired_sink_method("t", "contribute")
+        == "'t': write t = hawk.sum(v) (or hawk.max/min/mean)"
+    )
     expected = "'t': write hawk.scatter(t)[key] += v (accumulate by key) or hawk.scatter(t)[key] = v (store by key)"
-    assert retired_sink_method("t", "add") == retired_sink_method("t", "write") == expected
+    assert (
+        retired_sink_method("t", "add") == retired_sink_method("t", "write") == expected
+    )
 
 
 def raised(call):
@@ -167,15 +215,18 @@ def raised(call):
 
 
 def test_the_readers_take_their_sentences_from_the_table():
-    from hawk import collectives, compose, graph
+    from hawk import compose
 
     rows = retired_table().RETIRED
-    assert compose._RETIRED_MODES == {"enabled": rows["mode 'enabled'"], "rebuild": rows["mode 'rebuild'"]}
-    assert collectives._REDUCE_MOVED["policy"] is rows["reduce policy="]
-    assert collectives._REDUCE_MOVED["comp"] is rows["reduce comp="]
-    assert graph._REVERSE_MOVED["returns"] is rows["reverse returns="]
-    assert graph._TARGET_OPTIONS_MOVED["device"] is rows["graph target options"]
-    assert set(PINNED_MOVED) <= set(rows) and {"sink contribute", "sink store"} <= set(rows)
+    for mode in ("enabled", "rebuild"):
+        assert rows[f"mode {mode!r}"] in str(
+            raised(lambda m=mode: compose.GraphComposer(mode=m))
+        )
+    for row, message in _moved_refusals().items():
+        assert rows[row] in message, (row, message)
+    assert set(PINNED_MOVED) <= set(rows) and {"sink contribute", "sink store"} <= set(
+        rows
+    )
 
 
 def test_unary_plus_traces_to_the_value_itself():
@@ -200,12 +251,13 @@ def test_the_where_spelling_keeps_the_note_on_integer_branches():
 def test_empty_is_zeros():
     assert hawk.empty is hawk.zeros
 
+
 # The sentences of the forms the table has always held, as they have always read: a changed word is a changed refusal.
 PINNED_FIRST = {
-    'Accum': 'Accum is gone: declare Mutable["bin":n] and write hawk.scatter(bins)[key] += term in the body',
-    'Reduce': 'Reduce is gone: write total = hawk.sum(term) (or return it)',
-    'all_samples': 'hawk.all_samples is gone. all_samples(x).sum() is hawk.sum(x) (max/min/mean the same; over="<axis>" keeps the other lane axes); all_samples(x)[mask].sum() is hawk.sum(x, where=mask); all_samples(m).rows[0].sum() is hawk.sum(m.rows[0]); all_samples(y)[key] += v is hawk.scatter(y)[key] += v; all_samples(y)[mask] = v is y = m.where(mask, v, y); all_samples(u)[i] is u.at(i)',
-    'all_samples store': 'line {line}: hawk.all_samples is gone: a store by key is hawk.scatter(y)[key] += v (or = v), and a masked store keeps the old value where the mask is false: y = m.where(mask, v, y)',
+    "Accum": 'Accum is gone: declare Mutable["bin":n] and write hawk.scatter(bins)[key] += term in the body',
+    "Reduce": "Reduce is gone: write total = hawk.sum(term) (or return it)",
+    "all_samples": 'hawk.all_samples is gone. all_samples(x).sum() is hawk.sum(x) (max/min/mean the same; over="<axis>" keeps the other lane axes); all_samples(x)[mask].sum() is hawk.sum(x, where=mask); all_samples(m).rows[0].sum() is hawk.sum(m.rows[0]); all_samples(y)[key] += v is hawk.scatter(y)[key] += v; all_samples(y)[mask] = v is y = m.where(mask, v, y); all_samples(u)[i] is u.at(i)',
+    "all_samples store": "line {line}: hawk.all_samples is gone: a store by key is hawk.scatter(y)[key] += v (or = v), and a masked store keeps the old value where the mask is false: y = m.where(mask, v, y)",
     "axis='samples'": "x.{op}(axis='samples') is gone: the {op} over every lane is hawk.{op}(x), over some lane axes hawk.{op}(x, over=...)",
     "contract='or'": "{where}: contract='or' is gone: write hawk.scatter({name})[key] |= bits",
 }
@@ -217,7 +269,11 @@ def test_the_first_six_sentences_read_as_they_always_have():
 
 
 def test_the_samples_axis_refusal_names_the_fold_that_was_asked():
-    with pytest.raises(HawkError, match=r"x\.max\(axis='samples'\) is gone: the max over every lane is hawk\.max\(x\)"):
+    with pytest.raises(
+        HawkError,
+        match=r"x\.max\(axis='samples'\) is gone: the max over every lane is hawk\.max\(x\)",
+    ):
+
         @kernel
         def k(v: Vector[3], t: Mutable[Scalar]):
             t = v.max(axis="samples")

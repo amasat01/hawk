@@ -59,21 +59,18 @@ from __future__ import annotations
 
 import json
 import math
-import weakref
 from pathlib import Path
 from types import MappingProxyType
 from typing import NamedTuple
 
 import _aerie
 
-from . import _broadcast, _ir, _lane_bind, _place, backends
+from . import _broadcast, _integers, _ir, _lane_bind, _place, backends
 from ._bind_checks import (
     _PER_SAMPLE_ROLES,
     _check_bind,
     _n_from,
     narrow_index,
-    refuse_index_width,
-    widen_index,
 )
 from ._place import Maker
 from ._plane_layout import (
@@ -86,7 +83,6 @@ from ._plane_layout import (
     split_marks,
 )
 from .errors import HawkError
-from .targets import ENTRY_KINDS
 
 __all__ = [
     "BoundPlan",
@@ -118,13 +114,6 @@ _DERIVED_ROLE_CODES = MappingProxyType(
 )
 
 
-def _streams():
-    """The :mod:`hawk.streams` module, imported where it is used: it imports this module for :func:`through_door`."""
-    from . import streams
-
-    return streams
-
-
 def through_door(call, *args, **kwargs):
     """Return ``call(*args, **kwargs)``; a refusal of the runtime (its own exception types) is raised as
     :class:`~hawk.errors.HawkError`, its reason as given. Any other exception, one a step of the user's raised included, passes
@@ -133,6 +122,12 @@ def through_door(call, *args, **kwargs):
         return call(*args, **kwargs)
     except (_aerie.NotWritten, _aerie.BadRequest, _aerie.Fault) as refusal:
         raise HawkError(str(refusal)) from refusal
+
+
+def _number(value) -> bool | int | float:
+    """The caller's uniform ``value`` as the Python number of its own kind: a NumPy scalar or a 0-d array gives its ``item()``.
+    The backend converts it to the slot's type or refuses it by name."""
+    return value if isinstance(value, (bool, int, float)) else value.item()
 
 
 class _Arguments(NamedTuple):
@@ -152,20 +147,22 @@ class _Arguments(NamedTuple):
 
 
 class LoadedKernel:
-    """One built kernel: its sidecar and its unit, loaded through the host backend's door, or through a device's door when the
-    kernel was built with no host target.
+    """One built kernel: its description and its unit, loaded through the door of the backend the description says loads it.
 
     Construction is per kernel; it holds no bound planes. :func:`hawk.plan` makes a plan over it, :func:`run` runs it once.
     """
 
     _FINISHED = _ir.FINISHED_PLANE
 
-    def __init__(self, so_path, sidecar: dict) -> None:
-        """Load the unit the sidecar names from the library at ``so_path``, with the units of its stages."""
+    def __init__(self, so_path, sidecar: dict, described: dict) -> None:
+        """Load the unit the description ``sidecar`` names from the library at ``so_path``, with the units of its stages.
+        ``described`` is ``{unit name: description}`` of every unit of the build, from which the stages, the other units of a
+        dispatch group and the derived units are read."""
         self.path = Path(so_path)
         self.sidecar = sidecar
+        self._described = described
         self.arg_spec = tuple(tuple(pair) for pair in sidecar["arg_spec"])
-        self.scalar_type = sidecar.get("scalar_type", "float64")
+        self.scalar_type = sidecar["scalar_type"]
         #: the door the kernel was loaded through; a plan over memory of another place loads the unit through that place's door
         self._door = _load_door(self.path, sidecar)
         self._units: dict = {}
@@ -177,7 +174,7 @@ class LoadedKernel:
             []
             if source is None
             else [
-                load(self.path.parent, record["kernel"])
+                LoadedKernel(self.path, described[record["kernel"]], described)
                 for record in sidecar["stages"][1:]
             ]
         )
@@ -356,9 +353,10 @@ class LoadedKernel:
                 self._vjps[door] = None
             else:
                 # a vjp of several units (cut into stages, or one per branch of a dispatch group) is loaded with the units it names
-                self._vjps[door] = load(self.path.parent, records[0]["kernel"]).unit_on(
-                    door
-                )
+                vjp = self._described[records[0]["kernel"]]
+                self._vjps[door] = LoadedKernel(
+                    self.path, vjp, self._described
+                ).unit_on(door)
         return self._vjps[door]
 
     def gradient_names(self, events: str = "step") -> tuple:
@@ -367,10 +365,9 @@ class LoadedKernel:
         records = self._derived_records(
             ["step_vjp", *(["refine_vjp"] if events == "refine" else [])], events
         )
-        described = _descriptions(self.path.parent)
         wrt = {}
         for record in records:
-            wrt |= dict.fromkeys(described[record["kernel"]]["derivative"]["wrt"])
+            wrt |= dict.fromkeys(self._described[record["kernel"]]["derivative"]["wrt"])
         # the start copy of a time plane (a ``wrt`` of a time-stepped kernel) is no plane: its gradient joins the time plane's
         return tuple(name for name in wrt if name in self._slot_named)
 
@@ -379,15 +376,13 @@ class LoadedKernel:
         its selector, which the library plans together with it (the sidecar's ``group_units`` names them). The fused unit of an
         automatic group built with its segmented set names the units of that set in the same way, and takes all of them."""
         members = []
-        described = None
         for entry in sidecar.get("dispatch", ()):
             group = entry.get("group_units") or ()
             if entry.get("strategy") == "auto" or any(
                 member["name"] == sidecar["kernel"] for member in group
             ):
-                described = described or _descriptions(self.path.parent)
                 members += [
-                    described[member["name"]]
+                    self._described[member["name"]]
                     for member in group
                     if member["name"] != sidecar["kernel"]
                 ]
@@ -411,8 +406,8 @@ class LoadedKernel:
         ``arrays`` maps a plane's name to an array and a ``uniform``'s to a Python number. Refuses naming every failing
         argument, not just the first. A kernel that declares a ``Grid`` takes its runtime extent by label, and ``n_samples``
         is the count every per-sample plane agrees on when it is not stated. The planes stay the caller's memory.
-        ``keep``: they stay bound after the call, so an ``Index`` plane of another integer width than the kernel declares is
-        refused (a copy would stay behind when the caller changes the column); a call that binds once converts it instead.
+        ``keep``: they stay bound after the call, so an ``int64`` column for an ``Index`` plane is refused (a copy would stay
+        behind when the caller changes the column); a call that binds once narrows one whose values fit.
         ``make`` makes, in the memory the planes live in, every array the call needs and the caller left out.
         ``outputs``: an output plane the caller left out is made, zeroed, in the shape and dtype the sidecar declares.
         ``running``: the call runs its samples to done (a runner), so a ``terminated`` mask the caller left out starts
@@ -629,14 +624,15 @@ class LoadedKernel:
             if ranked not in arrays:
                 continue
             shape = describe(arrays[ranked]).shape
+            dtype = _integers.winner_dtype(8 * self.declared.get("address_bytes", 4))
             if name not in arrays:
                 made[name] = make.copy_of(
-                    numpy.full(shape, numpy.iinfo(numpy.uint32).max, dtype=numpy.uint32)
+                    numpy.full(shape, _integers.no_winner(dtype), dtype=dtype)
                 )
             elif describe(arrays[name]).shape != shape:
                 raise HawkError(
                     f"{self.path.name}: {name!r} records one winner per element of {ranked!r}, which has shape {tuple(shape)}; "
-                    f"got shape {tuple(describe(arrays[name]).shape)}. Bind a uint32 plane of that shape, or leave it out"
+                    f"got shape {tuple(describe(arrays[name]).shape)}. Bind a {dtype} plane of that shape, or leave it out"
                 )
         return made
 
@@ -690,26 +686,11 @@ class LoadedKernel:
             and not running
         ):
             arrays = {**arrays, _ir.FUSED_STEPS_PLANE: self._one_step(make)}
-        index_inputs = tuple(
-            name
-            for role, name in self.bind_spec
-            if role in ("plane_in", "lookup", "wide_in")
-            and sidecar.get("arg_dtypes", {}).get(name) == "int64"
-        )
-        if keep:
-            refuse_index_width(
-                index_inputs,
-                sidecar.get("index_planes") or (),
-                arrays,
-                sidecar.get("kernel", ""),
+        if not keep and sidecar.get("index_planes"):
+            # a per-call run narrows an int64 column that fits; a kept bind takes the planes as given
+            arrays = narrow_index(
+                sidecar["index_planes"], arrays, sidecar.get("kernel", "")
             )
-        else:
-            if index_inputs:
-                arrays = widen_index(index_inputs, arrays)
-            if sidecar.get("index_planes"):
-                arrays = narrow_index(
-                    sidecar["index_planes"], arrays, sidecar.get("kernel", "")
-                )
         arrays = self._with_cell_columns(arrays)
         made = self._made | self._filled
         if running:
@@ -723,7 +704,7 @@ class LoadedKernel:
             if name not in arrays or role == "nsamples":
                 continue
             if role == "uniform":
-                uniforms[name] = self._uniform_number(name, arrays[name])
+                uniforms[name] = _number(arrays[name])
             else:
                 planes[name] = self._plane_view(role, name, arrays[name], choice)
         return _Arguments(n_samples, given, planes, uniforms, counters, {})
@@ -734,7 +715,8 @@ class LoadedKernel:
         if make.device not in self._one_step_words:
             import numpy as np
 
-            self._one_step_words[make.device] = make.copy_of(np.ones(1, dtype=np.int64))
+            dtype = self.declared["arg_dtypes"][_ir.FUSED_STEPS_PLANE]
+            self._one_step_words[make.device] = make.copy_of(np.ones(1, dtype=dtype))
         return self._one_step_words[make.device]
 
     def _split_counters(self, arrays: dict) -> tuple:
@@ -832,14 +814,6 @@ class LoadedKernel:
             out.update(zip(_ir.planes(cell, columns), views))
         return out
 
-    def _uniform_number(self, name: str, value) -> bool | int | float:
-        """The number of the uniform ``name``: a bool, an int or a float by the wire type the description states; the library
-        converts it to the slot's type or refuses it."""
-        wire = self.declared["arg_dtypes"][name]
-        if wire == "bool":
-            return bool(value)
-        return float(value) if wire.startswith("float") else int(value)
-
     def _plane_view(self, role: str, name: str, value, choice):
         """The array ``value`` as the plane the unit's slot ``name`` takes (the table in the module docstring): the
         caller's memory, never a copy.
@@ -933,29 +907,12 @@ class LoadedKernel:
         ]
 
 
-def _release(door, plans: list, planes: list) -> None:
-    """Free the plan handles in ``plans``, then the plane handles in ``planes`` (a plan reads its planes)."""
-    for plan in plans:
-        door.plan_free(plan)
-    for plane in planes:
-        door.plane_free(plane)
-    plans.clear()
-    planes.clear()
-
-
-def _free_planes(door, planes: list) -> None:
-    """Free the plane handles in ``planes``."""
-    for plane in planes:
-        door.plane_free(plane)
-    planes.clear()
-
-
 class PlaneStore:
     """The door planes over the caller's arrays that the launches of one graph share: one plane per region of memory.
 
     A graph is reversed over the planes its launches name, and the library refuses two planes over one region, so every launch
-    of a graph is bound through the graph's store. The store keeps its planes, and the arrays they wrap, until it and every
-    plan bound through it are collected.
+    of a graph is bound through the graph's store. A plane handle frees itself when the store is collected; a plan bound
+    through it holds the plane, and the array it wraps, for as long as the plan lives.
     """
 
     def __init__(self, door) -> None:
@@ -963,8 +920,6 @@ class PlaneStore:
         self._door = door
         self._held: dict = {}
         self._views: dict = {}
-        self._handles: list = []
-        self._finalizer = weakref.finalize(self, _free_planes, door, self._handles)
 
     @staticmethod
     def region(view) -> tuple:
@@ -1007,7 +962,6 @@ class PlaneStore:
         held = self._held.get(key)
         if held is None:
             handle = through_door(_place.wrap, self._door, view)
-            self._handles.append(handle)
             held = self._held[key] = (handle, view)
         return held[0]
 
@@ -1015,8 +969,9 @@ class PlaneStore:
 class BoundPlan:
     """A plan over one kernel with its planes bound: launch it as often as needed, rebind planes between launches.
 
-    The planes are the caller's memory, read and written in place; a launch moves no data. The door's handles live until
-    :meth:`close` or until this object is collected.
+    The planes are the caller's memory, read and written in place; a launch moves no data. The plan's door handle lives until
+    :meth:`close` or until this object is collected; a graph or runner that holds the plan keeps running it after
+    :meth:`close`. ``with bound:`` closes it at the end of the block.
     """
 
     def __init__(
@@ -1054,74 +1009,50 @@ class BoundPlan:
         self._open(place.door if store is None else store.door, arguments)
 
     def _open(self, door, arguments: _Arguments) -> None:
-        """Make the library's plan through ``door`` and bind ``arguments``' planes. The door's handles are kept in lists the
-        finalizer frees without holding this object. A refusal closes the plan."""
+        """Make the library's plan through ``door`` and bind ``arguments``' planes; the plan handle a refusal leaves frees
+        itself."""
         self._door = door
-        self._plans: list = []
-        self._planes: list = []
-        self._finalizer = weakref.finalize(
-            self, _release, door, self._plans, self._planes
+        self._plan = through_door(
+            door.plan_new,
+            self._kernel.unit_on(door),
+            self._structure,
+            _aerie.EG_REDUCE_COMPENSATED,
+            self._n,
+            **self._ranges,
         )
-        try:
-            self._plan = through_door(
-                door.plan_new,
-                self._kernel.unit_on(door),
-                self._structure,
-                _aerie.EG_REDUCE_COMPENSATED,
-                self._n,
-                **self._ranges,
-            )
-            self._plans.append(self._plan)
-            self._wire(arguments)
-        except BaseException:
-            self.close()
-            raise
+        self._wire(arguments)
 
     def _wire(self, arguments: _Arguments) -> None:
         """Wrap ``arguments``' planes and bind them with its uniforms, replacing the planes of the earlier bind. A plane over the
-        caller's array comes from the graph's store when this plan has joined one, else it is this plan's own."""
+        caller's array comes from the graph's store when this plan has joined one, else it is this plan's own. The handles
+        are held while bound, since a launch hands some of them to the library as the caller's (a stage's reduction); those of
+        the earlier bind free themselves."""
         door, kernel = self._door, self._kernel
-        wrapped, owned, views = {}, [], dict(arguments.planes)
-        try:
-            for name, view in arguments.planes.items():
-                if self._store is None:
-                    wrapped[name] = through_door(_place.wrap, door, view)
-                    owned.append(wrapped[name])
-                    continue
-                if name in arguments.given:
-                    views[name] = self._store.view_of(arguments.given[name], view)
-                wrapped[name] = self._store.plane(views[name])
-            for name in kernel._own_cell_planes(arguments.planes):
-                kind = (
-                    _aerie.EG_MEM_HOST
-                    if self._place.device == _place.HOST
-                    else _aerie.EG_MEM_DEVICE
-                )
-                wrapped[name] = through_door(
-                    door.plane_new,
-                    [1],
-                    2,
-                    32 if kernel.scalar_type == "float32" else 64,
-                    kind=kind,
-                    flags=_aerie.EG_PLANE_ZERO,
-                )
-                owned.append(wrapped[name])
-            through_door(
-                door.bind,
-                self._plan,
-                [kernel._slot_named[name] for name in wrapped],
-                list(wrapped.values()),
-                [kernel._slot_named[name] for name in arguments.uniforms],
-                list(arguments.uniforms.values()),
+        wrapped, views = {}, dict(arguments.planes)
+        for name, view in arguments.planes.items():
+            if self._store is None:
+                wrapped[name] = through_door(_place.wrap, door, view)
+                continue
+            if name in arguments.given:
+                views[name] = self._store.view_of(arguments.given[name], view)
+            wrapped[name] = self._store.plane(views[name])
+        for name in kernel._own_cell_planes(arguments.planes):
+            wrapped[name] = through_door(
+                _place.zeroed,
+                door,
+                self._place.device,
+                (1,),
+                _place.dlpack_dtype(kernel.declared["arg_dtypes"][name]),
             )
-        except BaseException:
-            for plane in owned:
-                door.plane_free(plane)
-            raise
-        replaced = list(self._planes)
-        self._planes[:] = owned
-        for plane in replaced:
-            door.plane_free(plane)
+        self._call(
+            door.bind,
+            self._plan,
+            [kernel._slot_named[name] for name in wrapped],
+            list(wrapped.values()),
+            [kernel._slot_named[name] for name in arguments.uniforms],
+            list(arguments.uniforms.values()),
+        )
+        self._planes = list(wrapped.values())
         self._arguments = arguments._replace(planes=views)
         self._producers = _place.foreign(views.values())
         self._held = {}  # what ``planes`` handed out was of the arrays bound before
@@ -1138,7 +1069,6 @@ class BoundPlan:
         if store.door is self._door:
             self._wire(self._arguments)
             return
-        self._finalizer()
         self._open(store.door, self._arguments)
 
     @property
@@ -1150,7 +1080,7 @@ class BoundPlan:
     def backend(self) -> str:
         """The name of the backend (as :func:`hawk.backends.found` lists it) whose library runs this plan: the one that owns its
         door, which is where a launch goes whatever memory the planes are in."""
-        return _place.backend_of(self._door)
+        return self._door.backend
 
     @property
     def names(self) -> tuple:
@@ -1216,9 +1146,10 @@ class BoundPlan:
     def winner(self, ranked: str):
         """The lane that won each element of the plane ``ranked``, which an ordered minimum or maximum
         (``hawk.scatter(ranked, contract="ordered")[key].min(v)``) wrote: the lowest lane whose value equals the element's
-        finished value, as an ``int32`` NumPy array of the plane's shape, ``-1`` for an element no lane reached (and for one
-        that holds a NaN, which no lane's value equals). It is the plane the unit states as the winners of ``ranked``, whatever
-        it is named."""
+        finished value. It is the plane as the run wrote it, of the plane's shape: ``uint32``, or ``uint64`` in a kernel
+        stating ``index_width=64``, holding :func:`hawk.no_winner` of its dtype (every bit set) for an element no lane
+        reached and for one that holds a NaN, which no lane's value equals; it binds unchanged into a derivative kernel.
+        It is the plane the unit states as the winners of ``ranked``, whatever it is named."""
         import numpy
 
         winners = self._kernel.sidecar.get("winners") or {}
@@ -1229,9 +1160,7 @@ class BoundPlan:
                 f"records them); the planes are {sorted(set(winners.values()))}"
             )
         plane = self.planes[found[0]]
-        return (
-            plane if isinstance(plane, numpy.ndarray) else _place.to_host(plane)
-        ).view(numpy.int32)
+        return plane if isinstance(plane, numpy.ndarray) else _place.to_host(plane)
 
     def jump_report(self) -> tuple:
         """One :class:`~hawk.diff.jump.JumpSwitch` per switch of a ``jump=`` derivative, in the order the kernel states them,
@@ -1279,15 +1208,25 @@ class BoundPlan:
     @property
     def handle(self):
         """The library's handle of the plan, which a runner or a recording composes with others of its context."""
-        self._check_open()
+        if not self._plan.live:
+            raise self._closed()
         return self._plan
 
-    def _check_open(self) -> None:
-        """Refuse a closed plan, by name."""
-        if not self._finalizer.alive:
-            raise HawkError(
-                f"{self._kernel.path.name}: this plan is closed; bind a new one"
-            )
+    def _closed(self) -> HawkError:
+        """The refusal of a call on this plan once it is closed."""
+        return HawkError(
+            f"{self._kernel.path.name}: this plan is closed; bind a new one"
+        )
+
+    def _call(self, call, *args):
+        """``call(*args)``, a door call on this plan; a refusal is raised as :class:`~hawk.errors.HawkError`, naming the plan
+        as closed when its handle is freed."""
+        try:
+            return call(*args)
+        except (_aerie.NotWritten, _aerie.BadRequest, _aerie.Fault) as refusal:
+            raise (
+                self._closed() if not self._plan.live else HawkError(str(refusal))
+            ) from refusal
 
     def launch(self, *, block: int | None = None) -> int:
         """Run the plan once over the bound planes and return the host tiles the library ran (0 on a device). A launch over device
@@ -1297,41 +1236,45 @@ class BoundPlan:
         ``block=N`` runs this launch of a device plan with ``N`` threads per block in place of the plan's own, over the same
         samples; the library refuses an ``N`` the plan's kernel cannot launch with, and a plan that has no block to set (a
         plan of tiles, a split kernel) by its reason."""
-        self._check_open()
         if block is not None and (
             isinstance(block, bool) or not isinstance(block, int) or block < 1
         ):
             raise HawkError(f"block must be a positive integer, got {block!r}")
-        _streams().apply(self._door)
-        _place.order_behind(self._door, self._producers)
-        if block is None:
-            tiles = through_door(self._door.launch, self._plan)
-        else:
-            tiles = through_door(self._door.launch_block, self._plan, block)
-        self.settle_counters()
+        if _streams.in_scope():
+            _streams.apply(self._door)
+        if self._producers:
+            _place.order_behind(self._door, self._producers)
+        try:
+            if block is None:
+                tiles = self._door.launch(self._plan)
+            else:
+                tiles = self._door.launch_block(self._plan, block)
+        except (_aerie.NotWritten, _aerie.BadRequest, _aerie.Fault) as refusal:
+            raise (
+                self._closed() if not self._plan.live else HawkError(str(refusal))
+            ) from refusal
+        if self._arguments.counters:
+            self.settle_counters()
         return tiles
 
     def tile_count(self) -> int:
         """The tiles one launch of this plan will run, read before it runs: equal to what :meth:`launch` then returns. A
         serial plan runs each non-empty partition whole, as one tile. A plan whose tiles are known only when it runs (a kernel
         run in stages, segments or groups, or over a live count) and a plan on a device are refused by the library's reason."""
-        self._check_open()
-        return through_door(self._door.plan_tiles, self._plan)[0]
+        return self._call(self._door.plan_tiles, self._plan)[0]
 
     def device_capacity(self) -> tuple:
         """``(resident, wave)``: the samples this plan's device function keeps resident on the card at its register count, and
         the samples one run launches at once (the smaller of that and the card's width). A plan on the host is refused by the
         library's reason."""
-        self._check_open()
-        return tuple(through_door(self._door.plan_device_capacity, self._plan))
+        return tuple(self._call(self._door.plan_device_capacity, self._plan))
 
     def entry_reports(self) -> dict:
         """What the library chose for this plan's device function, as it reported at load: ``regs`` and ``max_threads``
         (registers per thread, most threads per block), ``persist_regs`` and ``persist_max_threads`` (the same for the persist
         entry), ``local_bytes`` (spills and stack per thread), ``shared_bytes``, ``const_bytes`` and ``flags`` (the library's
         entry flags). A host plan, or a kernel with no device function, reports every figure ``0``."""
-        self._check_open()
-        return dict(through_door(self._door.plan_entry_figures, self._plan))
+        return dict(self._call(self._door.plan_entry_figures, self._plan))
 
     def set_count(self, count: int) -> None:
         """Run ``count`` lanes from the next launch on: write it into the count plane of the kernel's prefix lane set
@@ -1341,13 +1284,12 @@ class BoundPlan:
         ``0`` is legal and runs nothing. A count above the plan's sample count, a kernel with no prefix lane set and a call
         made while a graph is being recorded are refused by the library's reason.
         """
-        self._check_open()
         if isinstance(count, bool) or not isinstance(count, int) or count < 0:
             raise HawkError(
                 f"{self._kernel.path.name}: set_count takes a whole number of lanes, got {count!r}"
             )
-        _streams().apply(self._door)
-        through_door(self._door.set_count, self._plan, count)
+        _streams.apply(self._door)
+        self._call(self._door.set_count, self._plan, count)
 
     def clear(self, *names: str) -> None:
         """Zero each named output plane in place, and the compensation plane the library keeps for it, so that the next launch
@@ -1358,7 +1300,6 @@ class BoundPlan:
         Call it between launches or replays, never while a graph is being recorded. A name that is not an output plane of the
         kernel, a name given twice and a call that names nothing are refused by name; a plane the caller bound is theirs, and
         the compensation plane of a name the caller bound is theirs to clear."""
-        self._check_open()
         if not names:
             raise HawkError(
                 f"{self._kernel.path.name}: clear takes the names of the output planes to zero, got none"
@@ -1374,8 +1315,8 @@ class BoundPlan:
             raise HawkError(
                 f"{self._kernel.path.name}: clear names a plane twice: {list(names)}"
             )
-        _streams().apply(self._door)
-        through_door(
+        _streams.apply(self._door)
+        self._call(
             self._door.clear, self._plan, [self._kernel.slot(name) for name in names]
         )
 
@@ -1386,8 +1327,7 @@ class BoundPlan:
     def enqueue(self) -> None:
         """Queue one launch into the recording in progress: it runs at every replay of the recorded graph, and
         :meth:`settle_counters` after a replay adds what it counted."""
-        self._check_open()
-        through_door(self._door.launch, self._plan)
+        self._call(self._door.launch, self._plan)
 
     def settle_counters(self, counted: dict | None = None) -> None:
         """Add what a run counted to the counter arrays the caller bound (``finished_count``, a dispatch group's branch
@@ -1402,7 +1342,7 @@ class BoundPlan:
         """The library's counters of the plan: ``finished`` and ``steps`` (``None`` when the kernel has none) and ``mix``.
 
         A counter array the caller bound holds its value before a launch plus what that launch counted."""
-        return through_door(self._door.plan_counters, self._plan)
+        return self._call(self._door.plan_counters, self._plan)
 
     def rebind(self, **planes) -> BoundPlan:
         """Replace the named planes (and uniforms) with new values, every other bound value staying, and return this plan.
@@ -1437,17 +1377,29 @@ class BoundPlan:
         return self
 
     def close(self) -> None:
-        """Free the library's plan and planes at once; a closed plan cannot launch. Closing twice is harmless."""
-        self._finalizer()
+        """Drop the caller's reference of the library's plan at once: every later call on this object is refused as closed, and a
+        graph or runner that holds the plan keeps running it. Closing twice is harmless."""
+        if self._plan.live:
+            through_door(self._door.plan_free, self._plan)
+        self._planes = []
+
+    def __enter__(self) -> BoundPlan:
+        """The plan, closed when the ``with`` block is left."""
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        """Close the plan; an exception raised in the block passes on."""
+        self.close()
 
 
 def _load_door(path: Path, sidecar: dict):
     """The door a load of ``sidecar``'s unit is checked on: the runtime door of the backend the description says loads it (the
-    host's, or device 0 of a device backend). Refused by name when that backend's door cannot be made here."""
+    host's, or device 0 of a device backend, opened for the target of the description that backend serves). Refused by name
+    when that backend's door cannot be made here."""
     backend = backends.found()[sidecar["loads"]]
     if backend is backends.host():
         return backend.runtime_door()
-    target = next(t for t, row in backend.targets.items() if row["entry"] == "device")
+    target = next(t for t in sidecar["targets"] if backends.serving(t) is backend)
     try:
         return _place.open_door(target, 0)
     except HawkError as refusal:
@@ -1526,37 +1478,26 @@ def _cells_hawk_fills(sidecar: dict) -> set:
     }
 
 
-def _descriptions(directory: Path) -> dict:
-    """``{unit name: its description}`` of the build stored in ``directory``, as its ``published.json`` states them."""
-    record = json.loads((directory / "published.json").read_text())
-    return {unit["name"]: unit["description"] for unit in record["units"]}
-
-
 def load(directory, kernel: str, sidecar: dict | None = None) -> LoadedKernel:
-    """Load the unit ``kernel`` from the build stored in ``directory``, reading its description from ``published.json`` if omitted."""
+    """Load the unit ``kernel`` from the build stored in ``directory``. The record of the build is the one the binding answers
+    after checking every file against its digest, read once; ``sidecar`` defaults to the unit's description in it."""
     directory = Path(directory)
-    try:
-        record = json.loads((directory / "published.json").read_text())
-    except OSError:
-        raise HawkError(
-            f"{directory}: holds no published.json; build the kernel into it first"
-        ) from None
+    record = json.loads(backends.published(directory))
+    described = {unit["name"]: unit["description"] for unit in record["units"]}
     if sidecar is None:
-        units = {unit["name"]: unit["description"] for unit in record["units"]}
-        if kernel not in units:
+        if kernel not in described:
             raise HawkError(
-                f"{directory}: no built kernel {kernel!r} (built: {sorted(units)}); a tape made with events='refine' is "
+                f"{directory}: no built kernel {kernel!r} (built: {sorted(described)}); a tape made with events='refine' is "
                 "'<kernel>_tape_refine', and `.name` of the kernel you built states the name to load"
             )
-        sidecar = units[kernel]
-    return LoadedKernel(directory / record["library"], sidecar)
+        sidecar = described[kernel]
+    return LoadedKernel(directory / record["library"], sidecar, described)
 
 
-def steps_reverse_table(sidecar: dict, device: bool) -> dict:
-    """The measured rows of ``steps_reverse="auto"`` for the host or the device, as the build stored them in the sidecar."""
-    table = sidecar.get("steps_reverse_table") or {}
-    device_kind, host_kind = ENTRY_KINDS
-    return dict(table.get(device_kind if device else host_kind) or {})
+def steps_reverse_table(sidecar: dict, target: str) -> dict:
+    """The measured rows of ``steps_reverse="auto"`` that the description ``sidecar`` states for the target id ``target``; empty
+    when the build measured none."""
+    return dict(sidecar["targets"][target]["steps_reverse"] or {})
 
 
 def dispatch_costs(sidecar: dict) -> dict:
@@ -1697,3 +1638,7 @@ def _way_out(stray: list) -> str:
             "(it has no gradient), and check the spelling otherwise"
         )
     return ""
+
+
+# hawk.streams imports this module for through_door, so it is imported last: a launch reads the stream scope through it.
+from . import streams as _streams  # noqa: E402

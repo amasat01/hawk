@@ -364,8 +364,8 @@ def test_the_rank_and_the_size_of_a_lane_are_its_place_in_its_group_and_the_leng
     """Oracle: ``arange % 8`` and the length of each NumPy slice of 8 (the last is partial)."""
     x = RNG.normal(size=19)
     place, size, y = (
-        np.zeros(19, dtype=np.int64),
-        np.zeros(19, dtype=np.int64),
+        np.zeros(19, dtype=np.int32),
+        np.zeros(19, dtype=np.int32),
         np.zeros(19),
     )
     _run(bundle, "ranked", x=x, place=place, size=size, y=y)

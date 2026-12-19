@@ -110,7 +110,11 @@ class Backend:
 
                 context = _aerie.Ctx()
                 try:
-                    self._open = (_aerie, context, context.backend_open(str(self.folder)))
+                    self._open = (
+                        _aerie,
+                        context,
+                        context.backend_open(str(self.folder)),
+                    )
                 except (_aerie.NotWritten, _aerie.BadRequest, _aerie.Fault) as refusal:
                     raise HawkError(
                         f"the {self.name} backend at {self.folder} cannot be opened: {refusal}"
@@ -120,10 +124,6 @@ class Backend:
     def library(self) -> object:
         """The binding's opaque object for this backend's opened library, as its door calls take it; opened on the first call."""
         return self._opened()[2]
-
-    def serves_a_device(self) -> bool:
-        """Whether the manifest states a target a runtime enters on a device."""
-        return any(row["entry"] == "device" for row in self.targets.values())
 
     def runtime_door(self, device: int | None = None):
         """Return the runtime door of this library: one :class:`_aerie.Door` for the host (``device=None``) or one for each
@@ -206,7 +206,9 @@ class Backend:
         """Return the library's raise of the kernels ``request`` names: ``{"kernels": [{"name", "ir", "planes"}, ...]}``."""
         return self._call("raise", json.dumps(request))
 
-    def author(self, roots: tuple, name: str, corrections: Sequence[tuple[str, str]] = ()) -> str:
+    def author(
+        self, roots: tuple, name: str, corrections: Sequence[tuple[str, str]] = ()
+    ) -> str:
         """Return the C++ text of the kernel whose statements are the nodes ``roots``, as a function called ``name``.
 
         ``corrections`` are the correction planes the kernel declares, each as (correction plane, plane it corrects). The
@@ -214,7 +216,9 @@ class Backend:
         """
         module, _context, library = self._opened()
         try:
-            return roots[0].ctx.backend_author(library, roots, name, json.dumps([list(pair) for pair in corrections]))
+            return roots[0].ctx.backend_author(
+                library, roots, name, json.dumps([list(pair) for pair in corrections])
+            )
         except (module.NotWritten, module.BadRequest, module.Fault) as refusal:
             raise self._refused(f"the kernel {name!r}", refusal) from refusal
 
@@ -238,7 +242,9 @@ class Backend:
 
         ``answers`` are the merged answers of the set's kernels, in order; the library writes the set's text from them.
         """
-        return self._call("link", json.dumps(parts), json.dumps(answers), name, str(root))
+        return self._call(
+            "link", json.dumps(parts), json.dumps(answers), name, str(root)
+        )
 
     def stats(self, root: Path) -> dict:
         """Return the counters of this library's store under ``root``."""
@@ -276,7 +282,10 @@ def _backend(row: str) -> Backend:
 
 def found() -> dict:
     """Return ``{backend name: Backend}`` of every backend the search list holds, each manifest as the binding checked it."""
-    return {m["name"]: _backend(json.dumps(m, sort_keys=True)) for m in _roster()[1]["aeries"]}
+    return {
+        m["name"]: _backend(json.dumps(m, sort_keys=True))
+        for m in _roster()[1]["aeries"]
+    }
 
 
 def refused() -> dict:
@@ -313,7 +322,9 @@ def forget() -> None:
 
 def targets() -> dict:
     """Return ``{target id: its manifest row}`` of every target some backend serves."""
-    return {t: row for backend in found().values() for t, row in backend.targets.items()}
+    return {
+        t: row for backend in found().values() for t, row in backend.targets.items()
+    }
 
 
 @functools.lru_cache(maxsize=None)
@@ -328,19 +339,25 @@ def serving(target: str) -> Backend:
         answer = _ask("serving", _roster()[0], target)
     except HawkError as refusal:
         places = f"the {ENTRY_POINT_GROUP} entry points and ${SEARCH_ENV}"
-        raise HawkError(f"{refusal}; backend folders are found through {places}") from refusal
+        raise HawkError(
+            f"{refusal}; backend folders are found through {places}"
+        ) from refusal
     return found()[json.loads(answer)["aerie"]]
 
 
 def host_id() -> str:
     """The id of the one target a runtime enters as a host symbol, as the roster's rows state it. None, or two, are refused by
     name."""
-    from .targets import TARGETS    # the targets table reads this module: a module-level import would be a cycle
+    from .targets import (
+        TARGETS,
+    )  # the targets table reads this module: a module-level import would be a cycle
 
     entered = sorted(row.id for row in TARGETS.values() if row.host_entry)
     if len(entered) != 1:
-        raise HawkError(f"a build links its units into one library with the one backend a runtime enters by symbol: {len(entered)} are served"
-                        + (f" ({', '.join(entered)})" if entered else ""))
+        raise HawkError(
+            f"a build links its units into one library with the one backend a runtime enters by symbol: {len(entered)} are served"
+            + (f" ({', '.join(entered)})" if entered else "")
+        )
     return entered[0]
 
 

@@ -30,29 +30,44 @@ ARCH = "sm_61"
 def _sidecar(entry, *, targets=BOTH, mode="float64", settings=None, arch=ARCH):
     kernel = entry.kernel if hasattr(entry, "kernel") else entry
     kind = {} if getattr(entry, "kind", None) is None else {"kind": entry.kind}
-    side = emit_source(kernel, targets=targets, options={"cuda.arch": arch}, mode=mode, settings=settings, **kind).description
+    side = emit_source(
+        kernel,
+        targets=targets,
+        options={"cuda.arch": arch},
+        mode=mode,
+        settings=settings,
+        **kind,
+    ).description
     return side if isinstance(side, dict) else json.loads(side)
 
 
 def _placed(entry, **given) -> dict:
     """``{plane name: per-lane width}`` of the scratch planes the build names."""
-    return {name: row["per_lane"] for name, row in (_sidecar(entry, **given).get("team_planes") or {}).items()}
+    return {
+        name: row["per_lane"]
+        for name, row in (_sidecar(entry, **given).get("team_planes") or {}).items()
+    }
 
 
 def test_a_runtime_index_over_a_wide_value_places_it_in_a_scratch_plane_and_the_mask_lands_in_the_output_plane():
     side = _sidecar(W.CORPUS["fill_mask"], mode="float32")
     assert side["launch"]["wide"] == {"hwd0": {"layout": "warp_tiled"}}
     assert side["team_planes"] == {"hwd0": {"dtype": "real", "per_lane": W.W}}
-    assert "bf" not in side["team_planes"]                    # a Mutable output is its own plane
+    assert "bf" not in side["team_planes"]  # a Mutable output is its own plane
     assert "bf" in [name for _, name in side["arg_spec"]]
 
 
 def test_a_row_of_products_read_by_a_rolled_sum_is_placed_and_the_accumulator_is_the_output_plane():
-    assert _placed(W.CORPUS["matvec_in"]) == {"hwd0": W.W}    # the products; the accumulator is written in a loop and read once
+    assert _placed(W.CORPUS["matvec_in"]) == {
+        "hwd0": W.W
+    }  # the products; the accumulator is written in a loop and read once
 
 
 def test_a_value_computed_once_is_placed_in_place_over_the_plane_it_was_filled_in():
-    assert sorted(_placed(W.CORPUS["matvec_computed"])) == ["hwd0", "hwd1"]    # the fill and its mask share one plane, the products another
+    assert sorted(_placed(W.CORPUS["matvec_computed"])) == [
+        "hwd0",
+        "hwd1",
+    ]  # the fill and its mask share one plane, the products another
 
 
 def test_a_dispatched_sum_over_a_vector_input_has_nothing_to_place():
@@ -67,7 +82,11 @@ def test_a_narrow_vector_read_at_a_runtime_index_is_placed_where_the_resident_fo
 
 
 def test_the_widths_registers_win_at_stay_in_registers():
-    for name, mode in (("narrow4", "float64"), ("narrow16", "float32"), ("narrow8", "float32")):
+    for name, mode in (
+        ("narrow4", "float64"),
+        ("narrow16", "float32"),
+        ("narrow8", "float32"),
+    ):
         assert not _placed(W.CORPUS[name], mode=mode), (name, mode)
 
 
@@ -89,7 +108,10 @@ def test_a_build_setting_of_the_contraction_is_refused_by_name_and_a_wrong_wide_
         BuildSettings(contraction="gemm")
     with pytest.raises(SettingError, match="wide_form"):
         BuildSettings(wide_form="blas")
-    assert BuildSettings(wide_form="team", launch_bounds=(128, 4)).keys() == ("wide_form", "launch_bounds")
+    assert BuildSettings(wide_form="team", launch_bounds=(128, 4)).keys() == (
+        "wide_form",
+        "launch_bounds",
+    )
 
 
 @pytest.mark.parametrize("name", ["fill_mask_jvp", "fill_mask_vjp", "matvec_in_jvp"])
@@ -100,13 +122,18 @@ def test_the_derivatives_of_a_wide_kernel_place_what_the_primal_places(name):
 def test_the_tangent_of_a_stepping_accumulation_lives_in_planes_across_the_trips():
     side = _sidecar(W.CORPUS["steps_acc_jvp_k8"])
     names = [n for _, n in side["arg_spec"]]
-    assert {"bf", "dot_bf"} <= set(names)                     # the carried value and its tangent are planes of their own
+    assert {"bf", "dot_bf"} <= set(
+        names
+    )  # the carried value and its tangent are planes of their own
     assert len(side["team_planes"]) >= 2
 
 
 def test_a_step_loop_carries_a_wide_mutable_in_its_own_plane_and_places_what_it_reads():
     side = _sidecar(W.CORPUS["steps_fill_k8"])
-    assert sorted(side["team_planes"]) == ["hwd0"] and side["team_planes"]["hwd0"]["per_lane"] == W.W
+    assert (
+        sorted(side["team_planes"]) == ["hwd0"]
+        and side["team_planes"]["hwd0"]["per_lane"] == W.W
+    )
     assert "bf" in [n for _, n in side["arg_spec"]] and "bf" not in side["team_planes"]
 
 
@@ -117,19 +144,30 @@ def test_a_step_loop_places_one_scratch_plane_for_the_row_it_reads_and_keeps_one
 
 def test_the_unit_key_changes_with_the_arch_and_a_host_kernel_states_no_placement():
     """The thresholds class is the library's answer for an arch, so a build for another class is a build of another arch."""
+
     def key(arch):
-        return build_key([W.CORPUS["matvec_in"].kernel], targets=("cuda",), options={"cuda.arch": arch})
+        return build_key(
+            [W.CORPUS["matvec_in"].kernel],
+            targets=("cuda",),
+            options={"cuda.arch": arch},
+        )
 
     assert key("sm_61") != key("sm_75") and key("sm_61") == key("sm_61")
     assert "wide" not in _sidecar(W.CORPUS["masked_sum"], targets=("host",))["launch"]
 
 
 def _device_text(name):
-    return emit_source(W.CORPUS[name].kernel, targets=BOTH, options={"cuda.arch": ARCH}).sources["cuda"].text
+    return (
+        emit_source(W.CORPUS[name].kernel, targets=BOTH, options={"cuda.arch": ARCH})
+        .sources["cuda"]
+        .text
+    )
 
 
-#: The head of a step loop in the device text: a counter named ``..._step`` that runs to the unrolled step count.
-STEP_LOOP = re.compile(r"for \(Int hawk_\w+_step = 0; hawk_\w+_step < 8; \+\+hawk_\w+_step\)")
+#: The head of a step loop in the device text: a 32-bit index counter named ``..._step`` that runs to the unrolled step count.
+STEP_LOOP = re.compile(
+    r"for \(std::int32_t hawk_\w+_step = 0; hawk_\w+_step < 8; \+\+hawk_\w+_step\)"
+)
 
 
 def test_a_step_loop_writes_the_carried_plane_once_after_the_loop_from_a_shadow_of_the_last_trip():
@@ -137,9 +175,15 @@ def test_a_step_loop_writes_the_carried_plane_once_after_the_loop_from_a_shadow_
     loops = list(STEP_LOOP.finditer(text))
     assert len(loops) == 1
     stores = [m.start() for m in re.finditer(r"mut_bf\[i\]\.at\(hawk_lk\) =", text)]
-    assert len(stores) == 1 and stores[0] > loops[0].start()    # one store of the wide plane, and not inside the step loop
-    assert "if (hawk_x" in text[loops[0].start():stores[0]]     # the loop's exit test is before the store
-    assert re.search(r"hawk_v\d+_\d+_c_last = hawk_n\d+_\d+;", text)       # the counter's value at the start of the last trip
+    assert (
+        len(stores) == 1 and stores[0] > loops[0].start()
+    )  # one store of the wide plane, and not inside the step loop
+    assert (
+        "if (hawk_x" in text[loops[0].start() : stores[0]]
+    )  # the loop's exit test is before the store
+    assert re.search(
+        r"hawk_v\d+_\d+_c_last = hawk_n\d+_\d+;", text
+    )  # the counter's value at the start of the last trip
 
 
 def test_a_step_loop_runs_one_loop_the_finish_follows():

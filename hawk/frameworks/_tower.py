@@ -148,7 +148,9 @@ class Level:
                 # derivative set: it builds alone, untagged
                 alone = self.sig.per_cell and which == "vjp"
                 kernel = Kernel(
-                    f"{self.name}_{which}", tuple(derivative) if alone else derivative
+                    f"{self.name}_{which}",
+                    tuple(derivative) if alone else derivative,
+                    index_width=self.kernel.index_width,
                 )
                 # a cell's seed is a scalar in the derivative: a one-cell plane here
                 level = Level(
@@ -180,7 +182,11 @@ class Level:
 
                 derived = step_vjp(self.kernel, wrt=self.wrt)
                 level = Level(
-                    Kernel(f"{self.name}_step_vjp", derived),
+                    Kernel(
+                        f"{self.name}_step_vjp",
+                        derived,
+                        index_width=self.kernel.index_width,
+                    ),
                     kind="vjp",
                     base=self,
                     who=self.who,

@@ -73,7 +73,9 @@ def _loop_index(context: Any, depth: int, name: str) -> Any:
 
 def _loop_carry(context: Any, depth: int, slot: int, name: str, ttype: Any) -> Any:
     """The placeholder of carry ``slot`` inside a loop body at nesting ``depth``."""
-    return _ir.make_node("LoopCarry", ttype, context=context, depth=depth, slot=slot, name=name)
+    return _ir.make_node(
+        "LoopCarry", ttype, context=context, depth=depth, slot=slot, name=name
+    )
 
 
 def _assign(name: str, value: Any, ttype: Any) -> Any:
@@ -162,27 +164,34 @@ def _derive(kernel: Any, K: int | str, out_name: str, *, step: Any = None) -> An
         raise HawkError(
             f"hawk.steps({name!r}): the kernel never finishes its sample — K "
             "steps with no exit is a plain `for` the author can write; finish "
-            "with `terminated = cond`")
+            "with `terminated = cond`"
+        )
     finish = finishes[0]
     if kernel.steps != 1:
         raise HawkError(
             f"hawk.steps({name!r}): the kernel already takes {kernel.steps} "
-            "steps per launch; derive from the single step")
+            "steps per launch; derive from the single step"
+        )
     commits = [s for s in sinks if s != finish]
     for sink in commits:
         if not _ir.is_a(sink, "assign"):
-            what = ("a loop committing per iteration" if _ir.is_a(sink, "loop")
-                    else f"a {sink.field_text('role')} sink "
-                         f"({sink.field_text('kind')} {sink.field_text('name')!r})")
+            what = (
+                "a loop committing per iteration"
+                if _ir.is_a(sink, "loop")
+                else f"a {sink.field_text('role')} sink "
+                f"({sink.field_text('kind')} {sink.field_text('name')!r})"
+            )
             raise HawkError(
                 f"hawk.steps({name!r}): {what} is not a step kernel's commit; a "
                 "step kernel commits Mutable planes and finishes — an "
                 "out/plane_out sink has no per-sample state to "
-                "carry from one step to the next")
+                "carry from one step to the next"
+            )
     if not commits:
         raise HawkError(
             f"hawk.steps({name!r}): the kernel commits no Mutable plane, so "
-            "there is no state to step")
+            "there is no state to step"
+        )
 
     context = kernel.context
     depth = 0
@@ -200,7 +209,8 @@ def _derive(kernel: Any, K: int | str, out_name: str, *, step: Any = None) -> An
     if auto and any(n == _ir.FUSED_STEPS_PLANE for _, n in _ir.arg_spec(kernel.walk)):
         raise HawkError(
             f"hawk.steps({name!r}, 'auto'): {_ir.FUSED_STEPS_PLANE!r} is reserved "
-            "for the trip count of an automatic kernel; rename that parameter")
+            "for the trip count of an automatic kernel; rename that parameter"
+        )
 
     roots = tuple(s.operands[0] for s in commits) + (finish.operands[0],)
     try:
@@ -216,9 +226,9 @@ def _derive(kernel: Any, K: int | str, out_name: str, *, step: Any = None) -> An
         (cond, _ir.const(context, 1.0, _FLAG), _ir.const(context, 0.0, _FLAG)),
     )
     nexts = tuple(new[:-1]) + (flagged,)
-    inits = tuple(_prior_read(context, name, ttype) for name, ttype in zip(names, types)) + (
-        _ir.const(context, 0.0, _FLAG),
-    )
+    inits = tuple(
+        _prior_read(context, name, ttype) for name, ttype in zip(names, types)
+    ) + (_ir.const(context, 0.0, _FLAG),)
     count = _clamped_word(context) if auto else None
     loop = _ir.loop(
         _loop_index(context, depth, "step"), (*carries, flag), inits, nexts,
@@ -229,18 +239,35 @@ def _derive(kernel: Any, K: int | str, out_name: str, *, step: Any = None) -> An
         _assign(name, _ir.loop_value(loop, j), ttype)
         for j, (name, ttype) in enumerate(zip(names, types))
     ]
-    done = _ir.make("gt", (_ir.loop_value(loop, len(commits)), _ir.const(context, 0.5, _FLAG)))
+    done = _ir.make(
+        "gt", (_ir.loop_value(loop, len(commits)), _ir.const(context, 0.5, _FLAG))
+    )
     out.append(
         _ir.make_node(
-            "Finish", _ir.TensorType((), "bool"), (done,), name=finish.field_text("name")
+            "Finish",
+            _ir.TensorType((), "bool"),
+            (done,),
+            name=finish.field_text("name"),
         )
     )
-    fused = Kernel(out_name, tuple(out), kernel.planes, kind=kernel.kind,
-                   step=step, steps=K, one_step=kernel if auto else None,
-                   source_digest=getattr(kernel, "source_digest", None),
-                   returns=getattr(kernel, "returns", None))
-    fused.tangents = kernel.tangents  # the fused kernel has the step's planes, tangent planes included
-    fused.group = kernel.group  # K steps of a kernel compact by the same group as its single step
+    fused = Kernel(
+        out_name,
+        tuple(out),
+        kernel.planes,
+        kind=kernel.kind,
+        step=step,
+        steps=K,
+        one_step=kernel if auto else None,
+        source_digest=getattr(kernel, "source_digest", None),
+        returns=getattr(kernel, "returns", None),
+        index_width=kernel.index_width,
+    )
+    fused.tangents = (
+        kernel.tangents
+    )  # the fused kernel has the step's planes, tangent planes included
+    fused.group = (
+        kernel.group
+    )  # K steps of a kernel compact by the same group as its single step
     return fused
 
 
@@ -279,7 +306,9 @@ def _fused_function(step: Any, K: int) -> Any:
     if timed:
         by_name[APPLIED_STEPS] = _ir.make("cast", (counter,), "i32")
     mapping = {leaf: by_name[leaf.field_text("name")] for leaf in _prior_reads(sinks)}
-    new = _ir.substitute(tuple(s.operands[0] for s in commits) + (finish.operands[0],), mapping)
+    new = _ir.substitute(
+        tuple(s.operands[0] for s in commits) + (finish.operands[0],), mapping
+    )
     nexts = tuple(new[:-1])
     inits = as_plain_reads(
         tuple(_prior_read(context, name, ttype) for name, ttype in zip(names, types))
@@ -307,7 +336,13 @@ def _fused_function(step: Any, K: int) -> Any:
     ]
     # the Select above is the skip: no guard of the kind, so a derivative neither
     # masks nor wraps it a second time (a standalone C unit would flag the repeat)
-    function = Kernel(f"{step.name}_x{K}_step", tuple(out), {}, kind=Kind("fused_steps", guard=DATA_ONLY))
+    function = Kernel(
+        f"{step.name}_x{K}_step",
+        tuple(out),
+        {},
+        kind=Kind("fused_steps", guard=DATA_ONLY),
+        index_width=step.index_width,
+    )
     function.next_values = {name + NEXT_SUFFIX: name for name in names}
     return function
 
@@ -320,7 +355,9 @@ def _clamped_word(context: Any) -> Any:
     tile is sized for and the policy's largest band word)."""
     lookup = _ir.leaf(context, "table_read", "lookup", _ir.FUSED_STEPS_PLANE, _COUNT)
     zero = _ir.const(context, 0, _COUNT)
-    word = _ir.make_node("At", _COUNT, (lookup, zero))  # the gather class: a plain op named "at" is not a table read
+    word = _ir.make_node(
+        "At", _COUNT, (lookup, zero)
+    )  # the gather class: a plain op named "at" is not a table read
     return _ir.make_node("Select", _COUNT, (_ir.make("lt", (word, zero)), zero, word))
 
 
@@ -333,7 +370,8 @@ def check_steps(name: str, K: Any, *, where: str = "@hawk.kernel(steps=...)") ->
     if isinstance(K, bool) or not isinstance(K, int) or K < 1:
         raise HawkError(
             f"{where} on {name!r}: the number of steps per launch is a "
-            f"positive int or exactly 'auto', got {K!r}")
+            f"positive int or exactly 'auto', got {K!r}"
+        )
 
 
 def _prior_reads(sinks: tuple) -> list:

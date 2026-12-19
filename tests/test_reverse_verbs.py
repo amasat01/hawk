@@ -561,3 +561,32 @@ def test_a_returns_keyword_of_an_earlier_release_is_refused_by_name_with_the_con
         match=r"hawk.reverse: returns= is not taken; gradients are NumPy arrays.*hawk.to_numpy",
     ):
         hawk.reverse({}, {}, returns="numpy")
+
+
+def _reported_not_bitwise(monkeypatch):
+    """Make every runner's figures report its reverse as not bitwise, as the library's report of a run that sums in a varying order."""
+    from hawk.runner import Runner
+
+    figures = Runner.figures
+    monkeypatch.setattr(
+        Runner, "figures", lambda self: figures(self) | {"reverse_bitwise": False}
+    )
+
+
+def test_a_runner_refuses_a_gradient_reported_not_bitwise_when_strict_and_returns_it_otherwise(
+    plan, monkeypatch
+):
+    _reported_not_bitwise(monkeypatch)
+    strict_runner = hawk.until_done(plan, max_steps=40, record=True, **_planes())
+    strict_runner.run()
+    with pytest.raises(
+        HawkError,
+        match=r"Runner\.reverse: strict=True refuses a gradient the run does not reproduce bitwise: \['a', 'b', 't', 'x'\]",
+    ):
+        strict_runner.reverse({"x": G}, strict=True)
+    loose_runner = hawk.until_done(
+        plan, max_steps=40, record=True, **_planes()
+    )  # a record is reversed once
+    loose_runner.run()
+    loose = loose_runner.reverse({"x": G}, strict=False)
+    assert loose.report.bitwise == dict.fromkeys(loose, False)

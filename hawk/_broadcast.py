@@ -66,26 +66,35 @@ def runtime_extent(shaped, axes, label_extent=None):
     if label_extent is not None or axes[0][1] is not None:
         return label_extent
     for shape, head in shaped:
-        if shape is not None and shape[:len(head)] == head \
-                and len(shape) == len(head) + len(axes) and shape[len(head)] != 1:
+        if (
+            shape is not None
+            and shape[: len(head)] == head
+            and len(shape) == len(head) + len(axes)
+            and shape[len(head)] != 1
+        ):
             return shape[len(head)]
     return None
 
 
-def kept_axes(shape: tuple, head: tuple, axes, extent=None, strict: bool = True) -> tuple | None:
+def kept_axes(
+    shape: tuple, head: tuple, axes, extent=None, strict: bool = True
+) -> tuple | None:
     """Which lane axes a plane of ``shape`` varies along (``True`` per axis), or
     ``None`` when it is the exact form (lane-shaped, or the flat plane). Raises
     ``ValueError`` for a shape that does not broadcast, and for a head that is
     not the declared one the exact form is returned for the layout rules. Unless
     ``strict``, a runtime axis that is not ``extent`` is left to the label's own
     check."""
-    if shape[:len(head)] != head:
+    if shape[: len(head)] != head:
         return None
-    lane = shape[len(head):]
+    lane = shape[len(head) :]
     static = tuple(e for _l, e in axes[1:])
-    if len(lane) == 1 and len(axes) > 1 and (
-            lane[0] >= (extent or 1) * prod(static) or lane[0] not in (1, axes[-1][1])):
-        return None                       # the flat plane: the layout rules read its length
+    if (
+        len(lane) == 1
+        and len(axes) > 1
+        and (lane[0] >= (extent or 1) * prod(static) or lane[0] not in (1, axes[-1][1]))
+    ):
+        return None  # the flat plane: the layout rules read its length
     if len(lane) > len(axes):
         raise ValueError
     padded = (1,) * (len(axes) - len(lane)) + lane
@@ -102,8 +111,16 @@ def kept_axes(shape: tuple, head: tuple, axes, extent=None, strict: bool = True)
     return None if len(lane) == len(axes) and all(kept) else tuple(kept)
 
 
-def of(name: str, role: str, value, head: tuple, axes, extent, where: str,
-       strict: bool = True) -> tuple | None:
+def of(
+    name: str,
+    role: str,
+    value,
+    head: tuple,
+    axes,
+    extent,
+    where: str,
+    strict: bool = True,
+) -> tuple | None:
     """The kept axes of the plane ``name`` bound to ``value``, ``None`` for the
     exact form. Refuses a shape that does not broadcast and any broadcast shape
     on a plane that is not a read-only per-lane input."""
@@ -114,7 +131,7 @@ def of(name: str, role: str, value, head: tuple, axes, extent, where: str,
         kept = kept_axes(shape, head, axes, extent, strict)
     except ValueError:
         if role in EXACT_ROLES:
-            return None                   # not a broadcast: the exact-shape rules say why
+            return None  # not a broadcast: the exact-shape rules say why
         raise HawkError(
             f"{where}: argument {name!r} has shape {shape}, which does not broadcast "
             f"against {lane_text(head, axes)}: a read-only per-lane input may be a "
@@ -125,7 +142,8 @@ def of(name: str, role: str, value, head: tuple, axes, extent, where: str,
             f"{where}: argument {name!r} has shape {shape}, but it is "
             f"{'written' if role in ('mutable', 'out') else 'bound whole'} per lane and "
             f"takes the exact shape {lane_text(head, axes)}; only a read-only "
-            "per-lane input broadcasts")
+            "per-lane input broadcasts"
+        )
     return kept
 
 
@@ -134,11 +152,15 @@ def pattern_text(kept: tuple, axes) -> str:
     return "[" + ", ".join(label for (label, _e), k in zip(axes, kept) if k) + "]"
 
 
-def loaded_only(kernel: str, name: str, shape: tuple, kept: tuple, head: tuple, axes) -> str:
+def loaded_only(
+    kernel: str, name: str, shape: tuple, kept: tuple, head: tuple, axes
+) -> str:
     """The refusal of a plan with no source kernel, given a broadcast shape: a loaded artifact reads the plane per lane."""
-    return (f"{kernel}: argument {name!r} has shape {shape}, which broadcasts against "
-            f"{lane_text(head, axes)} along {pattern_text(kept, axes)} only; this plan was made from a loaded "
-            "artifact, which reads it per lane; deploy the kernel (hawk.deploy) to bind it as given")
+    return (
+        f"{kernel}: argument {name!r} has shape {shape}, which broadcasts against "
+        f"{lane_text(head, axes)} along {pattern_text(kept, axes)} only; this plan was made from a loaded "
+        "artifact, which reads it per lane; deploy the kernel (hawk.deploy) to bind it as given"
+    )
 
 
 def _axes_text(pattern, axes) -> str:
@@ -152,7 +174,11 @@ def _bound_as(pattern, axes) -> str:
     """How a plane was bound, for a refusal: by value, varying along some axes, or in the exact lane shape."""
     if pattern is BY_VALUE:
         return "by value"
-    return "in the exact lane shape" if pattern is None else f"varying along {pattern_text(pattern, axes)}"
+    return (
+        "in the exact lane shape"
+        if pattern is None
+        else f"varying along {pattern_text(pattern, axes)}"
+    )
 
 
 def check_rebind(name: str, held, got, axes) -> None:
@@ -160,11 +186,19 @@ def check_rebind(name: str, held, got, axes) -> None:
     with (``None`` for the exact shape): the plan reads the caller's buffer at
     the first one's strides."""
     if held != got:
-        asked = "the exact lane shape" if got is None else ("by value" if got is BY_VALUE
-                                                            else f"varying along {pattern_text(got, axes)}")
+        asked = (
+            "the exact lane shape"
+            if got is None
+            else (
+                "by value"
+                if got is BY_VALUE
+                else f"varying along {pattern_text(got, axes)}"
+            )
+        )
         raise HawkError(
             f"argument {name!r} was bound {_bound_as(held, axes)}; "
-            f"it cannot be rebound {asked}. Bind afresh for the new pattern")
+            f"it cannot be rebound {asked}. Bind afresh for the new pattern"
+        )
 
 
 # -- the twin: the kernel with the per-lane read of a plane rewritten ----- #
@@ -184,8 +218,11 @@ def twin(kernel, patterns: dict):
     with kernel._lock:
         held = kernel._twins.get(key)
         if held is None:
-            held = kernel._twins[key] = (_derived_twin(kernel, patterns) if _primal(kernel) is not kernel
-                                         else _build(kernel, dict(patterns)))
+            held = kernel._twins[key] = (
+                _derived_twin(kernel, patterns)
+                if _primal(kernel) is not kernel
+                else _build(kernel, dict(patterns))
+            )
     return held
 
 
@@ -196,7 +233,9 @@ def _derived_twin(kernel, patterns: dict):
     primal = twin(derived.source, patterns)
     out = type(kernel)(kernel.name, derived.rebuild(primal))
     bound = {name for _role, name in _ir.arg_spec(out.walk)}
-    out.broadcast = {name: kept for name, kept in primal.broadcast.items() if name in bound}
+    out.broadcast = {
+        name: kept for name, kept in primal.broadcast.items() if name in bound
+    }
     return out
 
 
@@ -207,8 +246,10 @@ def _build(kernel, patterns: dict):
 
     step = default_step(kernel)
     if step is not kernel and step.name != kernel.name:
-        raise HawkError(f"{kernel.name!r} takes several steps per launch; broadcast "
-                        "inputs bind to a plain or automatic kernel")
+        raise HawkError(
+            f"{kernel.name!r} takes several steps per launch; broadcast "
+            "inputs bind to a plain or automatic kernel"
+        )
     context = step.context
     nodes = _ir.post_order(step.sinks)
     crossed = {n.operands[0] for n in nodes if _ir.is_a(n, "at")}
@@ -219,29 +260,52 @@ def _build(kernel, patterns: dict):
             if n in crossed:
                 raise HawkError(
                     f"{kernel.name!r} reads {name!r} at another lane (.at), so it "
-                    "needs the exact lane shape")
+                    "needs the exact lane shape"
+                )
             leaves.setdefault(name, []).append(n)
     planes, mapping = dict(step.planes), {}
     # the lane indices and table reads below are made from nothing, in the kernel's own context
     with trace_context(context):
         for name, found in leaves.items():
             ttype = _ir.type_of(found[0])
-            if len(ttype.shape) > 1:       # a Matrix: the caller's compact plane, read at its index
+            if (
+                len(ttype.shape) > 1
+            ):  # a Matrix: the caller's compact plane, read at its index
                 index = _index(patterns[name], step.lane_space, context)
                 read = _ir.make_node("At", ttype, (found[0], index))
             else:
-                planes[name], read = _read(name, ttype, patterns[name], step.lane_space, context)
+                planes[name], read = _read(
+                    name, ttype, patterns[name], step.lane_space, context
+                )
             mapping.update({leaf: read for leaf in found})
-    out = Kernel(step.name, _ir.swap(step.sinks, mapping), planes, kind=step.kind,
-                 source_digest=step.source_digest, returns=step.returns)
-    out.time, out.time_step, out.jump, out.group = step.time, step.time_step, step.jump, step.group
+    out = Kernel(
+        step.name,
+        _ir.swap(step.sinks, mapping),
+        planes,
+        kind=step.kind,
+        source_digest=step.source_digest,
+        returns=step.returns,
+        index_width=step.index_width,
+    )
+    out.time, out.time_step, out.jump, out.group = (
+        step.time,
+        step.time_step,
+        step.jump,
+        step.group,
+    )
     # the request and the sidecar state the lane axes each input varies along; a number has none
-    out.broadcast = {name: patterns[name] for name in leaves if patterns[name] is not BY_VALUE}
+    out.broadcast = {
+        name: patterns[name] for name in leaves if patterns[name] is not BY_VALUE
+    }
     if step is kernel:
         return out
     fused = default_steps(out)
     fused.time, fused.time_step, fused.jump, fused.group = (
-        step.time, step.time_step, step.jump, kernel.group)
+        step.time,
+        step.time_step,
+        step.jump,
+        kernel.group,
+    )
     fused.broadcast = out.broadcast
     return fused
 
@@ -274,7 +338,9 @@ def _read(name: str, ttype, pattern, axes, context) -> tuple:
     from .trace.value import TableRef
 
     if pattern is BY_VALUE:
-        return Plane("uniform", ttype), _ir.leaf(context, "uniform", "uniform", name, ttype)
+        return Plane("uniform", ttype), _ir.leaf(
+            context, "uniform", "uniform", name, ttype
+        )
     width = ttype.shape[0] if ttype.shape else 0
     element = _ir.TensorType((), ttype.dtype)
     held = [i for i, k in enumerate(pattern) if k]
@@ -285,7 +351,8 @@ def _read(name: str, ttype, pattern, axes, context) -> tuple:
         if width:
             raise HawkError(
                 f"{name!r} is a Vector given broadcast but varying along the runtime "
-                f"axis {axes[0][0]!r}; pass it in the exact lane shape")
+                f"axis {axes[0][0]!r}; pass it in the exact lane shape"
+            )
         flat, stride = None, 1
         for i in reversed(held):
             term = lane[i] * stride
@@ -296,7 +363,9 @@ def _read(name: str, ttype, pattern, axes, context) -> tuple:
     comp = "component"
     while comp in labels:
         comp += "_"
-    spans = ([slice(comp, width)] if width else []) + [slice(axes[i][0], axes[i][1]) for i in held]
+    spans = ([slice(comp, width)] if width else []) + [
+        slice(axes[i][0], axes[i][1]) for i in held
+    ]
     table_axes = _axes("Table", tuple(spans))
     table = TableRef(name, element, axes=table_axes)
     at = {axes[i][0]: lane[i] for i in held}
@@ -311,7 +380,9 @@ def _read(name: str, ttype, pattern, axes, context) -> tuple:
 
 def _pattern(value, kept, head: tuple):
     """The pattern of ``value`` whose kept axes are ``kept``: :data:`BY_VALUE` for a bare number beside no head, else ``kept``."""
-    return BY_VALUE if isinstance(value, NUMBERS) and not any(kept) and not head else kept
+    return (
+        BY_VALUE if isinstance(value, NUMBERS) and not any(kept) and not head else kept
+    )
 
 
 def classify(kernel, given: dict, where: str, extent=None) -> tuple:
@@ -326,10 +397,18 @@ def classify(kernel, given: dict, where: str, extent=None) -> tuple:
     source = _primal(kernel)
     roles = {n: r for r, n in source.arg_spec}
     walk = source.walk
-    heads = {n: _head(_ir.slot_type(walk, r, n)) for n, r in roles.items() if r in READ_ROLES + EXACT_ROLES}
+    heads = {
+        n: _head(_ir.slot_type(walk, r, n))
+        for n, r in roles.items()
+        if r in READ_ROLES + EXACT_ROLES
+    }
     named = {n for n in given if getattr(source.planes.get(n), "axes", ())}
     if extent is None:
-        shaped = [(shape_of(given[n]), heads[n]) for n in heads if n in given and n not in named]
+        shaped = [
+            (shape_of(given[n]), heads[n])
+            for n in heads
+            if n in given and n not in named
+        ]
         extent = runtime_extent(shaped, axes, given.get(axes[0][0]))
     patterns = {}
     for name, head in heads.items():
@@ -340,7 +419,9 @@ def classify(kernel, given: dict, where: str, extent=None) -> tuple:
     return patterns, heads, extent
 
 
-def _tangent_patterns(kernel, patterns: dict, given: dict, heads: dict, extent, where: str) -> dict:
+def _tangent_patterns(
+    kernel, patterns: dict, given: dict, heads: dict, extent, where: str
+) -> dict:
     """``{tangent plane: its pattern}`` of the tangents in ``given`` of the broadcast inputs ``patterns`` of a forward derivative:
     a tangent takes its input's pattern, and any other is refused."""
     axes = kernel.lane_space
@@ -353,7 +434,8 @@ def _tangent_patterns(kernel, patterns: dict, given: dict, heads: dict, extent, 
         if got != patterns[name]:
             raise HawkError(
                 f"{where}: argument {tangent!r} must vary along the axes of {name!r}, "
-                f"{_axes_text(patterns[name], axes)}, got {_axes_text(got, axes)}")
+                f"{_axes_text(patterns[name], axes)}, got {_axes_text(got, axes)}"
+            )
         found[tangent] = got
     return found
 
@@ -363,15 +445,29 @@ def _followers(kernel, patterns: dict) -> dict:
     and the gradient of one in a reverse derivative, which bind in the input's own pattern."""
     sinks = kernel.sinks
     owner = {name: name for name in patterns}
-    owner |= {tangent: name for tangent, name in getattr(sinks, "tangents", {}).items() if name in patterns}
-    owner |= {bar: name for bar, name in getattr(sinks, "gradients", {}).items() if name in patterns}
+    owner |= {
+        tangent: name
+        for tangent, name in getattr(sinks, "tangents", {}).items()
+        if name in patterns
+    }
+    owner |= {
+        bar: name
+        for bar, name in getattr(sinks, "gradients", {}).items()
+        if name in patterns
+    }
     return owner
 
 
-def _compacted(planes: dict, patterns: dict, heads: dict, owner: dict, where: str) -> dict:
+def _compacted(
+    planes: dict, patterns: dict, heads: dict, owner: dict, where: str
+) -> dict:
     """``planes`` with each broadcast input, tangent and gradient compacted to the buffer the twin binds."""
-    return {name: compact(name, value, patterns[owner[name]], heads[owner[name]], where) if name in owner else value
-            for name, value in planes.items()}
+    return {
+        name: compact(name, value, patterns[owner[name]], heads[owner[name]], where)
+        if name in owner
+        else value
+        for name, value in planes.items()
+    }
 
 
 def routed(kernel, given: dict, where: str) -> tuple:
@@ -390,21 +486,31 @@ def routed(kernel, given: dict, where: str) -> tuple:
         if name not in patterns:
             continue
         if patterns[name] is BY_VALUE:
-            raise HawkError(f"{where}: argument {name!r} is a Python number, which the kernel reads by value, so it has "
-                            "no gradient; pass a one-element array")
+            raise HawkError(
+                f"{where}: argument {name!r} is a Python number, which the kernel reads by value, so it has "
+                "no gradient; pass a one-element array"
+            )
         if bar not in shown:
             shown[bar] = _zeros_like(given[name])
-    return patterns, shown, _compacted(shown, patterns, heads, _followers(kernel, patterns), where)
+    return (
+        patterns,
+        shown,
+        _compacted(shown, patterns, heads, _followers(kernel, patterns), where),
+    )
 
 
 def _zeros_like(value):
     """A zeroed array of the shape and dtype of ``value``, in the memory ``value`` lives in."""
-    from . import _place  # _place loads the backend libraries, which this module's importers need not
+    from . import (
+        _place,
+    )  # _place loads the backend libraries, which this module's importers need not
 
     return _place.Maker.at(_place.device_of(value), value).like(value)
 
 
-def rebound(kernel, patterns: dict, held: dict, planes: dict, lanes: int, where: str) -> tuple:
+def rebound(
+    kernel, patterns: dict, held: dict, planes: dict, lanes: int, where: str
+) -> tuple:
     """``(shown, planes)`` of a bound plan's rebind of ``planes`` over ``held``, the planes it has bound as the caller gave
     them: ``shown`` is ``held`` with the new values in, ``planes`` the same compacted as the twin binds them.
 
@@ -415,12 +521,23 @@ def rebound(kernel, patterns: dict, held: dict, planes: dict, lanes: int, where:
     axes = kernel.lane_space
     if axes[0][0] is None:
         return shown, shown
-    extent = axes[0][1] if axes[0][1] is not None else lanes // prod(e for _l, e in axes[1:])
+    extent = (
+        axes[0][1] if axes[0][1] is not None else lanes // prod(e for _l, e in axes[1:])
+    )
     owner = _followers(kernel, patterns)
     heads = classify(kernel, {}, where, extent)[1]
-    flat = {name: shape_of(compact(name, held[name], patterns[owner[name]], heads[owner[name]], where))
-            for name in planes if name in owner and name in held}
-    changed = {name: value for name, value in planes.items() if name not in flat or shape_of(value) != flat[name]}
+    flat = {
+        name: shape_of(
+            compact(name, held[name], patterns[owner[name]], heads[owner[name]], where)
+        )
+        for name in planes
+        if name in owner and name in held
+    }
+    changed = {
+        name: value
+        for name, value in planes.items()
+        if name not in flat or shape_of(value) != flat[name]
+    }
     fresh = classify(kernel, changed, where, extent)[0]
     fresh |= _tangent_patterns(kernel, patterns | fresh, changed, heads, extent, where)
     for name in changed:
@@ -435,15 +552,21 @@ def compact(name: str, value, pattern, head: tuple, where: str):
     that is not C-contiguous would need a copy: refused."""
     if pattern is BY_VALUE:
         return value
-    if isinstance(value, NUMBERS):     # a Python number beside a runtime axis of one lane: the 0-d array's path
+    if isinstance(
+        value, NUMBERS
+    ):  # a Python number beside a runtime axis of one lane: the 0-d array's path
         import numpy
 
         value = numpy.asarray(value)
     flags = getattr(value, "flags", None)
-    contiguous = (flags.c_contiguous if flags is not None
-                  else getattr(value, "is_contiguous", lambda: True)())
+    contiguous = (
+        flags.c_contiguous
+        if flags is not None
+        else getattr(value, "is_contiguous", lambda: True)()
+    )
     if not contiguous:
         raise HawkError(
             f"{where}: broadcast argument {name!r} (shape {tuple(value.shape)}) must be "
-            f"C-contiguous to bind without a copy; pass np.ascontiguousarray({name})")
+            f"C-contiguous to bind without a copy; pass np.ascontiguousarray({name})"
+        )
     return value.reshape(-1) if len(head) < 2 else value.reshape(prod(head), -1)

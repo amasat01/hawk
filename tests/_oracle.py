@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from hawk import runtime
+from hawk import _integers, runtime
 from hawk.artifact import read_published
 
 #: The roles eagle ALLOCATES an output plane for and returns, in ``arg_spec``
@@ -63,16 +63,10 @@ def planes(kernel, n: int, kw: dict) -> dict:
     # field may never see one) -- `widths.get(name, 1)` below already handles
     # an undeclared role by falling back to width 1.
     widths = {str(k): int(v) for k, v in kernel.sidecar.get("arg_widths", {}).items()}
-    # An INTEGER-typed `Mutable` (the dispatch fixture: a dispatch over
-    # integer branches) declares its dtype in the sidecar's own `mutables`
-    # block ("int", the description's own) -- an
-    # auto-allocated output plane must honour it, or the C++ side reads an
-    # int64 wire out of a float64-sized buffer and computes a pointer's bytes
-    # back as a double (the "6.94e-310 signature" this codebase already knows
-    # by name, `hawk/_bind_checks.py`'s `_n_from` docstring).
-    int_mutables = {
-        m["name"] for m in kernel.sidecar.get("mutables", ()) if m.get("dtype") == "int"
-    }
+    # An INTEGER-typed output plane is allocated at the wire dtype the description states for it (`arg_dtypes`), or
+    # the unit reads an integer wire out of a Real-sized buffer.
+    stated = kernel.sidecar.get("arg_dtypes", {})
+    integer_wires = {_integers.wire_dtype(d) for d in _integers.BITS}
     group_planes = {
         entry[key]
         for entry in kernel.sidecar.get("dispatch", ())
@@ -89,7 +83,9 @@ def planes(kernel, n: int, kw: dict) -> dict:
         if name in (kernel.sidecar.get("team_planes") or ()) or name in group_planes:
             continue  # the scratch between stages and a segmented group's planes are the library's
         if role in OUTPUT_ROLES:
-            out_dtype = np.dtype(np.int64) if name in int_mutables else dtype
+            out_dtype = (
+                np.dtype(stated[name]) if stated.get(name) in integer_wires else dtype
+            )
             bound[name] = (
                 np.ascontiguousarray(kw[name])
                 if name in kw

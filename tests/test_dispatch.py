@@ -308,11 +308,11 @@ def _case_kw_and_want(K: int, rank: int, dtype: str):
         want = np.where(clamped == 0, b0, b1)
         # a caller-supplied output plane is written IN PLACE on both targets
         # (hawk.runtime's and eagle's own rule, `_oracle.py`'s module note) —
-        # supplied explicitly here at its TRUE int64 wire width rather
+        # supplied explicitly here at its TRUE int32 wire width rather
         # than relying on either allocator's own dtype inference for a
         # Mutable this fixture set is the first to declare integer-typed.
         return {"k": kind_vals, "b0": b0, "b1": b1,
-                "y": np.zeros(N, dtype=np.int64)}, want
+                "y": np.zeros(N, dtype=np.int32)}, want
     if rank == 0:
         bs = (np.arange(K * N, dtype=np.float64).reshape(K, N) * 0.1
               + np.arange(K)[:, None] * 10.0)

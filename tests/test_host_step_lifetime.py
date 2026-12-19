@@ -4,24 +4,24 @@
 """A host step whose function reaches back to its own built graph is collected with it.
 
 The graph's door handles reach the functions of its host steps, and a function that holds its graph closes a cycle through
-them. A registry that holds the handles (``weakref.finalize``) is a root of that cycle and keeps the graph, the function and the
-caller's arrays alive for ever; the graph holds its release itself, so the cycle is collected and the handles are freed then.
+them. A registry that held the handles would be a root of that cycle and keep the graph, the function and the caller's arrays
+alive for ever; the handles free themselves when the cycle is collected.
 The row that builds the same graph without the reach states that the oracle collects what it should.
 """
 
 from __future__ import annotations
 
 import gc
-import subprocess
-import sys
 import threading
 import weakref
+
+import _aerie
 
 import numpy as np
 import pytest
 
 import hawk
-from hawk import Mutable, _place
+from hawk import Mutable
 
 N = 9
 
@@ -77,9 +77,15 @@ def _reverse(reach: bool):
     return weakref.ref(graph), weakref.ref(x)
 
 
-@pytest.mark.parametrize("make", [_forward, _reverse], ids=["built graph", "reverse graph"])
-@pytest.mark.parametrize("reach", [False, True], ids=["function apart", "function reaches its graph"])
-def test_a_graph_and_the_arrays_it_binds_are_collected_with_the_function_that_holds_the_graph(make, reach):
+@pytest.mark.parametrize(
+    "make", [_forward, _reverse], ids=["built graph", "reverse graph"]
+)
+@pytest.mark.parametrize(
+    "reach", [False, True], ids=["function apart", "function reaches its graph"]
+)
+def test_a_graph_and_the_arrays_it_binds_are_collected_with_the_function_that_holds_the_graph(
+    make, reach
+):
     graph, x = make(reach)
     gc.collect()
     gc.collect()
@@ -87,78 +93,45 @@ def test_a_graph_and_the_arrays_it_binds_are_collected_with_the_function_that_ho
     assert x() is None
 
 
-# -- the release itself ----------------------------------------------------------------------------------------------------- #
-def test_a_release_frees_each_handle_once_however_often_it_is_asked():
-    freed = []
-    release = _place.Release(freed.append, [1, 2])
-    release()
-    release()
-    del release
-    gc.collect()
-    assert freed == [1, 2]
-
-
-def test_an_owner_dropped_in_a_cycle_with_another_finalizer_frees_its_handles_once():
-    freed = []
-
-    class Other:
-        """A second object with a finalizer in the same cycle, collected in no stated order."""
-
-        def __del__(self):
-            pass
-
-    class Owner:
-        def __init__(self):
-            self.release = _place.Release(freed.append, ["handle"])
-            self.other = Other()
-            self.other.owner = self
-
-    owner = Owner()
-    del owner
-    gc.collect()
-    assert freed == ["handle"]
-
-
-def test_the_handles_of_an_owner_still_alive_at_interpreter_shutdown_are_freed(tmp_path):
-    script = tmp_path / "shutdown.py"
-    script.write_text(
-        "import sys\n"
-        "from hawk import _place\n"
-        "kept = _place.Release(lambda handle: print('freed', handle), ['h'])\n")
-    done = subprocess.run([sys.executable, str(script)], capture_output=True, text=True, check=True)
-    assert done.stdout.split() == ["freed", "h"]
-
-
 def test_a_graph_dropped_on_another_thread_frees_its_handles_there_and_is_collected():
     """The door lets any thread call its handles, one call at a time, so the release may run on the thread that drops the last
     reference."""
-    graph, x = _forward(reach=True)             # built here, unreachable but for its own cycle
+    graph, x = _forward(reach=True)  # built here, unreachable but for its own cycle
     thread = threading.Thread(target=gc.collect)
     thread.start()
     thread.join()
     assert graph() is None and x() is None
 
 
-def test_a_runner_dropped_without_a_close_frees_its_handles_and_its_arrays_go_with_it(place):
+def test_a_runner_dropped_without_a_close_frees_its_handles_and_its_arrays_go_with_it(
+    place,
+):
+    hawk.until_done(
+        ramp, max_steps=5, rate=place.array(RATE), goal=3.0, x=place.zeros(N)
+    ).close()  # loads what is kept
+    before = _live_handles()
     x = place.zeros(N)
     runner = hawk.until_done(ramp, max_steps=5, rate=place.array(RATE), goal=3.0, x=x)
     runner.run()
-    freed, free = [], runner._finalizer._free
-
-    def counted(handle):
-        freed.append(handle)
-        free(handle)
-
-    runner._finalizer._free = counted      # the real free still runs; the count states that the release did
     array = weakref.ref(x)
     del runner, x
-    gc.collect()
-    assert len(freed) == 1
+    assert _live_handles() == before
     if place.library is np:
         assert array() is None
 
 
-def ramp_step(rate: hawk.Scalar, goal: hawk.Param, terminated: hawk.Terminated, x: Mutable[hawk.Scalar]):
+def _live_handles() -> int:
+    """The door handles of this process that are not freed."""
+    gc.collect()
+    return sum(1 for o in gc.get_objects() if isinstance(o, _aerie.Handle) and o.live)
+
+
+def ramp_step(
+    rate: hawk.Scalar,
+    goal: hawk.Param,
+    terminated: hawk.Terminated,
+    x: Mutable[hawk.Scalar],
+):
     xn = x + rate
     x = xn
     terminated = xn >= goal

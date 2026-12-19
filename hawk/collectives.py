@@ -13,7 +13,6 @@ runs the node, and its reason for a refusal reaches the author unparsed.
 from __future__ import annotations
 
 import operator
-import weakref
 from types import MappingProxyType, SimpleNamespace
 from typing import Any, Callable
 
@@ -80,19 +79,17 @@ class Collective:
         arrays: tuple,
         run: Callable,
         plan: Any = None,
-        free: Callable | None = None,
         *,
         kind: str = "",
         op: str | None = None,
         redo: Callable | None = None,
         exclusive: bool = False,
     ) -> None:
-        """Make the node ``label`` over ``arrays`` held by ``door``; ``run(door, planes)`` calls the door, ``free(door, plan)`` drops its plan."""
+        """Make the node ``label`` over ``arrays`` held by ``door``; ``run(door, planes)`` calls the door with ``plan``, the library's handle of the operation (``None`` for one that has
+        none), which frees itself with this node."""
         self.label, self.arrays, self.run, self.plan = label, arrays, run, plan
         self.kind, self.op, self.redo, self.exclusive = kind, op, redo, exclusive
         self.door = door
-        if plan is not None:
-            weakref.finalize(self, free, self.door, plan)
 
     def record(self, door: Any, store: Any) -> None:
         """Record the node into the open recording of ``door`` over the planes the graph's ``store`` holds for its arrays."""
@@ -119,13 +116,9 @@ def _call(node: Collective) -> None:
         return
     door = node.door
     planes = [through_door(_place.wrap, door, array) for array in node.arrays]
-    try:
-        streams.apply(door)
-        through_door(node.run, door, planes)
-        through_door(door.sync)
-    finally:
-        for plane in planes:
-            door.plane_free(plane)
+    streams.apply(door)
+    through_door(node.run, door, planes)
+    through_door(door.sync)
 
 
 def _word(dtype: tuple) -> str:
@@ -149,11 +142,6 @@ def _result(out: Any, like: Any, shape: tuple, dtype: tuple) -> Any:
     return out if out is not None else _made(like, shape, dtype)
 
 
-_REDUCE_MOVED = MappingProxyType(
-    {"policy": RETIRED["reduce policy="], "comp": RETIRED["reduce comp="]}
-)
-
-
 def reduce(
     p: Any,
     op: str,
@@ -175,7 +163,11 @@ def reduce(
     the lane ``n`` (no lane). Typing is the runtime's, and its reason for a refusal is shown as given.
 
     ``policy=`` and ``comp=`` of an earlier release are refused by name: see ``contract``."""
-    refuse_moved_keywords("hawk.reduce", moved, _REDUCE_MOVED)
+    refuse_moved_keywords(
+        "hawk.reduce",
+        moved,
+        {word: RETIRED[f"reduce {word}="] for word in ("policy", "comp")},
+    )
     if op not in _OPS:
         raise HawkError(f"hawk.reduce: op={op!r} is not one of {tuple(_OPS)}")
     if contract not in _CONTRACTS:
@@ -347,7 +339,11 @@ def copy(src: Any, dst: Any) -> Any:
     here, there = _place.device_of(src), _place.device_of(dst)
     if graph_builder.current() is not None:
         for array, device in ((src, here), (dst, there)):
-            if device == _place.HOST and (here != there) and _place.unmarked(array).__dlpack_device__()[0] != _PINNED_HOST:
+            if (
+                device == _place.HOST
+                and (here != there)
+                and _place.unmarked(array).__dlpack_device__()[0] != _PINNED_HOST
+            ):
                 raise HawkError(
                     "hawk.copy: inside a graph, the host side of a copy to or from a device is pinned memory; make it with "
                     "hawk.pinned(shape, dtype)"
@@ -410,7 +406,6 @@ def matmul(
             (a, b, result),
             run,
             plan,
-            lambda d, handle: d.gemm_free(handle),
             kind="matmul",
             redo=lambda a, accumulate=accumulate: matmul(
                 a[0], a[1], a[2], transpose_a, transpose_b, accumulate
@@ -486,7 +481,6 @@ def _transform(
             (p, result),
             run,
             plan,
-            lambda d, handle: d.fft_free(handle),
             kind="fft",
             redo=lambda a: _transform(
                 kind, label, a[0], a[1], axes, norm, inverse, adjoint
@@ -508,9 +502,7 @@ def _c2c(
     direction. ``norm`` is ``"backward"`` (no scale forward, ``1/n`` inverse), ``"forward"`` or ``"ortho"``. Returns the
     result plane, which ``out=`` replaces by the caller's. ``adjoint=True`` runs the transpose of the transform under the real
     inner product of the stored values: the step that carries a cotangent back through it."""
-    return _transform(
-        _aerie.EG_FFT_C2C, "c2c", p, out, axes, norm, inverse, adjoint
-    )
+    return _transform(_aerie.EG_FFT_C2C, "c2c", p, out, axes, norm, inverse, adjoint)
 
 
 def _r2c(
@@ -524,9 +516,7 @@ def _r2c(
     """The real-to-complex transform of the real plane ``p`` over ``axes`` (every axis by default): the last of the axes keeps
     ``n // 2 + 1`` bins. ``norm`` is as for ``c2c``; ``inverse=True`` is refused by the runtime. Returns the complex result
     plane, which ``out=`` replaces by the caller's."""
-    return _transform(
-        _aerie.EG_FFT_R2C, "r2c", p, out, axes, norm, inverse, adjoint
-    )
+    return _transform(_aerie.EG_FFT_R2C, "r2c", p, out, axes, norm, inverse, adjoint)
 
 
 def _c2r(
@@ -540,9 +530,7 @@ def _c2r(
     """The complex-to-real transform of the complex plane ``p`` over ``axes`` (every data axis by default). The real length of
     the last of the axes is not in ``p``: it is ``2 * (bins - 1)`` unless ``out=`` states it by its shape. ``norm`` is as for
     ``c2c``; ``inverse=True`` is refused by the runtime. Returns the real result plane, which ``out=`` replaces."""
-    return _transform(
-        _aerie.EG_FFT_C2R, "c2r", p, out, axes, norm, inverse, adjoint
-    )
+    return _transform(_aerie.EG_FFT_C2R, "c2r", p, out, axes, norm, inverse, adjoint)
 
 
 #: ``hawk.fft.c2c``, ``hawk.fft.r2c`` and ``hawk.fft.c2r``.

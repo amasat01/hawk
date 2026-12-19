@@ -161,7 +161,7 @@ def test_a_step_whose_finisher_is_automatic_runs_one_step_per_launch_to_done(loa
 def test_the_library_refuses_a_step_word_bound_to_an_automatic_finisher_in_a_several_plan_step(loaded):
     plans = [hawk.plan(loaded["ramp"]), hawk.plan(loaded["tail"])]
     with pytest.raises(HawkError, match="steps word"):
-        hawk.until_done(plans, max_steps=5, rate=RATE, goal=GOAL, x=np.zeros(N), z=np.zeros(N), fused_steps=np.ones(1, dtype=np.int64))
+        hawk.until_done(plans, max_steps=5, rate=RATE, goal=GOAL, x=np.zeros(N), z=np.zeros(N), fused_steps=np.ones(1, dtype=np.int32))
 
 
 def test_a_counter_array_receives_what_each_run_finished_and_a_reset_starts_over(loaded, place):

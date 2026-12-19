@@ -83,7 +83,9 @@ def _declaration(line: str):
     if role == "mutable":
         return plane, decl.Mutable[payload]
     if corrects and role != "plane_out":
-        raise HawkError(f"raise_kernel: the plane {plane!r} is a {role}, which holds no correction of {corrects!r}")
+        raise HawkError(
+            f"raise_kernel: the plane {plane!r} is a {role}, which holds no correction of {corrects!r}"
+        )
     if role == "plane_out":
         return plane, replace(decl.WideOut[payload], companion_of=corrects)
     return plane, decl.Param if role == "uniform" else decl.Plane("in", payload)
@@ -141,7 +143,13 @@ def _raise(
         reply = backend.raise_kernels(asked)
     [raised] = reply["kernels"]
     roots = _ir.new_context().load(raised["ir"])
-    kernel = Kernel(name.replace("::", "_"), tuple(roots), _planes(raised["planes"]))
+    # a raised body has no parent kernel and states no width: its extents decide
+    kernel = Kernel(
+        name.replace("::", "_"),
+        tuple(roots),
+        _planes(raised["planes"]),
+        index_width=None,
+    )
     return kernel, tuple(reply["project"])
 
 
@@ -186,7 +194,9 @@ def write_kernel(
     if not named.isidentifier():
         raise HawkError(f"write_kernel: {named!r} is not a C++ identifier; pass name=")
     backend = backends.serving(backends.host_id() if target is None else target)
-    found = correction_slots(getattr(kernel, "planes", None) or {}, kernel.companions, sinks)
+    found = correction_slots(
+        getattr(kernel, "planes", None) or {}, kernel.companions, sinks
+    )
     corrections = [(slot.name, slot.companion_of) for slot, _ in found]
     return backend.author(sinks, named, corrections)
 
@@ -263,7 +273,9 @@ def _raise_source(
     """
     parts = [source] if isinstance(source, (str, PathLike, Portion)) else list(source)
     if not parts:
-        raise HawkError("write_derivative: the source is empty; pass C++ text, a file or a list of them")
+        raise HawkError(
+            "write_derivative: the source is empty; pass C++ text, a file or a list of them"
+        )
     work = default_cache_dir() / "raise"
     work.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=work) as folder:
@@ -282,7 +294,9 @@ def _raise_source(
                 includes.append(str(path.parent))
                 lines.append(f'#include "{path.name}"')
             elif isinstance(part, (str, Portion)):
-                (Path(folder) / f"part{at}.h").write_text(part if isinstance(part, str) else part.text())
+                (Path(folder) / f"part{at}.h").write_text(
+                    part if isinstance(part, str) else part.text()
+                )
                 lines.append(f'#include "part{at}.h"')
                 if isinstance(part, Portion):
                     holder = Path(part.path).resolve()

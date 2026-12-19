@@ -246,10 +246,19 @@ def test_a_function_that_calls_itself_is_refused_by_name():
             out = again(x)
 
 
-def test_the_device_text_writes_a_call_as_a_force_inlined_definition_and_the_symbol_over_the_arguments(tmp_path):
+def test_the_device_text_writes_a_call_as_a_force_inlined_definition_and_the_symbol_over_the_arguments(
+    tmp_path,
+):
     """RESTATED (the device refused a call by name; it now writes the function once, force-inlined, and the call over its arguments)."""
     text = _text(_sixteen(tmp_path, True), target="cuda")
-    assert len(re.findall(r"^__device__ __forceinline__ \w+ hawk_fn_helper_\w+\(", text, re.M)) == 1
+    assert (
+        len(
+            re.findall(
+                r"^__device__ __forceinline__ \w+ hawk_fn_helper_\w+\(", text, re.M
+            )
+        )
+        == 1
+    )
     assert len(re.findall(r"hawk_fn_helper_\w+\(", text)) == USES + 1
 
 
@@ -370,8 +379,8 @@ def test_a_function_whose_body_holds_a_loop_is_one_definition_with_the_loop_and_
     assert len(re.findall(r"^static inline Real hawk_fn_horner_\w+\(", text, re.M)) == 1
     definition = text[text.index("static inline Real hawk_fn_horner_") :]
     assert (
-        "for (Int" in definition.split("extern")[0]
-    )  # the loop is in the function, not unrolled
+        "for (std::int32_t" in definition.split("extern")[0]
+    )  # the loop is in the function, not unrolled, counted by the 32-bit index of a kernel that states no width
     x = np.linspace(0.1, 0.9, LANES)
     got = _run_planes(kern, cache_dir, (LANES,), x=x)
 
@@ -395,4 +404,13 @@ def test_a_banded_kernel_that_calls_a_function_is_refused_by_the_host_and_writte
     with pytest.raises(HawkError, match="banded runs on device execution paths"):
         emit_source(kern, mode="banded", targets=("host",))
     text = emit_source(kern, mode="banded", targets=("cuda",)).sources["cuda"].text
-    assert len(re.findall(r"^__device__ __forceinline__ \w+ hawk_fn_square_plus_one_\w+\(", text, re.M)) == 1
+    assert (
+        len(
+            re.findall(
+                r"^__device__ __forceinline__ \w+ hawk_fn_square_plus_one_\w+\(",
+                text,
+                re.M,
+            )
+        )
+        == 1
+    )

@@ -90,8 +90,12 @@ def test_the_index_of_a_read_is_operand_one_and_its_edge_rule_is_a_field(ctx, ed
 def native_digest(natives=(("host", "return x + 1.0;"),), params=("x",), returns=F64):
     """Return the digest of a native function with the stated texts, parameters and result type, declared in a context of its own."""
     ctx = _ir.new_context()
-    leaves = [_ir.make_node("Param", F64, context=ctx, name=n, access="read") for n in params]
-    return _ir.function(ctx, "blk", leaves, None, natives, _ir.TensorType(*returns)).field_text("digest")
+    leaves = [
+        _ir.make_node("Param", F64, context=ctx, name=n, access="read") for n in params
+    ]
+    return _ir.function(
+        ctx, "blk", leaves, None, natives, _ir.TensorType(*returns)
+    ).field_text("digest")
 
 
 def test_a_native_function_is_written_as_its_texts_and_distinct_functions_have_distinct_digests():
@@ -361,5 +365,8 @@ def test_rebuilding_every_node_of_a_kernel_over_its_own_operands_reproduces_its_
     """The corpus kernels cover every node family the tracer builds; the digest of the rebuilt graph is the digest of the original."""
     kernel = CORPUS[name]
     declared = (*_declared(kernel.planes), *correction_declarations(kernel))
-    rebuilt = _ir.cells_walk(rebuilt_all(kernel.sinks), declared)
-    assert _ir.digest(rebuilt) == _ir.digest(_ir.cells_walk(kernel.sinks, declared))
+    width = kernel.index_width
+    rebuilt = _ir.cells_walk(rebuilt_all(kernel.sinks), declared, index_width=width)
+    assert _ir.digest(rebuilt) == _ir.digest(
+        _ir.cells_walk(kernel.sinks, declared, index_width=width)
+    )

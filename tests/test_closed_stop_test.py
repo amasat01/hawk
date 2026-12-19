@@ -127,7 +127,7 @@ def _grid():
 def _run(root, name, h, T):
     n = len(h)
     p = dict(t=np.zeros(n), terminated=np.zeros(n, dtype=bool),
-             applied_steps=np.zeros(n, dtype=np.int64), tape=np.zeros((4, n)),
+             applied_steps=np.zeros(n, dtype=np.int32), tape=np.zeros((4, n)),
              tape_on=0, dt=h, t_0=np.zeros(n), T=T)
     k = hawk.load(root, name)
     for _ in range(205):

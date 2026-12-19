@@ -1,4 +1,4 @@
-raptor.ir.dump/1
+raptor.ir.dump/2
 n|Leaf|f64|()|None|()|(('kind', 'vocab_read'), ('role', 'plane_in'), ('name', 'x'), ('quantity', None), ('wire_index', 0), ('sorted', False), ('axes', ()))
 n|GroupReduce|f64|()|None|(#0,)|(('op', 'sum'), ('order', 'lane'))
 n|Assign|f64|()|None|(#1,)|(('kind', 'assign'), ('role', 'mutable'), ('name', 'total'), ('axes', ()))

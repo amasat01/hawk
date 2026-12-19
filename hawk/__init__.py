@@ -33,11 +33,41 @@ from typing import Any
 #: ``TensorType``/``Wire`` stay out on purpose: their canonical path is
 #: :mod:`hawk._ir`, not the top level.
 _AUTHORING = (
-    "kernel", "Kernel", "Value", "Quantity",
-    "Scalar", "Index", "Int32", "UInt32", "Quat", "Vector", "Matrix", "Tensor", "Record", "Rows", "Param",
-    "Mutable", "Meta", "Table", "Grid", "Sorted", "Staged", "Wide", "WideOut",
-    "Terminated", "HawkError", "ToolchainAbsent", "steps", "resolve_dispatch",
-    "sum", "max", "min", "mean", "scatter", "append", "group",
+    "kernel",
+    "Kernel",
+    "Value",
+    "Quantity",
+    "Scalar",
+    "Index",
+    "Int32",
+    "UInt32",
+    "Quat",
+    "Vector",
+    "Matrix",
+    "Tensor",
+    "Record",
+    "Rows",
+    "Param",
+    "Mutable",
+    "Meta",
+    "Table",
+    "Grid",
+    "Sorted",
+    "Staged",
+    "Wide",
+    "WideOut",
+    "Terminated",
+    "HawkError",
+    "ToolchainAbsent",
+    "steps",
+    "resolve_dispatch",
+    "sum",
+    "max",
+    "min",
+    "mean",
+    "scatter",
+    "append",
+    "group",
 )
 
 #: The subset of :data:`_AUTHORING` resolved from :mod:`hawk.errors` rather
@@ -69,61 +99,65 @@ _FROM_KERNEL = ("kernel",)
 #: ``banded_pack``, ``banded_unpack``). ``until_done`` and ``simulate`` run a model until its samples are done, under an
 #: ``ActiveSet`` where the kernel has one (:mod:`hawk.runner`); ``Graph`` and ``GraphPipeline`` record bound plans and
 #: replay them (``GraphComposer`` runs built graphs under a routing), and ``reverse`` differentiates a
-#: record (:mod:`hawk.graph`).
-_TOP_LEVEL_DOORS = {"build": ("artifact", "build_bundle"),
-                    "load": ("runtime", "load"),
-                    "run": ("runtime", "run"),
-                    "plan": ("plans", "plan"),
-                    "deploy": ("plans", "deploy"),
-                    "Partition": ("plans", "Partition"),
-                    "HostTeam": ("plans", "HostTeam"),
-                    "HostSerial": ("plans", "HostSerial"),
-                    "DeviceKernel": ("plans", "DeviceKernel"),
-                    "asarray": ("plans", "asarray"),
-                    "empty": ("plans", "empty"),
-                    "import_buffer": ("plans", "import_buffer"),
-                    "Requirements": ("plans", "Requirements"),
-                    "BufferRefused": ("plans", "BufferRefused"),
-                    "pinned": ("plans", "pinned"),
-                    "zeros": ("plans", "zeros"),
-                    "device_props": ("plans", "device_props"),
-                    "host_threads": ("plans", "host_threads"),
-                    "set_host_threads": ("plans", "set_host_threads"),
-                    "to_numpy": ("plans", "to_numpy"),
-                    "synchronize": ("plans", "synchronize"),
-                    "banded_pack": ("plans", "banded_pack"),
-                    "banded_unpack": ("plans", "banded_unpack"),
-                    "ActiveSet": ("runner", "ActiveSet"),
-                    "Graph": ("graph", "Graph"),
-                    "GraphPipeline": ("graph", "GraphPipeline"),
-                    "GraphComposer": ("compose", "GraphComposer"),
-                    "reverse": ("graph", "reverse"),
-                    "host_step": ("host_steps", "host_step"),
-                    "until_done": ("runner", "until_done"),
-                    "simulate": ("runner", "simulate"),
-                    "raise_kernel": ("raising", "raise_kernel"),
-                    "write_kernel": ("raising", "write_kernel"),
-                    "write_derivative": ("raising", "write_derivative"),
-                    "derivative_record": ("raising", "derivative_record"),
-                    "derivative_is_current": ("raising", "derivative_is_current"),
-                    "DerivativeRecord": ("raising", "DerivativeRecord"),
-                    "Portion": ("raising", "Portion"),
-                    "samples_first": ("_plane_layout", "samples_first"),
-                    "samples_last": ("_plane_layout", "samples_last"),
-                    "sample_position": ("trace.value", "sample_position"),
-                    "function": ("trace.function", "function"),
-                    "native": ("trace.function", "native"),
-                    "chain": ("trace.chain", "chain"),
-                    "reduce": ("collectives", "reduce"),
-                    "copy": ("collectives", "copy"),
-                    "matmul": ("collectives", "matmul"),
-                    "fft": ("collectives", "fft"),
-                    "scan": ("collectives", "scan"),
-                    "compact": ("collectives", "compact"),
-                    "sort": ("collectives", "sort"),
-                    "reorder": ("collectives", "reorder"),
-                    "Stream": ("streams", "Stream"),
-                    "Event": ("events", "Event")}
+#: record (:mod:`hawk.graph`). ``no_winner(dtype)`` is the value of an element of a winner plane that no lane won
+#: (:func:`hawk._integers.no_winner`).
+_TOP_LEVEL_DOORS = {
+    "build": ("artifact", "build_bundle"),
+    "load": ("runtime", "load"),
+    "run": ("runtime", "run"),
+    "plan": ("plans", "plan"),
+    "deploy": ("plans", "deploy"),
+    "Partition": ("plans", "Partition"),
+    "HostTeam": ("plans", "HostTeam"),
+    "HostSerial": ("plans", "HostSerial"),
+    "DeviceKernel": ("plans", "DeviceKernel"),
+    "asarray": ("plans", "asarray"),
+    "empty": ("plans", "empty"),
+    "import_buffer": ("plans", "import_buffer"),
+    "Requirements": ("plans", "Requirements"),
+    "BufferRefused": ("plans", "BufferRefused"),
+    "pinned": ("plans", "pinned"),
+    "zeros": ("plans", "zeros"),
+    "device_props": ("plans", "device_props"),
+    "host_threads": ("plans", "host_threads"),
+    "set_host_threads": ("plans", "set_host_threads"),
+    "to_numpy": ("plans", "to_numpy"),
+    "synchronize": ("plans", "synchronize"),
+    "banded_pack": ("plans", "banded_pack"),
+    "banded_unpack": ("plans", "banded_unpack"),
+    "ActiveSet": ("runner", "ActiveSet"),
+    "Graph": ("graph", "Graph"),
+    "GraphPipeline": ("graph", "GraphPipeline"),
+    "GraphComposer": ("compose", "GraphComposer"),
+    "reverse": ("graph", "reverse"),
+    "host_step": ("host_steps", "host_step"),
+    "until_done": ("runner", "until_done"),
+    "simulate": ("runner", "simulate"),
+    "raise_kernel": ("raising", "raise_kernel"),
+    "write_kernel": ("raising", "write_kernel"),
+    "write_derivative": ("raising", "write_derivative"),
+    "derivative_record": ("raising", "derivative_record"),
+    "derivative_is_current": ("raising", "derivative_is_current"),
+    "DerivativeRecord": ("raising", "DerivativeRecord"),
+    "Portion": ("raising", "Portion"),
+    "samples_first": ("_plane_layout", "samples_first"),
+    "samples_last": ("_plane_layout", "samples_last"),
+    "no_winner": ("_integers", "no_winner"),
+    "sample_position": ("trace.value", "sample_position"),
+    "function": ("trace.function", "function"),
+    "native": ("trace.function", "native"),
+    "chain": ("trace.chain", "chain"),
+    "reduce": ("collectives", "reduce"),
+    "copy": ("collectives", "copy"),
+    "matmul": ("collectives", "matmul"),
+    "fft": ("collectives", "fft"),
+    "scan": ("collectives", "scan"),
+    "compact": ("collectives", "compact"),
+    "sort": ("collectives", "sort"),
+    "reorder": ("collectives", "reorder"),
+    "Stream": ("streams", "Stream"),
+    "Event": ("events", "Event"),
+}
 
 #: Submodules ``import hawk`` resolves lazily: the door returns the module
 #: itself, imported on first access.
@@ -163,15 +197,19 @@ def __getattr__(name: str) -> Any:
     if name in _AUTHORING:
         if name in _FROM_IR:
             from . import errors
+
             value = getattr(errors, name)
         elif name in _FROM_KERNEL:
             from .trace import kernel as _kernel_module
+
             value = getattr(_kernel_module, name)
         elif name in _FROM_STEPS:
             from .trace import steps as _steps_module
+
             value = getattr(_steps_module, name)
         else:
             from . import trace
+
             value = getattr(trace, name)
         globals()[name] = value
         return value

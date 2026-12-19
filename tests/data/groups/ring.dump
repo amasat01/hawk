@@ -1,4 +1,4 @@
-raptor.ir.dump/1
+raptor.ir.dump/2
 n|Leaf|f64|()|None|()|(('kind', 'vocab_read'), ('role', 'plane_in'), ('name', 'x'), ('quantity', None), ('wire_index', 0), ('sorted', False), ('axes', ()))
 n|Scratch|f64|()|None|()|(('kind', 'scratch'), ('role', 'scratch'), ('name', 't'), ('quantity', None), ('wire_index', 0), ('sorted', False), ('axes', (('rank', 8),)))
 n|GroupRank|i32|()|None|()|()

@@ -355,7 +355,7 @@ EXPECTED = {
         "slots": ["dispatch0_class", "k"],
         "zeroed_outputs": [],
         "aether_abi": "aether-abi/2",
-        "arg_dtypes": {"dispatch0_class": "int64", "k": "int32"},
+        "arg_dtypes": {"dispatch0_class": "int32", "k": "int32"},
         "arg_mirrors": {"dispatch0_class": "ScalarHandle", "k": "ScalarHandle"},
         "arg_shapes": {"dispatch0_class": 1, "k": 1},
         "arg_spec": [["mutable", "dispatch0_class"], ["plane_in", "k"]],
@@ -375,7 +375,7 @@ EXPECTED = {
             "lane_space": {"axes": [{"extent": None, "label": None}], "group": 1}
         },
         "mutables": [
-            {"default": None, "dtype": "int", "name": "dispatch0_class", "width": 1}
+            {"default": None, "dtype": "int32", "name": "dispatch0_class", "width": 1}
         ],
         "params": [],
         "params_schema": 2,

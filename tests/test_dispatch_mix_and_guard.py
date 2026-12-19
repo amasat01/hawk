@@ -207,7 +207,7 @@ def _fused_run(bundle, target, words):
     rng = np.random.default_rng(12)
     k = rng.integers(0, K, N).astype(np.int32)
     mix = xp.zeros(K, dtype=xp.uint32)
-    word = xp.zeros(1, dtype=xp.int64)
+    word = xp.zeros(1, dtype=xp.int32)  # the steps word of a kernel of 32-bit index
     planes = {
         "k": xp.asarray(k),
         "bs": xp.asarray(rng.uniform(0.5, 1.0, (K, N))),

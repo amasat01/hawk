@@ -144,7 +144,7 @@ def _run_twin(root, name, planes, dt, t0, *, a=None):
     planes = dict(
         planes,
         terminated=np.zeros(n, dtype=bool),
-        applied_steps=np.zeros(n, dtype=np.int64),
+        applied_steps=np.zeros(n, dtype=np.int32),
         tape=np.zeros((64 * 3, n)),
         tape_on=0,
     )
@@ -212,7 +212,7 @@ def test_refine_entry_compiled_dt_dtau_is_one_and_tau_h_is_the_step(built):
     x, v = rng.uniform(0.2, 1.0, N), rng.uniform(-1.0, 1.0, N)
     dt = rng.uniform(0.01, 0.1, N)
     t0 = rng.uniform(0.0, 3.0, N)
-    k = rng.integers(0, 50, N).astype(np.int64)
+    k = rng.integers(0, 50, N).astype(np.int32)
     out = {n: np.zeros(N) for n in ("x_refined", "v_refined", "t_refined", "event_g0")}
     dots = {f"dot_{n}": np.zeros(N) for n in out}
     common = dict(x=x, v=v, dt=dt, t_0=t0, applied_steps=k, a=0.4)
@@ -262,7 +262,7 @@ def test_refine_entry_dt_dtau_is_one_on_the_device(built):
         "v": cp.asarray(rng.uniform(-1.0, 1.0, N)),
         "dt": cp.asarray(rng.uniform(0.01, 0.1, N)),
         "t_0": cp.asarray(rng.uniform(0.0, 3.0, N)),
-        "applied_steps": cp.asarray(rng.integers(0, 50, N).astype(np.int64)),
+        "applied_steps": cp.asarray(rng.integers(0, 50, N).astype(np.int32)),
         "dt_tau": cp.asarray(rng.uniform(0.0, 0.01, N)),
         "dot_dt_tau": cp.ones(N),
     }

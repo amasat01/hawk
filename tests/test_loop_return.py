@@ -234,7 +234,7 @@ def test_a_return_that_every_iteration_reaches_gives_the_first_iterations_value(
 
 COMPILED = {
     "float": (float_return, {}, np.float64),
-    "integer": (integer_return, {}, np.int64),
+    "integer": (integer_return, {}, np.int32),
     "nested": (nested_return, {}, np.float64),
     "run-time bound": (runtime_bound_return, {"n": np.full(len(XS), 4, dtype=np.int32)}, np.float64),
     "author break": (author_break_return, {}, np.float64),

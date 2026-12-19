@@ -21,7 +21,13 @@ import sys
 
 import numpy as np
 import pytest
-from _written import raised_from_text, rounding_bound, run_lanes, toolchain
+from _written import (
+    contract_include,
+    raised_from_text,
+    rounding_bound,
+    run_lanes,
+    toolchain,
+)
 
 import hawk
 from hawk import _ir
@@ -350,7 +356,8 @@ def test_a_cmake_project_regenerates_its_derivative_on_an_edit_and_leaves_it_alo
     cmake_dir = _derive("cmake-dir").stdout.strip()
     configured = subprocess.run(
         ["cmake", "-S", str(project), "-B", str(build), f"-DHAWK_CMAKE_DIR={cmake_dir}",
-         f"-DHAWK_PYTHON={sys.executable}", f"-DLIBRARY_HEADERS={headers}", f"-DCMAKE_CXX_COMPILER={compiler}"],
+         f"-DHAWK_PYTHON={sys.executable}", f"-DLIBRARY_HEADERS={headers}", f"-DCONTRACT_HEADERS={contract_include()}",
+         f"-DCMAKE_CXX_COMPILER={compiler}"],
         capture_output=True, text=True,
     )  # fmt: skip
     assert configured.returncode == 0, configured.stderr
@@ -435,7 +442,11 @@ def _surrounded(tmp_path: pathlib.Path) -> tuple[pathlib.Path, int, int]:
     """A file that is not C++ as a whole: the small kernel's lines (3-15 of its file) between two lines of prose."""
     lines = KERNELS.read_text().splitlines(keepends=True)[2:17]
     path = tmp_path / "notes.txt"
-    path.write_text("Notes before the kernel, which no compiler reads.\n" + "".join(lines) + "Notes after it.\n")
+    path.write_text(
+        "Notes before the kernel, which no compiler reads.\n"
+        + "".join(lines)
+        + "Notes after it.\n"
+    )
     return path, 2, 1 + len(lines)
 
 
@@ -449,32 +460,60 @@ def test_a_portion_of_a_file_gives_the_derivative_the_whole_text_gives(tmp_path)
         hawk.write_derivative(path, KERNEL, wrt=("x", "y"))
 
 
-def test_a_derivative_of_a_portion_is_stale_when_its_lines_change_and_current_when_the_rest_does(tmp_path):
+def test_a_derivative_of_a_portion_is_stale_when_its_lines_change_and_current_when_the_rest_does(
+    tmp_path,
+):
     path, first, last = _surrounded(tmp_path)
     portion = hawk.Portion(path, first, last)
     text = hawk.write_derivative(portion, KERNEL, wrt=("x",))
-    path.write_text(path.read_text().replace("Notes after it.", "Other notes after it."))
+    path.write_text(
+        path.read_text().replace("Notes after it.", "Other notes after it.")
+    )
     assert hawk.derivative_is_current(text, portion)
     path.write_text(path.read_text().replace("gain *", "2.0 * gain *"))
     assert not hawk.derivative_is_current(text, portion)
 
 
 @pytest.mark.parametrize("first, last", [(0, 3), (5, 3), (2, 99)])
-def test_a_portion_outside_its_file_or_backwards_is_refused_by_its_lines(tmp_path, first, last):
+def test_a_portion_outside_its_file_or_backwards_is_refused_by_its_lines(
+    tmp_path, first, last
+):
     path, _, _ = _surrounded(tmp_path)
-    with pytest.raises(HawkError, match=rf"the portion {first}-{last} of .*notes\.txt is not within its \d+ lines"):
+    with pytest.raises(
+        HawkError,
+        match=rf"the portion {first}-{last} of .*notes\.txt is not within its \d+ lines",
+    ):
         hawk.write_derivative(hawk.Portion(path, first, last), KERNEL, wrt=("x",))
 
 
-def test_the_command_line_takes_a_portion_as_file_first_last_and_checks_against_it(tmp_path):
+def test_the_command_line_takes_a_portion_as_file_first_last_and_checks_against_it(
+    tmp_path,
+):
     path, first, last = _surrounded(tmp_path)
     source = f"{path}:{first}-{last}"
     out = tmp_path / "w.h"
-    assert _derive("derive", source, KERNEL, "--wrt", "x", "-o", str(out)).returncode == 0
-    assert out.read_text() == hawk.write_derivative(hawk.Portion(path, first, last), KERNEL, wrt=("x",))
+    assert (
+        _derive("derive", source, KERNEL, "--wrt", "x", "-o", str(out)).returncode == 0
+    )
+    assert out.read_text() == hawk.write_derivative(
+        hawk.Portion(path, first, last), KERNEL, wrt=("x",)
+    )
     assert _derive("derive", "--check", str(out), source).returncode == 0
     path.write_text(path.read_text().replace("gain *", "2.0 * gain *"))
     assert _derive("derive", "--check", str(out), source).returncode == 1
     depfile = tmp_path / "w.d"
-    assert _derive("derive", source, KERNEL, "--wrt", "x", "-o", str(out), "--depfile", str(depfile)).returncode == 0
+    assert (
+        _derive(
+            "derive",
+            source,
+            KERNEL,
+            "--wrt",
+            "x",
+            "-o",
+            str(out),
+            "--depfile",
+            str(depfile),
+        ).returncode
+        == 0
+    )
     assert str(path.resolve()) in depfile.read_text()

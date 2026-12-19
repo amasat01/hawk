@@ -1237,3 +1237,22 @@ def test_first_calls_and_backwards_from_eight_threads(tmp_path, dev):
     assert not errors, "\n".join(errors)
     for c, got in zip(cases, grads):
         _check_grads(c, got, "float64")
+
+
+def _value_of_a_dropped_function(c, cache):
+    """The compiled forward of a function made here, which only the returned value's graph reaches when this returns."""
+    fn = _wrap(drag, cache)
+    compiled = torch.compile(lambda v, cd, t: fn(v, cd, t) * 1.0, backend="aot_eager")
+    return compiled(c["v"], c["cd"], c["t"])
+
+
+def test_a_backward_after_del_of_the_torch_function_runs(cache):
+    c = _case(_device("cpu"), n=7)
+    value = _value_of_a_dropped_function(c, cache)
+    torch._dynamo.reset()
+    gc.collect()
+    grads = torch.autograd.grad((value * c["w"]).sum(), (c["v"], c["cd"]))
+    _same(
+        (value.detach(), grads),
+        (_law(c["v"], c["cd"], c["t"]).detach(), _law_grads(c)),
+    )

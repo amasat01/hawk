@@ -128,6 +128,7 @@ _EXPECTED_MANIFEST = {
         "mean",
         "min",
         "native",
+        "no_winner",
         "pinned",
         "plan",
         "raise_kernel",

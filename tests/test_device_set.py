@@ -60,7 +60,8 @@ def climb_step(rate: Scalar, goal: Param, terminated: Terminated, x: Mutable[Sca
 
 
 climb = hawk.steps(
-    hawk.kernel(climb_step, kind=Kind("device_set_rows", guard=Guard(active_set=True))), 1
+    hawk.kernel(climb_step, kind=Kind("device_set_rows", guard=Guard(active_set=True))),
+    1,
 )
 
 
@@ -156,8 +157,11 @@ def test_a_call_follows_its_planes_and_the_library_answers_for_a_member_that_doe
         def __dlpack_device__(self):
             return (2, 1)
 
-    device = next(t.id for t in TARGETS.values() if t.entry == "device")
-    with pytest.raises(HawkError, match=re.escape(runs_here(device)[1])):
+    # the library answers: the device the planes state, and each backend's reason (a device library built here has no runtime)
+    with pytest.raises(
+        HawkError,
+        match=r"no library serves the DLPack device \(2, 1\): .*states no runtime",
+    ):
         hawk.reduce(Elsewhere(np.zeros((3, 6))), "sum")
 
 
@@ -177,13 +181,17 @@ def test_a_device_past_the_last_is_refused_with_the_librarys_count(cp):
         lambda: hawk.device_props(past),
         lambda: hawk.Stream(device=past),
     ):
-        with pytest.raises(HawkError, match=re.escape(f"the driver sees {count} device(s)")):
+        with pytest.raises(
+            HawkError, match=re.escape(f"the driver sees {count} device(s)")
+        ):
             ask()
 
 
 @pytest.mark.gpu
 @pytest.mark.parametrize("at, current", PLACES)
-def test_a_selected_device_is_the_one_the_array_and_the_properties_are_of(cp, at, current):
+def test_a_selected_device_is_the_one_the_array_and_the_properties_are_of(
+    cp, at, current
+):
     cp.cuda.Device(current).use()
     made = hawk.asarray(np.arange(8.0), device=f"cuda:{at}")
     assert tuple(made.__dlpack_device__()) == (2, at)
@@ -191,7 +199,11 @@ def test_a_selected_device_is_the_one_the_array_and_the_properties_are_of(cp, at
     np.testing.assert_array_equal(hawk.to_numpy(made), np.arange(8.0))
     props, theirs = hawk.device_props(f"cuda:{at}"), cp.cuda.Device(at)
     attributes = theirs.attributes
-    assert (props["sm_count"], props["clock_rate_khz"], f"{props['cc_major']}{props['cc_minor']}") == (
+    assert (
+        props["sm_count"],
+        props["clock_rate_khz"],
+        f"{props['cc_major']}{props['cc_minor']}",
+    ) == (
         attributes["MultiProcessorCount"],
         attributes["ClockRate"],
         theirs.compute_capability,
@@ -201,7 +213,9 @@ def test_a_selected_device_is_the_one_the_array_and_the_properties_are_of(cp, at
 
 @pytest.mark.gpu
 @pytest.mark.parametrize("at, current", PLACES)
-def test_a_launch_runs_where_its_planes_are_whatever_is_current(cp, affine_plan, at, current):
+def test_a_launch_runs_where_its_planes_are_whatever_is_current(
+    cp, affine_plan, at, current
+):
     """A call, a bound launch, a stream of the planes' device and a graph, after the same plan ran on the current device."""
     host = np.arange(float(N))
     affine_plan.run(x=_there(cp, current, host), a=1.0)
@@ -271,7 +285,9 @@ def test_whole_plane_operations_run_where_their_planes_are(cp, at, current):
 
 @pytest.mark.gpu
 @pytest.mark.parametrize("at, current", PLACES)
-def test_a_run_until_done_compacts_resets_and_reruns_where_its_planes_are(cp, at, current):
+def test_a_run_until_done_compacts_resets_and_reruns_where_its_planes_are(
+    cp, at, current
+):
     rate = (
         np.random.default_rng(5).integers(2, 33, 6000) / 64.0
     )  # sums of multiples of 1/64 are exact
@@ -299,9 +315,15 @@ def test_a_run_until_done_compacts_resets_and_reruns_where_its_planes_are(cp, at
 
 @pytest.mark.gpu
 @pytest.mark.parametrize("at, current", PLACES)
-def test_a_host_step_of_a_graph_runs_with_its_planes_device_current(cp, affine_plan, at, current):
+def test_a_host_step_of_a_graph_runs_with_its_planes_device_current(
+    cp, affine_plan, at, current
+):
     host = np.arange(float(N))
-    x, mid, y = (_there(cp, at, host), _there(cp, at, np.zeros(N)), _there(cp, at, np.zeros(N)))
+    x, mid, y = (
+        _there(cp, at, host),
+        _there(cp, at, np.zeros(N)),
+        _there(cp, at, np.zeros(N)),
+    )
     seen = []
 
     @hawk.host_step
@@ -312,7 +334,9 @@ def test_a_host_step_of_a_graph_runs_with_its_planes_device_current(cp, affine_p
     cp.cuda.Device(current).use()
     # the launches hold both of the step's planes before the recording reaches the step
     graph = (
-        hawk.Graph().add(affine_plan.bind(x=x, y=y, a=1.0)).add(affine_plan.bind(x=y, y=mid, a=0.0))
+        hawk.Graph()
+        .add(affine_plan.bind(x=x, y=y, a=1.0))
+        .add(affine_plan.bind(x=y, y=mid, a=0.0))
     )
     graph = graph.add(doubled(mid=mid, y=y)).build()
     for _ in range(2):
@@ -334,7 +358,9 @@ def _two_devices(cp):
 
 @pytest.mark.gpu
 @TWO_CARDS
-def test_planes_of_two_devices_are_refused_naming_both_and_nothing_is_written(cp, affine_plan):
+def test_planes_of_two_devices_are_refused_naming_both_and_nothing_is_written(
+    cp, affine_plan
+):
     (x0, _y0), (_x1, y1) = _two_devices(cp)
     named = re.escape("'x' is on the DLPack device (2, 0) and 'y' is on (2, 1)")
     for ask in (
@@ -353,7 +379,8 @@ def test_a_graph_refuses_a_launch_over_another_devices_planes(cp, affine_plan):
     graph = hawk.Graph().add(affine_plan.bind(x=x0, y=y0, a=2.0))
     other = affine_plan.bind(x=x1, y=y1, a=2.0)
     with pytest.raises(
-        HawkError, match="a graph runs on one door, and this item's planes are in a second device's memory"
+        HawkError,
+        match="a graph runs on one door, and this item's planes are in a second device's memory",
     ):
         graph.add(other)
     assert not _read(cp, y0).any() and not _read(cp, y1).any()
@@ -361,11 +388,14 @@ def test_a_graph_refuses_a_launch_over_another_devices_planes(cp, affine_plan):
 
 @pytest.mark.gpu
 @TWO_CARDS
-def test_an_adopted_stream_of_another_device_is_refused_by_the_planes_door(cp, affine_plan):
+def test_an_adopted_stream_of_another_device_is_refused_by_the_planes_door(
+    cp, affine_plan
+):
     _first, (x1, y1) = _two_devices(cp)
     theirs = cp.cuda.Stream(non_blocking=True)  # of device 0
     with pytest.raises(
-        HawkError, match="the stream belongs to another context than device 1's primary context"
+        HawkError,
+        match="the stream belongs to another context than device 1's primary context",
     ):
         with hawk.Stream(theirs):
             affine_plan.run(x=x1, y=y1, a=2.0)
@@ -385,6 +415,7 @@ def test_an_operation_given_a_plane_of_another_device_is_refused_naming_both(cp)
             ask()
     assert not _read(cp, out).any() and not _read(cp, y0).any()
     with pytest.raises(
-        HawkError, match=re.escape("the array is on the DLPack device (2, 1), not on 'cuda:0'")
+        HawkError,
+        match=re.escape("the array is on the DLPack device (2, 1), not on 'cuda:0'"),
     ):
         hawk.asarray(x1, device="cuda:0")

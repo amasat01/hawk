@@ -147,7 +147,7 @@ def test_a_text_that_names_a_plane_fails_to_compile_and_the_failure_names_the_fu
     assert 'compile of "kern" failed' in message
     # the compiler reads the author's own numbering under the function's name: the plane is named on the second line
     assert re.search(
-        r"native function peek:2:\d+: error: [^\n]*\bout\b",
+        r"<native function peek>:2:\d+: error: [^\n]*\bout\b",
         message,
     )
 
@@ -163,7 +163,9 @@ def test_the_text_goes_into_the_unit_byte_for_byte_between_line_directives():
         out = verbatim(x)
 
     unit = _text(kern).split("\n")
-    start = unit.index('#line 1 "native function verbatim"')
+    # a file name in angle brackets, as a compiler names its own <built-in>: it keeps the function's name in diagnostics and no
+    # compiler lists it in a dependency file
+    start = unit.index('#line 1 "<native function verbatim>"')
     assert unit[start + 1] == text
     # the unit's own numbering resumes on the line after the directive, under the name the compiler was given
     assert unit[start + 2] == f"#line {start + 4} __BASE_FILE__"
@@ -258,7 +260,7 @@ def test_the_device_text_writes_a_native_function_with_a_device_text_between_lin
         out = fma_sq(x, y)
 
     text = _text(kern, target="cuda")
-    assert '#line 1 "native function fma_sq"' in text
+    assert '#line 1 "<native function fma_sq>"' in text
     assert "return fma(x, x, y);" in text
 
 

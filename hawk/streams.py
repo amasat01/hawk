@@ -3,8 +3,8 @@
 
 """``hawk.Stream``: an ordered queue of one device and the scope that puts launches on it.
 
-A stream is either made by the library (``hawk.Stream(device="cuda:0")``: the library owns the queue, hawk holds its opaque
-handle and frees it) or adopted (``hawk.Stream(theirs)``: the caller's raw stream, which stays the caller's). ``with s:`` puts
+A stream is either made by the library (``hawk.Stream(device="cuda:0")``: the library owns the queue, and its handle frees
+itself) or adopted (``hawk.Stream(theirs)``: the caller's raw stream, which stays the caller's). ``with s:`` puts
 every launch made inside it on ``s``: a kernel call, a whole-plane operation, a graph replay. Which device a stream belongs to
 is the runtime's to find; hawk carries the handle and the scope and decides nothing about a target.
 """
@@ -13,14 +13,13 @@ from __future__ import annotations
 
 import contextvars
 import threading
-import weakref
 from typing import Any
 
 from . import _place, graph_builder
 from .errors import HawkError
 from .runtime import through_door
 
-__all__ = ["Stream", "apply", "door_in_scope"]
+__all__ = ["Stream", "apply", "door_in_scope", "in_scope"]
 
 #: The scope this context is in: ``(stream, outer scope, open)``, or ``None`` outside every scope. ``open`` is set while the
 #: thread that entered the scope is inside it; a copy of the context made for another thread shares it, so that leaving the
@@ -41,6 +40,11 @@ def _current() -> tuple | None:
     for stream in left:
         stream._put_back(scope)
     return scope
+
+
+def in_scope() -> bool:
+    """Whether a stream scope was entered in this context: a launch outside every scope states no stream."""
+    return _SCOPE.get() is not None
 
 
 def apply(door: Any) -> None:
@@ -78,11 +82,6 @@ def door_in_scope() -> Any:
     return next(iter(doors))
 
 
-def _free(door: Any, handle: int) -> None:
-    """Release the library's queue ``handle`` on ``door``; the door puts its own stream back in scope if it was the one."""
-    through_door(door.stream_free, handle)
-
-
 def _door_of_device(device: str) -> Any:
     """The door of the device ``device`` names (``"<target>:<ordinal>"``, as :func:`hawk.asarray` reads it); the text itself goes
     on to the door unparsed."""
@@ -106,7 +105,7 @@ def _raw_handle(theirs: Any) -> int:
 
 class Stream:
     """An ordered queue of one device. ``Stream(device="cuda:0")`` makes one the library owns, freed by :meth:`close` or when the
-    object is collected; ``Stream(theirs)`` adopts a raw handle or an object with ``__cuda_stream__``, which the caller keeps
+    object is collected, and refused by name once closed; ``Stream(theirs)`` adopts a raw handle or an object with ``__cuda_stream__``, which the caller keeps
     alive and frees. ``with stream:`` puts every launch made inside on it; scopes nest per thread and the outer one is back on
     exit, an exception included. A scope cannot be opened inside a graph builder or block: there, order is ``parallel()`` and
     ``wait(planes)``.
@@ -124,21 +123,33 @@ class Stream:
             )
         self._doors: set = set()
         self._stated = threading.local()
-        self._finalizer = None
+        #: the door that made the stream; ``None`` for an adopted one
+        self._maker = None
         if theirs is not None:
             self._handle = _raw_handle(theirs)
             return
-        door = _door_of_device(device)
-        self._handle = through_door(door.stream_new, device)
-        self._doors.add(door)
-        self._finalizer = weakref.finalize(self, _free, door, self._handle)
+        self._maker = _door_of_device(device)
+        self._handle = through_door(self._maker.stream_new, device)
+        self._doors.add(self._maker)
+
+    def _check_open(self, verb: str) -> None:
+        """Refuse ``verb`` on a stream the library made once it is closed."""
+        if self._maker is not None and not self._handle.live:
+            raise HawkError(f"hawk.Stream.{verb}: the stream is closed; make another")
 
     def __cuda_stream__(self) -> tuple[int, int]:
-        """The stream protocol other libraries read: the protocol version (0) and the raw handle of the queue."""
+        """The stream protocol other libraries read: the protocol version (0) and the raw handle of the queue. A stream the
+        library made is refused by name: the binding hands out no raw word of a queue it owns."""
+        if self._maker is not None:
+            raise HawkError(
+                "hawk.Stream.__cuda_stream__: the stream's word is not exposed by this binding; adopt a stream of your "
+                "own library to hand it to another"
+            )
         return (0, self._handle)
 
     def __enter__(self) -> Stream:
         """Put the launches made inside the ``with`` on this stream."""
+        self._check_open("__enter__")
         if graph_builder.current() is not None:
             raise HawkError(
                 "hawk.Stream: a stream scope cannot be opened inside a recording; there the queues are derived from "
@@ -174,12 +185,17 @@ class Stream:
         self._stated_here().clear()
 
     def synchronize(self) -> None:
-        """Return when everything queued on this stream has run. A stream nothing was launched on has nothing to wait for."""
-        for door in self._doors:
-            through_door(door.stream_sync, self._handle)
+        """Return when everything queued on a stream the library made has run. An adopted stream is the caller's to wait for,
+        by its own library, and is refused by name."""
+        if self._maker is None:
+            raise HawkError(
+                "hawk.Stream.synchronize: an adopted stream is waited for by the library that made it; synchronize it there"
+            )
+        self._check_open("synchronize")
+        through_door(self._maker.stream_sync, self._handle)
 
     def close(self) -> None:
         """Free a stream the library made at once, after the work queued on it; an adopted stream is the caller's and stays.
         Closing twice is harmless."""
-        if self._finalizer is not None:
-            self._finalizer()
+        if self._maker is not None and self._handle.live:
+            through_door(self._maker.stream_free, self._handle)

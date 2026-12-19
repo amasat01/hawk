@@ -23,6 +23,8 @@ import hawk
 
 #: The folder holding the library's ``aether/`` headers, which the library is built from.
 HEADERS = "AERIE_AETHER_SRC"
+#: The IR repository, whose contract folder ``rs/core/include`` holds the integer header the library's headers include.
+CONTRACT = "RAPTOR_IR"
 
 
 def raised_from_text(text: str, name: str, folder: pathlib.Path) -> hawk.Kernel:
@@ -46,6 +48,16 @@ def toolchain() -> tuple[str, str]:
     if headers is None or not pathlib.Path(headers).is_dir():
         pytest.skip(f"{HEADERS} does not name the library's header folder")
     return compiler, headers
+
+
+def contract_include() -> str:
+    """The folder of the IR contract's integer header, or skip the row with the reason."""
+    folder = pathlib.Path(os.environ.get(CONTRACT, "")) / "rs" / "core" / "include"
+    if CONTRACT not in os.environ or not (folder / "raptor_integers.h").is_file():
+        pytest.skip(
+            f"{CONTRACT} does not name the IR repository holding rs/core/include/raptor_integers.h"
+        )
+    return str(folder)
 
 
 def _split(parameters: str) -> list[str]:
@@ -174,6 +186,7 @@ def _build_and_run(
             "-std=c++23",
             "-O3",
             f"-I{headers}",
+            f"-I{contract_include()}",
             f"-I{folder}",
             str(folder / "main.cpp"),
             "-o",

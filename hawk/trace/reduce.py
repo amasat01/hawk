@@ -15,19 +15,36 @@ from __future__ import annotations
 
 from typing import Any
 
-from .. import _ir
+from .. import _integers, _ir
 from ..errors import HawkError
 from ..retired import refuse_retired
-from .value import Value, _op, _operands, index_node, n_samples, node_of, real, select, vec
+from .value import (
+    Value,
+    _op,
+    _operands,
+    index_node,
+    n_samples,
+    node_of,
+    real,
+    select,
+    vec,
+)
 
 
-def _block_sum(value: Any, key: Any, count: Any, contract: str, kept: tuple = (), grid: tuple = ()) -> Any:
+def _block_sum(
+    value: Any, key: Any, count: Any, contract: str, kept: tuple = (), grid: tuple = ()
+) -> Any:
     """The sum of ``value`` over the lanes of ``key`` (``count`` keys), as the block-shaped kind the library lowers whole.
 
     ``kept`` and ``grid`` are the (label, extent) pairs of the kept lane axes and of every lane axis of the launch;
     the grid is stated by a keyed sum only."""
     return _ir.make_node(
-        "BlockSum", _ir.type_of(value), [value, key, count], contract=contract, kept=kept, grid=grid
+        "BlockSum",
+        _ir.type_of(value),
+        [value, key, count],
+        contract=contract,
+        kept=kept,
+        grid=grid,
     )
 
 
@@ -37,7 +54,8 @@ def _axis(value: Value, axis: Any, op: str):
     if rank == 0:
         raise HawkError(
             f"x.{op}(): a rank-0 value is this lane's and has no axis to fold; "
-            f"the {op} over the lanes is hawk.{op}(x)")
+            f"the {op} over the lanes is hawk.{op}(x)"
+        )
     if axis is None:
         return None
     if axis == "samples":
@@ -53,7 +71,8 @@ def _axis(value: Value, axis: Any, op: str):
     own = "0 or 'components'" if rank == 1 else "0 / 'rows', 1 / 'columns'"
     raise HawkError(
         f"x.{op}(axis={axis!r}): a rank-{rank} value has the axes {own} "
-        "(the lane axes are reduced by hawk.sum(x, over=...))")
+        "(the lane axes are reduced by hawk.sum(x, over=...))"
+    )
 
 
 def _entry(value: Value, index: tuple) -> Value:
@@ -64,8 +83,15 @@ def _entry(value: Value, index: tuple) -> Value:
 def _fold(op: str, items: list) -> Value:
     out = items[0]
     for item in items[1:]:
-        out = out + item if op == "sum" else (
-            Value(_ir.make("max" if op == "max" else "min", (out.node, node_of(item)))))
+        out = (
+            out + item
+            if op == "sum"
+            else (
+                Value(
+                    _ir.make("max" if op == "max" else "min", (out.node, node_of(item)))
+                )
+            )
+        )
     return out
 
 
@@ -76,19 +102,36 @@ def reduce_own(value: Value, op: str, axis: Any = None) -> Value:
     base = "sum" if op == "mean" else op
     if ax is None:
         if len(shape) == 1 or base == "sum":
-            out = Value(_ir.make("sum", (value.node,))) if base == "sum" else _fold(
-                base, [value[k] for k in range(shape[0])])
+            out = (
+                Value(_ir.make("sum", (value.node,)))
+                if base == "sum"
+                else _fold(base, [value[k] for k in range(shape[0])])
+            )
         else:
-            out = _fold(base, [_entry(value, (r, c)) for r in range(shape[0])
-                                     for c in range(shape[1])])
+            out = _fold(
+                base,
+                [
+                    _entry(value, (r, c))
+                    for r in range(shape[0])
+                    for c in range(shape[1])
+                ],
+            )
         count = _size(shape)
     elif len(shape) == 1:
         out = reduce_own(value, base)
         count = shape[0]
     else:
         keep = 1 - ax
-        parts = [_fold(base, [_entry(value, (j, i) if ax == 0 else (i, j))
-                              for j in range(shape[ax])]) for i in range(shape[keep])]
+        parts = [
+            _fold(
+                base,
+                [
+                    _entry(value, (j, i) if ax == 0 else (i, j))
+                    for j in range(shape[ax])
+                ],
+            )
+            for i in range(shape[keep])
+        ]
         out = vec(*parts)
         count = shape[ax]
     return out / float(count) if op == "mean" else out
@@ -120,12 +163,14 @@ class _View:
         if isinstance(k, slice):
             raise HawkError(
                 f"a slice of .{self.axis} is not in this release; read one "
-                f"{self.axis[:-1]} at a time")
+                f"{self.axis[:-1]} at a time"
+            )
         if isinstance(k, Value):
             return _own_view(self.value, self.axis, k)
         if not isinstance(k, int) or isinstance(k, bool):
             raise HawkError(
-                f".{self.axis}[i] takes an integer or a traced integer, got {k!r}")
+                f".{self.axis}[i] takes an integer or a traced integer, got {k!r}"
+            )
         extent = shape[0] if self.axis == "rows" else shape[1]
         if not 0 <= k < extent:
             raise HawkError(f".{self.axis}[{k}] is outside the {extent} {self.axis}")
@@ -140,12 +185,15 @@ def view(value: Value, axis: str) -> _View:
     want = 1 if axis == "components" else 2
     if rank != want:
         raise HawkError(
-            f".{axis} names an axis of a rank-{want} value, got {value.ttype!r}")
+            f".{axis} names an axis of a rank-{want} value, got {value.ttype!r}"
+        )
     return _View(value, axis)
 
 
-_MASK_STORE = ("a mask is not a key: a masked store keeps the old value where the "
-               "mask is false, y = m.where(mask, v, y)")
+_MASK_STORE = (
+    "a mask is not a key: a masked store keeps the old value where the "
+    "mask is false, y = m.where(mask, v, y)"
+)
 
 
 def _identity(op: str) -> Value:
@@ -185,14 +233,18 @@ def _term(value: Any, where: str) -> Value:
     from .value import _SinkRef
 
     if isinstance(value, (Reduced, _SinkRef)):
-        raise HawkError(f"{where}: the term is a value of this lane, got the output "
-                        f"{getattr(value, 'name', 'of a reduction')!r}")
+        raise HawkError(
+            f"{where}: the term is a value of this lane, got the output "
+            f"{getattr(value, 'name', 'of a reduction')!r}"
+        )
     if not isinstance(value, Value):
         value = Value(node_of(value))
     if value.ttype.dtype == "bool":
         value = select(value, real(1.0), real(0.0))
     if value.ttype.dtype not in ("f64", "f32"):
-        raise HawkError(f"{where}: a float or bool value is reduced, got {value.ttype!r}")
+        raise HawkError(
+            f"{where}: a float or bool value is reduced, got {value.ttype!r}"
+        )
     return value
 
 
@@ -208,14 +260,20 @@ def _reduced_axes(over: Any, axes: tuple, where: str) -> tuple:
             if a not in labels:
                 raise HawkError(
                     f"{where}: over={a!r} names no lane axis; "
-                    + (f"this kernel's Grid declares {labels}" if labels[0] is not None
-                       else "the kernel declares no Grid[...], so its one axis is over=0"))
+                    + (
+                        f"this kernel's Grid declares {labels}"
+                        if labels[0] is not None
+                        else "the kernel declares no Grid[...], so its one axis is over=0"
+                    )
+                )
             out.append(labels.index(a))
         elif isinstance(a, int) and not isinstance(a, bool) and -n <= a < n:
             out.append(a % n)
         else:
-            raise HawkError(f"{where}: over= takes lane axis labels or positions "
-                            f"(0 the slowest, -1 the fastest of {n}), got {a!r}")
+            raise HawkError(
+                f"{where}: over= takes lane axis labels or positions "
+                f"(0 the slowest, -1 the fastest of {n}), got {a!r}"
+            )
     if len(set(out)) != len(out):
         raise HawkError(f"{where}: over={over!r} names an axis twice")
     return tuple(sorted(out))
@@ -259,7 +317,9 @@ def _winner(op: str, x: Any, where_mask: Any, contract: Any) -> tuple:
     if where_mask is not None:
         term = select(_mask(where_mask, call), term, real(float("nan")))
     value = Value(_ir.reduce_samples(op, node_of(term), contract=contract))
-    return value, Value(_ir.reduce_samples("arg" + op, node_of(term), contract=contract))
+    return value, Value(
+        _ir.reduce_samples("arg" + op, node_of(term), contract=contract)
+    )
 
 
 def _reduce(op: str, x: Any, over: Any, where_mask: Any, contract: Any) -> Any:
@@ -276,17 +336,23 @@ def _reduce(op: str, x: Any, over: Any, where_mask: Any, contract: Any) -> Any:
         raise HawkError(
             f"{call}: a {op} over some of the lane axes is in the next release; "
             f"hawk.{op}(x) (one value for the run) and hawk.sum/mean(x, over=...) "
-            "work now")
+            "work now"
+        )
     if where_mask is not None:
         if op == "mean":
             raise HawkError(
                 f"{call}: the mean of the masked lanes needs their count, a second "
-                "reduction: hawk.sum(x, where=mask) / hawk.sum(mask)")
+                "reduction: hawk.sum(x, where=mask) / hawk.sum(mask)"
+            )
         value = select(_mask(where_mask, call), value, _identity(base))
     if not kept:
         term = value / real(n_samples()) if op == "mean" else value
-        if base == "sum" and _ir.block_shaped(node_of(term), "auto"):       # one key, every lane
-            return Value(_block_sum(node_of(term), index_node(0), index_node(1), contract))
+        if base == "sum" and _ir.block_shaped(
+            node_of(term), "auto"
+        ):  # one key, every lane
+            return Value(
+                _block_sum(node_of(term), index_node(0), index_node(1), contract)
+            )
         return Value(_ir.reduce_samples(base, node_of(term), contract=contract))
     if op == "mean":
         value = value / real(_product([_extent(axes, i) for i in gone]))
@@ -300,7 +366,9 @@ def _reduce(op: str, x: Any, over: Any, where_mask: Any, contract: Any) -> Any:
     count = Value(index_node(count)) if isinstance(count, int) else count
     kept_axes = tuple(axes[i] for i in kept)
     if _ir.block_shaped(node_of(value), contract):
-        reduced = _block_sum(node_of(value), node_of(key), node_of(count), contract, kept_axes, axes)
+        reduced = _block_sum(
+            node_of(value), node_of(key), node_of(count), contract, kept_axes, axes
+        )
     else:
         reduced = _ir.reduce_samples(
             "sum", node_of(value), key=node_of(key), count=node_of(count),
@@ -325,7 +393,11 @@ def sum(x: Any, over: Any = None, where: Any = None, contract: str = "auto") -> 
 
 
 def max(  # noqa: A001
-    x: Any, over: Any = None, where: Any = None, contract: str = "auto", with_index: bool = False
+    x: Any,
+    over: Any = None,
+    where: Any = None,
+    contract: str = "auto",
+    with_index: bool = False,
 ) -> Any:
     """The maximum of ``x`` over every lane (NaN-ignoring, exact). ``with_index=True`` returns ``(value, where)``: the lane
     that won it as well (the lowest lane among equals; a NaN never wins; ``n`` when no lane did), over every lane only."""
@@ -336,7 +408,11 @@ def max(  # noqa: A001
 
 
 def min(  # noqa: A001
-    x: Any, over: Any = None, where: Any = None, contract: str = "auto", with_index: bool = False
+    x: Any,
+    over: Any = None,
+    where: Any = None,
+    contract: str = "auto",
+    with_index: bool = False,
 ) -> Any:
     """The minimum of ``x`` over every lane (NaN-ignoring, exact). ``with_index=True`` returns ``(value, where)``: the lane
     that won it as well (the lowest lane among equals; a NaN never wins; ``n`` when no lane did), over every lane only."""
@@ -383,19 +459,35 @@ class Reduced:
     def __bool__(self) -> bool:
         raise HawkError(
             "hawk.sum(x, over=...) read in the body is a value, not a truth: "
-            "compare it, m.where(hawk.sum(x, over=...) > 0, a, b)")
+            "compare it, m.where(hawk.sum(x, over=...) > 0, a, b)"
+        )
 
 
 def _read_back(name: str) -> Any:
     def op(self: Reduced, *args: Any) -> Any:
         return getattr(Value(self.node), name)(*args)
+
     op.__name__ = name
     return op
 
 
-for _name in ("__add__", "__radd__", "__sub__", "__rsub__", "__mul__", "__rmul__",
-              "__truediv__", "__rtruediv__", "__neg__", "__pow__", "__getitem__",
-              "__lt__", "__le__", "__gt__", "__ge__"):
+for _name in (
+    "__add__",
+    "__radd__",
+    "__sub__",
+    "__rsub__",
+    "__mul__",
+    "__rmul__",
+    "__truediv__",
+    "__rtruediv__",
+    "__neg__",
+    "__pow__",
+    "__getitem__",
+    "__lt__",
+    "__le__",
+    "__gt__",
+    "__ge__",
+):
     setattr(Reduced, _name, _read_back(_name))
 del _name
 
@@ -410,14 +502,18 @@ class _Stored:
         self.name = name
 
     def _hawk_refuse(self, *_: Any) -> Any:
-        raise HawkError(f"{self.name!r} is written by key (hawk.scatter); it has no "
-                        "value of this lane to read in this kernel")
+        raise HawkError(
+            f"{self.name!r} is written by key (hawk.scatter); it has no "
+            "value of this lane to read in this kernel"
+        )
 
     __add__ = __radd__ = __sub__ = __rsub__ = __mul__ = __rmul__ = _hawk_refuse
     __truediv__ = __rtruediv__ = __neg__ = __pow__ = __getitem__ = _hawk_refuse
 
 
-def scatter(sink: Any, contract: str = "auto", conflict: str = "unique", edge: str = "zero") -> Any:
+def scatter(
+    sink: Any, contract: str = "auto", conflict: str = "unique", edge: str = "zero"
+) -> Any:
     """``hawk.scatter(sink)[key] += v`` adds ``v`` into ``sink`` at ``key``,
     ``= v`` stores it there. Many lanes may share a key; the adds are combined
     (atomics or a segmented sum), never a race; the order is not fixed unless
@@ -462,7 +558,8 @@ def scatter(sink: Any, contract: str = "auto", conflict: str = "unique", edge: s
     Written only as the target of a store in a kernel body."""
     raise HawkError(
         "hawk.scatter(y) is the target of a store: write hawk.scatter(y)[key] += v "
-        "or hawk.scatter(y)[key] = v as a statement of the kernel body")
+        "or hawk.scatter(y)[key] = v as a statement of the kernel body"
+    )
 
 
 def _key_indices(ref: Any, key: Any, where: str) -> list:
@@ -474,14 +571,18 @@ def _key_indices(ref: Any, key: Any, where: str) -> list:
             raise HawkError(
                 f"{where}: a tuple key gives one coordinate per declared axis "
                 f"{[label for label, _ in axes] if ref.axes else '(none: this sink has one axis, give one index)'}"
-                f", got {len(key)}")
+                f", got {len(key)}"
+            )
         return [index_node(k) for k in key]
     if isinstance(key, slice) or key is Ellipsis:
-        raise HawkError(f"{where}: key is an index, an Index plane or a tuple of "
-                        "coordinates")
+        raise HawkError(
+            f"{where}: key is an index, an Index plane or a tuple of coordinates"
+        )
     if len(axes) != 1:
-        raise HawkError(f"{where}: {ref.name!r} has the axes {[label for label, _ in axes]}: "
-                        "give one coordinate per axis, a tuple key")
+        raise HawkError(
+            f"{where}: {ref.name!r} has the axes {[label for label, _ in axes]}: "
+            "give one coordinate per axis, a tuple key"
+        )
     return [index_node(key)]
 
 
@@ -492,9 +593,20 @@ _KEY_EDGES = ("zero", "clamp", "unchecked")
 _RETURNING = ("exchange", "compare_exchange")
 
 
-def scatter_store(refs: dict, name: str, key: Any, value: Any, op: str, current: Any,
-                  contract: str = "auto", conflict: str = "unique", expected: Any = None,
-                  old: bool = False, when: Any = True, edge: str = "zero") -> Any:
+def scatter_store(
+    refs: dict,
+    name: str,
+    key: Any,
+    value: Any,
+    op: str,
+    current: Any,
+    contract: str = "auto",
+    conflict: str = "unique",
+    expected: Any = None,
+    old: bool = False,
+    when: Any = True,
+    edge: str = "zero",
+) -> Any:
     """``hawk.scatter(name, contract=...)[key] (op)= value``, as the ast pass
     reaches it: ``+=`` accumulates (an ``Update`` that adds), ``=`` stores
     (an ``Update`` that stores). A method (``op`` an operation name, not an augmented assignment) returns the pair of the
@@ -507,43 +619,72 @@ def scatter_store(refs: dict, name: str, key: Any, value: Any, op: str, current:
     where = f"hawk.scatter({name})[key] {op}{'' if method else ' v'}"
     ref = refs.get(name)
     if not isinstance(ref, _SinkRef):
-        raise HawkError(f"{where}: {name!r} is not an output plane (declare it "
-                        "Mutable[...])")
+        raise HawkError(
+            f"{where}: {name!r} is not an output plane (declare it Mutable[...])"
+        )
     if contract == "or":
         refuse_retired("contract='or'", where=where, name=name)
     contract = _contract(contract, where, _ir.SCATTER_CONTRACTS)
     if isinstance(key, Value) and key.ttype.dtype == "bool":
         raise HawkError(f"{where}: {_MASK_STORE}")
     if conflict not in ("unique", "any"):
-        raise HawkError(f"{where}: conflict is 'unique' (no two lanes store at one key) or 'any' (some lane's value wins)")
+        raise HawkError(
+            f"{where}: conflict is 'unique' (no two lanes store at one key) or 'any' (some lane's value wins)"
+        )
     if conflict != "unique" and op != "=":
-        raise HawkError(f"{where}: conflict= is for a store, hawk.scatter(y, conflict='any')[key] = v; "
-                        "the other operations resolve their conflicts themselves")
+        raise HawkError(
+            f"{where}: conflict= is for a store, hawk.scatter(y, conflict='any')[key] = v; "
+            "the other operations resolve their conflicts themselves"
+        )
     ordered_fold = op in ("min", "max") and contract == "ordered"
     if op not in ("+=", "add") and contract != "auto" and not ordered_fold:
         kind = {"=": "store", "|=": "bit-or"}.get(op, f".{op}")
-        raise HawkError(f"{where}: a {kind} has no sum contract; contract= is for += and .add, and 'ordered' for .min and .max")
+        raise HawkError(
+            f"{where}: a {kind} has no sum contract; contract= is for += and .add, and 'ordered' for .min and .max"
+        )
     if ordered_fold and ref.ttype.shape:
-        raise HawkError(f"{where}: contract='ordered' records the winning lane of each element of a scalar plane; "
-                        f"{name!r} is declared {ref.ttype!r}")
+        raise HawkError(
+            f"{where}: contract='ordered' records the winning lane of each element of a scalar plane; "
+            f"{name!r} is declared {ref.ttype!r}"
+        )
     if op == "|=":
         contract = "or"
     if contract == "ordered" and op == "+=" and len(ref.ttype.shape) > 1:
-        raise HawkError(f"{where}: contract='ordered' adds a scalar or a vector payload")
-    if isinstance(ref, MutableRef) and isinstance(current, Value) and not (
-            _ir.is_a(current.node, "leaf") and current.node.field_text("kind") == "prior_read"):
+        raise HawkError(
+            f"{where}: contract='ordered' adds a scalar or a vector payload"
+        )
+    if (
+        isinstance(ref, MutableRef)
+        and isinstance(current, Value)
+        and not (
+            _ir.is_a(current.node, "leaf")
+            and current.node.field_text("kind") == "prior_read"
+        )
+    ):
         raise HawkError(
             f"{name!r} is written per lane (locked) and by key "
-            f"(hawk.scatter({name})[key]): one plane has one extent")
+            f"(hawk.scatter({name})[key]): one plane has one extent"
+        )
     operation = {"=": "store", "+=": "add", "|=": "or"}.get(op, op)
     returns_old = operation in _RETURNING or old
     if edge not in _KEY_EDGES:
         raise HawkError(f"{where}: edge is one of {_KEY_EDGES}")
     if returns_old and edge == "zero":
-        raise HawkError(f"{where}: a key outside the plane is dropped and has no old value to return; state "
-                        f"hawk.scatter({name}, edge='unchecked') (the keys are known to be inside) or edge='clamp'")
-    returned = by_key(ref, _key_indices(ref, key, where), value, operation, contract, conflict=conflict,
-                      expected=expected, returns_old=returns_old, edge=edge)
+        raise HawkError(
+            f"{where}: a key outside the plane is dropped and has no old value to return; state "
+            f"hawk.scatter({name}, edge='unchecked') (the keys are known to be inside) or edge='clamp'"
+        )
+    returned = by_key(
+        ref,
+        _key_indices(ref, key, where),
+        value,
+        operation,
+        contract,
+        conflict=conflict,
+        expected=expected,
+        returns_old=returns_old,
+        edge=edge,
+    )
     if ordered_fold:
         _winner_ref(refs, ref, where)
     marker = current if isinstance(current, _Stored) else _Stored(name)
@@ -552,16 +693,22 @@ def scatter_store(refs: dict, name: str, key: Any, value: Any, op: str, current:
 
 def _winner_ref(refs: dict, ranked: Any, where: str) -> None:
     """The plane of winner lanes of the ordered minimum or maximum into ``ranked``, made once: an unsigned integer plane of the
-    ranked plane's axes that states the plane it ranks, which the run makes with every element all ones (no winner) when the caller
-    leaves it out."""
+    ranked plane's axes, of the winner dtype of the traced kernel's index width, that states the plane it ranks, which the run
+    makes with every element all ones (no winner) when the caller leaves it out."""
+    from .lane_axes import index_dtype
     from .value import _SinkRef
 
     name = f"{ranked.name}_winner"
     held = refs.get(name)
     if held is not None and getattr(held, "winner_of", "") != ranked.name:
-        raise HawkError(f"{where}: {name!r} is a parameter, the name of the winner plane of {ranked.name!r}; rename the parameter")
+        raise HawkError(
+            f"{where}: {name!r} is a parameter, the name of the winner plane of {ranked.name!r}; rename the parameter"
+        )
     if held is None:
-        refs[name] = _SinkRef(name, _ir.TensorType((), "uint32"), ranked.axes, winner_of=ranked.name)
+        dtype = _integers.winner_dtype(_integers.BITS[index_dtype()])
+        refs[name] = _SinkRef(
+            name, _ir.TensorType((), dtype), ranked.axes, winner_of=ranked.name
+        )
 
 
 def append(out: Any, value: Any = None, when: Any = True) -> Any:
@@ -580,7 +727,8 @@ def append(out: Any, value: Any = None, when: Any = True) -> Any:
     the kernel states by storing ``slot`` into an integer ``Mutable`` plane that the reverse kernel takes as an input. Written only as a statement of the kernel body."""
     raise HawkError(
         "hawk.append(out, value=v, when=cond) is a statement of the kernel body: write "
-        "slot = hawk.append(out, value=v) inside the kernel")
+        "slot = hawk.append(out, value=v) inside the kernel"
+    )
 
 
 def append_store(refs: dict, name: str, value: Any, when: Any = True) -> Any:
@@ -592,27 +740,53 @@ def append_store(refs: dict, name: str, value: Any, when: Any = True) -> Any:
     where = f"hawk.append({name})"
     ref = refs.get(name)
     if not isinstance(ref, _SinkRef) or ref.counts:
-        raise HawkError(f"{where}: {name!r} is not an output plane (declare it Mutable[...])")
+        raise HawkError(
+            f"{where}: {name!r} is not an output plane (declare it Mutable[...])"
+        )
     if len(ref.axes) != 1:
         raise HawkError(
             f"{where}: {name!r} is a list, a plane declared with one axis "
-            f'(Mutable[Scalar, "item":64]), whose extent is the capacity; it is declared with {len(ref.axes)}')
+            f'(Mutable[Scalar, "item":64]), whose extent is the capacity; it is declared with {len(ref.axes)}'
+        )
     if not isinstance(value, Value):
         value = Value(node_of(value))
     always = when is True
-    if not always and (not isinstance(when, Value) or when.ttype != _ir.TensorType((), "bool")):
-        raise HawkError(f"{where}: when= is this lane's condition (a bool value) or omitted, got {when!r}")
+    if not always and (
+        not isinstance(when, Value) or when.ttype != _ir.TensorType((), "bool")
+    ):
+        raise HawkError(
+            f"{where}: when= is this lane's condition (a bool value) or omitted, got {when!r}"
+        )
     count_name = f"{name}_count"
     count = refs.get(count_name)
     if count is None:
         if count_name in refs:
-            raise HawkError(f"{where}: {count_name!r} is a parameter, the name of the count of {name!r}; rename the parameter")
-        count = refs[count_name] = _SinkRef(count_name, INT32, (("count", 1),), counts=name)
+            raise HawkError(
+                f"{where}: {count_name!r} is a parameter, the name of the count of {name!r}; rename the parameter"
+            )
+        count = refs[count_name] = _SinkRef(
+            count_name, INT32, (("count", 1),), counts=name
+        )
     one, zero, none = (Value(_ir.const(_context(), n, INT32)) for n in (1, 0, -1))
-    ticket = by_key(count, [index_node(0)], one if always else select(when, one, zero), "add", "plain", returns_old=True,
-                    several=True, edge="unchecked")  # the counter has one element and the key is the literal 0
+    ticket = by_key(
+        count,
+        [index_node(0)],
+        one if always else select(when, one, zero),
+        "add",
+        "plain",
+        returns_old=True,
+        several=True,
+        edge="unchecked",
+    )  # the counter has one element and the key is the literal 0
     slot = ticket if always else select(when, ticket, none)
-    by_key(ref, [_ir.make("cast", (node_of(slot),), "i32")], value, "store", several=True, edge="zero")
+    by_key(
+        ref,
+        [_ir.make("cast", (node_of(slot),), "i32")],
+        value,
+        "store",
+        several=True,
+        edge="zero",
+    )
     return _Stored(name), slot
 
 
@@ -631,7 +805,9 @@ def logic(which: str, *args: Any) -> Any:
         return result
     for a in args:
         if _ir.type_of(node_of(a)).dtype != "bool":
-            raise HawkError(f"`{which}` of a traced value needs conditions (bool); compare it first, e.g. `x != 0.0`")
+            raise HawkError(
+                f"`{which}` of a traced value needs conditions (bool); compare it first, e.g. `x != 0.0`"
+            )
     if which == "not":
         return _op("lnot", args[0])
     out = args[0]
@@ -645,16 +821,19 @@ def maxmin(which: str, *args: Any, **kwargs: Any) -> Any:
     traced operands are ``hawk.math.max/min`` (a tie keeps the first
     operand); anything untraced is the Python builtin."""
     import builtins
+
     traced = [a for a in args if isinstance(a, Value)]
     if len(args) == 1 and not kwargs:
         only = args[0]
-        if isinstance(only, Value) or (isinstance(only, (list, tuple))
-                                       and any(isinstance(a, Value) for a in only)):
+        if isinstance(only, Value) or (
+            isinstance(only, (list, tuple)) and any(isinstance(a, Value) for a in only)
+        ):
             raise HawkError(
                 f"{which}(x) of one traced value or an iterable of them is not a "
                 f"HAWK form; compare values two at a time: {which}(a, b) is "
                 f"hawk.math.{which}(a, b), and the {which} over the lanes is "
-                f"hawk.{which}(x)")
+                f"hawk.{which}(x)"
+            )
     if not traced:
         return getattr(builtins, which)(*args, **kwargs)
     if kwargs:

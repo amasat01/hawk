@@ -17,6 +17,8 @@ the set text, the link) is real."""
 from __future__ import annotations
 
 import ctypes
+import hashlib
+import json
 import shutil
 
 import _aerie
@@ -113,6 +115,10 @@ def test_a_unit_library_of_the_previous_release_line_is_refused_naming_the_file_
     unit = build(D.axpb, tmp_path, targets=("host",), cache_dir=cache_dir).library
     unit.unlink()
     shutil.copyfile(_aerie.__file__, unit)
+    # an earlier release published its own library: the build record holds that file's digest
+    record = json.loads((tmp_path / "published.json").read_text())
+    record["files"][unit.name] = hashlib.sha256(unit.read_bytes()).hexdigest()
+    (tmp_path / "published.json").write_text(json.dumps(record))
     with pytest.raises(
         HawkError,
         match=rf"the unit library '{unit}' lacks eg_unit_library_meta: it was built by an earlier release; build it again with this release",

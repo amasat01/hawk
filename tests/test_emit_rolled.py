@@ -130,8 +130,8 @@ def test_lstsq_past_the_static_compile_wall_matches_numpy(build, n):
 def test_the_device_source_of_a_wide_product_compiles(build, make_):
     kernel = make_()
     bundle, _ = build(kernel, targets=("cuda",))
-    entry = bundle.artifacts[0].entries["cuda"]
     assert (
-        entry.artifact.stat().st_size > 0
-        and "aether::rt::matMat(" in entry.source.read_text()
+        bundle.library.stat().st_size > 0
+        and "aether::rt::matMat("
+        in (bundle.directory / f"{kernel.name}.cu").read_text()
     )

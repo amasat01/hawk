@@ -11,7 +11,6 @@ holds the opaque handle and the door it was made on.
 
 from __future__ import annotations
 
-import weakref
 from typing import Any
 
 from . import graph_builder, streams
@@ -32,24 +31,22 @@ def _refuse_in_recording(what: str) -> None:
 
 class Event:
     """A mark on a stream. It is made on the door of the stream in scope at its first :meth:`record` (the host's door with no
-    stream in scope) and stays on it; it is freed by :meth:`close` or when the object is collected."""
+    stream in scope) and stays on it; its handle is freed by :meth:`close` or frees itself when the object is collected."""
 
     def __init__(self) -> None:
         """Make an event that has not been recorded."""
         self._door: Any = None
         self._handle: Any = None
-        self._finalizer = None
 
     def record(self) -> None:
         """Mark the stream in scope: the mark is reached when that stream has run what was queued on it before this call."""
         _refuse_in_recording("record")
-        if self._finalizer is not None and not self._finalizer.alive:
+        if self._handle is not None and not self._handle.live:
             raise HawkError("hawk.Event.record: the event is closed; make a new one")
         door = streams.door_in_scope()
         if self._door is None:
             self._door = door
             self._handle = through_door(door.event_new)
-            self._finalizer = weakref.finalize(self, door.event_free, self._handle)
         elif self._door is not door:
             raise HawkError(
                 "hawk.Event.record: the event was recorded on another device; use one event per device"
@@ -82,12 +79,12 @@ class Event:
 
     def close(self) -> None:
         """Free the event at once; closing twice is harmless."""
-        if self._finalizer is not None:
-            self._finalizer()
+        if self._handle is not None and self._handle.live:
+            through_door(self._door.event_free, self._handle)
 
     def _require_recorded(self, call: str, which: str) -> None:
         """Refuse by name unless ``which`` (this event) has been recorded and not closed."""
-        if self._finalizer is None or not self._finalizer.alive:
+        if self._handle is None or not self._handle.live:
             raise HawkError(
                 f"hawk.Event.{call}: {which} was never recorded, or is closed; record it first"
             )

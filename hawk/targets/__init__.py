@@ -15,9 +15,6 @@ from dataclasses import dataclass
 from .. import backends
 from ..errors import HawkError
 
-#: How the backend library enters a built kernel (the manifest's ``exec_targets`` words).
-ENTRY_KINDS = ("device", "host")
-
 
 @dataclass(frozen=True)
 class Target:
@@ -54,7 +51,14 @@ class _Targets(Mapping):
             raise KeyError(key) from None
         for backend in backends.found().values():
             if key in backend.targets:
-                return Target(key, backend.name, **{k: backend.targets[key][k] for k in ("about", "cut", "entry", "format")})
+                return Target(
+                    key,
+                    backend.name,
+                    **{
+                        k: backend.targets[key][k]
+                        for k in ("about", "cut", "entry", "format")
+                    },
+                )
         raise KeyError(key)
 
     def __iter__(self):
@@ -69,7 +73,9 @@ class _Default(Sequence):
 
     @staticmethod
     def _ids() -> tuple:
-        return tuple(t for t, row in backends.targets().items() if row["entry"] != "source")
+        return tuple(
+            t for t, row in backends.targets().items() if row["entry"] != "source"
+        )
 
     def __getitem__(self, i):
         return self._ids()[i]
@@ -90,10 +96,17 @@ def buildable(target: str) -> bool:
 
     A target no backend serves is refused by name.
     """
-    from ..artifact import default_cache_dir    # the artifact package imports this one: a module-level import would be a cycle
+    from ..artifact import (
+        default_cache_dir,
+    )  # the artifact package imports this one: a module-level import would be a cycle
 
     target = backends.target_id(target)
-    ask = {"target": target, "options": {}, "opt_level": "", "root": str(default_cache_dir())}
+    ask = {
+        "target": target,
+        "options": {},
+        "opt_level": "",
+        "root": str(default_cache_dir()),
+    }
     return backends.serving(target).machine(ask)["tools_absent"] is None
 
 
@@ -102,13 +115,23 @@ def runs_here(target: str) -> tuple:
 
     A library whose answer does not state ``runs_here`` is not taken to run here: the reason says it does not say.
     """
-    from ..artifact import default_cache_dir    # the artifact package imports this one: a module-level import would be a cycle
+    from ..artifact import (
+        default_cache_dir,
+    )  # the artifact package imports this one: a module-level import would be a cycle
 
     target = backends.target_id(target)
-    ask = {"target": target, "options": {}, "opt_level": "", "root": str(default_cache_dir())}
+    ask = {
+        "target": target,
+        "options": {},
+        "opt_level": "",
+        "root": str(default_cache_dir()),
+    }
     answer = backends.serving(target).machine(ask)
     if "runs_here" not in answer:
-        return False, f"the {backends.serving(target).name} library does not say whether it runs here"
+        return (
+            False,
+            f"the {backends.serving(target).name} library does not say whether it runs here",
+        )
     return bool(answer["runs_here"]), answer.get("why", "")
 
 
@@ -120,9 +143,15 @@ def machine(target: str, *, options=None, opt_level: str = "") -> dict:
     library's reason when the machine lacks the tools the target is built with, and :class:`~hawk.errors.HawkError` for a target
     no library serves.
     """
-    from ..artifact.build import _machines, _user_options, default_cache_dir    # the artifact package imports this one: a cycle
+    from ..artifact.build import (
+        _machines,
+        _user_options,
+        default_cache_dir,
+    )  # the artifact package imports this one: a cycle
 
     target = backends.target_id(target)
-    machine = _machines((target,), _user_options(options), opt_level, default_cache_dir())[target]
+    machine = _machines(
+        (target,), _user_options(options), opt_level, default_cache_dir()
+    )[target]
     backends.serving(target).require_tools(machine)
     return machine["stated"]

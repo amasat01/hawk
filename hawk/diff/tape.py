@@ -63,7 +63,9 @@ def refuse_group(primal: Any, entry: str) -> None:
     sinks = getattr(primal, "sinks", None) or ()
     if any(_ir.is_a(s, "group") for s in sinks):
         name = getattr(primal, "name", None)
-        raise HawkError(f"{entry}: kernel {name!r} holds a group; a kernel with a group has no derivative yet")
+        raise HawkError(
+            f"{entry}: kernel {name!r} holds a group; a kernel with a group has no derivative yet"
+        )
 
 
 def tape(kernel: Any, window: int, *, events: str = "step") -> Any:
@@ -212,7 +214,13 @@ def _single_twin(step: Any, planes: tuple, window: int, suffix: str) -> Any:
     )
     # The store FIRST: it reads the pre-step state before any commit moves it.
     sinks = (store, *others, count, *finishes)
-    return Kernel(step.name + suffix, sinks, step.planes, kind=step.kind)
+    return Kernel(
+        step.name + suffix,
+        sinks,
+        step.planes,
+        kind=step.kind,
+        index_width=step.index_width,
+    )
 
 
 def _fused_twin(step: Any, single: Any, planes: tuple, window: int, suffix: str) -> Any:
@@ -300,6 +308,7 @@ def _fused_twin(step: Any, single: Any, planes: tuple, window: int, suffix: str)
         step=single,
         one_step=single,
         steps="auto",
+        index_width=step.index_width,
     )
 
 
@@ -426,9 +435,7 @@ def _promoted(step: Any, *, tau: bool = False) -> Any:
     h = _ir.leaf(context, "vocab_read", "plane_in", dt, ttype)
     k = _ir.leaf(context, "prior_read", "mutable", APPLIED_STEPS, _I32)
     if tau:
-        step_size = _ir.leaf(
-            context, "vocab_read", "plane_in", dt + TAU_SUFFIX, ttype
-        )
+        step_size = _ir.leaf(context, "vocab_read", "plane_in", dt + TAU_SUFFIX, ttype)
         t_value = _ir.make("add", (_index_time(t, h, k), step_size))
     else:
         step_size = h
@@ -445,7 +452,9 @@ def _promoted(step: Any, *, tau: bool = False) -> Any:
         finishes = tuple(s for s in sinks if _ir.is_a(s, "finish"))
         others = tuple(s for s in sinks if not _ir.is_a(s, "finish"))
         sinks = (*others, _assign(t, t_value, ttype), *finishes)
-    out = Kernel(step.name, sinks, step.planes, kind=step.kind)
+    out = Kernel(
+        step.name, sinks, step.planes, kind=step.kind, index_width=step.index_width
+    )
     out.time, out.time_step = t, dt
     out.jump = step.jump
     return out, t_value
@@ -481,7 +490,9 @@ def _closed_stop(step: Any, t_value: Any) -> Any:
         else s
         for s in step.sinks
     )
-    out = Kernel(step.name, sinks, step.planes, kind=step.kind)
+    out = Kernel(
+        step.name, sinks, step.planes, kind=step.kind, index_width=step.index_width
+    )
     out.time, out.time_step = step.time, step.time_step
     out.jump = step.jump
     return out
@@ -494,9 +505,7 @@ def _d_dt(g: Any, t_value: Any) -> Any:
     from .transform import jvp
 
     probe_name = "hawk_event_time"
-    probe = _ir.leaf(
-        g.ctx, "vocab_read", "plane_in", probe_name, _ir.type_of(t_value)
-    )
+    probe = _ir.leaf(g.ctx, "vocab_read", "plane_in", probe_name, _ir.type_of(t_value))
     prior = {
         n.field_text("name"): n
         for n in _ir.post_order((g,))
@@ -510,7 +519,9 @@ def _d_dt(g: Any, t_value: Any) -> Any:
         return _ir.const(
             g.ctx, 0.0, _ir.type_of(g)
         )  # a guard that does not read the time
-    derived = jvp((_assign("hawk_event_g", plain, _ir.type_of(plain)),), wrt=(probe_name,))
+    derived = jvp(
+        (_assign("hawk_event_g", plain, _ir.type_of(plain)),), wrt=(probe_name,)
+    )
     (sink,) = derived
     back = {}
     for n in _ir.post_order((sink.operands[0],)):
@@ -567,7 +578,13 @@ def refine_entry(kernel: Any) -> Any:
         _assign(f"{GUARD_PREFIX}{i}", g, _ir.type_of(g))
         for i, g in enumerate(new[len(commits) :])
     )
-    out = Kernel(step.name + "_refine", sinks, {}, kind=step.kind)
+    out = Kernel(
+        step.name + "_refine",
+        sinks,
+        {},
+        kind=step.kind,
+        index_width=step.index_width,
+    )
     out.time, out.time_step = refined.time, refined.time_step
     out.jump = refined.jump
     return out
@@ -679,15 +696,25 @@ def step_function(kernel: Any) -> Any:
     step = getattr(kernel, "step", None) or getattr(kernel, "one_step", None) or kernel
     twin = tape(kernel, 1)
     single = getattr(twin, "one_step", None) or twin
-    commits = [s for s in single.sinks if _ir.is_a(s, "assign") and s.field_text("name") != APPLIED_STEPS]
+    commits = [
+        s
+        for s in single.sinks
+        if _ir.is_a(s, "assign") and s.field_text("name") != APPLIED_STEPS
+    ]
     values = as_plain_reads(tuple(s.operands[0] for s in commits))
     function = Kernel(
         f"{step.name}_step",
-        tuple(_assign(s.field_text("name") + NEXT_SUFFIX, v, _ir.type_of(s)) for s, v in zip(commits, values)),
+        tuple(
+            _assign(s.field_text("name") + NEXT_SUFFIX, v, _ir.type_of(s))
+            for s, v in zip(commits, values)
+        ),
         {},
+        index_width=step.index_width,
     )
     function.jump = getattr(step, "jump", None)
-    function.next_values = {s.field_text("name") + NEXT_SUFFIX: s.field_text("name") for s in commits}
+    function.next_values = {
+        s.field_text("name") + NEXT_SUFFIX: s.field_text("name") for s in commits
+    }
     return function
 
 
@@ -785,11 +812,14 @@ def step_jvp(kernel: Any, *, wrt=None) -> Any:
         ),
         step.planes,
         kind=step.kind,
+        index_width=step.index_width,
     )
     tangent = jvp(
         plain, wrt=None if wrt is None else tuple(dict.fromkeys((*wrt, *state)))
     )
-    carried = set(state) | {t for t, plane in tangent.tangents.items() if plane in state}
+    carried = set(state) | {
+        t for t, plane in tangent.tangents.items() if plane in state
+    }
     values = tuple(s.operands[0] for s in tangent)
     start = {
         n: _ir.leaf(
@@ -807,6 +837,7 @@ def step_jvp(kernel: Any, *, wrt=None) -> Any:
         + tuple(_ir.with_value(s, v) for s, v in zip(tangent, values)),
         step.planes,
         kind=step.kind,
+        index_width=step.index_width,
     )
     out.time, out.time_step = step.time, step.time_step
     out.tangents = tangent.tangents

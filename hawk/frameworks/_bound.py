@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import contextlib
 import threading
-import weakref
 from collections import OrderedDict
 
 import _aerie
@@ -61,7 +60,9 @@ def sample_count(name, sig, values, layout) -> int:
         if not sig.is_cell(n) and len(a.shape)
     ]
     if not counts:
-        raise ShapeRefusal(f"{name}: needs a per-sample input plane to count the samples")
+        raise ShapeRefusal(
+            f"{name}: needs a per-sample input plane to count the samples"
+        )
     stated = scalar_plane(sig, {key: a.shape for key, a in values.items()})
     source, n = stated if stated is not None else (None, counts[0])
     for key, array in values.items():
@@ -122,19 +123,14 @@ class BoundSet:
     bridge's own) by plane name, and the stream it runs on."""
 
     def __init__(self, plan, planes: dict, stream) -> None:
+        # the plan is set before the stream: a set's attributes are dropped in that
+        # order, so the library releases the plan's own memory while the stream it
+        # was bound for still exists
         self.plan = plan
         self.planes = planes
         self.stream = stream
         #: for a bridge that writes planes of the set before it launches it
         self.lock = threading.Lock()
-        # the finalizer holds the stream, so the collector cannot destroy it first
-        weakref.finalize(self, _close, plan, stream)
-
-
-def _close(plan, _stream) -> None:
-    """Close ``plan`` while ``_stream`` still exists: the library releases the plan's
-    own memory on the stream it was bound for."""
-    plan.close()
 
 
 def bind(level, mode, planes, stream) -> BoundSet:

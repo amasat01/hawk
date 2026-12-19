@@ -88,7 +88,7 @@ import math as _stdmath
 from types import SimpleNamespace
 from typing import Any
 
-from . import _ir
+from . import _integers, _ir
 from .errors import HawkError
 from .trace.value import (
     Value,
@@ -190,7 +190,6 @@ from .trace.value import round as round  # noqa: A004 - numpy's spelling
 from .trace.value import vec as _vec
 
 
-
 def sum(x: Any, axis: Any = None) -> Value:  # noqa: A001 - numpy's spelling
     """``np.sum`` over a value's own axes (``"components"``, ``"rows"``,
     ``"columns"`` or a number); the sum across lanes is ``hawk.sum``."""
@@ -205,11 +204,11 @@ def mean(x: Any, axis: Any = None) -> Value:
 #: Familiar spellings for the two-argument, NaN-ignoring element-wise
 #: min/max (``np.fmin``/``np.fmax``, never the array reductions) —
 #: aliases of :func:`hawk.trace.minimum`/:func:`~hawk.trace.maximum`.
-max = maximum   # noqa: A001 - a namespace module's names are its API (cf. numpy)
-min = minimum   # noqa: A001
+max = maximum  # noqa: A001 - a namespace module's names are its API (cf. numpy)
+min = minimum  # noqa: A001
 #: ``np.abs``/``np.pow``: aliases of :func:`absolute`/:func:`power`.
 abs = absolute  # noqa: A001
-pow = power     # noqa: A001
+pow = power  # noqa: A001
 
 #: Knuth's product method, truncated: ``P[X >= 16] < 1e-13`` at ``lambda = 1``.
 _POISSON1_DRAWS = 16
@@ -284,8 +283,9 @@ def random_uniform_int(seed: Any, counter: Any, lo: Any, hi: Any) -> Value:
     return floor(_uniform01(seed, counter) * (hi - lo + 1) + lo)
 
 
-def random_multivariate_normal(seed: Any, counter: Any, mean: Any,
-                               cholesky: Any) -> Value:
+def random_multivariate_normal(
+    seed: Any, counter: Any, mean: Any, cholesky: Any
+) -> Value:
     """A correlated normal vector ``mean + L z`` with ``L`` the (lower)
     Cholesky factor of the covariance and ``z`` D independent standard
     draws on sub-counters ``counter*D + k`` — aether's
@@ -303,10 +303,15 @@ def random_multivariate_normal(seed: Any, counter: Any, mean: Any,
 #: flat, never a second implementation (``m.random.uniform is
 #: m.random_uniform``).
 random = SimpleNamespace(
-    uniform=random_uniform, normal=random_normal, lognormal=random_lognormal,
-    exponential=random_exponential, bernoulli=random_bernoulli,
-    uniform_int=random_uniform_int, poisson1=random_poisson1,
-    multivariate_normal=random_multivariate_normal)
+    uniform=random_uniform,
+    normal=random_normal,
+    lognormal=random_lognormal,
+    exponential=random_exponential,
+    bernoulli=random_bernoulli,
+    uniform_int=random_uniform_int,
+    poisson1=random_poisson1,
+    multivariate_normal=random_multivariate_normal,
+)
 
 #: The float constants a body may write: ``nan`` marks a lane with no value
 #: (a miss), ``inf`` an unbounded start (``m.minimum(best, x)`` from ``inf``).
@@ -314,22 +319,122 @@ nan = float("nan")
 inf = float("inf")
 
 __all__ = [
-    "abs", "abs2", "absolute", "acos", "acosh", "arg", "argmax", "as_pure", "as_vec3", "asin",
-    "asinh", "atan", "atan2", "atanh", "cbrt", "ceil", "clip", "copysign", "cos",
-    "cho_solve", "chol_from", "cholesky", "cmul", "conj", "cosh", "cross", "det", "diag", "diagonal", "dispatch", "dot",
-    "eigh", "erf", "erfc", "eye", "inv", "lm_step", "lstsq", "lu", "lu_solve",
-    "mat", "mvn_sample", "solve", "trace", "tril",
-    "exp", "exp2", "expm1", "fdim", "floor", "fma", "fmod", "hypot", "index", "inf", "int32", "isfinite",
-    "isinf", "isnan", "land", "lnot", "log", "log10", "log1p", "log2", "lor",
-    "max", "maximum", "mean", "min", "minimum",
-    "n_samples", "nan", "norm", "outer", "pair_index", "pow", "power", "quat_conj", "quat_mul",
-    "quat_recip", "quat_rotate", "random_bernoulli", "random_exponential",
-    "random_lognormal", "random_multivariate_normal", "random_normal",
-    "random_poisson1", "random_uniform", "random_uniform_int", "ray_aabb", "ray_sphere", "ray_tri",
-    "real", "remainder",
-    "rint", "round", "rsqrt", "sample_index", "select", "sign", "sin", "sinh",
-    "spacing", "split_index", "sqrt", "sum", "take", "tan", "tanh", "transpose", "trunc", "uint32",
-    "vec", "vsum", "where",
+    "abs",
+    "abs2",
+    "absolute",
+    "acos",
+    "acosh",
+    "arg",
+    "argmax",
+    "as_pure",
+    "as_vec3",
+    "asin",
+    "asinh",
+    "atan",
+    "atan2",
+    "atanh",
+    "cbrt",
+    "ceil",
+    "clip",
+    "copysign",
+    "cos",
+    "cho_solve",
+    "chol_from",
+    "cholesky",
+    "cmul",
+    "conj",
+    "cosh",
+    "cross",
+    "det",
+    "diag",
+    "diagonal",
+    "dispatch",
+    "dot",
+    "eigh",
+    "erf",
+    "erfc",
+    "eye",
+    "inv",
+    "lm_step",
+    "lstsq",
+    "lu",
+    "lu_solve",
+    "mat",
+    "mvn_sample",
+    "solve",
+    "trace",
+    "tril",
+    "exp",
+    "exp2",
+    "expm1",
+    "fdim",
+    "floor",
+    "fma",
+    "fmod",
+    "hypot",
+    "index",
+    "inf",
+    "int32",
+    "isfinite",
+    "isinf",
+    "isnan",
+    "land",
+    "lnot",
+    "log",
+    "log10",
+    "log1p",
+    "log2",
+    "lor",
+    "max",
+    "maximum",
+    "mean",
+    "min",
+    "minimum",
+    "n_samples",
+    "nan",
+    "norm",
+    "outer",
+    "pair_index",
+    "pow",
+    "power",
+    "quat_conj",
+    "quat_mul",
+    "quat_recip",
+    "quat_rotate",
+    "random_bernoulli",
+    "random_exponential",
+    "random_lognormal",
+    "random_multivariate_normal",
+    "random_normal",
+    "random_poisson1",
+    "random_uniform",
+    "random_uniform_int",
+    "ray_aabb",
+    "ray_sphere",
+    "ray_tri",
+    "real",
+    "remainder",
+    "rint",
+    "round",
+    "rsqrt",
+    "sample_index",
+    "select",
+    "sign",
+    "sin",
+    "sinh",
+    "spacing",
+    "split_index",
+    "sqrt",
+    "sum",
+    "take",
+    "tan",
+    "tanh",
+    "transpose",
+    "trunc",
+    "uint32",
+    "vec",
+    "vsum",
+    "where",
 ]
 
 
@@ -346,7 +451,9 @@ def vec(*components: Any) -> Value:
     for c in components:
         shape = _ir.type_of(node_of(c)).shape
         if len(shape) > 1:
-            raise HawkError(f"vec: a component is a scalar or a vector, got shape {shape}")
+            raise HawkError(
+                f"vec: a component is a scalar or a vector, got shape {shape}"
+            )
         if shape:
             flat.extend(Value(node_of(c))[i] for i in range(shape[0]))
         else:
@@ -362,7 +469,9 @@ def _pair(z: Any, name: str) -> tuple:
     """The (re, im) components of a ``Vector[2]``."""
     shape = _ir.type_of(node_of(z)).shape
     if shape != (2,):
-        raise HawkError(f"{name}: a complex value is a Vector[2] (re, im), got shape {shape}")
+        raise HawkError(
+            f"{name}: a complex value is a Vector[2] (re, im), got shape {shape}"
+        )
     value = Value(node_of(z))
     return value[0], value[1]
 
@@ -410,7 +519,8 @@ def argmax(v: Any, /, *components: Any) -> Value:
         node_type = _ir.type_of(node)
         if len(node_type.shape) != 1:
             raise HawkError(
-                f"argmax takes a rank-1 value or rank-0 components, got {node_type!r}")
+                f"argmax takes a rank-1 value or rank-0 components, got {node_type!r}"
+            )
         comps = tuple(Value(node)[j] for j in range(node_type.shape[0]))
     if not comps:
         raise HawkError("argmax of no components")
@@ -444,7 +554,8 @@ def split_index(minor: int) -> tuple:
     if not isinstance(minor, int) or isinstance(minor, bool):
         raise HawkError(
             "split_index(minor): minor must be a compile-time positive int (got "
-            f"{type(minor).__name__}); a traced value cannot size the split")
+            f"{type(minor).__name__}); a traced value cannot size the split"
+        )
     if minor <= 0:
         raise HawkError(f"split_index(minor): minor must be positive, got {minor}")
     lane = sample_index()
@@ -465,21 +576,25 @@ def pair_index() -> tuple:
     Lane ``k`` is pair ``(i, j)`` with ``k = j * (j - 1) / 2 + i``: ``j`` runs
     ``1 .. N - 1`` and ``i`` ``0 .. j - 1``, the last the fastest, so neighbouring
     lanes read neighbouring ``i``. The map needs no ``N``: declare ``Grid["pair"]``
-    and pass ``pair=N * (N - 1) // 2``. ``i`` and ``j`` are ``Index`` values (64-bit
-    on every target), read items with ``plane.at(i)`` / ``plane.at(j)``.
+    and pass ``pair=N * (N - 1) // 2``. ``i`` and ``j`` are indices of the kernel's
+    sample index dtype, read items with ``plane.at(i)`` / ``plane.at(j)``.
 
     ``j`` is the floor of ``(1 + sqrt(8k + 1)) / 2``, taken in floating point and
     then put right with one step each way, so it is exact for every ``k`` the
     ``Real`` represents (``float64``: every ``k < 2**53``; ``float32``: every
     ``k < 2**31``, where the estimate alone is off by one from ``k = 10619135``).
 
-    :returns: ``(i, j)``, two rank-0 ``i32`` values.
+    :returns: ``(i, j)``, two rank-0 values of the sample index's dtype: ``i64`` in a kernel stating
+        ``index_width=64``, else ``i32``.
 
     Example: ``i, j = hawk.math.pair_index(); d = x.at(i) - x.at(j)``"""
     k = sample_index()
-    j = index(sqrt(2.0 * real(k) + 0.25) + 0.5, 2**31)
-    j = select(k < _tri(j), j - 1, j)
-    j = select(k >= _tri(j + 1), j + 1, j)
+    # the estimate is clamped to the 32-bit range, where it is exact wherever the map is (j < 2**27 for every k < 2**53),
+    # and takes the sample index's dtype as every index of the kernel does, so j and the row starts never overflow
+    one, zero = Value(index_node(1)), Value(index_node(0))
+    j = index(sqrt(2.0 * real(k) + 0.25) + 0.5, _integers.range_of("i32")[1] + 1)
+    j = j - select(k < _tri(j), one, zero)
+    j = j + select(k >= _tri(j + one), one, zero)
     return k - _tri(j), j
 
 
@@ -497,5 +612,6 @@ def take(buf: Any, /, *positional: Any, **named: Any) -> Value:
         raise HawkError(
             f"take(): {buf!r} is not a readable plane — take() reads a "
             "Table[...] / Staged[...] / Wide[W] parameter, which is the only "
-            "declaration the at(expr) form applies to")
+            "declaration the at(expr) form applies to"
+        )
     return reader(*positional, **named)

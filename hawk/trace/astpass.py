@@ -43,7 +43,7 @@ import itertools
 from types import MappingProxyType
 from typing import Any
 
-from .. import _ir
+from .. import _integers, _ir
 from ..errors import HawkError
 from ..retired import refuse_retired
 from .lane_axes import current_context
@@ -97,14 +97,27 @@ BACK_HELPER = "__hawk_back__"
 BACK_IN_LOOP_HELPER = "__hawk_back_in_loop__"
 REFS = "__hawk_refs__"
 
-_ALLOWED_STMTS = (ast.Assign, ast.AugAssign, ast.AnnAssign, ast.Expr, ast.If,
-                  ast.For, ast.Pass)
+_ALLOWED_STMTS = (
+    ast.Assign,
+    ast.AugAssign,
+    ast.AnnAssign,
+    ast.Expr,
+    ast.If,
+    ast.For,
+    ast.Pass,
+)
 _BANNED_EXPR = {
-    ast.Lambda: "a lambda", ast.ListComp: "a list comprehension",
-    ast.SetComp: "a set comprehension", ast.DictComp: "a dict comprehension",
-    ast.GeneratorExp: "a generator expression", ast.NamedExpr: "the walrus operator",
-    ast.Yield: "`yield`", ast.YieldFrom: "`yield from`", ast.Await: "`await`",
-    ast.Starred: "argument unpacking (`*`)", ast.JoinedStr: "an f-string",
+    ast.Lambda: "a lambda",
+    ast.ListComp: "a list comprehension",
+    ast.SetComp: "a set comprehension",
+    ast.DictComp: "a dict comprehension",
+    ast.GeneratorExp: "a generator expression",
+    ast.NamedExpr: "the walrus operator",
+    ast.Yield: "`yield`",
+    ast.YieldFrom: "`yield from`",
+    ast.Await: "`await`",
+    ast.Starred: "argument unpacking (`*`)",
+    ast.JoinedStr: "an f-string",
 }
 
 #: The specific advice a comprehension refusal gives below.
@@ -123,7 +136,6 @@ _COMPREHENSION_NODES = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorEx
 
 def _err(node: ast.AST, filename: str, msg: str) -> HawkError:
     return HawkError(f"{filename}:{getattr(node, 'lineno', '?')}: {msg}")
-
 
 
 class _LoopLocal:
@@ -151,16 +163,56 @@ class _LoopLocal:
             "read it only inside the body"
         )
 
-    def __repr__(self) -> str:                # pragma: no cover - diagnostics only
+    def __repr__(self) -> str:  # pragma: no cover - diagnostics only
         return f"<loop-local {self._name!r} at {self._where}>"
 
 
-for _dunder in ("add", "radd", "sub", "rsub", "mul", "rmul", "truediv",
-                "rtruediv", "pow", "rpow", "neg", "abs", "matmul", "rmatmul",
-                "lt", "le", "gt", "ge", "eq", "ne", "getitem", "setitem",
-                "getattr", "call", "bool", "float", "int", "index", "iter",
-                "floordiv", "rfloordiv", "mod", "rmod", "and", "rand", "or", "ror",
-                "xor", "rxor", "lshift", "rlshift", "rshift", "rrshift", "invert"):
+for _dunder in (
+    "add",
+    "radd",
+    "sub",
+    "rsub",
+    "mul",
+    "rmul",
+    "truediv",
+    "rtruediv",
+    "pow",
+    "rpow",
+    "neg",
+    "abs",
+    "matmul",
+    "rmatmul",
+    "lt",
+    "le",
+    "gt",
+    "ge",
+    "eq",
+    "ne",
+    "getitem",
+    "setitem",
+    "getattr",
+    "call",
+    "bool",
+    "float",
+    "int",
+    "index",
+    "iter",
+    "floordiv",
+    "rfloordiv",
+    "mod",
+    "rmod",
+    "and",
+    "rand",
+    "or",
+    "ror",
+    "xor",
+    "rxor",
+    "lshift",
+    "rlshift",
+    "rshift",
+    "rrshift",
+    "invert",
+):
     setattr(_LoopLocal, f"__{_dunder}__", _LoopLocal._hawk_refuse)
 _LoopLocal.__hash__ = object.__hash__
 del _dunder
@@ -176,13 +228,43 @@ class _LoopBuilder:
     loop node. The body runs exactly once, under Python's own
     evaluator, like an ``if`` branch."""
 
-    __slots__ = ("start", "stop", "step", "trip", "where", "names", "depth",
-                 "index", "_inits", "_originals", "_carries", "_exit", "_count",
-                 "_dynamic", "_slots", "_late", "_wrapped", "_aliases", "_facts", "_stored", "_follow",
-                 "_finals", "_results")
+    __slots__ = (
+        "start",
+        "stop",
+        "step",
+        "trip",
+        "where",
+        "names",
+        "depth",
+        "index",
+        "_inits",
+        "_originals",
+        "_carries",
+        "_exit",
+        "_count",
+        "_dynamic",
+        "_slots",
+        "_late",
+        "_wrapped",
+        "_aliases",
+        "_facts",
+        "_stored",
+        "_follow",
+        "_finals",
+        "_results",
+    )
 
-    def __init__(self, bounds: tuple, where: str, names: tuple, index_name: str,
-                 depth: int, max: Any = None, aliases: int | None = None, facts: dict | None = None) -> None:
+    def __init__(
+        self,
+        bounds: tuple,
+        where: str,
+        names: tuple,
+        index_name: str,
+        depth: int,
+        max: Any = None,
+        aliases: int | None = None,
+        facts: dict | None = None,
+    ) -> None:
         self._count, self._dynamic = None, None
         #: the line of the ``for`` in a body that stores, else None; ``facts`` is the body's record of alias facts,
         #: where each carry placeholder is entered with the value it stands for at entry (:func:`alias_store`)
@@ -198,7 +280,8 @@ class _LoopBuilder:
         elif max is not None:
             raise HawkError(
                 f"{where}: `max=` bounds a run-time trip count, and this `range` is "
-                "already a compile-time one; drop `max=`")
+                "already a compile-time one; drop `max=`"
+            )
         resolved = []
         for bound in bounds:
             if isinstance(bound, bool) or not isinstance(bound, int):
@@ -225,8 +308,16 @@ class _LoopBuilder:
         if self.trip and isinstance(self.stop, int):
             first, last = self.start, self.start + (self.trip - 1) * self.step
             bounds = (first, last) if first <= last else (last, first)
-        self.index = Value(_ir.make_node("LoopIndex", _I32, context=current_context(),
-                                         depth=depth, name=index_name, bounds=bounds))
+        self.index = Value(
+            _ir.make_node(
+                "LoopIndex",
+                _I32,
+                context=current_context(),
+                depth=depth,
+                name=index_name,
+                bounds=bounds,
+            )
+        )
         self._inits: tuple = ()
         self._originals: tuple = ()
         self._carries: tuple = ()
@@ -245,22 +336,28 @@ class _LoopBuilder:
         if len(bounds) != 1:
             raise HawkError(
                 f"{where}: a run-time `range` takes one bound, `range(n)` (or "
-                "`range(n, max=K)`); a start and a step are compile-time ints")
+                "`range(n, max=K)`); a start and a step are compile-time ints"
+            )
         node = node_of(bounds[0])
         ttype = _ir.type_of(node)
         if ttype.shape != () or ttype.dtype != "i32":
             raise HawkError(
                 f"{where}: a run-time `for` bound is a rank-0 integer index "
                 f"(i32), got {ttype!r}; build it with hawk.math.index(x, n) "
-                "or declare the parameter `Index`")
-        if cap is not None and (isinstance(cap, bool) or not isinstance(cap, int)
-                                or cap < 1):
+                "or declare the parameter `Index`"
+            )
+        if cap is not None and (
+            isinstance(cap, bool) or not isinstance(cap, int) or cap < 1
+        ):
             raise HawkError(f"{where}: `max=` is a compile-time int >= 1, got {cap!r}")
         self._dynamic = "open" if cap is None else "max"
-        top = 2**31 - 1 if cap is None else cap
+        top = _integers.range_of("i32")[1] if cap is None else cap
         lowest = _ir.make("max", (node, _ir.const(node.ctx, 0, ttype)))
-        self._count = (lowest if cap is None
-                       else _ir.make("min", (lowest, _ir.const(node.ctx, top, ttype))))
+        self._count = (
+            lowest
+            if cap is None
+            else _ir.make("min", (lowest, _ir.const(node.ctx, top, ttype)))
+        )
         return (top,)
 
     def carries(self, *values: Any) -> tuple:
@@ -289,14 +386,28 @@ class _LoopBuilder:
                 self._wrapped[j] = (value.line, value.body)
                 value = value.value
             init = node_of(value)
-            carry = _ir.make_node("LoopCarry", _ir.type_of(init), context=init.ctx,
-                                  depth=self.depth, slot=len(self._carries), name=name)
+            carry = _ir.make_node(
+                "LoopCarry",
+                _ir.type_of(init),
+                context=init.ctx,
+                depth=self.depth,
+                slot=len(self._carries),
+                name=name,
+            )
             self._slots.append(j)
             self._inits += (init,)
             self._carries += (carry,)
             placeholders.append(self._wrap(j, Value(carry)))
-            if self._facts is not None and holds_components(value) and holds_components(placeholders[-1]):
-                self._facts["entry", id(placeholders[-1])] = (placeholders[-1], value, self)
+            if (
+                self._facts is not None
+                and holds_components(value)
+                and holds_components(placeholders[-1])
+            ):
+                self._facts["entry", id(placeholders[-1])] = (
+                    placeholders[-1],
+                    value,
+                    self,
+                )
         return tuple(placeholders)
 
     def stored(self, entry: Any) -> None:
@@ -309,7 +420,9 @@ class _LoopBuilder:
         self._follow = values
         return values
 
-    def followed(self, values: tuple, names: tuple, local_values: tuple, local_names: tuple) -> tuple:
+    def followed(
+        self, values: tuple, names: tuple, local_values: tuple, local_names: tuple
+    ) -> tuple:
         """The followers after the loop: a follower no store reached keeps its entry value; one a store reached
         through a carry it was one value with at entry is that carry's result, when it is still one value with it at
         the body's end. Refused otherwise (the traced body cannot stand for every iteration)."""
@@ -318,7 +431,11 @@ class _LoopBuilder:
         out = []
         for entry, final, name in zip(self._follow, values, names):
             final = _live(final)
-            group = [i for i, o in enumerate(self._originals) if _live(o) is entry] if holds_components(entry) else []
+            group = (
+                [i for i, o in enumerate(self._originals) if _live(o) is entry]
+                if holds_components(entry)
+                else []
+            )
             reached = bool(group) and id(entry) in self._stored
             if final is entry and not reached:
                 out.append(entry)
@@ -327,9 +444,16 @@ class _LoopBuilder:
             if same is not None and reached:
                 out.append(self._results[same])
                 continue
-            partner = next((n for n, v in zip((*self.names, *local_names), (*self._finals, *local_values))
-                            if v is not None and _live(v) is final and n != name),
-                           self.names[group[0]] if group else "a name of the loop body")
+            partner = next(
+                (
+                    n
+                    for n, v in zip(
+                        (*self.names, *local_names), (*self._finals, *local_values)
+                    )
+                    if v is not None and _live(v) is final and n != name
+                ),
+                self.names[group[0]] if group else "a name of the loop body",
+            )
             self._refuse_alias(name, partner)
         return tuple(out)
 
@@ -338,20 +462,26 @@ class _LoopBuilder:
         one value at the end and not at entry are refused when a store reached either, or when the loop may end
         before an iteration does (an exit, a run-time count)."""
         entries = [_live(o) for o in self._originals]
-        for a, b in ((a, b) for a in range(len(finals)) for b in range(a + 1, len(finals))):
+        for a, b in (
+            (a, b) for a in range(len(finals)) for b in range(a + 1, len(finals))
+        ):
             if not (holds_components(entries[a]) and holds_components(finals[a])):
                 continue
             reached = id(entries[a]) in self._stored or id(entries[b]) in self._stored
             if entries[a] is entries[b] and finals[a] is not finals[b] and reached:
                 self._refuse_alias(self.names[a], self.names[b])
-            if entries[a] is not entries[b] and finals[a] is finals[b] \
-                    and (reached or self._exit is not None or self._count is not None):
+            if (
+                entries[a] is not entries[b]
+                and finals[a] is finals[b]
+                and (reached or self._exit is not None or self._count is not None)
+            ):
                 self._refuse_alias(self.names[a], self.names[b])
 
     def _refuse_alias(self, first: str, second: str) -> None:
         raise HawkError(
             f"{first!r} and {second!r} are one value before the loop at line {self._aliases} and not after an "
-            "iteration (or the reverse); assign a copy or alias them on both sides")
+            "iteration (or the reverse); assign a copy or alias them on both sides"
+        )
 
     def _wrap(self, position: int, value: Value) -> Any:
         """``value`` as the returned value it stands for, when the name at ``position`` carries one."""
@@ -366,15 +496,30 @@ class _LoopBuilder:
             raise HawkError(
                 f"{like.body!r}: the `return` at line {like.line} inside a `for` gives {_layout(like.value)}; a "
                 "`return` inside a `for` gives one number or one vector. Assign the parts to names bound before "
-                "the loop and return them after it")
+                "the loop and return them after it"
+            )
         node = node_of(like.value)
         ttype = _ir.type_of(node)
-        zero = 0.0 if ttype.dtype in ("f32", "f64") else False if ttype.dtype == "bool" else 0
+        zero = (
+            0.0
+            if ttype.dtype in ("f32", "f64")
+            else False
+            if ttype.dtype == "bool"
+            else 0
+        )
         seed = _ir.const(node.ctx, zero, _ir.TensorType((), ttype.dtype))
-        if ttype.shape:             # a rank >= 1 constant has no spelling in the lowering: it is splatted
+        if (
+            ttype.shape
+        ):  # a rank >= 1 constant has no spelling in the lowering: it is splatted
             seed = _ir.make("splat", (seed,), ttype.shape)
-        carry = _ir.make_node("LoopCarry", ttype, context=seed.ctx, depth=self.depth,
-                              slot=len(self._carries), name=late.name)
+        carry = _ir.make_node(
+            "LoopCarry",
+            ttype,
+            context=seed.ctx,
+            depth=self.depth,
+            slot=len(self._carries),
+            name=late.name,
+        )
         self._slots.append(late.position)
         self._inits += (seed,)
         self._carries += (carry,)
@@ -401,13 +546,15 @@ class _LoopBuilder:
                 f"{self.where}: this `break`'s condition is not a traced value "
                 f"(got {cond!r}), so it is the same for every sample and every "
                 "iteration — it is not a data-dependent exit. Shorten the `range` "
-                "instead")
+                "instead"
+            )
         node = node_of(cond)
         ttype = _ir.type_of(node)
         if ttype.shape != () or ttype.dtype != "bool":
             raise HawkError(
                 f"{self.where}: a `break` condition must be a rank-0 bool "
-                f"(a comparison, land / lor / lnot), got {ttype!r}")
+                f"(a comparison, land / lor / lnot), got {ttype!r}"
+            )
         self._exit = (node, values)
 
     def close(self, values: tuple) -> tuple:
@@ -423,26 +570,41 @@ class _LoopBuilder:
         for position, late in self._late.items():
             final = _live(values[position])
             if late.placeholder is None and isinstance(final, Returned):
-                self.mint(late, final)      # returned at the end of the body, on every path
+                self.mint(late, final)  # returned at the end of the body, on every path
         nexts = tuple(node_of(_unwrapped(values[j])) for j in self._slots)
         extra: dict = {}
         if self._exit is not None:
-            exit_values = tuple(node_of(_unwrapped(self._exit[1][j])) for j in self._slots)
+            exit_values = tuple(
+                node_of(_unwrapped(self._exit[1][j])) for j in self._slots
+            )
             extra = {"exit_cond": self._exit[0], "exit_values": exit_values}
         if self._count is not None and self._exit is not None:
             raise HawkError(
                 f"{self.where}: a `for` bounded by a run-time value cannot also "
-                "`break`; fold the exit into the bound (the count is already per sample)")
+                "`break`; fold the exit into the bound (the count is already per sample)"
+            )
         if self._count is not None:
             extra.update(count=self._count, dynamic=self._dynamic)
-        loop = _ir.loop(self.index.node, self._carries, self._inits, nexts,
-                        start=self.start, stop=self.stop, step=self.step, **extra)
+        loop = _ir.loop(
+            self.index.node,
+            self._carries,
+            self._inits,
+            nexts,
+            start=self.start,
+            stop=self.stop,
+            step=self.step,
+            **extra,
+        )
         results = list(self._originals)
         for slot, j in enumerate(self._slots):
             results[j] = self._wrap(j, Value(_ir.loop_value(loop, slot)))
-        if self._aliases is not None:       # names one value at the body's end are one value after the loop
+        if (
+            self._aliases is not None
+        ):  # names one value at the body's end are one value after the loop
             for b in range(len(results)):
-                first = next((a for a in range(b) if self._finals[a] is self._finals[b]), None)
+                first = next(
+                    (a for a in range(b) if self._finals[a] is self._finals[b]), None
+                )
                 if first is not None and holds_components(self._finals[b]):
                     results[b] = results[first]
         self._results = tuple(results)
@@ -457,13 +619,23 @@ def static_range(*bounds: Any, where: str) -> range:
     """The ``range`` of a ``for`` unrolled while the body is traced: its bounds
     are compile-time ints."""
     if any(isinstance(b, bool) or not isinstance(b, int) for b in bounds):
-        raise HawkError(f"{where}: a `for` that scatters is unrolled while the body is "
-                        f"traced, so its bounds are compile-time ints; got {bounds!r}")
+        raise HawkError(
+            f"{where}: a `for` that scatters is unrolled while the body is "
+            f"traced, so its bounds are compile-time ints; got {bounds!r}"
+        )
     return range(*bounds)
 
 
-def open_loop(*args: Any, where: str, names: tuple, index_name: str,
-              depth: int, max: Any = None, aliases: int | None = None, facts: dict | None = None) -> _LoopBuilder:
+def open_loop(
+    *args: Any,
+    where: str,
+    names: tuple,
+    index_name: str,
+    depth: int,
+    max: Any = None,
+    aliases: int | None = None,
+    facts: dict | None = None,
+) -> _LoopBuilder:
     """The rewrite's entry point: resolve one ``for``'s bounds and open it."""
     return _LoopBuilder(args, where, names, index_name, depth, max, aliases, facts)
 
@@ -482,29 +654,34 @@ def set_component(vector: Any, index: Any, value: Any, name: str) -> Any:
     from .group import ScratchPlane
 
     if isinstance(vector, ScratchPlane):
-        vector[index] = value       # a group's scratch plane stores by place
+        vector[index] = value  # a group's scratch plane stores by place
         return vector
     if isinstance(vector, Plane):
-        vector[index] = value       # a DECLARATION assigned to: its own refusal
+        vector[index] = value  # a DECLARATION assigned to: its own refusal
     node = node_of(vector)
     if not _ir.type_of(node).shape:
         raise HawkError(
             f"{name!r}[key] indexes a component; a store by key is "
             f"hawk.scatter({name})[key] += t. {name!r} is a rank-0 value typed "
             f"{_ir.type_of(node)!r}, so it has no components to write; `v[k] = …` writes "
-            "one component of a rank>=1 value (a Vector, a matrix row is not a HAWK form)")
+            "one component of a rank>=1 value (a Vector, a matrix row is not a HAWK form)"
+        )
     keys = index if isinstance(index, tuple) else (index,)
     shape = _ir.type_of(node).shape
     for key, extent in zip(keys, shape):
         if isinstance(key, int) and not isinstance(key, bool) and not 0 <= key < extent:
             raise HawkError(
                 f"{name!r}[key] = e on a value of shape {tuple(shape)}: index {key} is outside "
-                f"the extent {extent} of its axis")
-    return Value(_ir.make("set_component_at",
-                          (node, *element_indices(index), node_of(value))))
+                f"the extent {extent} of its axis"
+            )
+    return Value(
+        _ir.make("set_component_at", (node, *element_indices(index), node_of(value)))
+    )
 
 
-def merge(cond: Any, on_true: Any, on_false: Any, name: str, shared: bool = False) -> Any:
+def merge(
+    cond: Any, on_true: Any, on_false: Any, name: str, shared: bool = False
+) -> Any:
     """Merge one name's two branch values (the rewrite's ``select`` call). Values of one layout merge: traced values
     and numbers by select, tuples and lists of one length and dicts of one key set element by element, equal Python
     values as themselves; two returned values are refused naming both ``return`` lines when they differ."""
@@ -524,13 +701,16 @@ def merge(cond: Any, on_true: Any, on_false: Any, name: str, shared: bool = Fals
             first, second = sorted((on_true, on_false), key=lambda found: found.line)
             raise HawkError(
                 f"{first.body!r} returns {_layout(first.value)} at line {first.line} and "
-                f"{_layout(second.value)} at line {second.line}; every `return` gives the same layout") from None
+                f"{_layout(second.value)} at line {second.line}; every `return` gives the same layout"
+            ) from None
         return Returned(value, on_true.line, on_true.body)
     try:
         return _merged(cond, on_true, on_false, shared)
     except _Mismatch:
-        raise HawkError(f"{name!r} holds {_layout(on_true)} on one path and {_layout(on_false)} on the other; "
-                        "both paths give the same layout") from None
+        raise HawkError(
+            f"{name!r} holds {_layout(on_true)} on one path and {_layout(on_false)} on the other; "
+            "both paths give the same layout"
+        ) from None
 
 
 def holds_components(value: Any) -> bool:
@@ -539,8 +719,15 @@ def holds_components(value: Any) -> bool:
     return isinstance(value, Value) and bool(_ir.type_of(node_of(value)).shape)
 
 
-def merges(cond: Any, on_true: tuple, on_false: tuple, names: tuple, shared: bool, line: int,
-           facts: dict) -> tuple:
+def merges(
+    cond: Any,
+    on_true: tuple,
+    on_false: tuple,
+    names: tuple,
+    shared: bool,
+    line: int,
+    facts: dict,
+) -> tuple:
     """The merges of one ``if`` (:func:`merge` per name) in a body that stores: names whose two arm values are
     pairwise the same objects get ONE object, so a store through one is seen through the others. Each pair of names
     that is one value on one path only is recorded in ``facts`` for :func:`alias_store` to refuse a store through
@@ -561,13 +748,21 @@ def merges(cond: Any, on_true: tuple, on_false: tuple, names: tuple, shared: boo
         arms = [(_live(t), _live(f)) for t, f in zip(on_true, on_false)]
         for i, j in ((i, j) for i in range(len(arms)) for j in range(i + 1, len(arms))):
             (ti, fi), (tj, fj) = arms[i], arms[j]
-            if all(holds_components(a) for a in (ti, fi, tj, fj)) and (ti is tj) != (fi is fj):
-                facts.setdefault(("split", id(out[i])), []).append((out[i], names[i], names[j], out[j], line))
-                facts.setdefault(("split", id(out[j])), []).append((out[j], names[j], names[i], out[i], line))
+            if all(holds_components(a) for a in (ti, fi, tj, fj)) and (ti is tj) != (
+                fi is fj
+            ):
+                facts.setdefault(("split", id(out[i])), []).append(
+                    (out[i], names[i], names[j], out[j], line)
+                )
+                facts.setdefault(("split", id(out[j])), []).append(
+                    (out[j], names[j], names[i], out[i], line)
+                )
     return tuple(out)
 
 
-def alias_store(old: Any, new: Any, holders: tuple, names: tuple, stored: str, facts: dict) -> tuple:
+def alias_store(
+    old: Any, new: Any, holders: tuple, names: tuple, stored: str, facts: dict
+) -> tuple:
     """``holders`` after a store through ``stored`` made ``old`` into ``new`` (``v[k] = e``, ``v op= e`` on a value
     with components, a write-back): each holder that is ``old`` becomes ``new``, as every Python name of a mutated
     object sees the change. Refused: a holder that is one value with ``stored`` on one path of an ``if`` only
@@ -580,18 +775,22 @@ def alias_store(old: Any, new: Any, holders: tuple, names: tuple, stored: str, f
     if new is old or not holds_components(old):
         return holders
     current = dict(zip(names, holders))
-    for _, own, partner, partner_value, line in (s for s in facts.get(("split", id(old)), ()) if s[0] is old):
+    for _, own, partner, partner_value, line in (
+        s for s in facts.get(("split", id(old)), ()) if s[0] is old
+    ):
         if current.get(partner) is partner_value:
             raise HawkError(
                 f"{own!r} is the same value as {partner!r} on one path of the `if` at line {line} and not on the "
                 f"other; a store through it cannot follow both; assign a copy (`{own} = {partner} * 1`) or rebind "
-                "it on both paths")
+                "it on both paths"
+            )
     for name, held in current.items():
         if _holds(held, old):
             raise HawkError(
                 f"{name!r} holds the value {stored!r} names; a store through {stored!r} cannot update it; store "
-                f"before building {name!r}")
-    same = [old]                       # old, and what it stood for when each enclosing loop started
+                f"before building {name!r}"
+            )
+    same = [old]  # old, and what it stood for when each enclosing loop started
     entry = facts.get(("entry", id(old)))
     while entry is not None and entry[0] is same[-1]:
         entry[2].stored(entry[1])
@@ -601,8 +800,12 @@ def alias_store(old: Any, new: Any, holders: tuple, names: tuple, stored: str, f
     def reached(held: Any) -> bool:
         if any(held is s for s in same):
             return True
-        mate = facts.get(("entry", id(held)))   # another carry that was the same value at entry
-        return mate is not None and mate[0] is held and any(mate[1] is s for s in same[1:])
+        mate = facts.get(
+            ("entry", id(held))
+        )  # another carry that was the same value at entry
+        return (
+            mate is not None and mate[0] is held and any(mate[1] is s for s in same[1:])
+        )
 
     return tuple(new if reached(held) else held for held in holders)
 
@@ -616,7 +819,13 @@ def _holds(container: Any, value: Any) -> bool:
         if id(held) in seen:
             continue
         seen.add(id(held))
-        elements = held.values() if isinstance(held, dict) else held if isinstance(held, (tuple, list)) else ()
+        elements = (
+            held.values()
+            if isinstance(held, dict)
+            else held
+            if isinstance(held, (tuple, list))
+            else ()
+        )
         for element in elements:
             if element is value:
                 return True
@@ -635,11 +844,19 @@ def _merged(cond: Any, on_true: Any, on_false: Any, shared: bool) -> Any:
     if isinstance(on_true, Value) or isinstance(on_false, Value):
         if isinstance(on_true, layouts) or isinstance(on_false, layouts):
             raise _Mismatch
-        if isinstance(on_true, Value) and isinstance(on_false, Value) \
-                and _ir.type_of(node_of(on_true)).shape != _ir.type_of(node_of(on_false)).shape:
+        if (
+            isinstance(on_true, Value)
+            and isinstance(on_false, Value)
+            and _ir.type_of(node_of(on_true)).shape
+            != _ir.type_of(node_of(on_false)).shape
+        ):
             raise _Mismatch
         stored = _store_under(cond, on_true, on_false)
-        return stored if stored is not None else _as_switch(select(cond, on_true, on_false), shared)
+        return (
+            stored
+            if stored is not None
+            else _as_switch(select(cond, on_true, on_false), shared)
+        )
     if isinstance(on_true, layouts[:3]) or isinstance(on_false, layouts[:3]):
         if type(on_true) is not type(on_false) or len(on_true) != len(on_false):
             raise _Mismatch
@@ -647,12 +864,18 @@ def _merged(cond: Any, on_true: Any, on_false: Any, shared: bool) -> Any:
             if on_true.keys() != on_false.keys():
                 raise _Mismatch
             return {k: _merged(cond, on_true[k], on_false[k], False) for k in on_true}
-        return type(on_true)(_merged(cond, a, b, False) for a, b in zip(on_true, on_false))
+        return type(on_true)(
+            _merged(cond, a, b, False) for a, b in zip(on_true, on_false)
+        )
     if on_true == on_false:
         return on_true
     numbers = (int, float)
-    if isinstance(on_true, numbers) and isinstance(on_false, numbers) \
-            and not isinstance(on_true, bool) and not isinstance(on_false, bool):
+    if (
+        isinstance(on_true, numbers)
+        and isinstance(on_false, numbers)
+        and not isinstance(on_true, bool)
+        and not isinstance(on_false, bool)
+    ):
         return select(cond, on_true, on_false)
     raise _Mismatch
 
@@ -662,12 +885,21 @@ def _layout(value: Any) -> str:
     a, b"."""
     if isinstance(value, Value):
         ttype = _ir.type_of(node_of(value))
-        words = {"f64": "float64", "f32": "float32", "i32": "int32", "i64": "int64", "u32": "uint32"}
+        words = {
+            "f64": "float64",
+            "f32": "float32",
+            "i32": "int32",
+            "i64": "int64",
+            "u32": "uint32",
+        }
         dtype = words.get(ttype.dtype, ttype.dtype)
         if not ttype.shape:
             return f"a {dtype} scalar"
-        return f"a {dtype} vector of {ttype.shape[0]}" if len(ttype.shape) == 1 else \
-            f"a {dtype} array of shape {tuple(ttype.shape)}"
+        return (
+            f"a {dtype} vector of {ttype.shape[0]}"
+            if len(ttype.shape) == 1
+            else f"a {dtype} array of shape {tuple(ttype.shape)}"
+        )
     if isinstance(value, (tuple, list)):
         return f"a {type(value).__name__} of {len(value)}"
     if isinstance(value, dict):
@@ -684,14 +916,20 @@ class Late:
 
     __slots__ = ("loop", "position", "name", "placeholder")
 
-    def __init__(self, loop: _LoopBuilder | None = None, position: int = -1, name: str = "") -> None:
+    def __init__(
+        self, loop: _LoopBuilder | None = None, position: int = -1, name: str = ""
+    ) -> None:
         self.loop, self.position, self.name = loop, position, name
         self.placeholder: Returned | None = None
 
 
 def _live(value: Any) -> Any:
     """``value``, or the typed carry it became when it is a :class:`Late` that has been minted."""
-    return value.placeholder if isinstance(value, Late) and value.placeholder is not None else value
+    return (
+        value.placeholder
+        if isinstance(value, Late) and value.placeholder is not None
+        else value
+    )
 
 
 def _unwrapped(value: Any) -> Any:
@@ -703,7 +941,11 @@ def _unwrapped(value: Any) -> Any:
 
 def _typed(late: Late, other: Any) -> Any:
     """An unminted ``late`` merged with ``other``: typed like it when it is a returned value."""
-    return late.loop.mint(late, other) if isinstance(other, Returned) and late.loop is not None else other
+    return (
+        late.loop.mint(late, other)
+        if isinstance(other, Returned) and late.loop is not None
+        else other
+    )
 
 
 class Returned:
@@ -728,12 +970,19 @@ def _store_under(cond: Any, on_true: Any, on_false: Any) -> Any:
         return None
     for held, stored, taken in ((on_true, on_false, False), (on_false, on_true, True)):
         node, base = node_of(stored), node_of(held)
-        if (_ir.is_a(node, "op") and node.field_text("kind") == "set_component_at"
-                and node.operands[0] == base and len(_ir.type_of(base).shape) == 1
-                and not _ir.is_a(node.operands[1], "const") and not _ir.type_of(node_of(cond)).shape):
+        if (
+            _ir.is_a(node, "op")
+            and node.field_text("kind") == "set_component_at"
+            and node.operands[0] == base
+            and len(_ir.type_of(base).shape) == 1
+            and not _ir.is_a(node.operands[1], "const")
+            and not _ir.type_of(node_of(cond)).shape
+        ):
             index, value = node.operands[1], Value(node.operands[2])
             current = Value(_ir.make("component_at", (base, index)))
-            merged = select(cond, value, current) if taken else select(cond, current, value)
+            merged = (
+                select(cond, value, current) if taken else select(cond, current, value)
+            )
             return Value(_ir.make("set_component_at", (base, index, node_of(merged))))
     return None
 
@@ -759,7 +1008,7 @@ def _as_switch(value: Value, shared: bool = False) -> Value:
     rest = node
     while True:
         tail = _switch_chain(rest)
-        if tail is not None:                # an inner `elif` already lowered
+        if tail is not None:  # an inner `elif` already lowered
             conds += tail[0]
             arms += tail[1]
             break
@@ -773,8 +1022,12 @@ def _as_switch(value: Value, shared: bool = False) -> Value:
         rest = rest.operands[2]
     selector = _ir.const(node.ctx, len(conds), _I32)
     for j in range(len(conds) - 1, -1, -1):
-        selector = _ir.make_node("Select", _I32, [conds[j], _ir.const(node.ctx, j, _I32), selector])
-    return Value(dispatch_node(selector, _one_node_per_value(arms), "switch", _ir.type_of(node)))
+        selector = _ir.make_node(
+            "Select", _I32, [conds[j], _ir.const(node.ctx, j, _I32), selector]
+        )
+    return Value(
+        dispatch_node(selector, _one_node_per_value(arms), "switch", _ir.type_of(node))
+    )
 
 
 def _one_node_per_value(arms: list) -> list:
@@ -795,7 +1048,9 @@ def _one_node_per_value(arms: list) -> list:
 
 def _switch_chain(node: Any) -> tuple | None:
     """``(conditions, arms)`` of a dispatch :func:`_as_switch` built, else ``None``."""
-    if node.cls != "Dispatch":        # the core kind is the ``switch`` strategy; a pinned one is a kind of its own
+    if (
+        node.cls != "Dispatch"
+    ):  # the core kind is the ``switch`` strategy; a pinned one is a kind of its own
         return None
     selector, *branches = node.operands
     conds, sel = [], selector
@@ -831,7 +1086,8 @@ def _costly_arm(arms: list, conds: list, shared: bool) -> bool:
                 return True
             costly = _ir.is_a(n, "op") and (
                 n.field_text("kind") in _ir.SPECIAL_KINDS
-                or n.field_text("kind") == "div")
+                or n.field_text("kind") == "div"
+            )
             if costly and (shared or reads.get(key[k], 0) >= 2):
                 return True
     return False
@@ -852,6 +1108,7 @@ def _reached(*roots: Any) -> dict:
 #: The local a value-returning body's final `return` expression is bound to.
 RESULT_NAME = "hawk_returned_value"
 
+
 def return_shape(expr: ast.expr, filename: str) -> Any:
     """The static shape of a final ``return`` expression, read for slot names:
     a name is its identifier, a tuple / list is ``("tuple" | "list", items)``, a
@@ -859,22 +1116,38 @@ def return_shape(expr: ast.expr, filename: str) -> Any:
     if isinstance(expr, ast.Name):
         return expr.id
     if isinstance(expr, (ast.Tuple, ast.List)):
-        return ("tuple" if isinstance(expr, ast.Tuple) else "list",
-                tuple(return_shape(e, filename) for e in expr.elts))
+        return (
+            "tuple" if isinstance(expr, ast.Tuple) else "list",
+            tuple(return_shape(e, filename) for e in expr.elts),
+        )
     if isinstance(expr, ast.Dict):
         for key in expr.keys:
             if not (isinstance(key, ast.Constant) and isinstance(key.value, str)):
-                raise _err(key or expr, filename,
-                           "a returned dict names its outputs with string literals "
-                           '(`return {"pos": p}`); a computed key cannot name a slot')
-        return ("dict", tuple((k.value, return_shape(v, filename))
-                              for k, v in zip(expr.keys, expr.values)))
+                raise _err(
+                    key or expr,
+                    filename,
+                    "a returned dict names its outputs with string literals "
+                    '(`return {"pos": p}`); a computed key cannot name a slot',
+                )
+        return (
+            "dict",
+            tuple(
+                (k.value, return_shape(v, filename))
+                for k, v in zip(expr.keys, expr.values)
+            ),
+        )
     return None
 
 
-def transform(fn: ast.FunctionDef, filename: str, sinks: frozenset[str],
-              mutables: frozenset[str], returns_value: bool = False, *,
-              finishes: frozenset[str] = frozenset()) -> ast.FunctionDef:
+def transform(
+    fn: ast.FunctionDef,
+    filename: str,
+    sinks: frozenset[str],
+    mutables: frozenset[str],
+    returns_value: bool = False,
+    *,
+    finishes: frozenset[str] = frozenset(),
+) -> ast.FunctionDef:
     """Normalise, validate and rewrite one kernel body. With ``returns_value``
     the body is a traced EXPRESSION instead: every path of it ends with
     ``return <expr>``, rewritten like any assignment and returned.
@@ -905,31 +1178,70 @@ def transform(fn: ast.FunctionDef, filename: str, sinks: frozenset[str],
     _check_no_prior_attr(body, filename, mutables | finishes)
     if returns_value:
         _ReturnMarks(fn.name).visit(ast.Module(body=body, type_ignores=[]))
-    body, written = _rewrite_mutable_stores(body, sinks, mutables, finishes,
-                                            filename, fn.name)
+    body, written = _rewrite_mutable_stores(
+        body, sinks, mutables, finishes, filename, fn.name
+    )
     grouped = _group_commits(body, filename)
     written = [name for name in written if name not in grouped]
-    body = [_assign(_mutable_name(name), ast.Call(
-        func=ast.Attribute(value=ast.Name(id=name, ctx=ast.Load()), attr="unset",
-                           ctx=ast.Load()), args=[], keywords=[]))
-            for name in written if name in finishes] + body
+    body = [
+        _assign(
+            _mutable_name(name),
+            ast.Call(
+                func=ast.Attribute(
+                    value=ast.Name(id=name, ctx=ast.Load()),
+                    attr="unset",
+                    ctx=ast.Load(),
+                ),
+                args=[],
+                keywords=[],
+            ),
+        )
+        for name in written
+        if name in finishes
+    ] + body
     params = fn.args.posonlyargs + fn.args.args + fn.args.kwonlyargs
-    local = {a.arg for a in params} | {n.id for st in body for n in ast.walk(st)
-                                       if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)}
+    local = {a.arg for a in params} | {
+        n.id
+        for st in body
+        for n in ast.walk(st)
+        if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)
+    }
     body = _MaxMin(local).block(body)
     body = [_Logic().visit(st) for st in body]
-    stores = any(_store_through(n) for st in body for n in ast.walk(st) if isinstance(n, ast.stmt))
+    stores = any(
+        _store_through(n)
+        for st in body
+        for n in ast.walk(st)
+        if isinstance(n, ast.stmt)
+    )
     body = _Rewriter(filename, stores).block(body, {a.arg for a in params})
     body += [_commit(name) for name in written]
     if stores:
-        body = [_assign(ALIASES_NAME, ast.Dict(keys=[], values=[])),
-                *_commits_through_aliases(body, sorted(mutables - set(written) - set(grouped)))]
+        body = [
+            _assign(ALIASES_NAME, ast.Dict(keys=[], values=[])),
+            *_commits_through_aliases(
+                body, sorted(mutables - set(written) - set(grouped))
+            ),
+        ]
     if returns_value:
-        body.append(ast.Return(value=ast.Attribute(value=ast.Name(RESULT_NAME, ast.Load()), attr="value",
-                                                   ctx=ast.Load())))
-    out = ast.FunctionDef(name=fn.name, args=fn.args, body=body, decorator_list=[],
-                          returns=None, type_comment=None)
-    out.type_params = []          # py312 field; harmless where absent
+        body.append(
+            ast.Return(
+                value=ast.Attribute(
+                    value=ast.Name(RESULT_NAME, ast.Load()),
+                    attr="value",
+                    ctx=ast.Load(),
+                )
+            )
+        )
+    out = ast.FunctionDef(
+        name=fn.name,
+        args=fn.args,
+        body=body,
+        decorator_list=[],
+        returns=None,
+        type_comment=None,
+    )
+    out.type_params = []  # py312 field; harmless where absent
     return ast.fix_missing_locations(ast.copy_location(out, fn))
 
 
@@ -944,11 +1256,15 @@ def returns_a_value(fn: ast.FunctionDef) -> bool:
 
 def final_return(fn: ast.FunctionDef) -> ast.Return | None:
     """The last ``return <expr>`` of ``fn`` in source order: the one whose expression names the output slots."""
-    found = [n for n in ast.walk(fn) if isinstance(n, ast.Return) and n.value is not None]
+    found = [
+        n for n in ast.walk(fn) if isinstance(n, ast.Return) and n.value is not None
+    ]
     return max(found, key=lambda n: (n.lineno, n.col_offset), default=None)
 
 
-def nest_returns(stmts: list[ast.stmt], returns_value: bool, where: str, filename: str) -> list[ast.stmt]:
+def nest_returns(
+    stmts: list[ast.stmt], returns_value: bool, where: str, filename: str
+) -> list[ast.stmt]:
     """``stmts`` with every ``return`` outside a loop made the end of its path.
 
     Each path ends in one assignment to :data:`RESULT_NAME` (a value-returning body) or falls through (a bare
@@ -957,13 +1273,20 @@ def nest_returns(stmts: list[ast.stmt], returns_value: bool, where: str, filenam
     value-returning body that ends without a ``return`` is refused naming ``where`` and the line."""
     body, open_line = _nest(stmts, ([], None), returns_value, filename, 0)
     if returns_value and open_line is not None:
-        raise HawkError(f"{filename}:{open_line}: {where!r}: a body that returns a value returns one on every path; "
-                        f"this one can end without a `return` (line {open_line})")
+        raise HawkError(
+            f"{filename}:{open_line}: {where!r}: a body that returns a value returns one on every path; "
+            f"this one can end without a `return` (line {open_line})"
+        )
     return body
 
 
-def _nest(stmts: list[ast.stmt], after: tuple[list[ast.stmt], int | None], returns_value: bool, filename: str,
-          line: int) -> tuple[list[ast.stmt], int | None]:
+def _nest(
+    stmts: list[ast.stmt],
+    after: tuple[list[ast.stmt], int | None],
+    returns_value: bool,
+    filename: str,
+    line: int,
+) -> tuple[list[ast.stmt], int | None]:
     """``stmts`` followed, on every path that falls out of them, by ``after`` (statements already nested, with the
     line where a path falls out of them, ``None`` when every path returns). Gives the same pair for the whole."""
     for i, st in enumerate(stmts):
@@ -975,24 +1298,40 @@ def _nest(stmts: list[ast.stmt], after: tuple[list[ast.stmt], int | None], retur
             raise _return_in_with(st, filename)
         if isinstance(st, ast.For) and not st.orelse:
             lowered = loop_returns(st, returns_value, filename)
-            return _nest(stmts[:i] + lowered + stmts[i + 1:], after, returns_value, filename, line)
+            return _nest(
+                stmts[:i] + lowered + stmts[i + 1 :],
+                after,
+                returns_value,
+                filename,
+                line,
+            )
         if not isinstance(st, ast.If):
-            continue                              # another statement holding a return is refused by the validation
-        rest = _nest(stmts[i + 1:], after, returns_value, filename, st.lineno)
+            continue  # another statement holding a return is refused by the validation
+        rest = _nest(stmts[i + 1 :], after, returns_value, filename, st.lineno)
         body, body_open = _nest(st.body, rest, returns_value, filename, st.lineno)
         orelse, else_open = _nest(st.orelse, rest, returns_value, filename, st.lineno)
-        nested = ast.copy_location(ast.If(test=st.test, body=body or [ast.Pass()], orelse=orelse), st)
-        nested.hawk_terminal = True               # nothing follows: a name one side alone assigns is dead after it
+        nested = ast.copy_location(
+            ast.If(test=st.test, body=body or [ast.Pass()], orelse=orelse), st
+        )
+        nested.hawk_terminal = (
+            True  # nothing follows: a name one side alone assigns is dead after it
+        )
         return stmts[:i] + [nested], body_open if body_open is not None else else_open
     tail, tail_open = after
-    return stmts + copy.deepcopy(tail), tail_open if tail else (stmts[-1].lineno if stmts else line)
+    return stmts + copy.deepcopy(tail), tail_open if tail else (
+        stmts[-1].lineno if stmts else line
+    )
 
 
 def _return_in_with(st: ast.With, filename: str) -> HawkError:
     """The refusal of a ``return`` inside a ``with``: the group's own words, or the ``with`` words."""
     if _is_group_scope(st):
-        return _err(st, filename, "a `return` may not leave a `with hawk.group(...)` scope: every lane of the "
-                                  "group reaches its barriers")
+        return _err(
+            st,
+            filename,
+            "a `return` may not leave a `with hawk.group(...)` scope: every lane of the "
+            "group reaches its barriers",
+        )
     return _not_a_form(st, filename)
 
 
@@ -1004,22 +1343,32 @@ class _ReturnMarks(ast.NodeTransformer):
         self.where = where
 
     def _returned(self, node: ast.Assign) -> ast.Call:
-        return ast.copy_location(ast.Call(
-            func=ast.Name(RETURN_HELPER, ast.Load()),
-            args=[node.value, ast.Constant(node.lineno), ast.Constant(self.where)], keywords=[]), node)
+        return ast.copy_location(
+            ast.Call(
+                func=ast.Name(RETURN_HELPER, ast.Load()),
+                args=[node.value, ast.Constant(node.lineno), ast.Constant(self.where)],
+                keywords=[],
+            ),
+            node,
+        )
 
     def visit_Assign(self, node: ast.Assign) -> ast.Assign:
         target = node.targets[0]
         if not isinstance(target, ast.Name):
             return node
         if target.id.startswith(LOOP_VALUE):
-            if getattr(node, "hawk_late", False):        # the start, before the loop
-                node.value = ast.copy_location(ast.Call(func=ast.Name(LATE_HELPER, ast.Load()), args=[],
-                                                        keywords=[]), node)
+            if getattr(node, "hawk_late", False):  # the start, before the loop
+                node.value = ast.copy_location(
+                    ast.Call(
+                        func=ast.Name(LATE_HELPER, ast.Load()), args=[], keywords=[]
+                    ),
+                    node,
+                )
             else:
                 node.value = self._returned(node)
-        elif target.id == RESULT_NAME and not (isinstance(node.value, ast.Name)
-                                               and node.value.id.startswith(LOOP_VALUE)):
+        elif target.id == RESULT_NAME and not (
+            isinstance(node.value, ast.Name) and node.value.id.startswith(LOOP_VALUE)
+        ):
             node.value = self._returned(node)
         return node
 
@@ -1034,8 +1383,16 @@ def _ending(st: ast.Return, returns_value: bool, filename: str) -> list[ast.stmt
     if not returns_value:
         return []
     if st.value is None:
-        raise _err(st, filename, "a bare `return` in a body that returns a value: every path returns one")
-    return [ast.copy_location(ast.Assign(targets=[ast.Name(RESULT_NAME, ast.Store())], value=st.value), st)]
+        raise _err(
+            st,
+            filename,
+            "a bare `return` in a body that returns a value: every path returns one",
+        )
+    return [
+        ast.copy_location(
+            ast.Assign(targets=[ast.Name(RESULT_NAME, ast.Store())], value=st.value), st
+        )
+    ]
 
 
 def loop_returns(loop: ast.For, returns_value: bool, filename: str) -> list[ast.stmt]:
@@ -1046,13 +1403,22 @@ def loop_returns(loop: ast.For, returns_value: bool, filename: str) -> list[ast.
     ``not done``; every loop between it and the outermost leaves with ``if done: break`` where it can take an exit,
     and otherwise (a loop bounded at run time, a loop with its own ``break``) guards its whole body, so it runs its
     count. After the loop: ``if done: return value``, which :func:`nest_returns` then nests like any other."""
-    scatters = any(isinstance(n, ast.Call) and _named_call(n.func, "scatter") for n in ast.walk(loop))
+    scatters = any(
+        isinstance(n, ast.Call) and _named_call(n.func, "scatter")
+        for n in ast.walk(loop)
+    )
     if scatters:
-        first = min((n for n in ast.walk(loop) if isinstance(n, ast.Return)), key=lambda n: n.lineno)
-        raise _err(first, filename,
-                   "a `return` inside a `for` that scatters is not a body form: the loop is unrolled while the body "
-                   "is traced and each iteration is its own commit. Keep the value in a name bound before the loop "
-                   "(`r = m.where(cond, v, r)`) and return it after the loop")
+        first = min(
+            (n for n in ast.walk(loop) if isinstance(n, ast.Return)),
+            key=lambda n: n.lineno,
+        )
+        raise _err(
+            first,
+            filename,
+            "a `return` inside a `for` that scatters is not a body form: the loop is unrolled while the body "
+            "is traced and each iteration is its own commit. Keep the value in a name bound before the loop "
+            "(`r = m.where(cond, v, r)`) and return it after the loop",
+        )
     done, value = f"{LOOP_DONE}{loop.lineno}", f"{LOOP_VALUE}{loop.lineno}"
     _LoopReturns(done, value, returns_value, filename).loop(loop)
     start = [_assign(done, ast.Constant(False))]
@@ -1060,16 +1426,29 @@ def loop_returns(loop: ast.For, returns_value: bool, filename: str) -> list[ast.
         late = _assign(value, ast.Constant(None))
         late.hawk_late = True
         start.append(late)
-    after = ast.If(test=ast.Name(done, ast.Load()),
-                   body=[ast.Return(value=ast.Name(value, ast.Load()) if returns_value else None)], orelse=[])
-    return [ast.fix_missing_locations(ast.copy_location(st, loop)) for st in (*start, loop, after)]
+    after = ast.If(
+        test=ast.Name(done, ast.Load()),
+        body=[ast.Return(value=ast.Name(value, ast.Load()) if returns_value else None)],
+        orelse=[],
+    )
+    return [
+        ast.fix_missing_locations(ast.copy_location(st, loop))
+        for st in (*start, loop, after)
+    ]
 
 
 class _LoopReturns:
     """The rewrite of the ``return``s inside one outermost ``for`` (and the ``for`` loops inside it)."""
 
-    def __init__(self, done: str, value: str, returns_value: bool, filename: str) -> None:
-        self.done, self.value, self.returns_value, self.filename = done, value, returns_value, filename
+    def __init__(
+        self, done: str, value: str, returns_value: bool, filename: str
+    ) -> None:
+        self.done, self.value, self.returns_value, self.filename = (
+            done,
+            value,
+            returns_value,
+            filename,
+        )
 
     def _done(self, ctx: ast.expr_context) -> ast.Name:
         return ast.Name(self.done, ctx)
@@ -1078,7 +1457,9 @@ class _LoopReturns:
         """``body`` run only while no ``return`` was reached (a name it alone assigns is dead after it)."""
         if not body:
             return []
-        guard = ast.If(test=ast.UnaryOp(ast.Not(), self._done(ast.Load())), body=body, orelse=[])
+        guard = ast.If(
+            test=ast.UnaryOp(ast.Not(), self._done(ast.Load())), body=body, orelse=[]
+        )
         guard.hawk_guard = True
         return [ast.copy_location(guard, body[0])]
 
@@ -1088,9 +1469,15 @@ class _LoopReturns:
         if exits:
             at = exits[0]
             exit_if = loop.body[at]
-            exit_if.test = ast.BoolOp(ast.And(), [ast.UnaryOp(ast.Not(), self._done(ast.Load())), exit_if.test])
-            loop.body = [*self._running(self.block(loop.body[:at])), exit_if,
-                         *self._running(self.block(loop.body[at + 1:]))]
+            exit_if.test = ast.BoolOp(
+                ast.And(),
+                [ast.UnaryOp(ast.Not(), self._done(ast.Load())), exit_if.test],
+            )
+            loop.body = [
+                *self._running(self.block(loop.body[:at])),
+                exit_if,
+                *self._running(self.block(loop.body[at + 1 :])),
+            ]
             return
         top = self._running(self.block(loop.body))
         for guard in top:
@@ -1114,17 +1501,23 @@ class _LoopReturns:
                 st.body, st.orelse = self.block(st.body), self.block(st.orelse)
             elif isinstance(st, ast.For) and not st.orelse:
                 self.loop(st)
-            return out + [st] + self._running(self.block(stmts[i + 1:]))
+            return out + [st] + self._running(self.block(stmts[i + 1 :]))
         return out
 
     def _returning(self, st: ast.Return) -> list[ast.stmt]:
         """The end of a path at ``st``: the value kept and the flag set."""
-        flag = ast.Assign(targets=[self._done(ast.Store())],
-                          value=ast.BinOp(self._done(ast.Load()), ast.BitOr(), ast.Constant(True)))
+        flag = ast.Assign(
+            targets=[self._done(ast.Store())],
+            value=ast.BinOp(self._done(ast.Load()), ast.BitOr(), ast.Constant(True)),
+        )
         if not self.returns_value:
             return [ast.copy_location(flag, st)]
         if st.value is None:
-            raise _err(st, self.filename, "a bare `return` in a body that returns a value: every path returns one")
+            raise _err(
+                st,
+                self.filename,
+                "a bare `return` in a body that returns a value: every path returns one",
+            )
         keep = ast.Assign(targets=[ast.Name(self.value, ast.Store())], value=st.value)
         return [ast.copy_location(keep, st), ast.copy_location(flag, st)]
 
@@ -1146,28 +1539,53 @@ class _RowLoops(ast.NodeTransformer):
     def visit_For(self, node: ast.For):
         self.generic_visit(node)
         call = node.iter
-        if not (isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)
-                and call.func.attr == "bounded"):
+        if not (
+            isinstance(call, ast.Call)
+            and isinstance(call.func, ast.Attribute)
+            and call.func.attr == "bounded"
+        ):
             return node
-        if len(call.args) != 1 or call.keywords or not isinstance(node.target, ast.Name):
-            raise _err(node, self.filename,
-                       "a row loop is `for x in row.bounded(K):` with ONE compile-time bound K and a single "
-                       "loop name")
+        if (
+            len(call.args) != 1
+            or call.keywords
+            or not isinstance(node.target, ast.Name)
+        ):
+            raise _err(
+                node,
+                self.filename,
+                "a row loop is `for x in row.bounded(K):` with ONE compile-time bound K and a single "
+                "loop name",
+            )
         k, self.count = self.count, self.count + 1
         row, step = f"__row{k}", f"__row_k{k}"
 
         def load(name: str) -> ast.expr:
             return ast.Name(id=name, ctx=ast.Load())
 
-        entry = _assign(node.target.id, ast.Call(
-            func=ast.Attribute(value=load(row), attr="entry", ctx=ast.Load()), args=[load(step)], keywords=[]))
+        entry = _assign(
+            node.target.id,
+            ast.Call(
+                func=ast.Attribute(value=load(row), attr="entry", ctx=ast.Load()),
+                args=[load(step)],
+                keywords=[],
+            ),
+        )
         bounded = ast.Call(
-            func=load("range"), args=[ast.Attribute(value=load(row), attr="length", ctx=ast.Load())],
-            keywords=[ast.keyword(arg="max", value=call.args[0])])
-        loop = ast.For(target=ast.Name(id=step, ctx=ast.Store()), iter=bounded, body=[entry, *node.body],
-                       orelse=node.orelse, type_comment=None)
-        return [ast.copy_location(ast.fix_missing_locations(s), node)
-                for s in (_assign(row, call.func.value), loop)]
+            func=load("range"),
+            args=[ast.Attribute(value=load(row), attr="length", ctx=ast.Load())],
+            keywords=[ast.keyword(arg="max", value=call.args[0])],
+        )
+        loop = ast.For(
+            target=ast.Name(id=step, ctx=ast.Store()),
+            iter=bounded,
+            body=[entry, *node.body],
+            orelse=node.orelse,
+            type_comment=None,
+        )
+        return [
+            ast.copy_location(ast.fix_missing_locations(s), node)
+            for s in (_assign(row, call.func.value), loop)
+        ]
 
 
 def _lower_row_loops(stmts: list[ast.stmt], filename: str) -> list[ast.stmt]:
@@ -1180,63 +1598,104 @@ def _lower_row_loops(stmts: list[ast.stmt], filename: str) -> list[ast.stmt]:
     return out
 
 
-def _validate(stmts: list[ast.stmt], filename: str, sinks: frozenset[str],
-              in_branch: bool, in_loop: bool = False, in_group: tuple | None = None) -> None:
+def _validate(
+    stmts: list[ast.stmt],
+    filename: str,
+    sinks: frozenset[str],
+    in_branch: bool,
+    in_loop: bool = False,
+    in_group: tuple | None = None,
+) -> None:
     for st in stmts:
         if isinstance(st, ast.With) and _is_group_scope(st):
-            _check_group_scope(st, filename, in_branch or in_loop or in_group is not None)
+            _check_group_scope(
+                st, filename, in_branch or in_loop or in_group is not None
+            )
             _validate(st.body, filename, sinks, False, False, _group_names(st))
             continue
-        if in_group is not None and isinstance(st, (ast.If, ast.For)) and not (in_branch or in_loop):
+        if (
+            in_group is not None
+            and isinstance(st, (ast.If, ast.For))
+            and not (in_branch or in_loop)
+        ):
             _check_phase_free(st, in_group, filename)
         if isinstance(st, ast.Break):
-            raise _err(st, filename,
-                       "a `break` is a HAWK form only as `if cond: break` or "
-                       "`if cond: <assignments>; break` — an `if` with no `else` "
-                       "whose body is plain assignments and ends in the `break` — "
-                       "written as a TOP-LEVEL statement of a `for` body (not "
-                       "inside another `if`)")
+            raise _err(
+                st,
+                filename,
+                "a `break` is a HAWK form only as `if cond: break` or "
+                "`if cond: <assignments>; break` — an `if` with no `else` "
+                "whose body is plain assignments and ends in the `break` — "
+                "written as a TOP-LEVEL statement of a `for` body (not "
+                "inside another `if`)",
+            )
         if isinstance(st, ast.Continue):
-            raise _err(st, filename,
-                       "`continue` is not a HAWK body form — guard the rest of "
-                       "the iteration with an `if` instead")
+            raise _err(
+                st,
+                filename,
+                "`continue` is not a HAWK body form — guard the rest of "
+                "the iteration with an `if` instead",
+            )
         if isinstance(st, ast.While):
-            raise _err(st, filename,
-                       "`while` is not a body form: a loop needs a compile-time "
-                       "trip count. Write `for _ in range(CAP):` with "
-                       "`if lnot(cond): break` as its first statement")
+            raise _err(
+                st,
+                filename,
+                "`while` is not a body form: a loop needs a compile-time "
+                "trip count. Write `for _ in range(CAP):` with "
+                "`if lnot(cond): break` as its first statement",
+            )
         if not isinstance(st, _ALLOWED_STMTS):
             raise _not_a_form(st, filename)
         for expr in _expressions(st):
             _check_expr(expr, filename)
         _check_view_store(st, filename, in_branch, in_loop)
         _check_targets(st, filename)
-        if (isinstance(st, ast.Expr) and _is_sink_call(st, sinks)
-                and st.value.func.attr in ("add", "write", "contribute")):
+        if (
+            isinstance(st, ast.Expr)
+            and _is_sink_call(st, sinks)
+            and st.value.func.attr in ("add", "write", "contribute")
+        ):
             from .value import retired_sink_method
-            raise _err(st, filename, retired_sink_method(
-                st.value.func.value.id, st.value.func.attr))
+
+            raise _err(
+                st,
+                filename,
+                retired_sink_method(st.value.func.value.id, st.value.func.attr),
+            )
         if isinstance(st, ast.Expr) and in_branch and _is_sink_call(st, sinks):
-            raise _err(st, filename,
-                       "a sink commit may not sit inside a branch — it would commit "
-                       "unconditionally; assign the value and commit once")
-        if (isinstance(st, ast.Expr) and in_loop and isinstance(st.value, ast.Call)
-                and _method_site(st) is None):
+            raise _err(
+                st,
+                filename,
+                "a sink commit may not sit inside a branch — it would commit "
+                "unconditionally; assign the value and commit once",
+            )
+        if (
+            isinstance(st, ast.Expr)
+            and in_loop
+            and isinstance(st.value, ast.Call)
+            and _method_site(st) is None
+        ):
             if _is_sink_call(st, sinks):
-                raise _err(st, filename,
-                           "a sink commit may not sit inside a `for` — the body is "
-                           "traced ONCE against a symbolic index, so the "
-                           "commit would happen once instead of once per iteration; "
-                           "accumulate into a loop-carried name and commit once "
-                           "after the loop")
-            raise _err(st, filename,
-                       "a bare call statement may not sit inside a `for`: it "
-                       "discards its value, so the only thing it can do is mutate "
-                       "a python object, and the body is traced ONCE against a "
-                       "symbolic index — a list appended to here would hold "
-                       "ONE element. To fill a rank-1 value component by "
-                       "component, write the component: `v[k] = …` inside the "
-                       "loop, with `v` bound before it")
+                raise _err(
+                    st,
+                    filename,
+                    "a sink commit may not sit inside a `for` — the body is "
+                    "traced ONCE against a symbolic index, so the "
+                    "commit would happen once instead of once per iteration; "
+                    "accumulate into a loop-carried name and commit once "
+                    "after the loop",
+                )
+            raise _err(
+                st,
+                filename,
+                "a bare call statement may not sit inside a `for`: it "
+                "discards its value, so the only thing it can do is mutate "
+                "a python object, and the body is traced ONCE against a "
+                "symbolic index — a list appended to here would hold "
+                "ONE element. To fill a rank-1 value component by "
+                "component, write the component: `v[k] = …` inside the "
+                "loop, with `v` bound before it",
+            )
         if isinstance(st, ast.If):
             _validate(st.body, filename, sinks, True, in_loop)
             _validate(st.orelse, filename, sinks, True, in_loop)
@@ -1246,27 +1705,42 @@ def _validate(stmts: list[ast.stmt], filename: str, sinks: frozenset[str],
             _check_range(st, filename)
             exits = [x for x in st.body if _is_exit(x)]
             if len(exits) > 1:
-                raise _err(exits[1], filename,
-                           "a `for` may hold ONE `if cond: break`; combine the "
-                           "conditions with lor(...)")
+                raise _err(
+                    exits[1],
+                    filename,
+                    "a `for` may hold ONE `if cond: break`; combine the "
+                    "conditions with lor(...)",
+                )
             for x in exits:
                 _check_expr(x.test, filename)
                 _check_exit_block(x, filename)
                 _validate(x.body[:-1], filename, sinks, True, True)
-            _validate([x for x in st.body if not _is_exit(x)], filename,
-                      sinks, in_branch, True)
+            _validate(
+                [x for x in st.body if not _is_exit(x)],
+                filename,
+                sinks,
+                in_branch,
+                True,
+            )
 
 
 def _not_a_form(st: ast.stmt, filename: str) -> HawkError:
     """The default-deny refusal of a statement the body surface does not hold."""
-    return _err(st, filename, f"`{type(st).__name__}` is not a HAWK body form; the surface is assignment, "
-                              "expression, if/elif/else and a bounded `for` (default-deny)")
+    return _err(
+        st,
+        filename,
+        f"`{type(st).__name__}` is not a HAWK body form; the surface is assignment, "
+        "expression, if/elif/else and a bounded `for` (default-deny)",
+    )
 
 
 def _is_group_scope(st: ast.With) -> bool:
     """``st`` is ``with hawk.group(...) as name:`` (or ``with group(...)``)."""
-    return (len(st.items) == 1 and isinstance(st.items[0].context_expr, ast.Call)
-            and _named_call(st.items[0].context_expr.func, "group"))
+    return (
+        len(st.items) == 1
+        and isinstance(st.items[0].context_expr, ast.Call)
+        and _named_call(st.items[0].context_expr.func, "group")
+    )
 
 
 def _group_names(st: ast.With) -> tuple:
@@ -1275,9 +1749,14 @@ def _group_names(st: ast.With) -> tuple:
     scratch = {
         n.targets[0].id
         for n in ast.walk(st)
-        if isinstance(n, ast.Assign) and isinstance(n.targets[0], ast.Name) and isinstance(n.value, ast.Call)
-        and isinstance(n.value.func, ast.Attribute) and n.value.func.attr == "scratch"
-        and isinstance(n.value.func.value, ast.Name) and n.value.func.value.id == group}
+        if isinstance(n, ast.Assign)
+        and isinstance(n.targets[0], ast.Name)
+        and isinstance(n.value, ast.Call)
+        and isinstance(n.value.func, ast.Attribute)
+        and n.value.func.attr == "scratch"
+        and isinstance(n.value.func.value, ast.Name)
+        and n.value.func.value.id == group
+    }
     return group, scratch
 
 
@@ -1291,42 +1770,74 @@ def _check_phase_free(st: ast.stmt, names: tuple, filename: str) -> None:
     scratch (it would run for every lane whatever the condition)."""
     group, scratch = names
     for n in ast.walk(st):
-        if (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and isinstance(n.func.value, ast.Name)
-                and n.func.value.id == group and n.func.attr in _EVERY_LANE):
-            raise _err(n, filename,
-                       f"{group}.{n.func.attr}(...) inside an `if` or a `for`: a barrier ends a phase for every lane of the "
-                       "group, a reduction combines every lane and a scratch plane is declared once, so none may depend on "
-                       "a branch or a loop; write it at the top level of the scope")
-        stores = n.targets if isinstance(n, ast.Assign) else [n.target] if isinstance(n, ast.AugAssign) else []
+        if (
+            isinstance(n, ast.Call)
+            and isinstance(n.func, ast.Attribute)
+            and isinstance(n.func.value, ast.Name)
+            and n.func.value.id == group
+            and n.func.attr in _EVERY_LANE
+        ):
+            raise _err(
+                n,
+                filename,
+                f"{group}.{n.func.attr}(...) inside an `if` or a `for`: a barrier ends a phase for every lane of the "
+                "group, a reduction combines every lane and a scratch plane is declared once, so none may depend on "
+                "a branch or a loop; write it at the top level of the scope",
+            )
+        stores = (
+            n.targets
+            if isinstance(n, ast.Assign)
+            else [n.target]
+            if isinstance(n, ast.AugAssign)
+            else []
+        )
         for t in stores:
-            if isinstance(t, ast.Subscript) and isinstance(t.value, ast.Name) and t.value.id in scratch:
-                raise _err(n, filename,
-                           f"a store into the scratch plane {t.value.id!r} inside an `if` or a `for` would run for every lane "
-                           "whatever the condition; choose the value with m.where(cond, a, b) and store it at the top level "
-                           "of the scope")
+            if (
+                isinstance(t, ast.Subscript)
+                and isinstance(t.value, ast.Name)
+                and t.value.id in scratch
+            ):
+                raise _err(
+                    n,
+                    filename,
+                    f"a store into the scratch plane {t.value.id!r} inside an `if` or a `for` would run for every lane "
+                    "whatever the condition; choose the value with m.where(cond, a, b) and store it at the top level "
+                    "of the scope",
+                )
 
 
 def _check_group_scope(st: ast.With, filename: str, nested: bool) -> None:
     """The static refusals of one ``with hawk.group(...) as g:`` statement."""
     if nested:
-        raise _err(st, filename,
-                   "a `with hawk.group(...)` scope sits at the top level of the kernel body: not inside an `if`, a `for` "
-                   "or another group")
+        raise _err(
+            st,
+            filename,
+            "a `with hawk.group(...)` scope sits at the top level of the kernel body: not inside an `if`, a `for` "
+            "or another group",
+        )
     item = st.items[0]
     if not isinstance(item.optional_vars, ast.Name):
-        raise _err(st, filename, "a group is bound to a name, `with hawk.group(...) as g:`, to state its scratch, rank and barriers")
+        raise _err(
+            st,
+            filename,
+            "a group is bound to a name, `with hawk.group(...) as g:`, to state its scratch, rank and barriers",
+        )
     _check_expr(item.context_expr, filename)
 
 
 def _is_seed(st: ast.stmt) -> bool:
     """``st`` is the start value :func:`_rewrite_mutable_stores` gives a mutable plane: ``__hawk_m_y = None``, or built from
     the plane's own name (``y.prior``, ``y.zero_cover(...)``), which no store of the author's body names any more."""
-    if not (isinstance(st, ast.Assign) and isinstance(st.targets[0], ast.Name)
-            and st.targets[0].id.startswith(MUT_PREFIX)):
+    if not (
+        isinstance(st, ast.Assign)
+        and isinstance(st.targets[0], ast.Name)
+        and st.targets[0].id.startswith(MUT_PREFIX)
+    ):
         return False
-    plane = st.targets[0].id[len(MUT_PREFIX):]
+    plane = st.targets[0].id[len(MUT_PREFIX) :]
     return (isinstance(st.value, ast.Constant) and st.value.value is None) or any(
-        isinstance(n, ast.Name) and n.id == plane for n in ast.walk(st.value))
+        isinstance(n, ast.Name) and n.id == plane for n in ast.walk(st.value)
+    )
 
 
 def _stores_in_order(stmts: list[ast.stmt]):
@@ -1349,9 +1860,13 @@ def _group_commits(stmts: list[ast.stmt], filename: str) -> list[str]:
             continue
         mine: list[str] = []
         for inner in _stores_in_order(st.body):
-            target = (inner.targets[0] if isinstance(inner, ast.Assign) else getattr(inner, "target", None))
+            target = (
+                inner.targets[0]
+                if isinstance(inner, ast.Assign)
+                else getattr(inner, "target", None)
+            )
             if isinstance(target, ast.Name) and target.id.startswith(MUT_PREFIX):
-                name = target.id[len(MUT_PREFIX):]
+                name = target.id[len(MUT_PREFIX) :]
                 if name not in mine:
                     mine.append(name)
         st.body += [_commit(name) for name in mine]
@@ -1359,12 +1874,17 @@ def _group_commits(stmts: list[ast.stmt], filename: str) -> list[str]:
     for st in stmts:
         if (isinstance(st, ast.With) and _is_group_scope(st)) or _is_seed(st):
             continue
-        stored = {n[len(MUT_PREFIX):] for n in _assigned([st]) if n.startswith(MUT_PREFIX)}
+        stored = {
+            n[len(MUT_PREFIX) :] for n in _assigned([st]) if n.startswith(MUT_PREFIX)
+        }
         both = [name for name in inside if name in stored]
         if both:
-            raise _err(st, filename,
-                       f"the output {both[0]!r} is stored inside a group's scope and outside it; a plane is stored in one "
-                       "place, so store it in the scope or after it")
+            raise _err(
+                st,
+                filename,
+                f"the output {both[0]!r} is stored inside a group's scope and outside it; a plane is stored in one "
+                "place, so store it in the scope or after it",
+            )
     return inside
 
 
@@ -1372,73 +1892,137 @@ def _group_commits(stmts: list[ast.stmt], filename: str) -> list[str]:
 _REDUCTIONS = ("sum", "max", "min", "mean")
 
 
-def _check_view_store(st: ast.stmt, filename: str, in_branch: bool,
-                      in_loop: bool) -> None:
+def _check_view_store(
+    st: ast.stmt, filename: str, in_branch: bool, in_loop: bool
+) -> None:
     """The static refusals of one store through ``hawk.scatter(y)[...]``, and of
     a reduction over lane axes inside a branch or a ``for``."""
     if in_branch or in_loop:
         for expr in _expressions(st):
             for n in ast.walk(expr):
-                if (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
-                        and n.func.attr in _REDUCTIONS and isinstance(n.func.value, ast.Name)
-                        and n.func.value.id == "hawk"):
-                    raise _err(n, filename,
-                               f"hawk.{n.func.attr}(...) reduces over the lanes, a "
-                               "collective every lane reaches: it may not sit inside a "
-                               "branch or a `for`; reduce at the top level and fold the "
-                               "condition into where=")
+                if (
+                    isinstance(n, ast.Call)
+                    and isinstance(n.func, ast.Attribute)
+                    and n.func.attr in _REDUCTIONS
+                    and isinstance(n.func.value, ast.Name)
+                    and n.func.value.id == "hawk"
+                ):
+                    raise _err(
+                        n,
+                        filename,
+                        f"hawk.{n.func.attr}(...) reduces over the lanes, a "
+                        "collective every lane reaches: it may not sit inside a "
+                        "branch or a `for`; reduce at the top level and fold the "
+                        "condition into where=",
+                    )
     if _append_site(st) is not None:
         if in_branch:
-            raise _err(st, filename, "hawk.append(out, value=v, when=cond) may not sit inside a branch: the lane that asks "
-                       "is the one whose `when` is true; write the condition as when=")
+            raise _err(
+                st,
+                filename,
+                "hawk.append(out, value=v, when=cond) may not sit inside a branch: the lane that asks "
+                "is the one whose `when` is true; write the condition as when=",
+            )
         return
     if _append_site(st) is not None:
         if in_branch:
-            raise _err(st, filename, "hawk.append(out, value=v, when=cond) may not sit inside a branch: the lane that asks "
-                       "is the one whose `when` is true; write the condition as when=")
+            raise _err(
+                st,
+                filename,
+                "hawk.append(out, value=v, when=cond) may not sit inside a branch: the lane that asks "
+                "is the one whose `when` is true; write the condition as when=",
+            )
         return
     site = _method_site(st)
-    target = (st.targets[0] if isinstance(st, ast.Assign) and len(st.targets) == 1
-              else getattr(st, "target", None))
-    t = site[0] if site is not None else (_view_target(target) if target is not None else None)
+    target = (
+        st.targets[0]
+        if isinstance(st, ast.Assign) and len(st.targets) == 1
+        else getattr(st, "target", None)
+    )
+    t = (
+        site[0]
+        if site is not None
+        else (_view_target(target) if target is not None else None)
+    )
     if t is None:
         return
     if site is not None:
         _check_method_site(st, site, filename)
     if in_branch:
-        raise _err(st, filename,
-                   "a store through hawk.scatter(y)[...] may not sit inside a "
-                   "branch: it would commit unconditionally; add "
-                   "m.where(cond, v, 0.0) instead")
+        raise _err(
+            st,
+            filename,
+            "a store through hawk.scatter(y)[...] may not sit inside a "
+            "branch: it would commit unconditionally; add "
+            "m.where(cond, v, 0.0) instead",
+        )
     call = t.value
-    if (len(call.args) != 1 or not isinstance(call.args[0], ast.Name)
-            or any(k.arg not in ("contract", "conflict", "edge") for k in call.keywords)):
-        raise _err(st, filename,
-                   "a store target is hawk.scatter(name)[...] (or "
-                   "hawk.scatter(name, contract=..., conflict=..., edge=...)[...]) with the name of an output plane")
+    if (
+        len(call.args) != 1
+        or not isinstance(call.args[0], ast.Name)
+        or any(k.arg not in ("contract", "conflict", "edge") for k in call.keywords)
+    ):
+        raise _err(
+            st,
+            filename,
+            "a store target is hawk.scatter(name)[...] (or "
+            "hawk.scatter(name, contract=..., conflict=..., edge=...)[...]) with the name of an output plane",
+        )
     if isinstance(st, ast.AugAssign) and not isinstance(st.op, (ast.Add, ast.BitOr)):
-        raise _err(st, filename,
-                   "only `hawk.scatter(y)[key] += t` accumulates by key and `hawk.scatter(y)[key] |= bits` sets "
-                   "bits; `-=` is `+= -t`; the other operations are methods: "
-                   f"{_METHOD_FORMS}")
+        raise _err(
+            st,
+            filename,
+            "only `hawk.scatter(y)[key] += t` accumulates by key and `hawk.scatter(y)[key] |= bits` sets "
+            "bits; `-=` is `+= -t`; the other operations are methods: "
+            f"{_METHOD_FORMS}",
+        )
 
 
 _STORE_OPS = {ast.Add: "+=", ast.BitOr: "|="}
 
 #: The methods of ``hawk.scatter(y)[key]``, as the refusals list them.
-_METHOD_FORMS = ("hawk.scatter(y)[key].min(v), .max(v), .and_(bits), .xor(bits), old = .exchange(v), "
-                 "old = .compare_exchange(expected, v), old = .add(v, old=True)")
+_METHOD_FORMS = (
+    "hawk.scatter(y)[key].min(v), .max(v), .and_(bits), .xor(bits), old = .exchange(v), "
+    "old = .compare_exchange(expected, v), old = .add(v, old=True)"
+)
 #: The positional operands of each method, in the order the author writes them.
-_METHOD_OPS = MappingProxyType({"min": "min", "max": "max", "and_": "and", "xor": "xor", "exchange": "exchange",
-                                "compare_exchange": "compare_exchange", "add": "add"})
-_METHOD_ARGS = MappingProxyType({"min": 1, "max": 1, "and_": 1, "xor": 1, "exchange": 1, "compare_exchange": 2, "add": 1})
+_METHOD_OPS = MappingProxyType(
+    {
+        "min": "min",
+        "max": "max",
+        "and_": "and",
+        "xor": "xor",
+        "exchange": "exchange",
+        "compare_exchange": "compare_exchange",
+        "add": "add",
+    }
+)
+_METHOD_ARGS = MappingProxyType(
+    {
+        "min": 1,
+        "max": 1,
+        "and_": 1,
+        "xor": 1,
+        "exchange": 1,
+        "compare_exchange": 2,
+        "add": 1,
+    }
+)
 
 
 def _method_site(st: ast.stmt) -> tuple[ast.Subscript, ast.Call] | None:
     """``(target, call)`` when ``st`` is ``hawk.scatter(y)[key].method(...)`` as a statement or as the value of one
     assignment to a name, else ``None``."""
-    call = st.value if isinstance(st, ast.Expr) or (
-        isinstance(st, ast.Assign) and len(st.targets) == 1 and isinstance(st.targets[0], ast.Name)) else None
+    call = (
+        st.value
+        if isinstance(st, ast.Expr)
+        or (
+            isinstance(st, ast.Assign)
+            and len(st.targets) == 1
+            and isinstance(st.targets[0], ast.Name)
+        )
+        else None
+    )
     if isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute):
         t = _view_target(call.func.value)
         if t is not None:
@@ -1449,61 +2033,133 @@ def _method_site(st: ast.stmt) -> tuple[ast.Subscript, ast.Call] | None:
 def _returns_old(call: ast.Call) -> bool:
     """Whether the method call returns the value the element held."""
     return call.func.attr in ("exchange", "compare_exchange") or any(
-        k.arg == "old" and isinstance(k.value, ast.Constant) and k.value.value is True for k in call.keywords)
+        k.arg == "old" and isinstance(k.value, ast.Constant) and k.value.value is True
+        for k in call.keywords
+    )
 
 
-def _check_method_site(st: ast.stmt, site: tuple[ast.Subscript, ast.Call], filename: str) -> None:
+def _check_method_site(
+    st: ast.stmt, site: tuple[ast.Subscript, ast.Call], filename: str
+) -> None:
     """The static refusals of a method of ``hawk.scatter(y)[key]``: an unknown method, the wrong operands, a returned value
     that the method does not give."""
     _, call = site
     method = call.func.attr
     if method not in _METHOD_ARGS:
-        raise _err(st, filename, f"hawk.scatter(y)[key].{method}(...) is not an operation; the forms are: {_METHOD_FORMS}")
-    if len(call.args) != _METHOD_ARGS[method] or any(k.arg != "old" or method != "add" for k in call.keywords):
-        raise _err(st, filename, f".{method}() takes {_METHOD_ARGS[method]} operand"
-                   f"{'s' if _METHOD_ARGS[method] > 1 else ''}{' and old=True' if method == 'add' else ''}; "
-                   f"the forms are: {_METHOD_FORMS}")
+        raise _err(
+            st,
+            filename,
+            f"hawk.scatter(y)[key].{method}(...) is not an operation; the forms are: {_METHOD_FORMS}",
+        )
+    if len(call.args) != _METHOD_ARGS[method] or any(
+        k.arg != "old" or method != "add" for k in call.keywords
+    ):
+        raise _err(
+            st,
+            filename,
+            f".{method}() takes {_METHOD_ARGS[method]} operand"
+            f"{'s' if _METHOD_ARGS[method] > 1 else ''}{' and old=True' if method == 'add' else ''}; "
+            f"the forms are: {_METHOD_FORMS}",
+        )
     if isinstance(st, ast.Assign) and not _returns_old(call):
-        raise _err(st, filename, f".{method}() returns nothing: the methods that return the old value are "
-                   ".exchange(v), .compare_exchange(expected, v) and .add(v, old=True)")
+        raise _err(
+            st,
+            filename,
+            f".{method}() returns nothing: the methods that return the old value are "
+            ".exchange(v), .compare_exchange(expected, v) and .add(v, old=True)",
+        )
 
 
 def _append_site(st: ast.stmt) -> ast.Call | None:
     """The call ``hawk.append(...)`` when ``st`` is one as a statement or as the value of an assignment to a name, else ``None``."""
-    call = st.value if isinstance(st, ast.Expr) or (
-        isinstance(st, ast.Assign) and len(st.targets) == 1 and isinstance(st.targets[0], ast.Name)) else None
-    return call if isinstance(call, ast.Call) and _named_call(call.func, "append") and (
-        isinstance(call.func, ast.Attribute)) else None
+    call = (
+        st.value
+        if isinstance(st, ast.Expr)
+        or (
+            isinstance(st, ast.Assign)
+            and len(st.targets) == 1
+            and isinstance(st.targets[0], ast.Name)
+        )
+        else None
+    )
+    return (
+        call
+        if isinstance(call, ast.Call)
+        and _named_call(call.func, "append")
+        and (isinstance(call.func, ast.Attribute))
+        else None
+    )
 
 
-def _rewrite_append_site(st: ast.stmt, call: ast.Call, in_loop: bool, filename: str) -> list[ast.stmt]:
+def _rewrite_append_site(
+    st: ast.stmt, call: ast.Call, in_loop: bool, filename: str
+) -> list[ast.stmt]:
     """``slot = hawk.append(out, value=v, when=c)`` as the pair ``(out, slot)`` of the helper that stores by key (the name ``out``
     takes the marker a store leaves, as after ``hawk.scatter``)."""
     keywords = {k.arg: k.value for k in call.keywords}
     positional = call.args[1:]
     value = positional[0] if positional else keywords.pop("value", None)
-    if (len(call.args) < 1 or not isinstance(call.args[0], ast.Name) or len(positional) > 1 or value is None
-            or (positional and "value" in keywords) or set(keywords) - {"when"}):
-        raise _err(st, filename, "hawk.append(out, value=v, when=cond): `out` is the name of a list plane, `value` is required "
-                   "and `when` is optional")
+    if (
+        len(call.args) < 1
+        or not isinstance(call.args[0], ast.Name)
+        or len(positional) > 1
+        or value is None
+        or (positional and "value" in keywords)
+        or set(keywords) - {"when"}
+    ):
+        raise _err(
+            st,
+            filename,
+            "hawk.append(out, value=v, when=cond): `out` is the name of a list plane, `value` is required "
+            "and `when` is optional",
+        )
     name = call.args[0].id
     helper = ast.Call(
         func=ast.Name(id=SCATTER_HELPER, ctx=ast.Load()),
-        args=[ast.Name(id=REFS, ctx=ast.Load()), ast.Constant(value=name), ast.Constant(value=None), value,
-              ast.Constant(value="append"), ast.Name(id=name, ctx=ast.Load())],
-        keywords=[ast.keyword(arg="when", value=keywords["when"])] if "when" in keywords else [])
+        args=[
+            ast.Name(id=REFS, ctx=ast.Load()),
+            ast.Constant(value=name),
+            ast.Constant(value=None),
+            value,
+            ast.Constant(value="append"),
+            ast.Name(id=name, ctx=ast.Load()),
+        ],
+        keywords=[ast.keyword(arg="when", value=keywords["when"])]
+        if "when" in keywords
+        else [],
+    )
     marker = ast.Name(id=name, ctx=ast.Store())
     if isinstance(st, ast.Assign):
         slot = st.targets[0]
-        made = (ast.Assign(targets=[slot], value=ast.Subscript(value=helper, slice=ast.Constant(value=1), ctx=ast.Load()))
-                if in_loop else ast.Assign(targets=[ast.Tuple(elts=[marker, slot], ctx=ast.Store())], value=helper))
+        made = (
+            ast.Assign(
+                targets=[slot],
+                value=ast.Subscript(
+                    value=helper, slice=ast.Constant(value=1), ctx=ast.Load()
+                ),
+            )
+            if in_loop
+            else ast.Assign(
+                targets=[ast.Tuple(elts=[marker, slot], ctx=ast.Store())], value=helper
+            )
+        )
     else:
-        made = ast.Expr(value=helper) if in_loop else ast.Assign(targets=[marker], value=ast.Subscript(
-            value=helper, slice=ast.Constant(value=0), ctx=ast.Load()))
+        made = (
+            ast.Expr(value=helper)
+            if in_loop
+            else ast.Assign(
+                targets=[marker],
+                value=ast.Subscript(
+                    value=helper, slice=ast.Constant(value=0), ctx=ast.Load()
+                ),
+            )
+        )
     return [ast.copy_location(made, st)]
 
 
-def _rewrite_view_stores(stmts: list[ast.stmt], in_loop: bool = False, filename: str = "<kernel>") -> list[ast.stmt]:
+def _rewrite_view_stores(
+    stmts: list[ast.stmt], in_loop: bool = False, filename: str = "<kernel>"
+) -> list[ast.stmt]:
     """``hawk.scatter(y, contract=c)[k] (op)= e`` as
     ``y = __hawk_scatter__(__hawk_refs__, "y", k, e, "op=", y, contract=c)``: the
     name carries a marker after a store by key. Inside a ``for`` the call is a
@@ -1526,8 +2182,11 @@ def _rewrite_view_stores(stmts: list[ast.stmt], in_loop: bool = False, filename:
         if site is not None:
             out.extend(_rewrite_method_site(st, site, in_loop))
             continue
-        target = (st.targets[0] if isinstance(st, ast.Assign) and len(st.targets) == 1
-                  else getattr(st, "target", None))
+        target = (
+            st.targets[0]
+            if isinstance(st, ast.Assign) and len(st.targets) == 1
+            else getattr(st, "target", None)
+        )
         t = _view_target(target) if target is not None else None
         if t is None:
             out.append(st)
@@ -1535,17 +2194,36 @@ def _rewrite_view_stores(stmts: list[ast.stmt], in_loop: bool = False, filename:
         name = t.value.args[0].id
         call = ast.Call(
             func=ast.Name(id=SCATTER_HELPER, ctx=ast.Load()),
-            args=[ast.Name(id=REFS, ctx=ast.Load()), ast.Constant(value=name),
-                  t.slice, st.value,
-                  ast.Constant(value=_STORE_OPS[type(st.op)] if isinstance(st, ast.AugAssign)
-                               else "="),
-                  ast.Name(id=name, ctx=ast.Load())], keywords=t.value.keywords)
-        out.append(ast.copy_location(ast.Expr(value=call) if in_loop else ast.Assign(
-            targets=[ast.Name(id=name, ctx=ast.Store())], value=call), st))
+            args=[
+                ast.Name(id=REFS, ctx=ast.Load()),
+                ast.Constant(value=name),
+                t.slice,
+                st.value,
+                ast.Constant(
+                    value=_STORE_OPS[type(st.op)]
+                    if isinstance(st, ast.AugAssign)
+                    else "="
+                ),
+                ast.Name(id=name, ctx=ast.Load()),
+            ],
+            keywords=t.value.keywords,
+        )
+        out.append(
+            ast.copy_location(
+                ast.Expr(value=call)
+                if in_loop
+                else ast.Assign(
+                    targets=[ast.Name(id=name, ctx=ast.Store())], value=call
+                ),
+                st,
+            )
+        )
     return out
 
 
-def _rewrite_method_site(st: ast.stmt, site: tuple[ast.Subscript, ast.Call], in_loop: bool) -> list[ast.stmt]:
+def _rewrite_method_site(
+    st: ast.stmt, site: tuple[ast.Subscript, ast.Call], in_loop: bool
+) -> list[ast.stmt]:
     """``hawk.scatter(y)[k].method(args)`` as a call of the same helper that answers the pair ``(marker, old)``: the
     statement keeps the marker in ``y`` (outside a ``for``) and binds ``old`` when it is assigned."""
     t, call = site
@@ -1559,9 +2237,15 @@ def _rewrite_method_site(st: ast.stmt, site: tuple[ast.Subscript, ast.Call], in_
         keywords.append(ast.keyword(arg="old", value=ast.Constant(value=True)))
     helper = ast.Call(
         func=ast.Name(id=SCATTER_HELPER, ctx=ast.Load()),
-        args=[ast.Name(id=REFS, ctx=ast.Load()), ast.Constant(value=name), *positional,
-              ast.Constant(value=_METHOD_OPS[call.func.attr]), ast.Name(id=name, ctx=ast.Load())],
-        keywords=keywords)
+        args=[
+            ast.Name(id=REFS, ctx=ast.Load()),
+            ast.Constant(value=name),
+            *positional,
+            ast.Constant(value=_METHOD_OPS[call.func.attr]),
+            ast.Name(id=name, ctx=ast.Load()),
+        ],
+        keywords=keywords,
+    )
 
     def pick(k: int) -> ast.Subscript:
         return ast.Subscript(value=helper, slice=ast.Constant(value=k), ctx=ast.Load())
@@ -1569,34 +2253,54 @@ def _rewrite_method_site(st: ast.stmt, site: tuple[ast.Subscript, ast.Call], in_
     marker = ast.Name(id=name, ctx=ast.Store())
     if isinstance(st, ast.Assign):
         old = st.targets[0]
-        made = (ast.Assign(targets=[old], value=pick(1)) if in_loop else ast.Assign(
-            targets=[ast.Tuple(elts=[marker, old], ctx=ast.Store())], value=helper))
+        made = (
+            ast.Assign(targets=[old], value=pick(1))
+            if in_loop
+            else ast.Assign(
+                targets=[ast.Tuple(elts=[marker, old], ctx=ast.Store())], value=helper
+            )
+        )
     else:
-        made = ast.Expr(value=helper) if in_loop else ast.Assign(targets=[marker], value=pick(0))
+        made = (
+            ast.Expr(value=helper)
+            if in_loop
+            else ast.Assign(targets=[marker], value=pick(0))
+        )
     return [ast.copy_location(made, st)]
 
 
 def _is_break_if(st: ast.stmt) -> bool:
     """``if cond: break`` exactly: no ``else``, the ``break`` its whole body."""
-    return (isinstance(st, ast.If) and not st.orelse and len(st.body) == 1
-            and isinstance(st.body[0], ast.Break))
+    return (
+        isinstance(st, ast.If)
+        and not st.orelse
+        and len(st.body) == 1
+        and isinstance(st.body[0], ast.Break)
+    )
 
 
 def _is_exit(st: ast.stmt) -> bool:
     """A loop exit: ``if cond: break``, or ``if cond: S; break`` with no ``else``."""
-    return (isinstance(st, ast.If) and not st.orelse and bool(st.body)
-            and isinstance(st.body[-1], ast.Break))
+    return (
+        isinstance(st, ast.If)
+        and not st.orelse
+        and bool(st.body)
+        and isinstance(st.body[-1], ast.Break)
+    )
 
 
 def _check_exit_block(st: ast.If, filename: str) -> None:
     """``S`` of ``if cond: S; break``: plain assignments only."""
     for x in st.body[:-1]:
         if not isinstance(x, (ast.Assign, ast.AugAssign, ast.AnnAssign)):
-            raise _err(x, filename,
-                       "`if cond: S; break` takes only assignments in S (names, "
-                       "scalars or vectors, augmented assignment included) — no "
-                       "nested `if` or `for`, no sink call or other statement; "
-                       "assign the value and use it after the loop")
+            raise _err(
+                x,
+                filename,
+                "`if cond: S; break` takes only assignments in S (names, "
+                "scalars or vectors, augmented assignment included) — no "
+                "nested `if` or `for`, no sink call or other statement; "
+                "assign the value and use it after the loop",
+            )
 
 
 def _lower_break_blocks(stmts: list[ast.stmt], count: list[int]) -> list[ast.stmt]:
@@ -1613,11 +2317,16 @@ def _lower_break_blocks(stmts: list[ast.stmt], count: list[int]) -> list[ast.stm
             name = f"{PREFIX}brk{count[0]}"
             count[0] += 1
             snap = lambda: ast.Name(id=name, ctx=ast.Load())  # noqa: E731
-            out += [ast.copy_location(x, st) for x in (
-                ast.Assign(targets=[ast.Name(id=name, ctx=ast.Store())],
-                           value=st.test),
-                ast.If(test=snap(), body=st.body[:-1], orelse=[]),
-                ast.If(test=snap(), body=[st.body[-1]], orelse=[]))]
+            out += [
+                ast.copy_location(x, st)
+                for x in (
+                    ast.Assign(
+                        targets=[ast.Name(id=name, ctx=ast.Store())], value=st.test
+                    ),
+                    ast.If(test=snap(), body=st.body[:-1], orelse=[]),
+                    ast.If(test=snap(), body=[st.body[-1]], orelse=[]),
+                )
+            ]
         else:
             out.append(st)
     return out
@@ -1639,26 +2348,36 @@ def _check_expr(expr: ast.expr, filename: str) -> None:
     for n in ast.walk(expr):
         banned = _BANNED_EXPR.get(type(n))
         if banned is not None:
-            advice = (_COMPREHENSION_ADVICE
-                      if isinstance(n, _COMPREHENSION_NODES) else "")
-            raise _err(n, filename,
-                       f"{banned} is not a HAWK body form{advice}")
+            advice = (
+                _COMPREHENSION_ADVICE if isinstance(n, _COMPREHENSION_NODES) else ""
+            )
+            raise _err(n, filename, f"{banned} is not a HAWK body form{advice}")
         if isinstance(n, ast.Compare):
             if len(n.ops) != 1:
-                raise _err(n, filename, "a chained comparison is not a HAWK body form; `x >= 0 & x <= 3` parses as the chain "
-                                        "`x >= (0 & x) <= 3`, so parenthesise each comparison around & and |: `(x >= 0) & (x <= 3)`")
+                raise _err(
+                    n,
+                    filename,
+                    "a chained comparison is not a HAWK body form; `x >= 0 & x <= 3` parses as the chain "
+                    "`x >= (0 & x) <= 3`, so parenthesise each comparison around & and |: `(x >= 0) & (x <= 3)`",
+                )
             if isinstance(n.ops[0], (ast.Is, ast.IsNot, ast.In, ast.NotIn)):
-                raise _err(n, filename,
-                           "identity / membership (`is`, `in`) is not a HAWK body form")
+                raise _err(
+                    n,
+                    filename,
+                    "identity / membership (`is`, `in`) is not a HAWK body form",
+                )
         if isinstance(n, ast.Name) and n.id.startswith(PREFIX):
             raise _err(n, filename, f"the name prefix {PREFIX!r} is reserved")
 
 
 def _named_call(f: ast.AST, name: str) -> bool:
     """``f`` is ``name`` or ``hawk.name``."""
-    return ((isinstance(f, ast.Name) and f.id == name)
-            or (isinstance(f, ast.Attribute) and f.attr == name
-                and isinstance(f.value, ast.Name) and f.value.id == "hawk"))
+    return (isinstance(f, ast.Name) and f.id == name) or (
+        isinstance(f, ast.Attribute)
+        and f.attr == name
+        and isinstance(f.value, ast.Name)
+        and f.value.id == "hawk"
+    )
 
 
 def _view_target(t: ast.AST) -> ast.Subscript | None:
@@ -1684,7 +2403,8 @@ def _stored(t: ast.AST):
 
 def _check_targets(st: ast.stmt, filename: str) -> None:
     targets = getattr(st, "targets", None) or (
-        [st.target] if hasattr(st, "target") else [])
+        [st.target] if hasattr(st, "target") else []
+    )
     for t in targets:
         if _view_target(t) is not None:
             continue
@@ -1692,8 +2412,7 @@ def _check_targets(st: ast.stmt, filename: str) -> None:
             if isinstance(n, ast.Attribute):
                 raise _err(n, filename, "an attribute store is not a HAWK body form")
             if isinstance(n, ast.Name) and n.id.startswith(PREFIX):
-                raise _err(n, filename,
-                           f"the name prefix {PREFIX!r} is reserved")
+                raise _err(n, filename, f"the name prefix {PREFIX!r} is reserved")
 
 
 def _check_range(st: ast.For, filename: str) -> None:
@@ -1703,20 +2422,33 @@ def _check_range(st: ast.For, filename: str) -> None:
     :func:`bounded_range` — the AST can't tell a factory-local bound from a
     traced one."""
     call = st.iter
-    ok = (isinstance(call, ast.Call) and isinstance(call.func, ast.Name)
-          and call.func.id == "range" and call.args and len(call.args) <= 3
-          and all(k.arg == "max" for k in call.keywords) and len(call.keywords) <= 1)
+    ok = (
+        isinstance(call, ast.Call)
+        and isinstance(call.func, ast.Name)
+        and call.func.id == "range"
+        and call.args
+        and len(call.args) <= 3
+        and all(k.arg == "max" for k in call.keywords)
+        and len(call.keywords) <= 1
+    )
     if not ok or not isinstance(st.target, ast.Name):
-        raise _err(st, filename,
-                   "a `for` must be bounded by a `range(...)` over a single name — "
-                   "the trip count is a compile-time extent, not a runtime value "
-                   "")
+        raise _err(
+            st,
+            filename,
+            "a `for` must be bounded by a `range(...)` over a single name — "
+            "the trip count is a compile-time extent, not a runtime value "
+            "",
+        )
 
 
 def _is_sink_call(st: ast.Expr, sinks: frozenset[str]) -> bool:
     call = st.value
-    return (isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)
-            and isinstance(call.func.value, ast.Name) and call.func.value.id in sinks)
+    return (
+        isinstance(call, ast.Call)
+        and isinstance(call.func, ast.Attribute)
+        and isinstance(call.func.value, ast.Name)
+        and call.func.value.id in sinks
+    )
 
 
 # --------------------------------------------------------------------------
@@ -1732,8 +2464,9 @@ def _mutable_name(name: str) -> str:
     return f"{MUT_PREFIX}{name}"
 
 
-def _check_no_prior_attr(stmts: list[ast.stmt], filename: str,
-                         own_column: frozenset[str]) -> None:
+def _check_no_prior_attr(
+    stmts: list[ast.stmt], filename: str, own_column: frozenset[str]
+) -> None:
     """A literal ``x.prior`` on a Mutable/Terminated/WideOut own-column name
     is no longer a HAWK form — the plane's bare name is an ordinary local,
     and a read before its first store is the launch-start value
@@ -1743,18 +2476,28 @@ def _check_no_prior_attr(stmts: list[ast.stmt], filename: str,
     is not this rule's concern."""
     for st in stmts:
         for n in ast.walk(st):
-            if (isinstance(n, ast.Attribute) and n.attr == "prior"
-                    and isinstance(n.value, ast.Name) and n.value.id in own_column):
-                raise _err(n, filename,
-                           "`.prior` is no longer a HAWK form — "
-                           f"{own_column_rewrite_advice(n.value.id)}")
+            if (
+                isinstance(n, ast.Attribute)
+                and n.attr == "prior"
+                and isinstance(n.value, ast.Name)
+                and n.value.id in own_column
+            ):
+                raise _err(
+                    n,
+                    filename,
+                    "`.prior` is no longer a HAWK form — "
+                    f"{own_column_rewrite_advice(n.value.id)}",
+                )
 
 
-def _rewrite_mutable_stores(stmts: list[ast.stmt], sinks: frozenset[str],
-                            mutables: frozenset[str],
-                            finishes: frozenset[str] = frozenset(),
-                            filename: str = "<kernel>", kernel: str = "?"
-                            ) -> tuple[list[ast.stmt], list[str]]:
+def _rewrite_mutable_stores(
+    stmts: list[ast.stmt],
+    sinks: frozenset[str],
+    mutables: frozenset[str],
+    finishes: frozenset[str] = frozenset(),
+    filename: str = "<kernel>",
+    kernel: str = "?",
+) -> tuple[list[ast.stmt], list[str]]:
     """Every plain-variable commit in the body, rewritten so the ``if``/
     ``for`` pass downstream sees exactly the shape it already knows how to
     merge or carry — the SAME ``__hawk_m_x`` + ``x.write(...)`` machinery as
@@ -1811,33 +2554,45 @@ def _rewrite_mutable_stores(stmts: list[ast.stmt], sinks: frozenset[str],
                     _finish_store(node, t.id, self.loops, finished, filename, kernel)
                     if t.id not in written:
                         written.append(t.id)
-                    node.targets = [ast.copy_location(
-                        ast.Name(id=_mutable_name(t.id), ctx=ast.Store()), t)]
-                return node          # a mutable/WideOut/ordinary local: untouched
-                                     # here, bulk-renamed below if it is own-column
+                    node.targets = [
+                        ast.copy_location(
+                            ast.Name(id=_mutable_name(t.id), ctx=ast.Store()), t
+                        )
+                    ]
+                return node  # a mutable/WideOut/ordinary local: untouched
+                # here, bulk-renamed below if it is own-column
             if not isinstance(t, ast.Subscript) or not isinstance(t.value, ast.Name):
                 return node
             name = t.value.id
-            whole = (isinstance(t.slice, ast.Constant) and t.slice.value is Ellipsis)
+            whole = isinstance(t.slice, ast.Constant) and t.slice.value is Ellipsis
             if whole and name in own_column:
-                raise _err(node, filename,
-                           f"kernel {kernel!r}: `{name}[...] = …` is no longer a "
-                           f"HAWK form — {own_column_rewrite_advice(name)}")
+                raise _err(
+                    node,
+                    filename,
+                    f"kernel {kernel!r}: `{name}[...] = …` is no longer a "
+                    f"HAWK form — {own_column_rewrite_advice(name)}",
+                )
             if name in finishes:
-                raise _err(node, filename,
-                           f"kernel {kernel!r}: a mask is finished whole — write "
-                           f"`{name} = cond`")
+                raise _err(
+                    node,
+                    filename,
+                    f"kernel {kernel!r}: a mask is finished whole — write "
+                    f"`{name} = cond`",
+                )
             if name in mutables:
                 return _component_store(node, t, node.value)
             if name in sinks:
-                return node          # a by-key store: its own protocol
+                return node  # a by-key store: its own protocol
             if whole:
-                raise _err(node, filename,
-                           f"kernel {kernel!r}: `{name}[...] = …` commits "
-                           "a plane the kernel did not declare — a plane is "
-                           "written through its own parameter (a Mutable, or a "
-                           "declared `Terminated` mask finished with "
-                           f"`{name} = cond`)")
+                raise _err(
+                    node,
+                    filename,
+                    f"kernel {kernel!r}: `{name}[...] = …` commits "
+                    "a plane the kernel did not declare — a plane is "
+                    "written through its own parameter (a Mutable, or a "
+                    "declared `Terminated` mask finished with "
+                    f"`{name} = cond`)",
+                )
             # `v[k] = e`: a REBINDING (see `set_component`), rewritten here
             # because both subscript stores must become name assignments
             # before the loop rewrite decides which names a `for` carries.
@@ -1858,29 +2613,43 @@ def _rewrite_mutable_stores(stmts: list[ast.stmt], sinks: frozenset[str],
             if not isinstance(t, ast.Subscript) or not isinstance(t.value, ast.Name):
                 return node
             name = t.value.id
-            whole = (isinstance(t.slice, ast.Constant) and t.slice.value is Ellipsis)
+            whole = isinstance(t.slice, ast.Constant) and t.slice.value is Ellipsis
             if whole and name in own_column:
-                raise _err(node, filename,
-                           f"kernel {kernel!r}: `{name}[...] = …` is no longer a "
-                           f"HAWK form — {own_column_rewrite_advice(name)}")
+                raise _err(
+                    node,
+                    filename,
+                    f"kernel {kernel!r}: `{name}[...] = …` is no longer a "
+                    f"HAWK form — {own_column_rewrite_advice(name)}",
+                )
             if name in finishes:
-                raise _err(node, filename,
-                           f"kernel {kernel!r}: the mask {name!r} is finished "
-                           f"with `{name} = cond`, never an augmented assignment")
+                raise _err(
+                    node,
+                    filename,
+                    f"kernel {kernel!r}: the mask {name!r} is finished "
+                    f"with `{name} = cond`, never an augmented assignment",
+                )
             if name in mutables or name in sinks:
-                return node                      # a plane's own commit protocol
-            read = ast.copy_location(ast.Subscript(
-                value=ast.Name(id=name, ctx=ast.Load()), slice=t.slice,
-                ctx=ast.Load()), t)
+                return node  # a plane's own commit protocol
+            read = ast.copy_location(
+                ast.Subscript(
+                    value=ast.Name(id=name, ctx=ast.Load()),
+                    slice=t.slice,
+                    ctx=ast.Load(),
+                ),
+                t,
+            )
             combined = ast.copy_location(
-                ast.BinOp(left=read, op=node.op, right=node.value), node)
+                ast.BinOp(left=read, op=node.op, right=node.value), node
+            )
             return _component_store(node, t, combined)
 
     out = [_T().visit(st) for st in stmts]
     present = sorted(m for m in mutables if _mentions(out, m))
     seeds: list[ast.stmt] = []
     for name in present:
-        if _needs_prior(out, name) and not _needs_prior(_drop_scatter_marks(out, name), name):
+        if _needs_prior(out, name) and not _needs_prior(
+            _drop_scatter_marks(out, name), name
+        ):
             # read only as a store by key's marker: no start value (a WideOut has none)
             seeds.append(_assign(_mutable_name(name), ast.Constant(value=None)))
         elif _needs_prior(out, name):
@@ -1888,14 +2657,31 @@ def _rewrite_mutable_stores(stmts: list[ast.stmt], sinks: frozenset[str],
             if spec is not None:
                 # the body may store every element before it reads one: decided
                 # at trace time against the plane's width (hawk.trace.cover)
-                seeds.append(_assign(_mutable_name(name), ast.Call(
-                    func=ast.Attribute(value=ast.Name(id=name, ctx=ast.Load()),
-                                       attr="zero_cover", ctx=ast.Load()),
-                    args=[spec], keywords=[])))
+                seeds.append(
+                    _assign(
+                        _mutable_name(name),
+                        ast.Call(
+                            func=ast.Attribute(
+                                value=ast.Name(id=name, ctx=ast.Load()),
+                                attr="zero_cover",
+                                ctx=ast.Load(),
+                            ),
+                            args=[spec],
+                            keywords=[],
+                        ),
+                    )
+                )
             else:
-                seeds.append(_assign(_mutable_name(name), ast.Attribute(
-                    value=ast.Name(id=name, ctx=ast.Load()), attr="prior",
-                    ctx=ast.Load())))
+                seeds.append(
+                    _assign(
+                        _mutable_name(name),
+                        ast.Attribute(
+                            value=ast.Name(id=name, ctx=ast.Load()),
+                            attr="prior",
+                            ctx=ast.Load(),
+                        ),
+                    )
+                )
         if _is_stored(out, name) and name not in written:
             written.append(name)
     if present:
@@ -1906,27 +2692,37 @@ def _rewrite_mutable_stores(stmts: list[ast.stmt], sinks: frozenset[str],
 
 def _mentions(stmts: list[ast.stmt], name: str) -> bool:
     """Whether ``name`` is referenced anywhere (read or write) in ``stmts``."""
-    return any(isinstance(n, ast.Name) and n.id == name
-              for st in stmts for n in ast.walk(st))
+    return any(
+        isinstance(n, ast.Name) and n.id == name for st in stmts for n in ast.walk(st)
+    )
 
 
 def _is_stored(stmts: list[ast.stmt], name: str) -> bool:
     """Whether ``name`` is EVER a bare-Name store target in ``stmts``."""
-    return any(isinstance(n, ast.Name) and n.id == name and isinstance(n.ctx, ast.Store)
-              for st in stmts for n in ast.walk(st))
+    return any(
+        isinstance(n, ast.Name) and n.id == name and isinstance(n.ctx, ast.Store)
+        for st in stmts
+        for n in ast.walk(st)
+    )
 
 
 def _drop_scatter_marks(stmts: list[ast.stmt], name: str) -> list[ast.stmt]:
     """A copy of ``stmts`` with the ``name`` that :func:`_rewrite_view_stores` passes
     to each store by key as its marker replaced by ``None``: that argument is not a
     read of the plane's value."""
+
     class _Drop(ast.NodeTransformer):
         def visit_Call(self, node: ast.Call) -> ast.Call:
             self.generic_visit(node)
-            if (isinstance(node.func, ast.Name) and node.func.id == SCATTER_HELPER
-                    and isinstance(node.args[-1], ast.Name) and node.args[-1].id == name):
+            if (
+                isinstance(node.func, ast.Name)
+                and node.func.id == SCATTER_HELPER
+                and isinstance(node.args[-1], ast.Name)
+                and node.args[-1].id == name
+            ):
                 node.args[-1] = ast.Constant(value=None)
             return node
+
     return [_Drop().visit(copy.deepcopy(st)) for st in stmts]
 
 
@@ -1950,10 +2746,16 @@ def _cover_spec(stmts: list[ast.stmt], name: str) -> ast.expr | None:
     variables in scope, evaluated at trace time in the kernel's own namespace
     (see the module for the node shapes); a construct the analysis does not
     model becomes ``("opaque",)``, which it reports as unprovable."""
-    if not any(isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
-               and n.func.id == SETITEM_HELPER and n.args
-               and isinstance(n.args[0], ast.Name) and n.args[0].id == name
-               for st in stmts for n in ast.walk(st)):
+    if not any(
+        isinstance(n, ast.Call)
+        and isinstance(n.func, ast.Name)
+        and n.func.id == SETITEM_HELPER
+        and n.args
+        and isinstance(n.args[0], ast.Name)
+        and n.args[0].id == name
+        for st in stmts
+        for n in ast.walk(st)
+    ):
         return None
     return _spec_seq(stmts, name, ())
 
@@ -1974,34 +2776,56 @@ def _spec_fn(expr: ast.expr, scope: tuple) -> ast.expr:
     """``(lambda <scope>: expr, scope)`` — the expression evaluated against the
     loop variables of ``scope``."""
     lam = ast.Lambda(
-        args=ast.arguments(posonlyargs=[], args=[ast.arg(arg=v) for v in scope],
-                           kwonlyargs=[], kw_defaults=[], defaults=[]),
-        body=copy.deepcopy(expr))
+        args=ast.arguments(
+            posonlyargs=[],
+            args=[ast.arg(arg=v) for v in scope],
+            kwonlyargs=[],
+            kw_defaults=[],
+            defaults=[],
+        ),
+        body=copy.deepcopy(expr),
+    )
     return _spec_tuple(lam, _spec_tuple(*[_spec_const(v) for v in scope]))
 
 
 def _is_setitem(st: ast.stmt, name: str) -> bool:
-    return (isinstance(st, ast.Assign) and len(st.targets) == 1
-            and isinstance(st.targets[0], ast.Name) and st.targets[0].id == name
-            and isinstance(st.value, ast.Call)
-            and isinstance(st.value.func, ast.Name)
-            and st.value.func.id == SETITEM_HELPER and len(st.value.args) >= 3
-            and isinstance(st.value.args[0], ast.Name) and st.value.args[0].id == name)
+    return (
+        isinstance(st, ast.Assign)
+        and len(st.targets) == 1
+        and isinstance(st.targets[0], ast.Name)
+        and st.targets[0].id == name
+        and isinstance(st.value, ast.Call)
+        and isinstance(st.value.func, ast.Name)
+        and st.value.func.id == SETITEM_HELPER
+        and len(st.value.args) >= 3
+        and isinstance(st.value.args[0], ast.Name)
+        and st.value.args[0].id == name
+    )
 
 
 def _reads_in(node: ast.AST, name: str, scope: tuple, out: list) -> bool:
     """Append the read specs of ``name`` under ``node`` to ``out``; ``False`` when
     an index mentions ``name`` itself (not modelled)."""
-    if isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name) \
-            and node.value.id == name and isinstance(node.ctx, ast.Load):
+    if (
+        isinstance(node, ast.Subscript)
+        and isinstance(node.value, ast.Name)
+        and node.value.id == name
+        and isinstance(node.ctx, ast.Load)
+    ):
         if _mentions([ast.Expr(value=node.slice)], name):
             return False
         out.append(_spec_fn(node.slice, scope))
         return True
-    if isinstance(node, ast.Name) and node.id == name and isinstance(node.ctx, ast.Load):
+    if (
+        isinstance(node, ast.Name)
+        and node.id == name
+        and isinstance(node.ctx, ast.Load)
+    ):
         out.append(ast.Constant(value=None))
         return True
-    return all(_reads_in(child, name, scope, out) for child in ast.iter_child_nodes(node))
+    return all(
+        _reads_in(child, name, scope, out) for child in ast.iter_child_nodes(node)
+    )
 
 
 def _rebinds(loop: ast.For, names: set) -> bool:
@@ -2010,8 +2834,11 @@ def _rebinds(loop: ast.For, names: set) -> bool:
     ``for i in range(2): i = 0; out[i] = ...`` stores ``out[0]`` twice."""
     for stmt in loop.body:
         for n in ast.walk(stmt):
-            if isinstance(n, ast.Name) and isinstance(n.ctx, (ast.Store, ast.Del)) \
-                    and n.id in names:
+            if (
+                isinstance(n, ast.Name)
+                and isinstance(n.ctx, (ast.Store, ast.Del))
+                and n.id in names
+            ):
                 return True
     return False
 
@@ -2022,11 +2849,20 @@ def _spec_stmt(st: ast.stmt, name: str, scope: tuple) -> ast.expr | None:
     opaque = _spec_tuple(_spec_const("opaque"))
     if isinstance(st, ast.For):
         it = st.iter
-        if not (isinstance(st.target, ast.Name) and not st.orelse
-                and isinstance(it, ast.Call) and isinstance(it.func, ast.Name)
-                and it.func.id == "range" and not it.keywords and 1 <= len(it.args) <= 3
-                and not any(isinstance(n, (ast.Break, ast.Continue, ast.Return))
-                            for b in st.body for n in ast.walk(b))):
+        if not (
+            isinstance(st.target, ast.Name)
+            and not st.orelse
+            and isinstance(it, ast.Call)
+            and isinstance(it.func, ast.Name)
+            and it.func.id == "range"
+            and not it.keywords
+            and 1 <= len(it.args) <= 3
+            and not any(
+                isinstance(n, (ast.Break, ast.Continue, ast.Return))
+                for b in st.body
+                for n in ast.walk(b)
+            )
+        ):
             return opaque
         var = st.target.id
         if _rebinds(st, set(scope) | {var}):
@@ -2034,37 +2870,62 @@ def _spec_stmt(st: ast.stmt, name: str, scope: tuple) -> ast.expr | None:
             # index the analysis would compute is not the one the trace sees
             return opaque
         args = _spec_fn(ast.Tuple(elts=list(it.args), ctx=ast.Load()), scope)
-        return _spec_tuple(_spec_const("for"), _spec_const(var), args,
-                           _spec_seq(st.body, name, scope + (var,)))
+        return _spec_tuple(
+            _spec_const("for"),
+            _spec_const(var),
+            args,
+            _spec_seq(st.body, name, scope + (var,)),
+        )
     if isinstance(st, ast.If):
         reads: list = []
         if not _reads_in(st.test, name, scope, reads):
             return opaque
-        return _spec_tuple(_spec_const("seq"), _spec_list([
-            _spec_tuple(_spec_const("stmt"), _spec_list(reads), ast.Constant(value=None)),
-            _spec_tuple(_spec_const("if"), _spec_seq(st.body, name, scope),
-                        _spec_seq(st.orelse, name, scope))]))
+        return _spec_tuple(
+            _spec_const("seq"),
+            _spec_list(
+                [
+                    _spec_tuple(
+                        _spec_const("stmt"), _spec_list(reads), ast.Constant(value=None)
+                    ),
+                    _spec_tuple(
+                        _spec_const("if"),
+                        _spec_seq(st.body, name, scope),
+                        _spec_seq(st.orelse, name, scope),
+                    ),
+                ]
+            ),
+        )
     reads = []
     if _is_setitem(st, name):
         call = st.value
-        if not (_reads_in(call.args[1], name, scope, reads)
-                and _reads_in(call.args[2], name, scope, reads)):
+        if not (
+            _reads_in(call.args[1], name, scope, reads)
+            and _reads_in(call.args[2], name, scope, reads)
+        ):
             return opaque
         if _mentions([ast.Expr(value=call.args[1])], name):
             return opaque
-        return _spec_tuple(_spec_const("stmt"), _spec_list(reads),
-                           _spec_fn(call.args[1], scope))
-    if isinstance(st, ast.Assign) and len(st.targets) == 1 \
-            and isinstance(st.targets[0], ast.Name) and st.targets[0].id == name:
+        return _spec_tuple(
+            _spec_const("stmt"), _spec_list(reads), _spec_fn(call.args[1], scope)
+        )
+    if (
+        isinstance(st, ast.Assign)
+        and len(st.targets) == 1
+        and isinstance(st.targets[0], ast.Name)
+        and st.targets[0].id == name
+    ):
         if not _reads_in(st.value, name, scope, reads):
             return opaque
         return _spec_tuple(_spec_const("stmt"), _spec_list(reads), _spec_const("all"))
     if isinstance(st, (ast.Assign, ast.Expr)) and not any(
-            isinstance(n, ast.Name) and n.id == name and isinstance(n.ctx, ast.Store)
-            for n in ast.walk(st)):
+        isinstance(n, ast.Name) and n.id == name and isinstance(n.ctx, ast.Store)
+        for n in ast.walk(st)
+    ):
         if not _reads_in(st, name, scope, reads):
             return opaque
-        return _spec_tuple(_spec_const("stmt"), _spec_list(reads), ast.Constant(value=None))
+        return _spec_tuple(
+            _spec_const("stmt"), _spec_list(reads), ast.Constant(value=None)
+        )
     return opaque
 
 
@@ -2074,8 +2935,10 @@ def _spec_seq(stmts: list, name: str, scope: tuple) -> ast.expr:
 
 
 def _mentions_as(node: ast.AST, name: str, ctx: type) -> bool:
-    return any(isinstance(n, ast.Name) and n.id == name and isinstance(n.ctx, ctx)
-               for n in ast.walk(node))
+    return any(
+        isinstance(n, ast.Name) and n.id == name and isinstance(n.ctx, ctx)
+        for n in ast.walk(node)
+    )
 
 
 def _first_access(stmts: list[ast.stmt], name: str) -> str | None:
@@ -2092,7 +2955,9 @@ def _first_access(stmts: list[ast.stmt], name: str) -> str | None:
                 return "write"
             continue
         if isinstance(st, ast.With) and _is_group_scope(st):
-            found = _first_access(st.body, name)        # straight-line, run like the statements around it
+            found = _first_access(
+                st.body, name
+            )  # straight-line, run like the statements around it
             if found is not None:
                 return found
             continue
@@ -2100,8 +2965,11 @@ def _first_access(stmts: list[ast.stmt], name: str) -> str | None:
             if any(isinstance(n, ast.Name) and n.id == name for n in ast.walk(st)):
                 return "read"
             continue
-        if isinstance(st, ast.AugAssign) and isinstance(st.target, ast.Name)\
-                and st.target.id == name:
+        if (
+            isinstance(st, ast.AugAssign)
+            and isinstance(st.target, ast.Name)
+            and st.target.id == name
+        ):
             return "read"
         if _mentions_as(st, name, ast.Load):
             return "read"
@@ -2121,70 +2989,118 @@ class _RenameOwnColumn(ast.NodeTransformer):
     def visit_Name(self, node: ast.Name) -> ast.Name:
         if node.id in self.names:
             return ast.copy_location(
-                ast.Name(id=_mutable_name(node.id), ctx=node.ctx), node)
+                ast.Name(id=_mutable_name(node.id), ctx=node.ctx), node
+            )
         return node
 
 
-def _finish_store(node: ast.Assign, name: str, loops: int,
-                  finished: list[str], filename: str, kernel: str) -> None:
+def _finish_store(
+    node: ast.Assign,
+    name: str,
+    loops: int,
+    finished: list[str],
+    filename: str,
+    kernel: str,
+) -> None:
     """The static refusals of one ``mask = cond`` finish statement."""
     if isinstance(node.value, ast.Constant) and isinstance(node.value.value, bool):
-        raise _err(node, filename,
-                   f"kernel {kernel!r}: the mask {name!r} is finished with the "
-                   f"Python literal {node.value.value!r}; `= True` is 'always "
-                   "finish' — spell the condition (`= t >= t_final`) — and "
-                   "`= False` is a no-op that reads as a bug")
+        raise _err(
+            node,
+            filename,
+            f"kernel {kernel!r}: the mask {name!r} is finished with the "
+            f"Python literal {node.value.value!r}; `= True` is 'always "
+            "finish' — spell the condition (`= t >= t_final`) — and "
+            "`= False` is a no-op that reads as a bug",
+        )
     if name in finished:
-        raise _err(node, filename,
-                   f"kernel {kernel!r}: the mask {name!r} is finished twice; a "
-                   f"mask takes exactly ONE `{name} = cond` statement — "
-                   "combine the conditions with lor(...)")
+        raise _err(
+            node,
+            filename,
+            f"kernel {kernel!r}: the mask {name!r} is finished twice; a "
+            f"mask takes exactly ONE `{name} = cond` statement — "
+            "combine the conditions with lor(...)",
+        )
     if loops:
-        raise _err(node, filename,
-                   f"kernel {kernel!r}: the mask {name!r} is finished inside a "
-                   "`for`; the body is traced ONCE against a symbolic index — "
-                   "compute the condition in the loop and finish once after it")
+        raise _err(
+            node,
+            filename,
+            f"kernel {kernel!r}: the mask {name!r} is finished inside a "
+            "`for`; the body is traced ONCE against a symbolic index — "
+            "compute the condition in the loop and finish once after it",
+        )
     finished.append(name)
 
 
-def _component_store(node: ast.stmt, target: ast.Subscript,
-                     value: ast.expr) -> ast.stmt:
+def _component_store(
+    node: ast.stmt, target: ast.Subscript, value: ast.expr
+) -> ast.stmt:
     """``v[k] = value`` as the REBINDING the IR needs (see :func:`set_component`):
     ``v = __hawk_setitem__(v, k, value, "v")``."""
     name = target.value.id
-    return ast.copy_location(ast.Assign(
-        targets=[ast.Name(id=name, ctx=ast.Store())],
-        value=ast.Call(
-            func=ast.Name(id=SETITEM_HELPER, ctx=ast.Load()),
-            args=[ast.Name(id=name, ctx=ast.Load()), target.slice, value,
-                  ast.Constant(value=name)],
-            keywords=[])), node)
+    return ast.copy_location(
+        ast.Assign(
+            targets=[ast.Name(id=name, ctx=ast.Store())],
+            value=ast.Call(
+                func=ast.Name(id=SETITEM_HELPER, ctx=ast.Load()),
+                args=[
+                    ast.Name(id=name, ctx=ast.Load()),
+                    target.slice,
+                    value,
+                    ast.Constant(value=name),
+                ],
+                keywords=[],
+            ),
+        ),
+        node,
+    )
 
 
-def _commits_through_aliases(body: list[ast.stmt], unwritten: list[str]) -> list[ast.stmt]:
+def _commits_through_aliases(
+    body: list[ast.stmt], unwritten: list[str]
+) -> list[ast.stmt]:
     """``body`` with each Mutable it reads first and never stores by its own name committed at the end when a store
     through another name of its value changed it: its start value is kept beside it, and the commit runs only when
     the value is no longer that object, so a body without such a store commits nothing more."""
     out = list(body)
     for name in unwritten:
         shadow, start = _mutable_name(name), f"{PREFIX}start_{name}"
-        at = next((k for k, st in enumerate(out) if isinstance(st, ast.Assign) and len(st.targets) == 1
-                   and isinstance(st.targets[0], ast.Name) and st.targets[0].id == shadow
-                   and isinstance(st.value, ast.Attribute) and st.value.attr == "prior"), None)
+        at = next(
+            (
+                k
+                for k, st in enumerate(out)
+                if isinstance(st, ast.Assign)
+                and len(st.targets) == 1
+                and isinstance(st.targets[0], ast.Name)
+                and st.targets[0].id == shadow
+                and isinstance(st.value, ast.Attribute)
+                and st.value.attr == "prior"
+            ),
+            None,
+        )
         if at is None:
             continue
         out.insert(at + 1, _assign(start, ast.Name(id=shadow, ctx=ast.Load())))
-        changed = ast.Compare(left=ast.Name(id=shadow, ctx=ast.Load()), ops=[ast.IsNot()],
-                              comparators=[ast.Name(id=start, ctx=ast.Load())])
-        out.append(ast.fix_missing_locations(ast.If(test=changed, body=[_commit(name)], orelse=[])))
+        changed = ast.Compare(
+            left=ast.Name(id=shadow, ctx=ast.Load()),
+            ops=[ast.IsNot()],
+            comparators=[ast.Name(id=start, ctx=ast.Load())],
+        )
+        out.append(
+            ast.fix_missing_locations(
+                ast.If(test=changed, body=[_commit(name)], orelse=[])
+            )
+        )
     return out
 
 
 def _commit(name: str) -> ast.stmt:
-    call = ast.Call(func=ast.Attribute(value=ast.Name(id=name, ctx=ast.Load()),
-                                       attr="write", ctx=ast.Load()),
-                    args=[ast.Name(id=_mutable_name(name), ctx=ast.Load())],
-                    keywords=[])
+    call = ast.Call(
+        func=ast.Attribute(
+            value=ast.Name(id=name, ctx=ast.Load()), attr="write", ctx=ast.Load()
+        ),
+        args=[ast.Name(id=_mutable_name(name), ctx=ast.Load())],
+        keywords=[],
+    )
     return ast.Expr(value=call)
 
 
@@ -2199,10 +3115,14 @@ class _MaxMin(ast.NodeTransformer):
     with arguments, outside a ``with`` header, reaches :func:`hawk.trace.helpers.method`."""
 
     def __init__(self, local: set[str]) -> None:
-        self.local = local                     # the body's own names: only these can be rebound by a write-back
-        self.backs: list[str] | None = None   # the plain-name arguments of the statement being visited
+        self.local = (
+            local  # the body's own names: only these can be rebound by a write-back
+        )
+        self.backs: list[str] | None = (
+            None  # the plain-name arguments of the statement being visited
+        )
         self.count = 0
-        self.header = False                    # visiting a `with` header, whose calls stay as written
+        self.header = False  # visiting a `with` header, whose calls stay as written
 
     def block(self, stmts: list[ast.stmt]) -> list[ast.stmt]:
         out: list[ast.stmt] = []
@@ -2238,7 +3158,9 @@ class _MaxMin(ast.NodeTransformer):
         return node
 
     def visit_With(self, node: ast.With) -> ast.stmt:
-        self.header = True             # a `with` header is a scope form (`hawk.group(...)`), read as written
+        self.header = (
+            True  # a `with` header is a scope form (`hawk.group(...)`), read as written
+        )
         node.items = [self.visit(item) for item in node.items]
         self.header = False
         node.body = self.block(node.body)
@@ -2247,40 +3169,78 @@ class _MaxMin(ast.NodeTransformer):
     def visit_Call(self, node: ast.Call) -> ast.AST:
         self.generic_visit(node)
         if isinstance(node.func, ast.Name) and node.func.id in ("max", "min"):
-            return ast.copy_location(ast.Call(
-                func=ast.Name(id=MAXMIN_HELPER, ctx=ast.Load()),
-                args=[ast.Constant(value=node.func.id), *node.args],
-                keywords=node.keywords), node)
-        if (isinstance(node.func, ast.Name) and not hasattr(builtins, node.func.id)
-                and not node.func.id.startswith("__hawk")):
-            return ast.copy_location(ast.Call(
-                func=ast.Name(id=CALL_HELPER, ctx=ast.Load()),
-                args=[node.func, self._names(node), *node.args], keywords=node.keywords), node)
-        if isinstance(node.func, ast.Attribute) and (node.args or node.keywords) and not self.header:
-            return ast.copy_location(ast.Call(
-                func=ast.Name(id=METHOD_HELPER, ctx=ast.Load()), args=[node.func, *node.args],
-                keywords=node.keywords), node)
+            return ast.copy_location(
+                ast.Call(
+                    func=ast.Name(id=MAXMIN_HELPER, ctx=ast.Load()),
+                    args=[ast.Constant(value=node.func.id), *node.args],
+                    keywords=node.keywords,
+                ),
+                node,
+            )
+        if (
+            isinstance(node.func, ast.Name)
+            and not hasattr(builtins, node.func.id)
+            and not node.func.id.startswith("__hawk")
+        ):
+            return ast.copy_location(
+                ast.Call(
+                    func=ast.Name(id=CALL_HELPER, ctx=ast.Load()),
+                    args=[node.func, self._names(node), *node.args],
+                    keywords=node.keywords,
+                ),
+                node,
+            )
+        if (
+            isinstance(node.func, ast.Attribute)
+            and (node.args or node.keywords)
+            and not self.header
+        ):
+            return ast.copy_location(
+                ast.Call(
+                    func=ast.Name(id=METHOD_HELPER, ctx=ast.Load()),
+                    args=[node.func, *node.args],
+                    keywords=node.keywords,
+                ),
+                node,
+            )
         return node
 
     def _names(self, node: ast.Call) -> ast.expr:
         """The text of each argument for :func:`hawk.trace.helpers.call`, positional ones then keyword ones; ``None``
         each where no write-back can follow (an unpacked argument, a name the body does not bind, a ``for`` or
         ``with`` header)."""
-        spread = any(isinstance(a, ast.Starred) for a in node.args) or any(k.arg is None for k in node.keywords)
+        spread = any(isinstance(a, ast.Starred) for a in node.args) or any(
+            k.arg is None for k in node.keywords
+        )
         given = [*node.args, *(k.value for k in node.keywords)]
         texts: list[str | None] = [
-            None if spread or self.backs is None or (isinstance(a, ast.Name) and a.id not in self.local)
-            else ast.unparse(a) for a in given]
+            None
+            if spread
+            or self.backs is None
+            or (isinstance(a, ast.Name) and a.id not in self.local)
+            else ast.unparse(a)
+            for a in given
+        ]
         if self.backs is not None and not spread:
-            self.backs += [a.id for a in given if isinstance(a, ast.Name) and a.id in self.local]
+            self.backs += [
+                a.id for a in given if isinstance(a, ast.Name) and a.id in self.local
+            ]
         return ast.Tuple(elts=[ast.Constant(value=t) for t in texts], ctx=ast.Load())
 
 
 def _back(name: str, at: ast.stmt) -> ast.stmt:
     """``name = __hawk_back__("name", name)``, marked so a lowered ``for`` does not carry the name for it alone."""
-    st = ast.copy_location(_assign(name, ast.Call(
-        func=ast.Name(id=BACK_HELPER, ctx=ast.Load()),
-        args=[ast.Constant(value=name), ast.Name(id=name, ctx=ast.Load())], keywords=[])), at)
+    st = ast.copy_location(
+        _assign(
+            name,
+            ast.Call(
+                func=ast.Name(id=BACK_HELPER, ctx=ast.Load()),
+                args=[ast.Constant(value=name), ast.Name(id=name, ctx=ast.Load())],
+                keywords=[],
+            ),
+        ),
+        at,
+    )
     st.hawk_back = True
     return ast.fix_missing_locations(st)
 
@@ -2290,16 +3250,29 @@ class _Logic(ast.NodeTransformer):
 
     def visit_BoolOp(self, node: ast.BoolOp) -> ast.AST:
         self.generic_visit(node)
-        return ast.copy_location(ast.Call(
-            func=ast.Name(id=LOGIC_HELPER, ctx=ast.Load()),
-            args=[ast.Constant(value="and" if isinstance(node.op, ast.And) else "or"), *node.values],
-            keywords=[]), node)
+        return ast.copy_location(
+            ast.Call(
+                func=ast.Name(id=LOGIC_HELPER, ctx=ast.Load()),
+                args=[
+                    ast.Constant(value="and" if isinstance(node.op, ast.And) else "or"),
+                    *node.values,
+                ],
+                keywords=[],
+            ),
+            node,
+        )
 
     def visit_UnaryOp(self, node: ast.UnaryOp) -> ast.AST:
         self.generic_visit(node)
         if isinstance(node.op, ast.Not):
-            return ast.copy_location(ast.Call(func=ast.Name(id=LOGIC_HELPER, ctx=ast.Load()),
-                                              args=[ast.Constant(value="not"), node.operand], keywords=[]), node)
+            return ast.copy_location(
+                ast.Call(
+                    func=ast.Name(id=LOGIC_HELPER, ctx=ast.Load()),
+                    args=[ast.Constant(value="not"), node.operand],
+                    keywords=[],
+                ),
+                node,
+            )
         return node
 
 
@@ -2325,14 +3298,29 @@ class _Rewriter:
         for at, st in enumerate(stmts):
             if _is_break_if(st):
                 holder, carried = self.open_loops[-1]
-                out.append(ast.copy_location(ast.fix_missing_locations(ast.Expr(
-                    value=ast.Call(func=ast.Attribute(
-                        value=ast.Name(id=holder, ctx=ast.Load()),
-                        attr="finish" if getattr(st, "hawk_finish", False) else "exit",
-                        ctx=ast.Load()),
-                        args=[_IfExp(self).visit(st.test),
-                              ast.Tuple(elts=_loads(carried), ctx=ast.Load())],
-                        keywords=[]))), st))
+                out.append(
+                    ast.copy_location(
+                        ast.fix_missing_locations(
+                            ast.Expr(
+                                value=ast.Call(
+                                    func=ast.Attribute(
+                                        value=ast.Name(id=holder, ctx=ast.Load()),
+                                        attr="finish"
+                                        if getattr(st, "hawk_finish", False)
+                                        else "exit",
+                                        ctx=ast.Load(),
+                                    ),
+                                    args=[
+                                        _IfExp(self).visit(st.test),
+                                        ast.Tuple(elts=_loads(carried), ctx=ast.Load()),
+                                    ],
+                                    keywords=[],
+                                )
+                            )
+                        ),
+                        st,
+                    )
+                )
             elif isinstance(st, ast.If):
                 out.extend(self._if(st, bound))
             elif isinstance(st, ast.For):
@@ -2347,7 +3335,9 @@ class _Rewriter:
                     out.extend(self._sweep(_store_through(st), old, bound))
         return out
 
-    def _olds(self, stmts: list[ast.stmt], at: int, bound: set[str], olds: dict, out: list) -> str | None:
+    def _olds(
+        self, stmts: list[ast.stmt], at: int, bound: set[str], olds: dict, out: list
+    ) -> str | None:
         """Keep, ahead of ``stmts[at]``, the value each name it stores through has before it (and, for the
         write-backs that follow it, the value of each name written back): the name the sweep after the store reads
         it under, or ``None`` when the statement stores through no name bound before it."""
@@ -2356,8 +3346,12 @@ class _Rewriter:
         name = _store_through(stmts[at])
         if getattr(stmts[at], "hawk_back", False):
             return olds.pop(name, None)
-        written = [later.targets[0].id for later in itertools.takewhile(
-            lambda later: getattr(later, "hawk_back", False), stmts[at + 1:])]
+        written = [
+            later.targets[0].id
+            for later in itertools.takewhile(
+                lambda later: getattr(later, "hawk_back", False), stmts[at + 1 :]
+            )
+        ]
         kept = None
         for target in ([name] if name else []) + written:
             if target in bound:
@@ -2376,11 +3370,23 @@ class _Rewriter:
         holders = sorted(n for n in bound if n != name and _holder(n))
         if not holders:
             return []
-        return [_assign_names(holders, ast.Call(
-            func=ast.Name(id=ALIAS_HELPER, ctx=ast.Load()),
-            args=[ast.Name(id=old, ctx=ast.Load()), ast.Name(id=name, ctx=ast.Load()), _tuple(holders),
-                  _constants(holders), ast.Constant(value=name), ast.Name(id=ALIASES_NAME, ctx=ast.Load())],
-            keywords=[]))]
+        return [
+            _assign_names(
+                holders,
+                ast.Call(
+                    func=ast.Name(id=ALIAS_HELPER, ctx=ast.Load()),
+                    args=[
+                        ast.Name(id=old, ctx=ast.Load()),
+                        ast.Name(id=name, ctx=ast.Load()),
+                        _tuple(holders),
+                        _constants(holders),
+                        ast.Constant(value=name),
+                        ast.Name(id=ALIASES_NAME, ctx=ast.Load()),
+                    ],
+                    keywords=[],
+                ),
+            )
+        ]
 
     def _group(self, st: ast.With, bound: set[str]) -> ast.stmt:
         """A group's scope, kept as written: its body is straight-line, rewritten like the body around it, and what it
@@ -2401,64 +3407,121 @@ class _Rewriter:
         before the loop; otherwise it is loop-LOCAL and is left as a refusing
         sentinel rather than leaking one iteration's expression out (the loop
         VARIABLE is treated the same way)."""
-        if any(isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
-               and n.func.id == SCATTER_HELPER for n in ast.walk(st)):
+        if any(
+            isinstance(n, ast.Call)
+            and isinstance(n.func, ast.Name)
+            and n.func.id == SCATTER_HELPER
+            for n in ast.walk(st)
+        ):
             return self._unrolled(st, bound)
         assigned = _assigned(st.body, backs=False)
         carried = sorted(assigned & bound)
         locals_ = sorted(assigned - bound)
         for name in locals_:
             if name.startswith(MUT_PREFIX):
-                raise _err(st, self.filename,
-                           f"the mutable plane {name[len(MUT_PREFIX):]!r} is "
-                           "committed only inside this `for`. The body is traced "
-                           "ONCE against a symbolic index, so the commit would "
-                           "carry one iteration's expression; commit it once after "
-                           "the loop, or seed the plane before the loop so the write "
-                           "is loop-carried")
+                raise _err(
+                    st,
+                    self.filename,
+                    f"the mutable plane {name[len(MUT_PREFIX) :]!r} is "
+                    "committed only inside this `for`. The body is traced "
+                    "ONCE against a symbolic index, so the commit would "
+                    "carry one iteration's expression; commit it once after "
+                    "the loop, or seed the plane before the loop so the write "
+                    "is loop-carried",
+                )
         k, self.loops = self.loops, self.loops + 1
         holder = f"{PREFIX}L{k}"
         where = f"{self.filename}:{getattr(st, 'lineno', '?')}"
         for n in (n for x in st.body for n in ast.walk(x)):
-            if getattr(n, "hawk_back", False) and n.targets[0].id not in assigned \
-                    and n.value.func.id == BACK_HELPER:
-                n.value.func.id = BACK_IN_LOOP_HELPER        # the loop does not carry it: a write-back is refused
+            if (
+                getattr(n, "hawk_back", False)
+                and n.targets[0].id not in assigned
+                and n.value.func.id == BACK_HELPER
+            ):
+                n.value.func.id = BACK_IN_LOOP_HELPER  # the loop does not carry it: a write-back is refused
                 n.value.args.append(ast.Constant(value=where))
         index_name = st.target.id
         call = st.iter
-        followers = sorted(n for n in bound if n not in carried and _holder(n)) if self.stores else []
-        aliases = [ast.keyword(arg="aliases", value=ast.Constant(value=st.lineno)),
-                   ast.keyword(arg="facts", value=ast.Name(id=ALIASES_NAME, ctx=ast.Load()))] if self.stores else []
+        followers = (
+            sorted(n for n in bound if n not in carried and _holder(n))
+            if self.stores
+            else []
+        )
+        aliases = (
+            [
+                ast.keyword(arg="aliases", value=ast.Constant(value=st.lineno)),
+                ast.keyword(
+                    arg="facts", value=ast.Name(id=ALIASES_NAME, ctx=ast.Load())
+                ),
+            ]
+            if self.stores
+            else []
+        )
         out: list[ast.stmt] = [
-            _assign(holder, ast.Call(
-                func=ast.Name(id=LOOP_HELPER, ctx=ast.Load()),
-                args=list(call.args),
-                keywords=[
-                    *call.keywords,
-                    ast.keyword(arg="where", value=ast.Constant(value=where)),
-                    ast.keyword(arg="names", value=ast.Tuple(
-                        elts=[ast.Constant(value=n) for n in carried],
-                        ctx=ast.Load())),
-                    ast.keyword(arg="index_name",
-                                value=ast.Constant(value=index_name)),
-                    ast.keyword(arg="depth", value=ast.Constant(value=self.depth)),
-                    *aliases,
-                ])),
-            _assign(index_name, ast.Attribute(
-                value=ast.Name(id=holder, ctx=ast.Load()), attr="index",
-                ctx=ast.Load())),
+            _assign(
+                holder,
+                ast.Call(
+                    func=ast.Name(id=LOOP_HELPER, ctx=ast.Load()),
+                    args=list(call.args),
+                    keywords=[
+                        *call.keywords,
+                        ast.keyword(arg="where", value=ast.Constant(value=where)),
+                        ast.keyword(
+                            arg="names",
+                            value=ast.Tuple(
+                                elts=[ast.Constant(value=n) for n in carried],
+                                ctx=ast.Load(),
+                            ),
+                        ),
+                        ast.keyword(
+                            arg="index_name", value=ast.Constant(value=index_name)
+                        ),
+                        ast.keyword(arg="depth", value=ast.Constant(value=self.depth)),
+                        *aliases,
+                    ],
+                ),
+            ),
+            _assign(
+                index_name,
+                ast.Attribute(
+                    value=ast.Name(id=holder, ctx=ast.Load()),
+                    attr="index",
+                    ctx=ast.Load(),
+                ),
+            ),
             ast.Assign(
-                targets=[ast.Tuple(
-                    elts=[ast.Name(id=n, ctx=ast.Store()) for n in carried],
-                    ctx=ast.Store())],
-                value=ast.Call(func=ast.Attribute(
-                    value=ast.Name(id=holder, ctx=ast.Load()), attr="carries",
-                    ctx=ast.Load()), args=_loads(carried), keywords=[])),
+                targets=[
+                    ast.Tuple(
+                        elts=[ast.Name(id=n, ctx=ast.Store()) for n in carried],
+                        ctx=ast.Store(),
+                    )
+                ],
+                value=ast.Call(
+                    func=ast.Attribute(
+                        value=ast.Name(id=holder, ctx=ast.Load()),
+                        attr="carries",
+                        ctx=ast.Load(),
+                    ),
+                    args=_loads(carried),
+                    keywords=[],
+                ),
+            ),
         ]
         if followers:
-            out.append(_assign_names(followers, ast.Call(func=ast.Attribute(
-                value=ast.Name(id=holder, ctx=ast.Load()), attr="follow", ctx=ast.Load()),
-                args=_loads(followers), keywords=[])))
+            out.append(
+                _assign_names(
+                    followers,
+                    ast.Call(
+                        func=ast.Attribute(
+                            value=ast.Name(id=holder, ctx=ast.Load()),
+                            attr="follow",
+                            ctx=ast.Load(),
+                        ),
+                        args=_loads(followers),
+                        keywords=[],
+                    ),
+                )
+            )
         self.depth += 1
         inner = set(bound)
         inner.add(index_name)
@@ -2466,24 +3529,50 @@ class _Rewriter:
         out += self.block(st.body, inner)
         self.open_loops.pop()
         self.depth -= 1
-        out.append(ast.Assign(
-            targets=[ast.Tuple(
-                elts=[ast.Name(id=n, ctx=ast.Store()) for n in carried],
-                ctx=ast.Store())],
-            value=ast.Call(func=ast.Attribute(
-                value=ast.Name(id=holder, ctx=ast.Load()), attr="close",
-                ctx=ast.Load()),
-                args=[ast.Tuple(elts=_loads(carried), ctx=ast.Load())],
-                keywords=[])))
+        out.append(
+            ast.Assign(
+                targets=[
+                    ast.Tuple(
+                        elts=[ast.Name(id=n, ctx=ast.Store()) for n in carried],
+                        ctx=ast.Store(),
+                    )
+                ],
+                value=ast.Call(
+                    func=ast.Attribute(
+                        value=ast.Name(id=holder, ctx=ast.Load()),
+                        attr="close",
+                        ctx=ast.Load(),
+                    ),
+                    args=[ast.Tuple(elts=_loads(carried), ctx=ast.Load())],
+                    keywords=[],
+                ),
+            )
+        )
         if followers:
-            out.append(_assign_names(followers, ast.Call(func=ast.Attribute(
-                value=ast.Name(id=holder, ctx=ast.Load()), attr="followed", ctx=ast.Load()),
-                args=[_tuple(followers), _constants(followers), _tuple(locals_), _constants(locals_)], keywords=[])))
-        out.append(_assign(index_name, _local_call(holder, index_name,
-                                                   "the loop VARIABLE")))
+            out.append(
+                _assign_names(
+                    followers,
+                    ast.Call(
+                        func=ast.Attribute(
+                            value=ast.Name(id=holder, ctx=ast.Load()),
+                            attr="followed",
+                            ctx=ast.Load(),
+                        ),
+                        args=[
+                            _tuple(followers),
+                            _constants(followers),
+                            _tuple(locals_),
+                            _constants(locals_),
+                        ],
+                        keywords=[],
+                    ),
+                )
+            )
+        out.append(
+            _assign(index_name, _local_call(holder, index_name, "the loop VARIABLE"))
+        )
         for name in locals_:
-            out.append(_assign(name, _local_call(holder, name,
-                                                 "a loop-LOCAL name")))
+            out.append(_assign(name, _local_call(holder, name, "a loop-LOCAL name")))
         bound |= set(carried)
         return [ast.copy_location(ast.fix_missing_locations(s), st) for s in out]
 
@@ -2492,19 +3581,36 @@ class _Rewriter:
         body is traced: each iteration's add is its own commit, at a static
         index."""
         if any(_is_exit(x) for x in ast.walk(st) if isinstance(x, ast.stmt)):
-            raise _err(st, self.filename,
-                       "a `for` that scatters is unrolled while the body is traced, so "
-                       "it may not `break`")
+            raise _err(
+                st,
+                self.filename,
+                "a `for` that scatters is unrolled while the body is traced, so "
+                "it may not `break`",
+            )
         call = st.iter
         if call.keywords:
-            raise _err(st, self.filename,
-                       "a `for` that scatters is unrolled while the body is traced, so "
-                       "its bound is a compile-time int: `max=` belongs to a run-time "
-                       "`range(n, max=K)` that does not scatter")
-        st.iter = ast.copy_location(ast.Call(
-            func=ast.Name(id=RANGE_HELPER, ctx=ast.Load()), args=call.args, keywords=[
-                ast.keyword(arg="where", value=ast.Constant(
-                    value=f"{self.filename}:{getattr(st, 'lineno', '?')}"))]), call)
+            raise _err(
+                st,
+                self.filename,
+                "a `for` that scatters is unrolled while the body is traced, so "
+                "its bound is a compile-time int: `max=` belongs to a run-time "
+                "`range(n, max=K)` that does not scatter",
+            )
+        st.iter = ast.copy_location(
+            ast.Call(
+                func=ast.Name(id=RANGE_HELPER, ctx=ast.Load()),
+                args=call.args,
+                keywords=[
+                    ast.keyword(
+                        arg="where",
+                        value=ast.Constant(
+                            value=f"{self.filename}:{getattr(st, 'lineno', '?')}"
+                        ),
+                    )
+                ],
+            ),
+            call,
+        )
         st.body = self.block(st.body, set(bound) | {st.target.id})
         bound |= _assigned([st])
         return [ast.fix_missing_locations(st)]
@@ -2516,48 +3622,96 @@ class _Rewriter:
         merged = sorted(in_body | in_else)
         guard = getattr(st, "hawk_guard", False)
         if guard or getattr(st, "hawk_terminal", False):
-            merged = [n for n in merged if n in (in_body & in_else) or n in bound or n.startswith(MUT_PREFIX)]
+            merged = [
+                n
+                for n in merged
+                if n in (in_body & in_else) or n in bound or n.startswith(MUT_PREFIX)
+            ]
         for name in merged:
             if name not in (in_body & in_else) and name not in bound:
                 if name.startswith(MUT_PREFIX):
-                    raise _err(st, self.filename,
-                               f"the mutable plane {name[len(MUT_PREFIX):]!r} is "
-                               "committed on only one side of this `if` — commit it on "
-                               "both paths, or commit once after the branch")
-                raise _err(st, self.filename,
-                           f"{name!r} is assigned in only one branch and is not bound "
-                           "before the `if` — it would have no value on the other path "
-                           "")
+                    raise _err(
+                        st,
+                        self.filename,
+                        f"the mutable plane {name[len(MUT_PREFIX) :]!r} is "
+                        "committed on only one side of this `if` — commit it on "
+                        "both paths, or commit once after the branch",
+                    )
+                raise _err(
+                    st,
+                    self.filename,
+                    f"{name!r} is assigned in only one branch and is not bound "
+                    "before the `if` — it would have no value on the other path "
+                    "",
+                )
         shared = len(merged) > 1 and self.depth == 0
-        if self.stores:                 # a store in or after the arms may reach any name bound before the `if`
+        if (
+            self.stores
+        ):  # a store in or after the arms may reach any name bound before the `if`
             merged = sorted(set(merged) | {n for n in bound if _holder(n)})
         pre = sorted(set(merged) & bound)
         body = self.block(st.body, set(bound))
         orelse = self.block(st.orelse, set(bound))
         test = _IfExp(self).visit(st.test)
         if getattr(st, "hawk_live", False):
-            test = ast.Call(func=ast.Attribute(value=ast.Name(id=self.open_loops[-1][0], ctx=ast.Load()),
-                                               attr="live", ctx=ast.Load()), args=[test], keywords=[])
-        out = [_assign(cond, test),
-               _assign(snap, _tuple(pre))] + body +\
-              [_assign(then, _tuple(merged)), _unpack(pre, snap)] + orelse
+            test = ast.Call(
+                func=ast.Attribute(
+                    value=ast.Name(id=self.open_loops[-1][0], ctx=ast.Load()),
+                    attr="live",
+                    ctx=ast.Load(),
+                ),
+                args=[test],
+                keywords=[],
+            )
+        out = (
+            [_assign(cond, test), _assign(snap, _tuple(pre))]
+            + body
+            + [_assign(then, _tuple(merged)), _unpack(pre, snap)]
+            + orelse
+        )
         if self.stores and merged:
-            out.append(_assign_names(merged, ast.Call(
-                func=ast.Name(id=MERGES_HELPER, ctx=ast.Load()),
-                args=[ast.Name(id=cond, ctx=ast.Load()), ast.Name(id=then, ctx=ast.Load()), _tuple(merged),
-                      _constants(merged), ast.Constant(value=shared), ast.Constant(value=st.lineno),
-                      ast.Name(id=ALIASES_NAME, ctx=ast.Load())], keywords=[])))
+            out.append(
+                _assign_names(
+                    merged,
+                    ast.Call(
+                        func=ast.Name(id=MERGES_HELPER, ctx=ast.Load()),
+                        args=[
+                            ast.Name(id=cond, ctx=ast.Load()),
+                            ast.Name(id=then, ctx=ast.Load()),
+                            _tuple(merged),
+                            _constants(merged),
+                            ast.Constant(value=shared),
+                            ast.Constant(value=st.lineno),
+                            ast.Name(id=ALIASES_NAME, ctx=ast.Load()),
+                        ],
+                        keywords=[],
+                    ),
+                )
+            )
         for i, name in enumerate(merged if not self.stores else []):
-            out.append(_assign(name, ast.Call(
-                func=ast.Name(id=SELECT_HELPER, ctx=ast.Load()),
-                args=[ast.Name(id=cond, ctx=ast.Load()),
-                      ast.Subscript(value=ast.Name(id=then, ctx=ast.Load()),
-                                    slice=ast.Constant(value=i), ctx=ast.Load()),
-                      ast.Name(id=name, ctx=ast.Load()),
-                      ast.Constant(value=name), ast.Constant(value=shared)], keywords=[])))
+            out.append(
+                _assign(
+                    name,
+                    ast.Call(
+                        func=ast.Name(id=SELECT_HELPER, ctx=ast.Load()),
+                        args=[
+                            ast.Name(id=cond, ctx=ast.Load()),
+                            ast.Subscript(
+                                value=ast.Name(id=then, ctx=ast.Load()),
+                                slice=ast.Constant(value=i),
+                                ctx=ast.Load(),
+                            ),
+                            ast.Name(id=name, ctx=ast.Load()),
+                            ast.Constant(value=name),
+                            ast.Constant(value=shared),
+                        ],
+                        keywords=[],
+                    ),
+                )
+            )
         bound |= set(merged)
         if guard:
-            bound |= in_body                # what the guarded part bound is still a name of the body, unmerged
+            bound |= in_body  # what the guarded part bound is still a name of the body, unmerged
         return [ast.copy_location(ast.fix_missing_locations(s), st) for s in out]
 
 
@@ -2569,24 +3723,43 @@ class _IfExp(ast.NodeTransformer):
 
     def visit_IfExp(self, node: ast.IfExp) -> ast.expr:
         self.generic_visit(node)
-        return ast.copy_location(ast.Call(
-            func=ast.Name(id=SELECT_HELPER, ctx=ast.Load()),
-            args=[node.test, node.body, node.orelse,
-                  ast.Constant(value="<conditional expression>")], keywords=[]), node)
-
+        return ast.copy_location(
+            ast.Call(
+                func=ast.Name(id=SELECT_HELPER, ctx=ast.Load()),
+                args=[
+                    node.test,
+                    node.body,
+                    node.orelse,
+                    ast.Constant(value="<conditional expression>"),
+                ],
+                keywords=[],
+            ),
+            node,
+        )
 
 
 def _assigned(stmts: list[ast.stmt], backs: bool = True) -> set[str]:
     """The names ``stmts`` assign; without ``backs``, a name only a write-back rebinds is not among them."""
-    skipped = set() if backs else {id(n.targets[0]) for st in stmts for n in ast.walk(st)
-                                   if getattr(n, "hawk_back", False)}
+    skipped = (
+        set()
+        if backs
+        else {
+            id(n.targets[0])
+            for st in stmts
+            for n in ast.walk(st)
+            if getattr(n, "hawk_back", False)
+        }
+    )
     names: set[str] = set()
     for st in stmts:
         for n in ast.walk(st):
-            if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store) and id(n) not in skipped:
+            if (
+                isinstance(n, ast.Name)
+                and isinstance(n.ctx, ast.Store)
+                and id(n) not in skipped
+            ):
                 names.add(n.id)
-    return {n for n in names
-            if not n.startswith(PREFIX) or n.startswith(MUT_PREFIX)}
+    return {n for n in names if not n.startswith(PREFIX) or n.startswith(MUT_PREFIX)}
 
 
 def _assign(name: str, value: ast.expr) -> ast.stmt:
@@ -2595,7 +3768,9 @@ def _assign(name: str, value: ast.expr) -> ast.stmt:
 
 def _assign_names(names: list[str], value: ast.expr) -> ast.stmt:
     """``(a, b, ...) = value``."""
-    target = ast.Tuple(elts=[ast.Name(id=n, ctx=ast.Store()) for n in names], ctx=ast.Store())
+    target = ast.Tuple(
+        elts=[ast.Name(id=n, ctx=ast.Store()) for n in names], ctx=ast.Store()
+    )
     return ast.fix_missing_locations(ast.Assign(targets=[target], value=value))
 
 
@@ -2613,16 +3788,22 @@ def _store_through(st: ast.stmt) -> str | None:
     write-back ``v = __hawk_back__("v", v)``; ``None`` for any other statement."""
     if isinstance(st, ast.AugAssign) and isinstance(st.target, ast.Name):
         return st.target.id
-    if isinstance(st, ast.Assign) and len(st.targets) == 1 and isinstance(st.targets[0], ast.Name) \
-            and isinstance(st.value, ast.Call) and isinstance(st.value.func, ast.Name) \
-            and st.value.func.id in (SETITEM_HELPER, BACK_HELPER, BACK_IN_LOOP_HELPER):
+    if (
+        isinstance(st, ast.Assign)
+        and len(st.targets) == 1
+        and isinstance(st.targets[0], ast.Name)
+        and isinstance(st.value, ast.Call)
+        and isinstance(st.value.func, ast.Name)
+        and st.value.func.id in (SETITEM_HELPER, BACK_HELPER, BACK_IN_LOOP_HELPER)
+    ):
         return st.targets[0].id
     return None
 
 
 def _tuple(names: list[str]) -> ast.expr:
-    return ast.Tuple(elts=[ast.Name(id=n, ctx=ast.Load()) for n in names],
-                     ctx=ast.Load())
+    return ast.Tuple(
+        elts=[ast.Name(id=n, ctx=ast.Load()) for n in names], ctx=ast.Load()
+    )
 
 
 def _loads(names: list[str]) -> list[ast.expr]:
@@ -2633,14 +3814,22 @@ def _local_call(holder: str, name: str, what: str) -> ast.expr:
     """``<holder>.local("<name>", "<what>")`` — the sentinel a loop-local and the
     loop variable are left as once the scope has closed."""
     return ast.Call(
-        func=ast.Attribute(value=ast.Name(id=holder, ctx=ast.Load()), attr="local",
-                           ctx=ast.Load()),
-        args=[ast.Constant(value=name), ast.Constant(value=what)], keywords=[])
+        func=ast.Attribute(
+            value=ast.Name(id=holder, ctx=ast.Load()), attr="local", ctx=ast.Load()
+        ),
+        args=[ast.Constant(value=name), ast.Constant(value=what)],
+        keywords=[],
+    )
 
 
 def _unpack(names: list[str], source: str) -> ast.stmt:
     if not names:
         return ast.Pass()
-    return ast.Assign(targets=[ast.Tuple(
-        elts=[ast.Name(id=n, ctx=ast.Store()) for n in names], ctx=ast.Store())],
-        value=ast.Name(id=source, ctx=ast.Load()))
+    return ast.Assign(
+        targets=[
+            ast.Tuple(
+                elts=[ast.Name(id=n, ctx=ast.Store()) for n in names], ctx=ast.Store()
+            )
+        ],
+        value=ast.Name(id=source, ctx=ast.Load()),
+    )

@@ -74,7 +74,7 @@ def test_the_taping_twin_exports_builds_as_strict_c11_and_matches_the_host_build
     given = _inputs()
     want = _host_run(twin, tmp_path / "h", cache_dir, {k: v.copy() for k, v in given.items()}, STEPS)
     got = _c_run(art, tmp_path, {k: v.copy() for k, v in given.items()}, STEPS)
-    assert got["mut_applied_steps"].dtype == np.int64
+    assert got["mut_applied_steps"].dtype == np.int32
     np.testing.assert_array_equal(got["mut_applied_steps"], want["applied_steps"])
     assert got["out_tape"].tobytes() == np.asarray(want["tape"]).tobytes()
     for plane in ("x", "v", "t"):
@@ -84,7 +84,7 @@ def test_the_taping_twin_exports_builds_as_strict_c11_and_matches_the_host_build
 def test_the_header_states_the_counter_and_the_switch_as_integers_beside_the_real_planes(tmp_path, cache_dir):
     art = export(tape(oscillator, WINDOW), tmp_path, cache_dir=cache_dir)
     header = " ".join(art.h_path.read_text().split())
-    assert "int64_t* mut_applied_steps;" in header and "int64_t uni_tape_on;" in header
+    assert "int32_t* mut_applied_steps;" in header and "int32_t uni_tape_on;" in header
     assert "hawk_real_t* mut_x;" in header and "hawk_real_t* out_tape;" in header
 
 
@@ -115,14 +115,14 @@ def test_a_written_index_plane_holds_the_quotient_the_host_build_and_numpy_give(
     status, held = E.run_c(art, tmp_path, N, strict=True, psc_a=a, psc_b=b)
     hawk.build([index_division], tmp_path / "h", targets=("host",), options={"host.profile": "native"}, cache_dir=cache_dir)
     host = O.run_kernel(O.load(tmp_path / "h", "index_division"), N, a=a, b=b)
-    assert status == 0 and held["mut_y"].dtype == np.int64
+    assert status == 0 and held["mut_y"].dtype == np.int32
     np.testing.assert_array_equal(held["mut_y"], np.asarray(host))
     np.testing.assert_array_equal(held["mut_y"], np.sign(a) * (np.abs(a) // b))  # an index division truncates toward zero
 
 
 def test_an_integer_uniform_is_passed_by_value_as_the_unit_integer(tmp_path, cache_dir):
     art = export(integer_uniform, tmp_path / "c", cache_dir=cache_dir)
-    assert "int64_t uni_s;" in " ".join(art.h_path.read_text().split())
+    assert "int32_t uni_s;" in " ".join(art.h_path.read_text().split())
     status, held = E.run_c(art, tmp_path, N, strict=True, uniforms={"uni_s": 7})
     assert status == 0
     np.testing.assert_array_equal(held["mut_y"], np.full(N, 21))

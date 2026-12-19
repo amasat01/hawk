@@ -57,7 +57,7 @@ def test_the_extent_of_a_run_time_table_is_the_length_bound(tmp_path, cache_dir,
     def length(t: Table[Scalar]):
         return t.extent()
 
-    out = np.zeros(3, dtype=np.int64)
+    out = np.zeros(3, dtype=np.int32)
     _run(length, tmp_path, cache_dir, t=np.zeros(n), out=out)
     assert np.all(out == len(np.zeros(n)))
 
@@ -79,7 +79,7 @@ def test_a_run_time_axis_among_declared_ones_is_asked_by_its_label(tmp_path, cac
     def edges(w: hawk.Wide[2]):
         return w.extent("edge")
 
-    out = np.zeros(2, dtype=np.int64)
+    out = np.zeros(2, dtype=np.int32)
     _run(edges, tmp_path, cache_dir, w=np.zeros((6, 2)), out=out)
     assert np.all(out == 6)
 

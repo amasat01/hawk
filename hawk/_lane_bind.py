@@ -21,7 +21,7 @@ from __future__ import annotations
 import math
 from math import prod
 
-from . import _broadcast, _place
+from . import _broadcast, _integers, _place
 from ._plane_layout import describe
 from .errors import HawkError
 
@@ -43,19 +43,29 @@ def gather_columns(sidecar: dict, name: str, n: int):
     if kept is None or axes is None:
         return None
     static = math.prod(e for _a, e in axes if e is not None)
-    return math.prod((n // static if e is None else e) for (_a, e), k in zip(axes, kept) if k)
+    return math.prod(
+        (n // static if e is None else e) for (_a, e), k in zip(axes, kept) if k
+    )
 
 
 def spelling(axes) -> str:
-    return "Grid[" + ", ".join(f'"{a}"' if e is None else f'"{a}":{e}' for a, e in axes) + "]"
+    return (
+        "Grid["
+        + ", ".join(f'"{a}"' if e is None else f'"{a}":{e}' for a, e in axes)
+        + "]"
+    )
 
 
 def free_labels(sidecar: dict) -> set:
     """The labels of the sinks' runtime axes that no lane axis shares: each is its
     own extent, given as ``<label>=N`` or by the plane passed."""
     lane = {a for a, _e in lane_axes(sidecar) or ()}
-    return {ax["label"] for spec in (sidecar.get("plane_axes") or {}).values()
-            for ax in spec["axes"] if ax["extent"] is None and ax["label"] not in lane}
+    return {
+        ax["label"]
+        for spec in (sidecar.get("plane_axes") or {}).values()
+        for ax in spec["axes"]
+        if ax["extent"] is None and ax["label"] not in lane
+    }
 
 
 def stated_extents(sidecar: dict, arrays: dict) -> dict:
@@ -69,7 +79,9 @@ def stated_extents(sidecar: dict, arrays: dict) -> dict:
     return {label: arrays[label] for label in labels if label in arrays}
 
 
-def output_shape(sidecar: dict, name: str, width: int, n: int, extents: dict | None = None) -> tuple:
+def output_shape(
+    sidecar: dict, name: str, width: int, n: int, extents: dict | None = None
+) -> tuple:
     """The shape to allocate for the output plane ``name`` of ``n`` lanes and
     per-lane ``width``: lane-shaped for a ``Grid`` kernel (``(width, *lane
     shape)``, the component axis only when ``width > 1``), the named-axis
@@ -89,8 +101,10 @@ def output_shape(sidecar: dict, name: str, width: int, n: int, extents: dict | N
             if ax["label"] not in free:
                 return runtime
             if (extents or {}).get(ax["label"]) is None:
-                raise HawkError(f"hawk.runtime.run: {name!r} has a runtime axis "
-                                f"{ax['label']!r}; pass {ax['label']}=<extent of {ax['label']!r}>")
+                raise HawkError(
+                    f"hawk.runtime.run: {name!r} has a runtime axis "
+                    f"{ax['label']!r}; pass {ax['label']}=<extent of {ax['label']!r}>"
+                )
             return extents[ax["label"]]
 
         return tuple(declared["payload"]) + tuple(extent(ax) for ax in declared["axes"])
@@ -111,45 +125,62 @@ def check_total(sidecar: dict, n: int) -> None:
     if n % row if axes[0][1] is None else n != row * axes[0][1]:
         raise HawkError(
             f"hawk.runtime.run: {n} lanes do not fit {spelling(axes)} "
-            + (f"(a whole number of rows of {row})" if axes[0][1] is None
-               else f"({row * axes[0][1]} lanes)"))
+            + (
+                f"(a whole number of rows of {row})"
+                if axes[0][1] is None
+                else f"({row * axes[0][1]} lanes)"
+            )
+        )
 
 
-#: The largest dense extent a 32-bit map word can address.
-INT32_MAX = 2**31 - 1
+#: The largest dense extent a 32-bit map word can address: the largest ``i32``.
+_NARROW_EXTENT = _integers.range_of("i32")[1]
 
 
-def index_width(extent: int, *, scalar_type: str = "float64", forced: int | str = "auto",
-                map_bits: int | None = None) -> int:
+def index_width(
+    extent: int,
+    *,
+    scalar_type: str = "float64",
+    forced: int | str = "auto",
+    map_bits: int | None = None,
+) -> int:
     """The map word, 32 or 64 bits, of a lane set over ``extent`` dense lanes.
 
-    ``"auto"`` is 32 and promotes to 64 only past ``2**31 - 1`` lanes (a pair
+    ``"auto"`` is 32 and promotes to 64 only past the largest ``i32`` lane (a pair
     grid of 65537 items); ``forced`` 32 or 64 is taken as given. ``map_bits``
     is the width of the map the caller holds, when it holds one: a 64-bit map
     over a 32-bit extent is refused rather than narrowed. A ``float32`` kernel
     over a 64-bit extent is refused: its lane id cannot be held in a ``float``."""
     if forced not in ("auto", 32, 64):
         raise HawkError(f"IndexSet width is 'auto', 32 or 64, got {forced!r}")
-    wide = extent > INT32_MAX
+    wide = extent > _NARROW_EXTENT
     if wide and scalar_type == "float32":
         raise HawkError(
             f"an index set over {extent} lanes needs 64-bit lane ids, which a float32 "
-            "kernel cannot hold (a pair kernel's ids are exact only below 2**31): "
-            "build the float64 unit")
+            "kernel cannot hold (a pair kernel's ids are exact only in the 32-bit index range): "
+            "build the float64 unit"
+        )
     if wide and forced == 32:
-        raise HawkError(f"IndexSet(width=32) cannot address {extent} lanes (more than "
-                        f"{INT32_MAX}); use width=64 or leave it 'auto'")
+        raise HawkError(
+            f"IndexSet(width=32) cannot address {extent} lanes (more than "
+            f"{_NARROW_EXTENT}); use width=64 or leave it 'auto'"
+        )
     bits = 64 if wide or forced == 64 else 32
     if map_bits == 64 and bits == 32:
         raise HawkError(
             f"the index map is int64, but the dense extent {extent} fits 32 bits: cast "
-            "the map to int32, or build the unit with IndexSet(width=64)")
+            "the map to int32, or build the unit with IndexSet(width=64)"
+        )
     return bits
 
 
 def _on_host(array):
     """``array`` where the bind checks can read its values: a host array as it is, a device array read back."""
-    return array if _place.device_of(array) in (None, _place.HOST) else _place.to_host(array)
+    return (
+        array
+        if _place.device_of(array) in (None, _place.HOST)
+        else _place.to_host(array)
+    )
 
 
 def check_index_set(sidecar: dict, arrays: dict, extent: int | None) -> None:
@@ -159,7 +190,10 @@ def check_index_set(sidecar: dict, arrays: dict, extent: int | None) -> None:
     kernel without a lane set is returned as it came. A map and a count in
     device memory are read back for the check."""
     spec = (sidecar.get("launch") or {}).get("index_set")
-    lanes, live = arrays.get("active_map"), arrays.get(spec.get("count", "active_count") if spec else "active_count")
+    lanes, live = (
+        arrays.get("active_map"),
+        arrays.get(spec.get("count", "active_count") if spec else "active_count"),
+    )
     if spec is None or live is None or (lanes is None and not spec.get("prefix")):
         return
     live, lanes = _on_host(live), None if lanes is None else _on_host(lanes)
@@ -167,29 +201,45 @@ def check_index_set(sidecar: dict, arrays: dict, extent: int | None) -> None:
     if spec.get("prefix"):
         held = int(memoryview(live).cast("B").cast("I")[0])
         if extent is not None and held > extent:
-            raise HawkError(f"{where}: {spec['count']} is {held}, but the kernel is bound at {extent} "
-                            "lanes; a count above the bound lane count needs a rebind")
+            raise HawkError(
+                f"{where}: {spec['count']} is {held}, but the kernel is bound at {extent} "
+                "lanes; a count above the bound lane count needs a rebind"
+            )
         return
     mv, held = memoryview(lanes), int(memoryview(live).cast("B").cast("I")[0])
     if mv.itemsize * 8 != spec["width"]:
         raise HawkError(
             f"{where} is a {spec['width']}-bit unit, but active_map holds "
             f"{mv.itemsize * 8}-bit words: "
-            + ("cast the map to int32, or build the unit with IndexSet(width=64)"
-               if mv.itemsize == 8 else "pass an int64 map (the unit reads 64-bit words)"))
-    if extent is not None and extent > INT32_MAX and sidecar.get("scalar_type") == "float32":
+            + (
+                "cast the map to int32, or build the unit with IndexSet(width=64)"
+                if mv.itemsize == 8
+                else "pass an int64 map (the unit reads 64-bit words)"
+            )
+        )
+    if (
+        extent is not None
+        and extent > _NARROW_EXTENT
+        and sidecar.get("scalar_type") == "float32"
+    ):
         index_width(extent, scalar_type="float32")
     if held > mv.nbytes // mv.itemsize:
-        raise HawkError(f"{where}: active_count is {held}, but active_map holds only "
-                        f"{mv.nbytes // mv.itemsize} entries")
+        raise HawkError(
+            f"{where}: active_count is {held}, but active_map holds only "
+            f"{mv.nbytes // mv.itemsize} entries"
+        )
     first: dict = {}
     for position, lane in enumerate(mv.cast("B").cast(mv.format)[:held].tolist()):
         if lane < 0 or (extent is not None and lane >= extent):
-            raise HawkError(f"{where}: active_map[{position}] = {lane} is outside the "
-                            f"dense lanes [0, {extent})")
+            raise HawkError(
+                f"{where}: active_map[{position}] = {lane} is outside the "
+                f"dense lanes [0, {extent})"
+            )
         if lane in first:
-            raise HawkError(f"{where}: active_map[{position}] = {lane} repeats "
-                            f"active_map[{first[lane]}]; each lane may be listed once")
+            raise HawkError(
+                f"{where}: active_map[{position}] = {lane} repeats "
+                f"active_map[{first[lane]}]; each lane may be listed once"
+            )
         first[lane] = position
 
 
@@ -201,7 +251,11 @@ def _has_axes_of_its_own(sidecar: dict, name: str) -> bool:
 def _flat_extent(sidecar: dict, arg_spec, arrays: dict, per_sample_roles) -> int | None:
     """The lane count a flat kernel's per-sample planes agree on, when one is bound."""
     for role, name in arg_spec:
-        if role in per_sample_roles and not _has_axes_of_its_own(sidecar, name) and name in arrays:
+        if (
+            role in per_sample_roles
+            and not _has_axes_of_its_own(sidecar, name)
+            and name in arrays
+        ):
             try:
                 return int(describe(arrays[name]).shape[-1])
             except TypeError:
@@ -216,13 +270,21 @@ def bind(sidecar: dict, arg_spec, arrays: dict, n_samples, per_sample_roles) -> 
     map checked against the lane count (:func:`check_index_set`)."""
     out, total = _bind_grid(sidecar, arg_spec, arrays, n_samples, per_sample_roles)
     if (sidecar.get("launch") or {}).get("index_set") is not None:
-        check_index_set(sidecar, out, total if total is not None else n_samples
-                        if n_samples is not None
-                        else _flat_extent(sidecar, arg_spec, out, per_sample_roles))
+        check_index_set(
+            sidecar,
+            out,
+            total
+            if total is not None
+            else n_samples
+            if n_samples is not None
+            else _flat_extent(sidecar, arg_spec, out, per_sample_roles),
+        )
     return out, total
 
 
-def _bind_grid(sidecar: dict, arg_spec, arrays: dict, n_samples, per_sample_roles) -> tuple:
+def _bind_grid(
+    sidecar: dict, arg_spec, arrays: dict, n_samples, per_sample_roles
+) -> tuple:
     axes = lane_axes(sidecar)
     if axes is None:
         return arrays, n_samples
@@ -235,76 +297,123 @@ def _bind_grid(sidecar: dict, arg_spec, arrays: dict, n_samples, per_sample_role
         out.pop("n", None)
         raise HawkError(
             f"{where} takes its extent by label, not as a total: pass "
-            + (f"{first}=<extent of {first!r}>" if runtime else "no extent (every axis is static)")
-            + " instead of n=/n_samples=")
+            + (
+                f"{first}=<extent of {first!r}>"
+                if runtime
+                else "no extent (every axis is static)"
+            )
+            + " instead of n=/n_samples="
+        )
     extent = None
     for label, fixed in axes:
         if label in out and label not in slots:
             if not (runtime and label == first):
                 raise HawkError(
                     f"{where}: the axis {label!r} is "
-                    + (f"static ({fixed}); drop {label}=" if fixed is not None
-                       else "the runtime one"))
+                    + (
+                        f"static ({fixed}); drop {label}="
+                        if fixed is not None
+                        else "the runtime one"
+                    )
+                )
             extent = out.pop(label)
             if isinstance(extent, bool) or not isinstance(extent, int) or extent < 1:
-                raise HawkError(f"{where}: {first}= is the extent of the first axis, "
-                                f"a positive int; got {extent!r}")
+                raise HawkError(
+                    f"{where}: {first}= is the extent of the first axis, "
+                    f"a positive int; got {extent!r}"
+                )
     shapes = sidecar.get("arg_shapes", {})
     named = sidecar.get("plane_axes") or {}
     slot_shapes = sidecar.get("slot_shapes") or {}
-    heads = {name: tuple(slot_shapes[name]) if _has_axes_of_its_own(sidecar, name)
-             else (int(shapes.get(name) or 1),) if int(shapes.get(name) or 1) > 1 else ()
-             for role, name in arg_spec if name in out and name not in named}
+    heads = {
+        name: tuple(slot_shapes[name])
+        if _has_axes_of_its_own(sidecar, name)
+        else (int(shapes.get(name) or 1),)
+        if int(shapes.get(name) or 1) > 1
+        else ()
+        for role, name in arg_spec
+        if name in out and name not in named
+    }
     known = _broadcast.runtime_extent(
-        [(_broadcast.shape_of(out[n]), h) for n, h in heads.items()], axes, extent)
+        [(_broadcast.shape_of(out[n]), h) for n, h in heads.items()], axes, extent
+    )
     seen = None
     for role, name in arg_spec:
         if name in heads:
             shape = _broadcast.shape_of(out[name])
-            kept = _broadcast.of(name, role, out[name], heads[name], axes, known, where, False)
+            kept = _broadcast.of(
+                name, role, out[name], heads[name], axes, known, where, False
+            )
             if kept is not None:
-                raise HawkError(_broadcast.loaded_only(
-                    sidecar.get("kernel", "?"), name, shape, kept, heads[name], axes))
-        if role not in per_sample_roles or _has_axes_of_its_own(sidecar, name) or name not in out or len(axes) < 2:
+                raise HawkError(
+                    _broadcast.loaded_only(
+                        sidecar.get("kernel", "?"), name, shape, kept, heads[name], axes
+                    )
+                )
+        if (
+            role not in per_sample_roles
+            or _has_axes_of_its_own(sidecar, name)
+            or name not in out
+            or len(axes) < 2
+        ):
             continue
         try:
-            mv = describe(out[name])                  # a NumPy array's own view, another library's array as its DLPack states
+            mv = describe(
+                out[name]
+            )  # a NumPy array's own view, another library's array as its DLPack states
         except TypeError:
-            continue                                  # a marked array: the layout rules read it
+            continue  # a marked array: the layout rules read it
         width = int(shapes.get(name) or 1)
         head = (width,) if width > 1 else ()
         got = tuple(mv.shape)
         if len(got) != len(head) + len(axes):
-            continue                                  # a flat plane: the layout rules read it
-        dims = got[len(head):]
+            continue  # a flat plane: the layout rules read it
+        dims = got[len(head) :]
         declared = tuple(e for _a, e in axes)
-        if got[:len(head)] != head or (dims[1:] != declared[1:] if runtime else dims != declared):
-            want = "(" + ", ".join(map(str, head + ((first, *static) if runtime else declared))) + ")"
+        if got[: len(head)] != head or (
+            dims[1:] != declared[1:] if runtime else dims != declared
+        ):
+            want = (
+                "("
+                + ", ".join(
+                    map(str, head + ((first, *static) if runtime else declared))
+                )
+                + ")"
+            )
             raise HawkError(
                 f"{where}: argument {name!r} has shape {got}, which contradicts the "
                 f"declaration; expected {want} (the static extents are part of the kernel"
-                + (f", only {first!r} is the caller's)" if runtime else ")"))
+                + (f", only {first!r} is the caller's)" if runtime else ")")
+            )
         if not mv.c_contiguous:
             raise HawkError(
                 f"{where}: lane-shaped argument {name!r} (shape {got}) must be C-contiguous "
-                f"to bind without a copy — pass np.ascontiguousarray({name})")
+                f"to bind without a copy — pass np.ascontiguousarray({name})"
+            )
         if seen is not None and dims != seen:
-            raise HawkError(f"{where}: lane-shaped arguments disagree on the lane shape: "
-                            f"{seen} vs {dims} ({name!r})")
+            raise HawkError(
+                f"{where}: lane-shaped arguments disagree on the lane shape: "
+                f"{seen} vs {dims} ({name!r})"
+            )
         seen = dims
         out[name] = out[name].reshape((*head, prod(dims)))
     total = None if seen is None else prod(seen)
     if extent is not None:
         want = extent * prod(static)
         if total is not None and total != want:
-            raise HawkError(f"{where}: {first}={extent} gives {want} lanes, but the "
-                            f"lane-shaped planes bound hold {total}")
+            raise HawkError(
+                f"{where}: {first}={extent} gives {want} lanes, but the "
+                f"lane-shaped planes bound hold {total}"
+            )
         total = want
     elif total is None and not runtime:
-        total = prod(e for _a, e in axes)             # every axis static: no extent to pass
-    elif total is None and not any(r in per_sample_roles and nm in out for r, nm in arg_spec):
+        total = prod(e for _a, e in axes)  # every axis static: no extent to pass
+    elif total is None and not any(
+        r in per_sample_roles and nm in out for r, nm in arg_spec
+    ):
         raise HawkError(
             f"{where} has a runtime first axis {first!r} and this launch binds no "
             f"per-sample plane to read it from; pass {first}=<extent of {first!r}> "
-            "(a Table's or buffer's length is never the lane count)")
+            "(a Table's or buffer's length is never the lane count)"
+        )
     return out, total

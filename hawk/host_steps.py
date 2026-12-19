@@ -204,7 +204,7 @@ class BoundHostStep:
 
     def record(self, door, store, name: str) -> None:
         """Record the step, as the node ``name``, into the recording ``door`` has open, over the planes of ``store``. The
-        recording keeps the node alive, so the handle is freed at once."""
+        recording keeps the node alive, so the handle made here frees itself on return."""
         step = self.step
         node = through_door(
             door.host_node,
@@ -213,15 +213,12 @@ class BoundHostStep:
             self._reverse if step.reverses else None,
             0 if step.reverse_bitwise else _NOT_BITWISE,
         )
-        try:
-            through_door(
-                door.host_call,
-                node,
-                [store.plane(self.planes[a.name]) for a in step.arguments],
-                [_READ_WRITE if a.writes else _READ for a in step.arguments],
-            )
-        finally:
-            door.host_node_free(node)
+        through_door(
+            door.host_call,
+            node,
+            [store.plane(self.planes[a.name]) for a in step.arguments],
+            [_READ_WRITE if a.writes else _READ for a in step.arguments],
+        )
 
     def _arrays(self, views: list, arguments) -> dict:
         """``{argument: array}`` of the library's ``views`` (one per argument, ``None`` where it gives none)."""

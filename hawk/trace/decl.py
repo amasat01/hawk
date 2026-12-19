@@ -24,6 +24,7 @@ from dataclasses import dataclass, replace
 from .. import _ir
 from ..errors import HawkError
 
+
 #: Payload types. ``Vector``/``Matrix`` are subscripted with static extents —
 #: an extent is a TYPE, never a runtime value.
 class PayloadType(_ir.TensorType):
@@ -36,14 +37,18 @@ class PayloadType(_ir.TensorType):
 
     def __repr__(self) -> str:
         """Write the type as the plain record it equals."""
-        return f"TensorType(shape={self.shape!r}, dtype={self.dtype!r}, tag={self.tag!r})"
+        return (
+            f"TensorType(shape={self.shape!r}, dtype={self.dtype!r}, tag={self.tag!r})"
+        )
 
     def __call__(self, *args: object, **kwargs: object) -> object:
         """Refuse a call: a declaration is only annotated.
 
         ``typing.Annotated`` wants a callable as its first argument before Python 3.11.
         """
-        raise TypeError(f"{self!r} is a type declaration: annotate with it, do not call it")
+        raise TypeError(
+            f"{self!r} is a type declaration: annotate with it, do not call it"
+        )
 
     def __getitem__(self, width: object) -> _ir.TensorType:
         """Return ``Index[int64]``, the 64-bit index plane (``Index`` alone is the 32-bit one).
@@ -53,8 +58,14 @@ class PayloadType(_ir.TensorType):
         if isinstance(width, (int, slice)):
             return tuple(self)[width]
         if self != Index:
-            raise TypeError(f"{self!r} is not subscriptable; only Index takes a width, Index[int64]")
-        name = getattr(width, "name", None) or getattr(width, "__name__", None) or str(width)
+            raise TypeError(
+                f"{self!r} is not subscriptable; only Index takes a width, Index[int64]"
+            )
+        name = (
+            getattr(width, "name", None)
+            or getattr(width, "__name__", None)
+            or str(width)
+        )
         if name == "int64":
             return _INDEX64
         if name == "int32":
@@ -63,9 +74,9 @@ class PayloadType(_ir.TensorType):
 
 
 Scalar = PayloadType((), "f64")
-#: ``Index``: a 32-bit index plane on the wire (an ``int32`` column), widened to the 64-bit
-#: ``Int`` the body computes in at every read. ``Index[int64]`` is the 64-bit plane (an
-#: ``int64`` column), for values past ``2**31 - 1``.
+#: ``Index``: a 32-bit index plane (an ``int32`` column); arithmetic on it is 32-bit and wraps
+#: the same way on every backend. ``Index[int64]`` is the 64-bit plane (an ``int64`` column),
+#: for values past the 32-bit range.
 Index = PayloadType((), "i32")
 _INDEX64 = PayloadType((), "i64")
 #: The 32-bit integer plane payloads: stored at 4 bytes (``np.int32`` /
@@ -82,7 +93,11 @@ def _items(key: object) -> tuple:
 
     A type is one item although it is a tuple too (a record).
     """
-    return key if isinstance(key, tuple) and not isinstance(key, _ir.TensorType) else (key,)
+    return (
+        key
+        if isinstance(key, tuple) and not isinstance(key, _ir.TensorType)
+        else (key,)
+    )
 
 
 class Vector:
@@ -121,7 +136,9 @@ class RecordView:
 
     def __setattr__(self, field: str, value: object) -> None:
         """Refuse an assignment: a record is a name for planes, and a field is one plane."""
-        raise HawkError(f"record {self._name!r}: fields are read, not assigned (`{self._name}.{field} = ...`)")
+        raise HawkError(
+            f"record {self._name!r}: fields are read, not assigned (`{self._name}.{field} = ...`)"
+        )
 
 
 class Record:
@@ -140,12 +157,18 @@ class Record:
     def __init__(self, **fields: _ir.TensorType) -> None:
         """Declare the fields, each a payload type (``Scalar``, ``Vector[W]``, ``Index``, ...)."""
         if not fields:
-            raise HawkError("Record(...) needs at least one field, e.g. Record(pos=Vector[3], mass=Scalar)")
+            raise HawkError(
+                "Record(...) needs at least one field, e.g. Record(pos=Vector[3], mass=Scalar)"
+            )
         for field, ttype in fields.items():
             if field.startswith("_") or keyword.iskeyword(field):
-                raise HawkError(f"Record(...): {field!r} cannot be a field name; it starts with an underscore or is reserved")
+                raise HawkError(
+                    f"Record(...): {field!r} cannot be a field name; it starts with an underscore or is reserved"
+                )
             if not isinstance(ttype, _ir.TensorType):
-                raise HawkError(f"Record(...): field {field!r} takes a payload type (Scalar, Vector[W], ...), got {ttype!r}")
+                raise HawkError(
+                    f"Record(...): field {field!r} takes a payload type (Scalar, Vector[W], ...), got {ttype!r}"
+                )
         self.fields = tuple(fields.items())
 
     def __call__(self, *args: object, **kwargs: object) -> object:
@@ -155,7 +178,9 @@ class Record:
     def planes(self, parameter: str) -> dict:
         """The planes the parameter ``parameter`` expands to: ``{<parameter>_<field>: Plane}``, in field order."""
         return {
-            f"{parameter}_{field}": Plane("in", ttype, group=(parameter, field, "record"))
+            f"{parameter}_{field}": Plane(
+                "in", ttype, group=(parameter, field, "record")
+            )
             for field, ttype in self.fields
         }
 
@@ -177,9 +202,13 @@ class Rows:
     def __init__(self, offsets: _ir.TensorType, values: _ir.TensorType) -> None:
         """Declare the offsets (``Index``, 32-bit starts) and the payload type of the values."""
         if offsets != Index:
-            raise HawkError(f"Rows(offsets, values): the offsets are 32-bit starts, Index, got {offsets!r}")
+            raise HawkError(
+                f"Rows(offsets, values): the offsets are 32-bit starts, Index, got {offsets!r}"
+            )
         if not isinstance(values, _ir.TensorType) or values.shape:
-            raise HawkError(f"Rows(offsets, values): the values are a rank-0 payload (Scalar, Index, ...), got {values!r}")
+            raise HawkError(
+                f"Rows(offsets, values): the values are a rank-0 payload (Scalar, Index, ...), got {values!r}"
+            )
         self.offsets, self.values = offsets, values
 
     def __call__(self, *args: object, **kwargs: object) -> object:
@@ -189,7 +218,9 @@ class Rows:
     def planes(self, parameter: str) -> dict:
         """The planes the parameter ``parameter`` expands to: ``{<parameter>_offsets: Plane, <parameter>_values: Plane}``."""
         return {
-            f"{parameter}_{field}": Plane("table", ttype, group=(parameter, field, "rows"))
+            f"{parameter}_{field}": Plane(
+                "table", ttype, group=(parameter, field, "rows")
+            )
             for field, ttype in (("offsets", self.offsets), ("values", self.values))
         }
 
@@ -204,8 +235,12 @@ class Tensor:
 
     def __class_getitem__(cls, extents: object) -> PayloadType:
         items = _items(extents)
-        if not items or not all(isinstance(e, int) and not isinstance(e, bool) and e > 0 for e in items):
-            raise HawkError(f"Tensor[...] takes one positive static extent per axis, got {extents!r}")
+        if not items or not all(
+            isinstance(e, int) and not isinstance(e, bool) and e > 0 for e in items
+        ):
+            raise HawkError(
+                f"Tensor[...] takes one positive static extent per axis, got {extents!r}"
+            )
         return PayloadType(tuple(items), "f64")
 
 
@@ -256,10 +291,12 @@ class Plane:
             raise FinishRefusal(
                 "a `Terminated` plane the kernel did not declare is finished: "
                 "declare the mask as a parameter (`terminated: Terminated`) and "
-                "write `terminated = cond` on it")
+                "write `terminated = cond` on it"
+            )
         raise HawkError(
             f"a `{self.form}` DECLARATION is assigned to; commit through the "
-            "kernel's own parameter instead")
+            "kernel's own parameter instead"
+        )
 
 
 def correction_name(plane: str) -> str:
@@ -322,17 +359,23 @@ class Grid:
         for pos, item in enumerate(items):
             if isinstance(item, str) and item and not pos:
                 axes.append((item, None))
-            elif isinstance(item, slice) and item.step is None \
-                    and isinstance(item.start, str) and item.start:
+            elif (
+                isinstance(item, slice)
+                and item.step is None
+                and isinstance(item.start, str)
+                and item.start
+            ):
                 axes.append((item.start, _extent("Grid", item.stop)))
             elif isinstance(item, str) and item:
                 raise HawkError(
                     f"Grid[...]: axis {item!r} at position {pos} has no extent; only "
-                    f'the FIRST axis may be bare (a runtime extent), write "{item}":<extent>')
+                    f'the FIRST axis may be bare (a runtime extent), write "{item}":<extent>'
+                )
             else:
                 raise HawkError(
                     f'Grid[...]: an axis is "<label>" (first only) or "<label>":<extent>, '
-                    f'e.g. Grid["channel", "sample":8192]; got {item!r}')
+                    f'e.g. Grid["channel", "sample":8192]; got {item!r}'
+                )
         labels = [a for a, _ in axes]
         for label in labels:
             why = _label_refusal(label)
@@ -350,7 +393,9 @@ class Sorted:
 
     def __class_getitem__(cls, t: _ir.TensorType) -> Plane:
         if t not in (Index, _INDEX64):
-            raise HawkError(f"Sorted[...] takes Index (a per-sample segment id), got {t!r}")
+            raise HawkError(
+                f"Sorted[...] takes Index (a per-sample segment id), got {t!r}"
+            )
         return Plane("in", t, sorted=True)
 
 
@@ -377,13 +422,27 @@ class Staged:
         elem, count = key
         if not isinstance(elem, _ir.TensorType) or len(elem.shape) != 1:
             raise HawkError(
-                f"Staged[...]: the element type must be a Vector[W], got {elem!r}")
+                f"Staged[...]: the element type must be a Vector[W], got {elem!r}"
+            )
         from .value import n_samples
-        if count is n_samples:      # the count is the launch count: the sample axis has a run-time extent
-            return Plane("table", Scalar, staged=True, axes=(("plane", elem.shape[0]), ("sample", None)))
-        return Plane("table", Scalar, staged=True,
-                     axes=_axes("Staged", (slice("plane", elem.shape[0]),
-                                           slice("sample", count))))
+
+        if (
+            count is n_samples
+        ):  # the count is the launch count: the sample axis has a run-time extent
+            return Plane(
+                "table",
+                Scalar,
+                staged=True,
+                axes=(("plane", elem.shape[0]), ("sample", None)),
+            )
+        return Plane(
+            "table",
+            Scalar,
+            staged=True,
+            axes=_axes(
+                "Staged", (slice("plane", elem.shape[0]), slice("sample", count))
+            ),
+        )
 
 
 class Wide:
@@ -395,8 +454,7 @@ class Wide:
 
     def __class_getitem__(cls, w: int) -> Plane:
         width = _extent("Wide", w)
-        return Plane("wide", Scalar,
-                     axes=(("edge", None), ("component", width)))
+        return Plane("wide", Scalar, axes=(("edge", None), ("component", width)))
 
 
 class WideOut:
@@ -438,7 +496,8 @@ class _ParamPlane(Plane):
             return _shared_table(t)
         raise HawkError(
             f"Param[...] takes Scalar, Int32 or UInt32, a float Vector[W] or Matrix[R,C], or "
-            f"a Table with static named axes, got {t!r}")
+            f"a Table with static named axes, got {t!r}"
+        )
 
 
 def _shared_value(t: _ir.TensorType) -> Plane:
@@ -447,23 +506,36 @@ def _shared_value(t: _ir.TensorType) -> Plane:
         raise HawkError(
             f"Param[{spell(t)}]: a shared value is a float Vector[W], Matrix[R,C] or Tensor[...]; "
             "an integer or tagged value is passed as "
-            "separate Scalar/Int32 Params, or as a Table of its cells")
-    labels = {1: ("component",), 2: ("row", "col")}.get(len(t.shape)) \
-        or tuple(f"axis{k}" for k in range(len(t.shape)))
-    axes = (("component", t.shape[0]),) if len(t.shape) == 1 \
-        else _axes("Param", tuple(slice(label, extent) for label, extent in zip(labels, t.shape)))
+            "separate Scalar/Int32 Params, or as a Table of its cells"
+        )
+    labels = {1: ("component",), 2: ("row", "col")}.get(len(t.shape)) or tuple(
+        f"axis{k}" for k in range(len(t.shape))
+    )
+    axes = (
+        (("component", t.shape[0]),)
+        if len(t.shape) == 1
+        else _axes(
+            "Param",
+            tuple(slice(label, extent) for label, extent in zip(labels, t.shape)),
+        )
+    )
     return Plane("table", t, axes=axes, shared=tuple(t.shape))
 
 
 def _shared_table(plane: Plane) -> Plane:
     """A ``Table`` as one shared value: named axes, every extent static (the
     caller's array is checked against them)."""
-    if plane.ttype != Scalar or plane.staged or not plane.axes \
-            or any(extent is None for _label, extent in plane.axes):
+    if (
+        plane.ttype != Scalar
+        or plane.staged
+        or not plane.axes
+        or any(extent is None for _label, extent in plane.axes)
+    ):
         raise HawkError(
-            'Param[Table[...]] takes named axes with static extents, '
+            "Param[Table[...]] takes named axes with static extents, "
             'Param[Table["row":R, "col":C]]; a plain Table is already one plane '
-            "shared by all lanes, with a runtime length")
+            "shared by all lanes, with a runtime length"
+        )
     return replace(plane, shared=tuple(extent for _label, extent in plane.axes))
 
 
@@ -479,7 +551,8 @@ def _extent(what: str, w: object) -> int:
     if not isinstance(w, int) or isinstance(w, bool) or w <= 0:
         raise HawkError(
             f"{what}[...]: an extent is a positive compile-time int — it is a TYPE, "
-            f"never a runtime value; got {w!r}")
+            f"never a runtime value; got {w!r}"
+        )
     return int(w)
 
 
@@ -510,23 +583,32 @@ def _axes(what: str, key: object) -> tuple:
             if pos:
                 raise HawkError(
                     f"{what}[...]: axis {item!r} at position {pos} has no extent; only "
-                    f'the FIRST axis may be bare (a runtime extent), write "{item}":<extent>')
+                    f'the FIRST axis may be bare (a runtime extent), write "{item}":<extent>'
+                )
             axes.append((item, None))
             continue
-        if not isinstance(item, slice) or item.step is not None\
-                or not isinstance(item.start, str) or not item.start:
+        if (
+            not isinstance(item, slice)
+            or item.step is not None
+            or not isinstance(item.start, str)
+            or not item.start
+        ):
             raise HawkError(
                 f"{what}[...]: a named axis is spelled <label>:<extent> (e.g. "
-                f'{what}["row":rows, "col":cols]); got {item!r}')
+                f'{what}["row":rows, "col":cols]); got {item!r}'
+            )
         axes.append((item.start, _extent(what, item.stop)))
     labels = [a for a, _ in axes]
     if axes and axes[0][1] is None and _label_refusal(labels[0]):
-        raise HawkError(f"{what}[...]: the axis label {labels[0]!r} {_label_refusal(labels[0])}")
+        raise HawkError(
+            f"{what}[...]: the axis label {labels[0]!r} {_label_refusal(labels[0])}"
+        )
     if len(set(labels)) != len(labels):
         raise HawkError(
             f"{what}[...]: duplicate axis label(s) in {labels} — an axis label "
             "names the axis a read or a store addresses, so two axes may "
-            "not share one")
+            "not share one"
+        )
     return tuple(axes)
 
 
@@ -541,8 +623,14 @@ def _payload(what: str, t: object) -> _ir.TensorType:
 
 def spell(t: _ir.TensorType) -> str:
     """``t`` as an author writes it: ``Scalar``, ``Vector[3]``, ``Matrix[2, 3]``, ``Tensor[2, 3, 4]``."""
-    for name, named in (("Scalar", Scalar), ("Index", Index), ("Index[int64]", _INDEX64), ("Int32", Int32),
-                        ("UInt32", UInt32), ("Quat", Quat)):
+    for name, named in (
+        ("Scalar", Scalar),
+        ("Index", Index),
+        ("Index[int64]", _INDEX64),
+        ("Int32", Int32),
+        ("UInt32", UInt32),
+        ("Quat", Quat),
+    ):
         if t == named:
             return name
     if t.dtype == "f64" and len(t.shape) == 1:
@@ -572,13 +660,17 @@ class Meta:
 
 def resolve(param: str, annotation: object) -> Plane | _ir.Quantity:
     """The declaration a parameter's annotation names."""
-    if getattr(annotation, "__metadata__", None) is not None:        # typing.Annotated
-        notes = tuple(n for m in annotation.__metadata__ if isinstance(m, Meta) for n in m.notes)
+    if getattr(annotation, "__metadata__", None) is not None:  # typing.Annotated
+        notes = tuple(
+            n for m in annotation.__metadata__ if isinstance(m, Meta) for n in m.notes
+        )
         declared = resolve(param, annotation.__origin__)
         if not notes:
             return declared
         if not isinstance(declared, Plane):
-            raise HawkError(f"parameter {param!r}: Meta(...) annotates a plane, not a Quantity")
+            raise HawkError(
+                f"parameter {param!r}: Meta(...) annotates a plane, not a Quantity"
+            )
         return replace(declared, meta=notes)
     if isinstance(annotation, (Plane, _ir.Quantity)):
         return annotation
@@ -593,9 +685,14 @@ def resolve(param: str, annotation: object) -> Plane | _ir.Quantity:
     )
 
 
-_FORM_ROLE = {"uniform": "uniform", "table": "lookup", "mutable": "mutable",
-              "terminated": "terminated", "wide": "wide_in",
-              "wide_out": "plane_out"}
+_FORM_ROLE = {
+    "uniform": "uniform",
+    "table": "lookup",
+    "mutable": "mutable",
+    "terminated": "terminated",
+    "wide": "wide_in",
+    "wide_out": "plane_out",
+}
 
 
 def role_of(plane: Plane) -> str:

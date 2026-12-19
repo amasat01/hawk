@@ -21,12 +21,18 @@ from pathlib import Path
 
 import numpy as np
 
+from hawk import _integers
+
 _SUFFIX = ".dylib" if sys.platform == "darwin" else ".so"
 
 
 def compiler() -> str:
     """The machine's C compiler: ``$HAWK_CC``, else ``$CC``, else ``cc``."""
-    found = os.environ.get("HAWK_CC") or (os.environ.get("CC") or "").split(" ")[0] or shutil.which("cc")
+    found = (
+        os.environ.get("HAWK_CC")
+        or (os.environ.get("CC") or "").split(" ")[0]
+        or shutil.which("cc")
+    )
     if not found:
         raise RuntimeError("no C compiler on this machine")
     return found
@@ -41,9 +47,23 @@ def cc_shared(artifact, directory: Path, strict: bool = False) -> Path:
     without floating-point contraction, so its results are the host build's; ``strict`` builds it under :data:`STRICT`."""
     library = Path(directory) / f"lib{artifact.name}{_SUFFIX}"
     subprocess.run(
-        [compiler(), *(STRICT if strict else ("-std=c99",)), "-O2", "-ffp-contract=off", "-shared", "-fPIC",
-         f"-I{artifact.directory}", str(artifact.c_path), "-lm", "-o", str(library)],
-        check=True, capture_output=True, text=True)
+        [
+            compiler(),
+            *(STRICT if strict else ("-std=c99",)),
+            "-O2",
+            "-ffp-contract=off",
+            "-shared",
+            "-fPIC",
+            f"-I{artifact.directory}",
+            str(artifact.c_path),
+            "-lm",
+            "-o",
+            str(library),
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
     return library
 
 
@@ -56,20 +76,43 @@ def planes(rows, n: int, given: dict, real=np.float64) -> dict:
             continue
         shape = (n,) if not row["shape"] else (prod(row["shape"]), n)
         value = given.get(row["field"])
-        kind = {"int32": np.int32, "uint32": np.uint32, "i32": np.int64, "i64": np.int64, "bool": np.uint8}.get(row["dtype"], real)
-        out[row["field"]] = np.zeros(shape, dtype=kind) if value is None else np.ascontiguousarray(value, dtype=kind)
+        kind = _array_type(row["dtype"], real)
+        out[row["field"]] = (
+            np.zeros(shape, dtype=kind)
+            if value is None
+            else np.ascontiguousarray(value, dtype=kind)
+        )
     return out
 
 
+def _array_type(dtype: str, real):
+    """The NumPy type of a plane of ``dtype``: an integer at the width and sign of its row in the integer table, a bool one
+    byte, else the unit's real."""
+    if dtype in _integers.BITS:
+        return np.dtype(_integers.wire_dtype(dtype))
+    return np.uint8 if dtype == "bool" else real
+
+
 def _uniform_type(row: dict, single: bool):
-    """The C type of a by-value argument: the unit's 64-bit integer for an integer uniform, else its real."""
-    if row["dtype"] in ("i32", "i64", "int32", "uint32"):
-        return ctypes.c_int64
+    """The C type of a by-value argument: an integer uniform at the width and sign of its row in the integer table, else
+    the unit's real."""
+    if row["dtype"] in _integers.BITS:
+        return getattr(ctypes, f"c_{_integers.wire_dtype(row['dtype'])}")
     return ctypes.c_float if single else ctypes.c_double
 
 
-def run_c(artifact, directory, n: int, *, base: int = 0, count: int | None = None, uniforms: dict | None = None,
-          strict: bool = False, once: bool = False, **given) -> tuple:
+def run_c(
+    artifact,
+    directory,
+    n: int,
+    *,
+    base: int = 0,
+    count: int | None = None,
+    uniforms: dict | None = None,
+    strict: bool = False,
+    once: bool = False,
+    **given,
+) -> tuple:
     """Run the exported unit: ``(status, {field: plane})`` after ``<name>_c(args, base, count, n)``. ``given`` maps a field name to
     its input array; ``uniforms`` maps a uniform's field name to its value; ``strict`` builds the unit under :data:`STRICT`. A unit
     that runs once per run (``once``) is called as ``<name>_c(args)`` over planes of ``n`` cells."""
@@ -78,7 +121,14 @@ def run_c(artifact, directory, n: int, *, base: int = 0, count: int | None = Non
     held = planes(rows, n, given, np.float32 if single else np.float64)
     fields = []
     for row in rows:
-        fields.append((row["field"], _uniform_type(row, single) if row["role"] == "uniform" else ctypes.c_void_p))
+        fields.append(
+            (
+                row["field"],
+                _uniform_type(row, single)
+                if row["role"] == "uniform"
+                else ctypes.c_void_p,
+            )
+        )
         if "length" in row:
             fields.append((row["length"], ctypes.c_int64))
 
@@ -94,11 +144,18 @@ def run_c(artifact, directory, n: int, *, base: int = 0, count: int | None = Non
             setattr(args, name, held[name].ctypes.data)
         if "length" in row:
             setattr(args, row["length"], held[name].shape[-1])
-    function = getattr(ctypes.CDLL(str(cc_shared(artifact, directory, strict))), f"{artifact.name}_c")
+    function = getattr(
+        ctypes.CDLL(str(cc_shared(artifact, directory, strict))), f"{artifact.name}_c"
+    )
     function.restype = ctypes.c_int
     if once:
         function.argtypes = [ctypes.c_void_p]
         return function(ctypes.byref(args)), held
-    function.argtypes = [ctypes.c_void_p, ctypes.c_int64, ctypes.c_int64, ctypes.c_int64]
+    function.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_int64,
+        ctypes.c_int64,
+        ctypes.c_int64,
+    ]
     status = function(ctypes.byref(args), base, n if count is None else count, n)
     return status, held

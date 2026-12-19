@@ -7,7 +7,9 @@ The arrays are CuPy's: a write queues on CuPy's stream and returns, so the launc
 hawk, not by a synchronisation of the caller. Each row binds, synchronises once, queues a long chain of writes with no wait and
 enters at once; a launch that read before the chain finished reads a lesser value than the chain's last. The kernel call is the
 control: it wraps its arrays at the call, so it was ordered before the bound entries were. The runner and ``set_count`` rows
-write and enter on a CuPy stream of their own: on CuPy's default stream the door's blocking calls order behind the write anyway.
+write and enter on a CuPy stream of their own (on CuPy's default stream the door's blocking calls order behind the write
+anyway), and hold that stream with one spinning thread before the write, so an entry that is not ordered behind it reads early on
+every run, not only under load.
 """
 
 from __future__ import annotations
@@ -86,32 +88,52 @@ def test_a_graph_replay_reads_a_write_queued_after_the_build(cupy):
     _settled(cupy, y, WRITES)
 
 
-#: the runner rows: the lanes (the automatic step loop that runs a batch this small is the one the door writes) and the small
-#: writes of the rate, which the runner's first launch overtakes
+#: the runner rows: the lanes (the automatic step loop that runs a batch this small is the one the door writes) and the steps
+#: one run takes
 LANES = 100
-STEPS = 3000
+STEPS = 4
+#: clock cycles the holding kernel spins: a launch that is not ordered behind the caller's stream runs long before it ends
+HOLD_CYCLES = 1_000_000_000
+
+_SPIN = r"""
+extern "C" __global__ void hold(long long cycles) {
+    long long start = clock64();
+    while (clock64() - start < cycles) {}
+}
+"""
 
 
 def _ramp_runner(cupy, rate, xx):
-    runner = hawk.until_done(ramp, max_steps=4, rate=rate, goal=1e9, xx=xx)
+    runner = hawk.until_done(ramp, max_steps=STEPS, rate=rate, goal=1e9, xx=xx)
     cupy.cuda.Device().synchronize()
     return runner
 
 
-def _write_rate_in_many_steps(rate) -> None:
-    """Zero ``rate`` and add one to it ``STEPS`` times, one small launch each on CuPy's stream, with no wait after."""
-    rate[:] = 0.0
-    for _ in range(STEPS):
-        rate += 1.0
+def _held_write(cupy, array, value: float) -> None:
+    """Hold CuPy's current stream with one spinning thread, then fill ``array`` with ``value`` behind it, with no wait after: the
+    write lands only once the hold ends, so a launch that reads ``array`` sooner was not ordered behind the stream."""
+    cupy.RawKernel(_SPIN, "hold")((1,), (1,), (cupy.int64(HOLD_CYCLES),))
+    array.fill(value)
 
 
 def test_a_runner_run_reads_a_write_queued_after_the_build(cupy):
     rate, xx = cupy.zeros(LANES), cupy.zeros(LANES)
     runner = _ramp_runner(cupy, rate, xx)
     with cupy.cuda.Stream(non_blocking=True):
-        _write_rate_in_many_steps(rate)
+        _held_write(cupy, rate, 1.0)
         runner.run()
-    _settled(cupy, xx, 4.0 * STEPS)
+    _settled(cupy, xx, STEPS)
+
+
+def test_a_second_runner_run_reads_a_write_queued_after_the_first(cupy):
+    rate, xx = cupy.zeros(LANES), cupy.zeros(LANES)
+    runner = _ramp_runner(cupy, rate, xx)
+    runner.run()
+    cupy.cuda.Device().synchronize()
+    with cupy.cuda.Stream(non_blocking=True):
+        _held_write(cupy, rate, 1.0)
+        runner.run()
+    _settled(cupy, xx, STEPS)  # the first run read a zero rate
 
 
 
@@ -134,9 +156,9 @@ def test_a_runner_reset_and_run_read_a_write_queued_after_the_reset(cupy):
     xx[:] = 0.0
     with cupy.cuda.Stream(non_blocking=True):
         runner.reset()
-        _write_rate_in_many_steps(rate)
+        _held_write(cupy, rate, 1.0)
         runner.run()
-    _settled(cupy, xx, 4.0 * STEPS)
+    _settled(cupy, xx, STEPS)
 
 
 def test_set_count_lands_after_a_write_queued_to_the_count_plane(cupy):
@@ -145,10 +167,7 @@ def test_set_count_lands_after_a_write_queued_to_the_count_plane(cupy):
     plan = hawk.deploy(counted).bind(x=x, y=y, active_count=count)
     cupy.cuda.Device().synchronize()
     with cupy.cuda.Stream(non_blocking=True):
-        busy = cupy.zeros(N)
-        for _ in range(WRITES):
-            busy += 1.0
-        count[:] = LANES
+        _held_write(cupy, count, LANES)
         plan.set_count(4)
     cupy.cuda.Device().synchronize()
     assert int(count[0]) == 4

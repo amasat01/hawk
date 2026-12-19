@@ -63,7 +63,6 @@ BASELINE = {
     "trace/helpers.py": ("_ACTIVE", "_REWRITTEN"),
     "trace/kernel.py": ("_LEAF_KIND",),
     "trace/lane_axes.py": ("_trace",),
-    "trace/value.py": ("_INT_RANGE",),
 }
 ALLOWED = {
     (

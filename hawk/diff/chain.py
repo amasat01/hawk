@@ -24,7 +24,8 @@ def _inputs(kernel, names) -> list:
         dict.fromkeys(
             lf.field_text("name")
             for lf in leaves
-            if _ir.type_of(lf).dtype in _DIFFERENTIABLE and lf.field_text("name") in names
+            if _ir.type_of(lf).dtype in _DIFFERENTIABLE
+            and lf.field_text("name") in names
         )
     )
 
@@ -33,7 +34,12 @@ def _member(kernel, sinks, label, derivative=None):
     """The unit of ``kernel`` that runs ``sinks``; ``derivative`` is the derivative they come from, whose planes it states."""
     from ..trace.kernel import Kernel
 
-    out = Kernel(f"{kernel.name}_{label}", tuple(sinks), kind=kernel.kind)
+    out = Kernel(
+        f"{kernel.name}_{label}",
+        tuple(sinks),
+        kind=kernel.kind,
+        index_width=kernel.index_width,
+    )
     out.lane_space, out.group, out.jump = kernel.lane_space, kernel.group, kernel.jump
     if derivative:
         out.gradients, out.cotangents = derivative.gradients, derivative.cotangents
@@ -72,7 +78,15 @@ def _added_to_held(sink):
 def _resolve(chain, wrt) -> tuple:
     return tuple(
         dict.fromkeys(
-            lf.field_text("name") for lf in _wrt(_ir.canonical_nodes(chain.sinks, correction_declarations(chain))[0], wrt)
+            lf.field_text("name")
+            for lf in _wrt(
+                _ir.canonical_nodes(
+                    chain.sinks,
+                    correction_declarations(chain),
+                    getattr(chain, "index_width", None),
+                )[0],
+                wrt,
+            )
         )
     )
 
@@ -100,7 +114,10 @@ def jvp_chain(chain, wrt, primal_unit) -> Derived:
 
 def vjp_chain(chain, wrt, primal_unit, strategy) -> Derived:
     names = _resolve(chain, wrt)
-    made, reach = [], set(names)  # the differentiable inputs of each member that carry an adjoint
+    made, reach = (
+        [],
+        set(names),
+    )  # the differentiable inputs of each member that carry an adjoint
     for k in chain.members:
         made.append(_inputs(k, reach))
         reach.update(s.field_text("name") for s in _sinks_of(k))

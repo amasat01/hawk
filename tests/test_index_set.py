@@ -79,13 +79,15 @@ def test_emit_source_is_the_text_build_publishes_with_the_exports_block_and_the_
         _exports_block(emitted.sources["host"].text) + "\n"
     )
     assert before + after == (tmp_path / f"{k.name}.cpp").read_text()
-    sidecar = {
-        key: v for key, v in built.description.items() if key not in ("tool", "format")
-    }
-    sidecar["launch"] = {
-        key: v
-        for key, v in sidecar["launch"].items()
-        if not key.startswith("local_") and key != "wide"
+    sidecar = {key: v for key, v in built.description.items() if key != "format"}
+    sidecar["launch"] = {k_: v for k_, v in sidecar["launch"].items() if k_ != "wide"}
+    sidecar["targets"] = {
+        t: {
+            key: v
+            for key, v in rec.items()
+            if key not in ("format", "figures", "measured", "stated")
+        }
+        for t, rec in sidecar["targets"].items()
     }
     assert {
         key: v for key, v in emitted.description.items() if key != "format"
@@ -387,8 +389,9 @@ def test_sample_position_is_the_map_slot_under_a_set_and_the_lane_id_without_one
     plain = hawk.kernel(_compact)
     mapped = SET(_compact)
     src = _sources(mapped, SET, name="compact")
-    assert "static_cast<Int>(hawk_t)" in src["cuda"].text
-    assert "static_cast<Int>(hawk_t)" in src["host"].text
+    # the map slot is read as the kernel's 32-bit index (a unit has no integer of its own)
+    assert "static_cast<std::int32_t>(hawk_t)" in src["cuda"].text
+    assert "static_cast<std::int32_t>(hawk_t)" in src["host"].text
     assert "hawk_t" not in _sources(plain, DEFAULT_KIND, name="compact")["host"].text
     bundle = build_bundle(
         [mapped],
@@ -398,7 +401,7 @@ def test_sample_position_is_the_map_slot_under_a_set_and_the_lane_id_without_one
         options={"host.profile": "native"},
     )
     x = np.linspace(1.0, 2.0, N)
-    slot = np.full(N, -1, np.int64)
+    slot = np.full(N, -1, np.int32)
     out = np.zeros(N)
     rt.run(
         rt.load(bundle.directory, "_compact", sidecar_of(bundle, "_compact")),
@@ -480,8 +483,9 @@ def wide_bundles(tmp_path_factory, cache_dir):
     out = {}
     for bits in (32, 64):
         kind = Kind("wide", lanes=IndexSet(width=bits))
+        # a run over more than 2**31 lanes states the 64-bit index its map words need
         out[bits] = build_bundle(
-            [kind(_wide)],
+            [kind(index_width=bits)(_wide)],
             tmp_path_factory.mktemp(f"w{bits}"),
             targets=("host",),
             cache_dir=cache_dir,

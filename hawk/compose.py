@@ -6,7 +6,6 @@ them run, and a history of which did."""
 
 from __future__ import annotations
 
-from types import MappingProxyType
 
 from .errors import HawkError
 from .graph import Graph
@@ -15,10 +14,6 @@ from .runtime import BoundPlan
 
 __all__ = ["GraphComposer"]
 
-#: The refusals for the modes this composer does not have, each pointing at the mode that serves it.
-_RETIRED_MODES = MappingProxyType(
-    {"enabled": RETIRED["mode 'enabled'"], "rebuild": RETIRED["mode 'rebuild'"]}
-)
 _MODES = ("sequenced", "conditional")
 
 
@@ -49,10 +44,9 @@ class GraphComposer:
 
     def __init__(self, flags=None, *, mode: str = "sequenced") -> None:
         """Hold the routing ``flags`` and the ``mode``; any other mode is refused by name."""
-        if mode in _RETIRED_MODES:
-            raise HawkError(
-                f"GraphComposer: mode {mode!r} is not offered; {_RETIRED_MODES[mode]}"
-            )
+        retired = RETIRED.get(f"mode {mode!r}")
+        if retired is not None:
+            raise HawkError(f"GraphComposer: mode {mode!r} is not offered; {retired}")
         if mode not in _MODES:
             raise HawkError(
                 f"GraphComposer: mode is one of {list(_MODES)}, got {mode!r}"
@@ -118,7 +112,7 @@ class GraphComposer:
                     "GraphComposer.register: a composer member is built first (build())"
                 )
         elif isinstance(member, Graph):
-            if member._finalizer is None:
+            if member._graph is None:
                 raise HawkError(
                     "GraphComposer.register: a graph member is built first (g.build())"
                 )
@@ -199,9 +193,7 @@ class GraphComposer:
         """The indices of the members a launch started now would run."""
         if self._mode == "conditional":
             return frozenset(
-                i
-                for i in range(len(self._members))
-                if int(self._flags[i]) != 0
+                i for i in range(len(self._members)) if int(self._flags[i]) != 0
             )
         return frozenset(i for i, on in enumerate(self._active) if on)
 

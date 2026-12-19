@@ -6,8 +6,8 @@ of K steps in ONE launch, and ``jvp`` of a fused kernel.
 
 Rows (oracle: K calls of the per-step ``step_vjp`` over the recorded states):
 
-* **state adjoints** — ``bar_x``/``bar_v``/``bar_t`` equal K per-step reverses bit
-  for bit on the host, for every stop class (stop at trip 0..K-1, never,
+* **state adjoints** — ``bar_x``/``bar_v``/``bar_t`` equal K per-step reverses within
+  ``8 K eps`` of the magnitudes they carry on the host (the two are different compiled code), for every stop class (stop at trip 0..K-1, never,
   terminated on entry), plain and ``time_step=`` kernels; on the device within a
   few ULP.
 * **Param gradients** — ``bar_c``/``bar_dt``/``bar_t_0`` sum the K terms in another
@@ -143,6 +143,8 @@ def _reverse(run, arts, name, cls, *, timed_kernel):
     cur = dict(bar_x=bx.copy(), bar_v=bv.copy(), bar_t=bt.copy())
     acc = {n: np.zeros(N) for n in names[3:]}
     mag = {n: np.zeros(N) for n in names[3:]}
+    #: each state adjoint's seed and every per-step value it takes, in magnitude
+    carried = {n: np.abs(cur[n]) for n in cur}
     for i in reversed(range(K)):
         hx, hv, ht, hk = hist[i]
         o = {n: np.zeros(N) for n in names}
@@ -163,6 +165,7 @@ def _reverse(run, arts, name, cls, *, timed_kernel):
         live = applied[i]
         for n in cur:
             cur[n] = np.where(live, o[n], cur[n])
+            carried[n] = carried[n] + np.where(live, np.abs(o[n]), 0.0)
         for n in acc:
             acc[n] = acc[n] + np.where(live, o[n], 0.0)
             mag[n] = mag[n] + np.where(live, np.abs(o[n]), 0.0)
@@ -184,19 +187,30 @@ def _reverse(run, arts, name, cls, *, timed_kernel):
         bar_t_next=bt,
     )
     run(f"{name}_fz", **o, **a)
-    return ref, o, mag, term0
+    return ref, o, mag, term0, carried
 
 
 @pytest.mark.parametrize("name", ["pend", "timed"])
 @pytest.mark.parametrize("stops", ["never", "every_class"])
-def test_state_adjoints_bit_equal_and_param_gradients_within_bound(built, name, stops):
+def test_state_adjoints_and_param_gradients_within_their_derived_bounds(
+    built, name, stops
+):
     arts, _ = built
     cls = np.full(N, K) if stops == "never" else np.arange(N) % (K + 2)
-    ref, got, mag, term0 = _reverse(
+    ref, got, mag, term0, carried = _reverse(
         _host_runner(arts), arts, name, cls, timed_kernel=name == "timed"
     )
+    # The two are different compiled code built with -ffp-contract=fast: the fused reverse in a loop over its tape, each step
+    # reverse in a straight loop, so the compiler may fuse a product into a sum in one and round it twice in the other. Each
+    # step's update of a state adjoint holds at most four such roundings, each within EPS of the value that step carries, and
+    # carries an earlier difference on with a factor within 1 + 2 dt c |v| < 1.1: within 4 K EPS (x 1.1) of the sum of the
+    # magnitudes the adjoint takes, bounded here by 8 K EPS.
     for n in ("bar_x", "bar_v", "bar_t"):
-        np.testing.assert_array_equal(got[n], ref[n], err_msg=n)
+        bound = 8 * K * EPS * carried[n]
+        assert (np.abs(got[n] - ref[n]) <= bound).all(), (
+            n,
+            float(np.max(np.abs(got[n] - ref[n]) - bound)),
+        )
     for n in mag:
         bound = 8 * K * EPS * mag[n]
         assert (np.abs(got[n] - ref[n]) <= bound + 1e-300).all(), (
@@ -310,7 +324,7 @@ def test_the_fused_reverse_on_the_device_matches_the_per_step_reverse(
         a.name: load(bundle.directory, a.name, a.description) for a in bundle.artifacts
     }
     cls = np.arange(N) % (K + 2)
-    ref, got, mag, _ = _reverse(
+    ref, got, mag, _, _ = _reverse(
         _device_runner(bundle, arts), arts, name, cls, timed_kernel=name == "timed"
     )
     for n, r in ref.items():

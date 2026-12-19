@@ -93,12 +93,20 @@ def test_plain_kernel_is_unchanged_by_promoting(bundle, tmp_path, cache_dir):
     assert _ir.digest(law.walk) == digest
     assert sidecar_of(bundle, "law")["digest"] == digest
     alone = build_bundle(
-        [law], tmp_path, targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"}
+        [law],
+        tmp_path,
+        targets=("host",),
+        cache_dir=cache_dir,
+        options={"host.profile": "native"},
     )
     assert sidecar_of(alone, "law")["digest"] == digest
-    mixed = sorted(p for p in bundle.directory.glob("law.*") if p.suffix not in (".so",))
+    mixed = sorted(
+        p for p in bundle.directory.glob("law.*") if p.suffix not in (".so",)
+    )
     pure = sorted(p for p in alone.directory.glob("law.*") if p.suffix not in (".so",))
-    texts = lambda ps: {p.suffix: p.read_bytes() for p in ps if p.suffix in (".cpp", ".cu")}
+    texts = lambda ps: {
+        p.suffix: p.read_bytes() for p in ps if p.suffix in (".cpp", ".cu")
+    }
     host = texts(pure)
     assert host and all(texts(mixed)[k] == v for k, v in host.items())
 
@@ -112,13 +120,17 @@ def test_promoted_form_names_and_roles():
 def test_sidecar_marks_promoted_planes_and_keeps_the_access_class(bundle):
     plain, promoted = sidecar_of(bundle, "law"), sidecar_of(bundle, "law_params")
     assert "param_planes" not in plain
-    assert promoted["param_planes"] == ["k", "b"] or sorted(promoted["param_planes"]) == ["b", "k"]
+    assert promoted["param_planes"] == ["k", "b"] or sorted(
+        promoted["param_planes"]
+    ) == ["b", "k"]
     assert promoted["exec_access"] == plain["exec_access"] == "sample_local"
     assert sidecar_of(bundle, "law_pvjp")["param_planes"]
     assert promoted["params"] == []
 
 
-@pytest.mark.parametrize("target", ["host", pytest.param("cuda", marks=pytest.mark.gpu)])
+@pytest.mark.parametrize(
+    "target", ["host", pytest.param("cuda", marks=pytest.mark.gpu)]
+)
 def test_promoted_equals_by_value_bitwise(bundle, target):
     xp = np
     if target == "cuda":
@@ -126,14 +138,24 @@ def test_promoted_equals_by_value_bitwise(bundle, target):
     x = xp.asarray(_x())
     y_val, y_cell = xp.zeros(N), xp.zeros(N)
     _launch(bundle, "law", target, x=x, k=1.7, b=-0.4, y=y_val)
-    _launch(bundle, "law_params", target, x=x, k=xp.asarray([1.7]), b=xp.asarray([-0.4]), y=y_cell)
+    _launch(
+        bundle,
+        "law_params",
+        target,
+        x=x,
+        k=xp.asarray([1.7]),
+        b=xp.asarray([-0.4]),
+        y=y_cell,
+    )
     np.testing.assert_array_equal(
         np.asarray(y_cell.get() if target == "cuda" else y_cell),
         np.asarray(y_val.get() if target == "cuda" else y_val),
     )
 
 
-@pytest.mark.parametrize("target", ["host", pytest.param("cuda", marks=pytest.mark.gpu)])
+@pytest.mark.parametrize(
+    "target", ["host", pytest.param("cuda", marks=pytest.mark.gpu)]
+)
 def test_changing_the_cell_between_launches_changes_the_result(bundle, target):
     xp = np
     if target == "cuda":
@@ -165,7 +187,9 @@ def _loss_gradients(bundle, name, k, b):
         planes.update({n: np.full(1, np.nan) for n in ("bar_k", "bar_b")})
     else:
         planes.update(k=k, b=b)
-    assert {"bar_k", "bar_b"} <= {n for _, n in sc["arg_spec"]} | set(sc.get("source", {}).get("slots", ()))
+    assert {"bar_k", "bar_b"} <= {n for _, n in sc["arg_spec"]} | set(
+        sc.get("source", {}).get("slots", ())
+    )
     _launch(bundle, name, "host", **planes)
     return planes["bar_k"], planes["bar_b"]
 
@@ -219,7 +243,11 @@ def test_an_automatic_kernel_is_promoted_through_its_step_and_tapes():
 
 @kernel
 def auto_step(
-    dt: Param, t_final: Scalar, terminated: Terminated, x: Mutable[Scalar], t: Mutable[Scalar]
+    dt: Param,
+    t_final: Scalar,
+    terminated: Terminated,
+    x: Mutable[Scalar],
+    t: Mutable[Scalar],
 ):
     tn = t + dt
     x = x + dt * x
@@ -239,7 +267,9 @@ def test_the_cell_is_loaded_once_before_the_sample_loop(bundle):
     assert "lut_k_cell" in loop
     # past the hoisted loads, the body is the by-value body with the names swapped
     body = lambda t: t[t.index("const auto psc_x_i") :].split("}\n}")[0]
-    assert body(plain).replace("uni_k", "lut_k_cell").replace("uni_b", "lut_b_cell") == body(cell)
+    assert body(plain).replace("uni_k", "lut_k_cell").replace(
+        "uni_b", "lut_b_cell"
+    ) == body(cell)
 
 
 def _cell_and_value_arms(bundle):
@@ -335,7 +365,13 @@ def test_per_cell_values_equal_a_loop_over_the_entries(per_cell):
     load, rt = per_cell
     x, cell, g = _cell_case()
     y = np.zeros(x.size)
-    rt.run(load["value"]("stateful_params_cells"), x=x, g=g, param_cell=cell.astype(np.int64), y=y)
+    rt.run(
+        load["value"]("stateful_params_cells"),
+        x=x,
+        g=g,
+        param_cell=cell.astype(np.int32),
+        y=y,
+    )
     want = np.zeros(x.size)
     for c in range(CELLS):
         pick = cell == c
@@ -354,7 +390,7 @@ def test_per_cell_gradient_is_the_sum_over_the_samples_that_read_the_entry(per_c
         load["grad"]("stateful_vjp_cells"),
         x=x,
         g=g,
-        param_cell=cell.astype(np.int64),
+        param_cell=cell.astype(np.int32),
         bar_y=np.ones(x.size),
         bar_g=bar,
     )
@@ -406,5 +442,7 @@ def test_a_summed_gradient_refuses_a_non_scalar_leaf_by_name():
     def wide(w: hawk.Vector[3], y: Mutable[Scalar]):
         y = hawk.math.dot(w, w)
 
-    with pytest.raises(HawkError, match=r"'w' cannot be summed over samples.*shape \(3,\)"):
+    with pytest.raises(
+        HawkError, match=r"'w' cannot be summed over samples.*shape \(3,\)"
+    ):
         _vjp(wide, wide.sinks, None, None, None, summed=("w",))

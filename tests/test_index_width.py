@@ -1,37 +1,20 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-"""Two facts about the index widths — the TRIPLE is int64, the ``nsamples`` ROLE
-is not, and the mandated include order is what keeps the second true.
+"""Two facts about the index widths: the TRIPLE is int64, the ``nsamples`` ROLE
+is not, and the one switch ``RAPTOR_ADDRESS_BITS`` sets the role's width.
 
 **The role stays narrow.** The role and the triple's ``nSamples`` are different wire
-objects. Every consumer packs the ROLE as 4 bytes today (``ctypes.c_uint32``,
-``counts.push_back(unsigned(n))``, the device registry's "``aether::idx_t`` ->
-uint32, passed by value"), so emitting it as ``int64`` would shift every
-parameter after it by 4 bytes — deterministic garbage, no crash, the failure
-mode exactly. HAWK therefore emits the role at ``EAGLE_ABI_INDEX_T``, and this
-row pins that spelling AND the width it resolves to, at the default and under
-``-DAETHER_INDEX_T=std::uint64_t``.
+objects. Every consumer packs the ROLE at the address width (4 bytes by default), so
+emitting it as ``int64`` would shift every parameter after it by 4 bytes: deterministic
+garbage, no crash. HAWK therefore emits the role at ``EAGLE_ABI_INDEX_T``, and these
+rows pin that spelling AND the width it resolves to, at the default and under
+``-DRAPTOR_ADDRESS_BITS=64``, the build of a kernel stating ``index_width=64``.
 
-**The include order is what keeps that true.** ``EAGLE_ABI_INDEX_T`` binds to ``AETHER_INDEX_T`` only if that
-macro is visible when ``plugin/gref_layout.h`` is preprocessed, so the include
-order is contractual: aether FIRST, eagle's ABI header second. Getting it
-backwards silently NARROWS the index width. The row asserts the order in the
-emitted text and then compiles the emitted TU under the 64-bit define and reads
-the artifact's own ``eagle_layout_sizes[3]`` — the field that IS
-``sizeof(EAGLE_ABI_INDEX_T)`` — back out of it.
-
-This test previously failed. Two plants: the ``nsamples`` role emitted ``long
-long`` --
-
-    AssertionError: assert 'EAGLE_ABI_INDEX_T p_nsm_n_samples' in
-      '... eagle::plugin::ScalarHandle p_psc_x,\n long long p_nsm_n_samples,
-       \n long long base, ...'
-
--- and the include order reversed (``plugin/gref_layout.h`` first) --
-``AssertionError: (b): aether must be included FIRST -- EAGLE_ABI_INDEX_T
-binds to AETHER_INDEX_T only if that macro is already visible``. Both plants
-were then removed.
+**The width is the build's, not the text's.** ``EAGLE_ABI_INDEX_T`` is the address type
+of the integer contract header, which both libraries include themselves, so the emitted
+text is the same at both widths and the artifact's exported ``eagle_layout_sizes[3]``
+(``sizeof(EAGLE_ABI_INDEX_T)``) is read back to measure it.
 """
 
 from __future__ import annotations
@@ -74,37 +57,18 @@ def wide_bundle(tmp_path_factory, cache_dir):
     )
 
 
-# --------------------------------------------------------------------------- #
-# -- the include order.
-# --------------------------------------------------------------------------- #
-def test_the_mandated_include_order_is_aether_first(built):
-    refuse_device_row()
-    for suffix in (".cu", ".cpp"):
-        text = (built["fraction"].directory / f"fraction{suffix}").read_text()
-        lines = text.splitlines()
-        aether = min(
-            i for i, ln in enumerate(lines) if ln.startswith("#include <aether/")
-        )
-        eagle = next(i for i, ln in enumerate(lines) if "plugin/gref_layout.h" in ln)
-        assert aether < eagle, (
-            "aether must be included FIRST -- EAGLE_ABI_INDEX_T binds to "
-            "AETHER_INDEX_T only if that macro is already visible, and the reverse "
-            f"order silently narrows the index width:\n{text[:800]}"
-        )
-
-
 @pytest.mark.gpu
 def test_the_exported_width_follows_the_stated_index_width(built, wide_bundle):
     """The observation: the artifact reports its OWN index width, and it is
     the compile's, not a hand-written number."""
     import cupy as cp
 
-    narrow = _layout(built["fraction"].directory / "fraction.so")
+    narrow = _layout(built["fraction"].library)
     assert narrow[IDX_FIELD] == 4, narrow
 
-    wide = _layout(wide_bundle.directory / "fraction.so")
+    wide = _layout(wide_bundle.library)
     assert wide[IDX_FIELD] == 8, (
-        "under -DAETHER_INDEX_T=std::uint64_t the exported "
+        "under -DRAPTOR_ADDRESS_BITS=64 the exported "
         f"eagle_layout_sizes[{IDX_FIELD}] must report 8; got {wide}"
     )
     module = cp.RawModule(path=str(device_artifact(wide_bundle.directory, "fraction")))
@@ -151,6 +115,148 @@ def test_a_derivative_of_a_kernel_that_states_no_width_states_none():
     assert "index_width" not in _derivative_request(None)
 
 
+def _requests_of_every_derived_kind(width):
+    """``{kind: the widths its request states}`` for each kernel hawk derives from one stated ``index_width=width``: the
+    derivatives, the step forms, a kernel calling a traced function, and the derived units a request carries beside its
+    kernel (a recorded run's twin and step vjp, a graph's reverse unit). ``None`` stands for a request with no width."""
+    from hawk.artifact import request
+    from hawk.diff import jvp, vjp, with_derivative
+    from hawk.diff.recording import graph_reverse_unit, recording
+    from hawk.trace.kernel import Kernel
+    from test_request_builder import built
+
+    from hawk import _ir
+    from hawk.build_settings import default_settings
+
+    @hawk.function
+    def doubled(a: Scalar) -> Scalar:
+        return a * 2.0
+
+    @kernel(index_width=width)
+    def square(x: Scalar, y: Mutable[Scalar]):
+        y = doubled(x) * x
+
+    @kernel(index_width=width, steps=1)
+    def walk(terminated: hawk.Terminated, y: Mutable[Scalar], x: Scalar):
+        y = y + x
+        terminated = y >= 1.0
+
+    def with_units(primal, units):
+        roots = request.sinks_of(primal) + [
+            sink for unit in units for sink in request.sinks_of(unit.kernel)
+        ]
+        copies = _ir.adopt(_ir.new_context(), roots)
+        asked = request.request(
+            primal,
+            name=primal.name,
+            scalar="float64",
+            kind=primal.kind,
+            targets=("host",),
+            settings=default_settings(),
+            position=dict(zip(roots, _ir.dump_numbers(copies))),
+            machines={"host": "M-host"},
+            derived=units,
+        )
+        return [asked.get("index_width")] + [
+            entry.get("index_width") for entry in asked["derived"]
+        ]
+
+    return {
+        "function": [built(square).get("index_width")],
+        "jvp": [built(Kernel("square_jvp", jvp(square))).get("index_width")],
+        "vjp": [built(Kernel("square_vjp", vjp(square))).get("index_width")],
+        "with_derivative": [built(with_derivative(square)).get("index_width")],
+        "steps": [built(hawk.steps(walk, 4)).get("index_width")],
+        "steps_auto": [built(hawk.steps(walk, "auto")).get("index_width")],
+        "recording": with_units(walk, recording(walk, 4)),
+        "graph_reverse": with_units(square, (graph_reverse_unit(square),)),
+    }
+
+
+@pytest.mark.parametrize("width", [32, 64, None])
+def test_every_walk_declaration_of_a_kernel_and_its_derivative_states_one_index_width(
+    width, monkeypatch
+):
+    # oracle: the width the kernel was declared with, 32 for a kernel that states none (the library's default)
+    from hawk import _ir
+    from hawk.diff import vjp
+    from hawk.trace.kernel import Kernel
+
+    written = []
+    declaration_text = _ir._declaration_text
+
+    def recorded(slots, index_width):
+        written.append(declaration_text(slots, index_width))
+        return written[-1]
+
+    monkeypatch.setattr(_ir, "_declaration_text", recorded)
+
+    @kernel(index_width=width)
+    def square(x: Scalar, y: Mutable[Scalar]):
+        y = x * x
+
+    primal = len(written)
+    Kernel("square_vjp", vjp(square))
+    bits = 32 if width is None else width
+    assert (
+        primal >= 1 and len(written) > primal
+    )  # the primal's walk and the derivative's
+    for text in written:
+        assert text.count("IndexWidth(") == 1, text
+        assert text.startswith(f"(IndexWidth(bits={bits}), "), text
+
+
+@pytest.mark.parametrize("width", [32, 64, None])
+def test_every_request_of_a_derived_kernel_carries_the_width_its_primal_states(width):
+    # oracle: the width the primal was declared with; a primal stating none sends none
+    stated = _requests_of_every_derived_kind(width)
+    assert stated == {kind: [width] * len(widths) for kind, widths in stated.items()}
+    assert len(stated["recording"]) >= 3  # the kernel, its taping twin and its step vjp
+
+
+@kernel(index_width=64)
+def _wide_scale(x: Scalar, y: Mutable[Scalar]):
+    y = x * hawk.math.real(hawk.math.sample_index())
+
+
+@kernel(index_width=64, steps=1)
+def _wide_walk(
+    dt: hawk.Param,
+    t_final: Scalar,
+    terminated: hawk.Terminated,
+    x: Mutable[Scalar],
+    t: Mutable[Scalar],
+):
+    x = x + dt * hawk.math.real(hawk.math.sample_index()) * x
+    tn = t + dt
+    t = tn
+    terminated = tn >= t_final
+
+
+_VERBS = {
+    "vjp": lambda: hawk.diff.vjp(_wide_scale),
+    "jvp": lambda: hawk.diff.jvp(_wide_scale),
+    "with_derivative": lambda: hawk.diff.with_derivative(_wide_scale),
+    "step_vjp": lambda: hawk.diff.step_vjp(_wide_walk),
+    "step_jvp": lambda: hawk.diff.step_jvp(_wide_walk),
+    "step_function": lambda: hawk.diff.step_function(_wide_walk),
+    "tape": lambda: hawk.diff.tape(_wide_walk, 4),
+}
+
+
+@pytest.mark.parametrize("verb", sorted(_VERBS))
+def test_each_derivative_of_a_64_bit_kernel_is_a_64_bit_kernel(verb):
+    from hawk.trace.kernel import Kernel
+
+    made = _VERBS[verb]()
+    derived = made if isinstance(made, Kernel) else Kernel(f"wide_{verb}", made)
+    nodes = hawk._ir.walk_order(derived.walk)
+    assert derived.index_width == 64
+    assert {hawk._ir.type_of(n).dtype for n in nodes if n.cls == "SampleIndex"} == {
+        "i64"
+    }
+
+
 def _layout(so):
     lib = ctypes.CDLL(str(so))
     return list((ctypes.c_uint64 * 5).in_dll(lib, "eagle_layout_sizes"))
@@ -185,8 +291,8 @@ def test_the_role_width_tracks_the_stated_width_not_a_literal(built, wide_bundle
     assert "EAGLE_ABI_INDEX_T p_nsm_n_samples" in wide
     assert narrow == wide, "the DEFINE is a compile flag, never an emitter branch"
     assert (
-        _layout(built["fraction"].directory / "fraction.so")[IDX_FIELD]
-        != _layout(wide_bundle.directory / "fraction.so")[IDX_FIELD]
+        _layout(built["fraction"].library)[IDX_FIELD]
+        != _layout(wide_bundle.library)[IDX_FIELD]
     )
 
 

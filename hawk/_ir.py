@@ -224,7 +224,9 @@ def _text(value: Any) -> str:
     """
     if hasattr(value, "_fields"):
         # a record: the library reads ``Name(field=value, ...)``
-        fields = ", ".join(f"{name}={_text(item)}" for name, item in zip(value._fields, value))
+        fields = ", ".join(
+            f"{name}={_text(item)}" for name, item in zip(value._fields, value)
+        )
         return f"{type(value).__name__}({fields})"
     if isinstance(value, (tuple, list)):
         return "(" + "".join(_text(item) + ", " for item in value) + ")"
@@ -235,7 +237,11 @@ def _text(value: Any) -> str:
 
 def _fields_text(fields: Mapping[str, Any]) -> str:
     """Write the fields of a node as the library's ``((name, value), ...)`` text."""
-    return "(" + "".join(f"({name!r}, {_text(value)}), " for name, value in fields.items()) + ")"
+    return (
+        "("
+        + "".join(f"({name!r}, {_text(value)}), " for name, value in fields.items())
+        + ")"
+    )
 
 
 def _context_of(nodes: Sequence[Any], what: str) -> Any:
@@ -254,16 +260,27 @@ def _slot_text(slot: Slot) -> str:
     """Write a slot as the record text the library reads for a declared slot."""
     shape, dtype, tag = slot.ttype
     corrected = f", companion_of={slot.companion_of!r}" if slot.companion_of else ""
-    axes = f", axes={_text(tuple(tuple(axis[:2]) for axis in slot.axes))}" if slot.axes else ""
+    axes = (
+        f", axes={_text(tuple(tuple(axis[:2]) for axis in slot.axes))}"
+        if slot.axes
+        else ""
+    )
     return (
         f"Slot(role={slot.role!r}, name={slot.name!r}, "
         f"ttype=TensorType(shape={_text(tuple(shape))}, dtype={dtype!r}, tag={tag!r}{axes}){corrected})"
     )
 
 
-def _slots_text(slots: Sequence[Slot]) -> str:
-    """Write declared slots as the tuple of records the library reads."""
-    return "(" + "".join(_slot_text(slot) + ", " for slot in slots) + ")"
+def _declaration_text(slots: Sequence[Slot], index_width: int | None) -> str:
+    """Write a walk's declaration as the tuple of records the library reads: the kernel's index width once
+    (``IndexWidth(bits=...)``: the width the kernel states, else 32, the width of a kernel that states none), then the
+    declared slots."""
+    bits = 32 if index_width is None else index_width
+    return (
+        f"(IndexWidth(bits={bits}), "
+        + "".join(_slot_text(slot) + ", " for slot in slots)
+        + ")"
+    )
 
 
 # ---- contexts ----
@@ -297,7 +314,9 @@ def adopt(context: Any, roots: Sequence[Any]) -> tuple:
 
 
 @_as_hawk_error
-def declare_dialect(context: Any, manifest_json: str, first_party: Sequence[str]) -> None:
+def declare_dialect(
+    context: Any, manifest_json: str, first_party: Sequence[str]
+) -> None:
     """Declare the kinds of a dialect manifest (JSON text) in ``context``."""
     context.declare_dialect(manifest_json, _text(tuple(first_party)))
 
@@ -332,7 +351,9 @@ def make_node(
     """
     operands = list(operands)
     shape, dtype, tag = ttype
-    context = context if context is not None else _context_of(operands, f"make_node({cls!r})")
+    context = (
+        context if context is not None else _context_of(operands, f"make_node({cls!r})")
+    )
     return context.make(cls, dtype, list(shape), tag, operands, _fields_text(fields))
 
 
@@ -367,7 +388,9 @@ def leaf(
 def const(context: Any, value: Any, ttype: Sequence) -> Any:
     """Make a constant of plain ``value`` and type ``ttype``."""
     shape, dtype, tag = ttype
-    return context.make("Const", dtype, list(shape), tag, [], _fields_text({"literal": value}))
+    return context.make(
+        "Const", dtype, list(shape), tag, [], _fields_text({"literal": value})
+    )
 
 
 @_as_hawk_error
@@ -439,9 +462,19 @@ def operation_fields(sink: Any) -> dict:
 
 @_as_hawk_error
 def update(
-    name: str, value: Any, *, indices: Sequence[Any] = (), op: str = "add", summation: str = "auto",
-    order: str = "any", edge: str = "unchecked", axes: Sequence[tuple[str, int | None]] = (), reduced: Any = None,
-    conflict: str = "unique", returns_old: bool = False, role: str | None = None,
+    name: str,
+    value: Any,
+    *,
+    indices: Sequence[Any] = (),
+    op: str = "add",
+    summation: str = "auto",
+    order: str = "any",
+    edge: str = "unchecked",
+    axes: Sequence[tuple[str, int | None]] = (),
+    reduced: Any = None,
+    conflict: str = "unique",
+    returns_old: bool = False,
+    role: str | None = None,
 ) -> Any:
     """Make the update of ``value`` into the plane ``name`` (at ``indices``, one per axis of ``axes``; none: the lane's cell).
 
@@ -494,17 +527,31 @@ def function(
 
 
 @_as_hawk_error
-def scratch(context: Any, name: str, ttype: Sequence, axes: Sequence[tuple[str, int | None]]) -> Any:
+def scratch(
+    context: Any, name: str, ttype: Sequence, axes: Sequence[tuple[str, int | None]]
+) -> Any:
     """Make the scratch plane ``name`` of a group: its value type ``ttype`` over ``axes`` (an extent of ``None``: not known at build)."""
     shape, dtype, tag = ttype
     record = f"TensorType(shape={_text(tuple(shape))}, dtype={dtype!r}, tag={tag!r})"
-    return context.new("Scratch", f"(('name', {name!r}), ('ttype', {record}), ('axes', {_text(tuple(axes))}))", [])
+    return context.new(
+        "Scratch",
+        f"(('name', {name!r}), ('ttype', {record}), ('axes', {_text(tuple(axes))}))",
+        [],
+    )
 
 
 @_as_hawk_error
 def group(
-    context: Any, membership: str, body: Sequence[Any], scratches: Sequence[Any], *, key: Any = None, count: int | None = None,
-    grid: Sequence[tuple[str, int | None]] = (), axes: Sequence[str] = (), max_size: int | None = None,
+    context: Any,
+    membership: str,
+    body: Sequence[Any],
+    scratches: Sequence[Any],
+    *,
+    key: Any = None,
+    count: int | None = None,
+    grid: Sequence[tuple[str, int | None]] = (),
+    axes: Sequence[str] = (),
+    max_size: int | None = None,
     keys: int | None = None,
 ) -> Any:
     """Make the group of ``membership`` (``count``, ``axes`` or ``key``) declaring ``scratches``, over the sinks ``body`` in order.
@@ -538,19 +585,27 @@ def group_body(group: Any) -> tuple:
 @_as_hawk_error
 def group_reduce(op: str, value: Any, order: str) -> Any:
     """Make the group-wide reduce ``op`` (``sum``, ``min``, ``max``, ``any`` or ``all``) of ``value``, added in ``order`` when it is a sum."""
-    return value.ctx.new("GroupReduce", f"(('op', {op!r}), ('value', #0), ('order', {order!r}))", [value])
+    return value.ctx.new(
+        "GroupReduce", f"(('op', {op!r}), ('value', #0), ('order', {order!r}))", [value]
+    )
 
 
 @_as_hawk_error
 def group_scan(op: str, value: Any, inclusive: bool) -> Any:
     """Make the running ``op`` (``sum``) of ``value`` over the lanes of the group, in rank order, ``inclusive`` of the lane's own."""
-    return value.ctx.new("GroupScan", f"(('op', {op!r}), ('value', #0), ('inclusive', {bool(inclusive)!r}))", [value])
+    return value.ctx.new(
+        "GroupScan",
+        f"(('op', {op!r}), ('value', #0), ('inclusive', {bool(inclusive)!r}))",
+        [value],
+    )
 
 
 @_as_hawk_error
 def loop_value(loop_node: Any, slot: int) -> Any:
     """Make the value carry ``slot`` holds when ``loop_node`` ends (checked by the library)."""
-    return loop_node.ctx.new("LoopValue", f"(('loop', #0), ('slot', {int(slot)}))", [loop_node])
+    return loop_node.ctx.new(
+        "LoopValue", f"(('loop', #0), ('slot', {int(slot)}))", [loop_node]
+    )
 
 
 def loop_value_of(node: Any) -> tuple:
@@ -601,8 +656,12 @@ def is_per_run(node: Any) -> bool:
 def is_run_store(sink: Any) -> bool:
     """Whether ``sink`` stores a value that is one per run at constant keys: the library stores it once, so no sample wins the
     cell and the plane holds one value."""
-    return (is_a(sink, "update") and is_store(sink) and is_per_run(sink.operands[0])
-            and all(is_a(index, "const") for index in sink.operands[1:]))
+    return (
+        is_a(sink, "update")
+        and is_store(sink)
+        and is_per_run(sink.operands[0])
+        and all(is_a(index, "const") for index in sink.operands[1:])
+    )
 
 
 @_as_hawk_error
@@ -674,7 +733,9 @@ def post_order(roots: Iterable[Any], stop: Iterable[Any] = ()) -> list:
             continue
         stack.append((node, True))
         if node not in stop:
-            stack.extend((child, False) for child in reversed(node.operands) if child not in seen)
+            stack.extend(
+                (child, False) for child in reversed(node.operands) if child not in seen
+            )
     return out
 
 
@@ -713,7 +774,9 @@ def addressed(sink: Any, indices: Sequence[Any], axes: Sequence[tuple]) -> Any:
     named = "".join(f"#{k}, " for k in range(1, len(refs) - 1))
     fields = f"(('name', {sink.field_text('name')!r}), ('value', #0), ('indices', ({named})), "
     fields += f"('op', {sink.field_text('op')!r}), ('summation', {sink.field_text('summation')!r}), "
-    fields += f"('order', {sink.field_text('order')!r}), ('reduced', #{len(refs) - 1}), "
+    fields += (
+        f"('order', {sink.field_text('order')!r}), ('reduced', #{len(refs) - 1}), "
+    )
     fields += f"('edge', {sink.field_text('edge')!r}), ('axes', {tuple(axes)!r}))"
     return sink.ctx.new("Update", fields, refs)
 
@@ -772,7 +835,9 @@ def substitute(roots: Sequence[Any], mapping: Mapping[Any, Any]) -> tuple:
     The originals are kept.
     """
     roots = list(roots)
-    return _context_of(roots, "substitute").substitute(roots, list(mapping), list(mapping.values()))
+    return _context_of(roots, "substitute").substitute(
+        roots, list(mapping), list(mapping.values())
+    )
 
 
 @_as_hawk_error
@@ -787,9 +852,13 @@ def swap(sinks: Sequence[Any], mapping: Mapping[Any, Any]) -> tuple:
     roots = substitute([o for sink in sinks for o in sink.operands], mapping)
     out, at = [], 0
     for sink in sinks:
-        part = roots[at:at + len(sink.operands)]
+        part = roots[at : at + len(sink.operands)]
         at += len(sink.operands)
-        out.append(replace(sink, operands=part) if is_accumulate(sink) else with_value(sink, part[0]))
+        out.append(
+            replace(sink, operands=part)
+            if is_accumulate(sink)
+            else with_value(sink, part[0])
+        )
     return tuple(out)
 
 
@@ -814,35 +883,46 @@ def canonical(
     declared: Sequence[Slot] = (),
     force_access: str | None = None,
     exempt_planes: Sequence[str] = (),
+    index_width: int | None = None,
 ) -> Walk:
     """Return the canonical walk over ``sinks``.
 
     ``declared`` are the slots a declaration binds whether or not the body reads them (the guard's
-    ``terminated`` mask); ``force_access`` floors the access class; ``exempt_planes`` are lookups.
+    ``terminated`` mask); ``force_access`` floors the access class; ``exempt_planes`` are lookups;
+    ``index_width`` is the width the kernel states (``None``: none stated).
     A dialect's kinds need no argument: they are declared in the context (:func:`declare_dialect`).
     """
     sinks = list(sinks)
     context = _context_of(sinks, "canonical")
     number = context.canonical(
-        sinks, _slots_text(declared), force_access, _text(list(exempt_planes))
+        sinks,
+        _declaration_text(declared, index_width),
+        force_access,
+        _text(list(exempt_planes)),
     )
     return Walk(context, number)
 
 
 @_as_hawk_error
 def cells_walk(
-    sinks: Sequence[Any], declared: Sequence[Slot] = (), force_access: str | None = None
+    sinks: Sequence[Any],
+    declared: Sequence[Slot] = (),
+    force_access: str | None = None,
+    index_width: int | None = None,
 ) -> Walk:
     """Return the canonical walk of a kernel's sinks, as the kernel takes it.
 
     Over ``declared`` it adds the compensation slot ``<name>_comp`` of every summing sample sum
     (refused when a sink already holds that plane), the finished-count slot when a sink finishes
     and the ``<group>_mix`` slot of every dispatch group that counts its branch mix; the fused-steps
-    plane is exempt from the access class. ``force_access`` floors the access class.
+    plane is exempt from the access class. ``force_access`` floors the access class. ``index_width`` is the width the kernel
+    states (``None``: none stated).
     """
     sinks = list(sinks)
     context = _context_of(sinks, "cells_walk")
-    number = context.cells_walk(sinks, _slots_text(declared), force_access)
+    number = context.cells_walk(
+        sinks, _declaration_text(declared, index_width), force_access
+    )
     return Walk(context, number)
 
 
@@ -879,14 +959,18 @@ def dispatch_groups(walk: Walk) -> tuple:
 def mix_slots(walk: Walk) -> dict:
     """Return ``{group name: slot name}`` of the branch-mix plane of every dispatch group that counts its mix."""
     return {
-        group: slot for group, slot in walk.context.walk_mix_slots(walk.number) if slot is not None
+        group: slot
+        for group, slot in walk.context.walk_mix_slots(walk.number)
+        if slot is not None
     }
 
 
 @_as_hawk_error
 def selector_reads(walk: Walk, index: int) -> tuple:
     """Return the ``(role, name)`` slots the selector of dispatch ``index`` reads; refuse a dispatch the walk lacks."""
-    return tuple(tuple(slot) for slot in walk.context.walk_selector_reads(walk.number, index))
+    return tuple(
+        tuple(slot) for slot in walk.context.walk_selector_reads(walk.number, index)
+    )
 
 
 @_as_hawk_error
@@ -979,18 +1063,25 @@ def slot_of(walk: Walk) -> dict:
 
 def _with_group_parts(sinks: Sequence[Any]) -> list:
     """The ``sinks`` followed by the scratch planes and body sinks of every group among them (a group holds them in fields)."""
-    parts = [n for g in sinks if is_a(g, "group") for n in (*g.field_nodes("scratch"), *group_body(g))]
+    parts = [
+        n
+        for g in sinks
+        if is_a(g, "group")
+        for n in (*g.field_nodes("scratch"), *group_body(g))
+    ]
     return [*sinks, *parts]
 
 
 @_as_hawk_error
-def canonical_nodes(sinks: Sequence[Any], declared: Sequence[Slot] = ()) -> tuple:
+def canonical_nodes(
+    sinks: Sequence[Any], declared: Sequence[Slot] = (), index_width: int | None = None
+) -> tuple:
     """Return the walk's node order and ``{node: position}`` of every node it reached.
 
     Nodes inside loop bodies have no position and are left out. ``declared`` are the slots that state the correction planes of
-    the sinks' compensated accumulates.
+    the sinks' compensated accumulates; ``index_width`` is the width the kernel states (``None``: none stated).
     """
-    walk = canonical(sinks, declared)
+    walk = canonical(sinks, declared, index_width=index_width)
     context = walk.context
     positions = {
         node: context.walk_position(walk.number, node)
@@ -1070,7 +1161,9 @@ def classify_loop(loop_node: Any) -> LoopClass:
 
 
 @_as_hawk_error
-def index_form(node: Any, var: Any = None, *, quotients: bool = True) -> IndexForm | None:
+def index_form(
+    node: Any, var: Any = None, *, quotients: bool = True
+) -> IndexForm | None:
     """Classify ``node`` as affine in the index ``var`` (None: the sample index), or ``None``."""
     answer = node.ctx.index_form(node, var, quotients)
     if answer[0] == "none":
@@ -1101,7 +1194,12 @@ class Quantity:
 
     @_as_hawk_error
     def __init__(
-        self, slug: str, name: str | None = None, *, wires: Sequence = (), pack: str = "auto"
+        self,
+        slug: str,
+        name: str | None = None,
+        *,
+        wires: Sequence = (),
+        pack: str = "auto",
     ) -> None:
         """Check the declaration with the library (it reads no graph.
 
@@ -1115,7 +1213,9 @@ class Quantity:
     @property
     def prefix(self) -> str:
         """Return the namespace this quantity owns."""
-        return self.slug if self.name is None else f"{self.slug}{NAMESPACE_SEP}{self.name}"
+        return (
+            self.slug if self.name is None else f"{self.slug}{NAMESPACE_SEP}{self.name}"
+        )
 
     def wire_name(self, wire: Any) -> str:
         """Return the namespaced name of one wire."""
@@ -1129,9 +1229,7 @@ class Quantity:
             f"dtype={w.dtype!r}, tag={w.tag!r}), "
             for w in self.wires
         )
-        return (
-            f"Quantity(slug={self.slug!r}, name={self.name!r}, wires=({wires}), pack={self.pack!r})"
-        )
+        return f"Quantity(slug={self.slug!r}, name={self.name!r}, wires=({wires}), pack={self.pack!r})"
 
     def expand(self) -> tuple:
         """Every wire's slot in declaration order (unread wires included)."""
@@ -1233,7 +1331,9 @@ def rule_jvp(table: str, kind: str, node: Any, tangents: Mapping[Any, Any]) -> A
 
     ``tangents`` maps operands to theirs.
     """
-    answer = node.ctx.rule_jvp(table, kind, node, list(tangents), list(tangents.values()))
+    answer = node.ctx.rule_jvp(
+        table, kind, node, list(tangents), list(tangents.values())
+    )
     return answer[0] if answer else None
 
 
@@ -1359,7 +1459,9 @@ def fold_rolled(node: Any, threshold: int | None, form: str) -> bool:
 
 
 @_as_hawk_error
-def key_run(sinks: Sequence[Any], sink: Any, run_max: int, block_run: int) -> KeyRun | None:
+def key_run(
+    sinks: Sequence[Any], sink: Any, run_max: int, block_run: int
+) -> KeyRun | None:
     """Return the key run of one keyed sink of the kernel with these sinks, or ``None`` for none.
 
     ``run_max`` and ``block_run`` are the target's lane numbers (``lanes.run_max``, ``lanes.block_run``).
@@ -1370,7 +1472,9 @@ def key_run(sinks: Sequence[Any], sink: Any, run_max: int, block_run: int) -> Ke
 
 
 @_as_hawk_error
-def loop_boundary(roots: Sequence[Any], own: Iterable[Any], gates: Iterable[Any] = ()) -> tuple:
+def loop_boundary(
+    roots: Sequence[Any], own: Iterable[Any], gates: Iterable[Any] = ()
+) -> tuple:
     """Return the maximal loop-invariant values of a loop body's ``roots``, in the library's order.
 
     ``own`` are the nodes the body changes (its carries and index); a read under a dispatch or select
@@ -1413,7 +1517,13 @@ def wide_place(
     """
     sinks = list(sinks)
     placed, changed = sinks[0].ctx.wide_place(
-        sinks, int(thread_form), tuple(runtime_min), wide_min, rolled_min, form, "\n".join(taken)
+        sinks,
+        int(thread_form),
+        tuple(runtime_min),
+        wide_min,
+        rolled_min,
+        form,
+        "\n".join(taken),
     )
     return tuple(placed), changed
 

@@ -80,7 +80,9 @@ class _StandInDevice:
 
     def __init__(self):
         host = backends.host()
-        manifest = next(m for m in backends._roster()[1]["aeries"] if m["name"] == host.name)
+        manifest = next(
+            m for m in backends._roster()[1]["aeries"] if m["name"] == host.name
+        )
         self._backend = backends.Backend(Path(manifest["folder"]), manifest)
         self._door = self._backend.runtime_door()
 
@@ -120,7 +122,9 @@ def test_host_work_joins_a_device_graph_and_the_graph_keeps_its_door():
 
 
 @pytest.mark.parametrize("first", [HOST_DOOR, DEVICE_DOOR])
-def test_a_graph_of_host_and_device_memory_takes_the_device_door_whichever_comes_first(first):
+def test_a_graph_of_host_and_device_memory_takes_the_device_door_whichever_comes_first(
+    first,
+):
     other = DEVICE_DOOR if first is HOST_DOOR else HOST_DOOR
     graph = GraphPipeline()
     graph._store_over(first)
@@ -131,12 +135,16 @@ def test_a_graph_of_host_and_device_memory_takes_the_device_door_whichever_comes
 def test_planes_in_two_devices_are_refused_by_name():
     graph = GraphPipeline()
     graph._store_over(DEVICE_DOOR)
-    with pytest.raises(HawkError, match=r"a graph runs on one door.*second device's memory.*hawk.copy"):
+    with pytest.raises(
+        HawkError, match=r"a graph runs on one door.*second device's memory.*hawk.copy"
+    ):
         graph._store_over(OTHER_DEVICE_DOOR)
 
 
 def test_a_launch_with_planes_in_host_and_device_memory_is_refused_naming_the_copy():
-    with pytest.raises(HawkError, match=r"live in one place.*put a hawk.copy before the launch"):
+    with pytest.raises(
+        HawkError, match=r"live in one place.*put a hawk.copy before the launch"
+    ):
         TWICE.bind(x=np.zeros(4), y=_Array(2))
 
 
@@ -156,7 +164,9 @@ def test_a_copy_between_host_and_device_in_a_graph_refuses_a_pageable_host_array
         to_device()
 
 
-def test_a_copy_between_two_arrays_of_one_memory_in_a_graph_needs_no_pinned_memory(place):
+def test_a_copy_between_two_arrays_of_one_memory_in_a_graph_needs_no_pinned_memory(
+    place,
+):
     src, dst = place.array(np.arange(4.0)), place.zeros(4)
 
     @hawk.Graph.builder
@@ -166,7 +176,9 @@ def test_a_copy_between_two_arrays_of_one_memory_in_a_graph_needs_no_pinned_memo
         g.result = b
         return g
 
-    np.testing.assert_array_equal(place.host(same_memory_copy(src, dst)()), place.host(src))
+    np.testing.assert_array_equal(
+        place.host(same_memory_copy(src, dst)()), place.host(src)
+    )
 
 
 def test_a_kernel_over_host_arrays_is_made_again_through_the_door_it_joins(device):
@@ -207,13 +219,22 @@ def _fresh():
     return (X.copy(), *(np.zeros(N) for _ in range(4)))
 
 
-@pytest.mark.parametrize("after_first", [False, True], ids=["device_door_first", "device_door_after_the_host_kernel"])
-def test_a_host_kernel_between_copies_in_a_graph_of_a_device_equals_the_host_only_graph_and_numpy(device, after_first):
+@pytest.mark.parametrize(
+    "after_first",
+    [False, True],
+    ids=["device_door_first", "device_door_after_the_host_kernel"],
+)
+def test_a_host_kernel_between_copies_in_a_graph_of_a_device_equals_the_host_only_graph_and_numpy(
+    device, after_first
+):
     """Oracles: the same builder with no device, and NumPy's ``2 x + 3``; three replays on a changing input."""
     plain, moved = _fresh(), _fresh()
     host_graph = _chain(plain)
     device_graph = _chain(moved, device, after_first=after_first)
-    assert device_graph._door is device and host_graph.node_kinds() == device_graph.node_kinds()
+    assert (
+        device_graph._door is device
+        and host_graph.node_kinds() == device_graph.node_kinds()
+    )
     assert device_graph.node_kinds() == ["launch", "copy", "launch", "copy"]
     for scale in (1.0, -3.0, 0.25):
         for arrays in (plain, moved):
@@ -246,13 +267,17 @@ def arm_and_loop(g: hawk.Graph, flag, trips, arm, body):
         g.add(body)
 
 
-def test_a_host_kernel_in_a_conditional_arm_or_a_loop_body_of_a_device_graph_is_not_refused_by_hawk(device):
+def test_a_host_kernel_in_a_conditional_arm_or_a_loop_body_of_a_device_graph_is_not_refused_by_hawk(
+    device,
+):
     """Oracle: NumPy. The library of a card decides whether its driver takes such a node; hawk records the arm and the body."""
     flag, trips = np.array([1], dtype=np.uint32), np.array([3], dtype=np.uint32)
     x, y, w = X.copy(), np.zeros(N), np.zeros(N)
     graph = hawk.Graph()
     graph._store_over(device)
-    arm_and_loop(graph, flag, trips, TWICE.bind(x=x, y=y), hawk.deploy(grow).bind(x=x, y=w))
+    arm_and_loop(
+        graph, flag, trips, TWICE.bind(x=x, y=y), hawk.deploy(grow).bind(x=x, y=w)
+    )
     graph.build()
     for take, loops in ((1, 3), (0, 2), (1, 0)):
         flag[0], trips[0], y[:], w[:] = take, loops, 0.0, 0.0
@@ -262,21 +287,30 @@ def test_a_host_kernel_in_a_conditional_arm_or_a_loop_body_of_a_device_graph_is_
         np.testing.assert_array_equal(w, loops * X)
 
 
-def test_a_graph_kept_for_reverse_with_a_host_kernel_in_a_graph_of_a_device_is_refused_by_name(device):
+def test_a_graph_kept_for_reverse_with_a_host_kernel_in_a_graph_of_a_device_is_refused_by_name(
+    device,
+):
     x, y = X.copy(), np.zeros(N)
     graph = hawk.Graph(record=True)
     graph._store_over(device)
     graph.add(TWICE.bind(x=x, y=y))
-    with pytest.raises(HawkError, match=r"a kernel over host arrays in a graph of a device cannot be reversed yet.*pre-release"):
+    with pytest.raises(
+        HawkError,
+        match=r"a kernel over host arrays in a graph of a device cannot be reversed yet.*pre-release",
+    ):
         graph.build()
 
 
 def test_a_runner_over_host_arrays_is_refused_by_name_in_a_graph_of_a_device(device):
-    runner = hawk.until_done(ramp, max_steps=50, rate=np.linspace(0.2, 1.0, N), goal=3.0, x=np.zeros(N))
+    runner = hawk.until_done(
+        ramp, max_steps=50, rate=np.linspace(0.2, 1.0, N), goal=3.0, x=np.zeros(N)
+    )
     graph = hawk.Graph()
     graph._store_over(device)
     graph.add(runner)
-    with pytest.raises(HawkError, match="a runner runs through the door of its own memory"):
+    with pytest.raises(
+        HawkError, match="a runner runs through the door of its own memory"
+    ):
         graph.build()
 
 
@@ -310,17 +344,20 @@ def test_a_host_kernel_between_two_device_launches_through_pinned_memory_equals_
     """On a card: the chain of device launch, copy to pinned host memory, host kernel, copy back, device launch gives, bit for
     bit, what the same builder gives over host arrays, at two replays on a changing device input."""
     cupy = pytest.importorskip("cupy")
-    probe, flags = hawk.pinned((N,), "float64", device="cuda:0"), hawk.pinned((N,), "float64", device="cuda:0")
+    probe, flags = (
+        hawk.pinned((N,), "float64", device="cuda:0"),
+        hawk.pinned((N,), "float64", device="cuda:0"),
+    )
     x, a, y = cupy.asarray(X), cupy.zeros(N), cupy.zeros(N)
 
     @hawk.Graph.builder
     def mixed(x, a, probe, flags, y):
         g = hawk.Graph()
-        TWICE(x, y=a)                 # a device launch
+        TWICE(x, y=a)  # a device launch
         hawk.copy(a, probe)
-        PLUS3(probe, y=flags)         # a host launch over the pinned arrays
+        PLUS3(probe, y=flags)  # a host launch over the pinned arrays
         hawk.copy(flags, y)
-        TWICE(y, y=a)                 # a device launch over what the host kernel wrote
+        TWICE(y, y=a)  # a device launch over what the host kernel wrote
         g.result = a
         return g
 
@@ -328,7 +365,9 @@ def test_a_host_kernel_between_two_device_launches_through_pinned_memory_equals_
     assert "launch" in graph.node_kinds() and graph.backend is not None
     for scale in (1.0, -2.0):
         x[:] = cupy.asarray(scale * X)
-        np.testing.assert_array_equal(cupy.asnumpy(graph()), 2.0 * (2.0 * (scale * X) + 3.0))
+        np.testing.assert_array_equal(
+            cupy.asnumpy(graph()), 2.0 * (2.0 * (scale * X) + 3.0)
+        )
 
 
 @pytest.mark.gpu
@@ -336,7 +375,10 @@ def test_the_host_kernel_sees_the_copy_in_of_its_own_replay_and_the_next_device_
     """On a card: the pinned buffers are poisoned between two replays; the host kernel still reads the device value of its own
     replay, and the device launch after it reads the host kernel's output of that replay."""
     cupy = pytest.importorskip("cupy")
-    probe, flags = hawk.pinned((N,), "float64", device="cuda:0"), hawk.pinned((N,), "float64", device="cuda:0")
+    probe, flags = (
+        hawk.pinned((N,), "float64", device="cuda:0"),
+        hawk.pinned((N,), "float64", device="cuda:0"),
+    )
     x, a, y = cupy.asarray(X), cupy.zeros(N), cupy.zeros(N)
 
     @hawk.Graph.builder
@@ -365,11 +407,25 @@ def test_a_host_kernel_in_a_conditional_arm_of_a_device_graph_is_refused_by_the_
     (the driver takes no host function node in the body graph of a conditional)."""
     cupy = pytest.importorskip("cupy")
     flag = cupy.asarray(np.array([1], dtype=np.uint32))
-    staged, out = hawk.pinned((N,), "float64", device="cuda:0"), hawk.pinned((N,), "float64", device="cuda:0")
-    device_step = TWICE.bind(x=cupy.asarray(X), y=cupy.zeros(N))           # the device launch that makes the graph a device's
+    staged, out = (
+        hawk.pinned((N,), "float64", device="cuda:0"),
+        hawk.pinned((N,), "float64", device="cuda:0"),
+    )
+    device_step = TWICE.bind(
+        x=cupy.asarray(X), y=cupy.zeros(N)
+    )  # the device launch that makes the graph a device's
     graph = hawk.Graph().add(device_step)
-    arm_and_loop(graph, flag, cupy.asarray(np.array([0], dtype=np.uint32)), TWICE.bind(x=staged, y=out), device_step)
-    with pytest.raises(HawkError, match="inside a conditional arm or a WHILE body of a device recording") as refusal:
+    arm_and_loop(
+        graph,
+        flag,
+        cupy.asarray(np.array([0], dtype=np.uint32)),
+        TWICE.bind(x=staged, y=out),
+        device_step,
+    )
+    with pytest.raises(
+        HawkError,
+        match="inside a conditional arm or a WHILE body of a device recording",
+    ) as refusal:
         graph.build()
     assert BODY_REFUSAL in str(refusal.value)
 
@@ -379,11 +435,25 @@ def test_a_host_kernel_in_a_while_body_of_a_device_graph_is_refused_by_the_door_
     """On a card: a host kernel over pinned arrays in a loop body is refused when the graph is built, in the door's words."""
     cupy = pytest.importorskip("cupy")
     trips = cupy.asarray(np.array([3], dtype=np.uint32))
-    staged, total = hawk.pinned((N,), "float64", device="cuda:0"), hawk.pinned((N,), "float64", device="cuda:0")
-    device_step = TWICE.bind(x=cupy.asarray(X), y=cupy.zeros(N))           # the device launch that makes the graph a device's
+    staged, total = (
+        hawk.pinned((N,), "float64", device="cuda:0"),
+        hawk.pinned((N,), "float64", device="cuda:0"),
+    )
+    device_step = TWICE.bind(
+        x=cupy.asarray(X), y=cupy.zeros(N)
+    )  # the device launch that makes the graph a device's
     graph = hawk.Graph().add(device_step)
-    arm_and_loop(graph, cupy.asarray(np.array([0], dtype=np.uint32)), trips, device_step, hawk.deploy(grow).bind(x=staged, y=total))
-    with pytest.raises(HawkError, match="inside a conditional arm or a WHILE body of a device recording") as refusal:
+    arm_and_loop(
+        graph,
+        cupy.asarray(np.array([0], dtype=np.uint32)),
+        trips,
+        device_step,
+        hawk.deploy(grow).bind(x=staged, y=total),
+    )
+    with pytest.raises(
+        HawkError,
+        match="inside a conditional arm or a WHILE body of a device recording",
+    ) as refusal:
         graph.build()
     assert BODY_REFUSAL in str(refusal.value)
 
@@ -394,5 +464,8 @@ def test_a_plan_over_device_arrays_states_the_device_backend_and_one_over_host_a
     on_device = TWICE.bind(x=cupy.asarray(X), y=cupy.zeros(N))
     on_host = TWICE.bind(x=X.copy(), y=np.zeros(N))
     assert on_device.backend != on_host.backend
-    assert on_device.backend in backends.found() and on_host.backend == backends.host().name
-    assert backends.found()[on_device.backend].serves_a_device()
+    assert (
+        on_device.backend in backends.found()
+        and on_host.backend == backends.host().name
+    )
+    assert on_device.door in backends.found()[on_device.backend].open_doors()

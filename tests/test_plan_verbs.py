@@ -670,7 +670,7 @@ def _mix_after(plan_dir, words, preload):
     rng = np.random.default_rng(12)
     classes = rng.integers(0, K, lanes).astype(np.int32)
     mix = np.full(K, preload, dtype=np.uint32)
-    word = np.zeros(1, dtype=np.int64)
+    word = np.zeros(1, dtype=np.int32)  # the steps word of a kernel of 32-bit index
     bound = hawk.plan(hawk.load(plan_dir, "walker")).bind(
         k=classes,
         bs=rng.uniform(0.5, 1.0, (K, lanes)),

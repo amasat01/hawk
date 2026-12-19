@@ -38,7 +38,16 @@ import subprocess
 
 import hawk
 import pytest
-from test_host_interchange import _error_ratio, _stages, EXP_ACCEPT, EXP_REJECT, MAX_SCALE, MIN_SCALE, SAFETY
+from conftest import cuda_target
+from test_host_interchange import (
+    _error_ratio,
+    _stages,
+    EXP_ACCEPT,
+    EXP_REJECT,
+    MAX_SCALE,
+    MIN_SCALE,
+    SAFETY,
+)
 
 from hawk import Mutable, Param, Scalar, Terminated, UInt32, Vector
 from hawk import math as m
@@ -59,11 +68,21 @@ PERSIST_REGS = {
 #: The registers of the fused entries (within 2), by CUDA release, then entry, then arch.
 FUSED_REGS = {
     "12.6": {
-        "rkf78_attempt_device": {"sm_61": 184, "sm_80": 184, "sm_89": 184, "sm_90": 186},
+        "rkf78_attempt_device": {
+            "sm_61": 184,
+            "sm_80": 184,
+            "sm_89": 184,
+            "sm_90": 186,
+        },
         "rkf78_attempt_range": {"sm_61": 186, "sm_80": 186, "sm_89": 186, "sm_90": 186},
     },
     "12.9": {
-        "rkf78_attempt_device": {"sm_61": 188, "sm_80": 182, "sm_89": 182, "sm_90": 184},
+        "rkf78_attempt_device": {
+            "sm_61": 188,
+            "sm_80": 182,
+            "sm_89": 182,
+            "sm_90": 184,
+        },
         "rkf78_attempt_range": {"sm_61": 186, "sm_80": 184, "sm_89": 184, "sm_90": 186},
     },
     "13.4": {
@@ -94,8 +113,15 @@ ARITH_COUNTS = {
 
 
 @hawk.kernel
-def rkf78_attempt(t_final: Param, terminated: Terminated, s: Mutable[Vector[6]], t: Mutable[Scalar],
-                  h: Mutable[Scalar], n_acc: Mutable[UInt32], n_rej: Mutable[UInt32]):
+def rkf78_attempt(
+    t_final: Param,
+    terminated: Terminated,
+    s: Mutable[Vector[6]],
+    t: Mutable[Scalar],
+    h: Mutable[Scalar],
+    n_acc: Mutable[UInt32],
+    n_rej: Mutable[UInt32],
+):
     """One adaptive RKF7(8) attempt with the card's integer step counters; finishes at its own final time."""
     s0 = s
     t0 = t
@@ -105,7 +131,7 @@ def rkf78_attempt(t_final: Param, terminated: Terminated, s: Mutable[Vector[6]],
     ratio = _error_ratio(s0, s8, err)
     accept = ratio < 1.0
     expo = m.where(accept, EXP_ACCEPT, EXP_REJECT)
-    h = step * m.min(MAX_SCALE, m.max(MIN_SCALE, SAFETY * ratio ** expo))
+    h = step * m.min(MAX_SCALE, m.max(MIN_SCALE, SAFETY * ratio**expo))
     s = m.where(accept, m.vec(s8), s0)
     t1 = m.where(accept, m.where(last, t_final, t0 + step), t0)
     t = t1
@@ -124,30 +150,48 @@ def _cuobjdump() -> str:
     beside = pathlib.Path(_compiler()["path"]).with_name("cuobjdump")
     found = str(beside) if beside.is_file() else shutil.which("cuobjdump")
     if found is None:
-        raise ToolchainAbsent("cuobjdump is on neither the compiler's folder nor PATH", toolchain="cuobjdump")
+        raise ToolchainAbsent(
+            "cuobjdump is on neither the compiler's folder nor PATH",
+            toolchain="cuobjdump",
+        )
     return found
 
 
 def _compile(arch, tmp) -> dict:
     """``{entry: {regs, stack, spill, local, ops}}`` of the kernel's cubin on ``arch``: the registers, stack and spills from the
     figures the build states, the instruction counts from the SASS."""
-    bundle = build_bundle([rkf78_attempt], tmp / arch, targets=("cuda",), settings=BuildSettings(fast_entries=True),
-                          options={"cuda.arch": arch})
+    bundle = build_bundle(
+        [rkf78_attempt],
+        tmp / arch,
+        targets=("cuda",),
+        settings=BuildSettings(fast_entries=True),
+        options={"cuda.arch": arch},
+    )
     art = next(a for a in bundle.artifacts if a.name == rkf78_attempt.name)
     entries = {}
-    for name, figures in art.description["tool"]["cuda"].items():
-        entries[name] = {"ops": collections.Counter(), "regs": figures["regs"], "stack": figures["stack_B"],
-                         "spill": (figures["spill_store_B"] or 0) + (figures["spill_load_B"] or 0),
-                         "local": art.description["launch"].get("local_bytes") or 0}
-    sass = subprocess.run([_cuobjdump(), "-sass", str(art.entries["cuda"].artifact)], capture_output=True, text=True,
-                          check=True).stdout
+    for name, figures in cuda_target(art.description)["figures"].items():
+        entries[name] = {
+            "ops": collections.Counter(),
+            "regs": figures["regs"],
+            "stack": figures["stack_B"],
+            "spill": figures["spill_store_B"] + figures["spill_load_B"],
+            "local": cuda_target(art.description)["measured"]["local_bytes"],
+        }
+    sass = subprocess.run(
+        [_cuobjdump(), "-sass", str(bundle.library)],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
     current = None
     for line in sass.splitlines():
         head = re.match(r"\s*Function : (\S+)", line)
         if head:
             current = entries[head.group(1)]
             continue
-        op = re.match(r"^\s*/\*[0-9a-f]{4,6}\*/\s+(?:@!?U?P[T0-9]+\s+)?([A-Z][A-Z0-9_]*)", line)
+        op = re.match(
+            r"^\s*/\*[0-9a-f]{4,6}\*/\s+(?:@!?U?P[T0-9]+\s+)?([A-Z][A-Z0-9_]*)", line
+        )
         if op and current is not None:
             current["ops"][op.group(1)] += 1
     return entries
@@ -191,14 +235,24 @@ def test_the_persist_entry_claims_once_per_chunk_head():
     head, rest = entry.split("        do {", 1)
     step = rest.split("        } while (", 1)[0]
     assert entry.count("atomicAdd(hawk_next") == head.count("atomicAdd(hawk_next") == 1
-    for token in ("atomic", "__syncwarp", "__ballot", "__shfl", "__any_sync", "__all_sync"):
+    for token in (
+        "atomic",
+        "__syncwarp",
+        "__ballot",
+        "__shfl",
+        "__any_sync",
+        "__all_sync",
+    ):
         assert token not in step, token
 
 
 def test_no_entry_spills_or_touches_local_memory(compiled):
     for entry, rows in compiled.items():
         for arch, row in rows.items():
-            assert (row["spill"], row["stack"], row["local"]) == (0, 0, 0), (entry, arch)
+            assert (row["spill"], row["stack"], row["local"]) == (0, 0, 0), (
+                entry,
+                arch,
+            )
             assert row["ops"]["LDL"] + row["ops"]["STL"] == 0, (entry, arch)
 
 
@@ -206,7 +260,11 @@ def test_the_arithmetic_of_every_entry_is_unchanged(compiled, release):
     for entry, rows in compiled.items():
         for arch, row in rows.items():
             got = tuple(row["ops"][op] for op in ARITH)
-            assert got == ARITH_COUNTS[release][entry], (entry, arch, dict(zip(ARITH, got, strict=True)))
+            assert got == ARITH_COUNTS[release][entry], (
+                entry,
+                arch,
+                dict(zip(ARITH, got, strict=True)),
+            )
 
 
 def test_the_fused_entries_keep_their_registers(compiled, release):

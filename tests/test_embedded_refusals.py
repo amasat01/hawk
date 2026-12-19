@@ -16,12 +16,18 @@ from hawk.errors import HawkError
 
 
 @hawk.kernel
-def _segmented(k: hawk.Index, b0: hawk.Scalar, b1: hawk.Scalar, y: hawk.Mutable[hawk.Scalar]):
+def _segmented(
+    k: hawk.Index, b0: hawk.Scalar, b1: hawk.Scalar, y: hawk.Mutable[hawk.Scalar]
+):
     y = hawk.math.dispatch(k, [b0, b1], strategy="segmented")
 
 
-def test_a_segmented_dispatch_is_refused_by_the_backend_naming_the_kernel(tmp_path, cache_dir):
-    with pytest.raises(HawkError, match="refuses '_segmented': .*writes the unit whole"):
+def test_a_segmented_dispatch_is_refused_by_the_backend_naming_the_kernel(
+    tmp_path, cache_dir
+):
+    with pytest.raises(
+        HawkError, match="refuses '_segmented': .*writes the unit whole"
+    ):
         export(_segmented, tmp_path, cache_dir=cache_dir)
 
 
@@ -41,7 +47,9 @@ def without_the_c_backend(monkeypatch):
     """The search list with the c backend's folder taken out, whether a distribution or the variable declared it."""
     declared = hawk.backends._declared_folders()
     kept = [folder for folder in declared if folder.name != "aerie_embedded_c"]
-    assert len(kept) < len(declared), "the c backend is in the search list before it is taken out"
+    assert len(kept) < len(declared), (
+        "the c backend is in the search list before it is taken out"
+    )
     monkeypatch.setattr(hawk.backends, "_declared_folders", lambda: kept)
     hawk.backends.forget()
     yield
@@ -50,22 +58,37 @@ def without_the_c_backend(monkeypatch):
 
 
 @pytest.mark.parametrize("door", ["export", "build", "build_bundle"])
-def test_every_door_says_no_backend_serves_c_when_the_library_is_absent(door, without_the_c_backend, tmp_path, cache_dir):
+def test_every_door_says_no_backend_serves_c_when_the_library_is_absent(
+    door, without_the_c_backend, tmp_path, cache_dir
+):
     calls = {
         "export": lambda: export(K.drag, tmp_path / "e", cache_dir=cache_dir),
-        "build": lambda: hawk.artifact.build(K.drag, tmp_path / "b", targets=("host", "embedded-c"), cache_dir=cache_dir),
-        "build_bundle": lambda: hawk.build([K.drag], tmp_path / "u", targets=("embedded-c",), cache_dir=cache_dir),
+        "build": lambda: hawk.artifact.build(
+            K.drag, tmp_path / "b", targets=("host", "embedded-c"), cache_dir=cache_dir
+        ),
+        "build_bundle": lambda: hawk.build(
+            [K.drag], tmp_path / "u", targets=("embedded-c",), cache_dir=cache_dir
+        ),
     }
     with pytest.raises(HawkError, match="embedded"):
         calls[door]()
 
 
 def test_the_old_word_c_is_an_unserved_target_refused_by_name(tmp_path, cache_dir):
-    """No backend serves a target ``c``: it is refused as any unserved target is, with the targets that are served."""
-    with pytest.raises(HawkError, match="target 'c' is served by no backend.*the served targets are"):
+    """No backend serves a target ``c``: the roster refuses the old word by name, with the spelling that replaced it."""
+    with pytest.raises(
+        HawkError,
+        match=r'the target "c" is spelled "embedded-c": write targets=\("embedded-c",\)',
+    ):
         hawk.build([K.drag], tmp_path, targets=("c",), cache_dir=cache_dir)
 
 
-def test_an_option_the_c_backend_does_not_declare_is_refused_by_name(tmp_path, cache_dir):
-    with pytest.raises(HawkError, match=r'the option "opt_level" .*its options are \["profile"\]'):
-        export(K.drag, tmp_path, options={"embedded-c.opt_level": "x"}, cache_dir=cache_dir)
+def test_an_option_the_c_backend_does_not_declare_is_refused_by_name(
+    tmp_path, cache_dir
+):
+    with pytest.raises(
+        HawkError, match=r'the option "opt_level" .*its options are \["profile"\]'
+    ):
+        export(
+            K.drag, tmp_path, options={"embedded-c.opt_level": "x"}, cache_dir=cache_dir
+        )

@@ -235,7 +235,7 @@ def _launches(bundle, name, planes, words):
     extra = {}
     auto = sidecar["finish"]["steps"] == "auto"
     if auto:
-        extra["fused_steps"] = np.zeros(1, dtype=np.int64)
+        extra["fused_steps"] = np.zeros(1, dtype=np.int32)
     names = {n for _, n in sidecar["arg_spec"]}
     kw = {p: v for p, v in (("dt", DT), ("g", 0.3), ("goal", 100.0)) if p in names}
     bound = hawk.plan(hawk.load(bundle.directory, name)).bind(

@@ -102,7 +102,8 @@ def test_the_derived_kernel_is_named_and_records_its_steps():
         assert derived.name == f"osc_x{k}"
         assert (finish_mask(derived), derived.steps) == ("terminated", k)
         assert derived.arg_spec == osc.arg_spec
-        meta = sidecar_of_kernel(derived,
+        meta = sidecar_of_kernel(
+            derived,
             steps=derived.steps,
             fmt="ptx",
             scalar_type="float64",
@@ -207,8 +208,8 @@ def test_the_decorator_form_keeps_the_kind():
     kind = Kind("steps_active", guard=Guard(active_set=True))
     decorated = kernel(kind=kind, steps=4)(_osc_body)
     assert decorated.kind is kind
-    assert (
-        _ir.digest(decorated.walk) == _ir.digest(hawk.steps(kernel(_osc_body, kind=kind), 4).walk)
+    assert _ir.digest(decorated.walk) == _ir.digest(
+        hawk.steps(kernel(_osc_body, kind=kind), 4).walk
     )
 
 
@@ -323,7 +324,9 @@ def _run(bundle, name, which, target):
     planes, stop = _planes(which, xp)
     planes["terminated"] = xp.zeros(N, dtype=bool)
     counter = xp.zeros(1, dtype=xp.uint32)
-    bound = _launch(bundle, name, target, {"dt": DT, "finished_count": counter, **planes})
+    bound = _launch(
+        bundle, name, target, {"dt": DT, "finished_count": counter, **planes}
+    )
     launches = 0
     while int(counter[0]) < N and launches < CAP:
         bound.launch()
@@ -366,7 +369,8 @@ def test_the_auto_kernel_is_named_and_records_auto_steps():
         assert {("lookup", "fused_steps"), ("lookup", "finished_count")} <= spec
         assert spec - set(base.arg_spec) == {("lookup", "fused_steps")}
         assert _ir.slot_type(auto.walk, "lookup", "fused_steps").dtype == "i32"
-        meta = sidecar_of_kernel(auto, steps=auto.steps, fmt="ptx", scalar_type="float64"
+        meta = sidecar_of_kernel(
+            auto, steps=auto.steps, fmt="ptx", scalar_type="float64"
         )
         assert meta["finish"] == {
             "mask": "terminated",
@@ -375,11 +379,14 @@ def test_the_auto_kernel_is_named_and_records_auto_steps():
             "steps_max": AUTO_K_MAX,
         }
         # the word is the runner's seam, not a cross-sample read of the body
-        plain = sidecar_of_kernel(base, steps=base.steps, fmt="ptx", scalar_type="float64"
+        plain = sidecar_of_kernel(
+            base, steps=base.steps, fmt="ptx", scalar_type="float64"
         )
         assert meta["exec_access"] == plain["exec_access"] == "sample_local"
-        assert meta["arg_dtypes"]["fused_steps"] == "int64"
-    fixed = sidecar_of_kernel(hawk.steps(osc, 16), steps=16, fmt="ptx", scalar_type="float64"
+        # the steps word is the integer of the kernel's index width: int32 in a kernel that states none
+        assert meta["arg_dtypes"]["fused_steps"] == "int32"
+    fixed = sidecar_of_kernel(
+        hawk.steps(osc, 16), steps=16, fmt="ptx", scalar_type="float64"
     )
     assert "steps_max" not in fixed["finish"]
 
@@ -436,11 +443,13 @@ def _driver(bundle, name, which, target, *, active=False, never=False):
     extra = {}
     if sidecar.get("finish", {}).get("steps") == "auto":
         # the word rides hawk's 64-bit wire for an i32 leaf (arg_dtypes)
-        extra["fused_steps"] = xp.zeros(1, dtype=xp.int64)
+        extra["fused_steps"] = xp.zeros(1, dtype=xp.int32)
     if active:
         extra["active_map"] = xp.arange(N, dtype=xp.int32)
         extra["active_count"] = xp.full(1, N, dtype=xp.uint32)
-    bound = _launch(bundle, name, target, {"dt": DT, "finished_count": counter, **planes, **extra})
+    bound = _launch(
+        bundle, name, target, {"dt": DT, "finished_count": counter, **planes, **extra}
+    )
     return bound, planes, counter, extra, xp
 
 
@@ -508,7 +517,9 @@ def _word_rows():
     ):
         if not active:
             yield pytest.param(which, name, active, "host", id=f"{label}-host")
-        yield pytest.param(which, name, active, "cuda", marks=pytest.mark.gpu, id=f"{label}-cuda")
+        yield pytest.param(
+            which, name, active, "cuda", marks=pytest.mark.gpu, id=f"{label}-cuda"
+        )
 
 
 @pytest.mark.parametrize("which,name,active,target", list(_word_rows()))
@@ -534,8 +545,11 @@ def test_auto_takes_exactly_the_word_s_steps_per_launch(
         got = _host(planes)
         for plane, want in ref.items():
             _assert_same(
-                got[plane], want, err_msg=f"{name}/{target}: {plane} after "
-                f"{launches} launches ({total} steps)")
+                got[plane],
+                want,
+                err_msg=f"{name}/{target}: {plane} after "
+                f"{launches} launches ({total} steps)",
+            )
         if active:
             _compact(extra, planes, xp)
         assert launches < CAP
@@ -568,10 +582,14 @@ def test_a_runner_over_an_active_set_takes_exactly_its_cap_in_steps(active_bundl
     for k in K_SEQ:
         total += k
         planes, _ = _planes("osc", np)
-        report = hawk.until_done(hawk.plan(kernel), max_steps=total, dt=DT, **planes).run()
+        report = hawk.until_done(
+            hawk.plan(kernel), max_steps=total, dt=DT, **planes
+        ).run()
         got = _host(planes)
         for plane, want in snaps[min(total, len(snaps) - 1)].items():
-            _assert_same(got[plane], want, err_msg=f"{plane} after a cap of {total} steps")
+            _assert_same(
+                got[plane], want, err_msg=f"{plane} after a cap of {total} steps"
+            )
         if total < len(snaps) - 1:
             assert report.steps == total and not report.done
         else:
@@ -627,8 +645,9 @@ def test_the_word_is_a_runtime_bound_clamped_below_at_zero(bundles, target):
         bound.launch()
         got = _host(planes)
         for plane in ("x", "v", "t"):
-            _assert_same(got[plane], snaps[want][plane],
-                         err_msg=f"word {word}: {plane}")
+            _assert_same(
+                got[plane], snaps[want][plane], err_msg=f"word {word}: {plane}"
+            )
         if word == 100:
             assert not _same(got["t"], snaps[64]["t"])
 
@@ -646,10 +665,11 @@ def test_a_one_step_launch_is_the_single_step_bit_for_bit(bundles, which, name, 
     assert len(auto) == len(one) > 2
     for step, (got, want) in enumerate(zip(auto, one)):
         for plane in want:
-            _assert_same(got[plane], want[plane],
-                         err_msg=f"{name}/{target}: {plane} after {step} steps")
-
-
+            _assert_same(
+                got[plane],
+                want[plane],
+                err_msg=f"{name}/{target}: {plane} after {step} steps",
+            )
 
 
 # --------------------------------------------------------------------------- #
@@ -687,7 +707,9 @@ def test_hawk_steps_of_the_default_kernel_derives_from_its_step():
     plain = kernel(_osc_body, steps=1)
     default = kernel(_osc_body)
     for k in (4, "auto"):
-        assert _ir.digest(hawk.steps(default, k).walk) == _ir.digest(hawk.steps(plain, k).walk)
+        assert _ir.digest(hawk.steps(default, k).walk) == _ir.digest(
+            hawk.steps(plain, k).walk
+        )
         assert hawk.steps(default, k).name == f"_osc_body_x{k}"
 
 
@@ -726,5 +748,5 @@ def test_the_hawk_host_runtime_takes_one_step_without_the_word(
         return planes
 
     np.testing.assert_array_equal(launches(3)["t"], 3 * DT)
-    five = launches(1, fused_steps=np.full(1, 5, dtype=np.int64))
+    five = launches(1, fused_steps=np.full(1, 5, dtype=np.int32))
     np.testing.assert_array_equal(five["t"], 5 * DT)

@@ -19,9 +19,10 @@ import pytest
 from hawk import backends
 from hawk.artifact import build_bundle
 
-#: What the unit's body reads for the true number of samples, and the width of the partition it is handed instead.
-TRUE_TOTAL = "static_cast<Int>(nsm_n_samples)"
-PARTITION_WIDTH = "static_cast<Int>(count)"
+#: What the unit's body reads for the true number of samples, and the width of the partition it is handed instead, each as
+#: the 32-bit index of a kernel that states no width.
+TRUE_TOTAL = "static_cast<std::int32_t>(nsm_n_samples)"
+PARTITION_WIDTH = "static_cast<std::int32_t>(count)"
 
 
 def build_planted(
@@ -46,5 +47,7 @@ def build_planted(
 def count_reading(text: str) -> str:
     """``text`` of a unit whose body divides by its partition's own width where it read the true number of samples: the
     mistake that gives a plausible number rather than a crash, equal to the right body over the whole range."""
-    assert text.count(TRUE_TOTAL) == 1, "the unit text does not read the number of samples as expected"
+    assert text.count(TRUE_TOTAL) == 1, (
+        "the unit text does not read the number of samples as expected"
+    )
     return text.replace(TRUE_TOTAL, PARTITION_WIDTH)

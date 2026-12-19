@@ -34,7 +34,7 @@ from hawk.artifact import build_bundle
 from hawk.diff import jvp, vjp
 
 MODES = ("float64", "float32")
-WORDS = 4          # mask words per row: j >> 5 < 4 for N <= 128
+WORDS = 4  # mask words per row: j >> 5 < 4 for N <= 128
 
 
 @kernel
@@ -44,20 +44,31 @@ def pairs(lane: Grid["pair"], oi: Mutable[Index], oj: Mutable[Index]):
     oj = j
 
 
-@kernel
-def window(lane: Grid["pair"], si: Mutable["w"], sj: Mutable["w"]):
-    """64 consecutive lanes at any ``base``: lane ``k`` lands in cell ``k mod 64``."""
-    i, j = m.pair_index()
-    k = m.sample_index()
-    cell = k - ((k >> 6) << 6)
-    hawk.scatter(si, contract="plain")[cell] += m.real(i)
-    hawk.scatter(sj, contract="plain")[cell] += m.real(j)
+def _window():
+    """64 consecutive lanes at any ``base``: lane ``k`` lands in cell ``k mod 64``. It runs past 2**31 - 1 lanes, so it
+    states a 64-bit index."""
+
+    @kernel(index_width=64)
+    def window(lane: Grid["pair"], si: Mutable["w"], sj: Mutable["w"]):
+        i, j = m.pair_index()
+        k = m.sample_index()
+        cell = k - ((k >> 6) << 6)
+        hawk.scatter(si, contract="plain")[cell] += m.real(i)
+        hawk.scatter(sj, contract="plain")[cell] += m.real(j)
+
+    return window
 
 
 @kernel
-def energy(lane: Grid["pair"], x: Table["node"], d: Mutable[Scalar], rs: Mutable["node"]):
+def energy(
+    lane: Grid["pair"], x: Table["node"], d: Mutable[Scalar], rs: Mutable["node"]
+):
     i, j = m.pair_index()
-    t = x.at(i) * x.at(j) * x.at(j) + x.at(i) * x.at(i) * x.at(j) + m.sin(x.at(i) - x.at(j))
+    t = (
+        x.at(i) * x.at(j) * x.at(j)
+        + x.at(i) * x.at(i) * x.at(j)
+        + m.sin(x.at(i) - x.at(j))
+    )
     d = t
     hawk.scatter(rs)[j] += t
 
@@ -65,7 +76,9 @@ def energy(lane: Grid["pair"], x: Table["node"], d: Mutable[Scalar], rs: Mutable
 @kernel
 def poly(lane: Grid["pair"], x: Table["node"], d: Mutable[Scalar], rs: Mutable["node"]):
     i, j = m.pair_index()
-    t = x.at(i) * x.at(j) * x.at(j) * x.at(i)       # products only: nothing for a host FMA to fuse
+    t = (
+        x.at(i) * x.at(j) * x.at(j) * x.at(i)
+    )  # products only: nothing for a host FMA to fuse
     d = t
     hawk.scatter(rs)[j] += t
 
@@ -74,7 +87,9 @@ def poly(lane: Grid["pair"], x: Table["node"], d: Mutable[Scalar], rs: Mutable["
 def near(lane: Grid["pair"], x: Table["node"], mask: Mutable[UInt32]):
     """Bit ``j`` of row ``i`` of a symmetric-free adjacency mask: ``x_i * x_j > 0.5``."""
     i, j = m.pair_index()
-    bit = m.select(x.at(i) * x.at(j) > 0.5, m.uint32(1) << m.uint32(j & 31), m.uint32(0))
+    bit = m.select(
+        x.at(i) * x.at(j) > 0.5, m.uint32(1) << m.uint32(j & 31), m.uint32(0)
+    )
     hawk.scatter(mask)[i * WORDS + (j >> 5)] |= bit
 
 
@@ -105,9 +120,14 @@ def bundles(tmp_path_factory, cache_dir):
     lane-local kernel and the keyed ones build apart."""
     out = {}
     for mode in MODES:
-        for ks in ([pairs], [window, energy, poly, near]):
-            b = build_bundle(ks, tmp_path_factory.mktemp(f"pair_{mode}"), mode=mode,
-                             targets=("cuda", "host"), cache_dir=cache_dir)
+        for ks in ([pairs], [energy, poly, near]):
+            b = build_bundle(
+                ks,
+                tmp_path_factory.mktemp(f"pair_{mode}"),
+                mode=mode,
+                targets=("cuda", "host"),
+                cache_dir=cache_dir,
+            )
             out.update({(mode, k.name): b for k in ks})
     return out
 
@@ -119,12 +139,13 @@ def _host(bundles, mode, k):
 
 # ---- the map, on the host -------------------------------------------------
 
+
 @pytest.mark.parametrize("mode", MODES)
 @pytest.mark.parametrize("n_items", [2, 3, 4, 33, 300, 5000])
 def test_every_lane_is_its_pair_on_the_host(bundles, mode, n_items):
     """``N = 5000`` is 12.5 million lanes, past ``float32``'s first wrong estimate."""
     n = n_items * (n_items - 1) // 2
-    oi, oj = np.zeros(n, np.int64), np.zeros(n, np.int64)
+    oi, oj = np.zeros(n, np.int32), np.zeros(n, np.int32)
     rt.run(_host(bundles, mode, pairs), oi=oi, oj=oj, pair=n)
     want_i, want_j = _pairs(n_items)
     assert np.array_equal(oj, want_j) and np.array_equal(oi, want_i)
@@ -135,25 +156,35 @@ def _edge_bases(limit):
     """Window starts around ``T(j) - 1, T(j)`` for ``j`` up to the ``limit``, the first
     ``float32`` miss and the top of the range."""
     js = [2, 3, 4, 5, 63, 64, 65, 1000, 4608, 4609, 4610, 46340, 46341, 65535, 65536]
-    js += [j for j in (2**20 + 1, 2**24, 10**8, 134217728, 134217729) if _tri(j) < limit]
+    js += [
+        j for j in (2**20 + 1, 2**24, 10**8, 134217728, 134217729) if _tri(j) < limit
+    ]
     bases = [max(_tri(j) - 32, 0) for j in js if _tri(j) < limit]
     bases += [10619135 - 32, limit - 64]
     return bases
 
 
 @pytest.mark.parametrize("mode, limit", [("float64", 2**53), ("float32", 2**31)])
-def test_edge_lanes_are_exact_at_a_high_base(bundles, mode, limit):
-    a = _host(bundles, mode, window)
+def test_edge_lanes_are_exact_at_a_high_base(mode, limit, tmp_path, cache_dir):
+    window = _window()
+    b = build_bundle(
+        [window], tmp_path, mode=mode, targets=("host",), cache_dir=cache_dir
+    )
+    a = rt.load(b.directory, window.name, sidecar_of(b, window.name))
     real = np.float32 if mode == "float32" else np.float64
     for base in _edge_bases(limit):
         si, sj = np.zeros(64, real), np.zeros(64, real)
         rt.run(a, si=si, sj=sj, pair=base + 64, base=base, count=64, w=64)
         want = np.array([_true(base + c) for c in range(64)], dtype=np.float64)
         got = np.stack([si, sj], axis=1)
-        assert np.array_equal(got[(np.arange(base, base + 64) % 64)], want), (mode, base)
+        assert np.array_equal(got[(np.arange(base, base + 64) % 64)], want), (
+            mode,
+            base,
+        )
 
 
 # ---- Table reads, per-pair output, keyed sum, OR mask -------------------------
+
 
 def _x(n_items):
     return np.linspace(0.3, 1.7, n_items)
@@ -183,18 +214,27 @@ def test_an_or_mask_written_from_the_pair_grid_equals_numpy(bundles, n_items):
     i, j = _pairs(n_items)
     on = x[i] * x[j] > 0.5
     want = np.zeros(n_items * WORDS, np.uint32)
-    np.bitwise_or.at(want, (i * WORDS + (j >> 5))[on],
-                     (np.uint32(1) << (j & 31).astype(np.uint32))[on])
+    np.bitwise_or.at(
+        want,
+        (i * WORDS + (j >> 5))[on],
+        (np.uint32(1) << (j & 31).astype(np.uint32))[on],
+    )
     assert mask.tobytes() == want.tobytes()
     assert on.any()
 
 
 @pytest.mark.parametrize("mode", MODES)
-def test_products_and_the_or_mask_equal_numpy_in_both_scalar_modes(mode, tmp_path, cache_dir):
+def test_products_and_the_or_mask_equal_numpy_in_both_scalar_modes(
+    mode, tmp_path, cache_dir
+):
     """Host arm of the old strict-C row: ``poly`` (products only) and ``near`` at n_items = 100 in each
     scalar mode, read back against numpy at that mode's width."""
-    bundles = {(mode, k.name): build_bundle([poly, near], tmp_path, mode=mode, targets=("host",), cache_dir=cache_dir)
-               for k in (poly, near)}
+    bundles = {
+        (mode, k.name): build_bundle(
+            [poly, near], tmp_path, mode=mode, targets=("host",), cache_dir=cache_dir
+        )
+        for k in (poly, near)
+    }
     n_items = 100
     n = n_items * (n_items - 1) // 2
     dt = np.float32 if mode == "float32" else np.float64
@@ -212,12 +252,16 @@ def test_products_and_the_or_mask_equal_numpy_in_both_scalar_modes(mode, tmp_pat
     rt.run(_host(bundles, mode, near), x=x, mask=mask, pair=n)
     on = x[i] * x[j] > 0.5
     expected = np.zeros(n_items * WORDS, np.uint32)
-    np.bitwise_or.at(expected, (i * WORDS + (j >> 5))[on],
-                     (np.uint32(1) << (j & 31).astype(np.uint32))[on])
+    np.bitwise_or.at(
+        expected,
+        (i * WORDS + (j >> 5))[on],
+        (np.uint32(1) << (j & 31).astype(np.uint32))[on],
+    )
     assert mask.tobytes() == expected.tobytes() and on.any()
 
 
 # ---- derivatives: the lane axis map only ---------------------------------------
+
 
 def _energy_np(x, n_items):
     i, j = _pairs(n_items)
@@ -244,7 +288,9 @@ def test_jvp_of_a_per_pair_kernel_matches_central_differences(n_items):
     td, trs = _energy_np(x + h * v, n_items)
     md, mrs = _energy_np(x - h * v, n_items)
     np.testing.assert_allclose(got["dot_d"], (td - md) / (2 * h), rtol=1e-8, atol=1e-8)
-    np.testing.assert_allclose(got["dot_rs"], (trs - mrs) / (2 * h), rtol=1e-8, atol=1e-8)
+    np.testing.assert_allclose(
+        got["dot_rs"], (trs - mrs) / (2 * h), rtol=1e-8, atol=1e-8
+    )
 
 
 @pytest.mark.parametrize("n_items", [N_D, 40])
@@ -271,10 +317,13 @@ def test_vjp_of_a_per_pair_kernel_matches_central_differences(n_items):
 
 # ---- the device ---------------------------------------------------------------
 
+
 def _launch(bundles, mode, k, planes):
     """One device launch of ``k`` over ``planes``, through hawk's own verbs."""
     bundle = bundles[mode, k.name]
-    hawk.plan(hawk.load(bundle.directory, k.name), hawk.DeviceKernel).bind(**planes).launch()
+    hawk.plan(hawk.load(bundle.directory, k.name), hawk.DeviceKernel).bind(
+        **planes
+    ).launch()
 
 
 @pytest.mark.gpu
@@ -284,7 +333,7 @@ def test_every_lane_is_its_pair_on_the_device(bundles, mode, n_items):
     import cupy as cp
 
     n = n_items * (n_items - 1) // 2
-    oi, oj = cp.zeros(n, cp.int64), cp.zeros(n, cp.int64)
+    oi, oj = cp.zeros(n, cp.int32), cp.zeros(n, cp.int32)
     _launch(bundles, mode, pairs, {"oi": oi, "oj": oj, "pair": n})
     cp.cuda.Device().synchronize()
     want_i, want_j = _pairs(n_items)
@@ -305,8 +354,9 @@ def test_an_or_mask_and_a_row_sum_on_the_device_equal_the_host(bundles):
     cp.cuda.Device().synchronize()
     assert mask.get().tobytes() == h.tobytes()
     d, rs = cp.zeros(n), cp.zeros(n_items)
-    _launch(bundles, "float64", energy, {"x": cp.asarray(x), "d": d, "rs": rs,
-                                         "pair": n})
+    _launch(
+        bundles, "float64", energy, {"x": cp.asarray(x), "d": d, "rs": rs, "pair": n}
+    )
     cp.cuda.Device().synchronize()
     want_d, want_rs = _energy_np(x, n_items)
     np.testing.assert_allclose(d.get(), want_d, rtol=1e-13, atol=1e-13)

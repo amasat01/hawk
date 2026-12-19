@@ -17,7 +17,7 @@ from __future__ import annotations
 import itertools
 from typing import Any
 
-from .. import _ir
+from .. import _integers, _ir
 from ..errors import HawkError
 from ..retired import RETIRED
 
@@ -35,6 +35,14 @@ def _context() -> Any:
     from .lane_axes import current_context
 
     return current_context()
+
+
+def _index_type() -> _ir.TensorType:
+    """The type of the sample index of the body being traced: ``i64`` in a kernel that states ``index_width=64``, else
+    ``i32``."""
+    from .lane_axes import index_dtype
+
+    return _ir.TensorType((), index_dtype())
 
 
 def node_of(x: Any) -> Any:
@@ -70,13 +78,24 @@ def index_node(x: Any) -> Any:
     """The IR node behind an INDEX — a traced value, or an integer literal,
     separate from :func:`node_of`, which types a bare ``int`` as ``f64``. An
     index is an address: as ``f64`` it would cast to ``std::size_t`` and
-    promote any stride multiplied with it, so it is typed ``i32`` instead
-    (the library's contraction routing reads the stride)."""
+    promote any stride multiplied with it, so it is typed as an index integer
+    instead (the library's contraction routing reads the stride): ``i32`` when
+    the value fits it, ``i64`` when it does not or the kernel states
+    ``index_width=64``, so an expression with a 64-bit literal is computed in
+    64 bits."""
     if isinstance(x, bool):
         raise HawkError(f"{x!r} is not an index — a bool is a mask, not an address")
     if isinstance(x, int):
-        return _ir.const(_context(), int(x), _I32)
+        return _ir.const(_context(), int(x), _ir.TensorType((), _index_dtype_of(x)))
     return node_of(x)
+
+
+def _index_dtype_of(value: int) -> str:
+    """The index dtype of the integer ``value`` in the body being traced: ``i64`` when it does not fit ``i32`` or the
+    kernel states ``index_width=64``, else ``i32``."""
+    if _integers.index_dtype_for(value) == "i64" or _index_type().dtype == "i64":
+        return "i64"
+    return "i32"
 
 
 def element_indices(k: Any) -> tuple:
@@ -85,17 +104,24 @@ def element_indices(k: Any) -> tuple:
     ``k`` is one key or a tuple of keys. A float is refused rather than truncated: an index is an address, and
     rounding one silently reads the wrong component. The count against the value's axes is checked by the IR."""
     nodes = []
-    for key in (k if isinstance(k, tuple) else (k,)):
+    for key in k if isinstance(k, tuple) else (k,):
         if isinstance(key, bool):
             raise HawkError(
                 f"a traced value is indexed by an integer component, got {key!r} — "
-                "a bool is a mask, not an address")
+                "a bool is a mask, not an address"
+            )
         node = key.node if isinstance(key, Value) else key
         if isinstance(node, int):
             nodes.append(index_node(node))
-        elif isinstance(node, _ir.Node) and _ir.type_of(node).shape == ()\
-                and _ir.type_of(node).dtype in _INDEX_DTYPES:
-            if _ir.type_of(node).dtype not in ("i32", "i64"):     # an int plane value (hm.int32) indexes as i32
+        elif (
+            isinstance(node, _ir.Node)
+            and _ir.type_of(node).shape == ()
+            and _ir.type_of(node).dtype in _INDEX_DTYPES
+        ):
+            if _ir.type_of(node).dtype not in (
+                "i32",
+                "i64",
+            ):  # an int plane value (hm.int32) indexes as i32
                 node = _ir.make("cast", (node,), "i32")
             nodes.append(node)
         else:
@@ -105,7 +131,8 @@ def element_indices(k: Any) -> tuple:
                 "the second form (`v[k]` inside the loop body); a rank-0 "
                 "floating value is neither — an index is an address, and rounding "
                 "one silently reads the wrong component (a cross-sample read of a "
-                "whole plane is a Table's at())")
+                "whole plane is a Table's at())"
+            )
     return tuple(nodes)
 
 
@@ -119,11 +146,19 @@ def _operands(args: tuple) -> tuple:
     dtypes = {_ir.type_of(a.node if isinstance(a, Value) else a).dtype for a in traced}
     plane = next((d for d in _ir.INT_PLANE_DTYPES if d in dtypes), None)
     if plane is not None:
-        return tuple(int_literal(a, plane) if isinstance(a, int) and not isinstance(a, bool)
-                     else node_of(a) for a in args)
+        return tuple(
+            int_literal(a, plane)
+            if isinstance(a, int) and not isinstance(a, bool)
+            else node_of(a)
+            for a in args
+        )
     integral = bool(dtypes) and dtypes <= {"i32", "i64"}
-    return tuple(index_node(a) if integral and isinstance(a, int)
-                 and not isinstance(a, bool) else node_of(a) for a in args)
+    return tuple(
+        index_node(a)
+        if integral and isinstance(a, int) and not isinstance(a, bool)
+        else node_of(a)
+        for a in args
+    )
 
 
 #: What a node's ``field_kind`` answers for a field that holds an integer.
@@ -136,18 +171,16 @@ def literal_int(node: Any) -> int | None:
         return node.field_int("literal")
     return None
 
-#: The value range of each integer plane dtype.
-_INT_RANGE = {"int32": (-2**31, 2**31 - 1), "uint32": (0, 2**32 - 1)}
-
 
 def int_literal(x: int, dtype: str) -> Any:
     """A Python ``int`` beside an ``int32``/``uint32`` value, typed as that
     value: a literal outside the type's range is refused, never wrapped."""
-    lo, hi = _INT_RANGE[dtype]
+    lo, hi = _integers.range_of(dtype)
     if not lo <= x <= hi:
         raise HawkError(
             f"the literal {x} is outside the {dtype} range [{lo}, {hi}]; write a "
-            f"value inside it (an {dtype} wraps only through arithmetic)")
+            f"value inside it (an {dtype} wraps only through arithmetic)"
+        )
     return _ir.const(_context(), int(x), _ir.TensorType((), dtype))
 
 
@@ -156,7 +189,9 @@ def _op(kind: str, *args: Any, literal: Any = None) -> Value:
 
 
 def _is_condition(x: Any) -> bool:
-    return isinstance(x, bool) or (isinstance(x, (Value, _ir.Node)) and _ir.type_of(node_of(x)).dtype == "bool")
+    return isinstance(x, bool) or (
+        isinstance(x, (Value, _ir.Node)) and _ir.type_of(node_of(x)).dtype == "bool"
+    )
 
 
 def _logic(kind: str, a: Any, b: Any) -> Value:
@@ -318,12 +353,17 @@ class Value:
         wrong component."""
         keys = k if isinstance(k, tuple) else (k,)
         statics = all(isinstance(x, int) and not isinstance(x, bool) for x in keys)
-        if statics and (not isinstance(k, tuple) or len(k) == len(self.ttype.shape) >= 2):
-            return _op("component", self, literal=k)        # a static entry, `v[i]`, `m[i, j]` or `t[a, b, c]`
+        if statics and (
+            not isinstance(k, tuple) or len(k) == len(self.ttype.shape) >= 2
+        ):
+            return _op(
+                "component", self, literal=k
+            )  # a static entry, `v[i]`, `m[i, j]` or `t[a, b, c]`
         if not self.ttype.shape and isinstance(k, Value):
             raise HawkError(
                 "x[key] indexes a component and a rank-0 value has none; another "
-                "lane's input is read with x.at(key)")
+                "lane's input is read with x.at(key)"
+            )
         return Value(_ir.make("component_at", (self.node, *element_indices(k))))
 
     def __setitem__(self, k: Any, value: Any) -> None:
@@ -335,44 +375,52 @@ class Value:
         raise HawkError(
             "a traced value is changed by `v[k] = …` only in a kernel body or in a helper hawk inlines (one with an "
             "`if`, conditional expression, `and` / `or` / `not` or `break`); this store is in code that runs as "
-            "written: move it into the kernel body")
+            "written: move it into the kernel body"
+        )
 
     def sum(self, axis: Any = None) -> Value:
         """The sum over the value's own ``axis`` (None: every entry)."""
         from .reduce import reduce_own
+
         return reduce_own(self, "sum", axis)
 
     def max(self, axis: Any = None) -> Value:
         """The maximum over the value's own ``axis`` (None: every entry)."""
         from .reduce import reduce_own
+
         return reduce_own(self, "max", axis)
 
     def min(self, axis: Any = None) -> Value:
         """The minimum over the value's own ``axis`` (None: every entry)."""
         from .reduce import reduce_own
+
         return reduce_own(self, "min", axis)
 
     def mean(self, axis: Any = None) -> Value:
         """The mean over the value's own ``axis`` (None: every entry)."""
         from .reduce import reduce_own
+
         return reduce_own(self, "mean", axis)
 
     @property
     def components(self) -> Any:
         """A vector's components, by name: ``v.components[k]``."""
         from .reduce import view
+
         return view(self, "components")
 
     @property
     def rows(self) -> Any:
         """A matrix's rows, by name: ``m.rows[r]`` is the row as a vector."""
         from .reduce import view
+
         return view(self, "rows")
 
     @property
     def columns(self) -> Any:
         """A matrix's columns, by name: ``m.columns[c]`` is the column as a vector."""
         from .reduce import view
+
         return view(self, "columns")
 
     def __bool__(self) -> bool:
@@ -397,7 +445,7 @@ def _cast(x: Any, dtype: str) -> Value:
 
 def int32(x: Any) -> Value:
     """``x`` as an ``int32``: a float truncates toward zero, saturates at
-    ``[-2**31, 2**31 - 1]`` and maps NaN to 0; an integer wraps modulo 2**32
+    the ``int32`` range and maps NaN to 0; an integer wraps to its low 32 bits
     (``np.astype``). Zero derivative.
 
     :param x: a traced rank-0 number.
@@ -418,18 +466,20 @@ def index(x: Any, n: int) -> Value:
 
     :param x: a traced rank-0 number.
     :param n: the extent, a Python integer >= 1.
-    :returns: the rank-0 ``i32`` index.
-    :raises HawkError: for a bool, a rank>=1 value or ``n < 1``.
+    :returns: the rank-0 index, typed as an index literal of the value ``n - 1``: ``i64`` when ``n - 1`` passes
+        2147483647 or the kernel states ``index_width=64``, else ``i32``.
+    :raises HawkError: for a bool, a rank>=1 value, ``n < 1`` or ``n - 1`` past the 64-bit index range.
 
     Example: ``c = theta[hawk.math.index(u * 5.0, 13)]``"""
     if isinstance(n, bool) or not isinstance(n, int) or n < 1:
         raise HawkError(f"index: the extent must be a Python integer >= 1, got {n!r}")
-    return _cast(minimum(maximum(real(x), 0.0), float(n - 1)), "i32")
+    dtype = _index_dtype_of(n - 1)
+    return _cast(minimum(maximum(real(x), 0.0), float(n - 1)), dtype)
 
 
 def uint32(x: Any) -> Value:
     """``x`` as a ``uint32``: a float truncates toward zero, saturates at
-    ``[0, 2**32 - 1]`` and maps NaN to 0; an integer wraps modulo 2**32
+    the ``uint32`` range and maps NaN to 0; an integer wraps to its low 32 bits
     (``np.astype``). Zero derivative.
 
     :param x: a traced rank-0 number.
@@ -455,6 +505,7 @@ def real(x: Any) -> Value:
 def _unary(kind: str):
     def fn(x: Any) -> Value:
         return _op(kind, x)
+
     fn.__name__ = kind
     fn.__doc__ = f"Elementwise ``{kind}`` of a traced value."
     return fn
@@ -480,6 +531,7 @@ as_vec3 = _unary("as_vec3")
 def _binary(kind: str):
     def fn(a: Any, b: Any) -> Value:
         return _op(kind, a, b)
+
     fn.__name__ = kind
     fn.__doc__ = f"``{kind}`` of two traced values."
     return fn
@@ -523,8 +575,10 @@ def _elementwise(kind: str, *args: Any) -> Value:
         return Value(_ir.make(kind, nodes))
     parts = []
     for k in _entries(shape):
-        ops = [n if _ir.type_of(n).shape == () else _ir.make("component", (n,), k)
-               for n in nodes]
+        ops = [
+            n if _ir.type_of(n).shape == () else _ir.make("component", (n,), k)
+            for n in nodes
+        ]
         parts.append(_ir.make(kind, ops))
     return Value(_ir.make("vec", parts, shape if len(shape) >= 2 else None))
 
@@ -545,8 +599,10 @@ def _broadcast_shape(kind: str, a: tuple, b: tuple) -> tuple:
 def _mapped(kind: str):
     """``kind`` as a free function that maps rank>=1 operands entry by
     entry (:func:`_elementwise`) — for the kinds aether spells at rank 0 only."""
+
     def fn(*args: Any) -> Value:
         return _elementwise(kind, *args)
+
     return fn
 
 
@@ -558,10 +614,12 @@ def _named(fn, name: str, doc: str):
 
 #: The kinds aether spells at rank 0 only, mapped entry by entry on a
 #: vector or matrix like the functions below.
-atan2 = _named(_mapped("atan2"), "atan2",
-               "``atan2(a, b)``, component-wise; operands of any rank.")
-land = _named(_mapped("land"), "land",
-              "Logical and of two bool values, component-wise.")
+atan2 = _named(
+    _mapped("atan2"), "atan2", "``atan2(a, b)``, component-wise; operands of any rank."
+)
+land = _named(
+    _mapped("land"), "land", "Logical and of two bool values, component-wise."
+)
 lor = _named(_mapped("lor"), "lor", "Logical or of two bool values, component-wise.")
 lnot = _named(_mapped("lnot"), "lnot", "Logical not of a bool value, component-wise.")
 
@@ -571,8 +629,10 @@ def _lifted(kind: str, doc: str, params: tuple = ("x",)):
         if len(args) != len(params):
             raise HawkError(
                 f"{kind}({', '.join(params)}) takes {len(params)} argument(s), "
-                f"got {len(args)}")
+                f"got {len(args)}"
+            )
         return _elementwise(kind, *args)
+
     fn.__name__ = fn.__qualname__ = kind
     fn.__doc__ = doc
     return fn
@@ -592,44 +652,67 @@ cbrt = _lifted("cbrt", f"Real cube root, odd in ``x`` (``np.cbrt``). {_D}")
 sinh = _lifted("sinh", f"Hyperbolic sine (``np.sinh``). {_D}")
 cosh = _lifted("cosh", f"Hyperbolic cosine (``np.cosh``). {_D}")
 asinh = _lifted("asinh", f"Inverse hyperbolic sine (``np.arcsinh``). {_D}")
-acosh = _lifted("acosh",
-                f"Inverse hyperbolic cosine, ``x >= 1`` (``np.arccosh``). {_D}")
-atanh = _lifted("atanh",
-                f"Inverse hyperbolic tangent, ``|x| <= 1`` (``np.arctanh``). {_D}")
+acosh = _lifted(
+    "acosh", f"Inverse hyperbolic cosine, ``x >= 1`` (``np.arccosh``). {_D}"
+)
+atanh = _lifted(
+    "atanh", f"Inverse hyperbolic tangent, ``|x| <= 1`` (``np.arctanh``). {_D}"
+)
 ceil = _lifted("ceil", f"Smallest integer >= ``x`` (``np.ceil``). {_D} {_Z}")
 trunc = _lifted("trunc", f"Integer part, toward zero (``np.trunc``). {_D} {_Z}")
 round = _lifted(  # noqa: A001 - a namespace module's names are its API (cf. numpy)
-    "round", "Nearest integer, halves AWAY from zero (C ``round``; ``np.round`` "
-    f"rounds halves to even, which is :func:`rint`). {_D} {_Z}")
+    "round",
+    "Nearest integer, halves AWAY from zero (C ``round``; ``np.round`` "
+    f"rounds halves to even, which is :func:`rint`). {_D} {_Z}",
+)
 rint = _lifted("rint", f"Nearest integer, halves to even (``np.rint``). {_D} {_Z}")
-sign = _lifted("sign", "-1, 0 or 1 by the sign of ``x``; NaN stays NaN and both "
-               f"zeros give +0 (``np.sign``). {_D} {_Z}")
-spacing = _lifted("spacing", "The gap from ``x`` to the next float away from zero, "
-                  f"signed like ``x`` (``np.spacing``): one ulp. {_D} {_Z}")
+sign = _lifted(
+    "sign",
+    "-1, 0 or 1 by the sign of ``x``; NaN stays NaN and both "
+    f"zeros give +0 (``np.sign``). {_D} {_Z}",
+)
+spacing = _lifted(
+    "spacing",
+    "The gap from ``x`` to the next float away from zero, "
+    f"signed like ``x`` (``np.spacing``): one ulp. {_D} {_Z}",
+)
 erf = _lifted("erf", f"The error function (``scipy.special.erf``). {_D}")
-erfc = _lifted("erfc", "``1 - erf(x)``, accurate for large ``x`` "
-               f"(``scipy.special.erfc``). {_D}")
-hypot = _lifted("hypot", f"``sqrt(a*a + b*b)`` without overflow (``np.hypot``). {_D}",
-                ("a", "b"))
-copysign = _lifted("copysign",
-                   f"``|a|`` with the sign bit of ``b`` (``np.copysign``). {_D}",
-                   ("a", "b"))
-fmod = _lifted("fmod", "C remainder of ``a / b``, sign of ``a`` (``np.fmod``). "
-               f"{_D}", ("a", "b"))
+erfc = _lifted(
+    "erfc", f"``1 - erf(x)``, accurate for large ``x`` (``scipy.special.erfc``). {_D}"
+)
+hypot = _lifted(
+    "hypot", f"``sqrt(a*a + b*b)`` without overflow (``np.hypot``). {_D}", ("a", "b")
+)
+copysign = _lifted(
+    "copysign",
+    f"``|a|`` with the sign bit of ``b`` (``np.copysign``). {_D}",
+    ("a", "b"),
+)
+fmod = _lifted(
+    "fmod", f"C remainder of ``a / b``, sign of ``a`` (``np.fmod``). {_D}", ("a", "b")
+)
 remainder = _lifted(
-    "remainder", "Floor-mod ``a - floor(a / b) * b``, sign of ``b``; a zero result "
+    "remainder",
+    "Floor-mod ``a - floor(a / b) * b``, sign of ``b``; a zero result "
     f"carries ``b``'s sign (``np.remainder``, not C's IEEE ``remainder``). {_D}",
-    ("a", "b"))
+    ("a", "b"),
+)
 fdim = _lifted("fdim", f"``max(a - b, 0)`` (C ``fdim``). {_D}", ("a", "b"))
-fma = _lifted("fma", f"``a * b + c`` with one rounding (C ``fma``). {_D}",
-              ("a", "b", "c"))
-clip = _lifted("clip", "``minimum(maximum(x, lo), hi)`` with NaN propagated from any "
-               f"argument (``np.clip``). {_D}", ("x", "lo", "hi"))
+fma = _lifted(
+    "fma", f"``a * b + c`` with one rounding (C ``fma``). {_D}", ("a", "b", "c")
+)
+clip = _lifted(
+    "clip",
+    "``minimum(maximum(x, lo), hi)`` with NaN propagated from any "
+    f"argument (``np.clip``). {_D}",
+    ("x", "lo", "hi"),
+)
 _B = "bool-typed, component-wise on a vector or matrix."
 isnan = _lifted("isnan", f"``True`` where ``x`` is NaN (``np.isnan``); {_B}")
 isinf = _lifted("isinf", f"``True`` where ``x`` is +-inf (``np.isinf``); {_B}")
-isfinite = _lifted("isfinite", "``True`` where ``x`` is neither inf nor NaN "
-                   f"(``np.isfinite``); {_B}")
+isfinite = _lifted(
+    "isfinite", f"``True`` where ``x`` is neither inf nor NaN (``np.isfinite``); {_B}"
+)
 #: ``np.absolute``/``np.power``: the ``abs(x)``/``x ** y`` operators as functions.
 absolute = _unary("abs")
 absolute.__name__ = absolute.__qualname__ = "absolute"
@@ -652,18 +735,25 @@ def select(cond: Any, on_true: Any, on_false: Any) -> Value:
     (cast one with ``m.float64``). :func:`hawk.math.where` is this function."""
     c = node_of(cond)
     a, b = _operands((on_true, on_false))
-    shape = _broadcast_shape("select", _broadcast_shape(
-        "select", _ir.type_of(c).shape, _ir.type_of(a).shape), _ir.type_of(b).shape)
+    shape = _broadcast_shape(
+        "select",
+        _broadcast_shape("select", _ir.type_of(c).shape, _ir.type_of(a).shape),
+        _ir.type_of(b).shape,
+    )
     if shape:
         # a rank-0 branch broadcasts like an arithmetic operand (numpy's
         # ``where``); the mask is rank-0 (one choice per sample) or the
         # branches' own shape (one choice per entry)
-        a, b = (_ir.make("splat", (x,), shape) if _ir.type_of(x).shape == () else x
-                for x in (a, b))
+        a, b = (
+            _ir.make("splat", (x,), shape) if _ir.type_of(x).shape == () else x
+            for x in (a, b)
+        )
     ttype = _ir.type_of(a)
     if ttype != _ir.type_of(b):
-        raise HawkError(f"select: the branches disagree — {ttype!r} vs {_ir.type_of(b)!r}; "
-                        "cast one with m.float64(...) or write the literal in the other's type")
+        raise HawkError(
+            f"select: the branches disagree — {ttype!r} vs {_ir.type_of(b)!r}; "
+            "cast one with m.float64(...) or write the literal in the other's type"
+        )
     return Value(_ir.make_node("Select", ttype, [c, a, b]))
 
 
@@ -697,7 +787,9 @@ def dispatch_node(selector: Any, branches: Any, strategy: str, ttype: Any) -> An
     ``switch`` is the core kind; any other strategy is the dialect kind ``<strategy>_dispatch``, which the
     context declares. The library checks the types and the arity."""
     if strategy not in DISPATCH_STRATEGIES:
-        raise HawkError(f"dispatch: unknown strategy {strategy!r}; declared are {DISPATCH_STRATEGIES}")
+        raise HawkError(
+            f"dispatch: unknown strategy {strategy!r}; declared are {DISPATCH_STRATEGIES}"
+        )
     cls = "Dispatch" if strategy == "switch" else f"{strategy.capitalize()}Dispatch"
     return _ir.make_node(cls, ttype, [selector, *branches])
 
@@ -708,8 +800,11 @@ def dispatch_strategy(node: Any) -> str:
 
 
 def n_samples() -> Value:
-    """The readable sample count: the TRUE ``nSamples``, never ``count``."""
-    return Value(_ir.leaf(_context(), "nsamples", "nsamples", "n_samples", _I32))
+    """The readable sample count: the TRUE ``nSamples``, never ``count``, typed like the sample index (``i64`` in a
+    kernel that states ``index_width=64``, else ``i32``)."""
+    return Value(
+        _ir.leaf(_context(), "nsamples", "nsamples", "n_samples", _index_type())
+    )
 
 
 def sample_index() -> Value:
@@ -718,7 +813,7 @@ def sample_index() -> Value:
     partition-invariant — safe for the oracle to compare — and lets a
     2-D-domain kernel recover the coordinates a flattened launch folded
     together."""
-    return Value(_ir.make_node("SampleIndex", _I32, context=_context()))
+    return Value(_ir.make_node("SampleIndex", _index_type(), context=_context()))
 
 
 def sample_position() -> Value:
@@ -728,7 +823,7 @@ def sample_position() -> Value:
     (``Kind(..., lanes=IndexSet())``) :func:`sample_index` is the lane the map
     names, ``map[t]``, and this is ``t`` itself, the slot a compacted output
     ``out[sample_position()]`` is written at."""
-    return Value(_ir.make_node("SamplePosition", _I32, context=_context()))
+    return Value(_ir.make_node("SamplePosition", _index_type(), context=_context()))
 
 
 def _random(kind: str, seed: Any, counter: Any) -> Value:
@@ -776,14 +871,21 @@ class TableRef:
 
     __slots__ = ("leaf", "name", "axes", "widen")
 
-    def __init__(self, name: str, ttype: _ir.TensorType, *, role: str = "lookup",
-                 axes: Any = ()) -> None:
+    def __init__(
+        self, name: str, ttype: _ir.TensorType, *, role: str = "lookup", axes: Any = ()
+    ) -> None:
         kind = "table_read" if role == "lookup" else "vocab_read"
         #: an ``Index`` payload is stored 32-bit and widened at the read
         self.widen = ttype == INDEX
         self.axes = tuple(axes)
-        self.leaf = _ir.leaf(_context(), kind, role, name, INDEX32 if self.widen else ttype,
-                             axes=self.axes)
+        self.leaf = _ir.leaf(
+            _context(),
+            kind,
+            role,
+            name,
+            INDEX32 if self.widen else ttype,
+            axes=self.axes,
+        )
         self.name = name
 
     def at(self, *positional: Any, **named: Any) -> Value:
@@ -795,13 +897,21 @@ class TableRef:
         else:
             indices = self._indices(positional, named)
             # a literal or compile-time loop index inside a static extent needs no edge rule on that axis
-            in_range = all(extent is not None and _inside(index, extent)
-                           for index, (_label, extent) in zip(indices, self._declared_axes()))
-        read = _ir.make_node("At", _ir.type_of(self.leaf), [self.leaf, *indices],
-                             edge="unchecked" if in_range else "clamp")
+            in_range = all(
+                extent is not None and _inside(index, extent)
+                for index, (_label, extent) in zip(indices, self._declared_axes())
+            )
+        read = _ir.make_node(
+            "At",
+            _ir.type_of(self.leaf),
+            [self.leaf, *indices],
+            edge="unchecked" if in_range else "clamp",
+        )
         return Value(widened(read) if self.widen else read)
 
-    def sample(self, *coordinates: Any, filter: str = "linear", edge: str = "clamp") -> Value:
+    def sample(
+        self, *coordinates: Any, filter: str = "linear", edge: str = "clamp"
+    ) -> Value:
         """The table read at real coordinates in index units, one per axis (one to three): a whole number is exactly
         the stored element. ``filter`` is ``"linear"`` (the weighted corners of the cell the point is in) or
         ``"nearest"`` (the element at ``floor(x + 0.5)``, a half rounding up); ``edge`` is what a read past an axis
@@ -813,9 +923,19 @@ class TableRef:
         reals = []
         for x in coordinates:
             node = node_of(x)
-            reals.append(_ir.make("cast", (node,), element.dtype)
-                         if _ir.type_of(node).dtype in ("i32", "i64") else node)
-        read = _ir.make_node("Sample", element, [self.leaf, *reals], filter=filter, edge=edge, hardware=False)
+            reals.append(
+                _ir.make("cast", (node,), element.dtype)
+                if _ir.type_of(node).dtype in ("i32", "i64")
+                else node
+            )
+        read = _ir.make_node(
+            "Sample",
+            element,
+            [self.leaf, *reals],
+            filter=filter,
+            edge=edge,
+            hardware=False,
+        )
         written = _ir.expand_sample(read)
         return Value(widened(written) if self.widen else written)
 
@@ -828,7 +948,8 @@ class TableRef:
         if len(i) != len(labels):
             raise HawkError(
                 f"{self.name!r}: t[...] takes one index per declared axis "
-                f"{labels or '(none: this plane has one axis, read t[i])'}, got {len(i)}")
+                f"{labels or '(none: this plane has one axis, read t[i])'}, got {len(i)}"
+            )
         return self.at(**dict(zip(labels, i)))
 
     def extent(self, axis: str | None = None) -> Value:
@@ -843,13 +964,17 @@ class TableRef:
         labels = [label for label, _extent in declared]
         if axis is None:
             if len(declared) > 1:
-                raise HawkError(f"{self.name!r}: extent() needs the axis label on a plane with several axes {labels}")
+                raise HawkError(
+                    f"{self.name!r}: extent() needs the axis label on a plane with several axes {labels}"
+                )
             position = 0
         elif axis in labels:
             position = labels.index(axis)
         else:
-            raise HawkError(f"{self.name!r}: extent({axis!r}) names an axis the plane does not declare "
-                            f"(declared {labels or '(none: a plane of one unnamed axis takes extent())'})")
+            raise HawkError(
+                f"{self.name!r}: extent({axis!r}) names an axis the plane does not declare "
+                f"(declared {labels or '(none: a plane of one unnamed axis takes extent())'})"
+            )
         size = declared[position][1]
         scalar = _ir.TensorType((), "i32")
         if size is not None:
@@ -864,20 +989,30 @@ class TableRef:
         trailing = [extent for _label, extent in self.axes[1:]]
         scalar = _ir.TensorType((), "i32")
         context = self.leaf.ctx
-        first = (_ir.const(context, self.axes[0][1], scalar) if self.axes[0][1] is not None
-                 else _ir.make_node("AxisExtent", scalar, [self.leaf], axis=0))
+        first = (
+            _ir.const(context, self.axes[0][1], scalar)
+            if self.axes[0][1] is not None
+            else _ir.make_node("AxisExtent", scalar, [self.leaf], axis=0)
+        )
         size = first
         for extent in trailing:
             size = _ir.make("mul", (size, _ir.const(context, extent, scalar)))
         last = _ir.make("sub", (size, _ir.const(context, 1, scalar)))
-        position = _ir.make("max", (_ir.const(context, 0, scalar),
-                                    _ir.make("min", (_integer_index(index_node(flat)), last))))
+        position = _ir.make(
+            "max",
+            (
+                _ir.const(context, 0, scalar),
+                _ir.make("min", (_integer_index(index_node(flat)), last)),
+            ),
+        )
         indices, stride = [], 1
         for extent in reversed(trailing):
             step = _ir.make("floordiv", (position, _ir.const(context, stride, scalar)))
             indices.append(_ir.make("mod", (step, _ir.const(context, extent, scalar))))
             stride *= extent
-        indices.append(_ir.make("floordiv", (position, _ir.const(context, stride, scalar))))
+        indices.append(
+            _ir.make("floordiv", (position, _ir.const(context, stride, scalar)))
+        )
         return indices[::-1]
 
     def _declared_axes(self) -> tuple:
@@ -889,19 +1024,26 @@ class TableRef:
         if named and positional:
             raise HawkError(
                 f"{self.name!r}: at() takes a flat index OR every declared axis by "
-                "name, never both")
+                "name, never both"
+            )
         if not named:
             if len(positional) != len(self._declared_axes()):
                 raise HawkError(
                     f"{self.name!r}: at() takes ONE index, got {len(positional)} — "
-                    + (f"the axes {[label for label, _ in self.axes]} are read "
-                       "at(<axis>=…, …)" if self.axes else "this plane has one axis"))
+                    + (
+                        f"the axes {[label for label, _ in self.axes]} are read "
+                        "at(<axis>=…, …)"
+                        if self.axes
+                        else "this plane has one axis"
+                    )
+                )
             return [_integer_index(index_node(index)) for index in positional]
         if not self.axes:
             raise HawkError(
                 f"{self.name!r} declares no named axes, so it is read at a flat "
                 f"index: at(expr). Named axes are declared "
-                'Table["row":rows, "col":cols]')
+                'Table["row":rows, "col":cols]'
+            )
         declared = [label for label, _extent in self.axes]
         missing = [d for d in declared if d not in named]
         unknown = sorted(k for k in named if k not in set(declared))
@@ -911,7 +1053,8 @@ class TableRef:
                 f"(declared {declared})"
                 + (f"; missing {missing}" if missing else "")
                 + (f"; unknown {unknown}" if unknown else "")
-                + " — a partial address would silently read the wrong row")
+                + " — a partial address would silently read the wrong row"
+            )
         return [_integer_index(index_node(named[label])) for label in declared]
 
 
@@ -950,10 +1093,18 @@ class SharedValue(Value):
     def node(self) -> Any:
         """The whole value, built from its cells on first use."""
         if self._whole is None:
-            cells = [_ir.make_node("At", _F64, [self.ref.leaf, *(_ir.const(_context(), c, _I32) for c in cell)],
-                                   edge="unchecked")
-                     for cell in itertools.product(*(range(extent) for extent in self.shape))]
-            self._whole = _ir.make("vec", cells, self.shape if len(self.shape) >= 2 else None)
+            cells = [
+                _ir.make_node(
+                    "At",
+                    _F64,
+                    [self.ref.leaf, *(_ir.const(_context(), c, _I32) for c in cell)],
+                    edge="unchecked",
+                )
+                for cell in itertools.product(*(range(extent) for extent in self.shape))
+            ]
+            self._whole = _ir.make(
+                "vec", cells, self.shape if len(self.shape) >= 2 else None
+            )
         return self._whole
 
     def _cell(self, k: Any, extent: int, axis: str) -> Any:
@@ -962,7 +1113,8 @@ class SharedValue(Value):
         if isinstance(k, int):
             if not 0 <= k < extent:
                 raise HawkError(
-                    f"{self.ref.name!r}: index {k} is outside the {axis} extent {extent}")
+                    f"{self.ref.name!r}: index {k} is outside the {axis} extent {extent}"
+                )
         return k
 
     def __getitem__(self, k: Any) -> Value:
@@ -972,8 +1124,12 @@ class SharedValue(Value):
             return self.ref.at(self._cell(k, self.shape[0], "component"))
         if rank >= 2 and isinstance(k, tuple) and len(k) == rank:
             labels = [label for label, _extent in self.ref.axes]
-            return self.ref[tuple(self._cell(x, extent, label)
-                                  for x, extent, label in zip(k, self.shape, labels))]
+            return self.ref[
+                tuple(
+                    self._cell(x, extent, label)
+                    for x, extent, label in zip(k, self.shape, labels)
+                )
+            ]
         return Value.__getitem__(self, k)
 
 
@@ -1018,8 +1174,10 @@ def own_column_rewrite_advice(name: str) -> str:
     """The rewrite advice given for every refused ``.prior`` read /
     ``name[...] = e`` write on a Mutable/Terminated/WideOut own-column name:
     the plane's bare name is an ordinary local."""
-    return (f"write `{name} = …` / read `{name}` before assigning it; to keep "
-            f"the start value after writing, bind `{name}0 = {name}` first")
+    return (
+        f"write `{name} = …` / read `{name}` before assigning it; to keep "
+        f"the start value after writing, bind `{name}0 = {name}` first"
+    )
 
 
 class FinishRefusal(HawkError):
@@ -1054,7 +1212,8 @@ class TerminatedRef(Value):
         if key is not Ellipsis:
             name = self.node.field_text("name")
             raise FinishRefusal(
-                f"{name!r}: a mask is finished whole — write `{name}[...] = cond`")
+                f"{name!r}: a mask is finished whole — write `{name}[...] = cond`"
+            )
         self.write(value)
 
     def write(self, value: Any) -> None:
@@ -1064,17 +1223,20 @@ class TerminatedRef(Value):
             raise FinishRefusal(
                 f"{name!r} is finished with the Python literal {value!r}; "
                 "`= True` is 'always finish' — spell the condition "
-                "(`= t >= t_final`) — and `= False` is a no-op that reads as a bug")
+                "(`= t >= t_final`) — and `= False` is a no-op that reads as a bug"
+            )
         if self.sinks:
             raise FinishRefusal(
                 f"{name!r} is finished twice; a mask takes exactly ONE "
                 f"`{name}[...] = cond` statement — combine the conditions with "
-                "lor(...)")
+                "lor(...)"
+            )
         node = node_of(value)
         if _ir.type_of(node) != _BOOL0:
             raise FinishRefusal(
                 f"{name!r} is finished with a value typed {_ir.type_of(node)!r}; the "
-                "condition is a traced rank-0 bool")
+                "condition is a traced rank-0 bool"
+            )
         self.sinks = [_ir.make_node("Finish", _BOOL0, [node], name=name)]
 
 
@@ -1083,6 +1245,7 @@ _INDEX_DTYPES = ("i32", "i64") + tuple(_ir.INT_PLANE_DTYPES)
 
 def _is_stored(value: Any) -> bool:
     from .reduce import _Stored
+
     return isinstance(value, _Stored)
 
 
@@ -1091,8 +1254,17 @@ _FOLDS = ("add", "min", "max", "and", "or", "xor")
 
 
 def by_key(
-    ref: Any, indices: list, value: Any, op: str, contract: str = "auto", *, conflict: str = "unique",
-    expected: Any = None, returns_old: bool = False, edge: str = "zero", several: bool = False,
+    ref: Any,
+    indices: list,
+    value: Any,
+    op: str,
+    contract: str = "auto",
+    *,
+    conflict: str = "unique",
+    expected: Any = None,
+    returns_old: bool = False,
+    edge: str = "zero",
+    several: bool = False,
 ) -> Any:
     """One update by key into ``ref`` at ``indices``, one per axis of the sink: an ``Update`` of the operation ``op``
     (``store``, ``add``, ``min``, ``max``, ``and``, ``or``, ``xor``, ``exchange`` or ``compare_exchange``, which also takes the
@@ -1106,28 +1278,37 @@ def by_key(
     if any(not _ir.is_a(k, "update") for k in ref.sinks):
         raise HawkError(
             f"{ref.name!r} is written per lane (locked) and by key ({where}): one "
-            "plane has one extent")
+            "plane has one extent"
+        )
     for index in indices:
         key_type = _ir.type_of(index)
         if key_type.shape != () or key_type.dtype not in _INDEX_DTYPES:
-            raise HawkError(f"{where}: key is an Index or an integer value, got {key_type!r}")
+            raise HawkError(
+                f"{where}: key is an Index or an integer value, got {key_type!r}"
+            )
     if op == "or" and (ref.ttype.shape or ref.ttype.dtype not in _ir.INT_PLANE_DTYPES):
         raise HawkError(
             f"{where}: |= sets bits of an Int32 or UInt32 plane (a word per key), "
-            f"{ref.name!r} is declared {ref.ttype!r}")
+            f"{ref.name!r} is declared {ref.ttype!r}"
+        )
     kind = "wide_out" if op == "store" else "accum"
     if ref.ttype.shape and not ref.axes:
         raise HawkError(
             f"{where}: a vector payload is written by key into a sink declared with "
-            f"named axes (Mutable[Vector[w], \"bin\":n]); a flat sink takes one "
+            f'named axes (Mutable[Vector[w], "bin":n]); a flat sink takes one '
             f"Mutable[Scalar] plane per component ({ref.name}0, ...) and "
-            f"hawk.scatter({ref.name}0)[key] += u[0]")
+            f"hawk.scatter({ref.name}0)[key] += u[0]"
+        )
     repeated = several and (ref.by_key_kind, ref.by_key_op) == (kind, op)
-    if ref.by_key_kind is not None and not repeated and (
-            ref.by_key_kind != kind or op not in _FOLDS or ref.by_key_op != op):
+    if (
+        ref.by_key_kind is not None
+        and not repeated
+        and (ref.by_key_kind != kind or op not in _FOLDS or ref.by_key_op != op)
+    ):
         raise HawkError(
             f"{ref.name!r} is written by key twice with different operations, or twice by an operation that is not a "
-            "fold: one plane takes one by-key statement, or several of one of += , .min, .max, .and_, .xor, |=")
+            "fold: one plane takes one by-key statement, or several of one of += , .min, .max, .and_, .xor, |="
+        )
     typed = ref._typed(value)
     fields = {"op": op, "conflict": conflict, "returns_old": returns_old}
     if op == "add":
@@ -1136,10 +1317,26 @@ def by_key(
             fields["summation"] = "plain"
     elif op in ("min", "max") and contract == "ordered":
         fields["order"] = "lane"
-    operands = [typed, *([ref._typed(expected)] if op == "compare_exchange" else []), *indices]
-    node = _ir.make_node("Update", ref.ttype, operands, name=ref.name, **fields, reduced=None, edge=edge,
-                         axes=ref.axes)
-    ref.sinks = [node] if op in ("store", "exchange", "compare_exchange") and not several else [*ref.sinks, node]
+    operands = [
+        typed,
+        *([ref._typed(expected)] if op == "compare_exchange" else []),
+        *indices,
+    ]
+    node = _ir.make_node(
+        "Update",
+        ref.ttype,
+        operands,
+        name=ref.name,
+        **fields,
+        reduced=None,
+        edge=edge,
+        axes=ref.axes,
+    )
+    ref.sinks = (
+        [node]
+        if op in ("store", "exchange", "compare_exchange") and not several
+        else [*ref.sinks, node]
+    )
     ref.by_key_kind, ref.by_key_op = kind, op
     scope = open_scope()
     if scope is not None:
@@ -1158,7 +1355,9 @@ def _payload_axes(ref: Any) -> tuple:
     that none repeats a declared label."""
     taken = {label for label, _extent in ref.axes}
     axes = []
-    for stem, extent in zip(("component",) if len(ref.ttype.shape) == 1 else ("row", "col"), ref.ttype.shape):
+    for stem, extent in zip(
+        ("component",) if len(ref.ttype.shape) == 1 else ("row", "col"), ref.ttype.shape
+    ):
         while stem in taken:
             stem += "_"
         taken.add(stem)
@@ -1168,31 +1367,63 @@ def _payload_axes(ref: Any) -> tuple:
 
 def retired_sink_method(name: str, method: str) -> str:
     """The refusal for ``.add`` / ``.write`` / ``.contribute`` on an output."""
-    return RETIRED["sink contribute" if method == "contribute" else "sink store"].format(name=name)
+    return RETIRED[
+        "sink contribute" if method == "contribute" else "sink store"
+    ].format(name=name)
 
 
 def _per_run_store(ref: Any, value: Any) -> Any:
     """The store of a value that is one per run (an expression around whole-run reductions) into the one cell of the plane of
     ``ref``. The library cuts it into a stage of its own that runs once, so no lane stores it and the plane holds one cell."""
     cell = _ir.const(value.ctx, 0, _ir.TensorType((), "i32"))
-    return _ir.make_node("Update", ref.ttype, [value, cell], name=ref.name, op="store", returns_old=False, reduced=None,
-                         edge="unchecked", axes=())
+    return _ir.make_node(
+        "Update",
+        ref.ttype,
+        [value, cell],
+        name=ref.name,
+        op="store",
+        returns_old=False,
+        reduced=None,
+        edge="unchecked",
+        axes=(),
+    )
 
 
 def _block_write(ref: Any, block: Any) -> Any:
     """The store of a block-shaped keyed sum to the plane of ``ref``: the plane's axes are the payload's, labelled, then the
     declared ones (``(*payload, *kept)``, payload first)."""
-    return _ir.make_node("BlockSumWrite", _ir.TensorType((), _ir.type_of(block).dtype), [block], name=ref.name,
-                         axes=_payload_axes(ref) + tuple(ref.axes))
+    return _ir.make_node(
+        "BlockSumWrite",
+        _ir.TensorType((), _ir.type_of(block).dtype),
+        [block],
+        name=ref.name,
+        axes=_payload_axes(ref) + tuple(ref.axes),
+    )
 
 
 class _SinkRef:
     """Shared write-side state: the sinks a body commits through one plane.
     ``axes`` are the sink's declared named axes ``((label, extent), ...)``."""
 
-    __slots__ = ("name", "ttype", "sinks", "by_key_kind", "by_key_op", "axes", "counts", "winner_of")
+    __slots__ = (
+        "name",
+        "ttype",
+        "sinks",
+        "by_key_kind",
+        "by_key_op",
+        "axes",
+        "counts",
+        "winner_of",
+    )
 
-    def __init__(self, name: str, ttype: _ir.TensorType, axes: tuple = (), counts: str = "", winner_of: str = "") -> None:
+    def __init__(
+        self,
+        name: str,
+        ttype: _ir.TensorType,
+        axes: tuple = (),
+        counts: str = "",
+        winner_of: str = "",
+    ) -> None:
         self.name = name
         self.ttype = ttype
         self.axes = axes
@@ -1250,7 +1481,14 @@ class MutableRef(_SinkRef):
 
     __slots__ = ("broadcast",)
 
-    def __init__(self, name: str, ttype: _ir.TensorType, axes: tuple = (), *, broadcast: bool = False) -> None:
+    def __init__(
+        self,
+        name: str,
+        ttype: _ir.TensorType,
+        axes: tuple = (),
+        *,
+        broadcast: bool = False,
+    ) -> None:
         super().__init__(name, ttype, axes)
         self.broadcast = broadcast
 
@@ -1268,7 +1506,9 @@ class MutableRef(_SinkRef):
         internally, never the `.prior` spelling itself, which the ast front
         end refuses syntactically before this property is ever reached from
         author source."""
-        return Value(_ir.leaf(_context(), "prior_read", "mutable", self.name, self.ttype))
+        return Value(
+            _ir.leaf(_context(), "prior_read", "mutable", self.name, self.ttype)
+        )
 
     def zero_cover(self, spec: Any) -> Value:
         """The start value of a body that stores elements before it reads them: zeros
@@ -1306,7 +1546,8 @@ class MutableRef(_SinkRef):
         if any(_ir.is_a(k, "update") for k in self.sinks):
             raise HawkError(
                 f"{self.name!r} is written per lane (locked) and by key "
-                f"(hawk.scatter({self.name})[key]): one plane has one extent")
+                f"(hawk.scatter({self.name})[key]): one plane has one extent"
+            )
         scope = open_scope()
         if scope is not None:
             scope.commit(self, value)
@@ -1315,12 +1556,17 @@ class MutableRef(_SinkRef):
             if self.broadcast:
                 raise HawkError(
                     f"{self.name!r} is an output the kind keeps per sample, and hawk.sum(x, over=...) keeps the lane "
-                    f"axes: write the whole reduction, `{self.name} = hawk.sum(x)`, or declare a plane with the kept axes")
+                    f"axes: write the whole reduction, `{self.name} = hawk.sum(x)`, or declare a plane with the kept axes"
+                )
             self._reduced(value)
             return
         node = self._typed(value)
         if self.broadcast:
-            self.sinks = [_ir.make_node("Assign", self.ttype, [node], name=self.name, axes=tuple(self.axes))]
+            self.sinks = [
+                _ir.make_node(
+                    "Assign", self.ttype, [node], name=self.name, axes=tuple(self.axes)
+                )
+            ]
         elif _ir.is_a(node, "reduce_samples"):
             self.sinks = list(_ir.cells_stored(node, self.name))
         elif _ir.is_a(node, "block_sum"):
@@ -1330,7 +1576,11 @@ class MutableRef(_SinkRef):
         elif self.axes and _ir.is_per_key(node):
             self._store_per_key(node, _ir.is_per_key(node))
         else:
-            self.sinks = [_ir.make_node("Assign", self.ttype, [node], name=self.name, axes=tuple(self.axes))]
+            self.sinks = [
+                _ir.make_node(
+                    "Assign", self.ttype, [node], name=self.name, axes=tuple(self.axes)
+                )
+            ]
 
     def _store_per_key(self, node: Any, kept: tuple) -> None:
         """Commit ``node``, a value that is one per key over the lane axes ``kept`` (an expression around ``hawk.sum(x, over=...)``),
@@ -1341,13 +1591,17 @@ class MutableRef(_SinkRef):
         labels = [label for label, _ in kept]
         if labels != [label for label, _ in self.axes]:
             want = ", ".join(f'"{label}"' for label in labels)
-            raise HawkError(f"{self.name!r} is declared with the axes {[label for label, _ in self.axes]}, and the value written is "
-                            f"one per key over [{want}] (it reads hawk.sum(x, over=...) keeping those lane axes): declare "
-                            f"Mutable[..., {want}]")
+            raise HawkError(
+                f"{self.name!r} is declared with the axes {[label for label, _ in self.axes]}, and the value written is "
+                f"one per key over [{want}] (it reads hawk.sum(x, over=...) keeping those lane axes): declare "
+                f"Mutable[..., {want}]"
+            )
         if self.ttype.shape:
-            raise HawkError(f"{self.name!r}: a value of rank above zero that is one per key is not stored; write each component "
-                            "into a plane of its own, or the whole sum, "
-                            f"`{self.name} = hawk.sum(x, over=...)`")
+            raise HawkError(
+                f"{self.name!r}: a value of rank above zero that is one per key is not stored; write each component "
+                "into a plane of its own, or the whole sum, "
+                f"`{self.name} = hawk.sum(x, over=...)`"
+            )
         grid = getattr(_trace, "axes", ((None, None),))
         lane = LaneAxes(grid)
         place = [label for label, _ in grid]
@@ -1360,14 +1614,26 @@ class MutableRef(_SinkRef):
         entry's own coordinates first: the plane's axes are the payload's, then the kept ones. Each entry names the
         ``reduction`` it stores, as a scalar sum does, so the library reads one flat key for the lane's run."""
         if not self.ttype.shape:
-            return [_ir.addressed(sink, coordinates, self.axes) if _ir.is_accumulate(sink) else sink for sink in sinks]
+            return [
+                _ir.addressed(sink, coordinates, self.axes)
+                if _ir.is_accumulate(sink)
+                else sink
+                for sink in sinks
+            ]
         entries = itertools.product(*(range(extent) for extent in self.ttype.shape))
         axes = _payload_axes(self) + tuple(self.axes)
         key_type = _ir.type_of(coordinates[0])
         return [
             _ir.update(
-                self.name, sink.operands[0], axes=axes, reduced=reduction, **_ir.operation_fields(sink),
-                indices=[*(_ir.const(sink.ctx, k, key_type) for k in entry), *coordinates],
+                self.name,
+                sink.operands[0],
+                axes=axes,
+                reduced=reduction,
+                **_ir.operation_fields(sink),
+                indices=[
+                    *(_ir.const(sink.ctx, k, key_type) for k in entry),
+                    *coordinates,
+                ],
             )
             for sink, entry in zip(sinks, entries)
         ]
@@ -1376,17 +1642,23 @@ class MutableRef(_SinkRef):
         """``out = hawk.sum(x, over=...)``: ``out`` declares the kept axes."""
         kept = [(label, size) for label, size in self.axes]
         if [label for label, _ in kept] != [label for label, _ in value.kept] or any(
-                extent is not None and extent != size
-                for (_, size), (_, extent) in zip(kept, value.kept)):
-            want = ", ".join(f'"{label}"' if e is None else f'"{label}":{e}'
-                             for label, e in value.kept)
+            extent is not None and extent != size
+            for (_, size), (_, extent) in zip(kept, value.kept)
+        ):
+            want = ", ".join(
+                f'"{label}"' if e is None else f'"{label}":{e}'
+                for label, e in value.kept
+            )
             raise HawkError(
                 f"{self.name!r} = hawk.sum(x, over=...): the sum keeps the lane axes "
                 f"[{want}], so {self.name!r} is declared Mutable[..., {want}] "
-                f"(the payload first), got the axes {kept}")
+                f"(the payload first), got the axes {kept}"
+            )
         if value.ttype != self.ttype:
-            raise HawkError(f"{self.name!r} is declared {self.ttype!r} but the sum is "
-                            f"typed {value.ttype!r}")
+            raise HawkError(
+                f"{self.name!r} is declared {self.ttype!r} but the sum is "
+                f"typed {value.ttype!r}"
+            )
         node = value.node
         if self.ttype.shape and all(size is not None for _label, size in kept):
             extent = 1
@@ -1394,12 +1666,19 @@ class MutableRef(_SinkRef):
                 extent *= size
             if _ir.is_a(node, "block_sum"):
                 value, key, _count = node.operands
-                node = _ir.rebuild(node, (value, key, _ir.const(node.ctx, extent, _ir.type_of(key))))
+                node = _ir.rebuild(
+                    node, (value, key, _ir.const(node.ctx, extent, _ir.type_of(key)))
+                )
             else:
                 key_type = _ir.type_of(node.field_nodes("key")[0])
                 node = _ir.recount(node, _ir.const(node.ctx, extent, key_type))
-        self.sinks = ([_block_write(self, node)] if _ir.is_a(node, "block_sum")
-                      else self._addressed(_ir.cells_stored(node, self.name), value.coordinates, node))
+        self.sinks = (
+            [_block_write(self, node)]
+            if _ir.is_a(node, "block_sum")
+            else self._addressed(
+                _ir.cells_stored(node, self.name), value.coordinates, node
+            )
+        )
         self.by_key_kind = "accum"
         self.by_key_op = "add"
 
@@ -1415,11 +1694,16 @@ class WideOutRef(_SinkRef):
             raise HawkError(
                 f"{self.name!r}: a wide plane is committed whole — write "
                 "`buf = value`, or store by key with "
-                "`hawk.scatter(buf)[key] = value`")
+                "`hawk.scatter(buf)[key] = value`"
+            )
         self.write(value)
 
     def write(self, value: Any) -> None:
         """Commit ``value`` to the own column."""
         if _is_stored(value):
             return
-        self.sinks = [_ir.make_node("Update", self.ttype, [self._typed(value)], name=self.name, op="store")]
+        self.sinks = [
+            _ir.make_node(
+                "Update", self.ttype, [self._typed(value)], name=self.name, op="store"
+            )
+        ]

@@ -80,7 +80,12 @@ class EventGuard(NamedTuple):
 
 def _literal(node: Any) -> Any:
     """The plain value a constant holds, read as the kind of field it is stored in."""
-    reader = {1: node.field_text, 2: node.field_int, 3: node.field_real, 4: node.field_flag}
+    reader = {
+        1: node.field_text,
+        2: node.field_int,
+        3: node.field_real,
+        4: node.field_flag,
+    }
     kind = node.field_kind("literal")
     return reader[kind]("literal") if kind in reader else None
 
@@ -209,8 +214,18 @@ def guard_kernel(kernel: Any) -> Any:
     kernel = _single_step(kernel)
     rebuilt = as_plain_reads(eg.guards)
     sinks = tuple(_guard_sink(i, g) for i, g in enumerate(rebuilt))
-    planes = {k: v for k, v in kernel.planes.items() if getattr(v, "form", None) == "terminated"}
-    return Kernel(f"{kernel.name}_guard", sinks, planes, kind=kernel.kind)
+    planes = {
+        k: v
+        for k, v in kernel.planes.items()
+        if getattr(v, "form", None) == "terminated"
+    }
+    return Kernel(
+        f"{kernel.name}_guard",
+        sinks,
+        planes,
+        kind=kernel.kind,
+        index_width=kernel.index_width,
+    )
 
 
 def state_guard(kernel: Any) -> Any:
@@ -238,15 +253,25 @@ def state_guard(kernel: Any) -> Any:
 
     eg = event_guard(kernel)
     step = _single_step(kernel)
-    mapping = {s.operands[0]: _plane_read(s) for s in step.sinks if _ir.is_a(s, "assign")}
+    mapping = {
+        s.operands[0]: _plane_read(s) for s in step.sinks if _ir.is_a(s, "assign")
+    }
     guards = as_plain_reads(_ir.substitute(eg.guards, mapping))
     sinks = tuple(_guard_sink(i, g) for i, g in enumerate(guards))
-    return Kernel(f"{step.name}_state_guard", sinks, {}, kind=step.kind)
+    return Kernel(
+        f"{step.name}_state_guard",
+        sinks,
+        {},
+        kind=step.kind,
+        index_width=step.index_width,
+    )
 
 
 def _guard_sink(i: int, guard: Any) -> Any:
     """The sink committing guard ``i`` into its ``event_g<i>`` plane."""
-    return _ir.make_node("Assign", _ir.type_of(guard), [guard], name=f"{GUARD_PREFIX}{i}")
+    return _ir.make_node(
+        "Assign", _ir.type_of(guard), [guard], name=f"{GUARD_PREFIX}{i}"
+    )
 
 
 def _plane_read(node: Any) -> Any:

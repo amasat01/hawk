@@ -96,6 +96,13 @@ def test_a_stream_states_the_protocol_version_and_its_raw_handle():
     assert hawk.Stream(7).__cuda_stream__() == (0, 7)
 
 
+def test_an_adopted_stream_is_synchronized_by_its_own_library_and_refused_by_name():
+    with pytest.raises(
+        HawkError, match="an adopted stream is waited for by the library that made it"
+    ):
+        hawk.Stream(0).synchronize()
+
+
 def test_a_scope_inside_a_recording_is_refused_by_name_with_parallel_as_the_way():
     def build(x) -> hawk.Graph:
         g = hawk.Graph()
@@ -345,6 +352,20 @@ def test_a_stream_of_the_library_is_freed_when_closed_and_a_second_close_is_harm
     stream.close()
 
 
+@pytest.mark.gpu
+def test_a_closed_stream_of_the_library_is_refused_by_name_and_states_no_word():
+    stream = hawk.Stream(device="cuda:0")
+    # the binding hands out no raw word of a stream it made: whether it should is an open question of its public names
+    with pytest.raises(
+        HawkError, match="the stream's word is not exposed by this binding"
+    ):
+        stream.__cuda_stream__()
+    stream.close()
+    for call in (stream.synchronize, stream.__enter__):
+        with pytest.raises(HawkError, match="the stream is closed"):
+            call()
+
+
 def _write_late(cupy, stream, plane, values):
     """Queue on ``stream`` a half-second pause and then the write of ``values`` into ``plane``; the write is still pending on
     return, with the card idle, so only work ordered behind it on that stream sees it. The pause is the C library's
@@ -353,7 +374,9 @@ def _write_late(cupy, stream, plane, values):
     cupy.cuda.Device().synchronize()
     pause = ctypes.cast(ctypes.CDLL(None).usleep, ctypes.c_void_p)
     with stream:
-        queued = ctypes.CDLL("libcuda.so.1").cuLaunchHostFunc(ctypes.c_void_p(stream.ptr), pause, ctypes.c_void_p(500_000))
+        queued = ctypes.CDLL("libcuda.so.1").cuLaunchHostFunc(
+            ctypes.c_void_p(stream.ptr), pause, ctypes.c_void_p(500_000)
+        )
         assert queued == 0
         plane[:] = late
     assert not stream.done

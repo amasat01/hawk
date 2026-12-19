@@ -90,8 +90,8 @@ Declaring the shape of your lanes brings a few more words; the [glossary](glossa
   `.add(v, old=True)` return what the cell held, in the order the lanes arrived. None of them has a derivative.
   `hawk.scatter(y, contract="ordered")[k].min(v)` (or `.max(v)`, scalar planes) fixes which lane wins each element: the lowest lane
   among those whose value equals the finished element. The plane is the one the unordered fold gives; the winners are made with
-  the run (`<y>_winner`, unsigned, all ones where no lane wrote) and `plan.bind(...).winner("y")` reads them after a launch as an
-  `int32` array with `-1` for none. A NaN element has no winner, and `+0.0` and `-0.0` tie. Such a fold has a derivative: `jvp`
+  the run (`<y>_winner`, unsigned, all ones where no lane wrote) and `plan.bind(...).winner("y")` reads them after a launch as that
+  plane (`uint32`, or `uint64` in a kernel stating `index_width=64`), every bit set, `hawk.no_winner(w.dtype)`, for none. A NaN element has no winner, and `+0.0` and `-0.0` tie. Such a fold has a derivative: `jvp`
   gives an element the tangent of its winning lane and `vjp` gives the element's adjoint to that lane alone; bind the primal's
   `plan.winner("y")` to the derivative kernel as `y_winner`. Without `contract="ordered"` the derivative is refused by name.
 - **`slot = hawk.append(out, value=v, when=cond)`** adds `v` to the list `out` (a plane declared with one axis, whose extent is

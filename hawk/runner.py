@@ -34,15 +34,34 @@ from .runtime import BoundPlan, LoadedKernel, through_door
 from . import _ir
 from .trace import Kernel
 
-__all__ = ["ActiveSet", "GradientReport", "Gradients", "RunRecord", "RunReport", "Runner", "SimResult", "simulate", "until_done"]
+__all__ = [
+    "ActiveSet",
+    "GradientReport",
+    "Gradients",
+    "RunRecord",
+    "RunReport",
+    "Runner",
+    "SimResult",
+    "simulate",
+    "until_done",
+]
 
 #: The door's words for where a stop is taken, and for a sample with no crossing in its stop step.
-_EVENTS = MappingProxyType({"step": _aerie.EG_EVENTS_STEP, "refine": _aerie.EG_EVENTS_REFINE})
-_ON_NO_EVENT = MappingProxyType({"raise": _aerie.EG_NO_EVENT_REFUSE, "zero": _aerie.EG_NO_EVENT_ZERO})
+_EVENTS = MappingProxyType(
+    {"step": _aerie.EG_EVENTS_STEP, "refine": _aerie.EG_EVENTS_REFINE}
+)
+_ON_NO_EVENT = MappingProxyType(
+    {"raise": _aerie.EG_NO_EVENT_REFUSE, "zero": _aerie.EG_NO_EVENT_ZERO}
+)
 
 #: The door's choice of how a recorded run is reversed, by the word the caller states.
-_STEPS_REVERSE = MappingProxyType({"per_step": _aerie.EG_STEPS_REVERSE_PER_STEP,
-                                   "fused": _aerie.EG_STEPS_REVERSE_FUSED, "auto": _aerie.EG_STEPS_REVERSE_AUTO})
+_STEPS_REVERSE = MappingProxyType(
+    {
+        "per_step": _aerie.EG_STEPS_REVERSE_PER_STEP,
+        "fused": _aerie.EG_STEPS_REVERSE_FUSED,
+        "auto": _aerie.EG_STEPS_REVERSE_AUTO,
+    }
+)
 
 
 class ActiveSet:
@@ -58,18 +77,42 @@ class ActiveSet:
     are group indices.
     """
 
-    def __init__(self, mask=None, *, positions=None, every: int | None = None, reorder: float | None = None) -> None:
+    def __init__(
+        self,
+        mask=None,
+        *,
+        positions=None,
+        every: int | None = None,
+        reorder: float | None = None,
+    ) -> None:
         """Keep the stated set or cadence; refuse a set stated twice and a cadence that is not a whole number."""
         if mask is not None and positions is not None:
             raise HawkError("ActiveSet takes mask= or positions=, not both")
-        if (mask is not None or positions is not None) and (every is not None or reorder is not None):
-            raise HawkError("ActiveSet(every=, reorder=) states a runner's compaction; a mask or positions state a plain "
-                            "launch's set: give one or the other")
-        if every is not None and (isinstance(every, bool) or not isinstance(every, int)):
-            raise HawkError(f"ActiveSet(every=...) is a whole number of steps or None, got {every!r}")
-        if reorder is not None and (isinstance(reorder, bool) or not isinstance(reorder, (int, float))):
-            raise HawkError(f"ActiveSet(reorder=...) is a locality threshold or None, got {reorder!r}")
-        self.mask, self.positions, self.every, self.reorder = mask, positions, every, reorder
+        if (mask is not None or positions is not None) and (
+            every is not None or reorder is not None
+        ):
+            raise HawkError(
+                "ActiveSet(every=, reorder=) states a runner's compaction; a mask or positions state a plain "
+                "launch's set: give one or the other"
+            )
+        if every is not None and (
+            isinstance(every, bool) or not isinstance(every, int)
+        ):
+            raise HawkError(
+                f"ActiveSet(every=...) is a whole number of steps or None, got {every!r}"
+            )
+        if reorder is not None and (
+            isinstance(reorder, bool) or not isinstance(reorder, (int, float))
+        ):
+            raise HawkError(
+                f"ActiveSet(reorder=...) is a locality threshold or None, got {reorder!r}"
+            )
+        self.mask, self.positions, self.every, self.reorder = (
+            mask,
+            positions,
+            every,
+            reorder,
+        )
         self._planes: dict | None = None
 
     def planes(self, kernel) -> dict:
@@ -83,24 +126,39 @@ class ActiveSet:
         import numpy as np
 
         loaded = kernel.kernel if isinstance(kernel, Plan) else kernel
-        names = loaded.active_set or loaded.lane_set if isinstance(loaded, LoadedKernel) else ()
+        names = (
+            loaded.active_set or loaded.lane_set
+            if isinstance(loaded, LoadedKernel)
+            else ()
+        )
         if not names:
-            raise HawkError("ActiveSet.planes: the kernel reads no active set (build it under Guard(active_set=True))")
+            raise HawkError(
+                "ActiveSet.planes: the kernel reads no active set (build it under Guard(active_set=True))"
+            )
         if self.mask is None and self.positions is None:
-            raise HawkError("ActiveSet.planes: this set states a runner's compaction; give mask= or positions= to make planes")
+            raise HawkError(
+                "ActiveSet.planes: this set states a runner's compaction; give mask= or positions= to make planes"
+            )
         map_name, count_name = names
         group = int(loaded.declared["launch"]["lane_space"]["group"])
         entries = self._entries(group)
         capacity = max(entries.size * group, self._capacity(group))
         if self._planes is None:
             dtype = loaded.declared["arg_dtypes"][map_name]
-            self._planes = {map_name: np.zeros(max(capacity, 1), dtype=dtype), count_name: np.zeros(1, dtype=np.uint32)}
+            self._planes = {
+                map_name: np.zeros(max(capacity, 1), dtype=dtype),
+                count_name: np.zeros(1, dtype=np.uint32),
+            }
         elif set(self._planes) != {map_name, count_name}:
-            raise HawkError(f"ActiveSet.planes: the planes were made for a kernel reading {sorted(self._planes)}, "
-                            f"this one reads {[map_name, count_name]}")
+            raise HawkError(
+                f"ActiveSet.planes: the planes were made for a kernel reading {sorted(self._planes)}, "
+                f"this one reads {[map_name, count_name]}"
+            )
         made_map, made_count = self._planes[map_name], self._planes[count_name]
         if entries.size > made_map.size:
-            raise HawkError(f"ActiveSet.planes: {entries.size} entries do not fit the {made_map.size} the map was made for")
+            raise HawkError(
+                f"ActiveSet.planes: {entries.size} entries do not fit the {made_map.size} the map was made for"
+            )
         made_map[: entries.size] = entries
         made_count[0] = entries.size * group
         return dict(self._planes)
@@ -126,7 +184,11 @@ class ActiveSet:
 
     def __repr__(self) -> str:
         """The set as stated."""
-        stated = [f"{name}={value!r}" for name, value in (("every", self.every), ("reorder", self.reorder)) if value is not None]
+        stated = [
+            f"{name}={value!r}"
+            for name, value in (("every", self.every), ("reorder", self.reorder))
+            if value is not None
+        ]
         if self.mask is not None:
             stated.append("mask=...")
         if self.positions is not None:
@@ -227,17 +289,26 @@ def check_reverse_options(strict, policy, who: str) -> bool:
     if policy not in _POLICIES:
         raise HawkError(f"{who}: policy={policy!r} is not one of {sorted(_POLICIES)}")
     if not _POLICIES[policy]:
-        raise HawkError(f"{who}: policy={policy!r} asks for the sums over samples in plain sample order; the library sums them in "
-                        "one deterministic compensated order ('compensated' or 'auto'), and strict=True refuses a gradient that "
-                        "is not reproducible instead of reporting it")
+        raise HawkError(
+            f"{who}: policy={policy!r} asks for the sums over samples in plain sample order; the library sums them in "
+            "one deterministic compensated order ('compensated' or 'auto'), and strict=True refuses a gradient that "
+            "is not reproducible instead of reporting it"
+        )
     return strict
 
 
 def _difference(latest: dict, earlier: dict) -> dict:
     """The counters a run added: ``latest`` less ``earlier`` (both as :meth:`BoundPlan.counters` answers), a counter the
     unit lacks staying ``None``."""
-    finished = None if latest["finished"] is None else latest["finished"] - (earlier["finished"] or 0)
-    mix = tuple(value - (earlier["mix"][i] if i < len(earlier["mix"]) else 0) for i, value in enumerate(latest["mix"]))
+    finished = (
+        None
+        if latest["finished"] is None
+        else latest["finished"] - (earlier["finished"] or 0)
+    )
+    mix = tuple(
+        value - (earlier["mix"][i] if i < len(earlier["mix"]) else 0)
+        for i, value in enumerate(latest["mix"])
+    )
     return {"finished": finished, "steps": latest["steps"], "mix": mix}
 
 
@@ -249,25 +320,48 @@ class Runner:
     needs for :meth:`reverse`.
     """
 
-    def __init__(self, plans: list[Plan], bounds: list[BoundPlan], max_steps: int, active: ActiveSet | None, *,
-                 layout: str | None = None, record: bool = False, window: int | None = None,
-                 memory_budget: int | None = None, steps_reverse: str = "per_step", events: str = "step",
-                 on_no_event: str = "raise", step_graphs=(), slot_fill: bool = False) -> None:
+    def __init__(
+        self,
+        plans: list[Plan],
+        bounds: list[BoundPlan],
+        max_steps: int,
+        active: ActiveSet | None,
+        *,
+        layout: str | None = None,
+        record: bool = False,
+        window: int | None = None,
+        memory_budget: int | None = None,
+        steps_reverse: str = "per_step",
+        events: str = "step",
+        on_no_event: str = "raise",
+        step_graphs=(),
+        slot_fill: bool = False,
+    ) -> None:
         """Make the library's runner over ``bounds``, the plans of one step in order, bound from ``plans``; ``layout`` is the
         call's, which a reverse reads its planes by; ``record``, ``window``, ``memory_budget``, ``steps_reverse``, ``events``,
         ``on_no_event`` and ``slot_fill`` are those of :func:`until_done`. ``step_graphs`` are pairs of a built
         :class:`~hawk.graph.Graph` and the count of plans it runs after, in the order written: the library runs each once per step at that place."""
         self._plans = plans
         self._bounds = bounds
+        # the framework arrays bound: the door's stream waits for their pending writes before each run and reset
+        self._producers = _place.foreign(array for bound in bounds for array in bound.views.values())
         self._layout = layout
         self._door = bounds[0].door
         if any(bound.door is not self._door for bound in bounds):
-            raise HawkError("Runner: the plans of one model run on one door, and their planes are in more than one memory; "
-                            "bind them all in the same place")
+            raise HawkError(
+                "Runner: the plans of one model run on one door, and their planes are in more than one memory; "
+                "bind them all in the same place"
+            )
         self._counted = [{"finished": 0, "steps": None, "mix": ()} for _ in bounds]
         #: ``(name, branches)`` of the automatic dispatch group the library decides as the run goes, if the unit has one
-        self._group = next(((entry["name"], int(entry["K"])) for entry in plans[0].kernel.declared.get("dispatch", ())
-                            if entry.get("strategy") == "auto"), None)
+        self._group = next(
+            (
+                (entry["name"], int(entry["K"]))
+                for entry in plans[0].kernel.declared.get("dispatch", ())
+                if entry.get("strategy") == "auto"
+            ),
+            None,
+        )
         options = {}
         if active is not None:
             options["every"] = active.every or 0
@@ -291,7 +385,7 @@ class Runner:
             kernel = plans[0].kernel
             roles = kernel.derived_roles(steps_reverse, events, record)
             self._derived = kernel.derived_units(roles, self._door, events)
-            if record:   # the twin keeps the window it was built with
+            if record:  # the twin keeps the window it was built with
                 options["window"] = window or kernel.recorded_window(events)
             options["derived_roles"] = [role for role, _ in self._derived]
             options["derived_units"] = [unit for _, unit in self._derived]
@@ -300,35 +394,48 @@ class Runner:
         #: the graphs of the step, kept for as long as the library's runner names them
         self._step_graphs = [graph for graph, _ in step_graphs]
         if any(graph._door is not self._door for graph in self._step_graphs):
-            raise HawkError("Runner: the host steps and the plans of one model run on one door, and their arrays are in "
-                            "more than one memory; bind them all in the same place")
+            raise HawkError(
+                "Runner: the host steps and the plans of one model run on one door, and their arrays are in "
+                "more than one memory; bind them all in the same place"
+            )
         if step_graphs:
-            options["steps"] = [(graph._handles[0], after) for graph, after in step_graphs]
-        self._handle = through_door(self._door.runner_new, [bound.handle for bound in bounds], max_steps, **options)
-        #: the handle in a list the finalizer frees without holding this object
-        self._handles = [self._handle]
-        self._finalizer = _place.Release(self._door.runner_free, self._handles)
+            options["steps"] = [(graph._graph, after) for graph, after in step_graphs]
+        self._handle = through_door(
+            self._door.runner_new,
+            [bound.handle for bound in bounds],
+            max_steps,
+            **options,
+        )
 
     def _check_open(self, verb: str) -> None:
-        """Refuse ``verb`` on a runner that was closed: the library's handle is gone."""
-        if not self._finalizer.alive:
+        """Refuse ``verb`` on a runner that was closed: the library's handle is freed."""
+        if not self._handle.live:
             raise HawkError(f"Runner.{verb}: the runner is closed; make another")
 
     @property
     def outputs(self) -> tuple:
         """The names of the output planes of the model, in order: what :func:`simulate` returns as its state."""
-        return tuple(dict.fromkeys(name for plan in self._plans for name in plan.kernel.output_names()))
+        return tuple(
+            dict.fromkeys(
+                name for plan in self._plans for name in plan.kernel.output_names()
+            )
+        )
 
     @property
     def planes(self) -> dict:
         """The arrays bound, by name, as the caller gave them (a plane made for an omitted one included)."""
-        return {name: value for bound in reversed(self._bounds) for name, value in bound.planes.items()}
+        return {
+            name: value
+            for bound in reversed(self._bounds)
+            for name, value in bound.planes.items()
+        }
 
     def run(self) -> RunReport:
         """Run until every sample is done or ``max_steps`` is reached and report what the library counted. A second run
         continues from where the first stopped; :meth:`reset` starts the batch over."""
         self._check_open("run")
         streams.apply(self._door)
+        _place.order_behind(self._door, self._producers)
         started = time.perf_counter()
         report = through_door(self._door.run, self._handle)
         through_door(self._door.sync)
@@ -337,14 +444,30 @@ class Runner:
             latest = bound.counters()
             bound.settle_counters(_difference(latest, self._counted[i]))
             self._counted[i] = latest
-        return RunReport(n=report["n"], finished=report["finished"], launches=report["launches"], steps=report["steps"],
-                         compactions=report["compactions"], reorders=report["reorders"], mapped=report["mapped"],
-                         done=bool(report["flags"] & _aerie.EG_REPORT_DONE),
-                         exact_steps=bool(report["flags"] & _aerie.EG_REPORT_EXACT_STEPS), wall_s=wall,
-                         build_s=report["build_s"], mode=report["mode"],
-                         slot_fill=report["slot_fill"] if report["flags"] & _aerie.EG_REPORT_SLOT_FILL else None,
-                         launches_by_k={1 << i: count for i, count in enumerate(report["launches_by_k"]) if count},
-                         class_sorts=report["class_sorts"], dispatch=self._decided(report))
+        return RunReport(
+            n=report["n"],
+            finished=report["finished"],
+            launches=report["launches"],
+            steps=report["steps"],
+            compactions=report["compactions"],
+            reorders=report["reorders"],
+            mapped=report["mapped"],
+            done=bool(report["flags"] & _aerie.EG_REPORT_DONE),
+            exact_steps=bool(report["flags"] & _aerie.EG_REPORT_EXACT_STEPS),
+            wall_s=wall,
+            build_s=report["build_s"],
+            mode=report["mode"],
+            slot_fill=report["slot_fill"]
+            if report["flags"] & _aerie.EG_REPORT_SLOT_FILL
+            else None,
+            launches_by_k={
+                1 << i: count
+                for i, count in enumerate(report["launches_by_k"])
+                if count
+            },
+            class_sorts=report["class_sorts"],
+            dispatch=self._decided(report),
+        )
 
     @staticmethod
     def _policy_word(policy: int) -> str:
@@ -362,16 +485,26 @@ class Runner:
             return None
         name, branches = self._group
         policy = self._policy_word(report["dispatch_policy"])
-        return {name: (policy, tuple(report["dispatch_mix"][:branches]), report["dispatch_gain"],
-                       report["dispatch_entries"], report["dispatch_leaves"])}
+        return {
+            name: (
+                policy,
+                tuple(report["dispatch_mix"][:branches]),
+                report["dispatch_gain"],
+                report["dispatch_entries"],
+                report["dispatch_leaves"],
+            )
+        }
 
     def reset(self) -> None:
         """Put the loop back as the library made it: the done mask and the counters cleared, every sample live. The caller rewrites
         the state planes it wants run again."""
         self._check_open("reset")
         streams.apply(self._door)
+        _place.order_behind(self._door, self._producers)
         through_door(self._door.runner_reset, self._handle)
-        self._counted = [{"finished": 0, "steps": None, "mix": ()} for _ in self._bounds]
+        self._counted = [
+            {"finished": 0, "steps": None, "mix": ()} for _ in self._bounds
+        ]
 
     def figures(self) -> dict:
         """The library's figures of the loop as a dict: its ``mode``, the launch it resolved (``block``, ``chunk``, ``grid``;
@@ -395,16 +528,20 @@ class Runner:
         """The arrays the library writes for the last refined run, one per name of ``which`` (``"t_stop"``, ``"status"``)."""
         self._check_open("t_stop" if which == ("t_stop",) else "event_status")
         if not self._refined:
-            raise HawkError("Runner.t_stop and Runner.event_status read a refined run; make the runner with events='refine'")
+            raise HawkError(
+                "Runner.t_stop and Runner.event_status read a refined run; make the runner with events='refine'"
+            )
         template = self.planes[self._plans[0].kernel.sidecar["time_planes"]["plane"]]
         place = _place.Maker(self._door, _place.device_of(template), template)
-        made = {"t_stop": place.like(template), "status": place.zeros(template.shape[-1:], "int8")}
-        wrapped = [through_door(_place.wrap, self._door, made[name]) for name in ("t_stop", "status")]
-        try:
-            through_door(self._door.run_events, self._handle, *wrapped)
-        finally:
-            for plane in wrapped:
-                self._door.plane_free(plane)
+        made = {
+            "t_stop": place.like(template),
+            "status": place.zeros(template.shape[-1:], "int8"),
+        }
+        wrapped = [
+            through_door(_place.wrap, self._door, made[name])
+            for name in ("t_stop", "status")
+        ]
+        through_door(self._door.run_events, self._handle, *wrapped)
         return [made[name] for name in which]
 
     def _place_like(self, array):
@@ -423,7 +560,9 @@ class Runner:
         from .graph import Graph  # graph imports this module
 
         self._check_open("pipeline")
-        return Graph.from_handle(self._door, through_door(self._door.runner_graph, self._handle))
+        return Graph.from_handle(
+            self._door, through_door(self._door.runner_graph, self._handle)
+        )
 
     @property
     def record(self) -> RunRecord | None:
@@ -437,13 +576,15 @@ class Runner:
         with respect to (its ``wrt``) to its gradient: an array like the plane for a per-sample plane, in sample order, and a
         0-d array for a by-value parameter (see :class:`Gradients`). A runner that was not made with ``record=True``, or that has
         not run, is refused by the library by name. The report states, for each gradient, the library's one answer for the run:
-        its sums over samples are the canonical compensated pair, so bitwise, in the passes it states; ``strict=True`` therefore
-        refuses nothing here.
+        its sums over samples are the canonical compensated pair, so bitwise, in the passes it states; ``strict=True`` refuses
+        the gradients of a run the library reports as not reproducing bitwise, by name, and returns none of them.
         """
         strict = check_reverse_options(strict, "compensated", "Runner.reverse")
         self._check_open("reverse")
         if not self._recorded:
-            raise HawkError("Runner.reverse: this runner records nothing; make it with record=True")
+            raise HawkError(
+                "Runner.reverse: this runner records nothing; make it with record=True"
+            )
         kernel = self._plans[0].kernel
         events = "refine" if self._refined else "step"
         names = kernel.gradient_names(events)
@@ -451,37 +592,64 @@ class Runner:
         given = self.planes
         unknown = sorted((set(cotangents) | set(names)) - set(roles))
         if unknown:
-            raise HawkError(f"Runner.reverse: {unknown} are not planes of the kernel {kernel.sidecar['kernel']!r}")
-        seeds = {name: kernel.plane_view(name, value, self._layout) for name, value in cotangents.items()}
+            raise HawkError(
+                f"Runner.reverse: {unknown} are not planes of the kernel {kernel.sidecar['kernel']!r}"
+            )
+        seeds = {
+            name: kernel.plane_view(name, value, self._layout)
+            for name, value in cotangents.items()
+        }
         gradients, grad_views = {}, {}
         found = _place.place_of(given, "Runner.reverse")
         place = _place.Maker(self._door, *(found or (_place.HOST, None)))
         for name in names:
             if roles[name] == "uniform":
-                grad_views[name], gradients[name] = _place.shared_gradient(place, kernel.declared["arg_dtypes"][name])
+                grad_views[name], gradients[name] = _place.shared_gradient(
+                    place, kernel.declared["arg_dtypes"][name]
+                )
             else:
-                gradients[name] = place.zeros(tuple(describe(given[name]).shape), kernel.declared["arg_dtypes"][name])
-                grad_views[name] = kernel.plane_view(name, gradients[name], self._layout)
-        door, wrapped = self._door, []
-        try:
-            sides = []
-            for views in (seeds, grad_views):
-                planes = [through_door(_place.wrap, door, view) for view in views.values()]
-                wrapped += planes
-                sides.append(([kernel.slot(name) for name in views], planes))
-            through_door(door.reverse, self._handle, *sides)
-        finally:
-            for plane in wrapped:
-                door.plane_free(plane)
+                gradients[name] = place.zeros(
+                    tuple(describe(given[name]).shape),
+                    kernel.declared["arg_dtypes"][name],
+                )
+                grad_views[name] = kernel.plane_view(
+                    name, gradients[name], self._layout
+                )
+        door, sides = self._door, []
+        for views in (seeds, grad_views):
+            planes = [through_door(_place.wrap, door, view) for view in views.values()]
+            sides.append(([kernel.slot(name) for name in views], planes))
+        through_door(door.reverse, self._handle, *sides)
         figures = self.figures()
-        return Gradients(gradients, GradientReport(dict.fromkeys(gradients, bool(figures["reverse_bitwise"])),
-                                                   max(int(figures["reverse_passes"]), 1)))
+        bitwise = bool(figures["reverse_bitwise"])
+        if strict and not bitwise:
+            raise HawkError(
+                "Runner.reverse: strict=True refuses a gradient the run does not "
+                f"reproduce bitwise: {sorted(gradients)}"
+            )
+        return Gradients(
+            gradients,
+            GradientReport(
+                dict.fromkeys(gradients, bitwise),
+                max(int(figures["reverse_passes"]), 1),
+            ),
+        )
 
     def close(self) -> None:
-        """Free the library's runner and plans at once. Closing twice is harmless."""
-        self._finalizer()
+        """Free the library's runner and plans at once; every later call on this runner is refused as closed. Closing twice
+        is harmless."""
+        if self._handle.live:
+            through_door(self._door.runner_free, self._handle)
         for bound in self._bounds:
             bound.close()
+
+    def __enter__(self) -> Runner:
+        """The runner, closed when the ``with`` block is left."""
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        """Close the runner; an exception raised in the block passes on."""
+        self.close()
 
 
 class RunRecord:
@@ -497,7 +665,9 @@ class RunRecord:
 
 def _items_of(model) -> list:
     """The items of ``model`` in order: an iterable (a list, a tuple, a generator) as its items, anything else as one item alone."""
-    if isinstance(model, (Plan, Kernel, BoundHostStep, LoadedKernel)) or not hasattr(model, "__iter__"):
+    if isinstance(model, (Plan, Kernel, BoundHostStep, LoadedKernel)) or not hasattr(
+        model, "__iter__"
+    ):
         return [model]
     return list(model)
 
@@ -509,15 +679,23 @@ def _checked_items(model) -> list:
 
     items = _items_of(model)
     if not items:
-        raise HawkError("the model is empty; pass a plan, a kernel, a bound host step, a built graph, or an iterable of them")
+        raise HawkError(
+            "the model is empty; pass a plan, a kernel, a bound host step, a built graph, or an iterable of them"
+        )
     for item in items:
         if isinstance(item, LoadedKernel):
-            raise HawkError("the model is a loaded kernel; plan it first (hawk.plan(loaded)) or pass the kernel itself")
-        if isinstance(item, Graph) and item._finalizer is None:
-            raise HawkError("the model holds a graph that is not built; build it first (g.build())")
+            raise HawkError(
+                "the model is a loaded kernel; plan it first (hawk.plan(loaded)) or pass the kernel itself"
+            )
+        if isinstance(item, Graph) and item._graph is None:
+            raise HawkError(
+                "the model holds a graph that is not built; build it first (g.build())"
+            )
         if not isinstance(item, (Plan, Kernel, BoundHostStep, Graph)):
-            raise HawkError(f"the model holds a {type(item).__name__}: a run takes plans, kernels, bound host steps "
-                            "(step(x=a, y=b)) and built graphs, alone or in an iterable")
+            raise HawkError(
+                f"the model holds a {type(item).__name__}: a run takes plans, kernels, bound host steps "
+                "(step(x=a, y=b)) and built graphs, alone or in an iterable"
+            )
     return items
 
 
@@ -533,12 +711,19 @@ def _split_model(model) -> tuple:
         else:
             groups.append(([item], len(kernels)))
     if not kernels:
-        raise HawkError("the model has no plan or kernel: a stepping run needs one to count its steps")
+        raise HawkError(
+            "the model has no plan or kernel: a stepping run needs one to count its steps"
+        )
     return groups, kernels
 
 
-def _plans_of(kernels: list, record: bool = False, window: int | None = None, refine: bool = False,
-              dispatch=None) -> list[Plan]:
+def _plans_of(
+    kernels: list,
+    record: bool = False,
+    window: int | None = None,
+    refine: bool = False,
+    dispatch=None,
+) -> list[Plan]:
     """The plans of ``kernels`` in order: a :class:`~hawk.plans.Plan` as it is, a kernel deployed with the others in one
     bundle (recordable, with ``window`` steps, when ``record``; with the units of a refined run when ``refine``; with the
     ``dispatch`` of :func:`until_done`)."""
@@ -546,7 +731,11 @@ def _plans_of(kernels: list, record: bool = False, window: int | None = None, re
     options = {"refine": True} if refine else {}
     if dispatch is not None:
         options["dispatch"] = dispatch
-    deployed = iter(deploy(unbuilt, record=record, window=window if record else None, **options) if unbuilt else ())
+    deployed = iter(
+        deploy(unbuilt, record=record, window=window if record else None, **options)
+        if unbuilt
+        else ()
+    )
     return [item if isinstance(item, Plan) else next(deployed) for item in kernels]
 
 
@@ -555,7 +744,9 @@ def _reads_active_set(kernel: Kernel) -> bool:
     return bool(kernel.kind.guard.active_set)
 
 
-def _runner_dispatch(dispatch, kernels: list, *, record: bool, refine: bool, reorders: bool):
+def _runner_dispatch(
+    dispatch, kernels: list, *, record: bool, refine: bool, reorders: bool
+):
     """The ``dispatch`` the runner's kernels are deployed with. ``None`` asks the library to re-decide an automatic dispatch group
     as the run goes (what a kernel with such a group does by default) wherever the library takes that: the model is one kernel of
     fixed steps per launch, not recorded, refined or reordered, and not built for an active set. Anywhere else it leaves the group as built,
@@ -563,13 +754,27 @@ def _runner_dispatch(dispatch, kernels: list, *, record: bool, refine: bool, reo
     every step fused."""
     if dispatch is not None:
         if record:
-            raise HawkError("record=True runs each step fused, so dispatch= cannot be combined with it; drop dispatch= to "
-                            "record this run")
+            raise HawkError(
+                "record=True runs each step fused, so dispatch= cannot be combined with it; drop dispatch= to "
+                "record this run"
+            )
         return dispatch
-    if record or refine or reorders or len(kernels) != 1 or not isinstance(kernels[0], Kernel) or kernels[0].steps == "auto" or _reads_active_set(kernels[0]):
+    if (
+        record
+        or refine
+        or reorders
+        or len(kernels) != 1
+        or not isinstance(kernels[0], Kernel)
+        or kernels[0].steps == "auto"
+        or _reads_active_set(kernels[0])
+    ):
         return None
     step = kernels[0].step if kernels[0].step is not None else kernels[0]
-    return "auto" if any(group.strategy == "auto" for group in _ir.dispatch_groups(step.walk)) else None
+    return (
+        "auto"
+        if any(group.strategy == "auto" for group in _ir.dispatch_groups(step.walk))
+        else None
+    )
 
 
 def run_once(model, arrays: dict, n_samples: int | None, layout: str | None) -> None:
@@ -578,7 +783,9 @@ def run_once(model, arrays: dict, n_samples: int | None, layout: str | None) -> 
     from .graph import Graph  # graph imports this module
 
     items = _checked_items(model)
-    unbuilt = list({id(item): item for item in items if isinstance(item, Kernel)}.values())   # a kernel listed twice is built once
+    unbuilt = list(
+        {id(item): item for item in items if isinstance(item, Kernel)}.values()
+    )  # a kernel listed twice is built once
     deployed = dict(zip(map(id, unbuilt), _plans_of(unbuilt)))
     graph, bounds = Graph(), []
     try:
@@ -586,8 +793,13 @@ def run_once(model, arrays: dict, n_samples: int | None, layout: str | None) -> 
             if isinstance(item, (Plan, Kernel)):
                 plan = item if isinstance(item, Plan) else deployed[id(item)]
                 names = plan.kernel.declared_names()
-                item = plan.bound({k: v for k, v in arrays.items() if k in names}, n_samples=n_samples, layout=layout,
-                                  keep=False, outputs=True)
+                item = plan.bound(
+                    {k: v for k, v in arrays.items() if k in names},
+                    n_samples=n_samples,
+                    layout=layout,
+                    keep=False,
+                    outputs=True,
+                )
                 bounds.append(item)
             graph.add(item)
         graph.build().launch().synchronize()
@@ -619,17 +831,27 @@ def _step_graphs(groups: list, record: bool, bounds: list[BoundPlan]) -> list:
 def _bind_model(plans: list[Plan], planes: dict, n_samples, layout) -> list[BoundPlan]:
     """Bind every plan over the one namespace ``planes``: each takes the names it declares, and what an earlier plan made
     (an omitted mask or output) is the same array in the next."""
-    unknown = sorted(set(planes) - set().union(*(plan.kernel.declared_names() for plan in plans)))
+    unknown = sorted(
+        set(planes) - set().union(*(plan.kernel.declared_names() for plan in plans))
+    )
     if unknown:
         raise HawkError(f"{unknown} are not planes any plan of the model declares")
     namespace, bounds = dict(planes), []
     try:
         for plan in plans:
             names = plan.kernel.declared_names()
-            bound = plan.bound({name: value for name, value in namespace.items() if name in names},
-                               n_samples=n_samples, layout=layout, keep=False, outputs=True, running=True)
+            bound = plan.bound(
+                {name: value for name, value in namespace.items() if name in names},
+                n_samples=n_samples,
+                layout=layout,
+                keep=False,
+                outputs=True,
+                running=True,
+            )
             bounds.append(bound)
-            namespace |= bound.planes   # a plane made for an omitted one is the same array in the next plan
+            namespace |= (
+                bound.planes
+            )  # a plane made for an omitted one is the same array in the next plan
     except BaseException:
         for bound in bounds:
             bound.close()
@@ -642,10 +864,16 @@ def _recording_options(record, window, memory_budget, steps_reverse) -> None:
     if not isinstance(record, bool):
         raise HawkError(f"record= is True or False, got {record!r}")
     for name, value in (("window", window), ("memory_budget", memory_budget)):
-        if value is not None and (isinstance(value, bool) or not isinstance(value, int) or value < 1):
-            raise HawkError(f"{name}= is a positive whole number or None (the library's choice), got {value!r}")
+        if value is not None and (
+            isinstance(value, bool) or not isinstance(value, int) or value < 1
+        ):
+            raise HawkError(
+                f"{name}= is a positive whole number or None (the library's choice), got {value!r}"
+            )
     if steps_reverse not in _STEPS_REVERSE:
-        raise HawkError(f"steps_reverse= is one of {sorted(_STEPS_REVERSE)}, got {steps_reverse!r}")
+        raise HawkError(
+            f"steps_reverse= is one of {sorted(_STEPS_REVERSE)}, got {steps_reverse!r}"
+        )
 
 
 def _event_options(events, on_no_event) -> None:
@@ -654,15 +882,30 @@ def _event_options(events, on_no_event) -> None:
     if events not in _EVENTS:
         raise HawkError(f"events= is one of {sorted(_EVENTS)}, got {events!r}")
     if on_no_event not in _ON_NO_EVENT:
-        raise HawkError(f"on_no_event= is one of {sorted(_ON_NO_EVENT)}, got {on_no_event!r}")
+        raise HawkError(
+            f"on_no_event= is one of {sorted(_ON_NO_EVENT)}, got {on_no_event!r}"
+        )
     if on_no_event != "raise" and events != "refine":
         raise HawkError("on_no_event= applies to events='refine' only")
 
 
-def until_done(model, *, max_steps: int, active: ActiveSet | None = None, n_samples: int | None = None,
-               layout: str | None = None, record: bool = False, window: int | None = None,
-               memory_budget: int | None = None, steps_reverse: str = "per_step", events: str = "step",
-               on_no_event: str = "raise", dispatch=None, slot_fill: bool = False, **planes) -> Runner:
+def until_done(
+    model,
+    *,
+    max_steps: int,
+    active: ActiveSet | None = None,
+    n_samples: int | None = None,
+    layout: str | None = None,
+    record: bool = False,
+    window: int | None = None,
+    memory_budget: int | None = None,
+    steps_reverse: str = "per_step",
+    events: str = "step",
+    on_no_event: str = "raise",
+    dispatch=None,
+    slot_fill: bool = False,
+    **planes,
+) -> Runner:
     """Bind ``model`` and make the loop that runs it until every sample is done; ``.run()`` of the result runs it.
 
     ``model`` is a plan, a kernel, a bound :func:`hawk.host_step` or a built :class:`hawk.Graph`, alone or in any iterable of them
@@ -704,17 +947,41 @@ def until_done(model, *, max_steps: int, active: ActiveSet | None = None, n_samp
     _event_options(events, on_no_event)
     refine = events == "refine"
     if active is not None and (active.mask is not None or active.positions is not None):
-        raise HawkError("until_done: a runner makes its own active set; pass ActiveSet(every=, reorder=), or bind "
-                        "ActiveSet(mask=...).planes(kernel) to a plain plan")
+        raise HawkError(
+            "until_done: a runner makes its own active set; pass ActiveSet(every=, reorder=), or bind "
+            "ActiveSet(mask=...).planes(kernel) to a plain plan"
+        )
     groups, kernels = _split_model(model)
-    plans = _plans_of(kernels, record or refine, window, refine,
-                      _runner_dispatch(dispatch, kernels, record=record, refine=refine,
-                                       reorders=active is not None and active.reorder is not None))
+    plans = _plans_of(
+        kernels,
+        record or refine,
+        window,
+        refine,
+        _runner_dispatch(
+            dispatch,
+            kernels,
+            record=record,
+            refine=refine,
+            reorders=active is not None and active.reorder is not None,
+        ),
+    )
     bounds = _bind_model(plans, planes, n_samples, layout)
     try:
-        return Runner(plans, bounds, max_steps, active, layout=layout, record=record, window=window,
-                      memory_budget=memory_budget, steps_reverse=steps_reverse, events=events, on_no_event=on_no_event,
-                      step_graphs=_step_graphs(groups, record, bounds) if groups else (), slot_fill=slot_fill)
+        return Runner(
+            plans,
+            bounds,
+            max_steps,
+            active,
+            layout=layout,
+            record=record,
+            window=window,
+            memory_budget=memory_budget,
+            steps_reverse=steps_reverse,
+            events=events,
+            on_no_event=on_no_event,
+            step_graphs=_step_graphs(groups, record, bounds) if groups else (),
+            slot_fill=slot_fill,
+        )
     except BaseException:
         for bound in bounds:
             bound.close()
@@ -722,7 +989,21 @@ def until_done(model, *, max_steps: int, active: ActiveSet | None = None, n_samp
 
 
 #: The names a result states itself; a state plane of one of them is reached through ``state``.
-_RESULT_FIELDS = ("state", "report", "record", "history", "t_stop", "event_status", "n", "finished", "terminated", "done", "steps", "status", "wall_s")
+_RESULT_FIELDS = (
+    "state",
+    "report",
+    "record",
+    "history",
+    "t_stop",
+    "event_status",
+    "n",
+    "finished",
+    "terminated",
+    "done",
+    "steps",
+    "status",
+    "wall_s",
+)
 
 
 @dataclass(frozen=True)
@@ -790,10 +1071,18 @@ def _history_stride(history, record, active, events) -> int:
         return 0
     stride = 1 if history is True else history
     if isinstance(stride, bool) or not isinstance(stride, int) or stride < 1:
-        raise HawkError(f"history= is True or a step interval of at least 1, got {history!r}")
-    if record or events != "step" or (active is not None and active.reorder is not None):
-        raise HawkError("history= runs one step per launch and keeps the state in place, so it cannot be combined with "
-                        "record=, events= or an active set that reorders")
+        raise HawkError(
+            f"history= is True or a step interval of at least 1, got {history!r}"
+        )
+    if (
+        record
+        or events != "step"
+        or (active is not None and active.reorder is not None)
+    ):
+        raise HawkError(
+            "history= runs one step per launch and keeps the state in place, so it cannot be combined with "
+            "record=, events= or an active set that reorders"
+        )
     return stride
 
 
@@ -811,7 +1100,9 @@ def _run_history(runner: Runner, max_steps: int, stride: int) -> tuple[RunReport
     def keep(row: int) -> None:
         for name in names:
             current = np.asarray(to_numpy(bound[name]))
-            history.setdefault(name, np.zeros((rows, *current.shape), dtype=current.dtype))[row] = current
+            history.setdefault(
+                name, np.zeros((rows, *current.shape), dtype=current.dtype)
+            )[row] = current
 
     keep(0)
     steps, wall = 0, 0.0
@@ -828,11 +1119,23 @@ def _run_history(runner: Runner, max_steps: int, stride: int) -> tuple[RunReport
     return replace(report, steps=steps, wall_s=wall), history
 
 
-def simulate(model, *, max_steps: int, active: ActiveSet | None = None, n_samples: int | None = None,
-             layout: str | None = None, record: bool = False, window: int | None = None,
-             memory_budget: int | None = None, steps_reverse: str = "per_step", history: bool | int = False,
-             events: str = "step", on_no_event: str = "raise", dispatch=None,
-             **planes) -> SimResult:
+def simulate(
+    model,
+    *,
+    max_steps: int,
+    active: ActiveSet | None = None,
+    n_samples: int | None = None,
+    layout: str | None = None,
+    record: bool = False,
+    window: int | None = None,
+    memory_budget: int | None = None,
+    steps_reverse: str = "per_step",
+    history: bool | int = False,
+    events: str = "step",
+    on_no_event: str = "raise",
+    dispatch=None,
+    **planes,
+) -> SimResult:
     """Run ``model`` until every sample is done or ``max_steps`` is reached and return the state.
 
     The model, the planes, ``active`` and the recording options are those of :func:`until_done`. The state is every output
@@ -846,14 +1149,32 @@ def simulate(model, *, max_steps: int, active: ActiveSet | None = None, n_sample
     :func:`until_done`); the result's ``t_stop`` and ``event_status`` are then set.
     """
     stride = _history_stride(history, record, active, events)
-    runner = until_done(model, max_steps=1 if stride else max_steps, active=active, n_samples=n_samples, layout=layout,
-                        record=record, window=window, memory_budget=memory_budget, steps_reverse=steps_reverse,
-                        events=events, on_no_event=on_no_event, dispatch=dispatch, **planes)
+    runner = until_done(
+        model,
+        max_steps=1 if stride else max_steps,
+        active=active,
+        n_samples=n_samples,
+        layout=layout,
+        record=record,
+        window=window,
+        memory_budget=memory_budget,
+        steps_reverse=steps_reverse,
+        events=events,
+        on_no_event=on_no_event,
+        dispatch=dispatch,
+        **planes,
+    )
     try:
-        report, kept = _run_history(runner, max_steps, stride) if stride else (runner.run(), None)
+        report, kept = (
+            _run_history(runner, max_steps, stride) if stride else (runner.run(), None)
+        )
         bound = runner.planes
         state = {name: bound[name] for name in runner.outputs if name in bound}
-        located = (runner.t_stop(), runner.event_status()) if events == "refine" else (None, None)
+        located = (
+            (runner.t_stop(), runner.event_status())
+            if events == "refine"
+            else (None, None)
+        )
     except BaseException:
         runner.close()
         raise
@@ -861,7 +1182,15 @@ def simulate(model, *, max_steps: int, active: ActiveSet | None = None, n_sample
     if clash or not record:
         runner.close()
     if clash:
-        raise HawkError(f"hawk.simulate: the planes {clash} are names of the result; read them from the arrays you bound")
-    return SimResult(state=state, report=report, record=runner.record, history=kept,
-                     t_stop=located[0], event_status=located[1],
-                     terminated=bound["terminated"])
+        raise HawkError(
+            f"hawk.simulate: the planes {clash} are names of the result; read them from the arrays you bound"
+        )
+    return SimResult(
+        state=state,
+        report=report,
+        record=runner.record,
+        history=kept,
+        t_stop=located[0],
+        event_status=located[1],
+        terminated=bound["terminated"],
+    )

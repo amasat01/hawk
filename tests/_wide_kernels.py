@@ -28,6 +28,7 @@ import hawk
 import hawk.math as m
 from hawk import Index, Mutable, Scalar, Table, Terminated, Vector
 from hawk.ext import Guard, IndexSet, Kind
+from conftest import cuda_target
 from _oracle import sidecar_at
 
 W = 512  # the wide value
@@ -846,7 +847,7 @@ def _selected(planes, want):
 
     def make(rng, dtype, n, exact=True):
         return {
-            "k": rng.integers(0, BRANCHES, size=(n,)).astype(np.int64),
+            "k": rng.integers(0, BRANCHES, size=(n,)).astype(np.int32),
             **planes(rng, dtype, n, exact),
             "c": np.zeros(n, dtype),
         }
@@ -1092,15 +1093,14 @@ def resources(bundle, name: str) -> dict:
 
     rows = []
     for unit in unit_names(name):
-        side = sidecar_at(bundle.directory, unit)
-        row = side["tool"]["cuda"][unit]
+        t = cuda_target(sidecar_at(bundle.directory, unit))
         rows.append(
             {
-                "regs": row["regs"],
-                "stack_B": row["stack_B"],
-                "spill_store_B": row["spill_store_B"],
-                "spill_load_B": row["spill_load_B"],
-                "local_bytes": side["launch"]["local_bytes"],
+                **{
+                    k: max(f[k] for f in t["figures"].values())
+                    for k in ("regs", "stack_B", "spill_store_B", "spill_load_B")
+                },
+                "local_bytes": t["measured"]["local_bytes"],
             }
         )
     return {k: max(r[k] for r in rows) for k in rows[0]}

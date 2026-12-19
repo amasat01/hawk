@@ -48,8 +48,8 @@ def ordered_bins(key: Index, value: Scalar, bins: WideOut[Scalar]):
     hawk.scatter(bins, contract="ordered", edge="unchecked")[key] += value
 
 
-#: What building the ordered sum says: the contract it states is not one the host text gives.
-REFUSED = r"a sum of every sample stored to a cell with contract 'ordered' is not written for the host text"
+#: What building the ordered sum says: the contract it states is not one the text gives (the host text, or the device text first on a card machine).
+REFUSED = r"a sum of every sample stored to a cell with contract 'ordered' is not written for the (host|device) text"
 
 
 def _fold_bins(key: np.ndarray, value: np.ndarray) -> np.ndarray:

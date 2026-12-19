@@ -76,7 +76,9 @@ def param_planes(kernel: Any, names: Any = None, per_cell: bool = False) -> Any:
             f"hawk.diff.param_planes({step.name!r}): {unknown} are not uniform "
             f"parameters this kernel reads; its uniforms are {sorted(have)}"
         )
-    clash = [n for role, n in _ir.arg_spec(step.walk) if n in wanted and role != "uniform"]
+    clash = [
+        n for role, n in _ir.arg_spec(step.walk) if n in wanted and role != "uniform"
+    ]
     if clash:
         raise HawkError(
             f"hawk.diff.param_planes({step.name!r}): a plane named {clash} "
@@ -109,12 +111,17 @@ def param_planes(kernel: Any, names: Any = None, per_cell: bool = False) -> Any:
                 "name, so rename the plane"
             )
     cells = {
-        n: _ir.param_cell(by_name[n].ctx, n, _ir.type_of(by_name[n]), per_cell) for n in wanted
+        n: _ir.param_cell(by_name[n].ctx, n, _ir.type_of(by_name[n]), per_cell)
+        for n in wanted
     }
     mapping = {leaf: cells[name] for name, leaf in by_name.items() if name in cells}
     sinks = _ir.swap(step.sinks, mapping)
     out = Kernel(
-        step.name + SUFFIX + (CELLS_SUFFIX if per_cell else ""), sinks, step.planes, kind=step.kind
+        step.name + SUFFIX + (CELLS_SUFFIX if per_cell else ""),
+        sinks,
+        step.planes,
+        kind=step.kind,
+        index_width=step.index_width,
     )
     out.time, out.time_step = step.time, step.time_step
     out.jump = step.jump

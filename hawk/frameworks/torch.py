@@ -172,7 +172,8 @@ def _dtype(sig, name, mode):
     return getattr(torch, sig.dtype(name, mode).name)
 
 
-#: the functions a traced call names to the operator, by the key each states
+#: the functions a traced call names to the operator, by the key each states; a key is
+#: found while its function lives, and a backward finds its function on its context
 _TRACED: weakref.WeakValueDictionary = weakref.WeakValueDictionary()
 _KEYS = itertools.count()
 
@@ -203,11 +204,13 @@ def _launch_shapes(key, planes):
 
 def _launch_context(ctx, inputs, output) -> None:
     ctx.key, planes = inputs
+    # held by the context, so a backward runs after the caller dropped the function
+    ctx.function = _TRACED[ctx.key]
     ctx.save_for_backward(*planes)
 
 
 def _launch_backward(ctx, cotangents):
-    function = _TRACED[ctx.key]
+    function = ctx.function
     values = dict(zip(function.inputs, ctx.saved_tensors))
     sig = function._root.sig
     device = next(v.device for k, v in values.items() if not sig.is_cell(k))

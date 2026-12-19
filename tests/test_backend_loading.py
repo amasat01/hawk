@@ -41,13 +41,17 @@ def _installed_folders() -> list:
         Path(point.dist.locate_file(point.value))
         for point in backends.metadata.entry_points(group=backends.ENTRY_POINT_GROUP)
     ]
-    named = [Path(p) for p in os.environ.get(backends.SEARCH_ENV, "").split(os.pathsep) if p]
+    named = [
+        Path(p) for p in os.environ.get(backends.SEARCH_ENV, "").split(os.pathsep) if p
+    ]
     return declared + named
 
 
 #: ``{name: folder}`` of the real libraries, read once at import: the ``searched`` fixture hides the entry points from hawk for
 #: the length of a test, and a machine may find its libraries either way.
-REAL_FOLDERS = {json.loads((f / "aerie.json").read_text())["name"]: f for f in _installed_folders()}
+REAL_FOLDERS = {
+    json.loads((f / "aerie.json").read_text())["name"]: f for f in _installed_folders()
+}
 
 
 def real_folders() -> dict:
@@ -76,7 +80,9 @@ def searched(monkeypatch):
     monkeypatch.setattr(backends.metadata, "entry_points", lambda group: [])
 
     def point(*folders):
-        monkeypatch.setenv(backends.SEARCH_ENV, os.pathsep.join(str(f) for f in folders))
+        monkeypatch.setenv(
+            backends.SEARCH_ENV, os.pathsep.join(str(f) for f in folders)
+        )
         backends.forget()
 
     yield point
@@ -131,9 +137,7 @@ def test_a_folder_without_a_manifest_is_refused_naming_the_file(tmp_path, search
     )
 
 
-@pytest.mark.parametrize(
-    "drop", ["request", "about", "cut", "entry", "format"]
-)
+@pytest.mark.parametrize("drop", ["request", "about", "cut", "entry", "format"])
 def test_a_target_row_missing_a_member_is_refused_naming_the_folder_and_the_member(
     tmp_path, searched, drop
 ):
@@ -161,14 +165,44 @@ def test_a_folder_without_its_library_is_refused_naming_the_backend_the_folder_a
         ask(backends.serving("host"), tmp_path)
 
 
-def test_a_third_party_folder_is_loaded_and_answers_as_the_library_it_copies(
+def test_a_third_backend_found_by_path_is_listed_with_its_name_and_target_and_answers_as_itself(
     tmp_path, searched
 ):
-    searched(real_folders()["cpu"])
-    original = ask(backends.serving("host"), tmp_path)
-    searched(copied(tmp_path, "third"))
-    assert backends.serving("host").name == "third"
-    assert ask(backends.serving("host"), tmp_path)["stated"] == original["stated"]
+    # the reference is the fixture's own source (the binding's fixture/third.c): it states the name third, serves the target
+    # tpu, answers the machine it states and refuses an ask whose options name refuse
+    folder = fixture_library("third/libaerie_third").parent
+    searched(folder)
+    assert "tpu" in backends.targets()
+    third = backends.serving("tpu")
+    assert (third.name, list(third.targets)) == ("third", ["tpu"])
+    assert ask(third, tmp_path) == {
+        "key": "third",
+        "stated": {"backend": "third"},
+        "tools_absent": "this backend builds nothing",
+    }
+    refusing = {
+        "target": "tpu",
+        "options": {"refuse": True},
+        "opt_level": "",
+        "root": str(tmp_path),
+    }
+    with pytest.raises(
+        HawkError,
+        match=r"^the third backend refuses machine: .*third: the asked options name no machine this backend builds on",
+    ) as refused:
+        third.machine(refusing)
+    assert refused.value.code == "bad_request"
+
+
+def test_a_copied_library_under_another_manifest_name_is_refused_naming_both_names(
+    tmp_path, searched
+):
+    searched(copied(tmp_path, "renamed"))
+    with pytest.raises(
+        HawkError,
+        match=r"renamed.*cannot be opened: open: .*libaerie_renamed\.\w+ states the name cpu, its manifest renamed",
+    ):
+        ask(backends.serving("host"), tmp_path)
 
 
 def test_a_library_of_another_door_version_is_refused_by_name_with_its_folder(
@@ -176,7 +210,10 @@ def test_a_library_of_another_door_version_is_refused_by_name_with_its_folder(
 ):
     other = fixture_library("abi1/libaerie_abi1")
     searched(copied(tmp_path, "oldabi", library=other))
-    with pytest.raises(HawkError, match=r"oldabi.*cannot be opened: open: the library speaks backend door 1, this binding speaks \d+; install the backend of this binding's release"):
+    with pytest.raises(
+        HawkError,
+        match=r"oldabi.*cannot be opened: open: the library speaks backend door 1, this binding speaks \d+; install the backend of this binding's release",
+    ):
         ask(backends.serving("host"), tmp_path)
 
 
@@ -283,7 +320,9 @@ def test_a_target_id_outside_the_grammar_is_refused_naming_it(tmp_path, searched
 
 
 @pytest.mark.parametrize("spelled", ["CUDA", "Cu-Da", " c u_da ", "cuda"])
-def test_a_target_id_in_any_spelling_resolves_to_its_canonical_id(tmp_path, searched, spelled):
+def test_a_target_id_in_any_spelling_resolves_to_its_canonical_id(
+    tmp_path, searched, spelled
+):
     folder = copied(tmp_path, "spelt")
     manifest = json.loads((folder / "aerie.json").read_text())
     manifest["targets"] = [{**manifest["targets"][0], "request": spelled}]
@@ -294,7 +333,9 @@ def test_a_target_id_in_any_spelling_resolves_to_its_canonical_id(tmp_path, sear
     assert backends.serving("CUDA") is backends.serving("c-u_d a")
 
 
-def test_a_caller_names_a_target_in_any_spelling_and_a_bad_name_is_refused_by_name(searched):
+def test_a_caller_names_a_target_in_any_spelling_and_a_bad_name_is_refused_by_name(
+    searched,
+):
     searched(real_folders()["cpu"])
     assert backends.target_id(" Ho-st ") == "host"
     from hawk.targets import TARGETS, machine
@@ -306,17 +347,26 @@ def test_a_caller_names_a_target_in_any_spelling_and_a_bad_name_is_refused_by_na
 
 
 @pytest.mark.parametrize("second", ["cuda", "Cu-Da"])
-def test_a_manifest_stating_one_target_id_in_two_rows_is_refused_naming_the_id_and_the_folder(tmp_path, searched, second):
+def test_a_manifest_stating_one_target_id_in_two_rows_is_refused_naming_the_id_and_the_folder(
+    tmp_path, searched, second
+):
     folder = copied(tmp_path, "twice")
     manifest = json.loads((folder / "aerie.json").read_text())
-    manifest["targets"] = [{**manifest["targets"][0], "request": "cuda"}, {**manifest["targets"][0], "request": second}]
+    manifest["targets"] = [
+        {**manifest["targets"][0], "request": "cuda"},
+        {**manifest["targets"][0], "request": second},
+    ]
     (folder / "aerie.json").write_text(json.dumps(manifest))
     searched(folder)
     assert not backends.found()
-    assert re.search(r"twice/aerie\.json.*'cuda'.*more than one row", backends.refused()[str(folder)])
+    assert re.search(
+        r"twice/aerie\.json.*'cuda'.*more than one row", backends.refused()[str(folder)]
+    )
 
 
-def test_two_folders_whose_ids_share_a_canonical_form_are_refused_by_name(tmp_path, searched):
+def test_two_folders_whose_ids_share_a_canonical_form_are_refused_by_name(
+    tmp_path, searched
+):
     first = copied(tmp_path, "first")
     second = copied(tmp_path, "second")
     for folder, spelled in ((first, "cuda"), (second, "Cu-Da")):
@@ -324,7 +374,9 @@ def test_two_folders_whose_ids_share_a_canonical_form_are_refused_by_name(tmp_pa
         manifest["targets"][0]["request"] = spelled
         (folder / "aerie.json").write_text(json.dumps(manifest))
     searched(first, second)
-    with pytest.raises(HawkError, match=r"target 'cuda' is served by both 'first' and 'second'"):
+    with pytest.raises(
+        HawkError, match=r"target 'cuda' is served by both 'first' and 'second'"
+    ):
         backends.found()
 
 

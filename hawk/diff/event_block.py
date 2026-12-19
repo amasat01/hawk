@@ -52,6 +52,8 @@ class _Plan(NamedTuple):
 
     name: str
     kind: Any
+    #: the index width the condition's kernel states (``None``: its extents decide)
+    index_width: int | None
     wrt: tuple
     states: tuple
     time: str | None
@@ -128,7 +130,14 @@ def _sink(name: str, value: Any) -> Any:
     return _ir.make_node("Assign", _ir.type_of(value), [value], name=name)
 
 
-def _rates(name: str, state: Mapping[str, str], types: Mapping, ctx: Any, kernel: Any, side: str) -> dict:
+def _rates(
+    name: str,
+    state: Mapping[str, str],
+    types: Mapping,
+    ctx: Any,
+    kernel: Any,
+    side: str,
+) -> dict:
     """The rate of every state plane on one side: the value of ``kernel``'s commit when it is given, else a read of
     the rate plane named ``side`` (a plane the caller holds as numbers)."""
     if kernel is None:
@@ -158,7 +167,10 @@ def _plan(
     """The shared pieces of both directions; every refusal of the arguments is here."""
     label = name or f"{getattr(_single_step(condition), 'name', 'condition')}_{form}"
     if not state:
-        raise _refuse(label, "state= names no plane; map each state plane to the plane holding its rate")
+        raise _refuse(
+            label,
+            "state= names no plane; map each state plane to the plane holding its rate",
+        )
     guard = event_guard(condition)
     if len(guard.guards) != 1:
         raise _refuse(
@@ -171,7 +183,10 @@ def _plan(
     resets = _assigned(reset, "reset", ctx) if reset is not None else {}
     stray = sorted(set(resets) - set(state))
     if stray:
-        raise _refuse(label, f"the reset commits {stray}, which state= does not name; add them or drop them")
+        raise _refuse(
+            label,
+            f"the reset commits {stray}, which state= does not name; add them or drop them",
+        )
     bodies = [g, *resets.values()]
     if rate_before is not None:
         bodies += list(_assigned(rate_before, "rate kernel", ctx).values())
@@ -182,7 +197,10 @@ def _plan(
     for s in state:
         found = known.get(s)
         if found is None:
-            raise _refuse(label, f"state plane {s!r} is declared by no body (condition, reset, rate kernels)")
+            raise _refuse(
+                label,
+                f"state plane {s!r} is declared by no body (condition, reset, rate kernels)",
+            )
         types[s] = _ir.type_of(found)
     r_values = tuple(resets.get(s, _plane_leaf(ctx, s, types[s])) for s in state)
     reads = _leaves([g, *r_values])
@@ -198,12 +216,23 @@ def _plan(
     if time is not None and time not in real:
         time = None
     switches = rate_switches or rate_after is not None
-    f_before = _rates(label, state, types, ctx, rate_before, "_before" if switches else "")
-    f_after = _rates(label, state, types, ctx, rate_after, "_after") if switches else f_before
+    f_before = _rates(
+        label, state, types, ctx, rate_before, "_before" if switches else ""
+    )
+    f_after = (
+        _rates(label, state, types, ctx, rate_after, "_after") if switches else f_before
+    )
 
-    primal = (_sink(_PRIMAL_G, g), *(_sink(f"{_PRIMAL_R}{i}", r) for i, r in enumerate(r_values)))
+    primal = (
+        _sink(_PRIMAL_G, g),
+        *(_sink(f"{_PRIMAL_R}{i}", r) for i, r in enumerate(r_values)),
+    )
     derived = jvp(primal)
-    tangent_name = {primal_name: t for t, primal_name in derived.tangents.items() if primal_name in real}
+    tangent_name = {
+        primal_name: t
+        for t, primal_name in derived.tangents.items()
+        if primal_name in real
+    }
     expressions = [s.operands[0] for s in derived]
     own = {t: _ir.zero_like(ctx, ptypes[n]) for n, t in tangent_name.items()}
     along = dict(f_before)
@@ -212,19 +241,24 @@ def _plan(
 
     def directed(expression: Any, direction: Mapping[str, Any]) -> Any:
         by_name = dict(own)
-        by_name.update({tangent_name[n]: v for n, v in direction.items() if n in tangent_name})
+        by_name.update(
+            {tangent_name[n]: v for n, v in direction.items() if n in tangent_name}
+        )
         return _replace((expression,), by_name)[0]
 
     kept = {tangent_name[n] for n in wrt}
     # the tangent of a state plane (or of the time) is read and overwritten by the block: the same plane in and out
     carried = {
-        t: _carried(ctx, t, ptypes[n]) for n, t in tangent_name.items() if t in kept and (n in state or n == time)
+        t: _carried(ctx, t, ptypes[n])
+        for n, t in tangent_name.items()
+        if t in kept and (n in state or n == time)
     }
     by_name = {t: z for t, z in own.items() if t not in kept} | carried
     tangent = [_replace((e,), by_name)[0] for e in expressions]
     gdot = directed(expressions[0], along)
     jump = tuple(
-        _ir.make("sub", (directed(expressions[1 + i], along), f_after[s])) for i, s in enumerate(state)
+        _ir.make("sub", (directed(expressions[1 + i], along), f_after[s]))
+        for i, s in enumerate(state)
     )
     terms = [directed(expressions[0], {n: v}) for n, v in along.items()]
     scale = None
@@ -235,20 +269,36 @@ def _plan(
     grazing = _ir.make("le", (_ir.make("abs", (gdot,)), _ir.make("mul", (ulps, scale))))
     kind = getattr(_single_step(condition), "kind", None)
     return _Plan(
-        label, kind, wrt, tuple(state), time, tangent[0], tuple(tangent[1:]), gdot, jump, grazing, g,
-        r_values, ptypes,
+        label,
+        kind,
+        getattr(_single_step(condition), "index_width", None),
+        wrt,
+        tuple(state),
+        time,
+        tangent[0],
+        tuple(tangent[1:]),
+        gdot,
+        jump,
+        grazing,
+        g,
+        r_values,
+        ptypes,
     )
 
 
 def _guarded(plan: _Plan, value: Any) -> Any:
     """``value``, or zero where the event grazes (the correction is singular there)."""
-    return _ir.make_node("Select", _ir.type_of(value), [plan.grazing, _zero(value), value])
+    return _ir.make_node(
+        "Select", _ir.type_of(value), [plan.grazing, _zero(value), value]
+    )
 
 
 def _kernel(plan: _Plan, sinks: Sequence[Any]) -> Any:
     from ..trace.kernel import Kernel
 
-    return Kernel(plan.name, tuple(sinks), {}, kind=plan.kind)
+    return Kernel(
+        plan.name, tuple(sinks), {}, kind=plan.kind, index_width=plan.index_width
+    )
 
 
 def event_jvp(
@@ -295,16 +345,41 @@ def event_jvp(
 
         block = hawk.diff.event_jvp(floor, state={"height": "rate_height", "speed": "rate_speed"}, reset=bounce)
     """
-    plan = _plan(condition, state, time, reset, rate_switches, rate_before, rate_after, wrt, name, "event_jvp")
-    t_event = _guarded(plan, _ir.make("div", (_ir.make("neg", (plan.tangent_g,)), plan.gdot)))
+    plan = _plan(
+        condition,
+        state,
+        time,
+        reset,
+        rate_switches,
+        rate_before,
+        rate_after,
+        wrt,
+        name,
+        "event_jvp",
+    )
+    t_event = _guarded(
+        plan, _ir.make("div", (_ir.make("neg", (plan.tangent_g,)), plan.gdot))
+    )
     sinks = [
-        _sink(f"{TANGENT_PREFIX}_{s}", _ir.make("add", (plan.tangent_r[i], _ir.make("mul", (plan.jump[i], t_event)))))
+        _sink(
+            f"{TANGENT_PREFIX}_{s}",
+            _ir.make(
+                "add", (plan.tangent_r[i], _ir.make("mul", (plan.jump[i], t_event)))
+            ),
+        )
         for i, s in enumerate(plan.states)
     ]
     if plan.time is not None and plan.time in plan.wrt:
-        before = _carried(plan.guard.ctx, f"{TANGENT_PREFIX}_{plan.time}", plan.types[plan.time])
-        sinks.append(_sink(f"{TANGENT_PREFIX}_{plan.time}", _ir.make("add", (before, t_event))))
-    sinks += [_sink(f"{TANGENT_PREFIX}_{EVENT_TIME}", t_event), _sink(GRAZING, plan.grazing)]
+        before = _carried(
+            plan.guard.ctx, f"{TANGENT_PREFIX}_{plan.time}", plan.types[plan.time]
+        )
+        sinks.append(
+            _sink(f"{TANGENT_PREFIX}_{plan.time}", _ir.make("add", (before, t_event)))
+        )
+    sinks += [
+        _sink(f"{TANGENT_PREFIX}_{EVENT_TIME}", t_event),
+        _sink(GRAZING, plan.grazing),
+    ]
     return _kernel(plan, sinks)
 
 
@@ -328,7 +403,18 @@ def event_vjp(
     over the samples for a ``Param`` as any reverse derivative does. ``event_grazing`` is committed as in the forward
     block, with zero event-time contributions where it is set.
     """
-    plan = _plan(condition, state, time, reset, rate_switches, rate_before, rate_after, wrt, name, "event_vjp")
+    plan = _plan(
+        condition,
+        state,
+        time,
+        reset,
+        rate_switches,
+        rate_before,
+        rate_after,
+        wrt,
+        name,
+        "event_vjp",
+    )
     ctx = plan.guard.ctx
     in_time = plan.time is not None and plan.time in plan.wrt
 
@@ -343,7 +429,9 @@ def event_vjp(
     # s = bar_x+ . (R_x f- + R_t - f+) + bar_t_event (+ bar_t+): what the event time's cotangent collects
     pushed = t_seed
     for i, s in enumerate(plan.states):
-        pushed = _ir.make("add", (pushed, _scalar_sum(_ir.make("mul", (seeds[s], plan.jump[i])))))
+        pushed = _ir.make(
+            "add", (pushed, _scalar_sum(_ir.make("mul", (seeds[s], plan.jump[i]))))
+        )
     if in_time:
         pushed = _ir.make("add", (pushed, seeds[plan.time]))
     through_time = _guarded(plan, _ir.make("div", (pushed, plan.gdot)))
@@ -356,14 +444,26 @@ def event_vjp(
     objective = _ir.make("neg", (objective,))
     for i, s in enumerate(plan.states):
         slot = _plane_leaf(ctx, f"hawk_event_cot_{s}", plan.types[s])
-        objective = _ir.make("add", (objective, _scalar_sum(_ir.make("mul", (slot, plan.reset[i])))))
+        objective = _ir.make(
+            "add", (objective, _scalar_sum(_ir.make("mul", (slot, plan.reset[i]))))
+        )
     if in_time:
         slot = _plane_leaf(ctx, f"hawk_event_cot_{plan.time}", plan.types[plan.time])
-        objective = _ir.make("add", (objective, _ir.make("mul", (slot, _plane_leaf(ctx, plan.time, plan.types[plan.time])))))
+        objective = _ir.make(
+            "add",
+            (
+                objective,
+                _ir.make(
+                    "mul", (slot, _plane_leaf(ctx, plan.time, plan.types[plan.time]))
+                ),
+            ),
+        )
     derived = vjp((_sink("hawk_event_objective", objective),), wrt=plan.wrt)
     (seed_plane,) = derived.cotangents
     leaves = _leaves([o for s in derived for o in s.operands])
     by_name = {**placeholders, "hawk_event_rate": through_time}
     by_name[seed_plane] = _ir.const(ctx, 1.0, _ir.type_of(plan.gdot))
-    swapped = _ir.swap(tuple(derived), {leaf: by_name[n] for n, leaf in leaves.items() if n in by_name})
+    swapped = _ir.swap(
+        tuple(derived), {leaf: by_name[n] for n, leaf in leaves.items() if n in by_name}
+    )
     return _kernel(plan, [*swapped, _sink(GRAZING, plan.grazing)])
