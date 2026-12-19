@@ -178,6 +178,24 @@ def test_describe_refuses_what_build_refuses_by_the_same_words():
         describe([])
 
 
+def test_a_device_and_host_description_lowers_both_steps_each_library_asked_its_writer_record_once(
+    monkeypatch,
+):
+    """Each step of a two-library build lowers with the writer record of the other: the leader's library answers its
+    follower's, the follower's the leader's; a library is asked once however many steps name it."""
+    asked = []
+    writer = backends.Backend.writer
+
+    def counted(backend):
+        asked.append(backend.name)
+        return writer(backend)
+
+    monkeypatch.setattr(backends.Backend, "writer", counted)
+    document = describe([square], targets=("cuda", "host"))["square"]
+    assert sorted(document["targets"]) == ["cuda", "host"]
+    assert sorted(asked) == sorted({backends.serving(t).name for t in ("cuda", "host")})
+
+
 def test_describe_answers_with_every_tool_hidden(tmp_path):
     """A caller that constructs kernels has no toolchain: the lowering takes the machine's stated facts, no compiler is run."""
     code = textwrap.dedent(

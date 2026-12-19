@@ -186,7 +186,7 @@ def test_the_library_states_what_it_refuses_in_its_own_words():
     ):
         hawk.raise_kernel(BUILD, "tests::absent")
     with pytest.raises(
-        HawkError, match="the request names cxx, which the library supplies itself"
+        HawkError, match='the member "cxx" is not one of'
     ) as named:
         hawk.raise_kernel({**BUILD, "cxx": "/usr/bin/c++"}, "tests::scaled")
     assert named.value.code == "bad_request"

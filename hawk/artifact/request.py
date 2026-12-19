@@ -19,7 +19,6 @@ from ..errors import HawkError
 from ..ext import PLAIN, DEFAULT_GUARD, DATA_ONLY, DEFAULT_KIND, listed_lanes
 from ..trace import steps as _steps
 from ..trace.decl import Plane, role_of
-from ..targets import TARGETS
 from ..trace.kernel import _declared, correction_slots
 from ..diff import Derived
 from ..diff.tape import refine_plane_names, time_plane_names
@@ -400,12 +399,6 @@ def _part(kernel, *, settings, position: dict) -> dict:
     return out
 
 
-def kind_word(target: str) -> str:
-    """The word the request spells the kind of ``target`` by: a target a runtime enters on a device is ``Device``, any other
-    ``Host``."""
-    return "Device" if TARGETS[target].entry == "device" else "Host"
-
-
 def relations(kernel, names: set) -> list:
     """The rows of the request's ``relations``: every plane of ``names`` that is derived from another plane, with that plane's name
     (``of``: the primal of a cotangent is not bound by its reverse kernel) and how it is derived. A gradient accumulated at a lookup plane's indices is read as an adjoint of it."""
@@ -451,18 +444,16 @@ def request(
     name: str,
     scalar: str,
     kind,
-    targets,
     settings,
     position: dict,
-    machines: dict,
     exports_block: bool = True,
     derived=(),
     derivative=None,
     build=None,
 ) -> dict:
-    """The request of ``kernel`` for ``targets`` as a dict: ``name`` the unit name wanted, ``scalar`` the scalar mode's name,
-    ``kind`` the kind the kernel is built under, ``settings`` the :class:`hawk.build_settings.Settings` of the build, ``position``
-    the handle of each node (:func:`hawk._ir.dump_numbers`), ``machines`` ``{target: the machine answer of its backend}``. The texts carry the
+    """The request of ``kernel`` as a dict, stating no target (:func:`for_step` states it): ``name`` the unit name wanted, ``scalar``
+    the scalar mode's name, ``kind`` the kind the kernel is built under, ``settings`` the :class:`hawk.build_settings.Settings` of
+    the build, ``position`` the handle of each node (:func:`hawk._ir.dump_numbers`). The texts carry the
     self-check block of a library unit unless ``exports_block`` is false, which a build asks: its units are linked with the text of the
     set, which carries the block once. ``derived`` are the :class:`hawk.diff.recording.DerivedUnit` built with ``kernel`` in one
     library, each stated by its own kernel members and its facts. ``derivative`` is the kernel's tag as its primal's
@@ -474,11 +465,9 @@ def request(
         body = {"Chain": [_member(m, m.name, position) for m in members]}
     else:
         body = {"Plain": _member(kernel, name, position)}
-    words = {t: kind_word(t) for t in targets}
     out = {
         "name": name,
         "scalar": _camel(scalar),
-        "targets": list(words.values()),
         "kind": _kind(kind),
         "body": body,
     }
@@ -510,10 +499,31 @@ def request(
             _derived_entry(unit, kind=kind, settings=settings, position=position)
             for unit in derived
         ]
-    out["machine"] = {word: machines[t] for t, word in words.items()}
     if not exports_block:
         out["exports_block"] = False
     return out
+
+
+def for_step(
+    request: dict, step: dict, machines: dict, writers: dict, peer=None
+) -> dict:
+    """``request`` as the backend of the plan step ``step`` is asked it: the step's target id, the machine answer of that target
+    (``machines`` is ``{target id: answer}``, handed on unread but for the names it reserves), the ids of the targets that follow
+    a leader, the writer record of each companion, a follower's leader among them (``writers`` is ``{target id: the text its
+    library answered}``, handed on unread), and, for a step that follows, ``peer`` (the leader's answer's peer member) under the
+    leader's id."""
+    machine = machines[step["target"]]
+    mine = {**request, "target": step["target"], "machine": machine}
+    stated = machine.get("stated")
+    if isinstance(stated, dict) and "reserved_names" in stated:
+        mine["reserved_names"] = stated["reserved_names"]
+    if step["follows"] is None and step["companions"]:
+        mine["companions"] = list(step["companions"])
+    if step["companions"]:
+        mine["writers"] = {t: writers[t] for t in step["companions"]}
+    if step["follows"] is not None:
+        mine["peer"] = {step["follows"]: peer}
+    return mine
 
 
 def _unit_kind(unit, kind):

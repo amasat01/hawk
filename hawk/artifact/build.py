@@ -354,6 +354,7 @@ class _Job:
     ids: tuple
     plan: dict
     machines: dict
+    writers: dict
     bases: list
     cfg: object
     root: Path
@@ -389,6 +390,17 @@ def _machines(targets, options, opt_level: str, root: Path) -> dict:
     }
 
 
+def writers_of(plan: dict, found: dict) -> dict:
+    """``{target id: the writer record its library answers, as text}`` of every step of ``plan`` some other step names as a
+    companion or leader, each library asked once; ``found`` is ``{library name: its backend}``. A build of one step asks none."""
+    named = {t for step in plan["steps"] for t in step["companions"]}
+    return {
+        step["target"]: found[step["aerie"]].writer()
+        for step in plan["steps"]
+        if step["target"] in named
+    }
+
+
 def _require_tools(machines: dict) -> None:
     """Raise ``ToolchainAbsent`` for the first target whose machine says its tools are absent: a build needs them."""
     for target, machine in machines.items():
@@ -401,15 +413,13 @@ def _base_requests(
     kinds,
     *,
     mode,
-    ids,
     cfg,
-    machines,
     exports_block: bool,
     recordings,
     derivatives,
     build,
 ) -> list:
-    """``(request, dump)`` of each kernel: the request for every target of the build and the text of the nodes it names (the
+    """``(request, dump)`` of each kernel: the request every step of the build is asked (:func:`request.for_step`) and the text of the nodes it names (the
     lowering loads it into an empty context, where a node's handle is its position in the text: so the roots are copied into one
     first, and the request names the copies' numbers). ``recordings`` are the derived units of each kernel."""
     out = []
@@ -426,10 +436,8 @@ def _base_requests(
             name=name,
             scalar=mode,
             kind=kind,
-            targets=ids,
             settings=cfg,
             position=position,
-            machines=machines,
             exports_block=exports_block,
             derived=derived,
             derivative=derivative,
@@ -488,34 +496,16 @@ def _job(
         names,
         kinds,
         mode=mode,
-        ids=targets,
         cfg=cfg,
-        machines=machines,
         exports_block=exports_block,
         recordings=recordings,
         derivatives=derivatives,
         build=build,
     )
-    return _Job(kernels, names, kinds, targets, plan, machines, bases, cfg, root)
-
-
-def _step_request(job: _Job, request: dict, step: dict) -> dict:
-    """``request`` asking only for the target of ``step``; the leader of a build also names the targets that follow it."""
-    word = _request.kind_word(step["target"])
-    mine = {**request, "targets": [word], "machine": {word: request["machine"][word]}}
-    reserved = next(
-        (
-            m["stated"]["reserved_names"]
-            for m in mine["machine"].values()
-            if isinstance(m.get("stated"), dict) and "reserved_names" in m["stated"]
-        ),
-        None,
+    writers = writers_of(plan, backends.found())
+    return _Job(
+        kernels, names, kinds, targets, plan, machines, writers, bases, cfg, root
     )
-    if reserved is not None:
-        mine["reserved_names"] = reserved
-    if step["follows"] is None and step["companions"]:
-        mine["companions"] = [_request.kind_word(t) for t in step["companions"]]
-    return mine
 
 
 def _lower(job: _Job, request: dict, dump: str) -> dict:
@@ -523,9 +513,7 @@ def _lower(job: _Job, request: dict, dump: str) -> dict:
     handed on, unread, to every step that follows it; the linking backend merges the answers by the plan."""
     answers, peer = [], None
     for step in job.plan["steps"]:
-        mine = _step_request(job, request, step)
-        if step["follows"] is not None:
-            mine["peer"] = {_request.kind_word(step["follows"]): peer}
+        mine = _request.for_step(request, step, job.machines, job.writers, peer)
         answer = backends.found()[step["aerie"]].lower(mine, dump, "")
         if step["follows"] is None:
             peer = answer.get("peer")
@@ -567,7 +555,9 @@ def build_inputs(job: _Job) -> dict:
         for s in job.plan["steps"]
     ]
     requests = [
-        json.dumps(_step_request(job, request, step), sort_keys=True)
+        json.dumps(
+            _request.for_step(request, step, job.machines, job.writers), sort_keys=True
+        )
         for request, _dump in job.bases
         for step in job.plan["steps"]
     ]

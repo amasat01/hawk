@@ -11,6 +11,7 @@ checks that the handles a request states are lines of that dump.
 from __future__ import annotations
 
 import dataclasses
+import importlib
 
 import pytest
 
@@ -126,8 +127,8 @@ def add_compensated(key: hawk.Index, x: Scalar, acc: Mutable[Scalar, "bin":9]):
     hawk.scatter(acc, contract="compensated")[key] += x
 
 
-def built(target, *, targets=("host",), settings=None, kind=None):
-    """The request of ``target`` for ``targets``, with each machine answer stood in for by ``"M-<target>"``."""
+def built(target, *, settings=None, kind=None):
+    """The request of ``target``, which states no target: each step of a build states its own (:func:`request.for_step`)."""
     roots = request.sinks_of(target)
     copies = _ir.adopt(_ir.new_context(), roots)
     position = dict(zip(roots, _ir.dump_numbers(copies)))
@@ -138,10 +139,8 @@ def built(target, *, targets=("host",), settings=None, kind=None):
         name=target.name,
         scalar="float64",
         kind=kind or target.kind,
-        targets=targets,
         settings=settings or default_settings(),
         position=position,
-        machines={t: "M-" + t for t in targets},
     )
 
 
@@ -158,11 +157,10 @@ def plain(name, sinks, declared=()):
     return {"Plain": {"name": name, "sinks": sinks, "declared": list(declared), **BODY}}
 
 
-def test_a_plain_kernel_states_one_body_its_planes_one_step_and_its_machine():
+def test_a_plain_kernel_states_one_body_its_planes_and_one_step():
     assert built(axpb) == {
-        "name": "axpb", "scalar": "Float64", "targets": ["Host"], "kind": KIND,
+        "name": "axpb", "scalar": "Float64", "kind": KIND,
         "body": plain("axpb", [5]), "planes": ["x", "y"], "steps": 1, "lane_space": [{}],
-        "machine": {"Host": "M-host"},
     }  # fmt: skip
 
 
@@ -170,12 +168,12 @@ def test_a_chain_names_each_member_as_a_body():
     chained = hawk.chain(first, second, name="c12")
     members = chained.members
     assert built(chained) == {
-        "name": "c12", "scalar": "Float64", "targets": ["Host"], "kind": KIND,
+        "name": "c12", "scalar": "Float64", "kind": KIND,
         "body": {"Chain": [
             {"name": "first", "sinks": sinks_at(chained, members[0]), "declared": [], **BODY},
             {"name": "second", "sinks": sinks_at(chained, members[1]), "declared": [], **BODY},
         ]},
-        "planes": ["x", "b"], "steps": 1, "lane_space": [{}], "machine": {"Host": "M-host"},
+        "planes": ["x", "b"], "steps": 1, "lane_space": [{}],
     }  # fmt: skip
 
 
@@ -235,10 +233,50 @@ def test_a_finishing_kernel_leaves_the_finished_count_plane_to_the_library():
     assert got["steps"] == 1 and "one_step" not in got and got["lane_space"] == [{}]
 
 
-def test_a_device_build_states_the_device_target_and_its_machine():
-    got = built(axpb, targets=("cuda",))
-    assert (got["targets"], got["machine"]) == (["Device"], {"Device": "M-cuda"})
-    assert got["body"] == plain("axpb", [5])
+MACHINES = {
+    "host": {"key": "M-host"},
+    "cuda": {"key": "M-cuda", "stated": {"reserved_names": ["warpSize"]}},
+}
+WRITERS = {"host": "W-host", "cuda": "W-cuda"}
+LEADER = {"target": "cuda", "aerie": "cuda", "follows": None, "companions": ["host"]}
+FOLLOWER = {"target": "host", "aerie": "cpu", "follows": "cuda", "companions": ["cuda"]}
+
+
+def test_each_step_states_its_target_id_and_its_own_machine_answer():
+    base = built(axpb)
+    for step in (LEADER, FOLLOWER):
+        got = request.for_step(base, step, MACHINES, WRITERS)
+        assert (got["target"], got["machine"]) == (
+            step["target"],
+            MACHINES[step["target"]],
+        )
+        assert (
+            got["body"] == plain("axpb", [5])
+            and "targets" not in got
+            and "facts" not in got
+        )
+
+
+def test_the_leader_names_the_ids_of_the_steps_that_follow_it_and_a_follower_names_none():
+    base = built(axpb)
+    assert request.for_step(base, LEADER, MACHINES, WRITERS)["companions"] == ["host"]
+    assert "companions" not in request.for_step(base, FOLLOWER, MACHINES, WRITERS)
+
+
+def test_a_follower_states_the_leaders_peer_record_under_the_leaders_id():
+    got = request.for_step(built(axpb), FOLLOWER, MACHINES, WRITERS, peer={"lanes": 32})
+    assert got["peer"] == {"cuda": {"lanes": 32}}
+    assert "peer" not in request.for_step(
+        built(axpb), LEADER, MACHINES, WRITERS, peer={"lanes": 32}
+    )
+
+
+def test_a_step_states_the_reserved_names_its_machine_answer_states():
+    base = built(axpb)
+    assert request.for_step(base, LEADER, MACHINES, WRITERS)["reserved_names"] == [
+        "warpSize"
+    ]
+    assert "reserved_names" not in request.for_step(base, FOLLOWER, MACHINES, WRITERS)
 
 
 LANES = Grid["a", "b":4, "c":6]
@@ -275,3 +313,63 @@ def test_a_compensated_keyed_add_declares_the_plane_its_correction_plane_correct
         "role": "PlaneOut", "name": "acc_c", "dtype": "F64", "shape": [], "axes": [{"label": "bin", "extent": 9}],
         "companion_of": "acc",
     }, {"role": "PlaneIn", "name": "key", "dtype": "Int32", "shape": [], "tag": "index"}]  # fmt: skip
+
+
+#: the module that runs a build (its package's ``build`` is the function of the same name)
+building = importlib.import_module("hawk.artifact.build")
+
+
+class Library:
+    """A built library as a build asks it: its writer record is a text made for the call, and every call is counted."""
+
+    def __init__(self, name):
+        self.name, self.asked = name, 0
+
+    def writer(self) -> str:
+        self.asked += 1
+        return "".join(["writer of ", self.name])
+
+
+def three_steps():
+    """A plan of a leader and two followers, each step naming the other two as its companions."""
+    return {
+        "steps": [
+            {"target": "cuda", "aerie": "cuda", "follows": None, "companions": ["host", "spare"]},
+            {"target": "host", "aerie": "cpu", "follows": "cuda", "companions": ["cuda", "spare"]},
+            {"target": "spare", "aerie": "other", "follows": "cuda", "companions": ["cuda", "host"]},
+        ]
+    }  # fmt: skip
+
+
+def test_a_build_asks_each_of_its_libraries_for_its_writer_record_once():
+    found = {name: Library(name) for name in ("cuda", "cpu", "other")}
+    writers = building.writers_of(three_steps(), found)
+    assert sorted(writers) == ["cuda", "host", "spare"]
+    assert [library.asked for library in found.values()] == [1, 1, 1]
+
+
+def test_each_step_states_the_writer_records_of_its_companions_and_its_leader_as_returned():
+    plan = three_steps()
+    writers = building.writers_of(
+        plan, {n: Library(n) for n in ("cuda", "cpu", "other")}
+    )
+    machines = {**MACHINES, "spare": {"key": "M-spare"}}
+    leader, follower, _ = (
+        request.for_step(built(axpb), step, machines, writers) for step in plan["steps"]
+    )
+    assert sorted(leader["writers"]) == ["host", "spare"]
+    assert sorted(follower["writers"]) == ["cuda", "spare"]
+    for got in (leader, follower):
+        assert all(text is writers[t] for t, text in got["writers"].items())
+
+
+def test_a_build_of_one_step_asks_no_writer_record_and_states_none():
+    library = Library("cpu")
+    plan = {
+        "steps": [{"target": "host", "aerie": "cpu", "follows": None, "companions": []}]
+    }
+    writers = building.writers_of(plan, {"cpu": library})
+    assert writers == {} and library.asked == 0
+    assert "writers" not in request.for_step(
+        built(axpb), plan["steps"][0], MACHINES, writers
+    )
