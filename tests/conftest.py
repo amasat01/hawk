@@ -27,7 +27,7 @@ import pytest
 
 import hawk
 import hawk.artifact
-from hawk.errors import ToolchainAbsent
+from hawk.errors import ToolchainAbsentError
 
 BOTH = ("cuda", "host")
 
@@ -242,7 +242,7 @@ def _xp(target):
     except ModuleNotFoundError as absent:
         if absent.name != "cupy":
             raise
-        raise ToolchainAbsent(
+        raise ToolchainAbsentError(
             f"a device row needs cupy: {absent}", toolchain="cupy"
         ) from absent
     return cupy
@@ -384,7 +384,7 @@ _ABSENT = "toolchain-absent"
 def toolchains() -> dict:
     """The host-feature probes of the rows that declare ``needs_toolchain``, once per session: ``name -> (present, what)``.
 
-    No compiler is probed here: a missing compiler reaches a row as the ``ToolchainAbsent`` a backend's ``machine`` answers.
+    No compiler is probed here: a missing compiler reaches a row as the ``ToolchainAbsentError`` a backend's ``machine`` answers.
     """
     x86 = platform.machine().lower() in ("x86_64", "amd64")
     linux = sys.platform.startswith("linux")
@@ -405,14 +405,14 @@ def toolchains() -> dict:
 def absent_toolchain(exc: BaseException) -> str | None:
     """The absent toolchain this failure is the typed refusal for, else ``None``.
 
-    Only by type: the product's :class:`~hawk.errors.ToolchainAbsent` (its ``toolchain`` attribute names which)
+    Only by type: the product's :class:`~hawk.errors.ToolchainAbsentError` (its ``toolchain`` attribute names which)
     anywhere in the cause chain. A row that asserts on a tool the product does not itself refuse for declares it with
     ``@pytest.mark.needs_toolchain("<name>")``, which raises the same type from setup when the probe says it is absent.
     """
     seen = set()
     while exc is not None and id(exc) not in seen:
         seen.add(id(exc))
-        if isinstance(exc, ToolchainAbsent):
+        if isinstance(exc, ToolchainAbsentError):
             return exc.toolchain or "unknown"
         exc = exc.__cause__ or exc.__context__
     return None
@@ -423,7 +423,9 @@ def pytest_runtest_setup(item):
         name = mark.args[0]
         ok, what = toolchains()[name]
         if not ok:
-            raise ToolchainAbsent(f"{item.name} needs {name}: {what}", toolchain=name)
+            raise ToolchainAbsentError(
+                f"{item.name} needs {name}: {what}", toolchain=name
+            )
 
 
 def pytest_report_header(config):

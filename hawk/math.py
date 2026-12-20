@@ -45,8 +45,8 @@ Element-wise math, on host and device alike, with numpy's names:
   float meet (see :data:`hawk.Int32`); ``index(x, n)`` (a float to an index
   into an extent of ``n``: truncated, then clamped to ``[0, n)``)
 
-Per-lane linear algebra on small square matrices (the tuples carry the
-status last; ``info`` is zero when the factorisation held, and a failed lane
+Per-sample linear algebra on small square matrices (the tuples carry the
+status last; ``info`` is zero when the factorisation held, and a failed sample
 returns zeros): ``solve`` ``lu`` ``lu_solve`` ``inv`` ``det`` ``cholesky``
 ``chol_from`` ``cho_solve`` ``eigh`` ``lstsq`` ``lm_step`` ``mvn_sample``, and the builders
 ``eye`` ``diag`` ``diagonal`` ``trace`` ``tril`` ``mat``. They are defined in
@@ -192,7 +192,7 @@ from .trace.value import vec as _vec
 
 def sum(x: Any, axis: Any = None) -> Value:  # noqa: A001 - numpy's spelling
     """``np.sum`` over a value's own axes (``"components"``, ``"rows"``,
-    ``"columns"`` or a number); the sum across lanes is ``hawk.sum``."""
+    ``"columns"`` or a number); the sum across samples is ``hawk.sum``."""
     return Value(node_of(x)).sum(axis)
 
 
@@ -216,7 +216,7 @@ _POISSON1_L = _stdmath.exp(-1.0)
 
 
 def random_poisson1(seed: Any, counter: Any) -> Value:
-    """A Poisson(1)-distributed count per lane, as a real value: Knuth's
+    """A Poisson(1)-distributed count per sample, as a real value: Knuth's
     product method, multiplying uniform draws until the running product
     falls below ``e**-1`` — the number of products still above it is the
     draw. Written straight-line over 16 draws with sub-counters
@@ -265,7 +265,7 @@ def random_lognormal(seed: Any, counter: Any, mu: Any = 0.0, sigma: Any = 1.0) -
 def random_exponential(seed: Any, counter: Any, rate: Any = 1.0) -> Value:
     """An exponential draw with ``rate`` (mean ``1/rate``): ``-log(1 - u)
     / rate``, not aether's own ``-log(u) / rate``, since ``u`` in
-    the open interval ``(0, 1)`` keeps the argument in ``(0, 1)`` so no lane draws ``+inf``."""
+    the open interval ``(0, 1)`` keeps the argument in ``(0, 1)`` so no sample draws ``+inf``."""
     u = _uniform01(seed, counter)
     return log(u * (-1.0) + 1.0) * (-1.0) / rate
 
@@ -537,11 +537,11 @@ def split_index(minor: int) -> tuple:
     """Split this lane's index into its ``(major, minor)`` components.
 
     A kernel whose natural domain is two-dimensional — rows of ``minor``
-    entries each — is launched over the flattened product, one lane per
+    entries each — is launched over the flattened product, one sample per
     pair. This returns the two coordinates that flattening folded
     together, so a body reads ``row, entry = split_index(64)`` instead
     of writing the division and remainder by hand. The minor component
-    varies between neighbouring lanes; declare it as the last axis of
+    varies between neighbouring samples; declare it as the last axis of
     any plane read through it, so consecutive lanes touch consecutive
     addresses.
 
@@ -550,7 +550,7 @@ def split_index(minor: int) -> tuple:
     make the split unknowable at trace time. The remainder is spelled
     ``lane - major * minor`` rather than through a modulo op, since
     HAWK's op set carries none and the identity is exact for a
-    non-negative lane index."""
+    non-negative sample index."""
     if not isinstance(minor, int) or isinstance(minor, bool):
         raise HawkError(
             "split_index(minor): minor must be a compile-time positive int (got "

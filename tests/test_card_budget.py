@@ -53,7 +53,7 @@ from hawk import Mutable, Param, Scalar, Terminated, UInt32, Vector
 from hawk import math as m
 from hawk.artifact import build_bundle, emit_source
 from hawk.build_settings import BuildSettings
-from hawk.errors import ToolchainAbsent
+from hawk.errors import ToolchainAbsentError
 
 ARCHS = ("sm_61", "sm_80", "sm_89", "sm_90")
 ARITH = ("DFMA", "DMUL", "DADD", "MUFU")
@@ -150,7 +150,7 @@ def _cuobjdump() -> str:
     beside = pathlib.Path(_compiler()["path"]).with_name("cuobjdump")
     found = str(beside) if beside.is_file() else shutil.which("cuobjdump")
     if found is None:
-        raise ToolchainAbsent(
+        raise ToolchainAbsentError(
             "cuobjdump is on neither the compiler's folder nor PATH",
             toolchain="cuobjdump",
         )

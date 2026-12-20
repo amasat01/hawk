@@ -439,7 +439,7 @@ def _feat_resid():
 
 
 def test_a_deployed_vector_sum_over_samples_is_payload_first_and_reduced(cache_dir):
-    """The made output plane of ``hawk.sum(vector, over=...)`` is ``(W_D, channel, term)``, the reduced result, not the lane grid."""
+    """The made output plane of ``hawk.sum(vector, over=...)`` is ``(W_D, channel, term)``, the reduced result, not the sample grid."""
     feat, resid = _feat_resid()
     got = np.asarray(_deployed(deployed_sum, cache_dir).run(feat=feat, resid=resid, channel=NC_D))
     assert got.shape == (W_D, NC_D, NT_D)
@@ -691,7 +691,7 @@ def test_refuses_a_contract_on_a_store():
 
 @pytest.mark.parametrize("op", ("max", "min"))
 def test_refuses_max_and_min_over_some_axes_naming_what_works(op):
-    with pytest.raises(HawkError, match=rf"a {op} over some of the lane axes is in the next "
+    with pytest.raises(HawkError, match=rf"a {op} over some of the sample axes is in the next "
                                         rf"release; hawk.{op}\(x\) \(one value for the run\)"):
         @kernel
         def k(lane: Grid["a", "b":4], x: Scalar) -> Scalar:
@@ -699,13 +699,13 @@ def test_refuses_max_and_min_over_some_axes_naming_what_works(op):
 
 
 def test_refuses_a_reduction_inside_a_branch_or_a_for():
-    with pytest.raises(HawkError, match="reduces over the lanes, a collective"):
+    with pytest.raises(HawkError, match="reduces over the samples, a collective"):
         @kernel
         def k(x: Scalar, t: Mutable[Scalar]):
             t = x
             if x > 0.0:
                 t = hawk.sum(x)
-    with pytest.raises(HawkError, match="reduces over the lanes, a collective"):
+    with pytest.raises(HawkError, match="reduces over the samples, a collective"):
         @kernel
         def k2(x: Scalar, t: Mutable[Scalar]):
             s = 0.0 * x
@@ -715,7 +715,7 @@ def test_refuses_a_reduction_inside_a_branch_or_a_for():
 
 
 def test_refuses_an_axis_the_grid_does_not_declare():
-    with pytest.raises(HawkError, match=r"over='mc' names no lane axis; this kernel's Grid "
+    with pytest.raises(HawkError, match=r"over='mc' names no sample axis; this kernel's Grid "
                                         r"declares \['a', 'b'\]"):
         @kernel
         def k(lane: Grid["a", "b":4], x: Scalar) -> Scalar:
@@ -727,7 +727,7 @@ def test_refuses_an_axis_the_grid_does_not_declare():
 
 
 def test_refuses_a_sink_whose_axes_are_not_the_kept_ones():
-    with pytest.raises(HawkError, match=r"keeps the lane axes \[\"a\":2\], so 'tb' is declared "
+    with pytest.raises(HawkError, match=r"keeps the sample axes \[\"a\":2\], so 'tb' is declared "
                                         r"Mutable\[\.\.\., \"a\":2\]"):
         @kernel
         def k(lane: Grid["a":2, "b":4], x: Scalar, tb: Mutable["b":4]):

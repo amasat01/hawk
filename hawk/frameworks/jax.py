@@ -91,7 +91,7 @@ from hawk.runner import ActiveSet
 from ._kernel_planes import call_mode, promote
 from ._layout import (
     CallLayout,
-    ShapeRefusal,
+    ShapeError,
     is_vector,
     sample_shape,
     scalar_plane,
@@ -251,7 +251,7 @@ class KernelFunction:
                 continue
             want = sample_shape(sig, name, "n", "sample")
             if value.ndim != 2 or value.shape[1] != want[1]:
-                raise ShapeRefusal(
+                raise ShapeError(
                     f"{_WHO}: {self.name}: input {name!r} must have shape "
                     f"(n, {want[1]}) in a sample-major call, got {tuple(value.shape)}"
                 )
@@ -614,7 +614,7 @@ class _Prim:
             )
         )
         if counted is None:
-            raise ShapeRefusal(
+            raise ShapeError(
                 f"{_WHO}: {self.level.label!r} needs a per-sample input plane"
             )
         cells = self._cells(avals)
@@ -622,7 +622,7 @@ class _Prim:
             want = sig.shape(name, counted, cells)
             dtype = sig.dtype(name, mode)
             if tuple(a.shape) != want:
-                raise ShapeRefusal(
+                raise ShapeError(
                     f"{_WHO}: {self.level.label}: input {name!r} must have shape "
                     f"{want} for n={counted}, got {tuple(a.shape)}"
                 )

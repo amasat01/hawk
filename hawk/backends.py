@@ -4,9 +4,11 @@
 """Finding and opening the backend libraries a build calls.
 
 A backend is a folder ``aerie_<name>/`` holding ``aerie.json``, its facts and one compiled library
-``libaerie_<name>``. The manifest states ``name``, ``version`` and ``targets``: a list of rows ``{"request": what users write (the target's id: host, cuda),
-"about": a phrase, "cut": whether the target "leads" the lowering of a build or "follows" the one that does, "entry": "host" or
-"device" (how a runtime enters it), "format": the manifest's word for its object}``. Which manifests are valid and how a target id is spelled are decided by the binding; hawk passes it folder paths
+``libaerie_<name>``. The manifest states ``name``, ``version`` and ``targets``, a list of rows. Each row states ``request``
+(the target's id as users write it: host, cuda, embedded-c), ``about`` (a phrase), ``cut`` (whether the target ``leads`` the
+lowering of a build or ``follows`` the one that does), ``entry`` (how the target's build is entered: ``host``, ``device`` or
+``source``) and ``format`` (the manifest's word for its object), and may state ``retired`` (the request words the target
+was once asked by, which a request may no longer use). Which manifests are valid and how a target id is spelled are decided by the binding; hawk passes it folder paths
 and raw names and takes its checked answers and refusals as they are.
 
 hawk looks in the folders that installed distributions declare under the entry-point group
@@ -27,7 +29,7 @@ from importlib import metadata
 from pathlib import Path
 
 from . import _pairing
-from .errors import HawkError, ToolchainAbsent
+from .errors import HawkError, ToolchainAbsentError
 
 ENTRY_POINT_GROUP = "hawk.backends"
 SEARCH_ENV = "HAWK_BACKEND_PATH"
@@ -101,6 +103,11 @@ class Backend:
         self._lock = threading.Lock()
         self._open = None
 
+    def __repr__(self) -> str:
+        """The backend's name beside the ids of the targets it serves: the package a user installs and the target ids a
+        user writes, side by side."""
+        return f"Backend(name={self.name!r}, version={self.version!r}, targets={tuple(self.targets)!r})"
+
     def _opened(self) -> tuple:
         """``(binding module, context, library)``, opened on the first call."""
         with self._lock:
@@ -154,7 +161,7 @@ class Backend:
         """Return the ``HawkError`` for the library's ``refusal`` of ``what``, keeping its code."""
         code = getattr(refusal, "code", None)
         if code == "tool_absent":
-            return ToolchainAbsent(f"{self.name}: {refusal}", toolchain=self.name)
+            return ToolchainAbsentError(f"{self.name}: {refusal}", toolchain=self.name)
         error = HawkError(f"the {self.name} backend refuses {what}: {refusal}")
         error.code = code
         return error
@@ -176,9 +183,9 @@ class Backend:
         return self._call("machine", json.dumps(ask))
 
     def require_tools(self, machine: dict) -> None:
-        """Raise :class:`~hawk.errors.ToolchainAbsent` with the library's reason when ``machine`` says its tools are absent."""
+        """Raise :class:`~hawk.errors.ToolchainAbsentError` with the library's reason when ``machine`` says its tools are absent."""
         if machine.get("tools_absent"):
-            raise ToolchainAbsent(
+            raise ToolchainAbsentError(
                 f"{self.name}: {machine['tools_absent']}", toolchain=self.name
             )
 

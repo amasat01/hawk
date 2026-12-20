@@ -1,7 +1,7 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-"""``hawk.append`` adds the values of the lanes whose condition holds to a list, in no promised order.
+"""``hawk.append`` adds the values of the samples whose condition holds to a list, in no promised order.
 
 The oracle of every value test is NumPy applied to the inputs: the set of stored values is ``x[cond]``, the count is
 ``cond.sum()``, and each place below the count is filled once. A launch over one thread and one over a team of threads must
@@ -367,7 +367,7 @@ def _reverse(primal, tmp_path, cache_dir):
 
 def _gradient(built, primal, derived, structure, x, capacity, seed):
     built, reverse_built = built
-    """Run ``primal`` for the places its lanes took, then its reverse with ``seed`` as the adjoint of the list."""
+    """Run ``primal`` for the places its samples took, then its reverse with ``seed`` as the adjoint of the list."""
     place = np.zeros(len(x), np.int32)
     _bound(
         built, primal, structure, x=x, out=np.full(capacity, np.nan), place=place
@@ -557,6 +557,6 @@ def test_the_device_gradient_of_an_appended_value_is_its_derivative_times_the_se
 
 def test_the_reverse_derivative_of_an_appending_kernel_that_stores_no_slot_is_refused_by_name():
     with pytest.raises(
-        HawkError, match=r"appends to 'out' without storing the slot the lane took"
+        HawkError, match=r"appends to 'out' without storing the slot the sample took"
     ):
         vjp(keep_squares)

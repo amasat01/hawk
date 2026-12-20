@@ -39,7 +39,7 @@ def ramp(rate: Scalar, goal: Param, terminated: Terminated, xx: Mutable[Scalar])
     terminated = xn >= goal
 
 
-@hawk.kernel(kind=Kind("prefix", lanes=IndexSet(prefix=True)))
+@hawk.kernel(kind=Kind("prefix", samples=IndexSet(prefix=True)))
 def counted(x: Scalar, y: Mutable[Scalar]):
     y = x + 1.0
 

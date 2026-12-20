@@ -60,7 +60,7 @@ _SURFACES = {
 _EXPECTED_MANIFEST = {
     "hawk": [
         "ActiveSet",
-        "BufferRefused",
+        "BufferRequirementError",
         "DerivativeRecord",
         "DeviceKernel",
         "Event",
@@ -92,7 +92,7 @@ _EXPECTED_MANIFEST = {
         "Table",
         "Tensor",
         "Terminated",
-        "ToolchainAbsent",
+        "ToolchainAbsentError",
         "UInt32",
         "Value",
         "Vector",
@@ -284,7 +284,7 @@ _EXPECTED_MANIFEST = {
         "steps_reverse_table",
     ],
     "hawk.plans": [
-        "BufferRefused",
+        "BufferRequirementError",
         "DeviceKernel",
         "HostSerial",
         "HostTeam",
@@ -432,7 +432,7 @@ _TOP_LEVEL_DOOR_NAMES = frozenset(
         "zeros",
         "import_buffer",
         "Requirements",
-        "BufferRefused",
+        "BufferRequirementError",
     }
 )
 

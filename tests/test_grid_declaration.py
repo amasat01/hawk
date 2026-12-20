@@ -8,7 +8,7 @@ The reads are the SAME Index values ``split_index`` builds, so a ``Grid`` kernel
 emitted text equals the hand-split kernel's, byte for byte, on every wrapper. The
 declaration refuses what it cannot honour (a bare label past the first, a reserved
 or shadowing label, a ``group`` that names nothing) saying what to write instead.
-``@hawk.kernel(group=...)`` stores the compaction group, a lane count."""
+``@hawk.kernel(group=...)`` stores the compaction group, a sample count."""
 
 from __future__ import annotations
 
@@ -31,13 +31,13 @@ def _by_label():
 
 def test_a_grid_kernel_has_the_lane_space_and_group_it_declared():
     k = _by_label()
-    assert (k.lane_space, k.group) == ((("channel", None), ("sample", 8)), 1)
+    assert (k.sample_space, k.group) == ((("channel", None), ("sample", 8)), 1)
 
     @hawk.kernel
     def flat(x: Scalar) -> Scalar:
         return x + 1.0
 
-    assert (flat.lane_space, flat.group) == (((None, None),), 1)
+    assert (flat.sample_space, flat.group) == (((None, None),), 1)
 
 
 def test_grid_is_not_a_slot_of_the_kernel():
@@ -124,10 +124,10 @@ def test_group_is_a_lane_count_or_an_axis_label():
 
 
 @pytest.mark.parametrize("group,why", [
-    (0, r"lane count \(an int >= 1\)"),
-    (-4, r"lane count \(an int >= 1\)"),
-    (True, r"lane count"),
-    (2.5, r"lane count"),
+    (0, r"sample count \(an int >= 1\)"),
+    (-4, r"sample count \(an int >= 1\)"),
+    (True, r"sample count"),
+    (2.5, r"sample count"),
     ("nope", r"names no axis.*declares \['channel', 'sample', 'mc'\]"),
     ("channel", r"includes the runtime axis 'channel'"),
 ])
@@ -155,8 +155,8 @@ def test_group_survives_the_default_step_kernels():
 @pytest.mark.parametrize("read,why", [
     ("u.at(row=1)", r"must name every Grid axis exactly once \(declared \['row', 'col'\]\); missing \['col'\]"),
     ("u.at(row=1, col=2, depth=3)", r"unknown \['depth'\]"),
-    ("u.at(1, 2)", r"takes ONE flat lane index, got 2; by axis: at\(row=…, col=…\)"),
-    ("u.at(1, col=2)", r"flat lane index OR every Grid axis by name, never both"),
+    ("u.at(1, 2)", r"takes ONE flat sample index, got 2; by axis: at\(row=…, col=…\)"),
+    ("u.at(1, col=2)", r"flat sample index OR every Grid axis by name, never both"),
 ])
 def test_a_bad_read_at_another_lane_is_refused(read, why):
     src = (
@@ -186,5 +186,5 @@ def test_a_value_computed_in_the_launch_cannot_be_read_at_another_lane():
         "    y = x * 2.0\n"
         "    return y.at(lane.i - 1)\n")
     with pytest.raises(HawkError, match=r"only a plane that existed before the launch can be "
-                                        r"read at another lane"):
+                                        r"read at another sample"):
         _exec(src)

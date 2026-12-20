@@ -149,7 +149,7 @@ def test_a_shape_that_does_not_broadcast_names_both_shapes(run_cache, rng):
 
 
 def test_a_compact_plane_of_the_wrong_row_count_is_refused_at_bind(run_cache, cache_dir, rng):
-    kept = B.kept_axes((R, R, A, 1, NC), (R, R), mscal.lane_space, A)
+    kept = B.kept_axes((R, R, A, 1, NC), (R, R), mscal.sample_space, A)
     var = B.twin(mscal, {"M": kept})
     plan = hawk.deploy(var, cache_dir=cache_dir)
     with pytest.raises(HawkError, match=r"bound compact as \(4, 18\) at n_samples=72, got shape \(3, 18\)"):
@@ -169,7 +169,7 @@ def test_a_loaded_compact_matrix_artifact_binds_and_checks_its_columns(tmp_path_
     from hawk.artifact import build_bundle
 
     shape = SHAPES[0]
-    kept = B.kept_axes(shape, (R, R), mscal.lane_space, A)
+    kept = B.kept_axes(shape, (R, R), mscal.sample_space, A)
     var = B.twin(mscal, {"M": kept})
     bundle = build_bundle([var], pathlib.Path(tmp_path_factory.mktemp("bm_art")) / "k",
                           targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"})
@@ -270,7 +270,7 @@ def test_no_lane_writes_outside_its_kept_index(run_cache, rng):
 def test_recorded_reverse_with_a_broadcast_matrix(run_cache, cache_dir, rng):
     shape = SHAPES[0]
     m, x, g = rng.standard_normal(shape), rng.random(LANE), rng.standard_normal(LANE)
-    kept = B.kept_axes(shape, (R, R), mscal.lane_space, A)
+    kept = B.kept_axes(shape, (R, R), mscal.sample_space, A)
     plan = hawk.deploy(B.twin(mscal, {"M": kept}), targets=("host",), cache_dir=cache_dir)
 
     @hawk.Graph.builder

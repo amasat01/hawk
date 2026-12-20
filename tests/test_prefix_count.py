@@ -15,7 +15,7 @@ from hawk import HawkError, Mutable, Scalar
 from hawk.artifact import build_bundle
 from hawk.ext import IndexSet, Kind
 
-PRE = Kind("prefix", lanes=IndexSet(prefix=True))
+PRE = Kind("prefix", samples=IndexSet(prefix=True))
 N = 200
 COUNTS = (N, 77, 1, 0)
 
@@ -108,7 +108,7 @@ def test_a_count_above_the_capacity_is_refused_by_the_librarys_reason(square):
 @pytest.mark.parametrize("count", [-1, 2.5, True, "3"])
 def test_set_count_takes_a_whole_number_of_lanes(square, count):
     bound = square.bind(capacity=8, x=np.zeros(8), y=np.zeros(8))
-    with pytest.raises(HawkError, match=r"set_count takes a whole number of lanes"):
+    with pytest.raises(HawkError, match=r"set_count takes a whole number of samples"):
         bound.set_count(count)
 
 

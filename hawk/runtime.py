@@ -567,7 +567,7 @@ class LoadedKernel:
 
     def _lane_views(self, made: dict, make: Maker) -> dict:
         """``made`` (:meth:`_made_outputs`) as the unit binds it: each plane of a kernel that declares a ``Grid`` flattened to
-        ``(*component axis, lanes)``, a view of the same memory; a plane the unit declares the axes of, a cell and the gradient of
+        ``(*component axis, samples)``, a view of the same memory; a plane the unit declares the axes of, a cell and the gradient of
         a lookup plane stay as they are."""
         sidecar = self.declared
         if _lane_bind.lane_axes(sidecar) is None:
@@ -1131,7 +1131,7 @@ class BoundPlan:
         return self._held[name]
 
     def count(self, appended: str) -> int:
-        """The number of lanes that asked to append to the list ``appended`` in the launches since its count was zeroed
+        """The number of samples that asked to append to the list ``appended`` in the launches since its count was zeroed
         (``hawk.append``). It is the plane the unit states as the count of ``appended``, whatever it is named. More than the
         list holds means values were dropped: compare it with the list's length."""
         counts = self._kernel.sidecar.get("counts") or {}
@@ -1144,10 +1144,10 @@ class BoundPlan:
         return int(self.planes[found[0]][0])
 
     def winner(self, ranked: str):
-        """The lane that won each element of the plane ``ranked``, which an ordered minimum or maximum
-        (``hawk.scatter(ranked, contract="ordered")[key].min(v)``) wrote: the lowest lane whose value equals the element's
+        """The sample that won each element of the plane ``ranked``, which an ordered minimum or maximum
+        (``hawk.scatter(ranked, contract="ordered")[key].min(v)``) wrote: the lowest sample whose value equals the element's
         finished value. It is the plane as the run wrote it, of the plane's shape: ``uint32``, or ``uint64`` in a kernel
-        stating ``index_width=64``, holding :func:`hawk.no_winner` of its dtype (every bit set) for an element no lane
+        stating ``index_width=64``, holding :func:`hawk.no_winner` of its dtype (every bit set) for an element no sample
         reached and for one that holds a NaN, which no lane's value equals; it binds unchanged into a derivative kernel.
         It is the plane the unit states as the winners of ``ranked``, whatever it is named."""
         import numpy
@@ -1286,7 +1286,7 @@ class BoundPlan:
         """
         if isinstance(count, bool) or not isinstance(count, int) or count < 0:
             raise HawkError(
-                f"{self._kernel.path.name}: set_count takes a whole number of lanes, got {count!r}"
+                f"{self._kernel.path.name}: set_count takes a whole number of samples, got {count!r}"
             )
         _streams.apply(self._door)
         self._call(self._door.set_count, self._plan, count)
@@ -1548,7 +1548,7 @@ def run(
     Neither copies.
 
     A kernel declaring ``hawk.Grid[...]`` takes its runtime extent by label
-    (``run(k, x=x, y=y, channel=64)``) or from lane-shaped planes, and refuses
+    (``run(k, x=x, y=y, channel=64)``) or from sample-shaped planes, and refuses
     ``n_samples=``."""
     from .plans import DeviceKernel, HostSerial, Plan  # plans builds on this module
 
@@ -1583,7 +1583,7 @@ def _stage_names(first: LoadedKernel) -> set:
 
 def _shared_shapes_checked(sidecar: dict, arrays: dict) -> dict:
     """``arrays``, each ``Param[Vector/Matrix/Table]`` plane (sidecar ``param_shapes``) checked against its declared
-    shape: one value for every lane, bound in that natural shape."""
+    shape: one value for every sample, bound in that natural shape."""
     for name, shape in (sidecar.get("param_shapes") or {}).items():
         if name not in arrays:
             continue
@@ -1591,7 +1591,7 @@ def _shared_shapes_checked(sidecar: dict, arrays: dict) -> dict:
         if got != tuple(shape):
             raise HawkError(
                 f"kernel {sidecar.get('kernel', '?')!r}: {name!r} is a shared parameter of shape "
-                f"{tuple(shape)} (one value for every lane), got shape {got}"
+                f"{tuple(shape)} (one value for every sample), got shape {got}"
             )
     return arrays
 

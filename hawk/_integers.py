@@ -71,9 +71,9 @@ def sample_index_dtype(index_width: int | None) -> str:
 
 
 def winner_dtype(index_width: int | None) -> str:
-    """The dtype of a winner plane (the lane that won each element of a keyed store or of an ordered minimum or maximum) in a
+    """The dtype of a winner plane (the sample that won each element of a keyed store or of an ordered minimum or maximum) in a
     kernel stating ``index_width`` (``None``: not stated): ``"uint64"`` for 64, else ``"uint32"``. The plane is declared,
-    filled, read and compared with the lane number in this one dtype."""
+    filled, read and compared with the sample number in this one dtype."""
     return "uint64" if index_width == 64 else "uint32"
 
 

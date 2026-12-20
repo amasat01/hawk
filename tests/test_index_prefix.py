@@ -1,7 +1,7 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-"""``Kind(..., lanes=IndexSet(prefix=True))``: the first ``count`` lanes run, ``count`` read per run.
+"""``Kind(..., samples=IndexSet(prefix=True))``: the first ``count`` lanes run, ``count`` read per run.
 
 One build bound at ``n`` lanes runs any count ``m <= n``: lane ``t < m`` runs lane ``t``, no map is
 read, and the count is the one-element plane ``active_count``. Lanes at or past the count are not
@@ -21,7 +21,7 @@ from hawk.artifact import build_bundle
 from hawk.diff import vjp
 from hawk.ext import IndexSet, Kind
 
-PRE = Kind("prefix", lanes=IndexSet(prefix=True))
+PRE = Kind("prefix", samples=IndexSet(prefix=True))
 N = 200
 COUNTS = (N, 77, 33, 1, 0)
 TARGETS = ["host", pytest.param("cuda", marks=pytest.mark.gpu)]

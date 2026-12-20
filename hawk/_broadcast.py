@@ -1,13 +1,13 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-"""A read-only per-lane input of a ``Grid`` kernel may be given broadcast.
+"""A read-only per-sample input of a ``Grid`` kernel may be given broadcast.
 
-Its shape is any that broadcasts, right-aligned, against ``(head, *lane shape)``
+Its shape is any that broadcasts, right-aligned, against ``(head, *sample shape)``
 (``head`` is a ``Vector[w]``'s component axis, which stays exact): a scalar, axes
 of size 1, fewer axes. NumPy's rule. The input binds as the CALLER's buffer,
-compact and never copied: the pattern (which lane axes it varies along) picks a
-twin of the kernel in which the per-lane read is a lookup at those axes
+compact and never copied: the pattern (which sample axes it varies along) picks a
+twin of the kernel in which the per-sample read is a lookup at those axes
 (``Table["a", "c"]``, or a flat table when the runtime axis is kept), a one-cell
 table when an array varies along none, or a uniform when it is a Python number.
 One twin per pattern, memoised on the kernel; the exact shape runs the kernel
@@ -16,7 +16,7 @@ untouched.
 :meth:`hawk.plans.Plan.bound` classifies with :func:`routed`, which also compacts the
 caller's buffers for the twin; :func:`rebound` does the same for a bound plan's
 rebind. A plan with no source kernel (``hawk.plan`` over ``hawk.load``) reads every
-input per lane and refuses a broadcast shape by name (:func:`loaded_only`).
+input per sample and refuses a broadcast shape by name (:func:`loaded_only`).
 Written, accumulated and mask planes are exact: only a plane the kernel reads
 broadcasts."""
 
@@ -39,7 +39,7 @@ EXACT_ROLES = ("mutable", "out", "terminated")
 
 
 def _head(ttype) -> tuple:
-    """The component axes of a per-lane slot, which stay exact: a Vector's ``(w,)``,
+    """The component axes of a per-sample slot, which stay exact: a Vector's ``(w,)``,
     a Matrix's ``(rows, cols)``, a deeper value's every extent."""
     return tuple(ttype.shape)
 
@@ -54,15 +54,15 @@ def shape_of(value) -> tuple | None:
 
 
 def lane_text(head: tuple, axes) -> str:
-    """The ``(head, *lane shape)`` a plane is checked against, as ``(a, 64, 64)``."""
+    """The ``(head, *sample shape)`` a plane is checked against, as ``(a, 64, 64)``."""
     lane = tuple(label if extent is None else extent for label, extent in axes)
     return "(" + ", ".join(map(str, head + lane)) + ")"
 
 
 def runtime_extent(shaped, axes, label_extent=None):
     """The extent of the runtime first axis: the label's, else that of the first
-    plane given in the full lane shape (``shaped``: ``(shape, head)`` pairs)
-    whose first lane axis is not 1; ``None`` when nothing says."""
+    plane given in the full sample shape (``shaped``: ``(shape, head)`` pairs)
+    whose first sample axis is not 1; ``None`` when nothing says."""
     if label_extent is not None or axes[0][1] is not None:
         return label_extent
     for shape, head in shaped:
@@ -79,8 +79,8 @@ def runtime_extent(shaped, axes, label_extent=None):
 def kept_axes(
     shape: tuple, head: tuple, axes, extent=None, strict: bool = True
 ) -> tuple | None:
-    """Which lane axes a plane of ``shape`` varies along (``True`` per axis), or
-    ``None`` when it is the exact form (lane-shaped, or the flat plane). Raises
+    """Which sample axes a plane of ``shape`` varies along (``True`` per axis), or
+    ``None`` when it is the exact form (sample-shaped, or the flat plane). Raises
     ``ValueError`` for a shape that does not broadcast, and for a head that is
     not the declared one the exact form is returned for the layout rules. Unless
     ``strict``, a runtime axis that is not ``extent`` is left to the label's own
@@ -123,7 +123,7 @@ def of(
 ) -> tuple | None:
     """The kept axes of the plane ``name`` bound to ``value``, ``None`` for the
     exact form. Refuses a shape that does not broadcast and any broadcast shape
-    on a plane that is not a read-only per-lane input."""
+    on a plane that is not a read-only per-sample input."""
     shape = shape_of(value)
     if shape is None or role not in READ_ROLES + EXACT_ROLES:
         return None
@@ -134,15 +134,15 @@ def of(
             return None  # not a broadcast: the exact-shape rules say why
         raise HawkError(
             f"{where}: argument {name!r} has shape {shape}, which does not broadcast "
-            f"against {lane_text(head, axes)}: a read-only per-lane input may be a "
+            f"against {lane_text(head, axes)}: a read-only per-sample input may be a "
             "scalar, have axes of size 1, or have fewer axes (right-aligned, as in NumPy)"
         ) from None
     if kept is not None and role in EXACT_ROLES:
         raise HawkError(
             f"{where}: argument {name!r} has shape {shape}, but it is "
-            f"{'written' if role in ('mutable', 'out') else 'bound whole'} per lane and "
+            f"{'written' if role in ('mutable', 'out') else 'bound whole'} per sample and "
             f"takes the exact shape {lane_text(head, axes)}; only a read-only "
-            "per-lane input broadcasts"
+            "per-sample input broadcasts"
         )
     return kept
 
@@ -159,7 +159,7 @@ def loaded_only(
     return (
         f"{kernel}: argument {name!r} has shape {shape}, which broadcasts against "
         f"{lane_text(head, axes)} along {pattern_text(kept, axes)} only; this plan was made from a loaded "
-        "artifact, which reads it per lane; deploy the kernel (hawk.deploy) to bind it as given"
+        "artifact, which reads it per sample; deploy the kernel (hawk.deploy) to bind it as given"
     )
 
 
@@ -171,11 +171,11 @@ def _axes_text(pattern, axes) -> str:
 
 
 def _bound_as(pattern, axes) -> str:
-    """How a plane was bound, for a refusal: by value, varying along some axes, or in the exact lane shape."""
+    """How a plane was bound, for a refusal: by value, varying along some axes, or in the exact sample shape."""
     if pattern is BY_VALUE:
         return "by value"
     return (
-        "in the exact lane shape"
+        "in the exact sample shape"
         if pattern is None
         else f"varying along {pattern_text(pattern, axes)}"
     )
@@ -187,7 +187,7 @@ def check_rebind(name: str, held, got, axes) -> None:
     the first one's strides."""
     if held != got:
         asked = (
-            "the exact lane shape"
+            "the exact sample shape"
             if got is None
             else (
                 "by value"
@@ -207,7 +207,7 @@ def check_rebind(name: str, held, got, axes) -> None:
 def _primal(kernel):
     """The kernel whose inputs a call is classified over: the primal of a derivative (``vjp`` / ``jvp``), else ``kernel``."""
     source = getattr(kernel.sinks, "source", None)
-    return source if source is not None and hasattr(source, "lane_space") else kernel
+    return source if source is not None and hasattr(source, "sample_space") else kernel
 
 
 def twin(kernel, patterns: dict):
@@ -259,8 +259,8 @@ def _build(kernel, patterns: dict):
         if name in patterns and n.field_text("role") in READ_ROLES:
             if n in crossed:
                 raise HawkError(
-                    f"{kernel.name!r} reads {name!r} at another lane (.at), so it "
-                    "needs the exact lane shape"
+                    f"{kernel.name!r} reads {name!r} at another sample (.at), so it "
+                    "needs the exact sample shape"
                 )
             leaves.setdefault(name, []).append(n)
     planes, mapping = dict(step.planes), {}
@@ -271,11 +271,11 @@ def _build(kernel, patterns: dict):
             if (
                 len(ttype.shape) > 1
             ):  # a Matrix: the caller's compact plane, read at its index
-                index = _index(patterns[name], step.lane_space, context)
+                index = _index(patterns[name], step.sample_space, context)
                 read = _ir.make_node("At", ttype, (found[0], index))
             else:
                 planes[name], read = _read(
-                    name, ttype, patterns[name], step.lane_space, context
+                    name, ttype, patterns[name], step.sample_space, context
                 )
             mapping.update({leaf: read for leaf in found})
     out = Kernel(
@@ -311,7 +311,7 @@ def _build(kernel, patterns: dict):
 
 
 def _index(kept: tuple, axes, context):
-    """The flat index of a lane in the compact plane of pattern ``kept``: row-major
+    """The flat index of a sample in the compact plane of pattern ``kept``: row-major
     over the kept axes, the last fastest (a runtime axis is never in the C), ``0``
     when it varies along none. Made in ``context``."""
     from .trace.lane_axes import LaneAxes
@@ -330,7 +330,7 @@ def _index(kept: tuple, axes, context):
 def _read(name: str, ttype, pattern, axes, context) -> tuple:
     """``(declaration, node)``: the plane ``name`` read where it varies, the
     caller's compact buffer: a uniform for a number (:data:`BY_VALUE`), a one-cell table
-    for an array that varies along no lane axis, else a lookup. A flat table when
+    for an array that varies along no sample axis, else a lookup. A flat table when
     it varies along the runtime axis (a runtime extent is never in the C), else a
     table named by its kept axes. Made in ``context``."""
     from .trace.decl import Plane, _axes
@@ -351,7 +351,7 @@ def _read(name: str, ttype, pattern, axes, context) -> tuple:
         if width:
             raise HawkError(
                 f"{name!r} is a Vector given broadcast but varying along the runtime "
-                f"axis {axes[0][0]!r}; pass it in the exact lane shape"
+                f"axis {axes[0][0]!r}; pass it in the exact sample shape"
             )
         flat, stride = None, 1
         for i in reversed(held):
@@ -386,12 +386,12 @@ def _pattern(value, kept, head: tuple):
 
 
 def classify(kernel, given: dict, where: str, extent=None) -> tuple:
-    """``(patterns, heads, extent)`` of the planes ``given`` (``{name: value}``): the pattern of each read-only per-lane input
-    given broadcast (none for the exact form), the component axes of each per-lane plane, and the runtime extent (the
-    label's, else that of the first lane-shaped plane, unless ``extent`` states it). A kernel that declares no ``Grid`` has no
+    """``(patterns, heads, extent)`` of the planes ``given`` (``{name: value}``): the pattern of each read-only per-sample input
+    given broadcast (none for the exact form), the component axes of each per-sample plane, and the runtime extent (the
+    label's, else that of the first sample-shaped plane, unless ``extent`` states it). A kernel that declares no ``Grid`` has no
     patterns. A derivative is classified over its primal's inputs. Refuses a shape that does not broadcast, and a broadcast
     shape on a plane that is written or masked, naming ``where``."""
-    axes = kernel.lane_space
+    axes = kernel.sample_space
     if axes[0][0] is None:
         return {}, {}, None
     source = _primal(kernel)
@@ -424,7 +424,7 @@ def _tangent_patterns(
 ) -> dict:
     """``{tangent plane: its pattern}`` of the tangents in ``given`` of the broadcast inputs ``patterns`` of a forward derivative:
     a tangent takes its input's pattern, and any other is refused."""
-    axes = kernel.lane_space
+    axes = kernel.sample_space
     found = {}
     for tangent, name in getattr(kernel.sinks, "tangents", {}).items():
         if name not in patterns or tangent not in given:
@@ -471,7 +471,7 @@ def _compacted(
 
 
 def routed(kernel, given: dict, where: str) -> tuple:
-    """``(patterns, shown, planes)`` for a call of ``kernel`` over ``given``: ``({}, given, given)`` when every per-lane input
+    """``(patterns, shown, planes)`` for a call of ``kernel`` over ``given``: ``({}, given, given)`` when every per-sample input
     has the exact shape, else the broadcast patterns, the caller's own planes (``given`` and the gradients made) and the
     planes the twin of the patterns binds, each broadcast input, tangent and gradient compacted to the caller's buffer.
 
@@ -516,9 +516,9 @@ def rebound(
 
     A plane bound broadcast (and the tangent or gradient of one) keeps its pattern and is accepted as any shape of it or as the
     compact buffer it holds; a plane bound in the exact shape stays exact; another pattern is refused by name. ``lanes`` is
-    the lane count of the plan, which settles the runtime extent."""
+    the sample count of the plan, which settles the runtime extent."""
     shown = {**held, **planes}
-    axes = kernel.lane_space
+    axes = kernel.sample_space
     if axes[0][0] is None:
         return shown, shown
     extent = (

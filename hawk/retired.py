@@ -21,7 +21,7 @@ RETIRED: Mapping[str, str] = MappingProxyType({
     "Reduce": "Reduce is gone: write total = hawk.sum(term) "
               "(or return it)",
     "all_samples": "hawk.all_samples is gone. all_samples(x).sum() is hawk.sum(x) "
-                   "(max/min/mean the same; over=\"<axis>\" keeps the other lane axes); "
+                   "(max/min/mean the same; over=\"<axis>\" keeps the other sample axes); "
                    "all_samples(x)[mask].sum() is hawk.sum(x, where=mask); "
                    "all_samples(m).rows[0].sum() is hawk.sum(m.rows[0]); "
                    "all_samples(y)[key] += v is hawk.scatter(y)[key] += v; "
@@ -30,8 +30,8 @@ RETIRED: Mapping[str, str] = MappingProxyType({
     "all_samples store": "line {line}: hawk.all_samples is gone: a store by key is hawk.scatter(y)[key] += v "
                          "(or = v), and a masked store keeps the old value where the mask is "
                          "false: y = m.where(mask, v, y)",
-    "axis='samples'": "x.{op}(axis='samples') is gone: the {op} over every lane is "
-                      "hawk.{op}(x), over some lane axes hawk.{op}(x, over=...)",
+    "axis='samples'": "x.{op}(axis='samples') is gone: the {op} over every sample is "
+                      "hawk.{op}(x), over some sample axes hawk.{op}(x, over=...)",
     "contract='or'": "{where}: contract='or' is gone: write hawk.scatter({name})[key] |= bits",
     "sink contribute": "{name!r}: write {name} = hawk.sum(v) (or hawk.max/min/mean)",
     "sink store": "{name!r}: write hawk.scatter({name})[key] += v (accumulate by key) or hawk.scatter({name})[key] = v "
@@ -43,12 +43,20 @@ RETIRED: Mapping[str, str] = MappingProxyType({
     "reduce comp=": "there is no companion plane; contract=\"compensated\" (the default) keeps the partial error inside "
                     "the reduction",
     "reverse returns=": "gradients are NumPy arrays on the host: convert one with hawk.to_numpy(gradient)",
+    "primitive": "hawk.primitive is gone: @hawk.function(name=..., jvp=..., vjp=...) takes the same rules",
+    "lane_position": "hawk.lane_position is gone: it is hawk.sample_position()",
+    "raw_device": "hawk.raw_device is gone: a body in your own text for each target is "
+                  "hawk.native(name, reads=..., returns=..., text={{target: body}})",
+    "RawBlock": "hawk.RawBlock is gone: a body in your own text for each target is "
+                "hawk.native(name, reads=..., returns=..., text={{target: body}})",
+    "Kind lanes=": "Kind({slug!r}): lanes= is now samples=: Kind(..., samples=IndexSet()) runs the samples the set lists",
+    "Kernel.lane_space": "Kernel.lane_space is now Kernel.sample_space",
     "graph target options": "a graph runs where its arrays live: place them with hawk.asarray(device=), or choose targets "
                             "and dispatch per kernel with hawk.deploy(targets=, dispatch=)",
 })
 
 #: the retired forms that were names of the package: asking the package for one of them raises its sentence.
-RETIRED_NAMES = ("Accum", "Reduce", "all_samples")
+RETIRED_NAMES = ("Accum", "Reduce", "all_samples", "primitive", "lane_position", "raw_device", "RawBlock")
 
 
 def refuse_retired(form: str, **names: object) -> NoReturn:

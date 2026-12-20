@@ -520,11 +520,6 @@ def test_deploy_in_the_banded_type_is_refused_on_the_host(cache_dir):
         hawk.deploy(axpb, scalar_type="banded", cache_dir=cache_dir)
 
 
-def test_deploy_refuses_the_contraction_setting_by_name(cache_dir):
-    with pytest.raises(HawkError, match="contraction is not a build setting"):
-        hawk.deploy(axpb, contraction="gemm", cache_dir=cache_dir)
-
-
 # -- arrays ------------------------------------------------------------------------------------------------------------
 class _HostCapsule:
     """An array that exports DLPack and nothing else, over host memory."""

@@ -230,7 +230,7 @@ class Tensor:
 
     Rank 1 and 2 are ``Vector[W]`` and ``Matrix[R, C]``. A value of rank 3 or more is built and
     computed in the body (elementwise operations, ``t[a, b, c]``, ``t[a, b, c] = e``) or shared by all
-    lanes as ``Param[Tensor[...]]``; as a per-lane plane it is declared as a ``Table`` with named axes.
+    samples as ``Param[Tensor[...]]``; as a per-sample plane it is declared as a ``Table`` with named axes.
     """
 
     def __class_getitem__(cls, extents: object) -> PayloadType:
@@ -286,9 +286,9 @@ class Plane:
         from ..errors import HawkError
 
         if self.form == "terminated":
-            from .value import FinishRefusal
+            from .value import _FinishRefusal
 
-            raise FinishRefusal(
+            raise _FinishRefusal(
                 "a `Terminated` plane the kernel did not declare is finished: "
                 "declare the mask as a parameter (`terminated: Terminated`) and "
                 "write `terminated = cond` on it"
@@ -388,7 +388,7 @@ class Grid:
 
 class Sorted:
     """``Sorted[Index]`` — a per-sample Index plane whose values never decrease
-    along the flat lane (segment ids): a promise the compiler may build on.
+    along the flat sample (segment ids): a promise the compiler may build on.
     Set ``HAWK_CHECK_SORTED`` to have each bind check it."""
 
     def __class_getitem__(cls, t: _ir.TensorType) -> Plane:
@@ -479,7 +479,7 @@ class _ParamPlane(Plane):
     ``p[j]``, ``p[i, j]``, ``p.at(...)`` or whole, from memory, never copied per lane."""
 
     def __getitem__(self, t: object) -> Plane:
-        """``Param[t]``: ``t`` as one value shared by all lanes.
+        """``Param[t]``: ``t`` as one value shared by all samples.
 
         :param t: ``Scalar``, ``Int32``, ``UInt32``, ``Vector[W]``, ``Matrix[R,C]`` or a
             ``Table`` with static named axes.
@@ -534,7 +534,7 @@ def _shared_table(plane: Plane) -> Plane:
         raise HawkError(
             "Param[Table[...]] takes named axes with static extents, "
             'Param[Table["row":R, "col":C]]; a plain Table is already one plane '
-            "shared by all lanes, with a runtime length"
+            "shared by all samples, with a runtime length"
         )
     return replace(plane, shared=tuple(extent for _label, extent in plane.axes))
 
@@ -573,7 +573,7 @@ def _axes(what: str, key: object) -> tuple:
     """``key`` as an ordered axis list ``((label, extent), …)``.
 
     Spelled ``Table["row":rows, "col":cols]`` via Python's slice syntax.
-    The last declared axis is innermost, so the axis the lane varies fastest
+    The last declared axis is innermost, so the axis the sample varies fastest
     over goes LAST. A ``Mutable``/``Table`` may leave its FIRST axis bare
     (``(label, None)``, a runtime extent)."""
     items = _items(key)

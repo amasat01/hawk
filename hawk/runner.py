@@ -73,7 +73,7 @@ class ActiveSet:
     set itself, so ``mask`` and ``positions`` are not given. For a plain launch, ``mask`` (a one-dimensional bool or
     ``uint8`` array, set = finished, read where it is every time :meth:`planes` is called) or ``positions`` (the entries of
     the map, in the order the launch runs them, each at most once) state the set, and :meth:`planes` returns the planes to
-    bind. A kernel emitted for groups of ``G`` lanes reads group indices: a mask is compacted by group, and ``positions``
+    bind. A kernel emitted for groups of ``G`` samples reads group indices: a mask is compacted by group, and ``positions``
     are group indices.
     """
 
@@ -121,7 +121,7 @@ class ActiveSet:
 
         The arrays are made on the first call; a later call writes the set again into the same arrays from the mask as it
         is then, so a plan bound earlier sees it. The map is as long as the samples (rounded up to whole groups) and the
-        count says how many lanes the launch runs.
+        count says how many samples the launch runs.
         """
         import numpy as np
 
@@ -174,8 +174,8 @@ class ActiveSet:
         return np.unique(live // group) if group > 1 else live
 
     def _capacity(self, group: int) -> int:
-        """The entries the map is made with: one per lane of the mask, rounded up to whole groups, because the launch's count
-        is in lanes and the library refuses a count above the map's length."""
+        """The entries the map is made with: one per sample of the mask, rounded up to whole groups, because the launch's count
+        is in samples and the library refuses a count above the map's length."""
         import numpy as np
 
         if self.mask is None:

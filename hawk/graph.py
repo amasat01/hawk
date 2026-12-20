@@ -17,6 +17,7 @@ the way out). Or by :meth:`Graph.builder`, which runs a function once and record
 
 from __future__ import annotations
 
+import weakref
 from dataclasses import dataclass, field
 from math import prod
 from types import MappingProxyType
@@ -209,9 +210,10 @@ _ACCESS_WORDS = MappingProxyType({1: "r", 2: "w", 3: "rw"})
 
 class HostTable:
     """A built graph's stages as plain data for a runtime of the caller's: ``handle`` is the address of the library's table, and
-    ``stale`` says that a later :meth:`~hawk.Graph.bind` made the graph give a newer one. It holds the graph alive."""
+    ``stale`` says that a later :meth:`~hawk.Graph.bind` made the graph give a newer one. It holds the graph alive, and while it
+    lives (stale or not: every table the graph handed out is the graph's memory) the graph refuses to close."""
 
-    __slots__ = ("_graph", "handle")
+    __slots__ = ("_graph", "handle", "__weakref__")
 
     def __init__(self, graph: GraphPipeline, handle: int):
         self._graph, self.handle = graph, handle
@@ -228,9 +230,10 @@ class HostTable:
 class DriverGraph:
     """A built device graph's own driver graph, to be added to another driver graph as a child node: ``handle`` is the driver's
     graph handle as an integer. It is borrowed, never freed by the caller, and valid while this object lives, which holds the
-    graph (and so its bound arrays) alive; the child node copies the graph, but its host nodes still refer to this one."""
+    graph (and so its bound arrays) alive and open: the graph refuses to close while it lives; the child node copies the graph,
+    but its host nodes still refer to this one."""
 
-    __slots__ = ("_graph", "handle")
+    __slots__ = ("_graph", "handle", "__weakref__")
 
     def __init__(self, graph: GraphPipeline, handle: int):
         self._graph, self.handle = graph, handle
@@ -287,6 +290,8 @@ class GraphPipeline:
         self._graph = None
         #: the arrays of other libraries the built graph reads or writes, which a replay is ordered behind
         self._producers: tuple = ()
+        #: the host tables and driver graphs handed out, held weakly so that dropping one is what lets the graph close
+        self._handed_out: weakref.WeakSet = weakref.WeakSet()
 
     def _share_planes(self, other: "GraphPipeline") -> None:
         """Bind this graph's planes through those of ``other``, which has launches: the two then name one plane per region of
@@ -643,16 +648,20 @@ class GraphPipeline:
         this graph, and so its bound arrays, alive. It is a snapshot: a new :meth:`bind` makes it ``stale``. The library refuses
         a graph that has no such table (a serial launch, a graph over a device), with its reason."""
         self._check_built("host_table")
-        return HostTable(self, through_door(self._door.graph_host_table, self._graph))
+        table = HostTable(self, through_door(self._door.graph_host_table, self._graph))
+        self._handed_out.add(table)
+        return table
 
     def driver_graph(self) -> DriverGraph:
         """The built graph of a device as the driver's own graph, for a runtime that nests it as a child of a graph it records
         itself. Only a graph that is one capture has one: a graph of a host, a run of a runner and a host step are refused by the
         library with its reason."""
         self._check_built("driver_graph")
-        return DriverGraph(
+        driver = DriverGraph(
             self, through_door(self._door.graph_driver_graph, self._graph)
         )
+        self._handed_out.add(driver)
+        return driver
 
     def to_mermaid(self) -> str:
         """The graph, built or not yet, as Mermaid ``flowchart TD`` text: a node per recorded node, an arrow per edge, drawn by kind."""
@@ -810,17 +819,43 @@ class GraphPipeline:
             through_door(self._door.sync)
 
     def close(self) -> None:
-        """Free the recorded graph at once; the bound plans stay the caller's. Closing twice is harmless."""
+        """Free the recorded graph at once; the bound plans stay the caller's. Closing twice is harmless. A host table or a
+        driver graph taken from this graph runs in its memory, so while one is alive the close is refused by name."""
         if self._graph is not None and self._graph.live:
+            self._refuse_while_handed_out()
             through_door(self._door.graph_free, self._graph)
+
+    def _refuse_while_handed_out(self) -> None:
+        """Refuse to free the graph while a host table or driver graph taken from it is alive, naming how many of each."""
+        alive = list(self._handed_out)
+        if not alive:
+            return
+        counts = [
+            (sum(isinstance(held, kind) for held in alive), word)
+            for kind, word in ((HostTable, "host table"), (DriverGraph, "driver graph"))
+        ]
+        named = " and ".join(
+            f"{n} {word}{'' if n == 1 else 's'}" for n, word in counts if n
+        )
+        one = len(alive) == 1
+        raise HawkError(
+            f"close: {named} taken from this graph {'is' if one else 'are'} still alive and {'runs' if one else 'run'} in "
+            f"the graph's memory; drop {'it' if one else 'them'} (del the last reference) before closing the graph"
+        )
 
     def __enter__(self) -> GraphPipeline:
         """The graph, closed when the ``with`` block is left."""
         return self
 
     def __exit__(self, exc_type, exc, tb) -> None:
-        """Close the graph; an exception raised in the block passes on."""
-        self.close()
+        """Close the graph; an exception raised in the block passes on. A close refused because a host table or driver graph
+        is still alive is raised, with the block's own exception, when there is one, as its cause."""
+        try:
+            self.close()
+        except HawkError as refusal:
+            if exc is None:
+                raise
+            raise refusal from exc
 
 
 def _edges_of(description: dict, names: list) -> tuple:

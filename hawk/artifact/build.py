@@ -102,7 +102,7 @@ def _reads_map(kind) -> bool:
     """Whether ``kind`` reads an index map: a thinning guard or a lane set."""
     return bool(
         getattr(getattr(kind, "guard", None), "active_set", False)
-        or getattr(kind, "lanes", None) is not None
+        or getattr(kind, "samples", None) is not None
     )
 
 
@@ -128,7 +128,7 @@ def reset(cache_dir=None) -> None:
 
 
 def _refuse_segmented_position(kernels, names) -> None:
-    """Refuse a kernel with a segmented dispatch that reads the launch slot: the units of a segmented kernel address their lanes through
+    """Refuse a kernel with a segmented dispatch that reads the launch slot: the units of a segmented kernel address their samples through
     the run's offsets."""
     for kernel, name in zip(kernels, names):
         reads_position = any(
@@ -138,7 +138,7 @@ def _refuse_segmented_position(kernels, names) -> None:
             d.strategy == "segmented" for d in _ir.dispatch_groups(kernel.walk)
         ):
             raise HawkError(
-                f"{name!r}: hawk.sample_position() is the launch slot, and a segmented unit addresses its lanes through the "
+                f"{name!r}: hawk.sample_position() is the launch slot, and a segmented unit addresses its samples through the "
                 "run's offsets; use sample_index() there"
             )
 
@@ -160,7 +160,9 @@ def _refuse_targets(name: str, targets) -> None:
 
 def _only_lanes(kind) -> bool:
     """Whether ``kind`` declares a lane set and nothing else: the kind of a derivative of a kernel over one."""
-    return kind.lanes is not None and kind == replace(DEFAULT_KIND, lanes=kind.lanes)
+    return kind.samples is not None and kind == replace(
+        DEFAULT_KIND, samples=kind.samples
+    )
 
 
 def resolve_kind(name: str, kernel_kind, explicit_kind):
@@ -173,7 +175,7 @@ def resolve_kind(name: str, kernel_kind, explicit_kind):
     if explicit_kind is None:
         return kernel_kind
     if _only_lanes(kernel_kind):
-        check_lane_set(name, kernel_kind.lanes, explicit_kind)
+        check_lane_set(name, kernel_kind.samples, explicit_kind)
     elif kernel_kind is not DEFAULT_KIND and explicit_kind != kernel_kind:
         raise HawkError(
             f"{name!r}: build() was given kind={explicit_kind!r} but the "
@@ -198,7 +200,7 @@ def _resolve_bundle_kind(names: list, kernels: list, explicit_kind):
     if explicit_kind is not None:
         for n, k in tagged:
             if _only_lanes(k):
-                check_lane_set(n, k.lanes, explicit_kind)
+                check_lane_set(n, k.samples, explicit_kind)
         conflicting = [
             (n, k) for n, k in tagged if k != explicit_kind and not _only_lanes(k)
         ]
@@ -213,7 +215,7 @@ def _resolve_bundle_kind(names: list, kernels: list, explicit_kind):
     whole = [k for _n, k in tagged if not _only_lanes(k)]
     distinct: list = []
     for _n, k in tagged:
-        if _only_lanes(k) and any(listed_lanes(w) == k.lanes for w in whole):
+        if _only_lanes(k) and any(listed_lanes(w) == k.samples for w in whole):
             continue
         if not any(k == d for d in distinct):
             distinct.append(k)
@@ -230,17 +232,19 @@ def _member_kind(kernel, kind, explicit: bool):
     """The kind one bundle member renders under: the bundle's, except that a
     member traced without a kind of its own skips the active-set index map
     from another member's guard unless ``kind=`` was given explicitly, and a
-    member that is a derivative of a kernel over the map lists its lanes."""
+    member that is a derivative of a kernel over the map lists its samples."""
     own = getattr(kernel, "kind", None) or DEFAULT_KIND
     guard = getattr(kind, "guard", None)
     if explicit or not _reads_map(kind):
         return kind
     if _only_lanes(own):
         # a derivative of a kernel over the map runs the map's lanes as a listed set: there is no mask to follow
-        return replace(kind, lanes=own.lanes, guard=replace(guard, active_set=False))
+        return replace(
+            kind, samples=own.samples, guard=replace(guard, active_set=False)
+        )
     if own is not DEFAULT_KIND:
         return kind
-    return replace(kind, lanes=None, guard=replace(guard, active_set=False))
+    return replace(kind, samples=None, guard=replace(guard, active_set=False))
 
 
 def _resolved_settings(
@@ -372,7 +376,7 @@ def writers_of(plan: dict, found: dict) -> dict:
 
 
 def _require_tools(machines: dict) -> None:
-    """Raise ``ToolchainAbsent`` for the first target whose machine says its tools are absent: a build needs them."""
+    """Raise ``ToolchainAbsentError`` for the first target whose machine says its tools are absent: a build needs them."""
     for target, machine in machines.items():
         backends.serving(target).require_tools(machine)
 
@@ -906,7 +910,7 @@ def _one_unit(name: str, answer: dict, does: str) -> dict:
         return written[0]
     stages = (stage for unit in answer["units"] for stage in unit["meta"]["stages"])
     if any(stage.get("team") is not None for stage in stages):
-        cause = "is worked by a team per lane, so it runs as several stages, one launch each"
+        cause = "is worked by a team per sample, so it runs as several stages, one launch each"
     else:
         cause = "reads a value reduced over samples, so it runs as several launches"
     raise HawkError(
@@ -1006,7 +1010,7 @@ def emit_source(
     The host text is the one a build publishes with the exports block in it (a build states that block once, in the text of its
     set), so it is a whole translation unit a consumer can build alone. Its description states no derivative tag: a source text
     alone publishes no unit a primal could be named in. Refuses what :func:`build_bundle` refuses otherwise; a machine with
-    no tools raises ``ToolchainAbsent`` only for a build."""
+    no tools raises ``ToolchainAbsentError`` only for a build."""
     name = name or kernel.name
     ids = _target_ids(targets)
     job, (answer,) = _lowered_units(

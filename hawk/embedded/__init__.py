@@ -1,8 +1,8 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-"""The embedded C target: a kernel as freestanding C source, header and report, written by the backend that serves the ``c``
-target. This module only asks for the build and names the files that come back; it knows nothing of how the text is written."""
+"""The embedded C target: a kernel as freestanding C source, header and report, written by the backend that serves the
+``embedded-c`` target. This module only asks for the build and names the files that come back; it knows nothing of how the text is written."""
 
 from __future__ import annotations
 

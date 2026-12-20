@@ -101,7 +101,7 @@ print(bar_v)
 `energy = 0.5 |v|^2`, so `d(energy)/dv = v` exactly — the printed gradient above *is* the input `v`. Output above
 is the notebook's own: [`docs/content/tutorials/04_gradients_backward.ipynb`](https://github.com/amasat01/hawk/blob/main/docs/content/tutorials/04_gradients_backward.ipynb). `hawk.diff.jvp` derives the forward-mode (tangent) twin the same way.
 
-**[Five-minute quickstart](https://amasat01.github.io/hawk/content/quickstart.html)** · install: `pip install raptor-hawk matplotlib` (CPU route, no extras), or `pip install "raptor-hawk[cuda,cuda12]"` for the GPU route
+**[Five-minute quickstart](https://amasat01.github.io/hawk/content/quickstart.html)** · install: `pip install raptor-hawk matplotlib` (CPU route, no extras), or `pip install "raptor-hawk[cuda12]"` (or `[cuda13]`) for the GPU route
 
 ## Writing kernels
 
@@ -218,7 +218,7 @@ Free-threaded CPython (3.14t/3.15t) is supported: the compiled backend libraries
 
 ```bash
 pip install raptor-hawk matplotlib          # CPU: no GPU, driver or CUDA packages (matplotlib is for the tutorials' plots)
-pip install "raptor-hawk[cuda,cuda12]"    # GPU: hawk compiles and runs; [cuda,cuda13] for CUDA 13
+pip install "raptor-hawk[cuda12]"           # GPU: hawk compiles and runs; [cuda13] for CUDA 13
 ```
 
 hawk is the only Python package: the compiled backend libraries (`raptor-backend`, `raptor-backend-cpu`, and `raptor-backend-cuda` with the `cuda12` or `cuda13` extra) come

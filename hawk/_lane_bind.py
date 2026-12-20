@@ -35,7 +35,7 @@ def lane_axes(sidecar: dict) -> list | None:
 
 
 def gather_columns(sidecar: dict, name: str, n: int):
-    """The column count the compact Matrix plane ``name`` must have at ``n`` lanes
+    """The column count the compact Matrix plane ``name`` must have at ``n`` samples
     (the product of the extents of the axes it varies along, a runtime one being
     ``n`` over the static ones); ``None`` when the sidecar records no pattern."""
     kept = (sidecar.get("gather_mats") or {}).get(name)
@@ -57,7 +57,7 @@ def spelling(axes) -> str:
 
 
 def free_labels(sidecar: dict) -> set:
-    """The labels of the sinks' runtime axes that no lane axis shares: each is its
+    """The labels of the sinks' runtime axes that no sample axis shares: each is its
     own extent, given as ``<label>=N`` or by the plane passed."""
     lane = {a for a, _e in lane_axes(sidecar) or ()}
     return {
@@ -70,7 +70,7 @@ def free_labels(sidecar: dict) -> set:
 
 def stated_extents(sidecar: dict, arrays: dict) -> dict:
     """The runtime extents the caller stated by label in ``arrays``: the first axis of a ``Grid`` and the free labels of the
-    sinks' runtime axes. A bound plan keeps them, since a call consumes the first-axis label and later reads the lane count
+    sinks' runtime axes. A bound plan keeps them, since a call consumes the first-axis label and later reads the sample count
     from it."""
     axes = lane_axes(sidecar)
     labels = set(free_labels(sidecar))
@@ -82,11 +82,11 @@ def stated_extents(sidecar: dict, arrays: dict) -> dict:
 def output_shape(
     sidecar: dict, name: str, width: int, n: int, extents: dict | None = None
 ) -> tuple:
-    """The shape to allocate for the output plane ``name`` of ``n`` lanes and
-    per-lane ``width``: lane-shaped for a ``Grid`` kernel (``(width, *lane
+    """The shape to allocate for the output plane ``name`` of ``n`` samples and
+    per-sample ``width``: sample-shaped for a ``Grid`` kernel (``(width, *sample
     shape)``, the component axis only when ``width > 1``), the named-axis
     ``(*payload, *axes)`` for a sink declared with axes (a reduction's output:
-    the payload, then the kept lane axes; a runtime axis no lane axis shares
+    the payload, then the kept sample axes; a runtime axis no sample axis shares
     takes its extent from ``extents[label]``), else the flat ``(width, n)`` / ``(n,)``."""
     declared = (sidecar.get("plane_axes") or {}).get(name)
     axes = lane_axes(sidecar)
@@ -116,7 +116,7 @@ def output_shape(
 
 
 def check_total(sidecar: dict, n: int) -> None:
-    """Refuse a flat lane count ``n`` that is not a whole number of rows of a
+    """Refuse a flat sample count ``n`` that is not a whole number of rows of a
     ``Grid``'s static axes."""
     axes = lane_axes(sidecar)
     if axes is None:
@@ -124,7 +124,7 @@ def check_total(sidecar: dict, n: int) -> None:
     row = prod(e for _a, e in axes[1:])
     if n % row if axes[0][1] is None else n != row * axes[0][1]:
         raise HawkError(
-            f"hawk.runtime.run: {n} lanes do not fit {spelling(axes)} "
+            f"hawk.runtime.run: {n} samples do not fit {spelling(axes)} "
             + (
                 f"(a whole number of rows of {row})"
                 if axes[0][1] is None
@@ -156,13 +156,13 @@ def index_width(
     wide = extent > _NARROW_EXTENT
     if wide and scalar_type == "float32":
         raise HawkError(
-            f"an index set over {extent} lanes needs 64-bit lane ids, which a float32 "
+            f"an index set over {extent} samples needs 64-bit sample ids, which a float32 "
             "kernel cannot hold (a pair kernel's ids are exact only in the 32-bit index range): "
             "build the float64 unit"
         )
     if wide and forced == 32:
         raise HawkError(
-            f"IndexSet(width=32) cannot address {extent} lanes (more than "
+            f"IndexSet(width=32) cannot address {extent} samples (more than "
             f"{_NARROW_EXTENT}); use width=64 or leave it 'auto'"
         )
     bits = 64 if wide or forced == 64 else 32
@@ -203,7 +203,7 @@ def check_index_set(sidecar: dict, arrays: dict, extent: int | None) -> None:
         if extent is not None and held > extent:
             raise HawkError(
                 f"{where}: {spec['count']} is {held}, but the kernel is bound at {extent} "
-                "lanes; a count above the bound lane count needs a rebind"
+                "lanes; a count above the bound sample count needs a rebind"
             )
         return
     mv, held = memoryview(lanes), int(memoryview(live).cast("B").cast("I")[0])
@@ -233,23 +233,23 @@ def check_index_set(sidecar: dict, arrays: dict, extent: int | None) -> None:
         if lane < 0 or (extent is not None and lane >= extent):
             raise HawkError(
                 f"{where}: active_map[{position}] = {lane} is outside the "
-                f"dense lanes [0, {extent})"
+                f"dense samples [0, {extent})"
             )
         if lane in first:
             raise HawkError(
                 f"{where}: active_map[{position}] = {lane} repeats "
-                f"active_map[{first[lane]}]; each lane may be listed once"
+                f"active_map[{first[lane]}]; each sample may be listed once"
             )
         first[lane] = position
 
 
 def _has_axes_of_its_own(sidecar: dict, name: str) -> bool:
-    """Whether the plane ``name`` holds a value of rank two or more, whose leading axes are not lanes."""
+    """Whether the plane ``name`` holds a value of rank two or more, whose leading axes are not samples."""
     return len((sidecar.get("slot_shapes") or {}).get(name, ())) >= 2
 
 
 def _flat_extent(sidecar: dict, arg_spec, arrays: dict, per_sample_roles) -> int | None:
-    """The lane count a flat kernel's per-sample planes agree on, when one is bound."""
+    """The sample count a flat kernel's per-sample planes agree on, when one is bound."""
     for role, name in arg_spec:
         if (
             role in per_sample_roles
@@ -387,12 +387,12 @@ def _bind_grid(
             )
         if not mv.c_contiguous:
             raise HawkError(
-                f"{where}: lane-shaped argument {name!r} (shape {got}) must be C-contiguous "
+                f"{where}: sample-shaped argument {name!r} (shape {got}) must be C-contiguous "
                 f"to bind without a copy — pass np.ascontiguousarray({name})"
             )
         if seen is not None and dims != seen:
             raise HawkError(
-                f"{where}: lane-shaped arguments disagree on the lane shape: "
+                f"{where}: sample-shaped arguments disagree on the sample shape: "
                 f"{seen} vs {dims} ({name!r})"
             )
         seen = dims
@@ -402,8 +402,8 @@ def _bind_grid(
         want = extent * prod(static)
         if total is not None and total != want:
             raise HawkError(
-                f"{where}: {first}={extent} gives {want} lanes, but the "
-                f"lane-shaped planes bound hold {total}"
+                f"{where}: {first}={extent} gives {want} samples, but the "
+                f"sample-shaped planes bound hold {total}"
             )
         total = want
     elif total is None and not runtime:
@@ -414,6 +414,6 @@ def _bind_grid(
         raise HawkError(
             f"{where} has a runtime first axis {first!r} and this launch binds no "
             f"per-sample plane to read it from; pass {first}=<extent of {first!r}> "
-            "(a Table's or buffer's length is never the lane count)"
+            "(a Table's or buffer's length is never the sample count)"
         )
     return out, total

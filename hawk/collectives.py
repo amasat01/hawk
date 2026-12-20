@@ -122,7 +122,7 @@ def _call(node: Collective) -> None:
 
 
 def _word(dtype: tuple) -> str:
-    """The sidecar word of the DLPack ``(code, bits, lanes)`` dtype."""
+    """The sidecar word of the DLPack ``(code, bits, samples)`` dtype."""
     code, bits = dtype[0], dtype[1]
     return "bool" if code == 6 else f"{_KIND_WORDS[code]}{bits}"
 
@@ -158,9 +158,9 @@ def reduce(
     ``contract`` is how a sum is added: ``"compensated"`` (the default) or ``"fixed"``. Returns the result plane, which
     ``out=`` replaces by the caller's.
 
-    ``with_index=True`` (``"min"`` and ``"max"`` only) returns ``(value, where)``: ``where`` is an int32 plane with the lane of
-    each column's winner. A tie goes to the lowest lane, a NaN never wins, and a column of nothing but NaN has the value NaN and
-    the lane ``n`` (no lane). Typing is the runtime's, and its reason for a refusal is shown as given.
+    ``with_index=True`` (``"min"`` and ``"max"`` only) returns ``(value, where)``: ``where`` is an int32 plane with the sample of
+    each column's winner. A tie goes to the lowest sample, a NaN never wins, and a column of nothing but NaN has the value NaN and
+    the sample ``n`` (no sample). Typing is the runtime's, and its reason for a refusal is shown as given.
 
     ``policy=`` and ``comp=`` of an earlier release are refused by name: see ``contract``."""
     refuse_moved_keywords(
@@ -211,7 +211,7 @@ def scan(p: Any, op: str, exclusive: bool = False, out: Any = None) -> Any:
 
 def _scan_with_winners(p: Any, op: str, exclusive: bool = False) -> tuple:
     """``(values, where)``: the running ``"min"`` or ``"max"`` of ``p`` as :func:`scan` gives it, and the int32 plane the runtime
-    writes beside it with the lane of each prefix's winner (the lowest lane among equals; the extent of ``p`` for a prefix with
+    writes beside it with the sample of each prefix's winner (the lowest sample among equals; the extent of ``p`` for a prefix with
     none). The derivative of a recorded program asks for it; it is not a public form."""
     return _scan(p, op, exclusive, None, with_winners=True)
 
@@ -251,8 +251,8 @@ def _scan(p: Any, op: str, exclusive: bool, out: Any, with_winners: bool) -> Any
 
 
 def compact(keep: Any, out: tuple | None = None) -> tuple:
-    """The lanes of the bool plane ``keep`` that are set: returns ``(kept, count)``, where ``kept[:count]`` holds their indices in
-    lane order and ``count`` is a one-element uint32 plane with their number.
+    """The samples of the bool plane ``keep`` that are set: returns ``(kept, count)``, where ``kept[:count]`` holds their indices in
+    sample order and ``count`` is a one-element uint32 plane with their number.
 
     ``kept`` has the shape of ``keep`` (int32) and its entries from ``count`` on are not written; ``count`` can be the condition
     of an ``if`` in a graph builder, or a loop limit. ``out=(kept, count)`` passes the caller's planes instead. The same result on
@@ -273,11 +273,11 @@ def compact(keep: Any, out: tuple | None = None) -> tuple:
 
 
 def sort(keys: Any, bound: int, out: tuple | None = None) -> tuple:
-    """The stable sort of the lanes of the integer plane ``keys`` (one axis, every key in ``[0, bound)``): returns
-    ``(order, starts)``, where ``order[j]`` is the lane that lands at sorted place ``j`` and ``starts[k]`` is the first sorted
-    place of key ``k``, with ``starts[bound]`` the lane count.
+    """The stable sort of the samples of the integer plane ``keys`` (one axis, every key in ``[0, bound)``): returns
+    ``(order, starts)``, where ``order[j]`` is the sample that lands at sorted place ``j`` and ``starts[k]`` is the first sorted
+    place of key ``k``, with ``starts[bound]`` the sample count.
 
-    Lanes of equal key keep their lane order. ``order`` is an int32 plane the shape of ``keys`` and ``starts`` an int32 plane of
+    Samples of equal key keep their sample order. ``order`` is an int32 plane the shape of ``keys`` and ``starts`` an int32 plane of
     ``bound + 1`` entries; ``out=(order, starts)`` passes the caller's planes instead. The same result on every run. A key outside
     ``[0, bound)`` fails the call, or the replay in a graph builder, with the number of such keys. Typing (an integer plane, one
     axis, a bound of 1 or more) is the runtime's, and its reason for a refusal is shown as given."""
@@ -303,11 +303,11 @@ def sort(keys: Any, bound: int, out: tuple | None = None) -> tuple:
 def reorder(planes: Any, order: Any) -> None:
     """Permute the planes in place by ``order``: afterwards ``p[j]`` holds what ``p[order[j]]`` held, for every plane ``p``.
 
-    ``planes`` is a list of arrays of one lane extent (their last axis; a plane of a vector value moves every row by the same
+    ``planes`` is a list of arrays of one sample extent (their last axis; a plane of a vector value moves every row by the same
     order) and ``order`` an int32 or uint32 plane of that extent, such as the one ``hawk.sort`` returns, so
     ``order, starts = hawk.sort(keys, bound=K)`` then ``hawk.reorder([pos, vel], order)`` sorts both by key. Every entry of
     ``order`` must lie in ``[0, n)``: the call, or in a graph builder the replay, fails naming how many do not and moves
-    nothing. A repeated entry is not detected and leaves a lane twice. The same bytes on every run and at any thread count.
+    nothing. A repeated entry is not detected and leaves a sample twice. The same bytes on every run and at any thread count.
     Typing is the runtime's, and its reason for a refusal is shown as given."""
     members = tuple(planes)
     if not members:

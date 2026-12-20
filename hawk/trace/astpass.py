@@ -1896,7 +1896,7 @@ def _check_view_store(
     st: ast.stmt, filename: str, in_branch: bool, in_loop: bool
 ) -> None:
     """The static refusals of one store through ``hawk.scatter(y)[...]``, and of
-    a reduction over lane axes inside a branch or a ``for``."""
+    a reduction over sample axes inside a branch or a ``for``."""
     if in_branch or in_loop:
         for expr in _expressions(st):
             for n in ast.walk(expr):
@@ -1910,7 +1910,7 @@ def _check_view_store(
                     raise _err(
                         n,
                         filename,
-                        f"hawk.{n.func.attr}(...) reduces over the lanes, a "
+                        f"hawk.{n.func.attr}(...) reduces over the samples, a "
                         "collective every lane reaches: it may not sit inside a "
                         "branch or a `for`; reduce at the top level and fold the "
                         "condition into where=",
@@ -1920,7 +1920,7 @@ def _check_view_store(
             raise _err(
                 st,
                 filename,
-                "hawk.append(out, value=v, when=cond) may not sit inside a branch: the lane that asks "
+                "hawk.append(out, value=v, when=cond) may not sit inside a branch: the sample that asks "
                 "is the one whose `when` is true; write the condition as when=",
             )
         return
@@ -1929,7 +1929,7 @@ def _check_view_store(
             raise _err(
                 st,
                 filename,
-                "hawk.append(out, value=v, when=cond) may not sit inside a branch: the lane that asks "
+                "hawk.append(out, value=v, when=cond) may not sit inside a branch: the sample that asks "
                 "is the one whose `when` is true; write the condition as when=",
             )
         return

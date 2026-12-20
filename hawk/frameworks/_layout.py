@@ -13,7 +13,7 @@ refused. ``"component"`` and ``"sample"`` state it and nothing is read. A plane 
 width 1, shape ``(N,)``, has one layout and settles none, but its length states
 ``N``: an array that fits both layouts only for another ``N`` fits neither.
 
-A refusal of the shapes or the layout of a call is a :class:`ShapeRefusal` on every
+A refusal of the shapes or the layout of a call is a :class:`ShapeError` on every
 bridge: a ``HawkError`` that is also a ``ValueError``.
 
 A warning is raised through the :mod:`warnings` module with the caller's location; a
@@ -31,7 +31,7 @@ __all__ = [
     "LAYOUTS",
     "CallLayout",
     "LayoutWarning",
-    "ShapeRefusal",
+    "ShapeError",
     "is_vector",
     "sample_shape",
     "scalar_plane",
@@ -51,7 +51,7 @@ class LayoutWarning(UserWarning):
     an error."""
 
 
-class ShapeRefusal(HawkError, ValueError):
+class ShapeError(HawkError, ValueError):
     """A call whose arrays' shapes or layout fit no reading: a ``HawkError`` that a
     caller of a bridge may also catch as the ``ValueError`` a shape check raises."""
 
@@ -151,7 +151,7 @@ class CallLayout:
         other = "sample" if layout == "component" else "component"
         wrong = sorted(name for name, kind in given.items() if kind == other)
         if wrong:
-            raise ShapeRefusal(
+            raise ShapeError(
                 f"{self.who}: {kernel!r}: out[{wrong[0]!r}] has shape "
                 f"{tuple(outs[wrong[0]])}, {other}-major, in a call read as "
                 f"{layout}-major; pass every array in one layout"
@@ -181,7 +181,7 @@ class CallLayout:
                     f"{n!r} {tuple(shapes[n])} is {k}-major"
                     for n, k in sorted(settled.items())
                 )
-                raise ShapeRefusal(
+                raise ShapeError(
                     f"{self.who}: {kernel!r}: the arrays of a call share one layout, "
                     f"but {listed}; reorder them, or state layout="
                 )
@@ -192,7 +192,7 @@ class CallLayout:
             for name, kind in found.items():
                 if kind == "both":
                     shape = tuple(shapes[name])
-                    raise ShapeRefusal(
+                    raise ShapeError(
                         f"{self.who}: {kernel!r}: {name!r} has shape {shape}, which "
                         f"reads both as component-major ({sig.width(name)}, N) and as "
                         'sample-major (N, width); state layout="component" or '

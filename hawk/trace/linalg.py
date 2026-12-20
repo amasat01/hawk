@@ -1,7 +1,7 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-"""The authoring surface of per-lane linear algebra, as ``hawk.math`` names it.
+"""The authoring surface of per-sample linear algebra, as ``hawk.math`` names it.
 
 Each name is a composition of the linear-algebra IR kinds (one
 factorisation node, its consumers and its projections) and of the matrix ops, so
@@ -234,7 +234,7 @@ def lstsq(j: Any, r: Any) -> tuple[Value, Value]:
 
     Tracing records the MATH only: one ``lstsq`` node and its ``lstsq_info``. How it is solved is the backend's lowering
     (:mod:`raptor.wings.base.lstsq`): the normal equations up to the target wing's ``linalg.max_dim`` unknowns, above it Householder
-    QR on a team of threads per lane, which does not square the conditioning (``info`` is then the first column whose ``R``
+    QR on a team of threads per sample, which does not square the conditioning (``info`` is then the first column whose ``R``
     diagonal is exactly zero)."""
     jn, rn = node_of(j), node_of(r)
     return Value(_ir.make("lstsq", (jn, rn))), Value(_ir.make("lstsq_info", (jn,)))

@@ -400,7 +400,7 @@ def segmented_units(kernel):
     return seg, tuple(f"{seg.name}__k{j}" for j in range(BRANCHES))
 
 
-LANE_SET = Kind("wide_lane_set", lanes=IndexSet(width=32))
+LANE_SET = Kind("wide_lane_set", samples=IndexSet(width=32))
 
 
 def _live_offsets(seg, perm, kinds, k: int):

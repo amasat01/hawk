@@ -21,7 +21,7 @@ from .value import INDEX, Value, index_node, n_samples, sample_index, widened
 
 
 def _stride_constant(stride: int, label: str) -> Any:
-    """The ``RoleConst`` of the lane stride the axis ``label`` declares, made in the traced body's context."""
+    """The ``RoleConst`` of the sample stride the axis ``label`` declares, made in the traced body's context."""
     return _ir.make_node(
         "RoleConst",
         INDEX,
@@ -31,7 +31,7 @@ def _stride_constant(stride: int, label: str) -> Any:
     )
 
 
-def lane_space(planes: dict) -> tuple:
+def sample_space(planes: dict) -> tuple:
     """``((label|None, extent|None), ...)``: the launch shape ``planes`` declare,
     one unlabelled runtime axis for a kernel that declares none."""
     return next(
@@ -40,7 +40,7 @@ def lane_space(planes: dict) -> tuple:
 
 
 def _strides(axes: tuple) -> list:
-    """Each axis' stride in lanes: the product of the extents after it."""
+    """Each axis' stride in samples: the product of the extents after it."""
     out, stride = [], 1
     for _label, extent in reversed(axes):
         out.append(stride)
@@ -49,8 +49,8 @@ def _strides(axes: tuple) -> list:
 
 
 def check_group(name: str, group: object, planes: dict) -> int:
-    """``group`` (a lane count, or the label of an axis) as a lane count."""
-    axes = lane_space(planes)
+    """``group`` (a sample count, or the label of an axis) as a sample count."""
+    axes = sample_space(planes)
     if isinstance(group, str):
         labels = [label for label, _ in axes]
         if group not in labels:
@@ -66,7 +66,7 @@ def check_group(name: str, group: object, planes: dict) -> int:
         if any(extent is None for _label, extent in tail):
             raise HawkError(
                 f"kernel {name!r}: group={group!r} includes the runtime axis "
-                f"{axes[0][0]!r}, so its lane count is not known when the kernel is "
+                f"{axes[0][0]!r}, so its sample count is not known when the kernel is "
                 "built; name a later axis or give a number"
             )
         count = 1
@@ -75,7 +75,7 @@ def check_group(name: str, group: object, planes: dict) -> int:
         return count
     if isinstance(group, bool) or not isinstance(group, int) or group < 1:
         raise HawkError(
-            f"kernel {name!r}: group= is a lane count (an int >= 1) or an axis label; "
+            f"kernel {name!r}: group= is a sample count (an int >= 1) or an axis label; "
             f"got {group!r}"
         )
     return group
@@ -87,7 +87,7 @@ class _NoAxis(HawkError, AttributeError):
 
 
 class LaneAxes:
-    """The value of a ``Grid[...]`` parameter: this lane's coordinates, or those of the flat lane index ``flat`` when
+    """The value of a ``Grid[...]`` parameter: this lane's coordinates, or those of the flat sample index ``flat`` when
     one is given."""
 
     __slots__ = ("_axes", "_flat", "_values")
@@ -108,7 +108,7 @@ class LaneAxes:
         return Value(_stride_constant(_strides(self._axes)[i], self._axes[i][0]))
 
     def _quotient(self, i: int) -> Value:
-        """``lane / stride_i`` (the lane itself for the last axis)."""
+        """``lane / stride_i`` (the sample itself for the last axis)."""
         if i == len(self._axes) - 1:
             return self._lane()
         return self._lane() / self._divisor(i)
@@ -131,7 +131,7 @@ class LaneAxes:
     def __getitem__(self, k: object) -> Value:
         if isinstance(k, bool) or not isinstance(k, int):
             raise HawkError(
-                f"lane[k] takes an int position (0 is the slowest axis, -1 the "
+                f"sample[k] takes an int position (0 is the slowest axis, -1 the "
                 f"fastest), got {k!r}; an axis by name is lane.<label> {self.labels}"
             )
         n = len(self._axes)
@@ -155,7 +155,7 @@ _trace = threading.local()
 @contextmanager
 def trace_context(context):
     """While a body is traced, ``context`` is the context every node the tracer makes from nothing (a literal, a
-    leaf, a lane constant) is made in."""
+    leaf, a sample constant) is made in."""
     before = getattr(_trace, "context", None)
     _trace.context = context
     try:
@@ -181,7 +181,7 @@ def tracing(axes: tuple, name: str | None = None, index: str = "i32"):
     """While a body is traced, ``axes`` is the Grid ``u.at(...)`` names its axes by, ``name`` the kernel and ``index``
     the dtype of its sample index and index literals (:func:`index_dtype`).
 
-    Yields ``{plane name: its leaf stating the Grid's axes}`` for the per-lane inputs read at another lane by axis, for
+    Yields ``{plane name: its leaf stating the Grid's axes}`` for the per-sample inputs read at another sample by axis, for
     :func:`placed_on_axes`."""
     before = (
         getattr(_trace, "axes", ((None, None),)),
@@ -224,15 +224,15 @@ def _plane_leaf(value: Value) -> tuple:
         and node.field_text("kind") != "prior_read"
     ):
         raise HawkError(
-            "at() reads an input plane at another lane; a value computed in this "
-            "launch has no other lane's value here — only a plane that existed before "
-            "the launch can be read at another lane (stage it, or pass it as an input)"
+            "at() reads an input plane at another sample; a value computed in this "
+            "launch has no other sample's value here — only a plane that existed before "
+            "the launch can be read at another sample (stage it, or pass it as an input)"
         )
     return node, narrow
 
 
 def _on_axes(leaf: Any) -> Any:
-    """The leaf of the input plane ``leaf``, stating the Grid's axes (one value per lane, lanes in Grid order). One
+    """The leaf of the input plane ``leaf``, stating the Grid's axes (one value per sample, samples in Grid order). One
     leaf per plane and trace, so that every read of the plane is over the same node."""
     name, reads = leaf.field_text("name"), _trace.reads
     if name not in reads:
@@ -258,12 +258,12 @@ def read_at(value: Value, positional: tuple, named: dict, edge: str = "clamp") -
     name, axes = leaf.field_text("name"), _trace.axes
     if named and positional:
         raise HawkError(
-            f"{name!r}: at() takes a flat lane index OR every Grid axis by name, never both"
+            f"{name!r}: at() takes a flat sample index OR every Grid axis by name, never both"
         )
     if not named:
         if len(positional) != 1:
             raise HawkError(
-                f"{name!r}: at() takes ONE flat lane index, got {len(positional)}"
+                f"{name!r}: at() takes ONE flat sample index, got {len(positional)}"
                 + (
                     f"; by axis: at({', '.join(f'{a}=…' for a, _ in axes)})"
                     if axes[0][0] is not None
@@ -298,7 +298,7 @@ def read_at(value: Value, positional: tuple, named: dict, edge: str = "clamp") -
 
 
 def near(value: Value, offsets: dict, edge: str = "clamp") -> Value:
-    """``u.near(<axis>=<offset>, ...)``: the per-lane input ``value`` read at this lane's coordinates moved by the integer
+    """``u.near(<axis>=<offset>, ...)``: the per-sample input ``value`` read at this lane's coordinates moved by the integer
     ``offsets`` on the named axes (an axis not named keeps this lane's coordinate), under the ``edge`` rule."""
     axes = _trace.axes
     labels = [label for label, _ in axes]
@@ -326,7 +326,7 @@ def near(value: Value, offsets: dict, edge: str = "clamp") -> Value:
 
 
 def _unfolded(flat: Value, edge: str, axes: tuple) -> list:
-    """The coordinates, one node per axis, of the flat lane index ``flat`` read under ``edge``: a ``clamp`` or ``wrap``
+    """The coordinates, one node per axis, of the flat sample index ``flat`` read under ``edge``: a ``clamp`` or ``wrap``
     index is first brought into the launch; under ``zero`` an index outside it has a coordinate outside its axis."""
     from ..math import where  # a local import: hawk.math imports this module's package
 
@@ -340,7 +340,7 @@ def _unfolded(flat: Value, edge: str, axes: tuple) -> list:
 
 
 def placed_on_axes(sinks: tuple, by_axes: dict, axes: tuple) -> tuple:
-    """``sinks`` with every other read of the planes ``by_axes`` (read at another lane by Grid axis; see :func:`tracing`)
+    """``sinks`` with every other read of the planes ``by_axes`` (read at another sample by Grid axis; see :func:`tracing`)
     made over the plane that states the Grid's ``axes``: one slot is one plane, so all its reads state the same axes.
     Its flat reads become reads at the coordinates of the flat index, and this lane's own cell the read at this lane's
     coordinates."""

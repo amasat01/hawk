@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 import hawk
-from hawk.frameworks._kernel_planes import ModeError, Signature, call_mode, promote
+from hawk.frameworks._kernel_planes import FloatModeError, Signature, call_mode, promote
 
 import _deployable as dep
 
@@ -121,7 +121,8 @@ def test_the_float_mode_is_the_dtype_of_the_floating_planes(dtype):
 def test_a_mixed_call_is_refused_naming_the_plane_and_both_dtypes():
     planes = [("x", np.dtype(np.float32)), ("a", np.dtype(np.float64))]
     with pytest.raises(
-        ModeError, match=r"k: mixed floating dtypes .*plane 'a' is float64.*float32"
+        FloatModeError,
+        match=r"k: mixed floating dtypes .*plane 'a' is float64.*float32",
     ):
         call_mode("k", planes)
 
@@ -132,9 +133,11 @@ def test_a_mixed_call_runs_the_wider_build_when_promotion_is_asked():
 
 
 def test_a_plane_that_is_no_float_and_a_call_without_one_are_refused():
-    with pytest.raises(ModeError, match="plane 'n' is int32, which is not supported"):
+    with pytest.raises(
+        FloatModeError, match="plane 'n' is int32, which is not supported"
+    ):
         call_mode("k", [("n", np.dtype(np.int32))])
-    with pytest.raises(ModeError, match="no floating plane bound"):
+    with pytest.raises(FloatModeError, match="no floating plane bound"):
         call_mode("k", [])
 
 
@@ -167,3 +170,14 @@ def test_a_promoted_param_runs_from_its_cell_to_the_value_of_the_formula(mode):
     got = hawk.deploy(promote(dep.axpb), scalar_type=mode)(x=x, a=a, b=b)
     bound = 2 * np.finfo(dtype).eps * (np.abs(a * x) + np.abs(b))
     assert np.all(np.abs(got - (a * x + b)) <= bound)
+
+
+@pytest.mark.parametrize(
+    "dtypes",
+    [[("n", np.dtype(np.int32))], []],
+    ids=["no-float-plane-dtype", "no-floating-plane"],
+)
+def test_a_bridge_call_with_no_float_build_is_caught_as_a_hawk_error(dtypes):
+    """The jax, torch and warp bridges read a call's float mode with ``promote=True``; what they raise is a ``HawkError``."""
+    with pytest.raises(hawk.HawkError):
+        call_mode("k", dtypes, promote=True)

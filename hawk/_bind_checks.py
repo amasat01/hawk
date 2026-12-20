@@ -312,7 +312,7 @@ def narrow_index(names, arrays: dict, kernel: str = "") -> dict:
 
 def _check_sorted(name: str, value, n_samples: int, errors: list) -> None:
     """Under ``HAWK_CHECK_SORTED``: a ``Sorted[Index]`` input must not decrease
-    along the first ``n_samples`` lanes."""
+    along the first ``n_samples`` samples."""
     try:
         mv = memoryview(value)
         flat = mv.cast("B").cast(mv.format).tolist()[:n_samples]
@@ -406,9 +406,9 @@ def _check_axes_arg(
 def _check_compact_arg(
     sidecar: dict, name: str, value, n_samples: int, errors: list
 ) -> None:
-    """A Matrix the kernel reads only at lane indices (a broadcast input) is bound
+    """A Matrix the kernel reads only at sample indices (a broadcast input) is bound
     compact, ``(rows*cols, columns)``: its columns are the extents of the axes it
-    varies along, so a lane can never index past the plane or into another's matrix."""
+    varies along, so a sample can never index past the plane or into another's matrix."""
     from ._lane_bind import gather_columns
 
     try:
@@ -424,7 +424,7 @@ def _check_compact_arg(
     ):
         want = f"({rows}, {cols if cols is not None else 'columns'})"
         errors.append(
-            f"argument {name!r}: is read at lane indices only, so it is bound compact "
+            f"argument {name!r}: is read at sample indices only, so it is bound compact "
             f"as {want} at n_samples={n_samples}, got shape {got}"
         )
 

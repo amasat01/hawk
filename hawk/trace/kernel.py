@@ -26,10 +26,11 @@ import threading
 import types as types_module
 import typing
 from collections.abc import Callable
-from typing import Any
+from typing import Any, NoReturn
 
 from .. import _integers, _ir
 from ..errors import HawkError
+from ..retired import refuse_retired
 from . import astpass, helpers, reduce
 from .decl import (
     Plane,
@@ -45,7 +46,7 @@ from .lane_axes import (
     LaneAxes,
     check_group,
     current_context,
-    lane_space,
+    sample_space,
     placed_on_axes,
     trace_context,
     tracing,
@@ -54,7 +55,7 @@ from .value import (
     INDEX,
     INDEX32,
     INT32,
-    FinishRefusal,
+    _FinishRefusal,
     MutableRef,
     RowsView,
     SharedValue,
@@ -92,7 +93,7 @@ class Kernel:
         "jump",
         "index_width",
         "returns",
-        "lane_space",
+        "sample_space",
         "group",
         "members",
         "gradients",
@@ -127,8 +128,8 @@ class Kernel:
         from ..ext import DEFAULT_KIND, check_lane_set
 
         stated = getattr(sinks, "_kernel_kind", None)
-        if kind is not None and stated is not None and stated.lanes is not None:
-            check_lane_set(name, stated.lanes, kind)
+        if kind is not None and stated is not None and stated.samples is not None:
+            check_lane_set(name, stated.samples, kind)
         self.name = name
         self.kind = kind if kind is not None else stated or DEFAULT_KIND
         sinks = _scattered_companion(self.kind, sinks)
@@ -165,9 +166,9 @@ class Kernel:
         #: fastest axis last: the ``Grid[...]`` declared, else one unlabelled
         #: runtime axis. Read by the sidecar and the bind doors.
         #: A derivative (:func:`hawk.diff.vjp`) declares no planes and launches over its primal's.
-        self.lane_space = lane_space(self.planes)
-        if self.lane_space[0][0] is None:
-            self.lane_space = getattr(sinks, "lane_space", self.lane_space)
+        self.sample_space = sample_space(self.planes)
+        if self.sample_space[0][0] is None:
+            self.sample_space = getattr(sinks, "sample_space", self.sample_space)
         #: The compaction group, a lane count (``@hawk.kernel(group=...)``): 1.
         self.group = getattr(sinks, "group", 1)
         #: The kernels a chain (:func:`hawk.chain`) or the derivative of one runs in sequence; ``None`` otherwise.
@@ -256,6 +257,11 @@ class Kernel:
     def reads_first(self) -> frozenset[str]:
         """The planes the user's single step reads before it writes: a run must be given them, none is made as zeros."""
         return frozenset(_ir.prior_reads((self.step or self).walk))
+
+    @property
+    def lane_space(self) -> NoReturn:
+        """The spelling of :attr:`sample_space` before 0.8, refused by name."""
+        refuse_retired("Kernel.lane_space")
 
     def __call__(self, *args: Any, **kwargs: Any) -> Any:
         """Run one launch where the arrays live: ``hawk.deploy(self)(*args, **kwargs)``, the plan built on the first call
@@ -566,7 +572,7 @@ def _trace(
                 returns_value=True if forced is not None else None,
             )
         with tracing(
-            lane_space(planes), fn.__name__, _integers.sample_index_dtype(index_width)
+            sample_space(planes), fn.__name__, _integers.sample_index_dtype(index_width)
         ) as reads:
             try:
                 out = _call_finishing(
@@ -614,7 +620,7 @@ def _trace(
         sinks = placed_on_axes(
             sinks + _contract_companions(fn.__name__, planes, sinks),
             reads,
-            lane_space(planes),
+            sample_space(planes),
         )
         return Kernel(
             fn.__name__,
@@ -652,7 +658,7 @@ def _declare_counts(planes: dict[str, Any], args: dict[str, Any]) -> None:
 
 
 def _declare_winners(planes: dict[str, Any], args: dict[str, Any]) -> None:
-    """The plane of winner lanes each ordered minimum or maximum made in the body: a written plane of the ranked plane's axes that
+    """The plane of winner samples each ordered minimum or maximum made in the body: a written plane of the ranked plane's axes that
     states the plane it ranks."""
     for name, ref in args.items():
         if getattr(ref, "winner_of", ""):
@@ -680,7 +686,7 @@ def _retag_by_key(planes: dict[str, Any], args: dict[str, Any]) -> None:
 
 def _check_axis_sinks(name: str, planes: dict[str, Any], args: dict[str, Any]) -> None:
     """A sink with named axes is bound ``(*payload, *axes)``, not one value per
-    lane: a body that assigns it on its own column is refused."""
+    sample: a body that assigns it on its own column is refused."""
     for p, plane in planes.items():
         if (
             isinstance(plane, Plane)
@@ -1254,7 +1260,7 @@ def _call_finishing(
     the kernel (the body runs before the refusal knows which kernel it is in)."""
     try:
         return _call(traced, fn, args)
-    except FinishRefusal as exc:
+    except _FinishRefusal as exc:
         raise HawkError(f"kernel {fn.__name__!r}: {exc}") from None
 
 

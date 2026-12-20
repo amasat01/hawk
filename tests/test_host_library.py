@@ -241,11 +241,12 @@ def test_a_team_kernel_is_refused_by_emit_source_and_build_as_stages_with_the_wa
     from _linalg_kernels import chol_kernel
 
     with pytest.raises(
-        HawkError, match=r"worked by a team per lane.*several stages.*call build_bundle"
+        HawkError,
+        match=r"worked by a team per sample.*several stages.*call build_bundle",
     ):
         emit_source(chol_kernel(_ir.new_context(), 40), targets=("host",))
     with pytest.raises(
-        HawkError, match=r"worked by a team per lane.*call build_bundle"
+        HawkError, match=r"worked by a team per sample.*call build_bundle"
     ):
         build(chol_kernel(_ir.new_context(), 40), tmp_path, targets=("host",))
 

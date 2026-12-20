@@ -213,7 +213,7 @@ def test_ordered_sum_bits_do_not_depend_on_the_team_size(
     assert got[0] == tree_sum(x)
 
 
-SET = Kind("lane_set", lanes=IndexSet())
+SET = Kind("lane_set", samples=IndexSet())
 
 
 def _set_total(rows):

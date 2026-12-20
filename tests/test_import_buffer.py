@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 import hawk
-from hawk import BufferRefused, HawkError, Requirements, import_buffer
+from hawk import BufferRequirementError, HawkError, Requirements, import_buffer
 
 
 class _Exporter:
@@ -62,7 +62,7 @@ def test_every_failed_check_is_named_in_one_refusal():
         alignment=1 << 20,
         writable=True,
     )
-    with pytest.raises(BufferRefused) as refused:
+    with pytest.raises(BufferRequirementError) as refused:
         import_buffer(a, want)
     text = str(refused.value)
     for clause in (
@@ -85,7 +85,7 @@ def test_a_contiguity_check_agrees_with_numpy():
         try:
             import_buffer(view, Requirements(contiguous=True))
             took = True
-        except BufferRefused:
+        except BufferRequirementError:
             took = False
         assert took == wants
 
@@ -95,7 +95,7 @@ def test_an_address_is_refused_when_it_is_not_a_multiple_of_the_alignment():
     odd = raw[1:33]
     assert import_buffer(odd, Requirements(alignment=1)) is not None
     with pytest.raises(
-        BufferRefused, match=r"alignment: required 64 bytes, got address"
+        BufferRequirementError, match=r"alignment: required 64 bytes, got address"
     ):
         import_buffer(
             raw[(-raw.ctypes.data) % 64 + 1 :][:8], Requirements(alignment=64)
@@ -104,18 +104,18 @@ def test_an_address_is_refused_when_it_is_not_a_multiple_of_the_alignment():
 
 def test_a_host_buffer_is_refused_where_a_device_is_required():
     with pytest.raises(
-        BufferRefused, match=r"device: required cuda:0, got the DLPack device \(1, 0\)"
+        BufferRequirementError, match=r"device: required cuda:0, got the DLPack device \(1, 0\)"
     ):
         import_buffer(np.zeros(2), Requirements(device="cuda:0"))
 
 
 def test_an_object_that_exports_no_dlpack_is_refused_by_name():
-    with pytest.raises(BufferRefused, match=r"list exports no DLPack"):
+    with pytest.raises(BufferRequirementError, match=r"list exports no DLPack"):
         import_buffer([1.0, 2.0])
 
 
 def test_the_refusal_is_a_hawk_error():
-    assert issubclass(BufferRefused, HawkError)
+    assert issubclass(BufferRequirementError, HawkError)
 
 
 def test_a_requirement_that_names_no_dtype_or_device_is_refused_when_made():
@@ -134,5 +134,5 @@ def test_an_object_that_exports_dlpack_but_states_no_device_is_refused_by_name()
         def __dlpack__(self, **_):
             raise AssertionError("the memory is not read once its place is unknown")
 
-    with pytest.raises(BufferRefused, match=r"NoDevice exports DLPack but states no __dlpack_device__.*pass an array"):
+    with pytest.raises(BufferRequirementError, match=r"NoDevice exports DLPack but states no __dlpack_device__.*pass an array"):
         import_buffer(NoDevice())

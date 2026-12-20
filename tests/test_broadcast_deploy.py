@@ -178,7 +178,7 @@ def test_bind_then_rebind_the_compact_buffer_only(plans, rng):
     np.testing.assert_array_equal(out, 2.0 * _full(x2.reshape(A, 1, NC)) + 1.0)
     with pytest.raises(HawkError, match=r"varying along \[a, c\].*rebound varying along \[c\]"):
         bound.rebind(x=rng.random(NC))
-    with pytest.raises(HawkError, match=r"varying along \[a, c\].*rebound the exact lane shape"):
+    with pytest.raises(HawkError, match=r"varying along \[a, c\].*rebound the exact sample shape"):
         bound.rebind(x=rng.random(LANE))
     x3 = rng.random((A, 1, NC))                  # any shape of the bound pattern is taken, as the caller's own buffer
     bound.rebind(x=x3).launch()
@@ -347,7 +347,7 @@ def test_a_derivative_plan_routes_a_broadcast_input(rng, run_cache):
 
 
 def test_the_direct_vjp_call_is_compensated_against_fsum(rng, run_cache):
-    """One adjoint cell sums the NB lane products it serves; the compensated sum rounds once."""
+    """One adjoint cell sums the NB sample products it serves; the compensated sum rounds once."""
     x = np.full((A, 1, NC), 1e8)
     g = (rng.random(LANE) - 0.5) * 1e-8
     got = Kernel("dcube_vjp3", vjp(dcube, wrt=("x",)))(x=x, bar_out=g, a=A)

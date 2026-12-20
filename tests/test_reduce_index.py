@@ -3,10 +3,10 @@
 
 """``hawk.min`` / ``hawk.max`` of a kernel body with ``with_index=True``, and the derivative of a minimum or maximum over samples.
 
-Oracles: ``np.min`` / ``np.argmin`` and ``np.max`` / ``np.argmax`` (the first occurrence: the lowest lane) for the value and
-the lane; the NaN-ignoring ``np.nanmin`` / ``np.nanargmin`` where some lane is NaN; a central finite difference of the
+Oracles: ``np.min`` / ``np.argmin`` and ``np.max`` / ``np.argmax`` (the first occurrence: the lowest sample) for the value and
+the sample; the NaN-ignoring ``np.nanmin`` / ``np.nanargmin`` where some sample is NaN; a central finite difference of the
 minimum for the tangent, and the one-hot vector at ``np.argmin`` for the adjoint. Every plane here is float64, the real type
-of the default mode, so a lane number is exact.
+of the default mode, so a sample number is exact.
 """
 
 from __future__ import annotations
@@ -70,7 +70,7 @@ def built(tmp_path_factory, cache_dir):
 
 
 def run(built, name, x, extra=None):
-    """The value and the lane the kernel ``name`` stores for the plane ``x``."""
+    """The value and the sample the kernel ``name`` stores for the plane ``x``."""
     planes = {"x": np.asarray(x, dtype=np.float64), "at": np.full(1, -1.0)}
     planes["low" if name != "highest" else "high"] = np.full(1, np.nan)
     planes.update(extra or {})
@@ -162,7 +162,7 @@ def test_the_result_is_the_same_with_one_thread_and_with_the_default(built):
 
 
 def test_an_over_with_a_position_is_refused_by_name():
-    with pytest.raises(HawkError, match="a position is a lane of the whole run"):
+    with pytest.raises(HawkError, match="a position is a sample of the whole run"):
 
         @kernel
         def k(x: Scalar, low: Mutable[Scalar]):
@@ -182,7 +182,7 @@ def term_min(op):
 
 @pytest.mark.parametrize("op", ["min", "max"])
 def test_the_tangent_is_the_tangent_of_the_winning_lane(built, tmp_path, cache_dir, op):
-    """Oracle: ``w * dx`` at ``np.argmin`` / ``np.argmax`` of ``x * w``, the lowest lane at a tie."""
+    """Oracle: ``w * dx`` at ``np.argmin`` / ``np.argmax`` of ``x * w``, the lowest sample at a tie."""
     cell = term_min(op)
     bundle = build_bundle(
         [Kernel("cell", cell.sinks), Kernel("d", jvp(cell, wrt=("x",)))],
@@ -240,7 +240,7 @@ LEVELS = ("O0", "O3")
 
 
 def sensitive_terms():
-    """Per term: its kernels (the term of every lane written out, the minimum and maximum with a position, and the cell whose
+    """Per term: its kernels (the term of every sample written out, the minimum and maximum with a position, and the cell whose
     derivatives are taken) over a term that a fused multiply-add and a different evaluation order round differently."""
 
     def make(name, expression):
@@ -295,8 +295,8 @@ def sensitive_inputs(n):
 def test_the_position_and_the_derivatives_follow_the_terms_the_kernel_itself_writes(
     tmp_path, cache_dir, profile, opt_level
 ):
-    """Oracles: the per-lane term a plain kernel writes with the same settings; ``np.argmin`` / ``np.argmax`` of it for the lane,
-    and its value at that lane for the result. The position must be below ``n`` whenever a lane exists."""
+    """Oracles: the per-sample term a plain kernel writes with the same settings; ``np.argmin`` / ``np.argmax`` of it for the sample,
+    and its value at that sample for the result. The position must be below ``n`` whenever a sample exists."""
     for key, kernels in sensitive_terms().items():
         names = {k: v for k, v in kernels.items() if k != "cell"}
         derived = {

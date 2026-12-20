@@ -132,7 +132,7 @@ def machine(target: str, *, options=None, opt_level: str = "") -> dict:
     """What the library says about this machine for ``target``: the ``stated`` record of its machine answer, as given (compiler
     path and identity, profile, flags, device architecture). The keys are the library's; hawk reads none of them.
 
-    ``options`` and ``opt_level`` are those of :func:`hawk.artifact.build`. Raises :class:`~hawk.errors.ToolchainAbsent` with the
+    ``options`` and ``opt_level`` are those of :func:`hawk.artifact.build`. Raises :class:`~hawk.errors.ToolchainAbsentError` with the
     library's reason when the machine lacks the tools the target is built with, and :class:`~hawk.errors.HawkError` for a target
     no library serves.
     """

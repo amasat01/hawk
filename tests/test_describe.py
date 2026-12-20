@@ -288,12 +288,12 @@ def test_asking_the_machine_with_every_tool_hidden_raises_toolchain_absent(tmp_p
     """A machine that lacks the tools of a target says so by the library's reason, as ``build`` does."""
     code = textwrap.dedent(
         """
-        from hawk.errors import ToolchainAbsent
+        from hawk.errors import ToolchainAbsentError
         from hawk.targets import machine
 
         try:
             machine("host")
-        except ToolchainAbsent as absent:
+        except ToolchainAbsentError as absent:
             print("absent", bool(str(absent)))
         else:
             print("present")

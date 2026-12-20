@@ -1,7 +1,7 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-"""A caller-built lane set: ``Kind(..., lanes=IndexSet())``.
+"""A caller-built lane set: ``Kind(..., samples=IndexSet())``.
 
 Launch lane ``t < count`` runs lane ``map[t]`` of the kernel's own space, with no
 mask. Rows: the source (reserved planes, the prologue, the unit key), runs against a
@@ -29,7 +29,7 @@ from conftest import refuse_device_row, sidecar_of
 
 B = importlib.import_module("hawk.artifact.build")
 
-SET = Kind("lane_set", lanes=IndexSet())
+SET = Kind("lane_set", samples=IndexSet())
 N = 40
 MAP = np.array([7, 2, 5, 31, 12], dtype=np.int32)
 
@@ -57,7 +57,11 @@ def _exports_block(text: str) -> str:
 
 @pytest.mark.parametrize(
     "kind",
-    [SET, Kind("p", lanes=IndexSet(prefix=True)), Kind("w", lanes=IndexSet(width=64))],
+    [
+        SET,
+        Kind("p", samples=IndexSet(prefix=True)),
+        Kind("w", samples=IndexSet(width=64)),
+    ],
     ids=["map", "prefix", "width64"],
 )
 def test_emit_source_is_the_text_build_publishes_with_the_exports_block_and_the_same_sidecar(
@@ -102,8 +106,8 @@ def test_emit_source_is_the_text_build_publishes_with_the_exports_block_and_the_
     "kind, bytes_",
     [
         (SET, 4),
-        (Kind("p", lanes=IndexSet(prefix=True)), 4),
-        (Kind("w", lanes=IndexSet(width=64)), 4),
+        (Kind("p", samples=IndexSet(prefix=True)), 4),
+        (Kind("w", samples=IndexSet(width=64)), 4),
     ],
     ids=["map", "prefix", "width64"],
 )
@@ -119,7 +123,7 @@ def test_describe_and_build_state_the_same_address_bytes(
 
 
 def test_a_32_bit_lane_set_keeps_the_sample_index_32_bit_and_a_64_bit_one_does_not():
-    wide = Kind("sq", lanes=IndexSet(width=64))
+    wide = Kind("sq", samples=IndexSet(width=64))
     narrow_text = _sources(hawk.kernel(_square, kind=SET), SET)["cuda"].text
     wide_text = _sources(hawk.kernel(_square, kind=wide), wide)["cuda"].text
     # the set is read through a range-checked map read (run-door 3.4), which hands the checked entry on as ``hawk_w``
@@ -129,9 +133,9 @@ def test_a_32_bit_lane_set_keeps_the_sample_index_32_bit_and_a_64_bit_one_does_n
 
 def test_the_unit_key_changes_only_for_the_kinds_that_declare_a_set():
     assert repr(IndexSet()) == repr(IndexSet(width=32)) != repr(IndexSet(width=64))
-    assert "lanes" not in repr(DEFAULT_KIND)
+    assert "samples" not in repr(DEFAULT_KIND)
     assert repr(SET) != repr(DEFAULT_KIND)
-    assert repr(Kind("lane_set", lanes=IndexSet(width=32))) == repr(SET)
+    assert repr(Kind("lane_set", samples=IndexSet(width=32))) == repr(SET)
 
 
 # --------------------------------------------------------------------------- #
@@ -415,7 +419,7 @@ def test_sample_position_is_the_map_slot_under_a_set_and_the_lane_id_without_one
         active_count=np.array([len(MAP)], np.uint32),
     )
     assert list(slot[MAP]) == list(range(len(MAP))), (
-        "the slot a lane ran at, written at its own id"
+        "the slot a sample ran at, written at its own id"
     )
     assert (np.delete(slot, MAP) == -1).all()
 
@@ -484,7 +488,7 @@ def _wide(lane: Grid["pair"], x: Table["node"], rs: Mutable["node"]):
 def wide_bundles(tmp_path_factory, cache_dir):
     out = {}
     for bits in (32, 64):
-        kind = Kind("wide", lanes=IndexSet(width=bits))
+        kind = Kind("wide", samples=IndexSet(width=bits))
         # a run over more than 2**31 lanes states the 64-bit index its map words need
         out[bits] = build_bundle(
             [kind(index_width=bits)(_wide)],
@@ -499,8 +503,8 @@ def wide_bundles(tmp_path_factory, cache_dir):
 def test_the_64_bit_unit_is_a_second_unit_and_the_32_bit_key_is_unchanged(wide_bundles):
     narrow, wide = wide_bundles[32], wide_bundles[64]
     assert narrow.key != wide.key
-    plain = Kind("wide", lanes=IndexSet())
-    assert repr(plain) == repr(Kind("wide", lanes=IndexSet(width=32)))
+    plain = Kind("wide", samples=IndexSet())
+    assert repr(plain) == repr(Kind("wide", samples=IndexSet(width=32)))
     mapped = sidecar_of(wide, "_wide")
     assert mapped["launch"]["index_set"] == {"width": 64}
     assert mapped["arg_dtypes"]["active_map"] == "int64"
@@ -576,7 +580,7 @@ def test_a_good_map_runs_and_only_the_live_count_is_checked(checked):
 
 def test_an_out_of_range_lane_is_refused_with_its_position(checked):
     with pytest.raises(
-        HawkError, match=r"active_map\[2\] = 40 is outside the dense lanes \[0, 40\)"
+        HawkError, match=r"active_map\[2\] = 40 is outside the dense samples \[0, 40\)"
     ):
         _bind(checked, [1, 2, 40, 3])
     with pytest.raises(HawkError, match=r"active_map\[0\] = -1"):
@@ -602,7 +606,7 @@ def test_a_count_past_the_map_is_refused(checked):
 
 def test_a_lane_set_and_the_thinning_guard_are_not_declared_together():
     with pytest.raises(HawkError, match="declare one of them"):
-        Kind("both", guard=hawk.ext.Guard(active_set=True), lanes=IndexSet())
+        Kind("both", guard=hawk.ext.Guard(active_set=True), samples=IndexSet())
 
 
 # --------------------------------------------------------------------------- #

@@ -19,10 +19,10 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 SUITE = """
 import pytest
-from hawk.errors import HawkError, ToolchainAbsent
+from hawk.errors import HawkError, ToolchainAbsentError
 
 def test_ok(): pass
-def test_typed_refusal(): raise ToolchainAbsent("no compiler found", toolchain="compiler")
+def test_typed_refusal(): raise ToolchainAbsentError("no compiler found", toolchain="compiler")
 def test_assertion(): assert 1 == 2
 def test_unrelated_hawk_error(): raise HawkError("a different refusal")
 def test_the_same_text_without_the_type_is_a_failure(): raise HawkError("no compiler found; set HAWK_CXX.")
@@ -32,7 +32,7 @@ def test_declared_need(): pass
 
 @pytest.fixture
 def needs_tool():
-    raise ToolchainAbsent("no compiler found", toolchain="compiler")
+    raise ToolchainAbsentError("no compiler found", toolchain="compiler")
 
 def test_setup_refusal(needs_tool): pass
 
@@ -82,9 +82,9 @@ def test_a_session_of_passed_and_toolchain_absent_exits_zero_and_counts_them(tmp
     done, outcome = run_suite(
         tmp_path,
         """
-        from hawk.errors import ToolchainAbsent
+        from hawk.errors import ToolchainAbsentError
         def test_a(): pass
-        def test_b(): raise ToolchainAbsent("no compiler found", toolchain="compiler")
+        def test_b(): raise ToolchainAbsentError("no compiler found", toolchain="compiler")
         """,
     )
     assert done.returncode == 0, done.stdout[-800:]

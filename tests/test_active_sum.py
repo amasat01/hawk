@@ -21,8 +21,8 @@ from hawk.artifact import build_bundle
 from hawk.ext import IndexSet, Kind
 
 KINDS = {
-    "prefix": Kind("prefix_set", lanes=IndexSet(prefix=True)),
-    "mapped": Kind("mapped_set", lanes=IndexSet()),
+    "prefix": Kind("prefix_set", samples=IndexSet(prefix=True)),
+    "mapped": Kind("mapped_set", samples=IndexSet()),
 }
 SIZES = (1, 31, 32, 33, 100, 1000)
 

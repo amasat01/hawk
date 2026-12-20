@@ -129,5 +129,5 @@ def test_jump_and_parameter_cells_are_refused():
 
 def test_a_step_vjp_is_tagged_for_the_broadcast_door():
     back = step_vjp(decay)
-    assert back.source is decay and back.lane_space == getattr(decay, "lane_space", ((None, None),))
+    assert back.source is decay and back.sample_space == getattr(decay, "sample_space", ((None, None),))
     assert back.rebuild(decay).primal == back.primal

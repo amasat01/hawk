@@ -3,13 +3,13 @@
 
 """Binding a ``Grid`` kernel on the host artifact (``hawk.runtime``).
 
-The extent comes BY LABEL (``channel=64``) or from a lane-shaped plane, never as
-a total: ``n_samples=`` is refused naming the label. A lane-shaped plane
+The extent comes BY LABEL (``channel=64``) or from a sample-shaped plane, never as
+a total: ``n_samples=`` is refused naming the label. A sample-shaped plane
 ``(64, 8192)`` (``(w, 64, 8192)`` for a ``Vector[w]``) is the flat plane seen
 with the launch's shape, so it binds as a view; the static extents are the
 kernel's and a shape that contradicts them is refused. A kernel with nothing per
-lane to read the extent from is refused rather than sized by a Table's length.
-Outputs of a ``Grid`` kernel are allocated lane-shaped (``output_shape``)."""
+sample to read the extent from is refused rather than sized by a Table's length.
+Outputs of a ``Grid`` kernel are allocated sample-shaped (``output_shape``)."""
 
 from __future__ import annotations
 
@@ -142,13 +142,13 @@ def test_a_shape_that_contradicts_the_declaration_is_refused(loaded, planes, sha
 
 def test_a_flat_plane_that_is_not_whole_rows_is_refused(loaded):
     k = loaded["scale"]
-    with pytest.raises(HawkError, match=r"100 lanes do not fit Grid\[\"channel\", \"sample\":8192\]"):
+    with pytest.raises(HawkError, match=r"100 samples do not fit Grid\[\"channel\", \"sample\":8192\]"):
         rt.run(k, x=np.zeros(100), th=np.zeros(4), out=np.zeros(100))
 
 
 def test_the_label_and_a_lane_shaped_plane_must_agree(loaded, planes):
     x, th = planes
-    with pytest.raises(HawkError, match=r"channel=32 gives 262144 lanes"):
+    with pytest.raises(HawkError, match=r"channel=32 gives 262144 samples"):
         rt.run(loaded["scale"], x=x, th=th, out=np.zeros_like(x), channel=32)
 
 
@@ -225,7 +225,7 @@ def test_a_tables_only_grid_kernel_without_an_extent_is_refused(loaded):
     k = loaded["tables_only"]
     th = np.arange(4.0)
     with pytest.raises(HawkError, match=r"binds no per-sample plane to read it from; pass "
-                                        r"channel=<extent of 'channel'>.*never the lane count"):
+                                        r"channel=<extent of 'channel'>.*never the sample count"):
         rt.run(k, th=th, acc=np.zeros(4))
     acc = np.zeros(4)
     rt.run(k, th=th, acc=acc, channel=4)               # the Table's length (4) is not the count

@@ -23,7 +23,7 @@ from hawk.ext import IndexSet, Kind
 from hawk.artifact import build_bundle
 from hawk.diff import vjp
 
-SET = Kind("lane_set", lanes=IndexSet())
+SET = Kind("lane_set", samples=IndexSet())
 TARGETS = ["host", pytest.param("cuda", marks=pytest.mark.gpu)]
 
 

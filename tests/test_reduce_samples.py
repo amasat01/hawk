@@ -14,7 +14,7 @@ Rows (the ``cuda`` arm is marked ``gpu``):
 * **identity** — a hand-written ``hawk.sum(bar_y * x)`` is the
   parameter gradient ``vjp`` derives: the same sidecar entry, the same rows;
 * **derivative** — the sum over samples differentiates (a broadcast of its
-  adjoint); a max or a min differentiates through its winning lane;
+  adjoint); a max or a min differentiates through its winning sample;
 * **refusals** — one test each, with the text that migrates the author.
 """
 
@@ -220,7 +220,7 @@ def test_axis_samples_on_a_value_names_hawk_sum():
 
 
 def test_a_scalar_has_no_axis_to_fold():
-    with pytest.raises(HawkError, match=r"over the lanes is hawk\.sum\(x\)"):
+    with pytest.raises(HawkError, match=r"over the samples is hawk\.sum\(x\)"):
         @kernel
         def k(x: Scalar, y: Mutable[Scalar]):
             y = x.sum()

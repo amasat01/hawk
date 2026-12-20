@@ -346,7 +346,7 @@ def test_the_branch_units_of_a_segmented_kernel_are_placed_for_a_device(
 ):
     """A branch unit carries no steps record: placing its wide values reads none. The test passes where the device
     compiler is absent too: the placement ran when the build reached the compile."""
-    from hawk.errors import ToolchainAbsent
+    from hawk.errors import ToolchainAbsentError
 
     seg, units = W.segmented_units(W.CORPUS[entry].kernel)
     kind = {} if W.CORPUS[entry].kind is None else {"kind": W.CORPUS[entry].kind}
@@ -359,7 +359,7 @@ def test_the_branch_units_of_a_segmented_kernel_are_placed_for_a_device(
             wide_form=form,
             **kind,
         )
-    except ToolchainAbsent:
+    except ToolchainAbsentError:
         return
     assert all(sidecar_of(bundle, u) for u in units)
 
@@ -493,12 +493,12 @@ def _set_text(tmp_path, cache_dir, kind, name):
 
 
 def test_a_lane_set_of_32_bit_width_computes_its_lane_in_32_bits(tmp_path, cache_dir):
-    text = _set_text(tmp_path, cache_dir, Kind("s32", lanes=IndexSet(width=32)), "a")
+    text = _set_text(tmp_path, cache_dir, Kind("s32", samples=IndexSet(width=32)), "a")
     assert "using Int" not in text and "std::int32_t" in text
 
 
 def test_a_lane_set_of_64_bit_width_computes_its_lane_in_64_bits(tmp_path, cache_dir):
-    text = _set_text(tmp_path, cache_dir, Kind("s64", lanes=IndexSet(width=64)), "b")
+    text = _set_text(tmp_path, cache_dir, Kind("s64", samples=IndexSet(width=64)), "b")
     assert "using Int" not in text and "std::int64_t" in text
 
 
@@ -630,7 +630,7 @@ def _gate(root: pathlib.Path) -> int:
     regs = {}
     for arch in dict.fromkeys((ARCH, "sm_80")):
         for bits in (32, 64):
-            kind = Kind(f"gate_set{bits}", lanes=IndexSet(width=bits))
+            kind = Kind(f"gate_set{bits}", samples=IndexSet(width=bits))
             kernel = W.lane_set_kernel(kind)
             bundle = build_bundle(
                 [kernel],

@@ -368,17 +368,35 @@ def test_a_split_kernel_over_card_arrays_attaches_its_stages_and_loads_for_the_d
     np.testing.assert_allclose(y.get(), want, rtol=1e-14)
 
 
+#: how many launches the second thread makes looking for one that overlaps the first's before the test gives up
+MOST_LAUNCHES_TO_REACH_AN_OVERLAP = 100_000
+
+
 def test_a_launch_that_enters_while_another_thread_is_inside_the_plan_waits_and_both_are_whole(
     loaded,
 ):
-    """Two threads on one bound plan: ``first`` launches until ``second`` has finished its launches, ``second`` starts once
-    ``first`` has begun. Oracle: the closed form ``2x + 1`` after every launch, and the launches' own entry and exit times
-    (one clock), which must overlap at least once, so the second thread really entered while the first was inside the plan."""
+    """Two threads on one bound plan: ``first`` launches until ``second`` has finished, ``second`` starts once ``first`` has
+    begun and launches until one of its launches has overlapped one of ``first``'s. Oracle: the closed form ``2x + 1`` after
+    every launch, and the launches' own entry and exit times (one clock): an overlap shows the second thread entered while the
+    first was inside the plan. How soon the scheduler gives one is not promised, so ``second`` keeps launching until it sees
+    one, up to a bound; reaching the bound with none is the test failing to reach its condition, and it says so."""
     bound = hawk.plan(loaded).bind(**_planes())
     want = 2.0 * np.arange(N) + 1.0
     begun, second_done = threading.Event(), threading.Event()
     spans = {"first": [], "second": []}
     seen, errors = [], []
+
+    def overlapped() -> bool:
+        """Whether the latest launch of ``second`` overlapped a launch of ``first`` (``first`` appends after each launch, so
+        its spans read here are whole). ``first``'s spans are in time order, so the scan stops at the first one that ended
+        before this launch began."""
+        b_start, b_end = spans["second"][-1]
+        for a_start, a_end in reversed(list(spans["first"])):
+            if a_end <= b_start:
+                return False
+            if a_start < b_end:
+                return True
+        return False
 
     def launches(name, stop):
         try:
@@ -398,7 +416,7 @@ def test_a_launch_that_enters_while_another_thread_is_inside_the_plan_waits_and_
         return second_done.is_set()
 
     def second_stop():
-        return len(spans["second"]) == 50
+        return overlapped() or len(spans["second"]) == MOST_LAUNCHES_TO_REACH_AN_OVERLAP
 
     first = threading.Thread(target=launches, args=("first", first_stop))
 
@@ -415,8 +433,7 @@ def test_a_launch_that_enters_while_another_thread_is_inside_the_plan_waits_and_
     assert errors == []
     for image in seen:
         np.testing.assert_array_equal(image, want)
-    assert any(
-        a_start < b_end and b_start < a_end
-        for a_start, a_end in spans["first"]
-        for b_start, b_end in spans["second"]
+    assert overlapped(), (
+        f"the test did not reach its condition: no launch of the second thread overlapped one of the first in "
+        f"{MOST_LAUNCHES_TO_REACH_AN_OVERLAP} launches"
     )

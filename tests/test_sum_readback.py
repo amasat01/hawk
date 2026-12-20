@@ -3,7 +3,7 @@
 
 """``hawk.sum/mean(x, over=...)`` read back in the same kernel.
 
-``x / hawk.sum(x, over="col")`` needs every lane of a row before any lane of it,
+``x / hawk.sum(x, over="col")`` needs every sample of a row before any sample of it,
 so the kernel runs in stages like ``x / hawk.sum(x)``: the first accumulates
 into a keyed plane the runtime owns and zeroes for every run, the next reads it
 at its own lane's key.
@@ -207,7 +207,7 @@ def test_a_keyed_max_is_refused_by_name_and_an_ordered_sum_reads_back():
     @kernel
     def ordered(lane: Grid["row", "col":COL], x: Scalar) -> Scalar:
         return x / hawk.sum(x, over="col", contract="ordered")
-    with pytest.raises(HawkError, match="a max over some of the lane axes"):
+    with pytest.raises(HawkError, match="a max over some of the sample axes"):
         @kernel
         def peak(lane: Grid["row", "col":COL], x: Scalar) -> Scalar:
             return x / hawk.max(x, over="col")

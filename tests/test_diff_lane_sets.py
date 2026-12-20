@@ -1,7 +1,7 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-"""A derivative of a kernel over a lane set (``Kind(..., lanes=IndexSet())`` or ``IndexSet(prefix=True)``) runs that set.
+"""A derivative of a kernel over a lane set (``Kind(..., samples=IndexSet())`` or ``IndexSet(prefix=True)``) runs that set.
 
 Every truth is the closed form of the derivative on the listed lanes, written here by hand; a lane outside the set does
 not run, so an output keeps what it held there. A recorded graph over one reverses the lanes that run; a recorded run over one is
@@ -18,8 +18,8 @@ from hawk.artifact import build, build_bundle
 from hawk.diff import jvp, param_planes, step_vjp, vjp
 from hawk.ext import DEFAULT_KIND, IndexSet, Kind
 
-SET = Kind("lane_set", lanes=IndexSet())
-PRE = Kind("prefix", lanes=IndexSet(prefix=True))
+SET = Kind("lane_set", samples=IndexSet())
+PRE = Kind("prefix", samples=IndexSet(prefix=True))
 KINDS = {"map": SET, "prefix": PRE}
 #: The lanes of four that run: the map lists lanes 0 and 2, the prefix of count 2 is lanes 0 and 1.
 RUNS = {"map": np.array([True, False, True, False]), "prefix": np.array([True, True, False, False])}
@@ -85,7 +85,7 @@ def _set_planes(target, form) -> dict:
 
 
 def _on_set(form, values, held=HELD):
-    """``values`` on the lanes that run, ``held`` on the others."""
+    """``values`` on the samples that run, ``held`` on the others."""
     return np.where(RUNS[form], values, held)
 
 
@@ -227,8 +227,8 @@ def test_a_bundle_of_a_kernel_and_its_vjp_builds_the_vjp_over_the_same_set(form,
 
 
 def test_a_derivative_states_the_lanes_of_its_primal_and_nothing_else():
-    assert Kernel("v", vjp(hawk.kernel(_square, kind=SET))).kind == Kind("default", lanes=IndexSet())
-    assert Kernel("j", jvp(hawk.kernel(_square, kind=PRE))).kind == Kind("default", lanes=IndexSet(prefix=True))
+    assert Kernel("v", vjp(hawk.kernel(_square, kind=SET))).kind == Kind("default", samples=IndexSet())
+    assert Kernel("j", jvp(hawk.kernel(_square, kind=PRE))).kind == Kind("default", samples=IndexSet(prefix=True))
     assert Kernel("v", vjp(hawk.kernel(_square))).kind is DEFAULT_KIND
 
 
@@ -256,7 +256,7 @@ def _bundle_under(kind, tmp_path, cache_dir):
 @pytest.mark.parametrize("kind", [DEFAULT_KIND, Kind("dense"), PRE], ids=["default", "own_kind", "other_form"])
 @pytest.mark.parametrize("door", [_kernel_under, _build_under, _bundle_under], ids=["kernel", "build", "bundle"])
 def test_a_kind_that_does_not_run_the_set_is_refused_for_a_derivative(door, kind, tmp_path, cache_dir):
-    with pytest.raises(HawkError, match=r"'derived' runs the lanes of IndexSet\(\), as the kernel it differentiates does"):
+    with pytest.raises(HawkError, match=r"'derived' runs the samples of IndexSet\(\), as the kernel it differentiates does"):
         door(kind, tmp_path, cache_dir)
 
 

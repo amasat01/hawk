@@ -58,7 +58,7 @@ _AUTHORING = (
     "WideOut",
     "Terminated",
     "HawkError",
-    "ToolchainAbsent",
+    "ToolchainAbsentError",
     "steps",
     "resolve_dispatch",
     "sum",
@@ -73,7 +73,7 @@ _AUTHORING = (
 #: The subset of :data:`_AUTHORING` resolved from :mod:`hawk.errors` rather
 #: than :mod:`hawk.trace` — the two refusal types, names
 #: :mod:`hawk.trace` never re-exports.
-_FROM_IR = ("HawkError", "ToolchainAbsent")
+_FROM_IR = ("HawkError", "ToolchainAbsentError")
 
 #: The one authoring transform at the top level: ``hawk.steps(kernel, K)``.
 _FROM_STEPS = ("steps",)
@@ -115,7 +115,7 @@ _TOP_LEVEL_DOORS = {
     "empty": ("plans", "empty"),
     "import_buffer": ("plans", "import_buffer"),
     "Requirements": ("plans", "Requirements"),
-    "BufferRefused": ("plans", "BufferRefused"),
+    "BufferRequirementError": ("plans", "BufferRequirementError"),
     "pinned": ("plans", "pinned"),
     "zeros": ("plans", "zeros"),
     "device_props": ("plans", "device_props"),

@@ -53,7 +53,7 @@ class DerivedUnit:
     ``window`` is the steps a taping twin keeps, ``None`` for a vjp. ``events`` is ``"refine"`` for a unit of a refined run
     (its twin has the closed stop test and keeps one step), ``"step"`` for the units of a plain recorded run. ``over`` is the
     samples the unit runs when its primal reads a set: ``"primal"``, the primal's own set, which the runner makes (a taping twin);
-    ``"listed"``, the lanes the launch ran, which the caller listed (the vjp of a launch in a recorded graph); ``"picked"``, the
+    ``"listed"``, the samples the launch ran, which the caller listed (the vjp of a launch in a recorded graph); ``"picked"``, the
     samples the runner picks for each step, so the unit reads no set (the units a runner reverses with)."""
 
     role: str

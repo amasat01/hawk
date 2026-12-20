@@ -61,7 +61,7 @@ def check_members(members: Sequence) -> None:
         if k.step is not None or k.one_step is not None:
             raise HawkError(f"chain: member {k.name!r} is a stepped kernel; chain the single step, then run "
                             "hawk.steps over the chain")
-        for what in ("kind", "lane_space", "group", "jump"):
+        for what in ("kind", "sample_space", "group", "jump"):
             if getattr(k, what) != getattr(first, what):
                 raise HawkError(f"chain: members {first.name!r} and {k.name!r} disagree on {what} "
                                 f"({getattr(first, what)!r} vs {getattr(k, what)!r}); a chain runs as one launch")
@@ -96,7 +96,7 @@ def bind(members: Sequence, keep: Sequence[str] = ()) -> ChainIR:
             if role not in BOUND_LEAF_ROLES or lf in gathered or len(sink.operands) > 1 \
                     or sink.field_text("role") not in BOUND_SINK_ROLES:
                 raise HawkError(f"chain: {k.name!r} reads {name!r}, which {writer!r} commits, at another sample "
-                                f"(or {writer!r} commits it off its own lane); an intermediate is the lane's own "
+                                f"(or {writer!r} commits it off its own sample); an intermediate is the lane's own "
                                 "value: end the chain at that name and read the plane in a second chain")
             mapping[lf] = sink.operands[0]
         for s in sinks:
@@ -140,9 +140,9 @@ CROSS_PREFIX = "hwc_"
 
 def segments(members: Sequence, cuts: Sequence[int]) -> list:
     """``[(sinks, planes)]``, one per segment of ``members`` cut before each member index in ``cuts``. A value one
-    segment computes and a later one reads crosses in a plane the runtime makes per lane, shaped as a caller's plane of
+    segment computes and a later one reads crosses in a plane the runtime makes per sample, shaped as a caller's plane of
     its width (``planes``: ``(name, dtype, elements)`` of those a segment writes): the writer commits the value there and
-    the reader reads its own lane's, as any per-lane input."""
+    the reader reads its own lane's, as any per-sample input."""
     bounds = [0, *cuts, len(members)]
     crossed: dict = {}                      # name -> ttype of a value an earlier segment stored
     out = []

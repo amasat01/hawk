@@ -9,7 +9,7 @@ library, is.
 
 from collections.abc import Mapping
 
-__all__ = ["HawkError", "ToolchainAbsent"]
+__all__ = ["HawkError", "ToolchainAbsentError"]
 
 
 class HawkError(Exception):
@@ -22,7 +22,7 @@ class HawkError(Exception):
     code = None
 
 
-class ToolchainAbsent(HawkError):  # noqa: N818 - the public name callers catch
+class ToolchainAbsentError(HawkError):
     """The machine lacks a tool a build needs; ``toolchain`` names which, as a library states it."""
 
     def __init__(self, message: str = "", *, toolchain: str = "") -> None:

@@ -485,7 +485,7 @@ def test_the_value_is_stored_when_sample_zero_is_not_live_and_when_no_sample_is(
     tmp_path, cache_dir, live
 ):
     """Oracle: NumPy over the live lanes; with none live the sum holds its identity and the value is that plus one."""
-    kind = Kind("lane_set", lanes=IndexSet())
+    kind = Kind("lane_set", samples=IndexSet())
     k = hawk.kernel(_total_plus_one, kind=kind)
     bundle = build_bundle(
         [k],

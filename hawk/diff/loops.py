@@ -505,7 +505,7 @@ def guarded_select(node: Any) -> Any:
     """A ``select`` with a gather or a non-finite derivative in an arm, as the two-case
     ``switch`` it guards like: the arm's rows are valid only where its condition holds, and
     its partial derivatives are finite only there, so the reverse must evaluate them only
-    there (a ``select``'s pullback would evaluate both arms for every lane, and a zero
+    there (a ``select``'s pullback would evaluate both arms for every sample, and a zero
     adjoint times a non-finite partial is NaN). ``None`` for any other node."""
     if not _ir.is_a(node, "select"):
         return None
@@ -523,7 +523,7 @@ def _taken_indices(node: Any, target: Any, per_branch: dict) -> list:
     """The indices a branch-gathered plane's scatter commits at.
 
     The gather's indices are computed only by the branches that read it; the scatter
-    sits outside the ``dispatch`` and would evaluate them for every lane, so a lane
+    sits outside the ``dispatch`` and would evaluate them for every sample, so a sample
     whose branch did NOT read the plane could commit (a zero) at a position that is out
     of range for it. Indices every branch computes are kept as they are; otherwise each index
     is itself a ``dispatch`` of the same selector: the gather's index where the branch

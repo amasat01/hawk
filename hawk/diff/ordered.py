@@ -6,7 +6,7 @@
 The reverse of an ordered sum accumulates the gradient of each table it reads by key, a scatter-add
 whose atomic order varies between launches. Here every such accumulate (at the top level or in the
 body of a loop) is stated as an ``ordered_accum_write`` of the lowering wing: the lane's contribution into the
-cell, applied in lane order. That is the math; how a backend keeps the order is its own lowering of the node."""
+cell, applied in sample order. That is the math; how a backend keeps the order is its own lowering of the node."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from .loops import with_body_sinks
 
 
 def kept_of(primal_sinks) -> tuple | None:
-    """``(kept lane axes, key)`` of the ordered keyed sum the primal stores, else ``None``."""
+    """``(kept sample axes, key)`` of the ordered keyed sum the primal stores, else ``None``."""
     # a block write commits one block (operand 0); the block's operands are payload, key, count
     blocks = (s.operands[0] for s in primal_sinks if _ir.is_a(s, "block_sum_write"))
     found = [

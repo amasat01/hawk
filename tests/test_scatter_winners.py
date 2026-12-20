@@ -3,10 +3,10 @@
 
 """``hawk.scatter(y, contract="ordered")[key].min(v)`` and ``.max(v)`` record the winner of each element.
 
-The plane holds the value an unordered minimum or maximum gives, bit for bit; the plan also reads which lane gave it
-(:meth:`hawk.runtime.BoundPlan.winner`): the lowest lane among those whose value equals the finished element, ``hawk.no_winner`` of
-the plane's unsigned dtype (every bit set) for an element no lane reached. The oracle of each test is a NumPy scan: the first index of ``np.flatnonzero(key == k)`` whose value equals the
-minimum (maximum) of the lanes on key ``k``.
+The plane holds the value an unordered minimum or maximum gives, bit for bit; the plan also reads which sample gave it
+(:meth:`hawk.runtime.BoundPlan.winner`): the lowest sample among those whose value equals the finished element, ``hawk.no_winner`` of
+the plane's unsigned dtype (every bit set) for an element no sample reached. The oracle of each test is a NumPy scan: the first index of ``np.flatnonzero(key == k)`` whose value equals the
+minimum (maximum) of the samples on key ``k``.
 """
 
 from __future__ import annotations
@@ -101,7 +101,7 @@ def _plan(bundle, name, planes, structure):
 
 
 def _winners_by_scan(key, value, cells, pick):
-    """The lowest lane among those whose value equals the element's finished value, per element of a flat plane; the largest
+    """The lowest sample among those whose value equals the element's finished value, per element of a flat plane; the largest
     uint32, every bit set, for none."""
     want = np.full(cells, np.iinfo(np.uint32).max, np.uint32)
     for cell in range(cells):
@@ -112,7 +112,7 @@ def _winners_by_scan(key, value, cells, pick):
 
 
 def _tied(rng, real):
-    """Lanes crowded on few cells whose values are drawn from three numbers, so that most cells have many tied lanes."""
+    """Lanes crowded on few cells whose values are drawn from three numbers, so that most cells have many tied samples."""
     key = np.where(rng.random(N) < 0.5, 0, rng.integers(0, CELLS, N)).astype(np.int32)
     return key, rng.choice(np.array([-1.5, 0.25, 7.0]), N).astype(real)
 
@@ -300,7 +300,7 @@ def test_equal_values_of_either_zero_tie_and_a_nan_element_has_no_winner(bundle,
 def test_ordered_is_refused_by_name_where_it_has_no_winner():
     with pytest.raises(
         HawkError,
-        match="contract='ordered' records the winning lane of each element of a scalar plane",
+        match="contract='ordered' records the winning sample of each element of a scalar plane",
     ):
 
         @kernel

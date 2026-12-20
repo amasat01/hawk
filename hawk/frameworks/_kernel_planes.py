@@ -31,13 +31,14 @@ from types import MappingProxyType
 import numpy as np
 
 from hawk import _integers
+from hawk.errors import HawkError
 from hawk.runtime import ACTIVE_SET_PLANES, declared_over
 
 __all__ = [
     "FLOAT_MODES",
     "INPUT_ROLES",
     "OUTPUT_ROLES",
-    "ModeError",
+    "FloatModeError",
     "Signature",
     "call_mode",
     "describe_kernel",
@@ -269,7 +270,7 @@ class Signature:
         return self.is_float(name) and self.role[name] != "terminated"
 
 
-class ModeError(TypeError, ValueError):
+class FloatModeError(HawkError, TypeError, ValueError):
     """A call's floating planes name no single float32/float64 build."""
 
 
@@ -284,7 +285,7 @@ def call_mode(who, dtypes, *, promote=False) -> str:
     for name, dt in dtypes:
         found = str(dt).rsplit(".", 1)[-1]
         if found not in FLOAT_MODES:
-            raise ModeError(
+            raise FloatModeError(
                 f"{who}: plane {name!r} is {found}, which is not supported; a kernel "
                 "runs float32 or float64 planes"
             )
@@ -292,7 +293,7 @@ def call_mode(who, dtypes, *, promote=False) -> str:
             mode = found
         elif found != mode:
             if not promote:
-                raise ModeError(
+                raise FloatModeError(
                     f"{who}: mixed floating dtypes in one call (plane {name!r} is "
                     f"{found}, the first plane is {mode}); pass every plane in one "
                     "float dtype (a call runs the float32 build or the float64 one, "
@@ -300,5 +301,5 @@ def call_mode(who, dtypes, *, promote=False) -> str:
                 )
             mode = "float64"
     if mode is None:
-        raise ModeError(f"{who}: no floating plane bound")
+        raise FloatModeError(f"{who}: no floating plane bound")
     return mode

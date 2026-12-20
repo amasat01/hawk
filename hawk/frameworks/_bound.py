@@ -21,7 +21,7 @@ import hawk
 from hawk import _place, streams
 from hawk.runner import ActiveSet
 
-from ._layout import ShapeRefusal, is_vector, sample_shape, scalar_plane
+from ._layout import ShapeError, is_vector, sample_shape, scalar_plane
 
 #: The bound argument sets kept for a function beside the pinned ones.
 KEPT = 16
@@ -60,16 +60,14 @@ def sample_count(name, sig, values, layout) -> int:
         if not sig.is_cell(n) and len(a.shape)
     ]
     if not counts:
-        raise ShapeRefusal(
-            f"{name}: needs a per-sample input plane to count the samples"
-        )
+        raise ShapeError(f"{name}: needs a per-sample input plane to count the samples")
     stated = scalar_plane(sig, {key: a.shape for key, a in values.items()})
     source, n = stated if stated is not None else (None, counts[0])
     for key, array in values.items():
         want = sample_shape(sig, key, n, layout)
         if tuple(array.shape) != want:
             of = f", the length of {source!r}" if source not in (None, key) else ""
-            raise ShapeRefusal(
+            raise ShapeError(
                 f"{name}: {key!r} has shape {tuple(array.shape)}, expected {want} "
                 f"for n={n}{of}"
             )

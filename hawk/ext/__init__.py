@@ -3,6 +3,10 @@
 
 """The extension protocol: the seams a kind DECLARES.
 
+Two words meet here, and hawk keeps them apart: a SAMPLE is one of the independent inputs in the caller's data (an index
+along its batch axes), and a LANE is one execution slot of a launch, the thread or warp place that runs a sample. A plain
+launch runs sample ``t`` on lane ``t``; the seams below change which sample a lane runs.
+
 Each seam is a declaration consumed by the walk and the emitter, never a
 post-hoc edit of generated text. This module lands two seams:
 
@@ -24,8 +28,8 @@ post-hoc edit of generated text. This module lands two seams:
   (``hawk.ActiveSet``): the index prologue maps launch position ``t``
   to sample ``active_map[t]`` and stops at ``active_count``, so live
   samples share warps; the body is unchanged.
-* **Lane set** — ``Kind(..., lanes=IndexSet())`` runs a caller-built list of
-  lanes of the kernel's own space: launch lane ``t < count`` is lane
+* **Sample set** — ``Kind(..., samples=IndexSet())`` runs a caller-built list of
+  samples of the kernel's own space: launch lane ``t`` runs sample
   ``map[t]``. It is the active-set prologue without the mask, so a kernel
   may accumulate or reduce under it (see :class:`IndexSet`).
 
@@ -46,6 +50,7 @@ from typing import Any
 
 from .. import _ir
 from ..errors import HawkError
+from ..retired import refuse_retired
 
 __all__ = ["Guard", "IndexSet", "Kind", "Output", "PLAIN", "ATOMIC", "DEFAULT_GUARD",
            "PlaneType", "sink_policy", "compensated", "operation", "operands"]
@@ -224,15 +229,15 @@ class Guard:
 
 @dataclass(frozen=True)
 class IndexSet:
-    """A caller-built set of lanes: launch lane ``t < count`` runs lane
+    """A caller-built set of samples: launch lane ``t`` runs sample
     ``map[t]`` of the kernel's own space (a flat grid, a ``Grid`` or a pair
     grid), and ``hawk.sample_position()`` reads ``t``.
 
     The build binds two ``lookup`` planes, ``active_map`` (ascending or not,
-    in range, each lane at most once) and ``active_count`` (``uint32``), the
+    in range, each sample at most once) and ``active_count`` (``uint32``), the
     names :class:`hawk.ActiveSet` already fills. Unlike
     ``Guard(active_set=True)`` it needs no mask, and a kernel may commit keyed
-    sums under it; those sums are rounded in the order the lanes arrive, so
+    sums under it; those sums are rounded in the order the samples arrive, so
     they match a dense launch to the ULP contract, not bit for bit.
 
     ``width`` is the map word: ``"auto"`` (the default) is 32-bit, and the
@@ -240,19 +245,19 @@ class IndexSet:
     (:func:`hawk._lane_bind.index_width` makes the choice from the extent);
     ``32`` and ``64`` force it. Only the 64-bit unit's key differs.
 
-    ``IndexSet(prefix=True)`` is the run-time sample count: launch lane ``t < count`` runs lane
+    ``IndexSet(prefix=True)`` is the run-time sample count: launch lane ``t < count`` runs sample
     ``t``, no map is read, and the build binds the one-element ``uint32`` plane ``active_count``
     alone, so a captured graph stays valid when only that plane changes. One build bound at ``n``
-    lanes runs any count ``m <= n``; a count above ``n`` is refused at bind. Lanes ``>= count`` are
+    samples runs any count ``m <= n``; a count above ``n`` is refused at bind. Samples ``>= count`` are
     not touched: their outputs keep the values they held. A ``sample_sum`` (and ``hawk.sum`` of a
-    value) and a keyed sum add the live lanes only.
+    value) and a keyed sum add the live samples only.
 
     A derivative (:func:`hawk.diff.vjp`, :func:`hawk.diff.jvp`, :func:`hawk.diff.step_vjp`) of a kernel
-    with a lane set, or built under ``Guard(active_set=True)``, runs the same set, so its kernel binds the same
+    with a sample set, or built under ``Guard(active_set=True)``, runs the same set, so its kernel binds the same
     ``active_map`` / ``active_count``.
-    A lane outside the set does not run and writes nothing: a derivative output hawk makes holds zero
+    A sample outside the set does not run and writes nothing: a derivative output hawk makes holds zero
     there, one the caller binds keeps what it held, and it adds nothing to a keyed or summed gradient.
-    A kind given for the derivative's kernel must declare lanes of the same form."""
+    A kind given for the derivative's kernel must declare samples of the same form."""
 
     width: int | str = "auto"
     prefix: bool = False
@@ -276,23 +281,23 @@ class IndexSet:
 
 
 def listed_lanes(kind: Kind) -> IndexSet | None:
-    """The lanes a unit of ``kind`` runs when a caller lists them: the kind's own set, else, for a kind reading an active-set
-    map, the map form (the same ``active_map`` and ``active_count`` planes, with no mask to follow). ``None``: it runs every lane.
-    A derivative of a kernel over a set runs the lanes of this set."""
-    if kind.lanes is not None:
-        return kind.lanes
+    """The samples a unit of ``kind`` runs when a caller lists them: the kind's own set, else, for a kind reading an active-set
+    map, the map form (the same ``active_map`` and ``active_count`` planes, with no mask to follow). ``None``: it runs every sample.
+    A derivative of a kernel over a set runs the samples of this set."""
+    if kind.samples is not None:
+        return kind.samples
     return IndexSet() if kind.guard.active_set else None
 
 
 def check_lane_set(name: str, lanes: IndexSet, kind: Kind) -> None:
-    """Refuse, for the kernel ``name`` that runs the lanes of ``lanes`` as the kernel it differentiates does, a ``kind``
-    that runs every lane or the other form of set: its derivatives would be those of another function. The map word may
+    """Refuse, for the kernel ``name`` that runs the samples of ``lanes`` as the kernel it differentiates does, a ``kind``
+    that runs every sample or the other form of set: its derivatives would be those of another function. The map word may
     differ, the bind checks the map against it."""
     held = listed_lanes(kind)
     if held is None or held.prefix != lanes.prefix:
         raise HawkError(
-            f"{name!r} runs the lanes of {lanes!r}, as the kernel it differentiates does, and kind {kind.slug!r} "
-            f"declares lanes={kind.lanes!r}; drop kind=, or give a kind with lanes={lanes!r}")
+            f"{name!r} runs the samples of {lanes!r}, as the kernel it differentiates does, and kind {kind.slug!r} "
+            f"declares samples={kind.samples!r}; drop kind=, or give a kind with samples={lanes!r}")
 
 
 #: What a kind declaring no guard gets: gate on a bound ``terminated``
@@ -329,7 +334,7 @@ class Output:
     ``broadcast`` names the outputs the kind keeps per sample: a kernel that
     writes a whole reduction over the samples into one (``value = hawk.sum(x)``,
     or ``return hawk.sum(x)`` into the returned slot) gets the total in every
-    lane, as a plane the caller binds, where a standalone kernel stores it as
+    sample, as a plane the caller binds, where a standalone kernel stores it as
     a cell. A name that is no ``Mutable`` parameter of the kernel is refused
     at trace by name, and so is a reduction kept per key (``over=``)::
 
@@ -391,12 +396,14 @@ class Kind:
     guard: Guard = DEFAULT_GUARD
     quantities: Sequence[object] = field(default=())
     compile_hook: Callable | None = None
-    lanes: IndexSet | None = None
+    samples: IndexSet | None = None
+    #: the spelling of ``samples`` before 0.8: accepted as a keyword only so that it is refused by name
+    lanes: Any = field(default=None, repr=False, compare=False)
 
     def __repr__(self) -> str:
         # the dataclass spelling for every kind without a lane set, so a kind's
         # repr (part of a unit's key) is unchanged for every existing kernel
-        shown = [f for f in fields(self) if f.name != "lanes" or self.lanes is not None]
+        shown = [f for f in fields(self) if f.name != "lanes" and (f.name != "samples" or self.samples is not None)]
         return (f"{type(self).__name__}("
                 + ", ".join(f"{f.name}={getattr(self, f.name)!r}" for f in shown) + ")")
 
@@ -404,11 +411,13 @@ class Kind:
         from ..trace.decl import Plane, resolve
 
         if self.lanes is not None:
-            if not isinstance(self.lanes, IndexSet):
-                raise HawkError(f"Kind({self.slug!r}): lanes= is an IndexSet, got {self.lanes!r}")
+            refuse_retired("Kind lanes=", slug=self.slug)
+        if self.samples is not None:
+            if not isinstance(self.samples, IndexSet):
+                raise HawkError(f"Kind({self.slug!r}): samples= is an IndexSet, got {self.samples!r}")
             if self.guard.active_set:
                 raise HawkError(
-                    f"Kind({self.slug!r}): lanes=IndexSet() and Guard(active_set=True) both "
+                    f"Kind({self.slug!r}): samples=IndexSet() and Guard(active_set=True) both "
                     "read active_map/active_count; declare one of them")
 
         resolved: dict[str, Any] = {}
@@ -509,7 +518,7 @@ def _merge_vocabulary(layers: Sequence[tuple[str, Mapping[str, Any]]],
 #: (``output = ...``), by plain assignment — every field except ``slug``
 #: (the class-statement keyword) and ``vocabulary`` (built from the class
 #: body's own annotations instead).
-_KIND_SEAM_FIELDS = ("output", "sink", "guard", "quantities", "compile_hook", "lanes")
+_KIND_SEAM_FIELDS = ("output", "sink", "guard", "quantities", "compile_hook", "samples")
 
 
 def _class_scope() -> dict[str, Any]:

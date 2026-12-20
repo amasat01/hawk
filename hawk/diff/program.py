@@ -172,8 +172,8 @@ def _running_winner_tangent(
     node: Any, tangents: _Tangents, capture: _Capture, cache: dict
 ) -> list:
     """The nodes that give the tangent of a running minimum or maximum: the same scan over the plane again, writing the winner of
-    every prefix (the lowest lane among equals), then a gather of the plane's tangent at those lanes. A prefix with no winner
-    (the first lane of an exclusive scan) gets a zero tangent."""
+    every prefix (the lowest sample among equals), then a gather of the plane's tangent at those samples. A prefix with no winner
+    (the first sample of an exclusive scan) gets a zero tangent."""
     from ..collectives import _scan_with_winners
 
     plane, result = node.arrays[:2]
@@ -192,7 +192,7 @@ def _gathered(
     plane: Any, where: Any, dots: tuple, capture: _Capture, cache: dict
 ) -> list:
     """The nodes recorded so far in ``capture`` (which made ``where``) and the launch that writes ``dots[1]`` as the tangent
-    ``dots[0]`` of ``plane`` read at the lanes ``where`` names."""
+    ``dots[0]`` of ``plane`` read at the samples ``where`` names."""
     from ..graph import _Launch
     from ..plans import deploy
 
@@ -212,7 +212,7 @@ def _gathered(
 
 
 def _gather_kernel() -> Any:
-    """The kernel that reads the plane ``table`` at the lane ``where`` names; a lane at or beyond ``count`` (no winner) gives zero."""
+    """The kernel that reads the plane ``table`` at the sample ``where`` names; a sample at or beyond ``count`` (no winner) gives zero."""
     import hawk
     from .. import Index, Mutable, Param, Scalar, Table, kernel
 

@@ -1,18 +1,18 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-"""A read-only per-lane input of a ``Grid`` kernel binds broadcast.
+"""A read-only per-sample input of a ``Grid`` kernel binds broadcast.
 
-Its shape is any that broadcasts, right-aligned, against ``(head, *lane shape)``
+Its shape is any that broadcasts, right-aligned, against ``(head, *sample shape)``
 (NumPy's rule) and it binds as the caller's own buffer, compact. The pattern (the
-lane axes it varies along) picks a twin of the kernel, built once per pattern;
+sample axes it varies along) picks a twin of the kernel, built once per pattern;
 the exact shape runs the kernel untouched. Both hawk doors classify with the one
 module (:mod:`hawk._broadcast`): ``k(...)`` runs the twin; a loaded artifact is
 one kernel's and refuses a broadcast shape in the same words.
 
 * **Values** against NumPy's broadcast, through ``k(...)`` (the plan ``hawk.deploy`` makes) and
   through ``hawk.runtime.run`` on the twin's own artifact.
-* **Refusals** name the given shape and the ``(head, *lane shape)`` it was checked
+* **Refusals** name the given shape and the ``(head, *sample shape)`` it was checked
   against; written, masked and matrix planes take the exact shape.
 * **No copy**: the twin binds the caller's memory, asserted by address.
 * **The reverse** of a broadcast input is the sum over the axes it does not vary
@@ -102,7 +102,7 @@ def _artifact(kernel, root, cache_dir):
 
 
 def _routed(kernel, **given):
-    """``(kernel to run, the planes it binds)`` for a call over ``given``: the kernel as it came when every per-lane input has
+    """``(kernel to run, the planes it binds)`` for a call over ``given``: the kernel as it came when every per-sample input has
     the exact shape, else the twin of the pattern with the caller's buffers compacted."""
     patterns, _shown, planes = B.routed(kernel, given, kernel.name)
     return (B.twin(kernel, patterns) if patterns else kernel), planes
@@ -289,7 +289,7 @@ def test_one_twin_per_pattern(run_cache, rng):
 
 
 def test_rebind_new_pattern_refused(rng):
-    axes = affine.lane_space
+    axes = affine.sample_space
     held = B.kept_axes((A, 1, NC), (), axes, A)
     B.check_rebind("x", held, B.kept_axes((A, 1, NC), (), axes, A), axes)
     with pytest.raises(HawkError, match=r"varying along \[a, c\].*along \[c\]"):
@@ -300,7 +300,7 @@ def test_rebind_new_pattern_refused(rng):
 
 
 def test_vjp_broadcast_input_sums_broadcast_axes(tmp_path_factory, cache_dir, rng):
-    axes = square.lane_space
+    axes = square.sample_space
     kept = B.kept_axes((A, 1, NC), (), axes, A)
     var = B.twin(square, {"x": kept})
     d = Kernel("square_vjp", vjp(var, wrt=("x",)))
@@ -359,7 +359,7 @@ def _derived(primal, make, wrt, root, cache_dir):
 
 def _bound(kernel, name, value, head=()):
     """``(twin, kept, the buffer it binds)`` for the array ``value`` given to ``name``."""
-    kept = B.kept_axes(np.shape(value), head, kernel.lane_space, A)
+    kept = B.kept_axes(np.shape(value), head, kernel.sample_space, A)
     return (
         B.twin(kernel, {name: kept}),
         kept,
@@ -368,7 +368,7 @@ def _bound(kernel, name, value, head=()):
 
 
 def _summed(g, shape):
-    """``g`` (lane-shaped) summed over the axes a broadcast ``shape`` does not vary along."""
+    """``g`` (sample-shaped) summed over the axes a broadcast ``shape`` does not vary along."""
     padded = (1,) * (3 - len(shape)) + tuple(shape)
     axes = tuple(i for i, d in enumerate(padded) if d == 1)
     return np.sum(g, axis=axes, keepdims=True).reshape(shape)
@@ -472,7 +472,7 @@ def test_switch_reads_a_broadcast_input_vjp_and_jvp_match_finite_differences(
 def test_per_lane_stop_reads_a_broadcast_input_vjp_and_jvp_match_finite_differences(
     tmp_path_factory, cache_dir, rng
 ):
-    """A terminated lane commits nothing, so it contributes nothing to either mode."""
+    """A terminated sample commits nothing, so it contributes nothing to either mode."""
     x = rng.random((A, 1, NC)) + 0.5
     t, g = rng.random(x.shape) - 0.5, rng.random(LANE) - 0.5
     stop = rng.random(LANE) < 0.4
@@ -627,7 +627,7 @@ def test_a_loaded_twin_binds_its_compact_plane_as_the_exact_shape_it_is(
     """A plan over a loaded twin has no source kernel: its compact table is an ordinary plane, so a rebind swaps another buffer
     for it, as for any table."""
     a, b, c = A, NB, NC
-    twin = B.twin(affine, {"x": B.kept_axes((a, 1, c), (), affine.lane_space, a)})
+    twin = B.twin(affine, {"x": B.kept_axes((a, 1, c), (), affine.sample_space, a)})
     bundle = build_bundle([twin], tmp_path, targets=("host",), cache_dir=cache_dir)
     plan = hawk.plan(hawk.load(bundle.directory, twin.name), hawk.HostSerial)
     rng = np.random.default_rng(3)
@@ -645,7 +645,7 @@ def test_a_deployed_plan_rebind_keeps_the_pattern_and_takes_any_shape_of_it(
     run_cache, rng
 ):
     """A plan deployed from a kernel binds ``x`` varying along ``[a, c]`` as the caller's buffer, compact; a rebind swaps any
-    shape of that pattern, or the compact buffer, and refuses another pattern or the exact lane shape, each by name."""
+    shape of that pattern, or the compact buffer, and refuses another pattern or the exact sample shape, each by name."""
     out = np.zeros(LANE)
     bound = hawk.deploy(affine).bind(x=rng.random((A, 1, NC)), out=out, a=A)
     bound.launch()
@@ -658,6 +658,6 @@ def test_a_deployed_plan_rebind_keeps_the_pattern_and_takes_any_shape_of_it(
     ):
         bound.rebind(x=rng.random(NC))
     with pytest.raises(
-        HawkError, match=r"varying along \[a, c\].*rebound the exact lane shape"
+        HawkError, match=r"varying along \[a, c\].*rebound the exact sample shape"
     ):
         bound.rebind(x=rng.random(LANE))

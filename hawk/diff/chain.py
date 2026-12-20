@@ -40,7 +40,11 @@ def _member(kernel, sinks, label, derivative=None):
         kind=kernel.kind,
         index_width=kernel.index_width,
     )
-    out.lane_space, out.group, out.jump = kernel.lane_space, kernel.group, kernel.jump
+    out.sample_space, out.group, out.jump = (
+        kernel.sample_space,
+        kernel.group,
+        kernel.jump,
+    )
     if derivative:
         out.gradients, out.cotangents = derivative.gradients, derivative.cotangents
         out.tangents = derivative.tangents

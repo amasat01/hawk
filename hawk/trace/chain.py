@@ -26,7 +26,7 @@ def chain(*kernels: Kernel, name: str) -> Chain:
     group and jump width, and none may be stepped (chain the single step, then run :func:`hawk.steps` over the chain).
 
     Best practices.
-    Chain kernels that run one after another on the same lanes. Keep independent branches (a fork of species, say) as
+    Chain kernels that run one after another on the same samples. Keep independent branches (a fork of species, say) as
     a graph, where they run side by side. The build decides how far a chain fuses: on the host it may cut a long chain
     into a few launches to keep each body in registers, on the GPU it fuses further. The values still agree with
     running the members one by one. The derivative of a chain is a chain: ``hawk.diff.jvp(chain)`` runs the members'
@@ -42,7 +42,7 @@ def chain(*kernels: Kernel, name: str) -> Chain:
     composed = bind(members)
     out = Chain(name, composed.sinks, composed.planes, kind=members[0].kind)
     first, last = members[0], members[-1]
-    out.lane_space, out.group, out.jump = first.lane_space, first.group, first.jump
+    out.sample_space, out.group, out.jump = first.sample_space, first.group, first.jump
     out.time, out.time_step = first.time, first.time_step
     out.returns = last.returns if last.returns is not None and set(_flat(last.returns)) <= set(composed.outputs) else None
     out.members = members

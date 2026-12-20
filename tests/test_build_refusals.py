@@ -11,7 +11,7 @@ from hawk.errors import HawkError
 from hawk.artifact import build_bundle
 from hawk.ext import Guard, IndexSet, Kind
 
-SET = Kind("lane_set", lanes=IndexSet())
+SET = Kind("lane_set", samples=IndexSet())
 MAP = Kind("active_rows", guard=Guard(active_set=True))
 
 

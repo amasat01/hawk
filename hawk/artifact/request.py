@@ -272,8 +272,8 @@ def _kind(kind) -> dict:
         "active_set": bool(guard.active_set),
         "sink": sink,
         "lanes": None
-        if kind.lanes is None
-        else {"bits": kind.lanes.bits, "prefix": kind.lanes.prefix},
+        if kind.samples is None
+        else {"bits": kind.samples.bits, "prefix": kind.samples.prefix},
     }
 
 
@@ -290,8 +290,8 @@ def _axes(pairs) -> list:
 def _table_payload(plane, pattern) -> dict:
     """The ``payload`` member of a broadcast row whose plane is a table: the extents of the table's own leading dimensions.
 
-    A broadcast table is stored as (its own components, then the lane axes it varies along), so its dimensions beyond those
-    lane axes are the payload: empty for a table of scalars. A plane that is not a table states none.
+    A broadcast table is stored as (its own components, then the sample axes it varies along), so its dimensions beyond those
+    sample axes are the payload: empty for a table of scalars. A plane that is not a table states none.
     """
     if not isinstance(plane, Plane) or plane.form != "table":
         return {}
@@ -354,7 +354,7 @@ _ROLE_WORDS = MappingProxyType(
 
 def _part(kernel, *, settings, position: dict) -> dict:
     """The members of a kernel's request that belong to the kernel alone, which a derived kernel states for itself as well: its
-    single step, group, planes, build settings, steps, lane space, shared planes and broadcast pattern."""
+    single step, group, planes, build settings, steps, sample space, shared planes and broadcast pattern."""
     out = {}
     one = getattr(kernel, "one_step", None)
     if one is not None:
@@ -376,7 +376,7 @@ def _part(kernel, *, settings, position: dict) -> dict:
     elif steps == "auto":
         out["steps"], out["steps_max"] = "auto", _steps.AUTO_K_MAX
     lanes = _axes(
-        getattr(kernel, "lane_space", ((None, None),))
+        getattr(kernel, "sample_space", ((None, None),))
     )  # the default the sidecar writer takes
     if lanes:
         out["lane_space"] = lanes
@@ -528,11 +528,11 @@ def for_step(
 
 def _unit_kind(unit, kind):
     """The kind a derived unit is built under, given its primal's ``kind``: with the set it runs (:attr:`DerivedUnit.over`)."""
-    if unit.over == "primal" or (kind.lanes is None and not kind.guard.active_set):
+    if unit.over == "primal" or (kind.samples is None and not kind.guard.active_set):
         return kind
     guard = replace(kind.guard, active_set=False)
     return replace(
-        kind, lanes=listed_lanes(kind) if unit.over == "listed" else None, guard=guard
+        kind, samples=listed_lanes(kind) if unit.over == "listed" else None, guard=guard
     )
 
 

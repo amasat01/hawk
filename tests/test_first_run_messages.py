@@ -11,7 +11,7 @@ import stat
 import pytest
 
 import hawk
-from hawk import HawkError, Scalar, ToolchainAbsent
+from hawk import HawkError, Scalar, ToolchainAbsentError
 from hawk.artifact import build_bundle
 
 
@@ -43,7 +43,7 @@ def test_a_host_compiler_named_by_hawk_cxx_that_does_not_exist_is_refused_naming
     missing = tmp_path / "no-such-c++"
     monkeypatch.setenv("HAWK_CXX", str(missing))
     with pytest.raises(
-        ToolchainAbsent, match=r"\$HAWK_CXX=.*no-such-c\+\+.* not found on PATH"
+        ToolchainAbsentError, match=r"\$HAWK_CXX=.*no-such-c\+\+.* not found on PATH"
     ) as refused:
         build_on_host(tmp_path)
     assert "set HAWK_CXX to a C++23 compiler, or CXX, or put g++ on PATH" in str(
@@ -59,7 +59,7 @@ def test_a_machine_with_no_host_compiler_is_refused_listing_each_place_looked_in
     monkeypatch.delenv("CXX", raising=False)
     monkeypatch.setenv("PATH", str(tmp_path))
     with pytest.raises(
-        ToolchainAbsent,
+        ToolchainAbsentError,
         match=r"no compiler found\. Tried, in order: \$HAWK_CXX \(unset\)",
     ) as refused:
         build_on_host(tmp_path)

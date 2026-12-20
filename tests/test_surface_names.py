@@ -17,6 +17,7 @@ import sys
 import pytest
 
 import hawk
+import hawk.ext
 from hawk import HawkError, Index, Mutable, Scalar, Vector, kernel
 from hawk import math as hm
 
@@ -74,6 +75,14 @@ def test_the_kernel_door_of_hawk_is_still_the_decorator_and_the_trace_submodule_
     )
 
 
+def _a_kernel():
+    @kernel
+    def k(x: Scalar, y: Mutable[Scalar]):
+        y = x
+
+    return k
+
+
 def _all_samples():
     return hawk.all_samples
 
@@ -109,6 +118,15 @@ TRIGGERS = {
     "Accum": (_accum, {}),
     "Reduce": (_reduce, {}),
     "all_samples": (_all_samples, {}),
+    "primitive": (lambda: hawk.primitive, {}),
+    "lane_position": (lambda: hawk.lane_position, {}),
+    "raw_device": (lambda: hawk.raw_device, {}),
+    "RawBlock": (lambda: hawk.RawBlock, {}),
+    "Kind lanes=": (
+        lambda: hawk.ext.Kind("x", lanes=hawk.ext.IndexSet()),
+        {"slug": "x"},
+    ),
+    "Kernel.lane_space": (lambda: _a_kernel().lane_space, {}),
     "all_samples store": (_store_through_the_view, {"line": 0}),
     "axis='samples'": (_samples_axis, {"op": "sum"}),
     "contract='or'": (
@@ -144,7 +162,7 @@ def test_the_store_refusal_names_the_line_of_the_store():
 def test_refuse_retired_raises_the_row_with_its_names_filled_in():
     with pytest.raises(
         HawkError,
-        match=r"x\.max\(axis='samples'\) is gone: the max over every lane is hawk\.max\(x\)",
+        match=r"x\.max\(axis='samples'\) is gone: the max over every sample is hawk\.max\(x\)",
     ):
         retired_table().refuse_retired("axis='samples'", op="max")
 
@@ -256,9 +274,9 @@ def test_empty_is_zeros():
 PINNED_FIRST = {
     "Accum": 'Accum is gone: declare Mutable["bin":n] and write hawk.scatter(bins)[key] += term in the body',
     "Reduce": "Reduce is gone: write total = hawk.sum(term) (or return it)",
-    "all_samples": 'hawk.all_samples is gone. all_samples(x).sum() is hawk.sum(x) (max/min/mean the same; over="<axis>" keeps the other lane axes); all_samples(x)[mask].sum() is hawk.sum(x, where=mask); all_samples(m).rows[0].sum() is hawk.sum(m.rows[0]); all_samples(y)[key] += v is hawk.scatter(y)[key] += v; all_samples(y)[mask] = v is y = m.where(mask, v, y); all_samples(u)[i] is u.at(i)',
+    "all_samples": 'hawk.all_samples is gone. all_samples(x).sum() is hawk.sum(x) (max/min/mean the same; over="<axis>" keeps the other sample axes); all_samples(x)[mask].sum() is hawk.sum(x, where=mask); all_samples(m).rows[0].sum() is hawk.sum(m.rows[0]); all_samples(y)[key] += v is hawk.scatter(y)[key] += v; all_samples(y)[mask] = v is y = m.where(mask, v, y); all_samples(u)[i] is u.at(i)',
     "all_samples store": "line {line}: hawk.all_samples is gone: a store by key is hawk.scatter(y)[key] += v (or = v), and a masked store keeps the old value where the mask is false: y = m.where(mask, v, y)",
-    "axis='samples'": "x.{op}(axis='samples') is gone: the {op} over every lane is hawk.{op}(x), over some lane axes hawk.{op}(x, over=...)",
+    "axis='samples'": "x.{op}(axis='samples') is gone: the {op} over every sample is hawk.{op}(x), over some sample axes hawk.{op}(x, over=...)",
     "contract='or'": "{where}: contract='or' is gone: write hawk.scatter({name})[key] |= bits",
 }
 
@@ -271,7 +289,7 @@ def test_the_first_six_sentences_read_as_they_always_have():
 def test_the_samples_axis_refusal_names_the_fold_that_was_asked():
     with pytest.raises(
         HawkError,
-        match=r"x\.max\(axis='samples'\) is gone: the max over every lane is hawk\.max\(x\)",
+        match=r"x\.max\(axis='samples'\) is gone: the max over every sample is hawk\.max\(x\)",
     ):
 
         @kernel

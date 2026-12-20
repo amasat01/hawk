@@ -7,7 +7,7 @@ A :class:`Plan` is a loaded kernel (:func:`hawk.load`) under a stated structure 
 about how it runs. Every run form ends in :meth:`Plan.bound`: :meth:`Plan.bind` returns the
 :class:`~hawk.runtime.BoundPlan` to launch, :meth:`Plan.run` binds, launches once and returns the outputs, and calling the
 plan (``plan(x, a=3)``, which a kernel's own call ``k(x, a=3)`` is) does so with the kernel's own signature. A plan
-:func:`deploy` made keeps its kernel, so a per-lane input of a ``Grid`` kernel may be given broadcast: the plan builds, once
+:func:`deploy` made keeps its kernel, so a per-sample input of a ``Grid`` kernel may be given broadcast: the plan builds, once
 per pattern, the kernel's twin (:mod:`hawk._broadcast`) and binds the caller's buffer compact. The tiles, threads and
 memory of a launch are the host library's.
 
@@ -37,7 +37,7 @@ from .runtime import BoundPlan, LoadedKernel, load, through_door
 from .targets import DEFAULT_TARGETS, runs_here
 from .trace.kernel import Kernel, resolve_dispatch
 
-__all__ = ["DeviceKernel", "HostSerial", "HostTeam", "BufferRefused", "Partition", "Plan", "Requirements", "asarray", "banded_pack", "banded_unpack", "deploy", "device_props", "empty", "host_threads", "import_buffer", "pinned", "plan",
+__all__ = ["DeviceKernel", "HostSerial", "HostTeam", "BufferRequirementError", "Partition", "Plan", "Requirements", "asarray", "banded_pack", "banded_unpack", "deploy", "device_props", "empty", "host_threads", "import_buffer", "pinned", "plan",
            "set_host_threads", "synchronize", "to_numpy", "zeros"]
 
 
@@ -67,7 +67,7 @@ DeviceKernel = Structure("DeviceKernel", _aerie.EG_STRUCTURE_DEVICE)
 class Partition:
     """The samples ``[base, base + count)`` of a range of ``n_samples``.
 
-    For a kernel that computes several lanes per thread the positions are threads, and for a kernel that reads an index set
+    For a kernel that computes several samples per thread the positions are threads, and for a kernel that reads an index set
     they are positions of the set; the host library says which and refuses a partition outside the range.
     """
 
@@ -192,7 +192,7 @@ class Plan:
         """Check ``planes`` and bind them: the one path every run form takes (:meth:`bind`, :meth:`run`, a call of the plan,
         :func:`hawk.run`, a runner's bind).
 
-        A plan from :func:`deploy` first classifies the read-only per-lane inputs by shape: when one is given broadcast the
+        A plan from :func:`deploy` first classifies the read-only per-sample inputs by shape: when one is given broadcast the
         planes bind to that pattern's twin, compact. The checks are those of :meth:`~hawk.runtime.LoadedKernel.arguments`
         (``keep``, ``outputs`` and ``running`` as there); ``span=(base, count)`` launches over part of the range.
         """
@@ -309,7 +309,7 @@ class Plan:
     def __call__(self, /, *args, **kwargs):
         """Run the kernel once as a call to it, where the arrays live: ``plan(x, y, a=3)`` takes the planes in the order the
         kernel declares them (a ``Grid`` declaration is no plane), the rest by name, and a runtime extent by its label.
-        Returns what the kernel body returns, lane-shaped; a kernel that returns nothing gives its one output plane, or a
+        Returns what the kernel body returns, sample-shaped; a kernel that returns nothing gives its one output plane, or a
         ``dict`` of them by name. An output left out is made, zeroed; an argument the kernel reads before it writes needs a
         value. Only a plan from :func:`deploy` has the kernel's signature, and its inputs bind as in :meth:`bind`, broadcast
         included; a plan made from a loaded artifact refuses the call by name.
@@ -374,7 +374,7 @@ def plan(loaded: LoadedKernel, structure: Structure = HostTeam, *, npartitions: 
     return Plan(loaded, structure, npartitions, partitions)
 
 
-def deploy(kernels, *, targets=None, scalar_type: str = "float64", cache_dir=None, contraction=None, record: bool = False,
+def deploy(kernels, *, targets=None, scalar_type: str = "float64", cache_dir=None, record: bool = False,
            window: int | None = None, reverse: bool = False, dispatch: str | None = None, options=None, refine: bool = False):
     """Build one kernel, or a list of them as one bundle, and return its :class:`Plan`, or a tuple of plans in order.
 
@@ -383,7 +383,7 @@ def deploy(kernels, *, targets=None, scalar_type: str = "float64", cache_dir=Non
     stated target (or list) is exactly those, and one that does not run here is refused with its backend's reason.
     ``scalar_type`` is ``"float64"``, ``"float32"`` or, for a device target, ``"banded"``. The plan takes no ``structure=``: it
     runs under :data:`HostTeam` over arrays in host memory and :data:`DeviceKernel` over arrays in device memory; :func:`plan`
-    over a loaded kernel is the call that states one. The plan keeps the kernel and these settings: calling it runs the kernel (``k(...)`` is ``deploy(k)(...)``), and a per-lane input given
+    over a loaded kernel is the call that states one. The plan keeps the kernel and these settings: calling it runs the kernel (``k(...)`` is ``deploy(k)(...)``), and a per-sample input given
     broadcast builds the kernel's twin for that shape, once, with the same settings.
 
     ``record=True`` builds every kernel recordable (:func:`hawk.until_done`, :func:`hawk.reverse`): in the same library as the
@@ -417,8 +417,8 @@ def deploy(kernels, *, targets=None, scalar_type: str = "float64", cache_dir=Non
         _check_dispatch(kernels, dispatch)
         kernels = [_with_dispatch(kernel, dispatch) for kernel in kernels]
     ids = _targets_here(targets)
-    settings = {"targets": ids, "scalar_type": scalar_type, "cache_dir": cache_dir, "contraction": contraction,
-                "record": record, "window": window, "reverse": reverse, "options": options, "refine": refine,
+    settings = {"targets": ids, "scalar_type": scalar_type, "cache_dir": cache_dir, "record": record, "window": window,
+                "reverse": reverse, "options": options, "refine": refine,
                 "dispatch": "auto" if asks else None}
     if len(kernels) > 1 and any(_has_segmented_group(kernel) for kernel in kernels):
         # the units of a segmented group are told apart by their own records, which is a bundle of one kernel
@@ -429,7 +429,7 @@ def deploy(kernels, *, targets=None, scalar_type: str = "float64", cache_dir=Non
     asked = (16 if window is None else window) if record else None
     if refine and not record:
         raise HawkError("deploy: refine= builds the units of a refined run beside a recorded one, so it goes with record=True")
-    build_settings = BuildSettings(contraction=contraction, auto_segmented_set=True if asks else None)
+    build_settings = BuildSettings(auto_segmented_set=True if asks else None)
     primals = _primal_units(kernels, settings) or None
     bundle = build_bundle(kernels, mode=scalar_type, targets=ids, cache_dir=cache_dir, settings=build_settings, record=asked,
                           derivative=primals, reverse=reverse, options=options, refine=refine)
@@ -662,7 +662,7 @@ def pinned(shape, dtype: str = "float64", device: str | None = None):
     return through_door(through_door(_place.maker_of, target, ordinal).pinned, shape, _dtype_word(dtype))
 
 
-class BufferRefused(HawkError):
+class BufferRequirementError(HawkError):
     """A buffer failed a :class:`Requirements` check; the message has one ``"<check>: required <want>, got <have>"`` clause for
     each check that failed."""
 
@@ -697,19 +697,19 @@ def import_buffer(obj, requirements: Requirements | None = None):
     """``obj``, an array of any library that exports DLPack, checked against ``requirements`` and taken with no copy: a
     NumPy array on the host (sharing ``obj``'s memory), else ``obj`` itself for memory in a device.
 
-    Every check that fails is named in one :class:`BufferRefused`; an object that exports no DLPack is refused too.
+    Every check that fails is named in one :class:`BufferRequirementError`; an object that exports no DLPack is refused too.
     """
     want = requirements or Requirements()
     if not hasattr(obj, "__dlpack__"):
-        raise BufferRefused(f"hawk.import_buffer: {type(obj).__name__} exports no DLPack, so it is not a buffer")
+        raise BufferRequirementError(f"hawk.import_buffer: {type(obj).__name__} exports no DLPack, so it is not a buffer")
     if _place.device_of(obj) is None:
-        raise BufferRefused(f"hawk.import_buffer: {type(obj).__name__} exports DLPack but states no __dlpack_device__, "
+        raise BufferRequirementError(f"hawk.import_buffer: {type(obj).__name__} exports DLPack but states no __dlpack_device__, "
                             "so the memory it lives in is unknown; pass an array that states one")
     where = _place.device_of(obj)
     stated = through_door(_place.layout, through_door(_place.door_of, where), obj)
     refused = _unmet(want, stated, where)
     if refused:
-        raise BufferRefused("hawk.import_buffer: " + "; ".join(refused))
+        raise BufferRequirementError("hawk.import_buffer: " + "; ".join(refused))
     return _host_array(obj) if where == _place.HOST else obj
 
 

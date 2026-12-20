@@ -18,7 +18,7 @@ from hawk import runtime as rt
 from hawk.artifact import build_bundle
 from hawk.ext import IndexSet, Kind
 
-SET = Kind("lane_set", lanes=IndexSet())
+SET = Kind("lane_set", samples=IndexSet())
 N = 24
 LIVE = np.array([19, 3, 8, 0, 14], dtype=np.int32)
 

@@ -216,15 +216,15 @@ class Value:
         return _ir.type_of(self.node)
 
     def at(self, *positional: Any, edge: str = "clamp", **named: Any) -> Value:
-        """``u.at(i)`` / ``u.at(row=…, col=…)``: this per-lane input read at another lane, by flat lane index or by
+        """``u.at(i)`` / ``u.at(row=…, col=…)``: this per-sample input read at another sample, by flat sample index or by
         every ``Grid`` axis. ``edge`` is what a coordinate outside its axis (a flat index outside the launch) reads:
-        ``"clamp"`` (the edge lane), ``"wrap"`` (modulo the extent) or ``"zero"``."""
+        ``"clamp"`` (the edge sample), ``"wrap"`` (modulo the extent) or ``"zero"``."""
         from .lane_axes import read_at
 
         return read_at(self, positional, named, edge)
 
     def near(self, *, edge: str = "clamp", **offsets: Any) -> Value:
-        """``u.near(col=1)``: this per-lane input read at this lane's coordinates moved by the integer offsets on the
+        """``u.near(col=1)``: this per-sample input read at this lane's coordinates moved by the integer offsets on the
         named ``Grid`` axes; an axis not named keeps this lane's coordinate. ``edge`` is as in :meth:`at`."""
         from .lane_axes import near
 
@@ -820,7 +820,7 @@ def sample_position() -> Value:
     """This sample's position ``t`` in the launch, as a value: ``base + flat``.
 
     Equal to :func:`sample_index` in a plain launch. Under a lane set
-    (``Kind(..., lanes=IndexSet())``) :func:`sample_index` is the lane the map
+    (``Kind(..., samples=IndexSet())``) :func:`sample_index` is the lane the map
     names, ``map[t]``, and this is ``t`` itself, the slot a compacted output
     ``out[sample_position()]`` is written at."""
     return Value(_ir.make_node("SamplePosition", _index_type(), context=_context()))
@@ -840,7 +840,7 @@ def random_uniform(seed: Any, counter: Any) -> Value:
     """A reproducible ``U(0, 1)`` draw, open at both ends.
 
     ``(seed, counter)`` pick the stream: aether's draw is a PURE function of
-    ``(seed, lane index, counter)``, so the SAME pair on the SAME lane is
+    ``(seed, sample index, counter)``, so the SAME pair on the SAME sample is
     bit-identical, host and device, across a captured graph's replay — making
     them GPU-graph wires, not mutable RNG state. Scale with ordinary
     arithmetic: ``lo + (hi - lo) * random_uniform(seed, counter)``."""
@@ -1074,7 +1074,7 @@ def _inside(index: Any, extent: int) -> bool:
 
 
 class SharedValue(Value):
-    """A ``Param[Vector[W]]`` / ``Param[Matrix[R,C]]``: ONE value every lane reads.
+    """A ``Param[Vector[W]]`` / ``Param[Matrix[R,C]]``: ONE value every sample reads.
 
     The value lives in a ``lookup`` plane of its cells, row-major. ``p[j]`` and
     ``p[i, j]`` (a static or traced integer) are reads of ONE cell from memory,
@@ -1180,7 +1180,7 @@ def own_column_rewrite_advice(name: str) -> str:
     )
 
 
-class FinishRefusal(HawkError):
+class _FinishRefusal(HawkError):
     """A refusal of a finish statement raised while the body runs, before the
     tracer knows which kernel it is in; :func:`hawk.trace.kernel.kernel`
     re-raises it as a :class:`HawkError` naming the kernel."""
@@ -1211,7 +1211,7 @@ class TerminatedRef(Value):
     def __setitem__(self, key: Any, value: Any) -> None:
         if key is not Ellipsis:
             name = self.node.field_text("name")
-            raise FinishRefusal(
+            raise _FinishRefusal(
                 f"{name!r}: a mask is finished whole — write `{name}[...] = cond`"
             )
         self.write(value)
@@ -1220,20 +1220,20 @@ class TerminatedRef(Value):
         """Record the finish: the sample's mask becomes ``mask | value``."""
         name = self.node.field_text("name")
         if type(value).__name__ in ("bool", "bool_"):
-            raise FinishRefusal(
+            raise _FinishRefusal(
                 f"{name!r} is finished with the Python literal {value!r}; "
                 "`= True` is 'always finish' — spell the condition "
                 "(`= t >= t_final`) — and `= False` is a no-op that reads as a bug"
             )
         if self.sinks:
-            raise FinishRefusal(
+            raise _FinishRefusal(
                 f"{name!r} is finished twice; a mask takes exactly ONE "
                 f"`{name}[...] = cond` statement — combine the conditions with "
                 "lor(...)"
             )
         node = node_of(value)
         if _ir.type_of(node) != _BOOL0:
-            raise FinishRefusal(
+            raise _FinishRefusal(
                 f"{name!r} is finished with a value typed {_ir.type_of(node)!r}; the "
                 "condition is a traced rank-0 bool"
             )
@@ -1277,7 +1277,7 @@ def by_key(
     where = f"hawk.scatter({ref.name})[key]"
     if any(not _ir.is_a(k, "update") for k in ref.sinks):
         raise HawkError(
-            f"{ref.name!r} is written per lane (locked) and by key ({where}): one "
+            f"{ref.name!r} is written per sample (locked) and by key ({where}): one "
             "plane has one extent"
         )
     for index in indices:
@@ -1374,7 +1374,7 @@ def retired_sink_method(name: str, method: str) -> str:
 
 def _per_run_store(ref: Any, value: Any) -> Any:
     """The store of a value that is one per run (an expression around whole-run reductions) into the one cell of the plane of
-    ``ref``. The library cuts it into a stage of its own that runs once, so no lane stores it and the plane holds one cell."""
+    ``ref``. The library cuts it into a stage of its own that runs once, so no sample stores it and the plane holds one cell."""
     cell = _ir.const(value.ctx, 0, _ir.TensorType((), "i32"))
     return _ir.make_node(
         "Update",
@@ -1534,8 +1534,8 @@ class MutableRef(_SinkRef):
 
     def write(self, value: Any) -> None:
         """Commit ``value`` to this plane (the ``assign``); a reduction over
-        every lane (``hawk.sum(x)``) commits a cell, or, into a broadcast
-        output, is read back in every lane; one over some lane axes
+        every sample (``hawk.sum(x)``) commits a cell, or, into a broadcast
+        output, is read back in every sample; one over some sample axes
         (``hawk.sum(x, over=...)``) adds into the sink by the kept coordinates
         and is refused by a broadcast output."""
         from .group import open_scope
@@ -1545,7 +1545,7 @@ class MutableRef(_SinkRef):
             return
         if any(_ir.is_a(k, "update") for k in self.sinks):
             raise HawkError(
-                f"{self.name!r} is written per lane (locked) and by key "
+                f"{self.name!r} is written per sample (locked) and by key "
                 f"(hawk.scatter({self.name})[key]): one plane has one extent"
             )
         scope = open_scope()
@@ -1555,7 +1555,7 @@ class MutableRef(_SinkRef):
         if isinstance(value, Reduced):
             if self.broadcast:
                 raise HawkError(
-                    f"{self.name!r} is an output the kind keeps per sample, and hawk.sum(x, over=...) keeps the lane "
+                    f"{self.name!r} is an output the kind keeps per sample, and hawk.sum(x, over=...) keeps the sample "
                     f"axes: write the whole reduction, `{self.name} = hawk.sum(x)`, or declare a plane with the kept axes"
                 )
             self._reduced(value)
@@ -1583,9 +1583,9 @@ class MutableRef(_SinkRef):
             ]
 
     def _store_per_key(self, node: Any, kept: tuple) -> None:
-        """Commit ``node``, a value that is one per key over the lane axes ``kept`` (an expression around ``hawk.sum(x, over=...)``),
+        """Commit ``node``, a value that is one per key over the sample axes ``kept`` (an expression around ``hawk.sum(x, over=...)``),
         as the store by key ``hawk.scatter(plane)[coordinates] = value`` at the plane's kept coordinates. The library cuts it into a
-        stage of its own over the keys, so no lane stores it and each key is stored once."""
+        stage of its own over the keys, so no sample stores it and each key is stored once."""
         from .lane_axes import LaneAxes, _trace
 
         labels = [label for label, _ in kept]
@@ -1593,7 +1593,7 @@ class MutableRef(_SinkRef):
             want = ", ".join(f'"{label}"' for label in labels)
             raise HawkError(
                 f"{self.name!r} is declared with the axes {[label for label, _ in self.axes]}, and the value written is "
-                f"one per key over [{want}] (it reads hawk.sum(x, over=...) keeping those lane axes): declare "
+                f"one per key over [{want}] (it reads hawk.sum(x, over=...) keeping those sample axes): declare "
                 f"Mutable[..., {want}]"
             )
         if self.ttype.shape:
@@ -1609,7 +1609,7 @@ class MutableRef(_SinkRef):
         by_key(self, coordinates, node, "store", edge="unchecked")
 
     def _addressed(self, sinks: list, coordinates: tuple, reduction: Any) -> list:
-        """The accumulates ``sinks`` of a sum over some lane axes at the lane's coordinate on each kept axis, as the scatter
+        """The accumulates ``sinks`` of a sum over some sample axes at the lane's coordinate on each kept axis, as the scatter
         ``hawk.scatter(plane)[coordinates]`` states it. A vector or matrix payload keeps one sink per entry, addressed at the
         entry's own coordinates first: the plane's axes are the payload's, then the kept ones. Each entry names the
         ``reduction`` it stores, as a scalar sum does, so the library reads one flat key for the lane's run."""
@@ -1650,7 +1650,7 @@ class MutableRef(_SinkRef):
                 for label, e in value.kept
             )
             raise HawkError(
-                f"{self.name!r} = hawk.sum(x, over=...): the sum keeps the lane axes "
+                f"{self.name!r} = hawk.sum(x, over=...): the sum keeps the sample axes "
                 f"[{want}], so {self.name!r} is declared Mutable[..., {want}] "
                 f"(the payload first), got the axes {kept}"
             )

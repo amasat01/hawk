@@ -80,7 +80,7 @@ def test_a_body_over_two_grids_that_differ_in_one_extent_has_two_digests():
 
 def test_a_reduction_in_either_arm_of_a_branch_is_refused_by_name():
     """A reduction is a collective every lane reaches, so neither arm of a condition may hold one."""
-    with pytest.raises(HawkError, match="reduces over the lanes, a collective every lane reaches"):
+    with pytest.raises(HawkError, match="reduces over the samples, a collective every lane reaches"):
 
         @kernel
         def k(x: Scalar, t: Mutable[Scalar]):

@@ -556,8 +556,8 @@ def group(
 ) -> Any:
     """Make the group of ``membership`` (``count``, ``axes`` or ``key``) declaring ``scratches``, over the sinks ``body`` in order.
 
-    ``count`` is the lanes of a ``count`` group, ``grid`` the kernel's lane axes and ``axes`` the labels among them one
-    group spans, ``key`` the per-lane key node and ``max_size`` the largest group of a ``key`` group and ``keys`` the bound of its keys. The library types the
+    ``count`` is the lanes of a ``count`` group, ``grid`` the kernel's sample axes and ``axes`` the labels among them one
+    group spans, ``key`` the per-sample key node and ``max_size`` the largest group of a ``key`` group and ``keys`` the bound of its keys. The library types the
     group and refuses what it cannot hold."""
     refs = [*body, *scratches, *([] if key is None else [key])]
     body_refs = "".join(f"#{k}, " for k in range(len(body)))
@@ -666,8 +666,8 @@ def is_run_store(sink: Any) -> bool:
 
 @_as_hawk_error
 def is_per_key(node: Any) -> tuple | None:
-    """The ``(label, extent)`` lane axes over which the value of ``node`` is one value per key (no axis: one per run), or ``None``
-    when it is one value per lane (the library's rule)."""
+    """The ``(label, extent)`` sample axes over which the value of ``node`` is one value per key (no axis: one per run), or ``None``
+    when it is one value per sample (the library's rule)."""
     return node.ctx.is_per_key(node)
 
 
@@ -794,8 +794,8 @@ def reduce_samples(
 ) -> Any:
     """Make the reduction of ``value`` over samples; ``key`` and ``count`` are edges or ``None``.
 
-    ``kept`` holds one (label or ``None``, extent or ``None``) pair per lane axis the reduction keeps;
-    ``grid`` the same pairs for every lane axis of the launch, stated by a keyed reduction only.
+    ``kept`` holds one (label or ``None``, extent or ``None``) pair per sample axis the reduction keeps;
+    ``grid`` the same pairs for every sample axis of the launch, stated by a keyed reduction only.
     """
     refs = [value] + [node for node in (key, count) if node is not None]
     edges = "".join(
@@ -1409,7 +1409,7 @@ def block_factors(payload: Any) -> tuple:
 
 @_as_hawk_error
 def block_factor_rows(payload: Any) -> int:
-    """Return how many rows a lane holds for a payload that has factors; refuse one without."""
+    """Return how many rows a sample holds for a payload that has factors; refuse one without."""
     return payload.ctx.block_factor_rows(payload)
 
 

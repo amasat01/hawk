@@ -795,7 +795,7 @@ def test_a_block_sum_under_an_index_set_sums_the_live_rows_of_each_key(cache):
     from hawk.ext import IndexSet, Kind
 
     p = 24
-    kind = Kind("lane_set", lanes=IndexSet())
+    kind = Kind("lane_set", samples=IndexSet())
     j, r = _rows(p)
     live = np.array([0, 2, 3, 5, 6, 7, 8, 12, 14], dtype=np.int32)       # keys of 5 rows: 0 | 1 | 2
     kernel = gram_kernel(p, ROWS, kind=kind)
@@ -916,7 +916,7 @@ def test_a_transpose_product_sum_under_an_index_set_sums_the_live_lanes_rows(cac
     lanes, rng = KEYS * ROWS, np.random.default_rng(13)
     mat = rng.standard_normal((lanes, TOTAL_ROWS, p))
     live = np.array([0, 2, 3, 5, 6, 7, 8, 12, 14], dtype=np.int32)
-    kernel = keyed_transpose_kernel(p, TOTAL_ROWS, ROWS, Kind("lane_set", lanes=IndexSet()))
+    kernel = keyed_transpose_kernel(p, TOTAL_ROWS, ROWS, Kind("lane_set", samples=IndexSet()))
     bundle = build_bundle([kernel], cache / f"tgram_set_{target}", targets=("host",) if target == "host" else ("cuda", "host"),
                           options={"host.profile": "native"})
     planes = {"mat": _plane_of(mat), "active_map": live, "active_count": np.array([len(live)], np.uint32)}

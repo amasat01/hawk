@@ -56,8 +56,8 @@ def test_an_ordinary_kernel_name_traces():
 def test_the_public_refusal_name_is_the_one_class_every_refusal_is():
     """``hawk.HawkError`` is the class of ``hawk.errors``, and the toolchain refusal is one of it carrying the tool's name."""
     assert hawk.HawkError is errors.HawkError
-    assert issubclass(hawk.ToolchainAbsent, hawk.HawkError)
-    refusal = hawk.ToolchainAbsent("no compiler", toolchain="cc")
+    assert issubclass(hawk.ToolchainAbsentError, hawk.HawkError)
+    refusal = hawk.ToolchainAbsentError("no compiler", toolchain="cc")
     assert refusal.toolchain == "cc" and str(refusal) == "no compiler"
 
 

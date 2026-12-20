@@ -393,3 +393,10 @@ def test_a_folder_that_is_refused_is_listed_with_its_reason_and_named_when_a_tar
         match=r"target 'tpu' is served by no backend.*refused: .*broken/aerie\.json: no readable",
     ):
         backends.serving("tpu")
+
+
+def test_a_found_backend_shows_its_name_beside_the_target_ids_it_serves():
+    """The listing of :func:`hawk.backends.found` pairs each package with what a user writes as a target."""
+    host = backends.host()
+    assert f"name={host.name!r}" in repr(host)
+    assert "targets=('host',)" in repr(backends.found()[host.name])

@@ -339,12 +339,12 @@ def _rederivable(derive):
         out = derive(primal, **kw)
         out.source = primal
         out.rebuild = lambda other: wrapped(other, **{**kw, "wrt": out.wrt})
-        out.lane_space = getattr(primal, "lane_space", ((None, None),))
+        out.sample_space = getattr(primal, "sample_space", ((None, None),))
         out.group = getattr(primal, "group", 1)
         out.index_width = getattr(primal, "index_width", None)
         lanes = _lanes_of(primal)
         if lanes is not None:
-            out._kernel_kind = replace(out._kernel_kind or DEFAULT_KIND, lanes=lanes)
+            out._kernel_kind = replace(out._kernel_kind or DEFAULT_KIND, samples=lanes)
         return out
 
     return wrapped
@@ -681,7 +681,7 @@ def _compact_counts(primal: Any, context: Any) -> dict:
     plane a broadcast twin reads at the axes it varies along: the product of the
     kept axes' extents, a kept runtime first axis through the lane count."""
     held = getattr(primal, "broadcast", None) or {}
-    axes = getattr(primal, "lane_space", None)
+    axes = getattr(primal, "sample_space", None)
     out: dict = {}
     for plane, kept in held.items():
         if axes is None or kept is None:
@@ -756,7 +756,7 @@ def _scatter_payload(
 def _compensated(scatters: Sequence[Any], planes: set, companions: dict) -> list:
     """``scatters`` with each accumulate into a plane of ``planes`` compensated,
     its correction plane bound by a zero commit at the same key and recorded in ``companions`` with the plane it corrects.
-    A gradient plane summed over the lane axes a broadcast input does not vary along."""
+    A gradient plane summed over the sample axes a broadcast input does not vary along."""
     out: list = []
     for s in scatters:
         if _ir.is_accumulate(s) and s.field_text("name") in planes:
@@ -1246,7 +1246,7 @@ def _reverse_pass(
     and leaves the scatter itself to :func:`_dispatch_vjp`'s merge step,
     which has all K branches' contributions in hand and commits one masked
     value once — committing it here unconditionally would scatter branch j's
-    contribution for every lane regardless of which branch that lane
+    contribution for every sample regardless of which branch that sample
     actually took."""
     loop_seeds: dict[Any, dict] = {}
     for node in reversed(seq):
@@ -1532,12 +1532,12 @@ _NO_DERIVATIVE = MappingProxyType(
     {
         "min": (
             "is a keyed minimum (`.min`)",
-            "no lane is fixed as the winner of an element, so write it as "
+            "no sample is fixed as the winner of an element, so write it as "
             '`hawk.scatter(y, contract="ordered")[k].min(v)`, which records the winner and has a derivative',
         ),
         "max": (
             "is a keyed maximum (`.max`)",
-            "no lane is fixed as the winner of an element, so write it as "
+            "no sample is fixed as the winner of an element, so write it as "
             '`hawk.scatter(y, contract="ordered")[k].max(v)`, which records the winner and has a derivative',
         ),
         "and": (
@@ -1599,7 +1599,7 @@ def _refused_update(
 
 
 def _is_ordered_fold(node: Any) -> bool:
-    """Whether ``node`` is a keyed minimum or maximum that takes the lane order, which records its winners."""
+    """Whether ``node`` is a keyed minimum or maximum that takes the sample order, which records its winners."""
     return (
         _ir.is_a(node, "update")
         and node.field_text("op") in ("min", "max")
@@ -1609,7 +1609,7 @@ def _is_ordered_fold(node: Any) -> bool:
 
 
 def _ranked(primal: Any) -> dict:
-    """``{plane: the plane of its winner lanes}`` of the ordered minimums and maximums of ``primal``, as its planes state them."""
+    """``{plane: the plane of its winner samples}`` of the ordered minimums and maximums of ``primal``, as its planes state them."""
     planes = getattr(primal, "planes", None) or {}
     return {
         plane.winner_of: name
@@ -1619,7 +1619,7 @@ def _ranked(primal: Any) -> dict:
 
 
 def _winner_mask(sink: Any, name: Any) -> tuple[Any, tuple]:
-    """For the keyed store or ordered fold ``sink``: the test that this lane is the winner of the element it wrote, and the
+    """For the keyed store or ordered fold ``sink``: the test that this sample is the winner of the element it wrote, and the
     indices that address that element when it is, else ``-1`` (which the zero edge rule drops). The winners of an ordered fold
     are the primal run's: the derivative reads them from the plane the primal's :meth:`BoundPlan.winner` returns, bound under
     the winner plane's name; those of a store are found by the derivative itself (:func:`_claims`)."""
@@ -1660,14 +1660,14 @@ def _lane_as_winner(context: Any, index_width: int | None) -> Any:
 
 
 def _where(test: Any, index: Any) -> Any:
-    """``index`` for a lane that passes ``test``, else ``-1``, which the zero edge rule drops."""
+    """``index`` for a sample that passes ``test``, else ``-1``, which the zero edge rule drops."""
     kind = _ir.type_of(index)
     return _ir.make_node("Select", kind, [test, index, _ir.const(test.ctx, -1, kind)])
 
 
 def _is_run_store(sink: Any) -> bool:
     """Whether ``sink`` stores a value that is one per run (the library's rule) at constant keys: the library stores it once, so
-    no lane wins the cell and its tangent is the same store of the tangent."""
+    no sample wins the cell and its tangent is the same store of the tangent."""
     return _ir.is_run_store(sink)
 
 
@@ -1715,8 +1715,8 @@ def _run_contributions(
 
 
 def _is_shared_store(sink: Any, appended: dict) -> bool:
-    """Whether ``sink`` is a keyed store of a differentiable value into a plane of the caller's: lanes may share a key, the
-    element keeps the value of one of them, and the derivative belongs to that lane alone. A key outside the plane must be
+    """Whether ``sink`` is a keyed store of a differentiable value into a plane of the caller's: samples may share a key, the
+    element keeps the value of one of them, and the derivative belongs to that sample alone. A key outside the plane must be
     dropped (or promised inside), for the winners are found with the zero edge rule."""
     return (
         _ir.is_a(sink, "update")
@@ -1735,7 +1735,7 @@ def _is_shared_store(sink: Any, appended: dict) -> bool:
 def _same_bits(a: Any, b: Any) -> Any:
     """Whether ``a`` and ``b`` hold the same bits, as a test on values: equal and of the same sign (``+0.0`` and ``-0.0`` stay
     apart), or both NaN. It differs from bit identity only between NaNs of different payload, which cannot change a winner that
-    matters (a NaN cell's gradient is NaN whichever NaN lane takes it; lowest lane still fixes it)."""
+    matters (a NaN cell's gradient is NaN whichever NaN sample takes it; lowest sample still fixes it)."""
     one = _ir.const(a.ctx, 1.0, _ir.type_of(a))
     same_sign = _ir.make(
         "eq", (_ir.make("copysign", (one, a)), _ir.make("copysign", (one, b)))
@@ -1753,11 +1753,11 @@ def _claims(
     """The sinks that find the winners of the planes ``primal`` stores into by key, and ``{winner plane: (the plane it ranks,
     the plane of the derivative it is sized by, whether the run makes the ranked plane)}``.
 
-    Lanes may share a key; the element keeps the value of one of them, and its derivative belongs to the lowest lane whose value
+    Samples may share a key; the element keeps the value of one of them, and its derivative belongs to the lowest sample whose value
     is the one it kept, by bits (:func:`_same_bits`). A derivative that is not run with the primal stores the values itself, into
     a plane the run makes (``stored`` false); one made as a step of the primal, or that reverses a recorded run, reads the plane
     the primal finished (``stored``). Each
-    lane of the winner plane then takes the minimum of the lane numbers that hold the element's value. Lanes a termination mask
+    sample of the winner plane then takes the minimum of the sample numbers that hold the element's value. Samples a termination mask
     names claim nothing."""
     appended, mask = _appended(primal), _termination_mask(primal, context)
     live = None if mask is None else _ir.make("lnot", (mask,))
@@ -1828,7 +1828,7 @@ def _appended(primal: Any) -> dict:
 
 def _recorded_places(primal: Any, kept: tuple, appended: dict) -> tuple:
     """``kept`` for a reverse derivative of a kernel that appends. The adjoint of an appended value is the adjoint of its list
-    read at the place the lane took, and the places are the primal run's arrival order, which a reverse run cannot take again.
+    read at the place the sample took, and the places are the primal run's arrival order, which a reverse run cannot take again.
     Each store into a list is therefore rebuilt to read its place from the integer plane the kernel stored it into (the
     author's ``place = slot``), which the reverse kernel takes as an input beside the seeds. The tickets and the planes holding
     them are dropped from the sinks: nothing of the reverse takes a ticket. A kernel that does not store a slot is refused."""
@@ -1850,7 +1850,7 @@ def _recorded_places(primal: Any, kept: tuple, appended: dict) -> tuple:
         )
         if holder is None:
             raise HawkError(
-                f"{primal!r} appends to {store.field_text('name')!r} without storing the slot the lane took: the reverse "
+                f"{primal!r} appends to {store.field_text('name')!r} without storing the slot the sample took: the reverse "
                 "derivative reads the adjoint at the primal run's places, so store the slot in an integer plane: "
                 "`slot = hawk.append(...)` then `place = slot` with `place: Mutable[Int32]`"
             )
@@ -2039,9 +2039,9 @@ class _Namer:
 
 
 def _winner_mask_of_fold(sink: Any, name: _Namer) -> Any:
-    """For the ``min`` or ``max`` over samples ``sink``: the test that this lane is the winner of the fold. The derivative kernel
-    folds the position of the winner from the primal term (the lowest lane among equals; no lane when every term is NaN) and
-    reads it back one stage later, so the test is on lane numbers, never on a term evaluated twice. The lane is the sample
+    """For the ``min`` or ``max`` over samples ``sink``: the test that this sample is the winner of the fold. The derivative kernel
+    folds the position of the winner from the primal term (the lowest sample among equals; no sample when every term is NaN) and
+    reads it back one stage later, so the test is on sample numbers, never on a term evaluated twice. The sample is the sample
     index of the primal's index width."""
     context = sink.ctx
     index = _ir.TensorType((), _integers.sample_index_dtype(name.index_width))
@@ -2099,7 +2099,7 @@ def _seed(sink: Any, name: _Namer) -> Any:
 
 
 def _tangent_sink(sink: Any, tangent: Any, name: _Namer, indices: Any = None) -> Any:
-    """The forward-mode twin of one primal sink, same kind and same lane
+    """The forward-mode twin of one primal sink, same kind and same sample
     (at ``indices`` when the alternate path moved the key)."""
     ttype = _ir.type_of(sink)
     value = tangent if tangent is not None else _ir.zero_like(sink.ctx, ttype)

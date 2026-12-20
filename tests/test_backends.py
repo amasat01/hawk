@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from hawk import backends
-from hawk.errors import HawkError, ToolchainAbsent
+from hawk.errors import HawkError, ToolchainAbsentError
 from hawk.targets import TARGETS
 
 HOST_ROW = {"request": "host", "about": "for the CPU", "cut": "follows", "entry": "host", "format": "host"}
@@ -110,7 +110,7 @@ def test_a_machine_with_no_tools_is_stated_and_only_a_build_raises_toolchain_abs
     monkeypatch.setattr(backends.Backend, "_call", lambda self, door, *args: given)
     backend = backends.serving("host")
     assert backend.machine({"target": "host"}) is given
-    with pytest.raises(ToolchainAbsent, match="cpu: no compiler is installed") as caught:
+    with pytest.raises(ToolchainAbsentError, match="cpu: no compiler is installed") as caught:
         backend.require_tools(given)
     assert caught.value.toolchain == "cpu"
     backend.require_tools({**given, "tools_absent": None})
@@ -120,7 +120,7 @@ def test_a_refusal_with_the_code_tool_absent_is_toolchain_absent(tmp_path, searc
     searched(write_aerie(tmp_path / "aerie_cpu", "cpu", {"host": HOST_ROW}))
     refusal = ValueError("no compiler")
     refusal.code = "tool_absent"
-    assert isinstance(backends.serving("host")._refused("build", refusal), ToolchainAbsent)
+    assert isinstance(backends.serving("host")._refused("build", refusal), ToolchainAbsentError)
 
 
 def test_a_machine_answer_is_kept_as_given(tmp_path, searched, monkeypatch):
