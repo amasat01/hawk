@@ -17,7 +17,6 @@ Run it with ``python examples/two_body_hybrid.py --host`` (CPU) or
 from __future__ import annotations
 
 import argparse
-import json
 import pathlib
 import tempfile
 import time
@@ -246,14 +245,9 @@ def build_artifact(directory, targets) -> object:
                         mode="float32", targets=tuple(targets))
 
 
-def check_manifest(bundle) -> dict:
-    """Read the published manifest back and validate its shape through raptor.
-
-    raptor is the protocol spine both halves agree on: hawk writes the
-    document, the runtime reads it, and this is the schema both are checked against.
-    """
-    doc = json.loads(pathlib.Path(bundle.manifest_path).read_text())
-    return doc
+def built_targets(bundle) -> list:
+    """The targets the build states it was made for, read back from the build itself."""
+    return sorted(bundle.artifacts[0].description["targets"])
 
 
 # --------------------------------------------------------------------------- #
@@ -354,7 +348,7 @@ def run_demo(steps: int = 200, batch: int = 1024, dt: float = 0.01,
     with tempfile.TemporaryDirectory() as tmpdir:
         where = pathlib.Path(build_dir or tmpdir) / "two_body_hybrid"
         bundle = build_artifact(where, targets)
-        manifest = check_manifest(bundle)
+        targets_built = built_targets(bundle)
         if target == "host":
             final, elapsed = run_host(bundle, state, weights, dt, steps)
         else:
@@ -374,7 +368,7 @@ def run_demo(steps: int = 200, batch: int = 1024, dt: float = 0.01,
 
     results = {
         "target": target, "steps": steps, "batch": batch, "dt": dt,
-        "exec_targets": manifest["exec_targets"],
+        "exec_targets": targets_built,
         "training_loss": weights["loss"],
         "match": match,
         "hybrid_error": hybrid_error,
@@ -397,7 +391,7 @@ def run_demo(steps: int = 200, batch: int = 1024, dt: float = 0.01,
 def report(results: dict) -> None:
     """Print the acceptance numbers and the timing line."""
     print(f"target            : {results['target']} "
-          f"(manifest exec_targets {results['exec_targets']})")
+          f"(built for {results['exec_targets']})")
     print(f"batch x steps     : {results['batch']} x {results['steps']} "
           f"at dt = {results['dt']}")
     print(f"training loss     : {results['training_loss']:.3e}")

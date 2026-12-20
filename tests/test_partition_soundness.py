@@ -227,15 +227,21 @@ def test_a_split_run_agrees_with_the_whole_run_as_the_class_promises(
 
 
 def _on_device(kw, sidecar):
-    """The arguments of a row with every array copied into device memory: hawk's own array, and for a matrix plane, which is
-    bound through the array's reshape, an array of the device array library."""
+    """The arguments of a row with every array copied into the memory of card 0: hawk's own array, and for a matrix plane,
+    which is bound through the array's reshape, an array of the device array library on the same card, whatever card is
+    current."""
     import cupy
 
     shapes = sidecar.get("slot_shapes") or {}
-    return {k: v if not isinstance(v, np.ndarray)
-            else cupy.asarray(v) if len(shapes.get(k) or ()) > 1
+    with cupy.cuda.Device(0):
+        return {
+            k: v
+            if not isinstance(v, np.ndarray)
+            else cupy.asarray(v)
+            if len(shapes.get(k) or ()) > 1
             else hawk.asarray(v, device="cuda:0")
-            for k, v in kw.items()}
+            for k, v in kw.items()
+        }
 
 
 def _read(result):

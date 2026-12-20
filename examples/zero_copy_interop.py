@@ -13,7 +13,6 @@ Run it with ``python examples/zero_copy_interop.py`` (needs no GPU and no torch)
 from __future__ import annotations
 
 import argparse
-import json
 import pathlib
 import tempfile
 
@@ -41,13 +40,9 @@ def build_artifact(directory, targets) -> object:
     return hawk.build([step_kernel()], pathlib.Path(directory), mode="float32", targets=tuple(targets))
 
 
-def check_manifest(bundle) -> dict:
-    """Read the published manifest back and check its top-level keys come in the contractual order."""
-    from hawk.artifact import TOP_LEVEL_KEY_ORDER_V2
-
-    doc = json.loads(pathlib.Path(bundle.manifest_path).read_text())
-    assert list(doc) == [key for key in TOP_LEVEL_KEY_ORDER_V2 if key in doc], list(doc)
-    return doc
+def built_targets(bundle) -> list:
+    """The targets the build states it was made for, read back from the build itself."""
+    return sorted(bundle.artifacts[0].description["targets"])
 
 
 def seed_positions(batch: int, seed: int) -> np.ndarray:
@@ -78,11 +73,11 @@ def run_demo(batch: int = 64, k: float = 2.0, seed: int = 0, target: str = "host
     if target != "host":
         raise ValueError(f"target {target!r}: this script runs the host target only")
     with tempfile.TemporaryDirectory() as tmpdir:
-        manifest = check_manifest(build_artifact(pathlib.Path(tmpdir) / "zero_copy_interop", ("host",)))
-    results = {"target": target, "batch": batch, "k": k, "exec_targets": manifest["exec_targets"],
+        targets_built = built_targets(build_artifact(pathlib.Path(tmpdir) / "zero_copy_interop", ("host",)))
+    results = {"target": target, "batch": batch, "k": k, "exec_targets": targets_built,
                **run_host(seed_positions(batch, seed), k)}
     if verbose:
-        print(f"target            : {target} (manifest exec_targets {results['exec_targets']})")
+        print(f"target            : {target} (built for {results['exec_targets']})")
         print(f"batch x k         : {batch} x {k}")
         print(f"input array address unchanged: {results['ptr_stable']}; largest relative difference "
               f"from NumPy: {results['max_rel']:.2e} (tolerance {REL_TOL:.0e})")

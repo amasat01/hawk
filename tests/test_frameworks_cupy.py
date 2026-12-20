@@ -7,6 +7,8 @@ of it; the device rows (``gpu``) run against the installed CuPy."""
 from __future__ import annotations
 
 import importlib
+import os
+import subprocess
 import sys
 import types
 
@@ -18,12 +20,12 @@ from hawk import HawkError
 
 
 class RecordedStream:
-    """Stands in for ``cupy.cuda.ExternalStream``: records the scopes opened on it."""
+    """Stands in for ``cupy.cuda.ExternalStream``: records its handle, its card and the scopes opened on it."""
 
     made: list = []
 
-    def __init__(self, handle):
-        self.handle, self.scopes = handle, 0
+    def __init__(self, handle, device_id=-1):
+        self.handle, self.device_id, self.scopes = handle, device_id, 0
         RecordedStream.made.append(self)
 
     def __enter__(self):
@@ -34,12 +36,65 @@ class RecordedStream:
         return None
 
 
+class RecordedDriver:
+    """Stands in for ``cupy.cuda.driver``: the card of a stream handle comes from :attr:`cards` (a handle not in it is
+    answered with a driver error), and the current context is recorded."""
+
+    class CUDADriverError(RuntimeError):
+        """The driver's error, as CuPy raises it."""
+
+    cards: dict = {}
+    current = "the caller's context"
+
+    @classmethod
+    def streamGetCtx(cls, handle):
+        if handle not in cls.cards:
+            raise cls.CUDADriverError(
+                "CUDA_ERROR_INVALID_HANDLE: invalid resource handle"
+            )
+        return ("the context of card", cls.cards[handle])
+
+    @classmethod
+    def ctxGetCurrent(cls):
+        return cls.current
+
+    @classmethod
+    def ctxSetCurrent(cls, context):
+        cls.current = context
+
+    @classmethod
+    def ctxGetDevice(cls):
+        return cls.current[1]
+
+
+class RecordedDevice:
+    """Stands in for ``cupy.cuda.Device``: records the cards made current; ``Device()`` is the card :attr:`current`."""
+
+    entered: list = []
+    current = 1
+
+    def __init__(self, card=None):
+        self.card = RecordedDevice.current if card is None else card
+        self.id = self.card
+
+    def __enter__(self):
+        RecordedDevice.entered.append(self.card)
+        return self
+
+    def __exit__(self, *exc):
+        return None
+
+
 @pytest.fixture
 def helpers(monkeypatch):
     """``hawk.frameworks.cupy`` imported over the stand-in library, forgotten afterwards."""
-    RecordedStream.made = []
+    RecordedStream.made, RecordedDevice.entered = [], []
+    RecordedDriver.cards = {7: 1, 9: 0, 4242: 0}
+    RecordedDriver.current = "the caller's context"
     stand_in = types.SimpleNamespace(
-        cuda=types.SimpleNamespace(ExternalStream=RecordedStream),
+        cuda=types.SimpleNamespace(
+            ExternalStream=RecordedStream, driver=RecordedDriver, Device=RecordedDevice
+        ),
         from_dlpack=lambda x: ("from_dlpack", x),
     )
     monkeypatch.setitem(sys.modules, "cupy", stand_in)
@@ -82,6 +137,41 @@ def test_a_handle_used_twice_is_wrapped_once(helpers):
     assert [w.handle for w in RecordedStream.made] == [7, 9]
 
 
+def test_a_handle_is_bound_to_the_card_the_driver_answers_and_its_block_runs_there(
+    helpers,
+):
+    """Oracle: the stand-in driver's table of cards; the caller's context is current again after each read."""
+    with helpers.user_stream(7):
+        pass
+    with helpers.user_stream(9):
+        pass
+    assert [w.device_id for w in RecordedStream.made] == [1, 0]
+    assert RecordedDevice.entered == [1, 0]
+    assert RecordedDriver.current == "the caller's context"
+
+
+def test_a_default_stream_word_is_the_current_cards_stream_without_a_driver_question(
+    helpers,
+):
+    """Oracle: the stand-in driver knows no handle 0, 1 or 2 and would refuse each; the stand-in's current card is 1."""
+    for word in (0, 1, 2):
+        with helpers.user_stream(word) as wrapper:
+            assert wrapper.device_id == 1
+    assert RecordedDevice.entered == [1, 1, 1]
+
+
+def test_a_handle_the_driver_answers_with_an_error_is_refused_by_name(helpers):
+    with pytest.raises(
+        HawkError,
+        match=r"user_stream: the driver gives no card for the stream handle 0xd .*live stream",
+    ):
+        with helpers.user_stream(13):
+            pass
+    assert (
+        RecordedStream.made == [] and RecordedDriver.current == "the caller's context"
+    )
+
+
 def test_an_object_with_a_stream_attribute_is_read_by_its_handle(helpers):
     class Theirs:
         def __cuda_stream__(self):
@@ -120,3 +210,78 @@ def test_a_user_stream_is_cupys_current_stream_inside_the_block_and_warning_free
     with hc.user_stream(mine.ptr):
         assert cupy.cuda.get_current_stream().ptr == mine.ptr
     assert cupy.cuda.get_current_stream().ptr != mine.ptr
+
+
+def _two_cards():
+    """CuPy with two cards, or a skip."""
+    cupy = pytest.importorskip("cupy")
+    if cupy.cuda.runtime.getDeviceCount() < 2:
+        pytest.skip("needs two CUDA devices")
+    return cupy
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize(
+    "mine,current", [(0, 1), (1, 0)], ids=["on0-current1", "on1-current0"]
+)
+def test_an_adopted_stream_runs_on_its_own_card_whatever_card_is_current(mine, current):
+    """A stream CuPy made on card ``mine``, given while card ``current`` is current and used again later the same way.
+    Oracle: NumPy's values; CuPy's own current stream and card inside the block, and the caller's card after it."""
+    cupy = _two_cards()
+    hc = importlib.import_module("hawk.frameworks.cupy")
+    before = cupy.cuda.runtime.getDevice()
+    with cupy.cuda.Device(mine):
+        stream = cupy.cuda.Stream(non_blocking=True)
+        x = cupy.arange(8.0)
+    try:
+        cupy.cuda.runtime.setDevice(current)
+        with hc.user_stream(stream.ptr):
+            pass
+        with hc.user_stream(stream.ptr):
+            inside = (cupy.cuda.runtime.getDevice(), cupy.cuda.get_current_stream().ptr)
+            y = x * 2.0
+        stream.synchronize()
+        assert inside == (mine, stream.ptr)
+        assert cupy.cuda.runtime.getDevice() == current
+        np.testing.assert_array_equal(y.get(), 2.0 * np.arange(8.0))
+    finally:
+        cupy.cuda.runtime.setDevice(before)
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("word", [0, 1, 2])
+def test_a_default_stream_word_is_the_stream_of_the_card_current_when_it_is_given(word):
+    """Oracle: the card CuPy has current inside each block, given once with card 1 current and once with card 0."""
+    cupy = _two_cards()
+    hc = importlib.import_module("hawk.frameworks.cupy")
+    before = cupy.cuda.runtime.getDevice()
+    seen = []
+    try:
+        for card in (1, 0):
+            cupy.cuda.runtime.setDevice(card)
+            with hc.user_stream(word) as wrapper:
+                seen.append((cupy.cuda.runtime.getDevice(), wrapper.device_id))
+    finally:
+        cupy.cuda.runtime.setDevice(before)
+    assert seen == [(1, 1), (0, 0)]
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("word", [0, 1, 2])
+def test_a_default_stream_word_runs_in_a_process_that_has_not_started_cuda(word):
+    """The block is the first CUDA call of a fresh process. Oracle: CuPy's current card and stream inside the block."""
+    pytest.importorskip("cupy")
+    root = os.path.dirname(os.path.dirname(hawk.__file__))
+    script = (
+        "import cupy, hawk.frameworks.cupy as hc\n"
+        f"with hc.user_stream({word}) as wrapper:\n"
+        "    print(wrapper.device_id, cupy.cuda.runtime.getDevice(), cupy.cuda.get_current_stream().ptr == wrapper.ptr)\n"
+    )
+    # the child imports this tree's hawk, as the test does
+    paths = [root, os.environ.get("PYTHONPATH")]
+    environment = dict(os.environ, PYTHONPATH=os.pathsep.join(p for p in paths if p))
+    done = subprocess.run(
+        [sys.executable, "-c", script], capture_output=True, text=True, env=environment
+    )
+    assert done.returncode == 0, done.stderr[-400:]
+    assert done.stdout.split() == ["0", "0", "True"]

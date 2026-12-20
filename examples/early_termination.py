@@ -16,7 +16,6 @@ unguarded one is not part of this script.
 from __future__ import annotations
 
 import argparse
-import json
 import pathlib
 import tempfile
 import time
@@ -142,13 +141,9 @@ def build_artifact(directory, targets) -> object:
     return hawk.build([step_kernel()], pathlib.Path(directory), mode="float32", targets=tuple(targets))
 
 
-def check_manifest(bundle) -> dict:
-    """Read the published manifest back and check its top-level keys come in the contractual order."""
-    from hawk.artifact import TOP_LEVEL_KEY_ORDER_V2
-
-    doc = json.loads(pathlib.Path(bundle.manifest_path).read_text())
-    assert list(doc) == [key for key in TOP_LEVEL_KEY_ORDER_V2 if key in doc], list(doc)
-    return doc
+def built_targets(bundle) -> list:
+    """The targets the build states it was made for, read back from the build itself."""
+    return sorted(bundle.artifacts[0].description["targets"])
 
 
 
@@ -248,9 +243,9 @@ def run_demo(steps: int | None = None, batch: int | None = None, dt: float = 0.0
     state = seed_states(batch, seed)
     with tempfile.TemporaryDirectory() as tmpdir:
         bundle = build_artifact(pathlib.Path(tmpdir) / "early_termination", ("host",))
-        manifest = check_manifest(bundle)
+        targets_built = built_targets(bundle)
     results = {"target": target, "steps": steps, "batch": batch, "dt": dt, "r_esc": r_esc, "r_col": r_col,
-               "exec_targets": manifest["exec_targets"], **run_host(state, dt, r_esc, r_col, steps)}
+               "exec_targets": targets_built, **run_host(state, dt, r_esc, r_col, steps)}
     if verbose:
         report(results)
     assert results["active_after"] == 0, (
@@ -263,7 +258,7 @@ def run_demo(steps: int | None = None, batch: int | None = None, dt: float = 0.0
 
 def report(results: dict) -> None:
     """Print the acceptance numbers and the timing line."""
-    print(f"target            : {results['target']} (manifest exec_targets {results['exec_targets']})")
+    print(f"target            : {results['target']} (built for {results['exec_targets']})")
     print(f"batch x steps     : {results['batch']} x {results['steps']} at dt = {results['dt']}")
     print(f"escape / collide  : r > {results['r_esc']} / r < {results['r_col']}")
     print(f"samples still active after the horizon : {results['active_after']} (expected 0)")

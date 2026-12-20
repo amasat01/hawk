@@ -144,13 +144,6 @@ def _stream_of(device):
     return torch.cuda.current_stream(device) if _on_card(device) else None
 
 
-def _card_current(device):
-    """A block in which ``device`` is torch's current card, and the caller's card is
-    current again after it, also when the block raises: torch exports a tensor of a
-    card only while that card is current. Nothing changes for a CPU device."""
-    return torch.cuda.device(device if _on_card(device) else -1)
-
-
 def _capturing(device) -> bool:
     """Whether a CUDA graph capture records torch's current stream."""
     return _on_card(device) and torch.cuda.is_current_stream_capturing()
@@ -184,6 +177,16 @@ def _dtype(sig, name, mode):
 #: found while its function lives, and a backward finds its function on its context
 _TRACED: weakref.WeakValueDictionary = weakref.WeakValueDictionary()
 _KEYS = itertools.count()
+#: the functions a compiled graph names, held for the life of the process: the graph keeps
+#: only the key, and torch does not say when a compiled graph dies. A function no traced
+#: call names is not held, and holding one derives and compiles nothing.
+_NAMED_BY_A_TRACE: dict[str, TorchFunction] = {}
+
+
+def _named(function: TorchFunction) -> str:
+    """The key of ``function`` for a traced call, which holds the function from now on."""
+    _NAMED_BY_A_TRACE[function._key] = function
+    return function._key
 
 
 def _launch(key: str, planes: list[torch.Tensor]) -> list[torch.Tensor]:
@@ -396,7 +399,7 @@ class TorchFunction:
         if out is None and torch.compiler.is_compiling():
             planes = self._launchable(arguments(self.name, self.inputs, args, kwargs))
             if planes is not None:
-                made = _LAUNCH(self._key, planes)
+                made = _LAUNCH(_named(self), planes)
                 return tuple(made) if len(made) > 1 else made[0]
         return self._eager(args, kwargs, out)
 
@@ -504,10 +507,9 @@ class TorchFunction:
         stream = _stream_of(device)
         plain = {k: v.detach() for k, v in values.items()}
         made = {k: v.detach() for k, v in outputs.items()}
-        with _card_current(device):
-            self._forward_set(plain, made, mode, device, stream, keep=True, pin=True)
-            if backward:
-                self._reverse_set(plain, mode, device, n, stream, keep=True, pin=True)
+        self._forward_set(plain, made, mode, device, stream, keep=True, pin=True)
+        if backward:
+            self._reverse_set(plain, mode, device, n, stream, keep=True, pin=True)
         result = tuple(outputs.values())
         return result[0] if len(result) == 1 else result
 
@@ -780,17 +782,16 @@ class TorchFunction:
         plain = {k: v.detach() for k, v in values.items()}
         made = {k: v.detach() for k, v in outputs.items()}
         stream = _stream_of(call.device)
-        with _card_current(call.device):
-            entry = self._forward_set(
-                plain, made, call.mode, call.device, stream, keep=call.keep
-            )
-            # a carried plane and the finished mask start as a copy of their input
-            for name, tensor in made.items():
-                if name not in sig.state and name != sig.terminated:
-                    tensor.zero_()
-                elif tensor.data_ptr() != plain[name].data_ptr():
-                    tensor.copy_(plain[name])
-            launch(entry)
+        entry = self._forward_set(
+            plain, made, call.mode, call.device, stream, keep=call.keep
+        )
+        # a carried plane and the finished mask start as a copy of their input
+        for name, tensor in made.items():
+            if name not in sig.state and name != sig.terminated:
+                tensor.zero_()
+            elif tensor.data_ptr() != plain[name].data_ptr():
+                tensor.copy_(plain[name])
+        launch(entry)
         if call.recording:
             # derived now, so that backward derives nothing
             reverse_of(self._root, self.outputs)
@@ -948,7 +949,7 @@ class TorchFunction:
             for name in self.inputs
         ]
         if call.traced:
-            made = _LAUNCH(self._key, args)
+            made = _LAUNCH(_named(self), args)
         else:
             made = self(*args)
             if len(self.outputs) == 1:

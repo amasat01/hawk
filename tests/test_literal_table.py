@@ -27,10 +27,10 @@ def _build(target, directory, cache_dir, table):
 
 @pytest.mark.gpu
 def test_a_device_build_with_the_table_compiles_and_names_the_table_in_its_source(tmp_path, cache_dir):
-    _build("cuda", tmp_path / "on", cache_dir, True)
-    _build("cuda", tmp_path / "off", cache_dir, False)
-    assert "hawk_f64_literals" in (tmp_path / "on" / "poly.cu").read_text()
-    assert "hawk_f64_literals" not in (tmp_path / "off" / "poly.cu").read_text()
+    on = _build("cuda", tmp_path / "on", cache_dir, True)
+    off = _build("cuda", tmp_path / "off", cache_dir, False)
+    assert "hawk_f64_literals" in (on.place / "poly.cu").read_text()
+    assert "hawk_f64_literals" not in (off.place / "poly.cu").read_text()
 
 
 @pytest.mark.gpu

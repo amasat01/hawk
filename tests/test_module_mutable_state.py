@@ -82,6 +82,14 @@ ALLOWED = {
         "_TRACED",
     ): "the functions a traced torch call names to the one operator, by a string key (an operator argument cannot be an object): weak references, each operation one atomic call, an entry gone with its function",
     (
+        "frameworks/torch.py",
+        "_NAMED_BY_A_TRACE",
+    ): "the functions a compiled torch graph names, held for the life of the process (the graph keeps only the key): only ever added to, each add one atomic dict operation",
+    (
+        "_place.py",
+        "_CARD_CALLS",
+    ): "the two current-card callables of each array type seen, a pure function of the type: a racing first sight writes the same value twice",
+    (
         "frameworks/cupy.py",
         "_WRAPPERS",
     ): "one CuPy wrapper per raw stream handle of the process, so a handle is wrapped once: every read and write holds the module lock",

@@ -7,11 +7,14 @@ Arrays cross by the DLPack protocol and nothing else. hawk reads an array's devi
 backends for the door of that place (:func:`door_of`), wraps the array as a plane through it and hands arrays back by the
 protocol too: a plane the door makes is read by the array library the caller's own arrays come from (NumPy on the host). hawk
 imports no array library, holds no stream and decides nothing about a device: a device context, its stream and its memory are
-the door's, and whether a library runs here is its own machine answer (:func:`hawk.targets.runs_here`).
+the door's, and whether a library runs here is its own machine answer (:func:`hawk.targets.runs_here`). Work hawk does on a
+caller's arrays through their own library runs with their card current, whatever card the caller has current
+(:func:`card_current`).
 """
 
 from __future__ import annotations
 
+import contextlib
 import re
 import sys
 from types import MappingProxyType
@@ -99,10 +102,20 @@ class _Checked:
         """Stand for ``array``, bound as argument ``name`` (``None``: not an argument of a call)."""
         self._array = array
         self._name = name
+        # a type seen with no current card (NumPy's) costs this one lookup
+        self._card = (
+            None if _CARD_CALLS.get(type(array), False) is None else _card_of(array)
+        )
 
     def __dlpack__(self, **kwargs):
-        """The exporter's capsule, refused by name when it is not one."""
-        capsule = self._array.__dlpack__(**kwargs)
+        """The exporter's capsule, made with the array's card current (:func:`card_current`), refused by name when it is not
+        one."""
+        card = self._card
+        if card is None or card[1]() == card[0]:
+            capsule = self._array.__dlpack__(**kwargs)
+        else:
+            with card[2](card[0]):
+                capsule = self._array.__dlpack__(**kwargs)
         if type(capsule).__name__ != "PyCapsule":
             where = "an array" if self._name is None else f"argument {self._name!r}"
             raise HawkError(
@@ -236,22 +249,89 @@ def foreign(arrays) -> tuple:
 def order_behind(door, producers: tuple) -> None:
     """Order the launches ``door`` queues next behind the pending work of ``producers`` (:func:`foreign`), as a bind does for the
     arrays it wraps: a DLPack export on the door's stream makes the stream wait for the producer's own, and the capsule is
-    dropped unused. With no producers (every array hawk's own, or on the host) nothing is asked."""
+    dropped unused. The producers live in the door's one place, so their card is made current once for all of them
+    (:func:`card_current`) and each export finds it current. With no producers (every array hawk's own, or on the host)
+    nothing is asked."""
     if producers:
         stream = stream_of(door)
-        for array in producers:
-            array.__dlpack__(stream=stream)
+        with card_current(producers[0]):
+            for array in producers:
+                _own(array).__dlpack__(stream=stream)
 
 
-def reader(like):
-    """The ``from_dlpack`` of the array library ``like`` comes from: its array namespace states it (``__array_namespace__``);
-    an array that states none is read by the library its type is defined in."""
+def _library(like):
+    """The array library ``like`` comes from: its array namespace states it (``__array_namespace__``); an array that states
+    none belongs to the library its type is defined in."""
     ask = getattr(like, "__array_namespace__", None)
-    library = (
+    return (
         ask()
         if ask is not None
         else sys.modules.get(type(like).__module__.partition(".")[0])
     )
+
+
+#: For an array library that keeps a current card: its cheapest ask of the calling thread's current card, and how it makes
+#: card ``ordinal`` current for a block and puts the caller's back after it. The calling thread has one current card, which
+#: every CUDA library in the process reads, so the library of the caller's own arrays sets it for all of them.
+_CARD_LIBRARIES = MappingProxyType(
+    {
+        "cupy": (
+            lambda library: library.cuda.runtime.getDevice,
+            lambda library: library.cuda.Device,
+        ),
+        "torch": (
+            lambda library: library.cuda.current_device,
+            lambda library: library.cuda.device,
+        ),
+    }
+)
+
+#: The block that changes nothing: entered when the card is current already or there is none. One object, entered again
+#: and again, so the host path makes no scope of its own.
+_NO_SCOPE = contextlib.nullcontext()
+
+#: ``(current card, scope of a card)`` of each array type seen, ``None`` for a type whose library keeps no current card;
+#: filled on first sight, so an export asks no library question after it.
+_CARD_CALLS: dict = {}
+
+
+def _card_calls(value):
+    """The ``(current card, scope of a card)`` callables of the library the array ``value`` (or the array a layout marker
+    holds) comes from, or ``None`` when it keeps no current card; asked once per type of ``value``."""
+    calls = _CARD_CALLS.get(type(value), False)
+    if calls is False:
+        library = _library(unmarked(value))
+        made = _CARD_LIBRARIES.get(getattr(library, "__name__", "").partition(".")[0])
+        calls = None if made is None else (made[0](library), made[1](library))
+        _CARD_CALLS[type(value)] = calls
+    return calls
+
+
+def _card_of(array) -> tuple | None:
+    """``(card ordinal, current card, scope of a card)`` of ``array``, a caller's array in the memory of a card of a library
+    that keeps a current card; ``None`` for any other array, which needs no card made current."""
+    calls = _card_calls(array)
+    if calls is None:
+        return None
+    kind, ordinal = unmarked(array).__dlpack_device__()
+    return None if int(kind) in _HOST_TYPES else (int(ordinal), *calls)
+
+
+def card_current(array):
+    """A block in which the card that holds ``array``, a caller's array, is the calling thread's current card, and the
+    caller's card is current again after it, also when the block raises. hawk's own work on the caller's arrays runs inside:
+    CuPy computes on the current card, and torch exports a tensor only while its card is current. Nothing changes when the
+    card is current already, for an array in host memory, or of a library that keeps no current card."""
+    card = _card_of(array)
+    if card is None:
+        return _NO_SCOPE
+    ordinal, current, scope = card
+    return _NO_SCOPE if current() == ordinal else scope(ordinal)
+
+
+def reader(like):
+    """The ``from_dlpack`` of the array library ``like`` comes from (:func:`_library`)."""
+    library = _library(like)
     from_dlpack = getattr(library, "from_dlpack", None)
     if from_dlpack is None:
         raise HawkError(
@@ -320,6 +400,14 @@ class Maker:
         """A zeroed plane of ``shape`` and ``dtype`` (a sidecar word) that stays hawk's own writable object, whatever library
         the caller's arrays are of, until :meth:`returned` hands it to the caller. The host's is NumPy's."""
         return self._made(shape, dlpack_dtype(dtype), converted=False)
+
+    def card_current(self):
+        """A block in which this place's card is current, for an operation on many of the caller's arrays of this place (a
+        bind, filling counters): :func:`card_current` of the caller's array, entered once for the whole operation, so that
+        each export inside finds its card current. The host's place enters nothing."""
+        if self.device == HOST or self._like is None:
+            return _NO_SCOPE
+        return card_current(self._like)
 
     def returned(self, array):
         """``array`` as the caller's library holds it: a plane made by :meth:`owned` is turned into that library's array, over

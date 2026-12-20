@@ -1012,7 +1012,7 @@ def _on_device_of(arrays: dict):
         return
     import cupy
 
-    with cupy.cuda.Device(first.device.id):
+    with _place.card_current(first):
         yield cupy
 
 

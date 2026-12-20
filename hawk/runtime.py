@@ -881,7 +881,8 @@ class LoadedKernel:
 
     def _fill_counters(self, counted: dict, counters: dict) -> None:
         """Add what the last launch counted (``counted``, :meth:`BoundPlan.counters`) to the arrays the caller bound for the
-        finished count and the branch counters: a cell holds its value before the launch plus what the launch counted."""
+        finished count and the branch counters: a cell holds its value before the launch plus what the launch counted. The
+        adds run in the caller's array library, so the caller makes the counters' card current (:meth:`BoundPlan.settle_counters`)."""
         if self._FINISHED in counters and counted["finished"] is not None:
             counters[self._FINISHED][0] += counted["finished"]
         offset = 0
@@ -1331,12 +1332,12 @@ class BoundPlan:
 
     def settle_counters(self, counted: dict | None = None) -> None:
         """Add what a run counted to the counter arrays the caller bound (``finished_count``, a dispatch group's branch
-        counters); nothing when it bound none. ``counted`` has the shape of :meth:`counters` and defaults to it."""
+        counters); nothing when it bound none. ``counted`` has the shape of :meth:`counters` and defaults to it. The adds run
+        with the card of the plan's place current."""
         if self._arguments.counters:
-            self._kernel._fill_counters(
-                self.counters() if counted is None else counted,
-                self._arguments.counters,
-            )
+            counted = self.counters() if counted is None else counted
+            with self._place.card_current():
+                self._kernel._fill_counters(counted, self._arguments.counters)
 
     def counters(self) -> dict:
         """The library's counters of the plan: ``finished`` and ``steps`` (``None`` when the kernel has none) and ``mix``.

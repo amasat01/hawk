@@ -267,17 +267,23 @@ def test_a_scope_left_by_its_starter_is_withdrawn_on_a_thread_that_inherited_it(
 # ---- device rows (run on a machine with a card) ----
 
 
+def _on_card_0(cupy, values):
+    """``values`` as a CuPy array on card 0, the card the rows make their streams on, whatever card is current."""
+    with cupy.cuda.Device(0):
+        return cupy.asarray(values)
+
+
 @pytest.mark.gpu
 def test_a_stream_the_library_owns_runs_a_collective_with_the_values_of_numpy():
     cupy = pytest.importorskip("cupy")
     x = RNG.normal(size=(3, 50))
     stream = hawk.Stream(device="cuda:0")
     with stream:
-        got = hawk.reduce(cupy.asarray(x), "sum")
+        got = hawk.reduce(_on_card_0(cupy, x), "sum")
     stream.synchronize()
     np.testing.assert_allclose(cupy.asnumpy(got), x.sum(axis=1), rtol=1e-13)
     np.testing.assert_allclose(
-        cupy.asnumpy(got), cupy.asnumpy(hawk.reduce(cupy.asarray(x), "sum")), rtol=0
+        cupy.asnumpy(got), cupy.asnumpy(hawk.reduce(_on_card_0(cupy, x), "sum")), rtol=0
     )
     stream.close()
 
@@ -286,10 +292,10 @@ def test_a_stream_the_library_owns_runs_a_collective_with_the_values_of_numpy():
 def test_a_kernel_call_on_a_stream_equals_the_call_on_the_default_stream_and_numpy():
     cupy = pytest.importorskip("cupy")
     x = RNG.normal(size=(3, 6))
-    plain = double_v(cupy.asarray(x))
+    plain = double_v(_on_card_0(cupy, x))
     stream = hawk.Stream(device="cuda:0")
     with stream:
-        queued = double_v(cupy.asarray(x))
+        queued = double_v(_on_card_0(cupy, x))
     stream.synchronize()
     np.testing.assert_array_equal(cupy.asnumpy(queued), cupy.asnumpy(plain))
     np.testing.assert_array_equal(cupy.asnumpy(queued), 2.0 * x)
@@ -299,7 +305,7 @@ def test_a_kernel_call_on_a_stream_equals_the_call_on_the_default_stream_and_num
 @pytest.mark.gpu
 def test_a_graph_replay_on_a_stream_equals_the_replay_on_the_default_stream_and_numpy():
     cupy = pytest.importorskip("cupy")
-    x = cupy.asarray(RNG.normal(size=(3, 6)))
+    x = _on_card_0(cupy, RNG.normal(size=(3, 6)))
 
     def build(x) -> hawk.Graph:
         g = hawk.Graph()

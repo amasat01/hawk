@@ -209,22 +209,47 @@ class Plan:
                                             running=running, span=span)
         deployed = self._deployed
         place = self._place(planes)
-        plan, patterns, shown = self, {}, None
-        if deployed is not None:
-            patterns, shown, planes = _broadcast.routed(deployed.kernel, planes, deployed.kernel.name)
-            if patterns:
-                plan = self._twin(patterns)
-                taken = {name for _role, name in plan.kernel.arg_spec}     # a derivative linear in an input does not take it
-                planes = {name: value for name, value in planes.items() if name in taken or name not in patterns}
-        arguments = plan.kernel.arguments(planes, n_samples, layout, keep=keep, make=place, outputs=outputs, running=running,
-                                          shown=shown)
-        n = arguments.n_samples
-        plan.kernel.refuse_partial_stages(plan._is_partial(n, span))
-        route = None if deployed is None else (deployed.kernel, patterns)
-        return BoundPlan(plan.kernel, arguments, plan._structure_code(place.device), plan._ranges(n, span), place=place,
-                         n_samples=n_samples, layout=layout, broadcast=route,
-                         settings=None if deployed is None else deployed.settings,
-                         store=None if recorder is None else recorder.store(place.door))
+        # the checks and the wrap export the caller's arrays: their card made current once, each export finds it current
+        with place.card_current():
+            plan, patterns, shown = self, {}, None
+            if deployed is not None:
+                patterns, shown, planes = _broadcast.routed(
+                    deployed.kernel, planes, deployed.kernel.name
+                )
+                if patterns:
+                    plan = self._twin(patterns)
+                    # a derivative linear in an input does not take it
+                    taken = {name for _role, name in plan.kernel.arg_spec}
+                    planes = {
+                        name: value
+                        for name, value in planes.items()
+                        if name in taken or name not in patterns
+                    }
+            arguments = plan.kernel.arguments(
+                planes,
+                n_samples,
+                layout,
+                keep=keep,
+                make=place,
+                outputs=outputs,
+                running=running,
+                shown=shown,
+            )
+            n = arguments.n_samples
+            plan.kernel.refuse_partial_stages(plan._is_partial(n, span))
+            route = None if deployed is None else (deployed.kernel, patterns)
+            return BoundPlan(
+                plan.kernel,
+                arguments,
+                plan._structure_code(place.device),
+                plan._ranges(n, span),
+                place=place,
+                n_samples=n_samples,
+                layout=layout,
+                broadcast=route,
+                settings=None if deployed is None else deployed.settings,
+                store=None if recorder is None else recorder.store(place.door),
+            )
 
     def _place(self, planes: dict) -> _place.Maker:
         """The maker, and with it the door, of the memory ``planes`` live in: the host's when none is an array. Planes in two

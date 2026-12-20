@@ -36,6 +36,7 @@ from hawk.ext import Guard, Kind  # noqa: E402
 from hawk.frameworks import LayoutWarning  # noqa: E402
 from hawk.frameworks import torch as hawk_torch  # noqa: E402
 from hawk.math import dot, real, sqrt  # noqa: E402
+from test_plan_verbs import _counting_compiler  # noqa: E402
 from torch.autograd import forward_ad  # noqa: E402
 
 CUDA = "cuda:0"
@@ -1329,6 +1330,31 @@ def test_first_calls_and_backwards_from_eight_threads(tmp_path, dev):
     assert not errors, "\n".join(errors)
     for c, got in zip(cases, grads):
         _check_grads(c, got, "float64")
+
+
+@pytest.mark.parametrize("compiled", [False, True], ids=["eager", "compiled"])
+def test_a_gradient_kernel_is_compiled_when_a_gradient_is_first_asked(tmp_path, monkeypatch, compiled):
+    """Oracle: the compiler's own invocation count. A forward whose inputs require a gradient, traced or not, runs the
+    compiler no more than a forward without one; the first gradient runs it; a second gradient does not."""
+    wrapper, runs = _counting_compiler(tmp_path)
+    monkeypatch.setenv("HAWK_CXX", str(wrapper))
+    count = lambda: len(runs.read_text().split()) if runs.exists() else 0  # noqa: E731
+    c = _case(_device("cpu"), n=7)
+    fn = _wrap(drag, tmp_path / "cache")
+    run = torch.compile(lambda v, cd, t: fn(v, cd, t) * 1.0, backend="aot_eager") if compiled else fn
+    with torch.no_grad():
+        run(c["v"], c["cd"], c["t"])
+    forward_only = count()
+    assert forward_only > 0
+    value = run(c["v"], c["cd"], c["t"])
+    assert count() == forward_only
+    first = torch.autograd.grad((value * c["w"]).sum(), (c["v"], c["cd"]), retain_graph=True)
+    with_gradient = count()
+    assert with_gradient > forward_only
+    second = torch.autograd.grad((value * c["w"]).sum(), (c["v"], c["cd"]))
+    assert count() == with_gradient
+    _same(first, _law_grads(c))
+    _same(second, _law_grads(c))
 
 
 def _value_of_a_dropped_function(c, cache):
