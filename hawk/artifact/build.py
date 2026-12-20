@@ -48,8 +48,9 @@ PUBLISHED = "published.json"
 class Artifact:
     """One unit of a stored build: its ``name``; ``directory``, the folder the build was asked into (a work folder, or the cache
     root); ``place``, the build's own folder under it, as the backend answered it; its ``description`` (the dict the lowering
-    stated and the build completed); ``library``, the set library under ``place`` that holds it; and ``hit``, its build's
-    :attr:`Bundle.hit`. What a build made of the unit for each target is ``description["targets"][id]``."""
+    stated and the build completed); ``library``, the set library under ``place`` that holds it; ``hit``, its build's
+    :attr:`Bundle.hit`; and, read from the record, :attr:`seconds` and :attr:`complaint` per target. What a build made of the
+    unit for each target is ``description["targets"][id]``."""
 
     name: str
     directory: Path
@@ -59,8 +60,21 @@ class Artifact:
     hit: bool
 
     @property
+    def seconds(self) -> dict:
+        """``{target id: seconds}``: how long the compile of this unit for each target took. On a repeat answered from the
+        build's place these are the seconds of the build that made the place, not of this call (which compiled nothing)."""
+        return {t: row["seconds"] for t, row in self.description["targets"].items()}
+
+    @property
+    def complaint(self) -> dict:
+        """``{target id: text}``: what the compiler said while compiling this unit for each target (its warnings), empty when
+        it said nothing, cut at 4,000 characters. On a repeat these are the words of the build that made the place."""
+        return {t: row["complaint"] for t, row in self.description["targets"].items()}
+
+    @property
     def entries(self) -> NoReturn:
-        """Refused by name: the facts a build entry held are :attr:`hit` and ``description["targets"]``."""
+        """Refused by name: the facts a build entry held are :attr:`hit`, :attr:`seconds`, :attr:`complaint` and
+        ``description["targets"]``."""
         refuse_retired("Artifact.entries")
 
 
@@ -71,7 +85,8 @@ class Bundle:
     one by), the set ``library`` under ``place`` and the ``artifacts``, one per unit in the answer's order. A work folder holds
     many builds: ``hawk.load(directory, name)`` loads the build that last published ``name``, and ``place`` this one.
     ``hit`` is whether the call that returned it compiled nothing: ``False`` when a compiler ran for any of its units,
-    ``True`` when the backends' store answered every unit or the build was already at its place (a read is ``True``)."""
+    ``True`` when the backends' store answered every unit or the build was already at its place (a read is ``True``).
+    :attr:`seconds` and :attr:`complaint` gather its artifacts' own, by unit name."""
 
     directory: Path
     place: Path
@@ -79,6 +94,18 @@ class Bundle:
     library: Path
     artifacts: tuple
     hit: bool
+
+    @property
+    def seconds(self) -> dict:
+        """``{unit name: {target id: seconds}}`` of every artifact (:attr:`Artifact.seconds`): for a build for ``host`` and
+        ``cuda``, ``{"axpb": {"host": 0.21, "cuda": 1.4}}``. A repeat states the seconds of the build that made the place."""
+        return {a.name: a.seconds for a in self.artifacts}
+
+    @property
+    def complaint(self) -> dict:
+        """``{unit name: {target id: text}}`` of every artifact (:attr:`Artifact.complaint`), empty text where the compiler
+        said nothing. A repeat states the words of the build that made the place."""
+        return {a.name: a.complaint for a in self.artifacts}
 
     def files(self) -> list:
         """Every file of the build's place, the record included, each once."""
@@ -400,10 +427,10 @@ def _machines(targets, options, opt_level: str, root: Path) -> dict:
 
 def writers_of(plan: dict, found: dict) -> dict:
     """``{target id: the writer record its library answers, as text}`` of every step of ``plan`` some other step names as a
-    companion or leader, each library asked once; ``found`` is ``{machine name: its backend}``. A build of one step asks none."""
+    companion or leader, each library asked once; ``found`` is ``{backend name: its backend}``. A build of one step asks none."""
     named = {t for step in plan["steps"] for t in step["companions"]}
     return {
-        step["target"]: found[step["aerie"]].writer()
+        step["target"]: found[step["backend"]].writer()
         for step in plan["steps"]
         if step["target"] in named
     }
@@ -508,7 +535,7 @@ def _job(
         derivatives=derivatives,
         build=build,
     )
-    writers = writers_of(plan, backends._by_machine_name())
+    writers = writers_of(plan, backends.found())
     return _Job(
         kernels, names, kinds, targets, plan, machines, writers, bases, cfg, root
     )
@@ -520,11 +547,11 @@ def _lower(job: _Job, request: dict, dump: str) -> dict:
     answers, peer = [], None
     for step in job.plan["steps"]:
         mine = _request.for_step(request, step, job.machines, job.writers, peer)
-        answer = backends._by_machine_name()[step["aerie"]].lower(mine, dump, "")
+        answer = backends.found()[step["backend"]].lower(mine, dump, "")
         if step["follows"] is None:
             peer = answer.get("peer")
         answers.append(answer)
-    return backends._by_machine_name()[job.plan["linker"]].merge(job.plan, answers)
+    return backends.found()[job.plan["linker_backend"]].merge(job.plan, answers)
 
 
 def _lower_all(job: _Job) -> list:
@@ -555,7 +582,7 @@ def build_inputs(job: _Job) -> dict:
     text of its nodes. Everything a build is made of is in a request."""
     steps = [
         {
-            "identity": backends._by_machine_name()[s["aerie"]].identity(),
+            "identity": backends.found()[s["backend"]].identity(),
             "machine_key": job.machines[s["target"]]["key"],
         }
         for s in job.plan["steps"]
@@ -582,7 +609,7 @@ def _run_builds(job: _Job, answers: list) -> list:
         return []
 
     def one(call: dict) -> dict:
-        built = backends._by_machine_name()[call["aerie"]].build(call["ask"], job.root)
+        built = backends.found()[call["backend"]].build(call["ask"], job.root)
         if not built[
             "hit"
         ]:  # the backend states whether the store answered; only a build that ran a tool is announced
@@ -608,7 +635,7 @@ def _publish(
     """Build, link and publish the merged ``answers`` under ``root`` (``where`` states whether it is the cache root or a work
     folder) and return the stored build at the place the backend answered."""
     builds = _run_builds(job, answers)
-    linker = backends._by_machine_name()[job.plan["linker"]]
+    linker = backends.found()[job.plan["linker_backend"]]
     library = linker.link(builds, answers, stem, job.root)
     whole = {
         "units": [u for answer in answers for u in answer["units"]],

@@ -19,7 +19,6 @@ _PROSE = "a refusal that says 'host' as the English word for the host side (a ho
 ALLOWED: dict[tuple[str, str], str] = {
     ("hawk/graph.py", "arm"): "a member of a graph description node: the arm of a conditional, not a target",
     ("hawk/graph_builder.py", "arm"): "the generated source of a graph conditional calls its ``arm`` method: not a target",
-    ("hawk/backends.py", "host"): "the roster's member that names the library entering host memory: the binding's word, not a target",
     **{(f"hawk/{name}", "host"): _PROSE for name in (
         "collectives.py", "diff/program.py", "frameworks/cupy.py", "frameworks/warp.py", "graph.py",
         "retired.py", "runner.py", "runtime.py")},

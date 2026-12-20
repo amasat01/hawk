@@ -43,18 +43,19 @@ floating planes (the wider wins, with a ``LayoutWarning``
 naming each plane copied up); a plane of another dtype is refused by name. Without
 ``jax_enable_x64`` every JAX array is float32, so the float32 build is what runs.
 
-Placement: a function runs on the device JAX lowers it for, found through the DLPack
-device of an array there; the kernel is deployed for it and launched through that
-device's door. A recipe is made per lowering and holds a plan of its own over the sample
-count of that lowering; JAX's rule tables keep every primitive, so a recipe lives until the
-process exits, where it is freed before its plan.
+Placement: hawk chooses no device. A lowering names a recipe, and the recipe has one
+member for every device JAX lists for the lowering's platform, each a plan of its own on
+that device's door over the sample count of the lowering, all prepared at the first
+lowering. A call runs on the member of the device XLA runs it on, so one jitted function
+runs on whichever device its arrays are on. JAX's rule tables keep every primitive, so a
+recipe lives until the process exits, where its members are freed before their plans.
 
 Thread safety: tracing, deriving, deploying and registering a kernel run under one
 process-wide lock (:data:`hawk.frameworks._tower.LOCK`), so concurrent first calls of a
 fresh kernel build each level once; launches take no lock.
 
-A recipe is named by a key made of the kernel's build, the place, the float mode and the sample count, the same in every
-process: a lowered module (``jax.export``, or a compilation-cache hit) runs in a process that registers its recipes first
+A recipe is named by a key made of the kernel's build, the device type (never a device), the float mode and the sample
+count, the same in every process: a lowered module (``jax.export``, or a compilation-cache hit) runs in a process that registers its recipes first
 with :func:`preload`, given the ``cache_dir=`` the function was made with.
 
 The other way round, a JAX function is a step of a :class:`hawk.Graph`: :func:`node`.
@@ -336,15 +337,18 @@ def _stepped(owner):
 #: The file a recipe leaves beside the build it runs, so :func:`preload` can register it again in another process.
 _MANIFEST = ".jax_recipe.json"
 
-#: ``{key: (door, plan)}`` of every recipe registered in this process, whoever asked for it: a key names one recipe, so a
-#: second ask for it (another function over the same kernel, or :func:`preload` after a trace) shares the first.
+#: ``{(key, place): (door, plan)}`` of every member registered in this process, whoever asked for it: a key names one
+#: recipe and a place one member of it, so a second ask for it (another function over the same kernel, or :func:`preload`
+#: after a trace) shares the first.
 _LIVE: dict = {}
 
 
 def _free_all() -> None:
-    """Free every recipe, then the plan it runs: the door refuses the other order."""
-    for key, (door, bound) in reversed(list(_LIVE.items())):
+    """Free every member of every recipe, then the plans they run: the door refuses the other order."""
+    members = list(reversed(_LIVE.items()))
+    for (key, _), (door, _) in members:
         door.launch_recipe_free(key)
+    for _, (_, bound) in members:
         bound.close()
     _LIVE.clear()
 
@@ -357,10 +361,15 @@ def _free_at_exit() -> None:
 
 
 def _recipe_key(
-    digest: str, device: tuple, mode: str, n: int, cells: int, convention: _Convention
+    digest: str,
+    device_type: int,
+    mode: str,
+    n: int,
+    cells: int,
+    convention: _Convention,
 ) -> int:
-    """The key of the recipe of the unit ``digest`` for ``device``, float ``mode``, ``n`` samples and ``cells`` parameter
-    cells, as ``convention`` binds the call's buffers (two levels may run one unit with different buffers). It is made of
+    """The key of the recipe of the unit ``digest`` for the DLPack ``device_type``, float ``mode``, ``n`` samples and ``cells``
+    parameter cells, as ``convention`` binds the call's buffers (two levels may run one unit with different buffers). It is made of
     those facts alone, so every process that builds the kernel names the recipe by the same number and a lowered module can
     be run by a process that did not lower it."""
     binding = [
@@ -369,7 +378,7 @@ def _recipe_key(
         convention.zero,
         convention.aliases,
     ]
-    text = f"{digest}/{device[0]}:{device[1]}/{mode}/{n}/{cells}/{json.dumps(binding)}"
+    text = f"{digest}/{device_type}/{mode}/{n}/{cells}/{json.dumps(binding)}"
     return int.from_bytes(hashlib.sha256(text.encode()).digest()[:8], "big") >> 1
 
 
@@ -395,11 +404,11 @@ def _bind_placeholders(plan, device: tuple, spec: dict):
     return plan.bind(layout="samples_last", **planes)
 
 
-def _register(spec: dict, bound) -> None:
-    """Register the recipe ``spec`` describes over the bound plan ``bound``, unless its key is registered already (the
-    plan is then dropped)."""
+def _register(spec: dict, bound, place: tuple) -> None:
+    """Register the member at ``place`` of the recipe ``spec`` describes, over the bound plan ``bound`` there, unless that
+    member is registered already (the plan is then dropped)."""
     with LOCK:
-        if spec["key"] in _LIVE:
+        if (spec["key"], place) in _LIVE:
             bound.close()
             return
         try:
@@ -414,36 +423,52 @@ def _register(spec: dict, bound) -> None:
         except BaseException:
             bound.close()
             raise
-        _LIVE[spec["key"]] = (bound.door, bound)
+        _LIVE[spec["key"], place] = (bound.door, bound)
         _free_at_exit()
 
 
+def _places(device_type: int | None = None, platform: str | None = None) -> list:
+    """The DLPack places of the devices JAX lists, of ``platform`` or of every platform with ``device_type``, each once and
+    in JAX's order. Read off an array on each, so the framework's own devices decide, never a name in hawk; the host's
+    devices share one place."""
+    places = []
+    for device in jax.devices(platform) if platform else jax.devices():
+        kind, ordinal = jax.device_put(
+            np.zeros(1, np.float32), device
+        ).__dlpack_device__()
+        place = int(kind), int(ordinal)
+        if place not in places and device_type in (None, place[0]):
+            places.append(place)
+    return places
+
+
 class _Recipes:
-    """The launch recipes of one level: one for each place, float mode, sample count and
-    parameter-cell count it was lowered for, made on first need and kept until the
-    process exits. A recipe runs a plan of its own, never one an ordinary launch uses."""
+    """The launch recipes of one level: one for each platform, float mode, sample count and parameter-cell count it was
+    lowered for, made at the first lowering with a member for every device JAX lists for the platform, and kept until the
+    process exits. A member runs a plan of its own, never one an ordinary launch uses."""
 
     def __init__(self) -> None:
         self._numbers: dict = {}
 
-    def number(self, level, device, mode, n, cells) -> tuple:
-        """``(door, recipe key, convention)`` of ``level`` on the DLPack ``device`` for
-        ``n`` samples."""
-        key = (device, mode, n, cells)
+    def number(self, level, platform, mode, n, cells) -> tuple:
+        """``(door, recipe key, convention)`` of ``level`` lowered for ``platform`` for ``n`` samples; the door is one
+        member's, for the platform's handler."""
+        key = (platform, mode, n, cells)
         with LOCK:
             made = self._numbers.get(key)
             if made is None:
-                made = self._numbers[key] = self._make(level, device, mode, n, cells)
+                made = self._numbers[key] = self._make(level, platform, mode, n, cells)
             return made
 
-    def _make(self, level, device, mode, n, cells) -> tuple:
-        """Deploy ``level``, bind a plan of its own over placeholder planes of the place,
-        register what one call runs and leave the manifest :func:`preload` reads."""
+    def _make(self, level, platform, mode, n, cells) -> tuple:
+        """Deploy ``level``, bind a plan of its own over placeholder planes on every device of ``platform``, register each
+        as a member of one recipe and leave the manifest :func:`preload` reads."""
         sig = level.sig
         plan = level.plan(mode)
         known = plan.kernel.declared_names()
+        places = _places(platform=platform)
         spec = {
-            "device": list(device),
+            "device_type": places[0][0],
             "n": n,
             "cells": cells,
             "cell_plane": sig.cell_plane if sig.per_cell else None,
@@ -456,27 +481,33 @@ class _Recipes:
                 if name in known
             },
         }
-        bound = _bind_placeholders(plan, device, spec)
-        convention = _Convention(level, known, bound.kernel.slot)
+        members = [(place, _bind_placeholders(plan, place, spec)) for place in places]
+        convention = _Convention(level, known, members[0][1].kernel.slot)
         build = plan.kernel.path
         spec |= {
             "key": _recipe_key(
-                plan.kernel.sidecar["digest"], device, mode, n, cells, convention
+                plan.kernel.sidecar["digest"],
+                spec["device_type"],
+                mode,
+                n,
+                cells,
+                convention,
             ),
-            "kernel": build.stem,
+            "kernel": plan.kernel.sidecar["kernel"],
             "operands": convention.operands,
             "results": convention.results,
             "zero": convention.zero,
             "aliases": convention.aliases,
         }
-        _register(spec, bound)
+        for place, bound in members:
+            _register(spec, bound, place)
         manifest = build.parent / f"{spec['key']:016x}{_MANIFEST}"
         if not manifest.exists():
             # written whole, then moved into place, so a process reading the folder never sees half of it
             partial = manifest.with_suffix(f".{os.getpid()}.tmp")
             partial.write_text(json.dumps(spec))
             partial.replace(manifest)
-        return bound.door, spec["key"], convention
+        return members[0][1].door, spec["key"], convention
 
 
 def _register_handler(door) -> None:
@@ -487,22 +518,26 @@ def _register_handler(door) -> None:
 
 
 def preload(cache_dir) -> list:
-    """Register every recipe that a function lowered with ``cache_dir`` as its ``cache_dir=`` left there, so a module that
-    names them (a ``jax.export`` artifact, or a compilation-cache hit in a fresh process) runs without the function being
-    traced again. A recipe runs on the device it was lowered for, found again by its DLPack device. Returns the keys
-    registered."""
+    """Register every recipe that a function lowered with ``cache_dir`` as its ``cache_dir=`` left there, with a member for
+    every device of the recipe's device type JAX lists, so a module that names them (a ``jax.export`` artifact, or a
+    compilation-cache hit in a fresh process) runs without the function being traced again. A recipe left by an earlier
+    release names one device and is refused: lower and export the module again. Returns the keys registered."""
     keys = []
     with LOCK:
         for path in sorted(Path(cache_dir).rglob(f"*{_MANIFEST}")):
             spec = json.loads(path.read_text())
-            device = tuple(spec["device"])
-            structure = hawk.HostTeam if device == _place.HOST else hawk.DeviceKernel
-            plan = hawk.plan(hawk.load(path.parent, spec["kernel"]), structure)
-            bound = _bind_placeholders(plan, device, spec)
-            _register_handler(
-                bound.door
-            )  # a process that never traced the function has not registered the handler either
-            _register(spec, bound)
+            if "device_type" not in spec:
+                raise HawkError(
+                    f"{_WHO}: {path} is a launch recipe of an earlier release, made for one device; lower the "
+                    "function and export the module again with this release"
+                )
+            for place in _places(device_type=spec["device_type"]):
+                structure = hawk.HostTeam if place == _place.HOST else hawk.DeviceKernel
+                plan = hawk.plan(hawk.load(path.parent, spec["kernel"]), structure)
+                bound = _bind_placeholders(plan, place, spec)
+                # a process that never traced the function has not registered the handler either
+                _register_handler(bound.door)
+                _register(spec, bound, place)
             keys.append(spec["key"])
     return keys
 
@@ -554,17 +589,6 @@ def _primitive(level, owner):
             level.slots["jax"] = made
             level.slots["recipes"] = _Recipes()
         return made
-
-
-def _lowering_device(platform: str) -> tuple:
-    """The DLPack ``(type, id)`` of the device a lowering for ``platform`` is for: the
-    default device when it is on that platform, else the platform's first. Read off an
-    array there, so the framework's own device decides, never a name in hawk."""
-    devices = jax.devices(platform)
-    chosen = jax.config.jax_default_device
-    device = chosen if chosen in devices else devices[0]
-    kind, ordinal = jax.device_put(np.zeros(1, np.float32), device).__dlpack_device__()
-    return int(kind), int(ordinal)
 
 
 class _Prim:
@@ -658,16 +682,16 @@ class _Prim:
 
     def _launch(self, platforms, mode, n, cells):
         """The function of one lowering: its operands in, the kernel's outputs out, by one
-        foreign call of the launch handler on the recipe made for this place."""
+        foreign call of the launch handler on the recipe of this lowering, whose member for
+        the device XLA runs the call on launches it."""
         if len(platforms) != 1:
             raise HawkError(
                 f"{_WHO}: {self.level.label!r} is lowered for {list(platforms)}; the launch "
                 "runs on the memory of one platform, so lower it for one"
             )
         sig, level = self.sig, self.level
-        device = _lowering_device(platforms[0])
         door, number, convention = level.slots["recipes"].number(
-            level, device, mode, n, cells
+            level, platforms[0], mode, n, cells
         )
         _register_handler(door)
         shapes = [

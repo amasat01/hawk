@@ -106,6 +106,12 @@ def test_a_build_states_whether_the_store_answered_it_and_a_repeat_runs_no_compi
         [offset_scaled], tmp_path / "out", targets=HOST, cache_dir=cache
     )
     assert first.hit is False and first.artifacts[0].hit is False
+    seconds = first.artifacts[0].seconds
+    assert list(seconds) == ["host"] and seconds["host"] > 0
+    assert first.seconds == {"offset_scaled": seconds}
+    # the compiler said nothing of this plain kernel: the text is empty, not absent
+    assert first.artifacts[0].complaint == {"host": ""}
+    assert first.complaint == {"offset_scaled": {"host": ""}}
 
     def compiled(self, *args, **kwargs):
         raise AssertionError(
@@ -117,6 +123,8 @@ def test_a_build_states_whether_the_store_answered_it_and_a_repeat_runs_no_compi
         [offset_scaled], tmp_path / "out", targets=HOST, cache_dir=cache
     )
     assert again.hit is True and again.artifacts[0].hit is True
+    # a repeat states the facts of the build that made the place
+    assert again.seconds == first.seconds and again.complaint == first.complaint
     assert hawk.artifact.read_published(tmp_path / "out", key=first.key).hit is True
 
 
@@ -126,13 +134,28 @@ def test_the_entries_of_an_artifact_and_the_entry_record_are_refused_naming_wher
     built = build(doubled, tmp_path, targets=HOST, cache_dir=cache_dir)
     with pytest.raises(
         HawkError,
-        match=r"Artifact\.entries is gone: .*Artifact\.hit.*description\['targets'\]",
+        match=r"Artifact\.entries is gone: .*Artifact\.hit.*Artifact\.seconds.*Artifact\.complaint",
     ):
         built.entries
     with pytest.raises(
-        HawkError, match=r"hawk\.artifact\.Entry is gone: .*Artifact\.hit"
+        HawkError,
+        match=r"hawk\.artifact\.Entry is gone: .*Artifact\.hit.*Artifact\.seconds.*Artifact\.complaint",
     ):
         hawk.artifact.Entry
     with pytest.raises(HawkError, match=r"hawk\.artifact\.Entry is gone"):
         # what `from hawk.artifact import Entry` runs, written as a call: the scan of the tests' imports reads statements
         __import__("hawk.artifact", fromlist=["Entry"])
+
+
+def test_a_compiler_warning_comes_back_as_the_complaint_of_its_target(tmp_path):
+    """Redefining the builtin macro ``__DATE__`` is a warning every C++ compiler gives, so the compile of any kernel
+    complains, deterministically, naming the macro."""
+    built = build(
+        doubled,
+        tmp_path,
+        targets=HOST,
+        cache_dir=str(tmp_path / "store"),
+        defines=("__DATE__=0",),
+    )
+    assert "__DATE__" in built.complaint["host"]
+    assert len(built.complaint["host"]) <= 4000

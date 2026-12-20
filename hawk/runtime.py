@@ -1080,7 +1080,7 @@ class BoundPlan:
     def backend(self) -> str:
         """The name of the backend (as :func:`hawk.backends.found` lists it) whose library runs this plan: the one that owns its
         door, which is where a launch goes whatever memory the planes are in."""
-        return backends._by_machine_name()[self._door.backend].name
+        return self._door.backend
 
     @property
     def names(self) -> tuple:
@@ -1396,7 +1396,7 @@ def _load_door(path: Path, sidecar: dict):
     """The door a load of ``sidecar``'s unit is checked on: the runtime door of the backend the description says loads it (the
     host's, or device 0 of a device backend, opened for the target of the description that backend serves). Refused by name
     when that backend's door cannot be made here."""
-    backend = backends._by_machine_name()[sidecar["loads"]]
+    backend = backends.found()[sidecar["loads"]]
     if backend is backends.host():
         return backend.runtime_door()
     target = next(t for t in sidecar["targets"] if backends.serving(t) is backend)

@@ -91,7 +91,7 @@ def test_the_targets_table_is_what_the_found_backends_serve(tmp_path, searched):
 
 def test_the_host_backend_is_the_library_the_roster_names_and_none_is_refused_by_name(tmp_path, searched):
     searched(write_aerie(tmp_path / "cuda", "cuda", {"cuda": DEVICE_ROW}), write_aerie(tmp_path / "cpu", "cpu", {"host": HOST_ROW}))
-    assert backends.host() is backends._by_machine_name()[backends._roster()[1]["host"]]
+    assert backends.host() is backends.found()[backends._roster()[1]["host_backend"]]
     searched(write_aerie(tmp_path / "alone", "alone", {"cuda": DEVICE_ROW}))
     with pytest.raises(HawkError, match="the one backend a runtime enters by symbol: 0 are served"):
         backends.host()

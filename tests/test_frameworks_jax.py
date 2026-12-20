@@ -375,7 +375,9 @@ def test_mixed_float_dtypes_promote_and_others_are_refused(ops):
 
 def test_refusals_name_the_users_kernel(ops):
     x = jnp.ones((3, 4), jnp.float64)
-    with pytest.raises(ValueError, match=r"'v' must have shape \(3, 4\) for n=4") as err:
+    with pytest.raises(
+        ValueError, match=r"'v' must have shape \(3, 4\) for n=4"
+    ) as err:
         ops["drag"](x[:, :3], 0.3, jnp.zeros(4, bool))
     assert isinstance(err.value, HawkError)
     assert "'drag'" in str(err.value) or "drag:" in str(err.value)
@@ -601,6 +603,48 @@ def test_a_call_runs_on_the_card_of_its_arrays_whatever_card_is_current(tmp_path
         y = K(xs)
     assert y.devices() == {gpus[0]}
     np.testing.assert_allclose(y, x / x.sum(), rtol=1e-12)
+
+
+def _two_gpus():
+    """JAX's two first CUDA devices; the row is skipped below two."""
+    gpus = [d for d in jax.devices() if d.platform in ("gpu", "cuda")]
+    if len(gpus) < 2:
+        pytest.skip("needs two CUDA devices under JAX")
+    return gpus[:2]
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize(
+    "arrays, default", [(0, 1), (1, 0)], ids=["on0-default1", "on1-default0"]
+)
+def test_a_call_runs_on_the_card_of_its_arrays_whatever_the_default_device(
+    tmp_path, arrays, default
+):
+    """Oracle: NumPy's ``x / sum(x)``, the arrays on one card while JAX's default
+    device is the other: the launch is on the card the computation is assigned to."""
+    gpus = _two_gpus()
+    x = np.random.default_rng(5).uniform(0.5, 3.0, 33)
+    K = hawk_jax.function(share, cache_dir=tmp_path)
+    xs = jax.device_put(jnp.asarray(x), gpus[arrays])
+    with jax.default_device(gpus[default]):
+        y = K(xs)
+    assert y.devices() == {gpus[arrays]}
+    np.testing.assert_allclose(y, x / x.sum(), rtol=1e-12)
+
+
+@pytest.mark.gpu
+def test_one_jit_function_runs_on_the_card_of_each_calls_arrays(tmp_path):
+    """Oracle: NumPy's ``x / sum(x)``, one jitted function called with arrays on the
+    first card, the second, then the first again, under one default device."""
+    gpus = _two_gpus()
+    K = hawk_jax.function(share, cache_dir=tmp_path)
+    f = jax.jit(lambda v: K(v))
+    rng = np.random.default_rng(6)
+    for card in (0, 1, 0):
+        x = rng.uniform(0.5, 3.0, 33)
+        y = f(jax.device_put(jnp.asarray(x), gpus[card]))
+        assert y.devices() == {gpus[card]}
+        np.testing.assert_allclose(y, x / x.sum(), rtol=1e-12)
 
 
 # -- carried state, finishing kernels, the user's kernel name -------------------------
@@ -1257,7 +1301,9 @@ def test_a_result_the_plan_makes_is_its_own_memory_and_a_second_call_makes_anoth
 
 
 @pytest.mark.gpu
-def test_a_device_jax_input_is_read_in_place_and_the_written_plane_is_a_card_array_the_result_wraps_for_jax(tmp_path):
+def test_a_device_jax_input_is_read_in_place_and_the_written_plane_is_a_card_array_the_result_wraps_for_jax(
+    tmp_path,
+):
     """A jax array is a read plane, bound where it lies. Oracle: the buffer address jax states for the input, and the
     values ``2 v`` read back through jax."""
     import cupy as cp
@@ -1274,12 +1320,16 @@ def test_a_device_jax_input_is_read_in_place_and_the_written_plane_is_a_card_arr
     bound.launch()
     result = jax.dlpack.from_dlpack(out)
     bound.close()
-    assert isinstance(result, jax.Array) and _place.device_of(result) == _place.device_of(v)
+    assert isinstance(result, jax.Array) and _place.device_of(
+        result
+    ) == _place.device_of(v)
     np.testing.assert_array_equal(np.asarray(result), np.asarray(v) * 2.0)
 
 
 @pytest.mark.gpu
-def test_a_jax_card_array_given_as_a_written_plane_is_refused_by_name_and_left_unchanged(tmp_path):
+def test_a_jax_card_array_given_as_a_written_plane_is_refused_by_name_and_left_unchanged(
+    tmp_path,
+):
     """On a card as on the host: jax arrays are read, never written in place. Oracle: the array is unchanged."""
     from hawk.errors import HawkError
 
@@ -1394,7 +1444,9 @@ def _model_graph(x, w, y, z, step, *, record: bool = False) -> hawk.Graph:
 
 def test_a_jax_node_between_two_kernels_gives_the_closed_form_at_every_replay():
     x, w, y, z = np.linspace(0.1, 1.3, 11), np.zeros(11), np.zeros(11), np.zeros(11)
-    step = hawk_jax.node(jax.jit(jnp.sin), reads={"w": w}, writes={"y": y}, name="model")
+    step = hawk_jax.node(
+        jax.jit(jnp.sin), reads={"w": w}, writes={"y": y}, name="model"
+    )
     graph = _model_graph(x, w, y, z, step)
     assert graph.node_labels()[1] == "model"
     for scale in (1.0, -0.5):
@@ -1418,7 +1470,9 @@ def test_a_jax_node_updating_an_array_in_place_hands_fn_the_values_it_started_wi
 
 def test_a_jax_node_takes_the_gradient_its_step_is_given():
     x, w, y, z = np.linspace(0.1, 1.3, 11), np.zeros(11), np.zeros(11), np.zeros(11)
-    step = hawk_jax.node(jax.jit(jnp.sin), reads={"w": w}, writes={"y": y}, name="model")
+    step = hawk_jax.node(
+        jax.jit(jnp.sin), reads={"w": w}, writes={"y": y}, name="model"
+    )
 
     @step.step.reverse
     def pull(value, cotangent, gradient):
@@ -1537,7 +1591,9 @@ def test_a_jax_node_runs_on_the_device_of_its_arrays(ordinal):
     with cupy.cuda.Device(ordinal):
         x, y = cupy.arange(8.0), cupy.zeros(8)
     with cupy.cuda.Device((ordinal + 1) % count):
-        step = hawk_jax.node(jax.jit(lambda v: 2.0 * v), reads={"x": x}, writes={"y": y})
+        step = hawk_jax.node(
+            jax.jit(lambda v: 2.0 * v), reads={"x": x}, writes={"y": y}
+        )
         graph = hawk.Graph().add(step).build()
         for _ in range(2):  # the second replay starts where JAX left its device
             graph()
@@ -1546,7 +1602,9 @@ def test_a_jax_node_runs_on_the_device_of_its_arrays(ordinal):
         cupy.testing.assert_array_equal(y, 2.0 * x)
 
 
-@pytest.mark.parametrize("version", ["0.12.0", "0.12.0.1", "0.12.1.dev20260101", "1.0.0"])
+@pytest.mark.parametrize(
+    "version", ["0.12.0", "0.12.0.1", "0.12.1.dev20260101", "1.0.0"]
+)
 def test_a_jax_at_or_above_the_floor_is_accepted(version):
     hawk_jax._require_jax_floor(version)
 

@@ -28,7 +28,7 @@ from hawk.artifact import build_bundle, describe
 from hawk.diff import jvp, vjp
 
 #: The members of each ``targets`` record that exist only after a build.
-AFTER_A_BUILD = {"format", "figures", "measured", "stated"}
+AFTER_A_BUILD = {"format", "figures", "measured", "stated", "seconds", "complaint"}
 
 
 @hawk.kernel(steps=1)

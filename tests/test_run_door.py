@@ -142,17 +142,34 @@ class _NoRows:
         raise AssertionError("a target row was read")
 
 
-def test_a_bound_plan_names_its_backend_by_the_word_a_user_reads_not_by_the_name_its_door_states(
+def test_a_build_finds_its_backends_by_the_word_the_answers_state_whatever_the_machine_name(
+    tmp_path, monkeypatch
+):
+    """Every answer a build reads states the backend by the word a user reads, so a build never looks a backend up by its
+    machine name, here one the roster spells differently. Oracle: NumPy's ``a * x + b``."""
+    text, roster = backends._roster()
+    rows = [{**row, "name": f"{row['name']}-machine"} for row in roster["aeries"]]
+    monkeypatch.setattr(backends, "_roster", lambda: (text, {**roster, "aeries": rows}))
+    built = hawk.artifact.build(
+        axpb, tmp_path, targets=("host",), cache_dir=str(tmp_path / "store")
+    )
+    x, y = np.arange(N, dtype=np.float64), np.zeros(N)
+    hawk.run(hawk.load(tmp_path, built.name), x=x, a=2.0, b=1.0, y=y)
+    np.testing.assert_array_equal(y, 2.0 * x + 1.0)
+
+
+def test_a_bound_plan_names_its_backend_by_the_word_its_door_states_whatever_the_machine_name(
     plans, monkeypatch
 ):
-    """The door states the backend's machine name; the plan states the word the roster shows a user, here one that differs."""
+    """The door states the word a user reads; the plan passes it on and never looks the backend up by its machine name, here
+    one the roster spells differently."""
     bound = plans["axpb"].bind(
         x=np.arange(N, dtype=np.float64), a=2.0, b=1.0, y=np.zeros(N)
     )
     text, roster = backends._roster()
-    rows = [{**row, "shown": f"{row['shown']}-shown"} for row in roster["aeries"]]
+    rows = [{**row, "name": f"{row['name']}-machine"} for row in roster["aeries"]]
     monkeypatch.setattr(backends, "_roster", lambda: (text, {**roster, "aeries": rows}))
-    assert bound.backend == f"{roster['host']}-shown"
+    assert bound.backend == bound.door.backend == roster["host_backend"]
     assert bound.backend in backends.found()
 
 

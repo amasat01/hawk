@@ -238,8 +238,20 @@ MACHINES = {
     "cuda": {"key": "M-cuda", "stated": {"reserved_names": ["warpSize"]}},
 }
 WRITERS = {"host": "W-host", "cuda": "W-cuda"}
-LEADER = {"target": "cuda", "aerie": "cuda", "follows": None, "companions": ["host"]}
-FOLLOWER = {"target": "host", "aerie": "cpu", "follows": "cuda", "companions": ["cuda"]}
+LEADER = {
+    "target": "cuda",
+    "aerie": "cuda",
+    "backend": "cuda",
+    "follows": None,
+    "companions": ["host"],
+}
+FOLLOWER = {
+    "target": "host",
+    "aerie": "cpu",
+    "backend": "cpu",
+    "follows": "cuda",
+    "companions": ["cuda"],
+}
 
 
 def test_each_step_states_its_target_id_and_its_own_machine_answer():
@@ -334,9 +346,9 @@ def three_steps():
     """A plan of a leader and two followers, each step naming the other two as its companions."""
     return {
         "steps": [
-            {"target": "cuda", "aerie": "cuda", "follows": None, "companions": ["host", "spare"]},
-            {"target": "host", "aerie": "cpu", "follows": "cuda", "companions": ["cuda", "spare"]},
-            {"target": "spare", "aerie": "other", "follows": "cuda", "companions": ["cuda", "host"]},
+            {"target": "cuda", "aerie": "cuda", "backend": "cuda", "follows": None, "companions": ["host", "spare"]},
+            {"target": "host", "aerie": "cpu", "backend": "cpu", "follows": "cuda", "companions": ["cuda", "spare"]},
+            {"target": "spare", "aerie": "other", "backend": "other", "follows": "cuda", "companions": ["cuda", "host"]},
         ]
     }  # fmt: skip
 
@@ -366,7 +378,15 @@ def test_each_step_states_the_writer_records_of_its_companions_and_its_leader_as
 def test_a_build_of_one_step_asks_no_writer_record_and_states_none():
     library = Library("cpu")
     plan = {
-        "steps": [{"target": "host", "aerie": "cpu", "follows": None, "companions": []}]
+        "steps": [
+            {
+                "target": "host",
+                "aerie": "cpu",
+                "backend": "cpu",
+                "follows": None,
+                "companions": [],
+            }
+        ]
     }
     writers = building.writers_of(plan, {"cpu": library})
     assert writers == {} and library.asked == 0

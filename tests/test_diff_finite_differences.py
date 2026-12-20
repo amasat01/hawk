@@ -20,6 +20,8 @@ contribution sign flipped in ``hawk/diff/rules.py``; the rule was restored immed
 
 from __future__ import annotations
 
+import zlib
+
 import numpy as np
 import pytest
 from _eval import evaluate
@@ -33,7 +35,8 @@ from hawk.diff import jvp, vjp
 CTX = _ir.new_context()
 TensorType = _ir.TensorType
 
-RNG = np.random.default_rng(20260904)
+SEED = 20260904
+RNG = np.random.default_rng(SEED)
 H = 1e-5
 S = TensorType((), "f64")
 I32 = TensorType((), "i32")
@@ -43,6 +46,16 @@ V3 = TensorType((3,), "f64")
 Q = TensorType((4,), "f64", "quaternion")
 M33 = TensorType((3, 3), "f64")
 M32 = TensorType((3, 2), "f64")
+
+
+@pytest.fixture(autouse=True)
+def _draws_of_this_row_alone(request):
+    """Seed the generator from the row's own id: its inputs never depend on the rows before it.
+
+    A row whose draw lands within the step of a kink of `min` or `abs` is then red on every run.
+    """
+    row = zlib.crc32(request.node.nodeid.encode())
+    RNG.bit_generator.state = np.random.default_rng([SEED, row]).bit_generator.state
 
 
 def _sample(code: str):

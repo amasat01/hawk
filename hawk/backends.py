@@ -303,19 +303,10 @@ def _backend(row: str) -> Backend:
 def found() -> dict:
     """Return ``{backend name: Backend}`` of every backend the search list holds, each named as a user reads it (``cpu``,
     ``cuda``, ``embedded-c``) and each manifest as the binding checked it."""
-    return {backend.name: backend for backend in _by_machine_name().values()}
-
-
-def _by_machine_name() -> dict:
-    """``{machine name: Backend}`` of the roster: the one place a backend's machine name is read.
-
-    The binding's serving, plan and door answers, and a unit's description, state a backend by its machine name (its folder
-    and library file), so every lookup of such an answer goes through this mapping; only :func:`found` is keyed by the word a
-    user reads.
-    """
+    rows = _roster()[1]["aeries"]
     return {
-        m["name"]: _backend(json.dumps(m, sort_keys=True))
-        for m in _roster()[1]["aeries"]
+        backend.name: backend
+        for backend in (_backend(json.dumps(m, sort_keys=True)) for m in rows)
     }
 
 
@@ -375,7 +366,7 @@ def serving(target: str) -> Backend:
         raise HawkError(
             f"{refusal}; backend folders are found through {places}"
         ) from refusal
-    return _by_machine_name()[json.loads(answer)["aerie"]]
+    return found()[json.loads(answer)["backend"]]
 
 
 def place(text: str) -> tuple:
@@ -383,23 +374,24 @@ def place(text: str) -> tuple:
     ``"<target>:<ordinal>"`` of a target a device enters. ``ordinal`` is what the answer states (a device target's id alone is its
     first device), ``None`` for a target no device enters; a text that is no place is refused by the binding's sentence."""
     answer = json.loads(_ask("serving", _roster()[0], text))
-    return _by_machine_name()[answer["aerie"]], answer["id"], answer.get("ordinal")
+    return found()[answer["backend"]], answer["id"], answer.get("ordinal")
 
 
 def host() -> Backend:
     """The backend whose library a runtime enters by symbol, as the roster names it: its door makes the planes and runs the units
     of host memory, and a build links its units into its library. A search that holds none is refused by name."""
-    name = _roster()[1]["host"]
+    name = _roster()[1]["host_backend"]
     if name is None:
         raise HawkError(
             "a build links its units into one library with the one backend a runtime enters by symbol: 0 are served"
         )
-    return _by_machine_name()[name]
+    return found()[name]
 
 
 @functools.lru_cache(maxsize=None)
 def _plan(targets: tuple) -> dict:
     """The binding's plan of a build for ``targets`` (canonical ids): one step per target, the leader first, the linking and
-    loading backend, and the targets built alone. Asked once per roster and set of ids. It names each backend by its machine
-    name and is handed back to the binding as it came, so it stays inside: :func:`_by_machine_name` reads its names."""
+    loading backend, and the targets built alone. Asked once per roster and set of ids. It names each backend twice, by
+    the word a user reads (``backend``, ``linker_backend``, ``loads_backend``) and by its machine name, and is handed back to the
+    binding as it came."""
     return json.loads(_ask("plan", _roster()[0], json.dumps(list(targets))))
