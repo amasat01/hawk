@@ -59,10 +59,12 @@ def test_a_load_reads_the_record_of_the_build_once_through_the_binding(
     asked = []
     answer = backends.published
     monkeypatch.setattr(
-        backends, "published", lambda folder: asked.append(folder) or answer(folder)
+        backends,
+        "published",
+        lambda folder, ask: asked.append((folder, ask)) or answer(folder, ask),
     )
     loaded = runtime.load(bundle.directory, "share")
-    assert asked == [bundle.directory]
+    assert asked == [(bundle.directory, {"unit": "share"})]
     x, z = np.arange(1.0, 9.0), np.zeros(8)
     runtime.run(loaded, x=x, z=z)
     np.testing.assert_allclose(z, x / x.sum(), rtol=1e-12)
@@ -71,7 +73,7 @@ def test_a_load_reads_the_record_of_the_build_once_through_the_binding(
 def test_a_load_of_a_build_whose_file_changed_is_refused_by_name(tmp_path, cache_dir):
     """The record a load reads is the binding's, which checks every file of the build against its digest."""
     bundle = _share_bundle(tmp_path, cache_dir)
-    source = next(bundle.directory.glob("*.cpp"))
+    source = next(bundle.place.glob("*.cpp"))
     source.write_text(source.read_text() + "\n")
     with pytest.raises(HawkError, match="does not match its digest"):
         runtime.load(bundle.directory, "share")

@@ -272,7 +272,7 @@ def _layout(so):
 # --------------------------------------------------------------------------- #
 def test_the_nsamples_role_is_spelled_at_the_abi_index_width(built):
     refuse_device_row()
-    cu = (built["fraction"].directory / "fraction.cu").read_text()
+    cu = (built["fraction"].place / "fraction.cu").read_text()
     entry = cu.split('extern "C" __global__ void fraction_device(')[1].split(")")[0]
     assert "EAGLE_ABI_INDEX_T p_nsm_n_samples" in entry, entry
     assert "long long p_nsm" not in entry and "std::int64_t p_nsm" not in entry, (
@@ -281,7 +281,7 @@ def test_the_nsamples_role_is_spelled_at_the_abi_index_width(built):
     )
     # ... and the triple that FOLLOWS it is int64, in both entries.
     assert "long long base" in entry and "long long nSamples" in entry
-    cpp = (built["fraction"].directory / "fraction.cpp").read_text()
+    cpp = (built["fraction"].place / "fraction.cpp").read_text()
     assert "std::int64_t base" in cpp and "std::int64_t nSamples" in cpp
 
 
@@ -290,8 +290,8 @@ def test_the_role_width_tracks_the_stated_width_not_a_literal(built, wide_bundle
     the kernel's stated width (int32 at the default, int64 under ``index_width=64``): the two texts differ in that
     one read and nowhere else (the exported field above is the measurement)."""
     refuse_device_row()
-    narrow = (built["fraction"].directory / "fraction.cu").read_text()
-    wide = (wide_bundle.directory / "fraction.cu").read_text()
+    narrow = (built["fraction"].place / "fraction.cu").read_text()
+    wide = (wide_bundle.place / "fraction.cu").read_text()
     assert "EAGLE_ABI_INDEX_T p_nsm_n_samples" in narrow
     assert "EAGLE_ABI_INDEX_T p_nsm_n_samples" in wide
     read32, read64 = (f"static_cast<std::int{bits}_t>(nsm_n_samples)" for bits in (32, 64))

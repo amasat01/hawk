@@ -90,7 +90,7 @@ def test_build_with_no_kind_uses_the_kernels_own_kind(tmp_path, cache_dir):
 
     art = build(own_kind_solo, tmp_path / "own_kind_a", targets=("host",),
                cache_dir=cache_dir)
-    text = (art.directory / "own_kind_solo.cpp").read_text()
+    text = (art.place / "own_kind_solo.cpp").read_text()
     assert "hawk_abi::store_compensated(" in text
 
     other = Kind("other_kind")

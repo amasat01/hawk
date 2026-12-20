@@ -422,5 +422,5 @@ def test_the_device_source_compiles_to_ptx(make, n, tmp_path, cache_dir):
     )
     assert (
         bundle.library.stat().st_size > 0
-        and "aether::linalg::" in (bundle.directory / f"{kernel.name}.cu").read_text()
+        and "aether::linalg::" in (bundle.place / f"{kernel.name}.cu").read_text()
     )

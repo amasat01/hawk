@@ -222,7 +222,7 @@ def test_a_22_by_22_newton_matches_numpy(build):
 
 def test_the_device_source_compiles_and_assembles_entry_by_entry(build):
     bundle, _ = build(assembled_solve(22), targets=("cuda",))
-    text = (bundle.directory / f"{bundle.artifacts[0].name}.cu").read_text()
+    text = (bundle.place / f"{bundle.artifacts[0].name}.cu").read_text()
     assert bundle.library.stat().st_size > 0
     assert (
         "hawk_la0(21, 21) =" in text

@@ -328,7 +328,7 @@ def test_chunk_boundaries_and_mixed_termination_are_byte_identical(shapes, name,
 
 
 def test_the_interchanged_tu_stays_serial(shapes):
-    text = (shapes["interchanged"].directory / "oscillator.cpp").read_text()
+    text = (shapes["interchanged"].place / "oscillator.cpp").read_text()
     assert "#pragma omp" not in text, "the TU stays serial: threading is eagle's"
 
 

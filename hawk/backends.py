@@ -71,8 +71,9 @@ def _ask(call: str, *args) -> str:
 
 
 def target_id(name: str) -> str:
-    """The one spelling of a target id, as the binding states it: lowercase, with whitespace, dashes and underscores removed
-    (``" Cu-Da "`` is ``cuda``). A name that is no target id is refused by name.
+    """The one spelling of a target id, as the binding states it and as a user reads and types it: lowercase, each run of
+    whitespace, dashes and underscores written as one dash, none at either end (``" CUDA "`` is ``cuda``, ``"Embedded_C"`` is
+    ``embedded-c``). A name that is no target id is refused by name.
     """
     if not isinstance(name, str):
         raise HawkError(
@@ -97,15 +98,16 @@ class Backend:
     def __init__(self, folder: Path, manifest: dict) -> None:
         """Hold the backend of ``folder`` described by its checked ``manifest``; open nothing yet."""
         self.folder = folder
-        self.name = manifest["name"]
+        #: the backend's name as a user reads it; its machine form (folder, library file, entry point) stays inside
+        self.name = manifest["shown"]
         self.version = manifest["version"]
         self.targets = {row["request"]: row for row in manifest["targets"]}
         self._lock = threading.Lock()
         self._open = None
 
     def __repr__(self) -> str:
-        """The backend's name beside the ids of the targets it serves: the package a user installs and the target ids a
-        user writes, side by side."""
+        """The backend's name as a user reads it beside the ids of the targets it serves: the package a user installs and the
+        target ids a user writes, side by side."""
         return f"Backend(name={self.name!r}, version={self.version!r}, targets={tuple(self.targets)!r})"
 
     def _opened(self) -> tuple:
@@ -248,10 +250,12 @@ class Backend:
         module, context, library = self._opened()
         return context.backend_identity(library)
 
-    def publish(self, inputs: dict, folder: Path) -> dict:
-        """Publish the build ``inputs`` states (key, name, merged answer, build answers, link answer) into ``folder`` and return
-        the record the folder holds; a folder that already holds the build is answered as it is."""
-        return self._call("publish", json.dumps(inputs), str(folder))
+    def publish(self, inputs: dict, root: Path) -> dict:
+        """Publish the build ``inputs`` states (``where``, key, name, merged answer, build answers, link answer) under ``root``
+        and return its record with ``place``, the build's own folder, which the library chose; a build already there is answered
+        as it is. ``where`` is ``"store"`` for the cache root or ``"folder"`` for a work folder, whose name entries the publish
+        points at this build."""
+        return self._call("publish", json.dumps(inputs), str(root))
 
     def link(self, parts: list, answers: list, name: str, root: Path) -> dict:
         """Link the units' ``parts`` into the set library ``name``; return ``{"library": path}``.
@@ -297,7 +301,18 @@ def _backend(row: str) -> Backend:
 
 
 def found() -> dict:
-    """Return ``{backend name: Backend}`` of every backend the search list holds, each manifest as the binding checked it."""
+    """Return ``{backend name: Backend}`` of every backend the search list holds, each named as a user reads it (``cpu``,
+    ``cuda``, ``embedded-c``) and each manifest as the binding checked it."""
+    return {backend.name: backend for backend in _by_machine_name().values()}
+
+
+def _by_machine_name() -> dict:
+    """``{machine name: Backend}`` of the roster: the one place a backend's machine name is read.
+
+    The binding's serving, plan and door answers, and a unit's description, state a backend by its machine name (its folder
+    and library file), so every lookup of such an answer goes through this mapping; only :func:`found` is keyed by the word a
+    user reads.
+    """
     return {
         m["name"]: _backend(json.dumps(m, sort_keys=True))
         for m in _roster()[1]["aeries"]
@@ -315,10 +330,12 @@ def build_key(inputs: dict) -> str:
     return json.loads(_ask("build_key", json.dumps(inputs)))["key"]
 
 
-def published(folder: Path) -> str:
-    """The text of the record ``folder`` holds of a published build, after the binding checked every file against its digest; a
-    folder with no build, or a file that changed, is refused by the binding's sentence."""
-    return _ask("published", str(folder))
+def published(folder: Path, ask: dict) -> str:
+    """The text of the record, with its ``place``, of the build ``ask`` names in ``folder``, after the binding checked every file
+    against its digest: ``{"key": key}`` (an absent build answers ``{"place": null}``), ``{"unit": name}`` (the build that last
+    published that unit), or ``{}`` (the one build of the folder, or the build whose place ``folder`` is). A file that changed,
+    a name never built or a folder of several builds asked by ``{}`` is refused by the binding's sentence."""
+    return _ask("published", str(folder), json.dumps(ask))
 
 
 def reset_store(root: Path) -> None:
@@ -332,7 +349,7 @@ def forget() -> None:
     :class:`Backend`, its opened library and its doors."""
     _roster.cache_clear()
     serving.cache_clear()
-    plan.cache_clear()
+    _plan.cache_clear()
     _target_id.cache_clear()
 
 
@@ -358,7 +375,7 @@ def serving(target: str) -> Backend:
         raise HawkError(
             f"{refusal}; backend folders are found through {places}"
         ) from refusal
-    return found()[json.loads(answer)["aerie"]]
+    return _by_machine_name()[json.loads(answer)["aerie"]]
 
 
 def place(text: str) -> tuple:
@@ -366,7 +383,7 @@ def place(text: str) -> tuple:
     ``"<target>:<ordinal>"`` of a target a device enters. ``ordinal`` is what the answer states (a device target's id alone is its
     first device), ``None`` for a target no device enters; a text that is no place is refused by the binding's sentence."""
     answer = json.loads(_ask("serving", _roster()[0], text))
-    return found()[answer["aerie"]], answer["id"], answer.get("ordinal")
+    return _by_machine_name()[answer["aerie"]], answer["id"], answer.get("ordinal")
 
 
 def host() -> Backend:
@@ -377,11 +394,12 @@ def host() -> Backend:
         raise HawkError(
             "a build links its units into one library with the one backend a runtime enters by symbol: 0 are served"
         )
-    return found()[name]
+    return _by_machine_name()[name]
 
 
 @functools.lru_cache(maxsize=None)
-def plan(targets: tuple) -> dict:
+def _plan(targets: tuple) -> dict:
     """The binding's plan of a build for ``targets`` (canonical ids): one step per target, the leader first, the linking and
-    loading backend, and the targets built alone. Asked once per roster and set of ids."""
+    loading backend, and the targets built alone. Asked once per roster and set of ids. It names each backend by its machine
+    name and is handed back to the binding as it came, so it stays inside: :func:`_by_machine_name` reads its names."""
     return json.loads(_ask("plan", _roster()[0], json.dumps(list(targets))))

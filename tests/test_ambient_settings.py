@@ -24,7 +24,7 @@ def _kernel():
 
 def _cu(tmp_path, cache_dir, **kw):
     b = build_bundle([k := _kernel()], tmp_path, targets=("cuda",), cache_dir=cache_dir, **kw)
-    return (b.directory / f"{k.name}.cu").read_text(), b
+    return (b.place / f"{k.name}.cu").read_text(), b
 
 
 def test_settings_launch_bounds_reach_the_build(tmp_path_factory, cache_dir):

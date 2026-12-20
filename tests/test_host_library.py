@@ -52,11 +52,9 @@ def _links(directory) -> dict:
 def test_a_bundle_of_three_kernels_has_one_library_and_a_link_for_each_unit(three):
     library = three.library
     assert (
-        library.parent == three.directory
-        and library.is_file()
-        and not library.is_symlink()
+        library.parent == three.place and library.is_file() and not library.is_symlink()
     )
-    links = _links(three.directory)
+    links = _links(three.place)
     assert sorted(links) == sorted(k.name for k in KERNELS)
     for link in links.values():
         assert link.resolve() == library.resolve()
@@ -72,7 +70,7 @@ def test_every_unit_entry_resolves_from_the_one_library(three):
             getattr(library, f"{kernel.name}_host"), ctypes.c_void_p
         ).value
     # opened through a link, a unit is the same library
-    through = ctypes.CDLL(str(_links(three.directory)["fraction"]))
+    through = ctypes.CDLL(str(_links(three.place)["fraction"]))
     assert (
         ctypes.cast(through.axpb_host, ctypes.c_void_p).value
         == ctypes.cast(library.axpb_host, ctypes.c_void_p).value
@@ -93,7 +91,7 @@ def test_a_name_given_to_the_bundle_names_its_library(tmp_path, cache_dir):
         and named.library.is_file()
         and not named.library.is_symlink()
     )
-    assert _links(named.directory) == {} and sorted(_links(bundle.directory)) == [
+    assert _links(named.place) == {} and sorted(_links(bundle.place)) == [
         "axpb",
         "fraction",
     ]
@@ -101,9 +99,10 @@ def test_a_name_given_to_the_bundle_names_its_library(tmp_path, cache_dir):
 
 def test_a_single_kernel_build_is_a_library_named_for_its_unit(tmp_path, cache_dir):
     artifact = build(D.axpb, tmp_path, targets=("host",), cache_dir=cache_dir)
-    assert artifact.library.parent == tmp_path and artifact.library.stem == "axpb"
+    assert artifact.library.parent == artifact.place and artifact.library.stem == "axpb"
     assert (
-        not (tmp_path / "axpb.so").is_symlink() and not (tmp_path / "units.so").exists()
+        not (artifact.place / "axpb.so").is_symlink()
+        and not (artifact.place / "units.so").exists()
     )
 
 
@@ -112,13 +111,14 @@ def test_a_unit_library_of_the_previous_release_line_is_refused_naming_the_file_
 ):
     """A unit library built by the previous release line has no ``eg_unit_library_meta`` entry, the one the runtime reads first.
     Any shared library without it stands in for one: this is the binding's own."""
-    unit = build(D.axpb, tmp_path, targets=("host",), cache_dir=cache_dir).library
+    built = build(D.axpb, tmp_path, targets=("host",), cache_dir=cache_dir)
+    unit = built.library
     unit.unlink()
     shutil.copyfile(_aerie.__file__, unit)
     # an earlier release published its own library: the build record holds that file's digest
-    record = json.loads((tmp_path / "published.json").read_text())
+    record = json.loads((built.place / "published.json").read_text())
     record["files"][unit.name] = hashlib.sha256(unit.read_bytes()).hexdigest()
-    (tmp_path / "published.json").write_text(json.dumps(record))
+    (built.place / "published.json").write_text(json.dumps(record))
     with pytest.raises(
         HawkError,
         match=rf"the unit library '{unit}' lacks eg_unit_library_meta: it was built by an earlier release; build it again with this release",
@@ -147,9 +147,7 @@ def test_a_library_is_named_by_the_build_that_asks_whatever_build_filled_the_cac
         read_published(tmp_path / "bundle"),
         read_published(tmp_path / "single"),
     )
-    assert bundle.library.stem == "units" and sorted(_links(bundle.directory)) == [
-        "axpb"
-    ]
+    assert bundle.library.stem == "units" and sorted(_links(bundle.place)) == ["axpb"]
     assert (
         single.library.stem == "axpb"
         and not single.library.is_symlink()

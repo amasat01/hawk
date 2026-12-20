@@ -572,8 +572,8 @@ def test_training_switch_rewrites_the_kind_plane_without_rebuild_or_retrace(
 
     digest_before = dispatch_bundle.key
     files_before = sorted(
-        (str(q.relative_to(dispatch_bundle.directory)), q.read_bytes())
-        for q in dispatch_bundle.directory.rglob("*") if q.is_file())
+        (str(q.relative_to(dispatch_bundle.place)), q.read_bytes())
+        for q in dispatch_bundle.place.rglob("*") if q.is_file())
 
     calls = {"n": 0}
     real_build_bundle = _build.build_bundle
@@ -607,8 +607,8 @@ def test_training_switch_rewrites_the_kind_plane_without_rebuild_or_retrace(
     assert dispatch_bundle.key == digest_before, (
         "the unit digest must not move between the two launches")
     files_after = sorted(
-        (str(q.relative_to(dispatch_bundle.directory)), q.read_bytes())
-        for q in dispatch_bundle.directory.rglob("*") if q.is_file())
+        (str(q.relative_to(dispatch_bundle.place)), q.read_bytes())
+        for q in dispatch_bundle.place.rglob("*") if q.is_file())
     assert files_after == files_before, (
         "the artifact directory's own files must not move")
 
@@ -655,8 +655,8 @@ def test_segmented_training_switch_rewrites_the_kind_plane_without_rebuild_or_re
 
     digest_before = segmented_bundle.key
     files_before = sorted(
-        (str(q.relative_to(segmented_bundle.directory)), q.read_bytes())
-        for q in segmented_bundle.directory.rglob("*") if q.is_file())
+        (str(q.relative_to(segmented_bundle.place)), q.read_bytes())
+        for q in segmented_bundle.place.rglob("*") if q.is_file())
 
     calls = {"n": 0}
     real_build_bundle = _build.build_bundle
@@ -691,8 +691,8 @@ def test_segmented_training_switch_rewrites_the_kind_plane_without_rebuild_or_re
     assert segmented_bundle.key == digest_before, (
         "the unit digest must not move between the two launches")
     files_after = sorted(
-        (str(q.relative_to(segmented_bundle.directory)), q.read_bytes())
-        for q in segmented_bundle.directory.rglob("*") if q.is_file())
+        (str(q.relative_to(segmented_bundle.place)), q.read_bytes())
+        for q in segmented_bundle.place.rglob("*") if q.is_file())
     assert files_after == files_before, (
         "the artifact directory's own files must not move")
 

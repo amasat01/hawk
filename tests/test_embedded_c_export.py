@@ -62,13 +62,13 @@ def test_render_gives_the_texts_export_writes(tmp_path, cache_dir):
 
 
 def test_a_c_unit_is_not_among_the_targets_a_default_build_makes():
-    assert "embeddedc" in hawk.targets.TARGETS and "embeddedc" not in hawk.targets.DEFAULT_TARGETS
-    assert hawk.backends.plan(("embeddedc",))["stored"] is False
+    assert "embedded-c" in hawk.targets.TARGETS and "embedded-c" not in hawk.targets.DEFAULT_TARGETS
+    assert hawk.backends._plan(("embedded-c",))["stored"] is False
 
 
 def test_emit_source_and_describe_answer_for_the_c_target_without_a_compiler_run():
     emitted = hawk.artifact.emit_source(K.drag, targets=("embedded-c",))
-    assert list(emitted.sources) == ["embeddedc"] and emitted.sources["embeddedc"].entry == "drag"
+    assert list(emitted.sources) == ["embedded-c"] and emitted.sources["embedded-c"].entry == "drag"
     assert list(hawk.artifact.describe([K.drag], targets=("embedded-c",))) == ["drag"]
 
 
@@ -124,7 +124,7 @@ def test_stats_count_the_export_and_a_reset_leaves_the_counts(tmp_path, cache_di
     import hawk.artifact as A
 
     export(K.drag, tmp_path, cache_dir=cache_dir)
-    stats = A.cache_stats(cache_dir)["embedded_c"]
+    stats = A.cache_stats(cache_dir)["embedded-c"]
     assert stats["misses"] >= 1
     A.reset(cache_dir)
-    assert A.cache_stats(cache_dir)["embedded_c"] == stats
+    assert A.cache_stats(cache_dir)["embedded-c"] == stats

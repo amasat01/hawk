@@ -19,6 +19,7 @@ from .. import _integers, _ir
 from ..errors import HawkError
 from ..retired import refuse_retired
 from .value import (
+    _TracedTruth,
     Value,
     _op,
     _operands,
@@ -457,7 +458,7 @@ class Reduced:
         return _ir.type_of(self.node)
 
     def __bool__(self) -> bool:
-        raise HawkError(
+        raise _TracedTruth(
             "hawk.sum(x, over=...) read in the body is a value, not a truth: "
             "compare it, m.where(hawk.sum(x, over=...) > 0, a, b)"
         )

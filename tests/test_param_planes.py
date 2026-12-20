@@ -100,10 +100,8 @@ def test_plain_kernel_is_unchanged_by_promoting(bundle, tmp_path, cache_dir):
         options={"host.profile": "native"},
     )
     assert sidecar_of(alone, "law")["digest"] == digest
-    mixed = sorted(
-        p for p in bundle.directory.glob("law.*") if p.suffix not in (".so",)
-    )
-    pure = sorted(p for p in alone.directory.glob("law.*") if p.suffix not in (".so",))
+    mixed = sorted(p for p in bundle.place.glob("law.*") if p.suffix not in (".so",))
+    pure = sorted(p for p in alone.place.glob("law.*") if p.suffix not in (".so",))
     texts = lambda ps: {
         p.suffix: p.read_bytes() for p in ps if p.suffix in (".cpp", ".cu")
     }
@@ -259,8 +257,8 @@ AUTO = auto_step
 
 
 def test_the_cell_is_loaded_once_before_the_sample_loop(bundle):
-    plain = (bundle.directory / "law.cpp").read_text()
-    cell = (bundle.directory / "law_params.cpp").read_text()
+    plain = (bundle.place / "law.cpp").read_text()
+    cell = (bundle.place / "law_params.cpp").read_text()
     loop = cell[cell.index("for (aether::offset_t hawk_j") :]
     assert "lut_k_cell = lut_k[" in cell and "lut_b_cell = lut_b[" in cell
     assert "lut_k[" not in loop and "lut_b[" not in loop  # no per-sample cell read

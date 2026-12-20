@@ -18,7 +18,7 @@ from ..errors import HawkError
 
 @dataclass(frozen=True)
 class Target:
-    """One served target: ``id`` (how users and requests spell it), ``backend`` (the name of the backend that serves it),
+    """One served target: ``id`` (how users and requests spell it), ``backend`` (the name of the backend that serves it, as a user reads it),
     ``about`` (what it builds, in words), ``cut`` (``"leads"`` or ``"follows"``: how a build with other targets is cut),
     ``entry`` (``"host"``, ``"device"`` or ``"source"``: how the library enters it, shown as the manifest states it) and ``format`` (the manifest's word for its
     compiled object)."""
@@ -67,7 +67,7 @@ class _Default(Sequence):
         served = tuple(backends.targets())
         if not served:
             return ()
-        alone = {row["target"] for row in backends.plan(served)["alone"]}
+        alone = {row["target"] for row in backends._plan(served)["alone"]}
         return tuple(t for t in served if t not in alone)
 
     def __getitem__(self, i):

@@ -110,8 +110,8 @@ def test_every_gap_row_of_h51_is_closed(built):
     refuse_device_row()
     bundle = built["fraction"]
     sc = sidecar_of(bundle, "fraction")
-    cu = (bundle.directory / "fraction.cu").read_text()
-    cpp = (bundle.directory / "fraction.cpp").read_text()
+    cu = (bundle.place / "fraction.cu").read_text()
+    cpp = (bundle.place / "fraction.cpp").read_text()
 
     # the ABI tag of the image is pinned in aether's writer and the backend's tests
     assert (

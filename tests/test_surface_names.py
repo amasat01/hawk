@@ -11,6 +11,7 @@ from __future__ import annotations
 import importlib
 import inspect
 import os
+from pathlib import Path
 import subprocess
 import sys
 
@@ -127,6 +128,15 @@ TRIGGERS = {
         {"slug": "x"},
     ),
     "Kernel.lane_space": (lambda: _a_kernel().lane_space, {}),
+    "Artifact.entries": (
+        lambda: (
+            importlib.import_module("hawk.artifact")
+            .Artifact("k", Path("out"), Path("out"), {}, Path("out/k"), True)
+            .entries
+        ),
+        {},
+    ),
+    "hawk.artifact.Entry": (lambda: importlib.import_module("hawk.artifact").Entry, {}),
     "all_samples store": (_store_through_the_view, {"line": 0}),
     "axis='samples'": (_samples_axis, {"op": "sum"}),
     "contract='or'": (

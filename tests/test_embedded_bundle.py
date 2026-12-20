@@ -16,7 +16,7 @@ Rows:
 * **stamp** — a second c-only build is a memo hit in-process and a stamp
   hit across a cold memo;
 * **host + c** — the manifest, its plugin entry and the sidecar name the
-  host target only; ``Entry("embeddedc").report`` is set;
+  host target only; ``Entry("embedded-c").report`` is set;
 * **tables** — ``_EXEC_TARGET`` and ``manifest.EXEC_TARGETS`` never learn
   ``c``;
 * **load** — ``hawk.load`` on a c-only directory refuses with a

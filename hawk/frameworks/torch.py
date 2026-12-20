@@ -7,7 +7,8 @@
 tensors into a plan of the deployed kernel and launches it on the door of their place:
 on torch's current stream of the tensors' device, stated through :class:`hawk.Stream`
 (no host sync, so it orders after earlier torch work and before later work), or on the
-host for CPU tensors.
+host for CPU tensors. A call runs on the card of its tensors whatever card is current,
+and the caller's card is current again after it.
 
 Autograd: a call whose inputs require a gradient is one ``torch.autograd.Function``
 node, and its backward runs the reverse-mode kernel hawk derives
@@ -141,6 +142,13 @@ def _on_card(device) -> bool:
 def _stream_of(device):
     """torch's current stream of ``device``, or ``None`` on the CPU."""
     return torch.cuda.current_stream(device) if _on_card(device) else None
+
+
+def _card_current(device):
+    """A block in which ``device`` is torch's current card, and the caller's card is
+    current again after it, also when the block raises: torch exports a tensor of a
+    card only while that card is current. Nothing changes for a CPU device."""
+    return torch.cuda.device(device if _on_card(device) else -1)
 
 
 def _capturing(device) -> bool:
@@ -496,9 +504,10 @@ class TorchFunction:
         stream = _stream_of(device)
         plain = {k: v.detach() for k, v in values.items()}
         made = {k: v.detach() for k, v in outputs.items()}
-        self._forward_set(plain, made, mode, device, stream, keep=True, pin=True)
-        if backward:
-            self._reverse_set(plain, mode, device, n, stream, keep=True, pin=True)
+        with _card_current(device):
+            self._forward_set(plain, made, mode, device, stream, keep=True, pin=True)
+            if backward:
+                self._reverse_set(plain, mode, device, n, stream, keep=True, pin=True)
         result = tuple(outputs.values())
         return result[0] if len(result) == 1 else result
 
@@ -771,16 +780,17 @@ class TorchFunction:
         plain = {k: v.detach() for k, v in values.items()}
         made = {k: v.detach() for k, v in outputs.items()}
         stream = _stream_of(call.device)
-        entry = self._forward_set(
-            plain, made, call.mode, call.device, stream, keep=call.keep
-        )
-        # a carried plane and the finished mask start as a copy of their input
-        for name, tensor in made.items():
-            if name not in sig.state and name != sig.terminated:
-                tensor.zero_()
-            elif tensor.data_ptr() != plain[name].data_ptr():
-                tensor.copy_(plain[name])
-        launch(entry)
+        with _card_current(call.device):
+            entry = self._forward_set(
+                plain, made, call.mode, call.device, stream, keep=call.keep
+            )
+            # a carried plane and the finished mask start as a copy of their input
+            for name, tensor in made.items():
+                if name not in sig.state and name != sig.terminated:
+                    tensor.zero_()
+                elif tensor.data_ptr() != plain[name].data_ptr():
+                    tensor.copy_(plain[name])
+            launch(entry)
         if call.recording:
             # derived now, so that backward derives nothing
             reverse_of(self._root, self.outputs)

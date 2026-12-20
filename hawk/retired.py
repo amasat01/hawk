@@ -51,6 +51,10 @@ RETIRED: Mapping[str, str] = MappingProxyType({
                 "hawk.native(name, reads=..., returns=..., text={{target: body}})",
     "Kind lanes=": "Kind({slug!r}): lanes= is now samples=: Kind(..., samples=IndexSet()) runs the samples the set lists",
     "Kernel.lane_space": "Kernel.lane_space is now Kernel.sample_space",
+    "Artifact.entries": "Artifact.entries is gone: whether the store answered the build is Artifact.hit (and Bundle.hit), and "
+                        "what the build made of the unit for each target is Artifact.description['targets'][target]",
+    "hawk.artifact.Entry": "hawk.artifact.Entry is gone: whether the store answered a build is Artifact.hit (and Bundle.hit), "
+                           "and what it made for each target is Artifact.description['targets'][target]",
     "graph target options": "a graph runs where its arrays live: place them with hawk.asarray(device=), or choose targets "
                             "and dispatch per kernel with hawk.deploy(targets=, dispatch=)",
 })

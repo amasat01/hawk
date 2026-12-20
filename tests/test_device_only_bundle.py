@@ -33,7 +33,7 @@ def device_only(tmp_path_factory, cache_dir):
 def test_a_device_only_build_links_a_library_that_holds_no_host_entry(device_only):
     """Needs the device compiler and no card. Oracle: the system loader's own symbol lookup, and the host entry's name as a host
     build exports it (``<unit>_host``)."""
-    link = device_only.directory / "doubled"
+    link = device_only.place / "doubled"
     assert link.resolve() == device_only.library.resolve()
     assert device_only.library.name == "units"
     library = ctypes.CDLL(str(link))

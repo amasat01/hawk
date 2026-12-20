@@ -90,8 +90,8 @@ def test_a_keyword_alone_and_the_settings_alone_make_the_same_unit(
         tmp_path, "pol", cache_dir, settings=BuildSettings(**{key: value})
     )
     assert by_keyword.key == by_settings.key
-    assert (by_keyword.directory / "solve3.cpp").read_text() == (
-        by_settings.directory / "solve3.cpp"
+    assert (by_keyword.place / "solve3.cpp").read_text() == (
+        by_settings.place / "solve3.cpp"
     ).read_text()
 
 

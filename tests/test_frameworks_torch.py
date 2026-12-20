@@ -1122,7 +1122,9 @@ def _slow_fill(x, value):
 def test_a_call_and_its_backward_ride_torchs_stream_and_never_wait(square_fn, which):
     dev = _device(CUDA)
     stream = (
-        torch.cuda.Stream() if which == "a new stream" else torch.cuda.default_stream()
+        torch.cuda.Stream(dev)
+        if which == "a new stream"
+        else torch.cuda.default_stream(dev)
     )
     x = torch.zeros(8, dtype=torch.float64, device=dev, requires_grad=True)
     out = torch.empty(8, dtype=torch.float64, device=dev)
@@ -1148,7 +1150,7 @@ def test_a_capture_replays_a_prepared_call_and_a_sum(totals_fn):
     x = _tensor(np.zeros(500), dev)
     c = _tensor([2.0], dev)
     mask = torch.zeros(500, dtype=torch.bool, device=dev)
-    stream = torch.cuda.Stream()
+    stream = torch.cuda.Stream(dev)
     with torch.cuda.stream(stream):
         out = totals_fn.prepare(x, c, mask)
     graph = torch.cuda.CUDAGraph()
@@ -1167,7 +1169,7 @@ def test_a_capture_replays_a_prepared_call_and_a_sum(totals_fn):
 @pytest.mark.gpu
 def test_a_capture_replays_a_forward_and_its_backward(drag_fn):
     c = _case(_device(CUDA), n=200)
-    stream = torch.cuda.Stream()
+    stream = torch.cuda.Stream(CUDA)
     with torch.cuda.stream(stream):
         out = drag_fn.prepare(c["v"], c["cd"], c["t"], backward=True)
     graph = torch.cuda.CUDAGraph()
@@ -1189,7 +1191,7 @@ def test_what_a_capture_cannot_bind_is_refused_by_name(cache):
     fn = _wrap(square, cache)
     x = _tensor(np.arange(5.0), dev)
     y = fn(x)
-    stream = torch.cuda.Stream()
+    stream = torch.cuda.Stream(dev)
     for kwargs, match in (({}, "pass out="), ({"out": (y,)}, "no plan bound")):
         with pytest.raises(HawkError, match=match):
             with torch.cuda.graph(torch.cuda.CUDAGraph(), stream=stream):
@@ -1207,6 +1209,96 @@ def test_what_a_capture_cannot_bind_is_refused_by_name(cache):
     with pytest.raises(HawkError, match="prepare.. binds a plan"):
         with torch.cuda.graph(torch.cuda.CUDAGraph(), stream=stream):
             fn.prepare(x)
+
+
+# -- CUDA: another card current --------------------------------------------------------
+
+
+@pytest.fixture
+def card_1_current():
+    """Card 1 current while the row runs (torch then exports no tensor of card 0 unless
+    the bridge makes card 0 current), the card current before it again after it."""
+    _device(CUDA)
+    if torch.cuda.device_count() < 2:
+        pytest.skip("needs two CUDA devices")
+    before = torch.cuda.current_device()
+    torch.cuda.set_device(1)
+    yield
+    torch.cuda.set_device(before)
+
+
+def _drag_want(c):
+    """The drag law of case ``c`` in NumPy, computed by hand."""
+    v, cd = _numpy(c["v"]), float(c["cd"][0])
+    return np.where(_numpy(c["t"]), 0.0, -cd * np.linalg.norm(v, axis=0) * v)
+
+
+@pytest.mark.gpu
+def test_a_call_runs_on_the_card_of_its_tensors_and_leaves_the_callers_current(
+    drag_fn, card_1_current
+):
+    c = _case(CUDA, grad=False)
+    a = drag_fn(c["v"], c["cd"], terminated=c["t"])
+    assert torch.cuda.current_device() == 1
+    assert str(a.device) == CUDA
+    np.testing.assert_allclose(
+        _numpy(a), _drag_want(c), rtol=8 * _eps("float64"), atol=0
+    )
+
+
+@pytest.mark.gpu
+def test_a_prepared_call_binds_on_the_card_of_its_tensors(cache, card_1_current):
+    c = _case(CUDA, grad=False)
+    fn = _wrap(drag, cache)
+    out = fn.prepare(c["v"], c["cd"], c["t"])
+    assert torch.cuda.current_device() == 1
+    a = fn(c["v"], c["cd"], c["t"], out=(out,))
+    assert a is out and torch.cuda.current_device() == 1
+    np.testing.assert_allclose(
+        _numpy(a), _drag_want(c), rtol=8 * _eps("float64"), atol=0
+    )
+
+
+@pytest.mark.gpu
+def test_a_gradient_runs_on_the_card_of_its_tensors_and_leaves_the_callers_current(
+    drag_fn, card_1_current
+):
+    c = _case(CUDA)
+    with torch.cuda.device(
+        0
+    ):  # the forward on its own card: this row is the backward's
+        loss = (drag_fn(c["v"], c["cd"], c["t"]) * c["w"]).sum()
+    loss.backward()
+    assert torch.cuda.current_device() == 1
+    _check_grads(c, (c["v"].grad, c["cd"].grad), "float64")
+
+
+@pytest.mark.gpu
+def test_a_tangent_runs_on_the_card_of_its_tensors_and_leaves_the_callers_current(
+    drag_fn, card_1_current
+):
+    c = _case(CUDA, grad=False)
+    along = _drag_directions(CUDA)
+    (got,) = _forward(lambda v, cd: drag_fn(v, cd, c["t"]), (c["v"], c["cd"]), along)
+    assert torch.cuda.current_device() == 1
+    (want,) = _forward(lambda v, cd: _law(v, cd, c["t"]), (c["v"], c["cd"]), along)
+    np.testing.assert_allclose(
+        _numpy(got), _numpy(want), rtol=0, atol=1e-14 * float(want.abs().max())
+    )
+
+
+@pytest.mark.gpu
+def test_a_pass_that_raises_leaves_the_callers_card_current(
+    drag_fn, card_1_current, monkeypatch
+):
+    def refused(entry):
+        raise RuntimeError("the launch is refused")
+
+    monkeypatch.setattr(hawk_torch, "launch", refused)
+    c = _case(CUDA, grad=False)
+    with pytest.raises(RuntimeError, match="the launch is refused"):
+        drag_fn(c["v"], c["cd"], c["t"])
+    assert torch.cuda.current_device() == 1
 
 
 # -- threads -----------------------------------------------------------------------------

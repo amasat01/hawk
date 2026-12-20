@@ -81,7 +81,7 @@ class _StandInDevice:
     def __init__(self):
         host = backends.host()
         manifest = next(
-            m for m in backends._roster()[1]["aeries"] if m["name"] == host.name
+            m for m in backends._roster()[1]["aeries"] if m["shown"] == host.name
         )
         self._backend = backends.Backend(Path(manifest["folder"]), manifest)
         self._door = self._backend.runtime_door()

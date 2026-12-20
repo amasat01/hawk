@@ -41,7 +41,7 @@ def test_a_repeat_build_into_another_directory_holds_the_same_bytes_and_digest_a
     with caplog.at_level(logging.INFO, logger="hawk"):
         second = build_into(tmp_path, "second")
     assert first.key == second.key
-    assert bytes_of(first.directory) == bytes_of(second.directory)
+    assert bytes_of(first.place) == bytes_of(second.place)
     assert [r for r in caplog.records if "building" in r.getMessage()] == []
 
 
@@ -60,7 +60,7 @@ def test_a_repeat_build_into_the_directory_that_already_holds_the_unit_leaves_ev
 def test_a_directory_whose_file_was_altered_is_rewritten_to_the_unit(tmp_path):
     """A file whose bytes differ from the unit's is not the unit: the publish lays every file down again."""
     built = build_into(tmp_path, "unit")
-    unit = built.directory
+    unit = built.place
     whole = bytes_of(unit)
     victim = built.library
     victim.write_bytes(b"altered")

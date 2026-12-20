@@ -24,7 +24,7 @@ def _names(directory):
 def test_a_build_asked_for_the_c_target_alone_is_refused_by_name_and_writes_nothing(
     tmp_path, cache_dir
 ):
-    with pytest.raises(HawkError, match="'embeddedc' is built alone, as source"):
+    with pytest.raises(HawkError, match="'embedded-c' is built alone, as source"):
         hawk.build([K.drag], tmp_path, targets=("embedded-c",), cache_dir=cache_dir)
     assert _names(tmp_path) == []
 
@@ -53,7 +53,7 @@ def test_a_source_build_asked_for_the_c_target_beside_host_is_refused_by_name_an
 
     with pytest.raises(
         HawkError,
-        match="'embeddedc' is built alone, as source, and cannot be asked for with 'host'",
+        match="'embedded-c' is built alone, as source, and cannot be asked for with 'host'",
     ):
         build_source(
             K.drag, tmp_path, targets=("host", "embedded-c"), cache_dir=cache_dir
@@ -62,10 +62,10 @@ def test_a_source_build_asked_for_the_c_target_beside_host_is_refused_by_name_an
 
 
 def test_the_plan_of_a_source_build_states_its_steps_and_linker_and_no_stored_build():
-    assert hawk.backends.plan(("embeddedc",)) == {
+    assert hawk.backends._plan(("embedded-c",)) == {
         "steps": [
             {
-                "target": "embeddedc",
+                "target": "embedded-c",
                 "aerie": "embedded_c",
                 "companions": [],
                 "follows": None,
@@ -76,7 +76,7 @@ def test_the_plan_of_a_source_build_states_its_steps_and_linker_and_no_stored_bu
         "alone": [],
         "stored": False,
     }
-    assert hawk.backends.plan(("host",))["stored"] is True
+    assert hawk.backends._plan(("host",))["stored"] is True
 
 
 def test_a_source_build_asked_for_a_linked_target_is_refused_by_name(
@@ -93,9 +93,9 @@ def test_a_source_build_asked_for_a_linked_target_is_refused_by_name(
 
 def test_a_second_export_of_the_same_unit_runs_no_compiler(tmp_path, cache_dir):
     export(K.drag, tmp_path / "first", cache_dir=cache_dir)
-    before = hawk.artifact.cache_stats(cache_dir)["embedded_c"]
+    before = hawk.artifact.cache_stats(cache_dir)["embedded-c"]
     export(K.drag, tmp_path / "second", cache_dir=cache_dir)
-    after = hawk.artifact.cache_stats(cache_dir)["embedded_c"]
+    after = hawk.artifact.cache_stats(cache_dir)["embedded-c"]
     assert after["tool_runs"] == before["tool_runs"] and after["hits"] > before["hits"]
 
 
@@ -119,4 +119,4 @@ def test_a_deploy_runs_what_a_library_holds_and_refuses_a_source_target_by_name(
 
     with pytest.raises(HawkError, match="writes source for a build of your own"):
         hawk.deploy(K.drag, targets=("embedded-c",), cache_dir=cache_dir)
-    assert "embeddedc" not in hawk.plans._targets_here(None)
+    assert "embedded-c" not in hawk.plans._targets_here(None)

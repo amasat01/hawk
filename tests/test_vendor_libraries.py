@@ -21,7 +21,9 @@ pytestmark = pytest.mark.gpu
 
 #: the program each row runs: it uses one library, then prints the mapped library files of its family and the result's error
 SCRIPT = """
-import re, sys
+import atexit, re, sys
+# on every exit, a failed one included: the driver and runtime files the process mapped, so a red names the libraries it loaded
+atexit.register(lambda: print("LOADED", *sorted({m.group(0) for m in re.finditer(r"/\\S*libcuda(?:rt)?[.]so\\S*", open("/proc/self/maps").read())}), file=sys.stderr))
 import cupy
 import numpy as np
 import hawk
@@ -68,7 +70,7 @@ def test_a_library_of_a_vendor_wheel_beside_the_backend_is_the_one_loaded(family
     env = {k: v for k, v in os.environ.items() if k not in ("CUDA_PATH", "HAWK_NVCC", "HAWK_DEVICE_COMPILER", "LD_LIBRARY_PATH")}
     env["PATH"] = os.pathsep.join(d for d in env.get("PATH", "").split(os.pathsep) if not (Path(d) / "nvcc").exists())
     done = subprocess.run([sys.executable, "-c", SCRIPT, family], capture_output=True, text=True, env=env, check=False)
-    assert done.returncode == 0, done.stderr[-2000:]
+    assert done.returncode == 0, f"LD_LIBRARY_PATH of the test (the row runs without it): {os.environ.get('LD_LIBRARY_PATH')}\n{done.stderr[-2000:]}"
     lines = dict(line.split(" ", 1) for line in done.stdout.splitlines() if line.startswith(("ERROR", "MAPPED")))
     assert float(lines["ERROR"]) < 1e-9
     mapped = lines["MAPPED"].split()

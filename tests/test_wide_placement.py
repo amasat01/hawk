@@ -35,7 +35,7 @@ TARGETS_BOTH = ("cuda", "host")
 
 
 def _unit(bundle, name, suffix=".cu"):
-    return (pathlib.Path(bundle.directory) / f"{name}{suffix}").read_text()
+    return (pathlib.Path(bundle.place) / f"{name}{suffix}").read_text()
 
 
 #: The arch the committed local-memory figures (``W.LOCAL_OK``, the ``sm61`` class tables) were measured on.
@@ -642,7 +642,7 @@ def _gate(root: pathlib.Path) -> int:
                 kind=kind,
             )
             regs[arch, bits] = json.loads(
-                (pathlib.Path(bundle.directory) / f"{kernel.name}.json").read_text()
+                (pathlib.Path(bundle.place) / f"{kernel.name}.json").read_text()
             )["tool"]["cuda"][kernel.name]["regs"]
     ok &= _line(
         "C8",
@@ -800,3 +800,16 @@ def _compare(root: pathlib.Path) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(gate(sys.argv[1] if len(sys.argv) > 1 else "gpu"))
+
+
+@pytest.mark.parametrize("arch, stated", [("", {}), ("sm_61", {"cuda.arch": "sm_61"})])
+def test_the_gate_build_states_the_architecture_only_when_one_is_given(
+    monkeypatch, tmp_path, arch, stated
+):
+    """The device gate's build leaves ``cuda.arch`` out when no architecture is given, so the backend picks its own."""
+    asked = {}
+    monkeypatch.setattr(
+        hawk.artifact, "build_bundle", lambda *args, **kwargs: asked.update(kwargs)
+    )
+    W.build(next(iter(W.CORPUS)), "float64", arch, tmp_path, tmp_path / "cache")
+    assert asked["options"] == stated

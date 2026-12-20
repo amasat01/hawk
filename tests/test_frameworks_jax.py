@@ -585,6 +585,24 @@ def test_one_function_per_gpu_coexists(ops):
     np.testing.assert_array_equal(results[0], results[2])
 
 
+@pytest.mark.gpu
+def test_a_call_runs_on_the_card_of_its_arrays_whatever_card_is_current(tmp_path):
+    """Oracle: NumPy's ``x / sum(x)``, the arrays on the first card while the second is
+    the current CUDA card. JAX itself makes the card it runs on current, so no card is
+    asserted after."""
+    cupy = pytest.importorskip("cupy")
+    gpus = [d for d in jax.devices() if d.platform in ("gpu", "cuda")]
+    if len(gpus) < 2:
+        pytest.skip("needs two CUDA devices under JAX")
+    x = np.random.default_rng(5).uniform(0.5, 3.0, 33)
+    K = hawk_jax.function(share, cache_dir=tmp_path)
+    xs = jax.device_put(jnp.asarray(x), gpus[0])
+    with cupy.cuda.Device(1):
+        y = K(xs)
+    assert y.devices() == {gpus[0]}
+    np.testing.assert_allclose(y, x / x.sum(), rtol=1e-12)
+
+
 # -- carried state, finishing kernels, the user's kernel name -------------------------
 
 

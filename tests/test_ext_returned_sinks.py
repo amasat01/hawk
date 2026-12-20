@@ -131,7 +131,7 @@ def test_a_scattered_diagnostic_beside_a_compensated_returned_target_commits_pla
     bundle = _build_bundle([returned_with_scatter_diagnostic], tmp_path / "b3",
                            targets=("host", "cuda"), cache_dir=cache_dir)
     for src in ("returned_with_scatter_diagnostic.cpp", "returned_with_scatter_diagnostic.cu"):
-        text = (bundle.directory / src).read_text()
+        text = (bundle.place / src).read_text()
         # the constant key commits once per warp (aether::accum::run::add<32>)
         assert (text.count("hawk_abi::accum_add(")
                 + text.count("aether::accum::run::add<32>(")) == 1, text

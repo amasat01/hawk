@@ -1080,7 +1080,7 @@ class BoundPlan:
     def backend(self) -> str:
         """The name of the backend (as :func:`hawk.backends.found` lists it) whose library runs this plan: the one that owns its
         door, which is where a launch goes whatever memory the planes are in."""
-        return self._door.backend
+        return backends._by_machine_name()[self._door.backend].name
 
     @property
     def names(self) -> tuple:
@@ -1396,7 +1396,7 @@ def _load_door(path: Path, sidecar: dict):
     """The door a load of ``sidecar``'s unit is checked on: the runtime door of the backend the description says loads it (the
     host's, or device 0 of a device backend, opened for the target of the description that backend serves). Refused by name
     when that backend's door cannot be made here."""
-    backend = backends.found()[sidecar["loads"]]
+    backend = backends._by_machine_name()[sidecar["loads"]]
     if backend is backends.host():
         return backend.runtime_door()
     target = next(t for t in sidecar["targets"] if backends.serving(t) is backend)
@@ -1479,19 +1479,15 @@ def _cells_hawk_fills(sidecar: dict) -> set:
 
 
 def load(directory, kernel: str, sidecar: dict | None = None) -> LoadedKernel:
-    """Load the unit ``kernel`` from the build stored in ``directory``. The record of the build is the one the binding answers
-    after checking every file against its digest, read once; ``sidecar`` defaults to the unit's description in it."""
-    directory = Path(directory)
-    record = json.loads(backends.published(directory))
+    """Load the unit ``kernel`` from ``directory``: a work folder, where the build that last published ``kernel`` is read, or a
+    build's place. The record of the build is the one the binding answers after checking every file against its digest, read
+    once; ``sidecar`` defaults to the unit's description in it. A name the folder never built is refused by the binding's
+    sentence, which lists the names it holds."""
+    record = json.loads(backends.published(Path(directory), {"unit": kernel}))
     described = {unit["name"]: unit["description"] for unit in record["units"]}
     if sidecar is None:
-        if kernel not in described:
-            raise HawkError(
-                f"{directory}: no built kernel {kernel!r} (built: {sorted(described)}); a tape made with events='refine' is "
-                "'<kernel>_tape_refine', and `.name` of the kernel you built states the name to load"
-            )
         sidecar = described[kernel]
-    return LoadedKernel(directory / record["library"], sidecar, described)
+    return LoadedKernel(Path(record["place"]) / record["library"], sidecar, described)
 
 
 def steps_reverse_table(sidecar: dict, target: str) -> dict:

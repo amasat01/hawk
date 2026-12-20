@@ -202,6 +202,12 @@ def _logic(kind: str, a: Any, b: Any) -> Value:
     return _op(kind, a, b)
 
 
+class _TracedTruth(HawkError):
+    """Python asked a traced value for its truth (an ``if``, ``while``, ``and``, ``or``, ``not``, a conditional expression or
+    a comparison chain reached it). Only the kernel-body rewrite can answer that, so a helper run as written that raises this
+    is one the rewrite must take."""
+
+
 class Value:
     """One traced IR value: every operator on it mints a node."""
 
@@ -424,7 +430,7 @@ class Value:
         return view(self, "columns")
 
     def __bool__(self) -> bool:
-        raise HawkError(
+        raise _TracedTruth(
             "a traced value has no truth value: control flow is rewritten into "
             "select nodes by the ast pass. This fires when a traced value "
             "reaches a Python branch or comprehension the pass does not own — use "

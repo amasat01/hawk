@@ -142,6 +142,20 @@ class _NoRows:
         raise AssertionError("a target row was read")
 
 
+def test_a_bound_plan_names_its_backend_by_the_word_a_user_reads_not_by_the_name_its_door_states(
+    plans, monkeypatch
+):
+    """The door states the backend's machine name; the plan states the word the roster shows a user, here one that differs."""
+    bound = plans["axpb"].bind(
+        x=np.arange(N, dtype=np.float64), a=2.0, b=1.0, y=np.zeros(N)
+    )
+    text, roster = backends._roster()
+    rows = [{**row, "shown": f"{row['shown']}-shown"} for row in roster["aeries"]]
+    monkeypatch.setattr(backends, "_roster", lambda: (text, {**roster, "aeries": rows}))
+    assert bound.backend == f"{roster['host']}-shown"
+    assert bound.backend in backends.found()
+
+
 def test_the_door_of_a_place_and_its_backend_are_asked_of_the_libraries_and_read_no_target_row(
     plans, monkeypatch
 ):
@@ -156,6 +170,7 @@ def test_the_door_of_a_place_and_its_backend_are_asked_of_the_libraries_and_read
         monkeypatch.setattr(backend, "targets", _NoRows())
     assert _place.door_of(_place.HOST) is bound.door
     assert bound.backend == backends.host().name
+    assert bound.backend in backends.found()
     # DLPack device type 7 is one no library serves: each library states its own reason, led by its name or position
     with pytest.raises(
         HawkError,

@@ -436,7 +436,7 @@ def test_the_float32_source_of_every_derivative_names_no_double(bundle):
     checked = 0
     for kernel in ALL.values():
         for suffix in (".cu", ".cpp"):
-            text = (built.directory / (kernel.name + suffix)).read_text()
+            text = (built.place / (kernel.name + suffix)).read_text()
             hits = _doubles(text)
             assert hits == [], (kernel.name, suffix, hits[:5])
             checked += 1
@@ -517,6 +517,6 @@ def test_the_float32_source_of_a_vector_derivative_names_no_double(vbundle):
         pytest.skip("the float32 row")
     for kernel in DRAG_ALL.values():
         for suffix in (".cu", ".cpp"):
-            hits = _doubles((built.directory / (kernel.name + suffix)).read_text())
+            hits = _doubles((built.place / (kernel.name + suffix)).read_text())
             assert hits == [], (kernel.name, suffix, hits[:5])
 

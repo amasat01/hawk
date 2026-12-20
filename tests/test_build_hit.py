@@ -77,4 +77,4 @@ def test_a_stored_build_of_another_request_is_not_answered_for_this_one(tmp_path
         second = ask("O0")
     except hawk.HawkError:
         return
-    assert second.key != first.key and second.directory != first.directory
+    assert second.key != first.key and second.place != first.place

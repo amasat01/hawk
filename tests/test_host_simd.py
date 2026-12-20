@@ -321,7 +321,7 @@ def test_a_cross_sample_kernel_keeps_the_plain_loop(tmp_path):
 
     bundle = build_bundle([gather], tmp_path / "g", targets=("host",),
                           cache_dir=str(tmp_path / "c"))
-    cpp = (bundle.directory / "gather.cpp").read_text()
+    cpp = (bundle.place / "gather.cpp").read_text()
     assert "ivdep" not in cpp and "for (std::int64_t hawk_i = base;" in cpp
 
 

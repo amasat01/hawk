@@ -437,7 +437,7 @@ def deploy(kernels, *, targets=None, scalar_type: str = "float64", cache_dir=Non
     plans = []
     for kernel in kernels:
         unit = kernel.name if kernel.name in built else _group_unit(kernel, bundle)
-        plans.append(Plan(load(bundle.directory, unit), HostTeam, None, None,
+        plans.append(Plan(load(bundle.place, unit), HostTeam, None, None,
                           deployed=_Deployed(kernel, settings, bundle.key)))
     return plans[0] if single else tuple(plans)
 
@@ -523,7 +523,7 @@ def _targets_here(targets) -> tuple:
             raise HawkError("no installed backend runs here: " + "; ".join(f"{t}: {why}" for t, (_runs, why) in states.items()))
         return ids
     ids = tuple(backends.target_id(t) for t in ([targets] if isinstance(targets, str) else targets))
-    plan = backends.plan(ids)
+    plan = backends._plan(ids)
     alone = {row["target"] for row in plan["alone"] + ([] if plan["stored"] else plan["steps"])}
     for target in ids:
         if target in alone:

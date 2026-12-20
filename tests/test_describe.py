@@ -325,7 +325,7 @@ def _published_unit(tmp_path, cache_dir):
     bundle = build_bundle(
         [square], tmp_path / "out", targets=("host",), cache_dir=cache_dir
     )
-    return bundle, json.loads((bundle.directory / "published.json").read_text())
+    return bundle, json.loads((bundle.place / "published.json").read_text())
 
 
 def test_every_file_of_a_published_unit_digests_to_its_recorded_value(
@@ -337,7 +337,7 @@ def test_every_file_of_a_published_unit_digests_to_its_recorded_value(
     assert published == set(record["files"])
     for name, digest in record["files"].items():
         assert (
-            hashlib.sha256((bundle.directory / name).read_bytes()).hexdigest() == digest
+            hashlib.sha256((bundle.place / name).read_bytes()).hexdigest() == digest
         ), name
 
 
@@ -348,7 +348,7 @@ def test_a_changed_byte_of_a_published_file_is_refused_by_name_when_the_folder_i
     library = bundle.library
     library.write_bytes(library.read_bytes() + b" ")
     with pytest.raises(HawkError, match="does not match its digest"):
-        backends.published(bundle.directory)
+        backends.published(bundle.place, {})
 
 
 def test_every_stage_names_an_artifact_of_the_one_bundle_and_states_that_artifacts_document(

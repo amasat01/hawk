@@ -144,7 +144,7 @@ def test_deploy_for_a_stated_device_target_carries_the_librarys_reason_unchanged
 
 def test_deploy_without_targets_builds_the_targets_that_run_here(cache_dir):
     plan = hawk.deploy(axpb, cache_dir=cache_dir)
-    alone = {row["target"] for row in backends.plan(tuple(TARGETS))["alone"]}
+    alone = {row["target"] for row in backends._plan(tuple(TARGETS))["alone"]}
     assert plan._deployed.settings["targets"] == tuple(t for t in TARGETS if t not in alone and runs_here(t)[0])
 
 
@@ -157,7 +157,7 @@ def test_asarray_onto_a_device_that_does_not_run_here_carries_the_reason():
 
 @pytest.mark.parametrize(
     "device, refused_by",
-    [("host:0", "serving: "), ("nowhere:0", "serving: "), ("cuda:x", "serving: "), ("embeddedc", "")],
+    [("host:0", "serving: "), ("nowhere:0", "serving: "), ("cuda:x", "serving: "), ("embedded-c", "")],
 )
 def test_asarray_names_the_form_of_a_device(device, refused_by):
     """The binding reads the place and its refusal is passed on as it arrives, its entry's name first: an ordinal on a target no

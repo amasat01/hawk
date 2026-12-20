@@ -309,8 +309,8 @@ def test_an_unknown_manifest_key_is_refused_naming_the_key_and_the_file(
 
 @pytest.mark.parametrize("bad", ["Toy-X!", "", "9lives", "9x", "_-_", "x.y"])
 def test_a_target_id_outside_the_grammar_is_refused_naming_it(tmp_path, searched, bad):
-    """The id rule: an id is lowercased with whitespace, dashes and underscores removed, and must then be a letter followed by
-    letters and digits; anything else is refused naming the member."""
+    """The id rule: an id is lowercased with each run of whitespace, dashes and underscores written as one dash and none at
+    either end, and must then be a letter followed by letters, digits and dashes; anything else is refused naming the member."""
     folder = copied(tmp_path, "oddid")
     manifest = json.loads((folder / "aerie.json").read_text())
     manifest["targets"][0]["request"] = bad
@@ -319,7 +319,7 @@ def test_a_target_id_outside_the_grammar_is_refused_naming_it(tmp_path, searched
     assert re.search("request", next(iter(backends.refused().values()), ""))
 
 
-@pytest.mark.parametrize("spelled", ["CUDA", "Cu-Da", " c u_da ", "cuda"])
+@pytest.mark.parametrize("spelled", ["CUDA", " Cuda ", "cuda"])
 def test_a_target_id_in_any_spelling_resolves_to_its_canonical_id(
     tmp_path, searched, spelled
 ):
@@ -330,23 +330,29 @@ def test_a_target_id_in_any_spelling_resolves_to_its_canonical_id(
     searched(folder)
     assert list(backends.targets()) == ["cuda"]
     assert backends.serving(spelled).name == "spelt"
-    assert backends.serving("CUDA") is backends.serving("c-u_d a")
+    assert backends.serving("CUDA") is backends.serving(" cuda ")
 
 
 def test_a_caller_names_a_target_in_any_spelling_and_a_bad_name_is_refused_by_name(
     searched,
 ):
     searched(real_folders()["cpu"])
-    assert backends.target_id(" Ho-st ") == "host"
+    assert backends.target_id(" HoSt ") == "host"
+    assert (
+        backends.target_id("Embedded_C")
+        == backends.target_id(" embedded--c ")
+        == "embedded-c"
+    )
+    assert backends.target_id("embeddedc") == "embeddedc"
     from hawk.targets import TARGETS, machine
 
-    assert TARGETS["HOST"].id == "host" and "H o s t" in TARGETS
+    assert TARGETS["HOST"].id == "host" and " Host " in TARGETS
     assert machine("Host") == machine("host")
     with pytest.raises(HawkError, match="'9x' is not a target id"):
         backends.target_id("9x")
 
 
-@pytest.mark.parametrize("second", ["cuda", "Cu-Da"])
+@pytest.mark.parametrize("second", ["cuda", "CUDA"])
 def test_a_manifest_stating_one_target_id_in_two_rows_is_refused_naming_the_id_and_the_folder(
     tmp_path, searched, second
 ):
@@ -369,7 +375,7 @@ def test_two_folders_whose_ids_share_a_canonical_form_are_refused_by_name(
 ):
     first = copied(tmp_path, "first")
     second = copied(tmp_path, "second")
-    for folder, spelled in ((first, "cuda"), (second, "Cu-Da")):
+    for folder, spelled in ((first, "cuda"), (second, "CUDA")):
         manifest = json.loads((folder / "aerie.json").read_text())
         manifest["targets"][0]["request"] = spelled
         (folder / "aerie.json").write_text(json.dumps(manifest))
@@ -400,3 +406,15 @@ def test_a_found_backend_shows_its_name_beside_the_target_ids_it_serves():
     host = backends.host()
     assert f"name={host.name!r}" in repr(host)
     assert "targets=('host',)" in repr(backends.found()[host.name])
+
+
+def test_found_names_each_backend_by_the_word_a_user_reads_and_never_by_its_machine_name(
+    searched,
+):
+    """The embedded backend's machine name (its folder and library file) is ``embedded_c``; a user reads ``embedded-c``."""
+    if "embedded_c" not in real_folders():
+        pytest.skip("the backend that serves embedded-c is not installed here")
+    searched(real_folders()["embedded_c"])
+    assert list(backends.found()) == ["embedded-c"]
+    assert backends.found()["embedded-c"] is backends.serving("embedded-c")
+    assert backends.serving("embedded-c").name == "embedded-c"

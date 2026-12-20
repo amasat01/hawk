@@ -1053,7 +1053,8 @@ def finite_difference(name: str, planes: dict, n: int, h: float = 0.5) -> np.nda
 
 
 def build(name: str, dtype: str, arch: str, directory, cache_dir, **options):
-    """The bundle of corpus entry ``name`` for the device in scalar mode ``dtype`` (``float32``/``float64``) at ``arch``."""
+    """The bundle of corpus entry ``name`` for the device in scalar mode ``dtype`` (``float32``/``float64``) at ``arch``; an
+    empty ``arch`` states none, and the backend picks its own."""
     from hawk.artifact import build_bundle
 
     entry = CORPUS[name]
@@ -1064,7 +1065,7 @@ def build(name: str, dtype: str, arch: str, directory, cache_dir, **options):
         directory,
         mode=dtype,
         targets=("cuda",),
-        options={"cuda.arch": arch},
+        options={"cuda.arch": arch} if arch else {},
         cache_dir=cache_dir,
         **kind,
         **options,
@@ -1082,8 +1083,7 @@ def unit_text(bundle, name: str) -> str:
     import pathlib
 
     return "".join(
-        (pathlib.Path(bundle.directory) / f"{u}.cu").read_text()
-        for u in unit_names(name)
+        (pathlib.Path(bundle.place) / f"{u}.cu").read_text() for u in unit_names(name)
     )
 
 

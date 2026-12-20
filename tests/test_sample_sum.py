@@ -252,7 +252,7 @@ def _fold_rows_run(bundle, name, target, n):
 def test_a_forced_k_reaches_the_built_text(folded, k, rows):
     """A bundle built under ``fold_rows(k)`` carries that k (a shared compile cache would hand every k the first text)."""
     refuse_device_row()
-    text = (folded[k].directory / "fold1.cu").read_text()
+    text = (folded[k].place / "fold1.cu").read_text()
     assert f"sampleSumWarp_<{rows}," in text
 
 

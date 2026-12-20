@@ -21,6 +21,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
 from types import SimpleNamespace
+from typing import NoReturn
 
 from .. import _ir
 from .. import options as _options_mod
@@ -34,6 +35,7 @@ from ..build_settings import (
 )
 from ..diff import Derived
 from ..errors import HawkError
+from ..retired import refuse_retired
 from ..ext import DEFAULT_KIND, check_lane_set, listed_lanes
 from ..targets import DEFAULT_TARGETS, TARGETS
 from . import request as _request
@@ -44,53 +46,85 @@ PUBLISHED = "published.json"
 
 @dataclass(frozen=True)
 class Artifact:
-    """One unit of a stored build: its ``name``, the folder it was published in, its ``description`` (the dict the lowering
-    stated and the build completed) and ``library``, the set library that holds it."""
+    """One unit of a stored build: its ``name``; ``directory``, the folder the build was asked into (a work folder, or the cache
+    root); ``place``, the build's own folder under it, as the backend answered it; its ``description`` (the dict the lowering
+    stated and the build completed); ``library``, the set library under ``place`` that holds it; and ``hit``, its build's
+    :attr:`Bundle.hit`. What a build made of the unit for each target is ``description["targets"][id]``."""
 
     name: str
     directory: Path
+    place: Path
     description: dict
     library: Path
+    hit: bool
+
+    @property
+    def entries(self) -> NoReturn:
+        """Refused by name: the facts a build entry held are :attr:`hit` and ``description["targets"]``."""
+        refuse_retired("Artifact.entries")
 
 
 @dataclass(frozen=True)
 class Bundle:
-    """A stored build: its ``directory``, ``key`` (the build's identity, which another unit's derivative names this one by),
-    the set ``library`` and the ``artifacts``, one per unit in the answer's order."""
+    """A stored build: ``directory``, the folder it was asked into (a work folder, or the cache root); ``place``, the build's
+    own folder under it, as the backend answered it; ``key`` (the build's identity, which another unit's derivative names this
+    one by), the set ``library`` under ``place`` and the ``artifacts``, one per unit in the answer's order. A work folder holds
+    many builds: ``hawk.load(directory, name)`` loads the build that last published ``name``, and ``place`` this one.
+    ``hit`` is whether the call that returned it compiled nothing: ``False`` when a compiler ran for any of its units,
+    ``True`` when the backends' store answered every unit or the build was already at its place (a read is ``True``)."""
 
     directory: Path
+    place: Path
     key: str
     library: Path
     artifacts: tuple
+    hit: bool
 
     def files(self) -> list:
-        """Every file of the folder, the record included, each once."""
-        record = json.loads((self.directory / PUBLISHED).read_text())
+        """Every file of the build's place, the record included, each once."""
+        record = json.loads((self.place / PUBLISHED).read_text())
         return [
-            self.directory / PUBLISHED,
-            *(self.directory / name for name in record["files"]),
+            self.place / PUBLISHED,
+            *(self.place / name for name in record["files"]),
         ]
 
 
-def read_published(directory) -> Bundle:
-    """The :class:`Bundle` the folder ``directory`` holds, read through the binding (which checks every file against its digest);
-    a folder with no build is refused by the binding's sentence. Its artifacts are the units entered on a target: the unit a split
-    kernel's stages name, which no target enters, is loaded by name only."""
-    directory = Path(directory)
-    record = json.loads(backends.published(directory))
-    library = directory / record["library"]
+def _bundle_of(directory: Path, record: dict, hit: bool = True) -> Bundle:
+    """The :class:`Bundle` of the published ``record`` (with its ``place``) of a build asked into ``directory``; ``hit`` is
+    ``False`` only from the publish of a call whose builds ran a compiler. Its artifacts are the units entered on a target: the
+    unit a split kernel's stages name, which no target enters, is loaded by name only."""
+    place = Path(record["place"])
+    library = place / record["library"]
     return Bundle(
         directory,
+        place,
         record["key"],
         library,
         tuple(
-            Artifact(u["name"], directory, u["description"], library)
+            Artifact(u["name"], directory, place, u["description"], library, hit)
             for u in record["units"]
             if u["description"][
                 "targets"
             ]  # the entry-less unit a split kernel's stages name is no artifact
         ),
+        hit,
     )
+
+
+def read_published(
+    directory, *, key: str | None = None, unit: str | None = None
+) -> Bundle:
+    """The :class:`Bundle` of a build in the folder ``directory``, read through the binding (which checks every file against its
+    digest): the build of ``key``, the build that last published the unit ``unit``, or, naming neither, the one build the folder
+    holds (``directory`` may be a build's place). A build that is not there is refused by name."""
+    directory = Path(directory)
+    ask = (
+        {"key": key} if key is not None else {"unit": unit} if unit is not None else {}
+    )
+    record = json.loads(backends.published(directory, ask))
+    if record["place"] is None:
+        raise HawkError(f"{directory}: holds no build of the key {key}")
+    return _bundle_of(directory, record)
 
 
 def _comparable(value):
@@ -116,9 +150,9 @@ def default_cache_dir() -> Path:
 
 
 def cache_stats(cache_dir=None) -> dict:
-    """``{backend name: the counters of its store}`` under ``cache_dir`` (default: :func:`default_cache_dir`), as the libraries state them."""
+    """``{backend name as a user reads it: the counters of its store}`` under ``cache_dir`` (default: :func:`default_cache_dir`), as the libraries state them."""
     root = Path(cache_dir) if cache_dir else default_cache_dir()
-    return {name: backend.stats(root) for name, backend in backends.found().items()}
+    return {backend.name: backend.stats(root) for backend in backends.found().values()}
 
 
 def reset(cache_dir=None) -> None:
@@ -366,7 +400,7 @@ def _machines(targets, options, opt_level: str, root: Path) -> dict:
 
 def writers_of(plan: dict, found: dict) -> dict:
     """``{target id: the writer record its library answers, as text}`` of every step of ``plan`` some other step names as a
-    companion or leader, each library asked once; ``found`` is ``{library name: its backend}``. A build of one step asks none."""
+    companion or leader, each library asked once; ``found`` is ``{machine name: its backend}``. A build of one step asks none."""
     named = {t for step in plan["steps"] for t in step["companions"]}
     return {
         step["target"]: found[step["aerie"]].writer()
@@ -443,7 +477,7 @@ def _job(
     explicit = kind is not None
     kind = _resolve_bundle_kind(names, kernels, kind)
     kinds = [_member_kind(k, kind, explicit) for k in kernels]
-    plan = backends.plan(targets)
+    plan = backends._plan(targets)
     if plan["alone"]:
         raise HawkError(
             f"{plan['alone'][0]['target']!r} is built alone, as source, and cannot be asked for with "
@@ -474,7 +508,7 @@ def _job(
         derivatives=derivatives,
         build=build,
     )
-    writers = writers_of(plan, backends.found())
+    writers = writers_of(plan, backends._by_machine_name())
     return _Job(
         kernels, names, kinds, targets, plan, machines, writers, bases, cfg, root
     )
@@ -486,11 +520,11 @@ def _lower(job: _Job, request: dict, dump: str) -> dict:
     answers, peer = [], None
     for step in job.plan["steps"]:
         mine = _request.for_step(request, step, job.machines, job.writers, peer)
-        answer = backends.found()[step["aerie"]].lower(mine, dump, "")
+        answer = backends._by_machine_name()[step["aerie"]].lower(mine, dump, "")
         if step["follows"] is None:
             peer = answer.get("peer")
         answers.append(answer)
-    return backends.found()[job.plan["linker"]].merge(job.plan, answers)
+    return backends._by_machine_name()[job.plan["linker"]].merge(job.plan, answers)
 
 
 def _lower_all(job: _Job) -> list:
@@ -521,7 +555,7 @@ def build_inputs(job: _Job) -> dict:
     text of its nodes. Everything a build is made of is in a request."""
     steps = [
         {
-            "identity": backends.found()[s["aerie"]].identity(),
+            "identity": backends._by_machine_name()[s["aerie"]].identity(),
             "machine_key": job.machines[s["target"]]["key"],
         }
         for s in job.plan["steps"]
@@ -548,7 +582,7 @@ def _run_builds(job: _Job, answers: list) -> list:
         return []
 
     def one(call: dict) -> dict:
-        built = backends.found()[call["aerie"]].build(call["ask"], job.root)
+        built = backends._by_machine_name()[call["aerie"]].build(call["ask"], job.root)
         if not built[
             "hit"
         ]:  # the backend states whether the store answered; only a build that ran a tool is announced
@@ -568,25 +602,30 @@ def _run_builds(job: _Job, answers: list) -> list:
     return [future.result() for future in futures]
 
 
-def _publish(job: _Job, answers: list, directory: Path, stem: str, key: str) -> Bundle:
-    """Build, link and publish the merged ``answers`` into ``directory`` and return the stored build."""
+def _publish(
+    job: _Job, answers: list, root: Path, where: str, stem: str, key: str
+) -> Bundle:
+    """Build, link and publish the merged ``answers`` under ``root`` (``where`` states whether it is the cache root or a work
+    folder) and return the stored build at the place the backend answered."""
     builds = _run_builds(job, answers)
-    linker = backends.found()[job.plan["linker"]]
+    linker = backends._by_machine_name()[job.plan["linker"]]
     library = linker.link(builds, answers, stem, job.root)
     whole = {
         "units": [u for answer in answers for u in answer["units"]],
         "builds": [b for answer in answers for b in answer["builds"]],
     }
-    linker.publish(
-        {"key": key, "name": stem, "answer": whole, "builds": builds, "link": library},
-        directory,
+    record = linker.publish(
+        {
+            "where": where,
+            "key": key,
+            "name": stem,
+            "answer": whole,
+            "builds": builds,
+            "link": library,
+        },
+        root,
     )
-    published = read_published(directory)
-    if published.key != key:
-        raise HawkError(
-            f"{directory} holds the build {published.key}, not {key}, which was asked for; publish into another folder"
-        )
-    return published
+    return _bundle_of(root, record, all(built["hit"] for built in builds))
 
 
 def _setup(
@@ -629,7 +668,7 @@ def _setup(
         recordings=_recordings(kernels, record, reverse, refine),
         # a source unit has no stored build to name a primal's unit in, so it states no derivative tag
         derivatives=[None] * len(kernels)
-        if untagged or not backends.plan(ids)["stored"]
+        if untagged or not backends._plan(ids)["stored"]
         else _per_kernel_derivative(kernels, names, derivative),
         root=root,
         exports_block=False,
@@ -753,7 +792,7 @@ def _bundle(
     ids = _target_ids(targets)
     # a target nobody serves is refused before the plan is asked, with where the search looked
     _refuse_targets(names[0] if names else "", ids)
-    plan = backends.plan(ids)
+    plan = backends._plan(ids)
     if plan["alone"] or not plan["stored"]:
         raise HawkError(
             f"{(plan['alone'] or plan['steps'])[0]['target']!r} is built alone, as source, and a build of it is not published "
@@ -785,17 +824,19 @@ def _bundle(
         untagged=untagged,
     )
     key = backends.build_key(build_inputs(job))
-    folder = Path(directory) if directory is not None else job.root / "builds" / key
+    root, where = (
+        (job.root, "store") if directory is None else (Path(directory), "folder")
+    )
     try:
-        stored = read_published(folder)
-    except HawkError:
-        stored = None
-    if stored is not None and stored.key == key:
-        return stored
+        stored = json.loads(backends.published(root, {"key": key}))
+    except HawkError:  # a build whose file changed is published again; the publish refuses by name what it may not replace
+        stored = {"place": None}
+    if stored["place"] is not None:
+        return _bundle_of(root, stored)
     answers = _lower_all(job)
     if single:
         _one_unit(names[0], answers[0], "build() publishes")
-    return _publish(job, answers, folder, name or "units", key)
+    return _publish(job, answers, root, where, name or "units", key)
 
 
 @dataclass(frozen=True)
@@ -828,7 +869,7 @@ def build_source(
     ids = _target_ids(targets)
     # a target nobody serves is refused before the plan is asked, with where the search looked
     _refuse_targets(name or kernel.name, ids)
-    plan = backends.plan(ids)
+    plan = backends._plan(ids)
     if plan["stored"] and not plan["alone"]:
         raise HawkError(
             f"{ids[0]!r} is linked into a library and published as a stored build: build it with hawk.build"

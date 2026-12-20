@@ -98,8 +98,8 @@ def test_sink_policy_produces_a_different_artifact_from_the_default(built):
     branch-free, defined once in the PRELUDE (``twoSumErr_``) rather than
     hoisted per call site -- so the markers this row checks for moved from
     the body to the prelude, and the algorithm word changed with them."""
-    plain = (built["scatter_c_plain"].directory / "scatter_c.cpp").read_text()
-    comp = (built["scatter_c_comp"].directory / "scatter_c.cpp").read_text()
+    plain = (built["scatter_c_plain"].place / "scatter_c.cpp").read_text()
+    comp = (built["scatter_c_comp"].place / "scatter_c.cpp").read_text()
     assert plain != comp, "the sink policy changed no emitted text -- it is decorative"
     assert "hawk_abi::accum_add(" in plain and "+=" not in plain
     assert "accum_add_compensated" not in plain and "twoSumErr_" not in plain, (
@@ -202,8 +202,8 @@ def test_sink_policy_a_multi_writer_scatter_commits_every_term_on_the_device_com
 # -- the mask-free (data-only) guard kind.
 # --------------------------------------------------------------------------- #
 def test_guard_kind_produces_a_different_artifact_from_the_default(built):
-    guarded = (built["diag_guarded"].directory / "diagnostic.cpp").read_text()
-    free = (built["diag_free"].directory / "diagnostic.cpp").read_text()
+    guarded = (built["diag_guarded"].place / "diagnostic.cpp").read_text()
+    free = (built["diag_free"].place / "diagnostic.cpp").read_text()
     assert guarded != free, "the guard kind changed no emitted text -- it is decorative"
     assert "if (!trm_terminated[i].eval())" in guarded
     assert "if (!trm_terminated" not in free
@@ -240,8 +240,8 @@ def test_guard_kind_binds_the_declared_mask_even_where_the_body_never_reads_it(b
 # -- the multi-mask guard.
 # --------------------------------------------------------------------------- #
 def test_a_two_mask_guard_emits_one_condition_over_both_masks(built):
-    one = (built["diag_one_mask"].directory / "diagnostic_two.cpp").read_text()
-    two = (built["diag_two_masks"].directory / "diagnostic_two.cpp").read_text()
+    one = (built["diag_one_mask"].place / "diagnostic_two.cpp").read_text()
+    two = (built["diag_two_masks"].place / "diagnostic_two.cpp").read_text()
     assert "if (!trm_terminated[i].eval())" in one
     assert "trm_rejected[i].eval()" not in one, (
         "the default guard names only `terminated`; it must not gate on `rejected`")
@@ -410,7 +410,7 @@ def test_store_compensated_appears_once_inside_the_guard(tmp_path, cache_dir):
     bundle = _build_bundle([own_column_compensated_solo], tmp_path / "guard_once",
                            targets=("cuda", "host"), cache_dir=cache_dir)
     for src in ("own_column_compensated_solo.cpp", "own_column_compensated_solo.cu"):
-        text = (bundle.directory / src).read_text()
+        text = (bundle.place / src).read_text()
         assert text.count("hawk_abi::store_compensated(") == 1, text
         assert "twoSumErr_" in text
         guard_pos = text.index("if (!trm_terminated[i].eval())")
@@ -420,7 +420,7 @@ def test_store_compensated_appears_once_inside_the_guard(tmp_path, cache_dir):
     plain_bundle = _build_bundle([own_column_plain_twin], tmp_path / "guard_once_plain",
                                  targets=("cuda", "host"), cache_dir=cache_dir)
     for src in ("own_column_plain_twin.cpp", "own_column_plain_twin.cu"):
-        text = (plain_bundle.directory / src).read_text()
+        text = (plain_bundle.place / src).read_text()
         assert "store_compensated" not in text
         assert "twoSumErr_" not in text
 
@@ -484,7 +484,7 @@ def test_returned_output_plus_compensated_accumulates_onto_a_prior_sum(
         tmp_path, cache_dir):
     bundle = _build_bundle([own_column_compensated_returns], tmp_path / "returned_prior_sum",
                            targets=("host",), cache_dir=cache_dir)
-    text = (bundle.directory / "own_column_compensated_returns.cpp").read_text()
+    text = (bundle.place / "own_column_compensated_returns.cpp").read_text()
     assert "hawk_abi::store_compensated(" in text, (
         "the returned value must commit through the compensated sink, not a "
         "plain store:\n" + text)
@@ -565,7 +565,7 @@ def test_vector_named_output_compensated_recovers_the_exact_sum_per_component(
     bundle = _build_bundle([vector_own_column_compensated_solo],
                            tmp_path / "vector_named", targets=("host",),
                            cache_dir=cache_dir)
-    text = (bundle.directory / "vector_own_column_compensated_solo.cpp").read_text()
+    text = (bundle.place / "vector_own_column_compensated_solo.cpp").read_text()
     assert text.count("hawk_abi::store_compensated(") == 1, (
         "ONE call on the whole Vector[3] view -- the per-component "
         "recurrence is the C++ helper's own loop, not a Python-side "
@@ -592,7 +592,7 @@ def test_vector_returned_output_compensated_recovers_the_exact_sum_per_component
     bundle = _build_bundle([vector_own_column_compensated_returns],
                            tmp_path / "vector_returned", targets=("host",),
                            cache_dir=cache_dir)
-    text = (bundle.directory / "vector_own_column_compensated_returns.cpp").read_text()
+    text = (bundle.place / "vector_own_column_compensated_returns.cpp").read_text()
     assert text.count("hawk_abi::store_compensated(") == 1, text
 
     prior = np.array([10.0, -5.0, 100.0])
@@ -641,7 +641,7 @@ def test_a_drag_shaped_compensated_return_compiles_on_host(tmp_path, cache_dir):
     bundle = _build_bundle([vector_own_column_compensated_drag],
                            tmp_path / "vector_drag", targets=("host",),
                            cache_dir=cache_dir)
-    text = (bundle.directory / "vector_own_column_compensated_drag.cpp").read_text()
+    text = (bundle.place / "vector_own_column_compensated_drag.cpp").read_text()
     assert text.count("hawk_abi::store_compensated(") == 1, text
 
 

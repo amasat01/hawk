@@ -42,9 +42,11 @@ _NP_DTYPE = {"float64": np.float64, "float32": np.float32}
 
 
 def sidecar_at(directory, kernel: str) -> dict:
-    """The description of the unit ``kernel`` in the build stored in ``directory``, as its ``published.json`` states it."""
+    """The description of the unit ``kernel`` in the build that last published it in ``directory``, as its ``published.json`` states it."""
     return next(
-        a.description for a in read_published(directory).artifacts if a.name == kernel
+        a.description
+        for a in read_published(directory, unit=kernel).artifacts
+        if a.name == kernel
     )
 
 

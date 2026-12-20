@@ -132,6 +132,5 @@ def test_the_device_source_of_a_wide_product_compiles(build, make_):
     bundle, _ = build(kernel, targets=("cuda",))
     assert (
         bundle.library.stat().st_size > 0
-        and "aether::rt::matMat("
-        in (bundle.directory / f"{kernel.name}.cu").read_text()
+        and "aether::rt::matMat(" in (bundle.place / f"{kernel.name}.cu").read_text()
     )

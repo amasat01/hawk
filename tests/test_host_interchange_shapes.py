@@ -21,7 +21,7 @@ def test_the_two_builds_are_the_two_shapes(shapes):  # noqa: F811
         tile = _exported_tile(shapes["interchanged"], name)
         assert tile > 0 and tile % TILE_MULTIPLE == 0, (name, tile)
         assert _exported_tile(shapes["plain"], name) == 0, name
-        text = (shapes["interchanged"].directory / f"{name}.cpp").read_text()
+        text = (shapes["interchanged"].place / f"{name}.cpp").read_text()
         assert "#if HAWK_HOST_INTERCHANGE" in text
         assert f"constexpr aether::offset_t hawk_tile = {tile};" in text
         assert "// hawk host tile rule: tile=" in text

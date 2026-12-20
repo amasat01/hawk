@@ -25,7 +25,7 @@ from typing import NamedTuple
 
 import _aerie
 
-from . import _place, graph_builder, streams
+from . import _place, backends, graph_builder, streams
 from ._plane_layout import describe
 from .errors import HawkError, refuse_moved_keywords
 from .retired import RETIRED
@@ -542,7 +542,7 @@ class GraphPipeline:
         its arrays live; ``None`` before :meth:`build` and after :meth:`close`."""
         if self._graph is None or not self._graph.live:
             return None
-        return self._door.backend
+        return backends._by_machine_name()[self._door.backend].name
 
     def node_labels(self) -> list:
         """The label of every node of the graph, built or not yet, in recording order: a launch by its name, the rest by what it is (``fork``,

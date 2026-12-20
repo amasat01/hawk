@@ -241,7 +241,7 @@ def test_the_refined_tape_has_its_own_name_and_the_old_name_is_refused_with_the_
     assert (stepped.name, refined.name) == ("horizon_tape", "horizon_tape_refine")
     hawk.build([refined], tmp_path, targets=("host",))
     assert hawk.load(tmp_path, refined.name) is not None
-    with pytest.raises(HawkError, match=r"no built kernel 'horizon_tape' \(built: \['horizon_tape_refine'\]\).*_tape_refine"):
+    with pytest.raises(HawkError, match=r"holds no build of 'horizon_tape' \(built: horizon_tape_refine\)"):
         hawk.load(tmp_path, "horizon_tape")
     # the stored build names the unit by the tape's own name (record.md 3.7)
     assert [a.name for a in read_published(tmp_path).artifacts] == ["horizon_tape_refine"]

@@ -96,7 +96,7 @@ def test_a_placed_wide_value_feeds_a_whole_value_op(name, tmp_path, cache_dir):
     t = rng.choice([1.0, 4.0, 9.0, 16.0], (W, N))          # perfect squares: the square roots, and so every sum, are exact
     b = build_bundle([k], tmp_path / name, targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"},
                      emit_form="static")
-    assert "hawk host loop interchange" in (b.directory / f"{k.name}.cpp").read_text()    # the tile loop runs interchanged
+    assert "hawk host loop interchange" in (b.place / f"{k.name}.cpp").read_text()    # the tile loop runs interchanged
     kernel = O.load(b.directory, k.name, sidecar_of(b, k.name))
     planes = {"a": a, "s": s, "t": t, "y": np.zeros((W, N) if name != "dot" else N)}
     got = np.asarray(O.run_kernel(kernel, N, **planes))

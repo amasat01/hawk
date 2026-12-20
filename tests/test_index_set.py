@@ -231,7 +231,7 @@ def bounded(tmp_path_factory, cache_dir):
 def test_launch_bounds_bound_the_kernel_and_name_the_block(bounded):
     refuse_device_row()
     (plain, k), (tight, _) = bounded[1]["set", "plain"], bounded[1]["bounded", "plain"]
-    text = lambda b, ext: (b.directory / f"{k.name}.{ext}").read_text()  # noqa: E731
+    text = lambda b, ext: (b.place / f"{k.name}.{ext}").read_text()  # noqa: E731
     assert "__launch_bounds__" not in text(
         plain, "cu"
     ) and "__launch_bounds__(128, 4)" in text(tight, "cu")

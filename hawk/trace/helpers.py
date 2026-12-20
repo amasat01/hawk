@@ -28,7 +28,7 @@ import types
 from typing import Any
 
 from ..errors import HawkError
-from .value import Value
+from .value import Value, _TracedTruth
 
 #: The rewritten form of each helper by code object, and what its source states (:func:`_source_facts`) by
 #: ``(code object, "facts")``.
@@ -48,10 +48,16 @@ _BRANCHING = (ast.If, ast.IfExp, ast.While, ast.Break, ast.BoolOp)
 
 
 def call(fn: Any, names: tuple[str | None, ...] | None, *args: Any, **kwargs: Any) -> Any:
-    """``fn(*args, **kwargs)``. A user helper called with a traced value is rewritten like a kernel body (once per
-    function) and inlined when :func:`_needs_rewrite` says so; the decision is made from its source and the
-    arguments BEFORE the helper runs, so its body runs once and an effect it states (an append, a store, a counter)
-    happens once. Any other helper, a library function and a call with no traced argument run as written.
+    """``fn(*args, **kwargs)``. Which helpers are rewritten and which run as written:
+
+    * A helper called with a traced value whose source branches (``if``, ``while``, ``break``, ``and``, ``or``, ``not``, a
+      conditional expression), or that stores into a vector or matrix it was given, is rewritten like a kernel body (once
+      per function) and inlined. The decision is made from its source and the arguments BEFORE it runs, so its body runs
+      once and an effect it states (an append, a store, a counter) happens once.
+    * A helper the rewrite cannot take (it uses a form a kernel body refuses, such as argument unpacking) runs as written:
+      a branch on a plain Python value is plain Python. Only if that run asks a traced value for its truth is the helper
+      refused, with the rewrite's reason, and the kernel is not made; a Python effect it ran before that point ran once.
+    * Any other helper, a library function and a call with no traced argument run as written.
 
     ``names`` holds the caller's text of each argument, positional ones first, then
     keyword ones in call order (``None`` where the rewrite has none); ``names=None``
@@ -65,7 +71,10 @@ def call(fn: Any, names: tuple[str | None, ...] | None, *args: Any, **kwargs: An
     if rewritten is None:
         return fn(*args, **kwargs)
     if isinstance(rewritten, _Refused):
-        rewritten(fn.__name__)
+        try:
+            return fn(*args, **kwargs)
+        except _TracedTruth:
+            rewritten(fn.__name__)
     code = fn.__code__
     stack = _active()
     if code in stack:

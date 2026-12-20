@@ -101,4 +101,4 @@ def test_a_host_build_compiles_at_every_level_of_the_ladder(tmp_path, level):
         cache_dir=str(tmp_path / "store"),
         opt_level=level,
     )
-    assert (built.directory / "published.json").is_file()
+    assert (built.place / "published.json").is_file()

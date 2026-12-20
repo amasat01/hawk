@@ -242,6 +242,19 @@ def test_a_call_matches_the_law_in_numpy(drag_fn, dev, mode):
     assert str(a.device) == dev
 
 
+@pytest.mark.gpu
+def test_a_call_runs_on_the_card_of_its_arrays_and_leaves_the_callers_current(drag_fn):
+    c = _case(_device(CUDA), "float64", grad=False)
+    if wp.get_cuda_device_count() < 2:
+        pytest.skip("needs two CUDA devices")
+    with wp.ScopedDevice("cuda:1"):
+        a = drag_fn(c["v"], c["cd"], terminated=c["t"])
+        assert str(wp.get_device()) == "cuda:1"
+    want = _law(c["v_np"], c["cd_np"], c["term_np"])
+    np.testing.assert_allclose(a.numpy(), want, rtol=8 * _eps("float64"), atol=0)
+    assert str(a.device) == CUDA
+
+
 @pytest.mark.parametrize("dev", DEVICES)
 def test_an_output_given_with_out_is_written_in_place(drag_fn, dev):
     c = _case(_device(dev), "float64", grad=False)

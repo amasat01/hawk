@@ -336,7 +336,10 @@ def rig(tmp_path_factory, cache_dir):
         return sidecar_at(d, "g")
 
     def text(primal, direction, wrt):
-        return (unit(primal, direction, wrt) / "g.cpp").read_text()
+        place = hawk.artifact.read_published(
+            unit(primal, direction, wrt), unit="g"
+        ).place
+        return (place / "g.cpp").read_text()
 
     return type(
         "Rig",
