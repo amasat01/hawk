@@ -80,7 +80,6 @@ import copy
 import functools
 import itertools
 import numbers
-import weakref
 
 import torch
 from torch.autograd import forward_ad
@@ -173,20 +172,12 @@ def _dtype(sig, name, mode):
     return getattr(torch, sig.dtype(name, mode).name)
 
 
-#: the functions a traced call names to the operator, by the key each states; a key is
-#: found while its function lives, and a backward finds its function on its context
-_TRACED: weakref.WeakValueDictionary = weakref.WeakValueDictionary()
+#: the functions a traced call names to the operator, by the key each states, held for the life
+#: of the process: a compiled graph keeps only the key, and torch does not say when a compiled
+#: graph dies. A key is written when its function is made, never inside a region torch traces
+#: (a write there stops the trace), and holding a function derives and compiles nothing.
+_TRACED: dict[str, TorchFunction] = {}
 _KEYS = itertools.count()
-#: the functions a compiled graph names, held for the life of the process: the graph keeps
-#: only the key, and torch does not say when a compiled graph dies. A function no traced
-#: call names is not held, and holding one derives and compiles nothing.
-_NAMED_BY_A_TRACE: dict[str, TorchFunction] = {}
-
-
-def _named(function: TorchFunction) -> str:
-    """The key of ``function`` for a traced call, which holds the function from now on."""
-    _NAMED_BY_A_TRACE[function._key] = function
-    return function._key
 
 
 def _launch(key: str, planes: list[torch.Tensor]) -> list[torch.Tensor]:
@@ -399,7 +390,7 @@ class TorchFunction:
         if out is None and torch.compiler.is_compiling():
             planes = self._launchable(arguments(self.name, self.inputs, args, kwargs))
             if planes is not None:
-                made = _LAUNCH(_named(self), planes)
+                made = _LAUNCH(self._key, planes)
                 return tuple(made) if len(made) > 1 else made[0]
         return self._eager(args, kwargs, out)
 
@@ -949,7 +940,7 @@ class TorchFunction:
             for name in self.inputs
         ]
         if call.traced:
-            made = _LAUNCH(_named(self), args)
+            made = _LAUNCH(self._key, args)
         else:
             made = self(*args)
             if len(self.outputs) == 1:

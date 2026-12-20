@@ -188,13 +188,16 @@ class Plan:
         return frozenset(m["name"] for m in self.kernel.declared.get("mutables") or () if m.get("prior"))
 
     def bound(self, planes: dict, *, n_samples: int | None = None, layout: str | None = None, keep: bool,
-              outputs: bool = False, running: bool = False, span: tuple | None = None) -> BoundPlan:
+              outputs: bool = False, running: bool = False, span: tuple | None = None,
+              asked: _place.Asked | None = None) -> BoundPlan:
         """Check ``planes`` and bind them: the one path every run form takes (:meth:`bind`, :meth:`run`, a call of the plan,
         :func:`hawk.run`, a runner's bind).
 
         A plan from :func:`deploy` first classifies the read-only per-sample inputs by shape: when one is given broadcast the
         planes bind to that pattern's twin, compact. The checks are those of :meth:`~hawk.runtime.LoadedKernel.arguments`
         (``keep``, ``outputs`` and ``running`` as there); ``span=(base, count)`` launches over part of the range.
+        ``asked`` is the table of what the caller's arrays answered (:class:`~hawk._place.Asked`), when the caller asked
+        already: each array is asked its device and described once for the whole bind.
         """
         name = self.kernel.sidecar.get("kernel", "?")
         planes = expand_records(self.kernel.declared, planes, name)
@@ -208,7 +211,8 @@ class Plan:
             return self._reversible().bound(planes, n_samples=n_samples, layout=layout, keep=keep, outputs=outputs,
                                             running=running, span=span)
         deployed = self._deployed
-        place = self._place(planes)
+        asked = _place.Asked() if asked is None else asked
+        place = self._place(planes, asked)
         # the checks and the wrap export the caller's arrays: their card made current once, each export finds it current
         with place.card_current():
             plan, patterns, shown = self, {}, None
@@ -234,6 +238,7 @@ class Plan:
                 outputs=outputs,
                 running=running,
                 shown=shown,
+                asked=asked,
             )
             n = arguments.n_samples
             plan.kernel.refuse_partial_stages(plan._is_partial(n, span))
@@ -249,12 +254,13 @@ class Plan:
                 broadcast=route,
                 settings=None if deployed is None else deployed.settings,
                 store=None if recorder is None else recorder.store(place.door),
+                asked=asked,
             )
 
-    def _place(self, planes: dict) -> _place.Maker:
+    def _place(self, planes: dict, asked: _place.Asked | None = None) -> _place.Maker:
         """The maker, and with it the door, of the memory ``planes`` live in: the host's when none is an array. Planes in two
-        places are refused by name."""
-        found = _place.place_of(planes, self.kernel.path.name)
+        places are refused by name. ``asked``: the bind's table of what its arrays answer (:class:`~hawk._place.Asked`)."""
+        found = _place.place_of(planes, self.kernel.path.name, asked)
         return _place.Maker.at(_place.HOST, None) if found is None else _place.Maker.at(found[0], found[1])
 
     def _structure_code(self, device: tuple) -> int:
@@ -309,11 +315,13 @@ class Plan:
         recorder = graph_builder.current()
         if recorder is not None:                  # inside a builder a call is recorded, and the graph keeps the plan
             recorder.record(bound, self.kernel.sidecar["kernel"])
-            return {name: bound.planes[name] for name in self.kernel.output_names() if name in bound.planes}
+            planes = bound.planes
+            return {name: planes[name] for name in self.kernel.output_names() if name in planes}
         try:
             bound.launch()
             bound.wait()
-            return {name: bound.planes[name] for name in self.kernel.output_names() if name in bound.planes}
+            planes = bound.planes
+            return {name: planes[name] for name in self.kernel.output_names() if name in planes}
         finally:
             bound.close()
 

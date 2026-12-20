@@ -12,7 +12,6 @@ import os
 
 from ._plane_layout import (
     _NO_CHOICE,
-    describe,
     _native_extent,
     layout_refusal,
     mixed_refusal,
@@ -20,6 +19,7 @@ from ._plane_layout import (
 )
 from .errors import HawkError
 from . import _integers, _ir
+from ._place import Asked
 
 #: The roles whose plane's trailing extent is n_samples by construction
 #: (:data:`hawk._ir.PER_SAMPLE_ROLES`).
@@ -45,7 +45,11 @@ assert set(_PER_SAMPLE_ROLES) | set(_NEVER_VOTES) | {"uniform", "nsamples"} == s
 
 
 def _n_from(
-    arg_spec, arrays: dict, arg_shapes: dict | None = None, choice=_NO_CHOICE
+    arg_spec,
+    arrays: dict,
+    arg_shapes: dict | None = None,
+    choice=_NO_CHOICE,
+    asked: Asked | None = None,
 ) -> int:
     """The sample count every bound PER-SAMPLE plane agrees on (the ``n``).
 
@@ -64,7 +68,9 @@ def _n_from(
     mismatch, not something to average), and a kernel with no per-sample
     plane bound at all has nothing to read a count off of — both cases
     refuse, naming what disagreed or was missing, never guessing, since
-    ``n_samples`` sizes the entire launch."""
+    ``n_samples`` sizes the entire launch. ``asked`` is the bind's table of
+    what its arrays answer (:class:`~hawk._place.Asked`)."""
+    asked = Asked() if asked is None else asked
     votes: dict[str, int] = {}
     single, batch = None, None
     for role, name in arg_spec:
@@ -76,7 +82,7 @@ def _n_from(
         # the NATIVE trailing extent: a sample-major (L, w) plane's count is
         # its leading axis, never its width
         width = int((arg_shapes or {}).get(name) or 1)
-        mv = describe(value, name)
+        mv = asked.view(value, name)
         kind = choice.of(name, mv, width)
         if kind in ("ambiguous", "conflict"):
             raise HawkError(
@@ -207,6 +213,7 @@ def _check_plane_arg(
     n_samples: int,
     errors: list,
     choice=_NO_CHOICE,
+    asked: Asked | None = None,
 ) -> None:
     """Every check one PLANE-bound argument (every role but ``uniform``/
     ``nsamples``) must pass, appended to ``errors`` rather than raised —
@@ -220,7 +227,7 @@ def _check_plane_arg(
             f"{type(value).__name__}, a plain buffer — wrap it in numpy.asarray({name}, ...)"
         )
         return
-    mv = describe(value, name)
+    mv = (Asked() if asked is None else asked).view(value, name)
 
     expect_dtype = arg_dtypes.get(name)
     if expect_dtype is not None and not _dtype_matches(mv, expect_dtype):
@@ -329,7 +336,13 @@ def _check_sorted(name: str, value, n_samples: int, errors: list) -> None:
 
 
 def _check_axes_arg(
-    sidecar: dict, name: str, value, arrays: dict, n_samples: int, errors: list
+    sidecar: dict,
+    name: str,
+    value,
+    arrays: dict,
+    n_samples: int,
+    errors: list,
+    asked: Asked,
 ) -> None:
     """A sink declared with named axes is bound ``(*payload, *axes)`` (a runtime
     axis no lane axis shares is the plane's own length, or ``<label>=N``). The
@@ -341,7 +354,7 @@ def _check_axes_arg(
     from ._lane_bind import free_labels, output_shape
 
     try:
-        got = tuple(describe(value).shape)
+        got = tuple(asked.view(value).shape)
     except TypeError:
         return
     spec = sidecar["plane_axes"][name]
@@ -404,7 +417,7 @@ def _check_axes_arg(
 
 
 def _check_compact_arg(
-    sidecar: dict, name: str, value, n_samples: int, errors: list
+    sidecar: dict, name: str, value, n_samples: int, errors: list, asked: Asked
 ) -> None:
     """A Matrix the kernel reads only at sample indices (a broadcast input) is bound
     compact, ``(rows*cols, columns)``: its columns are the extents of the axes it
@@ -412,7 +425,7 @@ def _check_compact_arg(
     from ._lane_bind import gather_columns
 
     try:
-        got = tuple(describe(value).shape)
+        got = tuple(asked.view(value).shape)
     except TypeError:
         return
     rows = int(sidecar.get("arg_shapes", {}).get(name) or 1)
@@ -430,13 +443,13 @@ def _check_compact_arg(
 
 
 def _check_adjoint_arg(
-    sidecar: dict, name: str, value, arrays: dict, errors: list
+    sidecar: dict, name: str, value, arrays: dict, errors: list, asked: Asked
 ) -> None:
     """The gradient of a lookup plane holds as many elements as that plane: the
     kernel scatters into it by the plane's own index, never by lane."""
     like = sidecar["adjoint_like"][name]
     try:
-        got, want = describe(value).shape, describe(arrays[like]).shape
+        got, want = asked.view(value).shape, asked.view(arrays[like]).shape
     except (TypeError, KeyError):
         return
     if math.prod(got) < math.prod(want):
@@ -446,13 +459,13 @@ def _check_adjoint_arg(
         )
 
 
-def _check_uniform_arg(name: str, value, errors: list) -> None:
+def _check_uniform_arg(name: str, value, errors: list, asked: Asked) -> None:
     """A ``uniform``'s value: a Python number or a 0-d array. Its number crosses as given; the backend converts it to the
     slot's type or refuses it by name (a fraction for an integer slot, a value out of the slot's range)."""
     if isinstance(value, (bool, int, float)):
         return
     try:
-        mv = describe(value)
+        mv = asked.view(value)
     except TypeError:
         errors.append(
             f"argument {name!r}: a uniform binds a Python number (or a "
@@ -481,7 +494,12 @@ def _refuse_sample_count(sidecar: dict, n_samples: int) -> None:
 
 
 def _check_bind(
-    sidecar: dict, arg_spec, arrays: dict, n_samples: int, choice=_NO_CHOICE
+    sidecar: dict,
+    arg_spec,
+    arrays: dict,
+    n_samples: int,
+    choice=_NO_CHOICE,
+    asked: Asked | None = None,
 ) -> None:
     """Every bound argument, checked against the kernel's own declaration
     — before any address is taken. Raises ONE :class:`~hawk.HawkError`
@@ -489,7 +507,9 @@ def _check_bind(
 
     The declaration is read from the sidecar alone — ``arg_dtypes`` and
     ``arg_shapes`` — so nothing here
-    special-cases a kernel or feature by name."""
+    special-cases a kernel or feature by name. ``asked`` is the bind's table of
+    what its arrays answer (:class:`~hawk._place.Asked`)."""
+    asked = Asked() if asked is None else asked
     kernel_name = sidecar.get("kernel", "?")
     _refuse_sample_count(sidecar, n_samples)
     arg_dtypes = sidecar.get("arg_dtypes", {})
@@ -512,7 +532,7 @@ def _check_bind(
             )
             continue
         if role == "uniform":
-            _check_uniform_arg(name, arrays[name], errors)
+            _check_uniform_arg(name, arrays[name], errors, asked)
         elif role == "plane_in" and name in (sidecar.get("gather_mats") or {}):
             _check_plane_arg(
                 "wide_in",
@@ -523,8 +543,9 @@ def _check_bind(
                 n_samples,
                 errors,
                 choice,
+                asked,
             )
-            _check_compact_arg(sidecar, name, arrays[name], n_samples, errors)
+            _check_compact_arg(sidecar, name, arrays[name], n_samples, errors, asked)
         else:
             _check_plane_arg(
                 role,
@@ -535,11 +556,14 @@ def _check_bind(
                 n_samples,
                 errors,
                 choice,
+                asked,
             )
             if name in (sidecar.get("adjoint_like") or {}):
-                _check_adjoint_arg(sidecar, name, arrays[name], arrays, errors)
+                _check_adjoint_arg(sidecar, name, arrays[name], arrays, errors, asked)
             if name in plane_axes:
-                _check_axes_arg(sidecar, name, arrays[name], arrays, n_samples, errors)
+                _check_axes_arg(
+                    sidecar, name, arrays[name], arrays, n_samples, errors, asked
+                )
             if name in check_sorted:
                 _check_sorted(name, arrays[name], n_samples, errors)
 

@@ -511,10 +511,14 @@ class _Recipes:
 
 
 def _register_handler(door) -> None:
-    """Register the launch handler with JAX for the platform of ``door``'s memory. Registering it again is harmless: the name
-    and the capsule are the same."""
-    platform = door.ctx_info()["platform"]
-    jax.ffi.register_ffi_target(TARGET, _aerie.launch_target(), platform=platform)
+    """Register the launch handler with JAX for the platform of ``door``'s memory: the handler of a device platform when the
+    door's context states a device memory type, else the host platform's. Registering it again is harmless: the name and
+    the capsule are the same."""
+    info = door.ctx_info()
+    on_device = not _place.host_type(info["device_type"])
+    jax.ffi.register_ffi_target(
+        TARGET, _aerie.launch_target(on_device), platform=info["platform"]
+    )
 
 
 def preload(cache_dir) -> list:

@@ -22,7 +22,7 @@ from types import MappingProxyType
 import _aerie
 
 from . import backends
-from ._plane_layout import MARK_ATTR
+from ._plane_layout import MARK_ATTR, describe
 from .errors import HawkError
 from .targets import runs_here
 
@@ -151,6 +151,11 @@ def unmarked(value):
     )
 
 
+def host_type(kind: int) -> bool:
+    """Whether the DLPack device type ``kind`` is host memory, the place :data:`HOST` stands for."""
+    return int(kind) in _HOST_TYPES
+
+
 def device_of(array) -> tuple | None:
     """The DLPack ``(type, id)`` of ``array``, a host array being :data:`HOST`; ``None`` for an object that exports no DLPack."""
     array = unmarked(array)
@@ -160,14 +165,58 @@ def device_of(array) -> tuple | None:
     return HOST if kind in _HOST_TYPES else (kind, ordinal)
 
 
-def place_of(arrays: dict, where: str) -> tuple | None:
+class Asked:
+    """What one bind asks of the arrays it binds, each question asked of an array once: its DLPack device
+    (:func:`device_of`) and its shape, dtype and flags (:func:`~hawk._plane_layout.describe`, which exports an array that is
+    not NumPy's). The checks, the views and the wrap of a bind ask this table, never the array.
+
+    An answer is written once and holds its array, so no other object takes its place in the table. The table lives as long
+    as one bind, never on the array, which can change between binds; a rebind keeps the answers of the arrays it leaves bound
+    (:meth:`kept`) and asks only the arrays it is given."""
+
+    __slots__ = ("_devices", "_views")
+
+    def __init__(self, devices: dict | None = None, views: dict | None = None) -> None:
+        self._devices = {} if devices is None else devices
+        self._views = {} if views is None else views
+
+    def device(self, value) -> tuple | None:
+        """:func:`device_of` of ``value``, asked of the array once."""
+        array = unmarked(value)
+        held = self._devices.get(id(array))
+        if held is None:
+            held = self._devices[id(array)] = (array, device_of(array))
+        return held[1]
+
+    def view(self, value, name=None):
+        """:func:`~hawk._plane_layout.describe` of ``value``, asked of the array once; a value that states neither a buffer
+        nor DLPack is refused at each ask, as :func:`~hawk._plane_layout.describe` refuses it."""
+        held = self._views.get(id(value))
+        if held is None:
+            held = self._views[id(value)] = (value, describe(value, name))
+        return held[1]
+
+    def kept(self, arrays) -> Asked:
+        """A table of the answers of ``arrays`` alone (a marked array's and its array's), for a rebind that leaves them bound."""
+        ids = set()
+        for value in arrays:
+            ids.update((id(value), id(unmarked(value))))
+        return Asked(
+            {key: held for key, held in self._devices.items() if key in ids},
+            {key: held for key, held in self._views.items() if key in ids},
+        )
+
+
+def place_of(arrays: dict, where: str, asked: Asked | None = None) -> tuple | None:
     """``(device, first array there)`` of the arrays of one launch, which all live in one place; ``None`` when none is an array.
+    ``asked`` is the bind's table of answers (:class:`Asked`), a new one when not given.
 
     Two places are refused by name: a launch runs on one door, so its planes are in one memory.
     """
+    asked = Asked() if asked is None else asked
     found: dict = {}
     for name, value in arrays.items():
-        device = device_of(value)
+        device = asked.device(value)
         if device is not None:
             found.setdefault(device, (name, unmarked(value)))
     if len(found) > 1:
@@ -217,12 +266,14 @@ def stream_of(door) -> int | None:
     return stream if stream >= 0 else None
 
 
-def wrap(door, array):
+def wrap(door, array, device: tuple | None = None):
     """The plane over ``array``, the caller's memory, made by ``door`` and ordered behind the producer's pending work.
+    ``device`` is where ``array`` lives when the caller knows it (a bind does: :class:`Asked`), else the array is asked.
 
     Only an array in device memory has pending work on a stream: the DLPack protocol takes no stream for host memory.
     """
-    stream = None if device_of(array) == HOST else stream_of(door)
+    device = device_of(array) if device is None else device
+    stream = None if device == HOST else stream_of(door)
     theirs = _own(array)
     return (
         door.plane_wrap(theirs)
@@ -231,17 +282,20 @@ def wrap(door, array):
     )
 
 
-def foreign(arrays) -> tuple:
+def foreign(arrays, device: tuple | None = None) -> tuple:
     """The arrays among ``arrays`` that a library other than hawk's door produces in device memory: the arrays whose pending
     writes the door's streams do not see by themselves. A host array, an array of no DLPack and a plane hawk's door made
-    (:class:`_Exported`, which the door orders itself) are not among them; one object is named once."""
+    (:class:`_Exported`, which the door orders itself) are not among them; one object is named once. ``device`` is the one
+    place all of ``arrays`` live in when the caller knows it (the planes of one bind), so no array is asked its own."""
+    if device == HOST:
+        return ()
     found: dict = {}
     for array in arrays:
         array = unmarked(array)
-        if not isinstance(array, (_Exported, _Unwaited)) and device_of(array) not in (
-            None,
-            HOST,
-        ):
+        if isinstance(array, (_Exported, _Unwaited)):
+            continue
+        where = device_of(array) if device is None else device
+        if where not in (None, HOST) and hasattr(array, "__dlpack__"):
             found.setdefault(id(array), array)
     return tuple(found.values())
 

@@ -80,11 +80,7 @@ ALLOWED = {
     (
         "frameworks/torch.py",
         "_TRACED",
-    ): "the functions a traced torch call names to the one operator, by a string key (an operator argument cannot be an object): weak references, each operation one atomic call, an entry gone with its function",
-    (
-        "frameworks/torch.py",
-        "_NAMED_BY_A_TRACE",
-    ): "the functions a compiled torch graph names, held for the life of the process (the graph keeps only the key): only ever added to, each add one atomic dict operation",
+    ): "the functions a traced torch call names to the one operator, by a string key (an operator argument cannot be an object), held for the life of the process because a compiled graph keeps only the key: only ever added to, each add one atomic dict operation",
     (
         "_place.py",
         "_CARD_CALLS",
