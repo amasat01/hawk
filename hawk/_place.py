@@ -129,7 +129,7 @@ class _Checked:
         return self._array.__dlpack_device__()
 
 
-def _own(array, name=None):
+def offered(array, name=None):
     """``array`` as a door call of hawk's takes it (:class:`_Unwaited` for a plane hawk exports, :class:`_Checked` for another
     library's array); ``name`` is the argument it is bound as, for a refusal."""
     if isinstance(array, _Exported):
@@ -139,7 +139,7 @@ def _own(array, name=None):
 
 def layout(door, array, name=None) -> dict:
     """What the DLPack tensor of ``array`` states, as ``door`` reads it; no value is read, so nothing is waited for."""
-    return door.array_layout(_own(array, name))
+    return door.array_layout(offered(array, name))
 
 
 def unmarked(value):
@@ -171,8 +171,7 @@ class Asked:
     not NumPy's). The checks, the views and the wrap of a bind ask this table, never the array.
 
     An answer is written once and holds its array, so no other object takes its place in the table. The table lives as long
-    as one bind, never on the array, which can change between binds; a rebind keeps the answers of the arrays it leaves bound
-    (:meth:`kept`) and asks only the arrays it is given."""
+    as one bind, never on the array, which can change between binds."""
 
     __slots__ = ("_devices", "_views")
 
@@ -195,16 +194,6 @@ class Asked:
         if held is None:
             held = self._views[id(value)] = (value, describe(value, name))
         return held[1]
-
-    def kept(self, arrays) -> Asked:
-        """A table of the answers of ``arrays`` alone (a marked array's and its array's), for a rebind that leaves them bound."""
-        ids = set()
-        for value in arrays:
-            ids.update((id(value), id(unmarked(value))))
-        return Asked(
-            {key: held for key, held in self._devices.items() if key in ids},
-            {key: held for key, held in self._views.items() if key in ids},
-        )
 
 
 def place_of(arrays: dict, where: str, asked: Asked | None = None) -> tuple | None:
@@ -274,7 +263,7 @@ def wrap(door, array, device: tuple | None = None):
     """
     device = device_of(array) if device is None else device
     stream = None if device == HOST else stream_of(door)
-    theirs = _own(array)
+    theirs = offered(array)
     return (
         door.plane_wrap(theirs)
         if stream is None
@@ -310,7 +299,7 @@ def order_behind(door, producers: tuple) -> None:
         stream = stream_of(door)
         with card_current(producers[0]):
             for array in producers:
-                _own(array).__dlpack__(stream=stream)
+                offered(array).__dlpack__(stream=stream)
 
 
 def _library(like):

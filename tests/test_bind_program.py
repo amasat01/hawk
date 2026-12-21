@@ -5,8 +5,9 @@
 the same calls and refuses the others with the same sentence, byte for byte. The sentences below were recorded by running
 these calls on that release; the values of an accepted run are its outputs' sums, from the same compiled kernels.
 
-An accepted call never reaches the checks that word refusals, a rebind of one array keeps the planes of the others, and a
-plane the door refuses while hawk's checks accept it is refused with the door's own sentence."""
+An accepted call never reaches the checks that word refusals, a rebind of one array keeps the planes of the others, a
+plane the door refuses while hawk's checks accept it is refused with the door's own sentence, and the plan holds what it
+binds: the launches of a plan whose caller dropped every wrapper of its arrays fold its cells and sort its keys."""
 
 from __future__ import annotations
 
@@ -15,9 +16,21 @@ import pytest
 
 import hawk
 import hawk.math as M
-from hawk import HawkError, Index, Mutable, Param, Scalar, Terminated, Vector, runtime
+from hawk import (
+    HawkError,
+    Index,
+    Mutable,
+    Param,
+    Scalar,
+    Terminated,
+    Vector,
+    _ir,
+    runtime,
+)
 
 N = 64
+#: the counter of finished samples a caller may bind beside a kernel's planes
+FINISHED = _ir.FINISHED_PLANE
 
 
 @hawk.kernel(steps=1)
@@ -75,6 +88,11 @@ def peak(x: Scalar, hi: Mutable[Scalar]):
 
 
 @hawk.kernel
+def totals(v: Vector[2], s: Mutable[Vector[2]]):
+    s = hawk.sum(v)
+
+
+@hawk.kernel
 def binned(
     cell: Index,
     x: Scalar,
@@ -85,7 +103,24 @@ def binned(
     y = x * 2.0
 
 
-KERNELS = (six, doubled, affine, switched, ignores, ranked, floor_reached, peak, binned)
+@hawk.kernel
+def keyed(cell: Index, x: Scalar, y: Mutable[Scalar]):
+    with hawk.group(key=cell, keys=4, max_size=16) as g:
+        y = g.sum(x)
+
+
+KERNELS = (
+    six,
+    doubled,
+    affine,
+    switched,
+    ignores,
+    ranked,
+    floor_reached,
+    peak,
+    totals,
+    binned,
+)
 
 
 def _ramp(i: int, shape=(N,)):
@@ -111,6 +146,7 @@ def base(kernel: str) -> dict:
         },
         "floor_reached": lambda: {"h": _ramp(-0.5), "terminated": zeros(N, dtype=bool)},
         "peak": lambda: {"x": _ramp(0), "hi": zeros(1)},
+        "totals": lambda: {"v": _ramp(0, (2, N)), "s": zeros(2)},
         "binned": lambda: {
             "cell": np.arange(N, dtype=np.int32) % 4,
             "x": _ramp(0),
@@ -251,6 +287,55 @@ def corpus() -> list:
             lambda: base("ranked") | {"group_scratch_t": np.zeros(N)},
         ),
         "peak-cell-left-out": ("peak", "run", lambda: {"x": _ramp(0)}),
+        "peak-hi-2": ("peak", "bind", lambda: base("peak") | {"hi": np.zeros(2)}),
+        "peak-hi-0d-run": ("peak", "run", lambda: base("peak") | {"hi": np.zeros(())}),
+        "peak-hi-number": ("peak", "bind", lambda: base("peak") | {"hi": 0.0}),
+        "totals-s-3": ("totals", "bind", lambda: base("totals") | {"s": np.zeros(3)}),
+        "totals-s-2d": (
+            "totals",
+            "run",
+            lambda: base("totals") | {"s": np.zeros((2, 1))},
+        ),
+        "totals-s-column": (
+            "totals",
+            "run",
+            lambda: base("totals") | {"s_0": np.zeros(1)},
+        ),
+        "totals-s-left-out": ("totals", "run", lambda: {"v": _ramp(0, (2, N))}),
+        "totals-s-left-out-bind": ("totals", "bind", lambda: {"v": _ramp(0, (2, N))}),
+        "floor-finished-given": (
+            "floor_reached",
+            "run",
+            lambda: base("floor_reached") | {FINISHED: np.zeros(1, dtype=np.uint32)},
+        ),
+        "floor-finished-float": (
+            "floor_reached",
+            "bind",
+            lambda: base("floor_reached") | {FINISHED: np.zeros(1)},
+        ),
+        "floor-finished-read-only": (
+            "floor_reached",
+            "bind",
+            lambda: (
+                base("floor_reached")
+                | {FINISHED: _read_only(np.zeros(1, dtype=np.uint32))}
+            ),
+        ),
+        "floor-finished-2": (
+            "floor_reached",
+            "bind",
+            lambda: base("floor_reached") | {FINISHED: np.zeros(2, dtype=np.uint32)},
+        ),
+        "floor-finished-list": (
+            "floor_reached",
+            "bind",
+            lambda: base("floor_reached") | {FINISHED: [0]},
+        ),
+        "floor-terminated-left-out": (
+            "floor_reached",
+            "bind",
+            lambda: {"h": _ramp(-0.5)},
+        ),
         "binned-acc-left-out": (
             "binned",
             "run",
@@ -271,12 +356,13 @@ CORPUS = {label: (kernel, form, make) for label, kernel, form, make in corpus()}
 
 @pytest.fixture(scope="module")
 def plans(tmp_path_factory):
+    built = (*KERNELS, keyed)
     bundle = hawk.build(
-        list(KERNELS), tmp_path_factory.mktemp("bind_program"), targets=("host",)
+        list(built), tmp_path_factory.mktemp("bind_program"), targets=("host",)
     )
     return {
         k.name: hawk.plan(hawk.load(bundle.directory, k.name), hawk.HostSerial)
-        for k in KERNELS
+        for k in built
     }
 
 
@@ -318,12 +404,24 @@ def test_an_accepted_call_reaches_none_of_the_checks_that_word_refusals(
         "switched",
         "ignores",
         "ranked",
+        "floor_reached",
+        "peak",
+        "totals",
         "binned",
     ):
         plans[kernel].bind(**base(kernel)).close()
-        plans[kernel].run(**base(kernel))
+        if plans[kernel].kernel.output_names():
+            plans[kernel].run(**base(kernel))
     plans["switched"].run(**base("switched") | {"k": np.arange(N) % 3})
     plans["six"].run(**{k: v for k, v in base("six").items() if k in "abc"})
+    plans["peak"].run(x=_ramp(0))
+    plans["totals"].run(v=_ramp(0, (2, N)))
+    counted = np.zeros(1, dtype=np.uint32)
+    bound = plans["floor_reached"].bind(**base("floor_reached"), **{FINISHED: counted})
+    bound.launch()
+    bound.launch()
+    # a sample finishes once: the second launch over the finished mask adds none (the checked bind counts so too)
+    assert counted[0] == np.count_nonzero(_ramp(-0.5) <= 0.0)
 
 
 def test_a_rebind_of_one_array_keeps_the_planes_of_the_others(plans):
@@ -486,6 +584,12 @@ RECORDED = {
     "doubled-w-strided": "refused, HawkError: kernel 'doubled': argument 'w': hawk.runtime binds a plane at computed sample offsets, so it must be C-contiguous, got a strided buffer — pass np.ascontiguousarray(w)",
     "doubled-w-subclass": "accepted",
     "doubled-width-4": "refused, HawkError: kernel 'doubled': plane 'v' is declared 3 component(s) wide, so at n=64 its plane is (3, 64); got (4, 64); pass a slice of 64 samples",
+    "floor-finished-2": "refused, HawkError: kernel 'floor_reached': argument 'finished_count': this counter has 1 cell(s), got shape (2,)",
+    "floor-finished-float": "accepted",
+    "floor-finished-given": "refused, HawkError: units: this kernel declares no output plane, so run() has nothing to return",
+    "floor-finished-list": "refused, HawkError: kernel 'floor_reached': argument 'finished_count': the library fills this counter after the launch; pass a writable array, numpy.zeros(1, dtype=numpy.uint32)",
+    "floor-finished-read-only": "refused, HawkError: kernel 'floor_reached': argument 'finished_count': the library fills this counter after the launch, so it must be writable, got a read-only array",
+    "floor-terminated-left-out": "refused, HawkError: kernel 'floor_reached': argument 'terminated': this kernel declares a 'terminated' slot for it, but no value was bound",
     "floor_reached-bind": "accepted",
     "floor_reached-h-0d": "refused, HawkError: hawk.runtime.run: 'h' is one sample (shape ()) but 'terminated' is a batch of 64 (shape (64,)); a call is one sample or one batch, never both. A value shared by every sample is a Param (scalar) or a Table (vector); a Grid kernel's per-sample input also takes a scalar; or tile it once: np.full(64, h)",
     "floor_reached-h-2d": "refused, HawkError: kernel 'floor_reached': plane 'h' is declared 1 component(s) wide, so at n=64 its plane is (64,); got (1, 64); pass a slice of 64 samples",
@@ -550,6 +654,8 @@ RECORDED = {
     "peak-bind": "accepted",
     "peak-cell-left-out": "accepted =1.0",
     "peak-hi-0d": "accepted",
+    "peak-hi-0d-run": "accepted =1.0",
+    "peak-hi-2": "refused, HawkError: kernel 'peak': the cell 'hi' holds 2 value(s); it is one value per column, 1 here",
     "peak-hi-2d": "accepted",
     "peak-hi-empty": "refused, HawkError: kernel 'peak': the cell 'hi' holds 0 value(s); it is one value per column, 1 here",
     "peak-hi-float32": "refused, HawkError: kernel 'peak': argument 'hi': expected dtype float64, got float32 — pass np.asarray(hi, dtype=np.float64)",
@@ -779,4 +885,85 @@ RECORDED = {
     "switched-y-short": "refused, HawkError: hawk.runtime.run: the bound per-sample planes disagree on the sample count: [('a', 64), ('k', 64), ('x', 64), ('y', 63)] — pass n_samples= explicitly to say which is right",
     "switched-y-strided": "refused, HawkError: kernel 'switched': argument 'y': hawk.runtime binds a plane at computed sample offsets, so it must be C-contiguous, got a strided buffer — pass np.ascontiguousarray(y)",
     "switched-y-subclass": "accepted",
+    "totals-bind": "accepted",
+    "totals-missing": "refused, HawkError: hawk.runtime.run: no bound PER-SAMPLE plane to read the sample count from (arg_spec carries none of ('plane_in', 'terminated', 'mutable', 'out') bound in arrays) — a lookup/wide_in/plane_out plane's own length is a runtime quantity unrelated to n_samples and never votes; pass n_samples= explicitly",
+    "totals-run": "accepted =64.0",
+    "totals-s-0d": "refused, HawkError: kernel 'totals': the cell 's' holds 1 value(s); it is one value per column, 2 here",
+    "totals-s-2d": "accepted =64.0",
+    "totals-s-3": "refused, HawkError: kernel 'totals': the cell 's' holds 3 value(s); it is one value per column, 2 here",
+    "totals-s-column": "accepted =64.0",
+    "totals-s-empty": "refused, HawkError: kernel 'totals': the cell 's' holds 0 value(s); it is one value per column, 2 here",
+    "totals-s-float32": "refused, HawkError: kernel 'totals': 2 arguments failed validation:\n  - argument 's_0': expected dtype float64, got float32 — pass np.asarray(s_0, dtype=np.float64)\n  - argument 's_1': expected dtype float64, got float32 — pass np.asarray(s_1, dtype=np.float64)",
+    "totals-s-fortran": "refused, HawkError: kernel 'totals': the cell 's' holds 4 value(s); it is one value per column, 2 here",
+    "totals-s-int64": "refused, HawkError: kernel 'totals': 2 arguments failed validation:\n  - argument 's_0': expected dtype float64, got int64 — pass np.asarray(s_0, dtype=np.float64)\n  - argument 's_1': expected dtype float64, got int64 — pass np.asarray(s_1, dtype=np.float64)",
+    "totals-s-left-out": "accepted =64.0",
+    "totals-s-left-out-bind": "refused, HawkError: units: this kernel reduces over samples into the cells ['s']; bind ['s'] (one value per column), not its rows",
+    "totals-s-list": "refused, TypeError: list exports neither the buffer protocol nor DLPack",
+    "totals-s-marked": "accepted",
+    "totals-s-number": "refused, TypeError: float exports neither the buffer protocol nor DLPack",
+    "totals-s-readonly": "refused, HawkError: kernel 'totals': 2 arguments failed validation:\n  - argument 's_0': role 'plane_out' is written by the kernel, so it must be writable, got a read-only array — pass a writable array, e.g. np.array(s_0) rather than a read-only view\n  - argument 's_1': role 'plane_out' is written by the kernel, so it must be writable, got a read-only array — pass a writable array, e.g. np.array(s_1) rather than a read-only view",
+    "totals-s-short": "refused, HawkError: kernel 'totals': the cell 's' holds 1 value(s); it is one value per column, 2 here",
+    "totals-s-strided": "accepted",
+    "totals-s-subclass": "accepted",
+    "totals-stray": "refused, HawkError: kernel 'totals': ['stray'] are not planes it declares (declared: ['s', 's_0', 's_0_comp', 's_1', 's_1_comp', 'v'])",
+    "totals-v-0d": "refused, HawkError: kernel 'totals': plane 'v' is declared 2 component(s) wide, so at n=0 its plane is (2, 0); got (); pass a slice of 0 samples",
+    "totals-v-2d": "refused, HawkError: kernel 'totals': plane 'v' is declared 2 component(s) wide, so at n=128 its plane is (2, 128); got (128,); pass a slice of 128 samples",
+    "totals-v-empty": "refused, HawkError: slot 4 ('v'): the plane is not contiguous",
+    "totals-v-float32": "refused, HawkError: kernel 'totals': argument 'v': expected dtype float64, got float32 — pass np.asarray(v, dtype=np.float64)",
+    "totals-v-fortran": "refused, HawkError: kernel 'totals': 2 arguments failed validation:\n  - argument 'v': hawk.runtime binds a plane at computed sample offsets, so it must be C-contiguous, got a strided buffer — pass np.ascontiguousarray(v)\n  - plane 'v' is declared 2 component(s) wide, so at n=64 its plane is (2, 64); got (2, 2, 64); pass a slice of 64 samples",
+    "totals-v-int64": "refused, HawkError: kernel 'totals': argument 'v': expected dtype float64, got int64 — pass np.asarray(v, dtype=np.float64)",
+    "totals-v-list": "refused, TypeError: list exports neither the buffer protocol nor DLPack",
+    "totals-v-marked": "accepted",
+    "totals-v-number": "refused, HawkError: hawk.runtime.run: argument 'v' was given a Python float, which cannot be bound by address or receive a write; pass a writable 0-d array (np.array(v))",
+    "totals-v-readonly": "accepted",
+    "totals-v-short": "refused, HawkError: kernel 'totals': argument 'v': hawk.runtime binds a plane at computed sample offsets, so it must be C-contiguous, got a strided buffer — pass np.ascontiguousarray(v)",
+    "totals-v-strided": "refused, HawkError: kernel 'totals': argument 'v': hawk.runtime binds a plane at computed sample offsets, so it must be C-contiguous, got a strided buffer — pass np.ascontiguousarray(v)",
+    "totals-v-subclass": "accepted",
 }
+
+
+class _Lent:
+    """Another library's array as the door sees it: an object that exports a NumPy array's memory by DLPack and nothing
+    else, so the plan's hold on that memory is the only one once the caller drops the object."""
+
+    def __init__(self, array):
+        self._array = array
+
+    def __dlpack__(self, **kwargs):
+        return self._array.__dlpack__(**kwargs)
+
+    def __dlpack_device__(self):
+        return self._array.__dlpack_device__()
+
+
+def _launched_twice_after_the_wrappers_are_dropped(plan, arrays: dict) -> None:
+    """Bind ``arrays`` each through a :class:`_Lent` the caller then drops, and launch twice."""
+    import gc
+
+    lent = {name: _Lent(array) for name, array in arrays.items()}
+    bound = plan.bind(**lent)
+    del lent
+    gc.collect()
+    bound.launch()
+    bound.launch()
+    bound.close()
+
+
+def test_a_plan_folds_its_cell_after_the_caller_drops_the_wrappers_of_its_arrays(plans):
+    """Reference: NumPy's maximum of the same values, exact (a maximum rounds nothing)."""
+    assert plans["peak"].kernel.program.general is None
+    x, hi = _ramp(0), np.zeros(1)
+    _launched_twice_after_the_wrappers_are_dropped(plans["peak"], {"x": x, "hi": hi})
+    assert hi[0] == x.max()
+
+
+def test_a_plan_sorts_its_keys_after_the_caller_drops_the_wrappers_of_its_arrays(plans):
+    """Reference: NumPy's sum over the lanes of each key; the bound is the sum's rounding over the 16 lanes of a key,
+    16 units in the last place of the key's total."""
+    assert plans["keyed"].kernel.program.general is None
+    cell, x, y = np.arange(N, dtype=np.int32) % 4, _ramp(0), np.zeros(N)
+    _launched_twice_after_the_wrappers_are_dropped(
+        plans["keyed"], {"cell": cell, "x": x, "y": y}
+    )
+    expected = np.array([x[cell == key].sum() for key in cell])
+    np.testing.assert_allclose(y, expected, rtol=16 * np.finfo(np.float64).eps, atol=0)

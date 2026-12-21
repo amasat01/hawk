@@ -32,6 +32,7 @@ import numpy as np
 
 from . import _broadcast, _ir, _place, graph_builder, backends
 from ._bind_checks import expand_records, sorted_check_asked
+from ._plane_layout import is_ndarray
 from .errors import HawkError
 from .runtime import BoundPlan, LoadedKernel, load, through_door
 from .targets import DEFAULT_TARGETS, runs_here
@@ -84,11 +85,10 @@ class Partition:
 @dataclass(frozen=True)
 class PlaceProgram:
     """What a plan's bind needs of one place, resolved at the first bind through it: the door that serves the memory, the
-    kernel's unit on it, the structure code a launch there runs under, and the maker of the host's memory (a device's
-    maker holds the call's array, so it is made per call)."""
+    structure code a launch there runs under, and the maker of the host's memory (a device's maker holds the call's array,
+    so it is made per call)."""
 
     door: object
-    unit: object
     structure: int
     maker: _place.Maker
 
@@ -274,15 +274,14 @@ class Plan:
                 broadcast=route,
                 settings=None if deployed is None else deployed.settings,
                 store=None if recorder is None else recorder.store(place.door),
-                asked=asked,
             )
 
     def _by_program(self, planes: dict, n_samples: int | None, keep: bool, outputs: bool, span: tuple | None,
                     asked: _place.Asked | None) -> BoundPlan | None:
         """Bind ``planes`` by the kernel's program (:class:`~hawk.runtime.KernelProgram`): one walk over the kernel's slots
-        asks, counts and views each array (:meth:`~hawk.runtime.LoadedKernel.program_call`), the steps of the kernel's
-        features run when it has any or a plane is left out, and the planes are wrapped and bound in one door call, which
-        checks them. ``None`` when the call leaves the program or the door refuses it: the general path then checks the
+        views each array (:meth:`~hawk.runtime.LoadedKernel.program_call`), the steps of the kernel's features run when it
+        has any or a plane is left out, and the plan is made with the arrays bound in one door call, which checks them and
+        reads the sample count they state. ``None`` when the call leaves the program or the door refuses it: the general path then checks the
         call and words the refusal, the door's own sentence when hawk's checks accept what the door refuses."""
         kernel = self.kernel
         program = kernel.program
@@ -296,13 +295,16 @@ class Plan:
             call = kernel.program_call(planes, n_samples, asked)
             if call is None:
                 return None
-            place = self._places.get(call.device)
-            if place is None:
-                place = self._places[call.device] = self._place_program(call.device)
+            place = self._place_at(call.device)
             whole = span is None and self.partitions is None and self.npartitions is None
+            if call.n is None and not (whole and call.complete):  # a step or a range needs the count before the door call
+                n = kernel.program_count(call)
+                if n is None:
+                    return None
+                call = call._replace(n=n, votes=[])
             ranges = {} if whole else self._ranges(call.n, span)
             if call.like is None and call.complete:  # host memory, nothing to make: no card to make current
-                return BoundPlan.of_program(kernel, call, planes, place.maker, place.unit, place.structure, ranges,
+                return BoundPlan.of_program(kernel, call, planes, place.maker, kernel.unit_on(place.door), place.structure, ranges,
                                             (n_samples, None), self._deployed)
             make = place.maker if call.like is None else _place.Maker(place.door, call.device, call.like)
             given = planes
@@ -312,23 +314,26 @@ class Plan:
                     if stepped is None:
                         return None
                     call, given = stepped
-                return BoundPlan.of_program(kernel, call, given, make, place.unit, place.structure, ranges,
+                return BoundPlan.of_program(kernel, call, given, make, kernel.unit_on(place.door), place.structure, ranges,
                                             (n_samples, None), self._deployed)
         except HawkError:
             return None
 
-    def _place_program(self, device: tuple) -> PlaceProgram:
-        """What a bind through the place ``device`` needs, resolved once: its door, the kernel's unit there, the structure
-        code and the host's maker."""
-        door = through_door(_place.door_of, device)
-        return PlaceProgram(door, through_door(self.kernel.unit_on, door), self._structure_code(device),
-                            _place.Maker(door, device, None))
+    def _place_at(self, device: tuple) -> PlaceProgram:
+        """What a bind through the place ``device`` needs, resolved at its first bind: its door, the structure code and the
+        host's maker."""
+        place = self._places.get(device)
+        if place is None:
+            door = through_door(_place.door_of, device)
+            place = self._places[device] = PlaceProgram(door, self._structure_code(device), _place.Maker(door, device, None))
+        return place
 
     def _place(self, planes: dict, asked: _place.Asked | None = None) -> _place.Maker:
         """The maker, and with it the door, of the memory ``planes`` live in: the host's when none is an array. Planes in two
         places are refused by name. ``asked``: the bind's table of what its arrays answer (:class:`~hawk._place.Asked`)."""
-        found = _place.place_of(planes, self.kernel.path.name, asked)
-        return _place.Maker.at(_place.HOST, None) if found is None else _place.Maker.at(found[0], found[1])
+        device, like = _place.place_of(planes, self.kernel.path.name, asked) or (_place.HOST, None)
+        place = self._place_at(device)
+        return place.maker if like is None or is_ndarray(like) else _place.Maker(place.door, device, like)
 
     def _structure_code(self, device: tuple) -> int:
         """The door's structure code of a launch over memory on ``device``: the plan's own, which a plan from :func:`deploy`

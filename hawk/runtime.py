@@ -150,8 +150,6 @@ class _Arguments(NamedTuple):
     counters: dict
     #: ``{label: extent}`` of the runtime axes the caller stated by label; a rebind states them again.
     extents: dict
-    #: ``{slot name: the array its plane is a view of}``: a rebind keeps the plane of a slot whose array it is not given.
-    sources: dict = {}
 
 
 class SlotFacts(NamedTuple):
@@ -168,11 +166,22 @@ class SlotFacts(NamedTuple):
     viewed: bool
 
 
-class Held(NamedTuple):
-    """The facts of a kernel a call never binds itself: the names the body never reads (dropped), the jump seed a call
-    may leave out (``0``) and whether the kernel reads the step word (one step, made once for each place). A plane the
-    library makes is no slot of the program: a call that gives one binds by the general path."""
+class CellFacts(NamedTuple):
+    """One cell a call binds by its own name: a kernel that reduces over samples writes ``columns`` values into it, and the
+    unit binds one one-element plane per column (``columns``, the slots of the column planes in order)."""
 
+    name: str
+    width: int
+    columns: tuple
+
+
+class Held(NamedTuple):
+    """The facts of a kernel a call never binds itself: the planes the library makes or hawk fills, the names the body
+    never reads (dropped), the jump seed a call may leave out (``0``) and whether the kernel reads the step word (one
+    step, made once for each place). A made plane is no slot of the program: a call that gives one, other than a
+    counter, binds by the general path."""
+
+    made: frozenset
     unused: frozenset
     seed: str | None
     step: bool
@@ -205,9 +214,21 @@ class KernelProgram(NamedTuple):
 
     #: every name a call may state
     names: frozenset
+    #: the planes and cells a call may bind (every stage's, for a split kernel)
+    bindable: frozenset
+    #: the planes a call binds as given, the made ones and the cells' columns left out
     planes: tuple
-    #: the slot of each of :attr:`planes`, in order: every accepted call binds them all
+    #: the cells a call binds by name (:class:`CellFacts`)
+    cells: tuple
+    #: the slot and name of each plane an accepted call binds, in order: :attr:`planes`, each cell's columns, the step word
     indices: list
+    slot_names: tuple
+    #: ``{name: cells}`` of each counter the library fills after a launch (the finished count, a group's branch counts)
+    counters: dict
+    #: the names a call gives a cell or a counter of the kernel by: the walk asks these after the planes
+    by_name: tuple
+    #: the planes the kernel only reads, which a Python number binds as a one-cell array on the general path
+    read_only: frozenset
     #: ``{name: SlotFacts}`` of :attr:`planes`
     plane_named: dict
     #: ``{name: slot}`` of each uniform
@@ -232,12 +253,6 @@ def _general_reason(kernel: LoadedKernel) -> str | None:
     launch = declared.get("launch") or {}
     if declared.get("stages"):
         return "stages"
-    if _ir.FINISHED_PLANE in kernel._slot_named or any(
-        entry.get("mix") is not None for entry in declared.get("dispatch", ())
-    ):
-        return "counters"
-    if declared.get("cells") or kernel._filled:
-        return "cells"
     if (
         _lane_bind.lane_axes(declared)
         or declared.get("lanes")
@@ -338,6 +353,19 @@ def _program_of(kernel: LoadedKernel) -> KernelProgram:
     widths = declared.get("arg_shapes") or {}
     payloads = declared.get("slot_shapes") or {}
     compact = declared.get("gather_mats") or {}
+    cell_specs = declared.get("cells") or {}
+    made = frozenset(kernel._made | kernel._filled)
+    columns = {
+        cell: tuple(_ir.planes(cell, spec["columns"]))
+        for cell, spec in cell_specs.items()
+    }
+    in_cells = {plane for planes in columns.values() for plane in planes}
+    bindable = frozenset(
+        _stage_names(kernel)
+        if declared.get("stages")
+        else {name for _, name in kernel.bind_spec} | set(cell_specs)
+    )
+    unused = frozenset(declared.get("unused_planes") or ()) - bindable
     planes = tuple(
         SlotFacts(
             name,
@@ -350,8 +378,29 @@ def _program_of(kernel: LoadedKernel) -> KernelProgram:
             and (int(widths.get(name) or 1) != 1 or bool(payloads.get(name))),
         )
         for role, name in kernel.bind_spec
-        if role not in ("uniform", "nsamples") and name not in kernel._made
+        if role not in ("uniform", "nsamples")
+        and name not in made
+        and name not in in_cells
+        and name != _ir.FUSED_STEPS_PLANE
     )
+    cells = tuple(
+        CellFacts(
+            cell,
+            len(planes_of),
+            tuple(kernel._slot_named[plane] for plane in planes_of),
+        )
+        for cell, planes_of in columns.items()
+        if all(plane in kernel._slot_named for plane in planes_of)
+    )
+    step = (
+        [kernel._slot_named[_ir.FUSED_STEPS_PLANE]]
+        if _ir.FUSED_STEPS_PLANE in kernel._slot_named
+        else []
+    )
+    counters = {kernel._FINISHED: 1}
+    for entry in declared.get("dispatch", ()):
+        if entry.get("mix") is not None:
+            counters[entry["mix"]] = int(entry["K"])
     steps = []
     if declared.get("index_planes"):
         steps.append(_narrowed)
@@ -365,24 +414,41 @@ def _program_of(kernel: LoadedKernel) -> KernelProgram:
     if declared.get("winners"):
         steps.append(_made_winners)
     return KernelProgram(
-        names=frozenset(kernel.declared_names()),
+        names=bindable | unused | _lane_bind.free_labels(declared),
+        bindable=bindable,
         planes=planes,
-        indices=[slot.index for slot in planes],
+        cells=cells,
+        indices=[slot.index for slot in planes]
+        + [index for cell in cells for index in cell.columns]
+        + step,
+        slot_names=tuple(slot.name for slot in planes)
+        + tuple(plane for cell in cells for plane in columns[cell.name])
+        + (_ir.FUSED_STEPS_PLANE,) * len(step),
+        counters=counters,
+        by_name=tuple(cell.name for cell in cells)
+        + tuple(
+            name
+            for name in counters
+            if name != kernel._FINISHED or name in kernel._slot_named
+        ),
+        read_only=frozenset(
+            name for role, name in kernel.bind_spec if role == "plane_in"
+        ),
         plane_named={slot.name: slot for slot in planes},
         uniforms={
             name: kernel._slot_named[name]
             for role, name in kernel.bind_spec
             if role == "uniform"
         },
-        outputs=kernel.output_names(),
+        outputs=_outputs_of(kernel, made),
         held=Held(
-            unused=frozenset(declared.get("unused_planes") or ())
-            - {slot.name for slot in planes},
+            made=made,
+            unused=unused,
             seed=SEED if SEED in kernel._slot_named else None,
             step=_ir.FUSED_STEPS_PLANE in kernel._slot_named,
         ),
         steps=tuple(steps),
-        transforms=len(steps) > 1 or _ir.FUSED_STEPS_PLANE in kernel._slot_named,
+        transforms=len(steps) > 1,
         general=_general_reason(kernel),
         most_samples=_integers.range_of(
             "i64"
@@ -391,6 +457,83 @@ def _program_of(kernel: LoadedKernel) -> KernelProgram:
         )[1],
         sorted_inputs=bool(declared.get("sorted_inputs")),
     )
+
+
+def _outputs_of(kernel: LoadedKernel, made: frozenset) -> tuple:
+    """The names of the output planes a caller sees, in slot order: the sinks the library does not make (``made``), a cell
+    by its own name (a cell of a kernel in stages is the caller's only when it binds it)."""
+    cells = kernel.declared.get("cells") or {}
+    rows = {
+        plane
+        for cell, spec in cells.items()
+        for plane in _ir.planes(cell, spec["columns"])
+    }
+    named = [
+        name
+        for role, name in kernel.bind_spec
+        if role in _ir.SINK_ROLES
+        and name not in made
+        and (name not in rows or name in cells)
+    ]
+    return tuple(
+        dict.fromkeys(
+            [*named, *(cell for cell in cells if not kernel.declared.get("stages"))]
+        )
+    )
+
+
+def _cell_columns(
+    kernel: str, cell: str, columns: int, value, asked: _place.Asked
+) -> list:
+    """The planes the unit binds for the cell ``cell`` of ``columns`` values given as ``value``: one one-element view per
+    column, the array's own indexing, whatever library it comes from. Refuses, by name, a value of another size and one
+    its library cannot view per column."""
+    # a NumPy array states its shape itself; any other array is asked once
+    numpy_array = type(value) is getattr(sys.modules.get("numpy"), "ndarray", None)
+    shape = value.shape if numpy_array else tuple(asked.view(value).shape)
+    held = math.prod(shape)
+    if held != columns:
+        raise HawkError(
+            f"kernel {kernel!r}: the cell {cell!r} holds {held} value(s); it is one "
+            f"value per column, {columns} here"
+        )
+    if columns == 1 and shape == (1,):
+        return [value]  # the one-column cell of any array is its own one-element view
+    # the runtime binds one one-element plane per column and takes no offset, so each column is the array's own view of
+    # that element: its indexing, whatever library the array comes from
+    try:
+        column = value.reshape(-1)
+        return [column[k : k + 1] for k in range(columns)]
+    except (AttributeError, TypeError) as failure:
+        raise HawkError(
+            f"kernel {kernel!r}: the cell {cell!r} ({type(value).__name__}) cannot "
+            f"be viewed per column: hawk reshapes it to one dimension and slices it, and its library "
+            f"refuses ({failure})"
+        ) from failure
+
+
+def _offered(door, views: list, device: tuple) -> tuple:
+    """``(arrays, stream)`` of the door call that binds ``views``, the caller's memory on ``device``: a NumPy array as it
+    is, another library's through hawk's stand-in (:func:`~hawk._place.offered`), which makes its card current for the one
+    export the door asks of it; the door's stream for device memory, none for host memory (DLPack takes none there)."""
+    if device == _place.HOST:
+        ndarray = getattr(sys.modules.get("numpy"), "ndarray", None)
+        return [
+            view if type(view) is ndarray else _place.offered(view) for view in views
+        ], None
+    return [_place.offered(view) for view in views], _place.stream_of(door)
+
+
+#: what the door's one call of a bind raises when it refuses the call: its own sentences, and the call's own refusals
+#: (two lengths, two places, counts that disagree, an object with no DLPack, a value that is no sequence)
+_BIND_REFUSALS = (
+    _aerie.NotWritten,
+    _aerie.BadRequest,
+    _aerie.Fault,
+    ValueError,
+    AttributeError,
+    TypeError,
+)
 
 
 def _component_view(value, slot: SlotFacts) -> tuple | None:
@@ -428,18 +571,26 @@ _NOT_ARRAYS = (bool, int, float, complex, str, bytes, list, tuple, dict)
 
 class ProgramCall(NamedTuple):
     """One call the kernel's program binds (:meth:`LoadedKernel.program_call`): where its arrays live, its sample count,
-    the view of each of the program's planes in slot order (:attr:`KernelProgram.planes`) and its uniforms by name."""
+    the view of each plane it binds in the program's order (:attr:`KernelProgram.slot_names`), its uniforms and its
+    counters by name."""
 
+    #: the place of the call's first array, which picks the door; the door refuses an array of another place
     device: tuple
-    #: an array of the call's place, which names the library a made array is read by; ``None`` on the host
+    #: an array of the call's place, which names the library a made array is read by; ``None`` for NumPy's memory
     like: object
-    n: int
+    #: the sample count hawk states (the caller's, or one a step settled); ``None``: the arrays at :attr:`votes` state it
+    #: at the door call, which refuses counts that disagree
+    n: int | None
     views: list
+    #: the positions in :attr:`views` of the arrays whose leading extent is the sample count
+    votes: list
     uniforms: dict
+    #: ``{name: the caller's array}`` of the counters the library fills after each launch
+    counters: dict
     #: the call's table of answers, made when an array is not NumPy's, else ``None``
     asked: _place.Asked | None
-    #: whether the call gives every plane and uniform and the kernel has no step that changes it: else the views are
-    #: those of the planes given, and :meth:`LoadedKernel.program_steps` completes the call
+    #: whether the call gives every plane, cell and uniform and the kernel has no step that changes it: else the views
+    #: are those of what was given, and :meth:`LoadedKernel.program_steps` completes the call
     complete: bool
 
 
@@ -451,6 +602,17 @@ def _place_of_value(value, ndarray, asked: _place.Asked) -> tuple | None:
     if isinstance(value, _NOT_ARRAYS) or getattr(value, MARK_ATTR, None) is not None:
         return None
     return asked.device(value)
+
+
+def _place_of_first(value, ndarray, asked: _place.Asked, device) -> tuple | None:
+    """Where ``value`` lives for the program's door call: ``device``, the place of the call's first array, once there is one
+    (the door refuses an array of another place, so none is asked here), else :func:`_place_of_value`; ``None`` for a value
+    that is no array or a marked array, which the general path takes."""
+    if device is None:
+        return _place_of_value(value, ndarray, asked)
+    if isinstance(value, _NOT_ARRAYS) or getattr(value, MARK_ATTR, None) is not None:
+        return None
+    return device
 
 
 class LoadedKernel:
@@ -776,8 +938,12 @@ class LoadedKernel:
         made = self._made_winners(arrays, make, asked)
         given |= made
         arrays = {**arrays, **made}
-        arrays = _without_unused_planes(self, arrays)
-        _refuse_unbound_names(self, arrays, self._plane_names())
+        arrays = {
+            name: value
+            for name, value in arrays.items()
+            if name not in self.program.held.unused
+        }
+        _refuse_unbound_names(self, arrays, self.program.bindable)
         return self._checked(
             arrays,
             n_samples,
@@ -791,29 +957,26 @@ class LoadedKernel:
     def program_call(
         self, planes: dict, n_samples: int | None, asked: _place.Asked | None
     ) -> ProgramCall | None:
-        """``planes`` as the kernel's program binds them, in one walk over its slots: each array's place, asked once, its
-        count and its view; ``None`` when the call leaves the program for the general path (:meth:`arguments`), which
-        words every refusal: two places, counts that disagree, a value that is no array, a name the program does not bind.
-        The door checks dtype, shape, contiguity and write access at the bind. A call that is not
-        :attr:`ProgramCall.complete` is completed by :meth:`program_steps`."""
+        """``planes`` as the kernel's program binds them, in one walk over its slots: the place of the first array, asked
+        once, and each array's view, then each cell's columns and each counter; ``None`` when the call leaves the program for
+        the general path (:meth:`arguments`), which words every refusal: a value that is no array, a name the program does
+        not bind. A cell or counter hawk refuses raises its refusal. The door call that binds the views checks what no step
+        here asks: one place, the sample count the arrays state alike, dtype, shape, contiguity and write access. A call
+        that is not :attr:`ProgramCall.complete` is completed by :meth:`program_steps`."""
         program = self.program
         ndarray = getattr(sys.modules.get("numpy"), "ndarray", None)
         device = like = n = None
-        views = []
+        views, votes = [], []
         for slot in program.planes:
             value = planes.get(slot.name)
             if value is None:
                 continue
             if type(value) is ndarray and not slot.viewed:
-                where, view = _place.HOST, value
-                if slot.votes:
-                    if value.ndim != 1:
-                        return None
-                    extent = value.shape[0]
+                where, view, extent = _place.HOST, value, None
             else:
                 if asked is None and type(value) is not ndarray:
                     asked = _place.Asked()
-                where = _place_of_value(value, ndarray, asked)
+                where = _place_of_first(value, ndarray, asked, device)
                 found = (
                     None
                     if where is None
@@ -824,55 +987,116 @@ class LoadedKernel:
                 view, extent = found
             if device is None:
                 device, like = where, value
-            elif where != device:
-                return None
-            if slot.votes:
+            if extent is not None:  # a count a view settled: hawk states it
                 if n is None:
                     n = extent
                 elif extent != n:
                     return None
+            elif slot.votes:
+                votes.append(len(views))
             views.append(view)
+        given = len(views)
+        bound = given == len(program.planes)
+        extra = {}  # the cells and counters given
+        for name in program.by_name:
+            if name in planes:
+                value = extra[name] = planes[name]
+                if asked is None and type(value) is not ndarray:
+                    asked = _place.Asked()
+                if (
+                    name in program.counters
+                ):  # no plane of the door call: its place is asked here
+                    where = _place_of_value(value, ndarray, asked)
+                else:
+                    where = _place_of_first(value, ndarray, asked, device)
+                if where is None:
+                    return None
+                if device is None:
+                    device, like = where, value
+                elif where != device:
+                    return None
+        counters = {name: extra[name] for name in program.counters if name in extra}
+        if counters:
+            self._counters_checked(counters, asked)
+        for cell in program.cells:
+            if cell.name not in extra:
+                bound = False
+            elif bound:
+                views.extend(
+                    _cell_columns(
+                        self.declared.get("kernel", "?"),
+                        cell.name,
+                        cell.width,
+                        extra[cell.name],
+                        asked,
+                    )
+                )
+        if (
+            program.held.step and bound
+        ):  # the word of one step, made once for each place by the first call there
+            word = self._one_step_words.get(_place.HOST if device is None else device)
+            if word is None:
+                bound = False
+            else:
+                views.append(word)
         uniforms = {}
         for name in program.uniforms:
             if name in planes:
                 value = uniforms[name] = planes[name]
                 if type(value) not in (bool, int, float):
                     return None
-        if len(views) + len(uniforms) != len(planes) and any(
+        if given + len(extra) + len(uniforms) != len(planes) and any(
             name not in program.plane_named
             and name not in program.uniforms
+            and name not in extra
             and name not in program.held.unused
             for name in planes
         ):
             return None
-        n = n_samples if n is None else n
-        if not n or (n_samples is not None and n != n_samples):
+        if n_samples is not None:
+            if n is not None and n != n_samples:
+                return None
+            n = n_samples
+        if n is not None:
+            votes = []  # the door checks every plane's extent against a count hawk states
+            if not n:
+                return None
+            if n > program.most_samples:
+                _refuse_sample_count(self.declared, n)
+        elif not votes:
             return None
-        if n > program.most_samples:
-            _refuse_sample_count(self.declared, n)
         if device is None:
             device = _place.HOST
         complete = (
-            not program.transforms
-            and len(views) == len(program.planes)
-            and len(uniforms) == len(program.uniforms)
+            bound and not program.transforms and len(uniforms) == len(program.uniforms)
         )
+        if type(like) is ndarray:
+            like = None  # NumPy's memory: the host's maker makes NumPy arrays
         return ProgramCall(
-            device,
-            None if device == _place.HOST else like,
-            n,
-            views,
-            uniforms,
-            asked,
-            complete,
+            device, like, n, views, votes, uniforms, counters, asked, complete
         )
+
+    def program_count(self, call: ProgramCall) -> int | None:
+        """The sample count the arrays at ``call.votes`` state alike, asked here for a call whose steps or ranges need it before
+        the door call: each array's leading extent, read from its layout; ``None`` when two disagree or one is not one
+        plane, which the general path words."""
+        ndarray = getattr(sys.modules.get("numpy"), "ndarray", None)
+        asked = _place.Asked() if call.asked is None else call.asked
+        n = None
+        for position in call.votes:
+            view = call.views[position]
+            shape = view.shape if type(view) is ndarray else asked.view(view).shape
+            if len(shape) != 1 or (n is not None and shape[0] != n):
+                return None
+            n = shape[0]
+        return n if n and n <= self.program.most_samples else None
 
     def program_steps(
         self, call: ProgramCall, planes: dict, *, keep: bool, outputs: bool, make: Maker
     ) -> tuple | None:
-        """``(call, given)`` once the kernel's steps ran over ``call`` (:attr:`KernelProgram.steps`): every plane walked
-        again as :meth:`program_call` walks it, the jump seed's default and the step word in place; ``given`` is what
-        :attr:`BoundPlan.planes` reports. ``None`` when a step leaves the program or a plane is still missing."""
+        """``(call, given)`` once the kernel's steps ran over ``call`` (:attr:`KernelProgram.steps`): every plane and cell
+        walked again as :meth:`program_call` walks them, the jump seed's default and the step word in place; ``given`` is
+        what :attr:`BoundPlan.planes` reports. ``None`` when a step leaves the program or a plane is still missing."""
         program, held = self.program, self.program.held
         asked = _place.Asked() if call.asked is None else call.asked
         state = CallState(
@@ -895,9 +1119,24 @@ class LoadedKernel:
                 if value is None
                 else self._program_view(slot, value, ndarray, asked)
             )
-            if found is None or (slot.votes and found[1] != call.n):
+            if found is None or found[1] not in (None, call.n):
                 return None
             views.append(found[0])
+        for cell in program.cells:
+            value = arrays.get(cell.name)
+            if value is None:
+                return None
+            views.extend(
+                _cell_columns(
+                    self.declared.get("kernel", "?"),
+                    cell.name,
+                    cell.width,
+                    value,
+                    asked,
+                )
+            )
+        if held.step:
+            views.append(arrays[_ir.FUSED_STEPS_PLANE])
         uniforms = call.uniforms
         if held.seed is not None and held.seed not in uniforms:
             uniforms = {**uniforms, held.seed: 0}
@@ -910,26 +1149,20 @@ class LoadedKernel:
     def _program_view(
         self, slot: SlotFacts, value, ndarray, asked: _place.Asked
     ) -> tuple | None:
-        """``(view, extent)`` of ``value`` bound to ``slot`` by the program: the plane the door wraps and the sample count it
-        states (``None`` for a slot that does not vote); ``None`` for a form the general path takes."""
-        if type(value) is ndarray:
-            if slot.viewed:
-                return _component_view(value, slot)
-            if slot.votes and value.ndim != 1:
-                return None
-            return value, value.shape[0] if slot.votes else None
-        if slot.viewed:
-            view = asked.view(value, slot.name)
-            kind = plane_layout(view, slot.width)
-            if not _component_major(view, slot.width, kind):
-                return None
-            return self._plane_view(
-                slot.role, slot.name, value, _NO_CHOICE, asked
-            ), _native_extent(view, slot.width, kind)
-        if not slot.votes:
+        """``(view, extent)`` of ``value`` bound to ``slot`` by the program: the plane the door wraps and, for a slot of
+        several components, the sample count its view settles (``None`` for any other slot, whose extent the door call
+        reads); ``None`` for a form the general path takes."""
+        if not slot.viewed:
             return value, None
-        shape = tuple(asked.view(value, slot.name).shape)
-        return (value, shape[0]) if len(shape) == 1 else None
+        if type(value) is ndarray:
+            return _component_view(value, slot)
+        view = asked.view(value, slot.name)
+        kind = plane_layout(view, slot.width)
+        if not _component_major(view, slot.width, kind):
+            return None
+        return self._plane_view(
+            slot.role, slot.name, value, _NO_CHOICE, asked
+        ), _native_extent(view, slot.width, kind)
 
     def _numbers_as_cells(self, arrays: dict) -> dict:
         """``arrays`` with each Python number bound to a plane the kernel only reads, and whose slot is one cell, made a 0-d
@@ -940,7 +1173,7 @@ class LoadedKernel:
             sidecar.get("arg_shapes") or {},
             sidecar.get("slot_shapes") or {},
         )
-        read_only = {name for role, name in self.bind_spec if role == "plane_in"}
+        read_only = self.program.read_only
         converted = {}
         for name, value in arrays.items():
             one_cell = int(widths.get(name) or 1) == 1 and not payloads.get(name)
@@ -955,24 +1188,7 @@ class LoadedKernel:
     def output_names(self) -> tuple:
         """The names of the output planes a caller sees, in slot order: the sinks the library does not make, a cell by its own
         name (a cell of a kernel in stages is the caller's only when it binds it)."""
-        cells = self.declared.get("cells") or {}
-        rows = {
-            plane
-            for cell, spec in cells.items()
-            for plane in _ir.planes(cell, spec["columns"])
-        }
-        named = [
-            name
-            for role, name in self.bind_spec
-            if role in _ir.SINK_ROLES
-            and name not in self._made | self._filled
-            and (name not in rows or name in cells)
-        ]
-        return tuple(
-            dict.fromkeys(
-                [*named, *(cell for cell in cells if not self.declared.get("stages"))]
-            )
-        )
+        return self.program.outputs
 
     def _made_outputs(
         self, arrays: dict, n_samples: int, make: Maker, asked: _place.Asked
@@ -1109,21 +1325,9 @@ class LoadedKernel:
             if role == "terminated" and name not in arrays
         }
 
-    def _plane_names(self) -> set:
-        """The names of the planes and cells a call to this kernel may bind: every stage's, for a split kernel."""
-        if self.declared.get("stages"):
-            return _stage_names(self)
-        return {name for _, name in self.bind_spec} | set(
-            self.declared.get("cells") or ()
-        )
-
-    def declared_names(self) -> set:
+    def declared_names(self) -> frozenset:
         """The names of every plane, cell and runtime axis a call to this kernel may state."""
-        return (
-            self._plane_names()
-            | (set(self.declared.get("unused_planes") or ()) - self._plane_names())
-            | _lane_bind.free_labels(self.declared)
-        )
+        return self.program.names
 
     def _checked(
         self,
@@ -1158,23 +1362,22 @@ class LoadedKernel:
                 sidecar["index_planes"], arrays, sidecar.get("kernel", "")
             )
         arrays = self._with_cell_columns(arrays, asked)
-        made = self._made | self._filled
+        made = self.program.held.made
         if running:
             made |= {*self.active_set, _ir.FUSED_STEPS_PLANE}  # a runner makes both
         spec = tuple(
             pair for pair in self.bind_spec if pair[1] in arrays or pair[1] not in made
         )
         _check_bind(sidecar, spec, arrays, n_samples, choice, asked)
-        planes, uniforms, sources = {}, {}, {}
+        planes, uniforms = {}, {}
         for role, name in spec:
             if name not in arrays or role == "nsamples":
                 continue
             if role == "uniform":
                 uniforms[name] = _number(arrays[name])
             else:
-                sources[name] = arrays[name]
                 planes[name] = self._plane_view(role, name, arrays[name], choice, asked)
-        return _Arguments(n_samples, given, planes, uniforms, counters, {}, sources)
+        return _Arguments(n_samples, given, planes, uniforms, counters, {})
 
     def _one_step(self, make: Maker):
         """The one-cell step word of ``1`` an automatic-step kernel reads when the caller binds none: a launch
@@ -1188,40 +1391,43 @@ class LoadedKernel:
 
     def _split_counters(self, arrays: dict, asked: _place.Asked) -> tuple:
         """``(arrays without the counters, {name: array})``: the finished counter and a dispatch group's branch counters
-        a caller binds are the library's to count, so they are not bound as planes; they are checked here (one writable
-        array of the declared length) and filled from the plan's counters after the launch."""
-        names = {self._FINISHED: 1}
-        for entry in self.declared.get("dispatch", ()):
-            if entry.get("mix") is not None:
-                names[entry["mix"]] = int(entry["K"])
-        given = {name: arrays[name] for name in names if name in arrays}
+        a caller binds are the library's to count, so they are not bound as planes; they are checked here
+        (:meth:`_counters_checked`) and filled from the plan's counters after the launch."""
+        counters = self.program.counters
+        given = {name: arrays[name] for name in counters if name in arrays}
+        self._counters_checked(given, asked)
+        return {
+            name: value for name, value in arrays.items() if name not in counters
+        }, given
+
+    def _counters_checked(self, given: dict, asked: _place.Asked) -> None:
+        """Refuse, naming each, a counter of ``given`` that is not one writable array of the declared length."""
+        cells = self.program.counters
         errors = []
+        ndarray = getattr(sys.modules.get("numpy"), "ndarray", None)
         for name, value in given.items():
             try:
-                view = asked.view(value)
+                view = value if type(value) is ndarray else asked.view(value)
             except TypeError:
                 view = None
             if view is None:
                 errors.append(
                     f"argument {name!r}: the library fills this counter after the launch; pass a writable array, "
-                    f"numpy.zeros({names[name]}, dtype=numpy.uint32)"
+                    f"numpy.zeros({cells[name]}, dtype=numpy.uint32)"
                 )
-            elif view.readonly:
+            elif (not view.flags.writeable) if view is value else view.readonly:
                 errors.append(
                     f"argument {name!r}: the library fills this counter after the launch, so it must be "
                     f"writable, got a read-only array"
                 )
-            elif tuple(view.shape) != (names[name],):
+            elif tuple(view.shape) != (cells[name],):
                 errors.append(
-                    f"argument {name!r}: this counter has {names[name]} cell(s), got shape {tuple(view.shape)}"
+                    f"argument {name!r}: this counter has {cells[name]} cell(s), got shape {tuple(view.shape)}"
                 )
         if errors:
             raise HawkError(
                 f"kernel {self.declared.get('kernel', '?')!r}: " + "; ".join(errors)
             )
-        return {
-            name: value for name, value in arrays.items() if name not in names
-        }, given
 
     def _with_seed(self, arrays: dict) -> dict:
         """``arrays`` plus a ``jump_seed`` of ``0`` when the kernel reads one and the caller left it out (an
@@ -1249,36 +1455,15 @@ class LoadedKernel:
             )
         out = {name: value for name, value in arrays.items() if name not in cells}
         for cell, spec in cells.items():
-            if cell not in arrays:
-                continue
-            value, columns = arrays[cell], spec["columns"]
-            held = math.prod(asked.view(value).shape)
-            if held != columns:
-                raise HawkError(
-                    f"kernel {self.declared.get('kernel', '?')!r}: the cell {cell!r} holds {held} value(s); it is one "
-                    f"value per column, {columns} here"
+            if cell in arrays:
+                columns = _cell_columns(
+                    self.declared.get("kernel", "?"),
+                    cell,
+                    spec["columns"],
+                    arrays[cell],
+                    asked,
                 )
-            if (
-                columns == 1
-                and not is_ndarray(value)
-                and tuple(asked.view(value).shape) == (1,)
-            ):
-                out[cell] = (
-                    value  # the one-column cell of any array is its own one-element view
-                )
-                continue
-            # the runtime binds one one-element plane per column and takes no offset, so each column is the array's own view of
-            # that element: its indexing, whatever library the array comes from
-            try:
-                column = value.reshape(-1)
-                views = [column[k : k + 1] for k in range(columns)]
-            except (AttributeError, TypeError) as failure:
-                raise HawkError(
-                    f"kernel {self.declared.get('kernel', '?')!r}: the cell {cell!r} ({type(value).__name__}) cannot "
-                    f"be viewed per column: hawk reshapes it to one dimension and slices it, and its library "
-                    f"refuses ({failure})"
-                ) from failure
-            out.update(zip(_ir.planes(cell, columns), views))
+                out.update(zip(_ir.planes(cell, spec["columns"]), columns))
         return out
 
     def _plane_view(self, role: str, name: str, value, choice, asked: _place.Asked):
@@ -1458,7 +1643,6 @@ class BoundPlan:
         broadcast: tuple | None = None,
         settings: dict | None = None,
         store: PlaneStore | None = None,
-        asked: _place.Asked | None = None,
     ) -> None:
         """Make the library's plan, through the door of ``place`` (where the planes live), over ``arguments.n_samples`` samples
         under ``structure`` (a door structure code) and partitioned by ``ranges`` (the door's ``part_base`` / ``part_count`` or
@@ -1468,14 +1652,12 @@ class BoundPlan:
         (none for the exact shapes), which a rebind keeps; ``None`` for a plan over a loaded artifact. ``store`` is the graph's
         :class:`PlaneStore` when the plan is bound for a graph being written: its planes are the store's. ``settings`` are the
         arguments :func:`hawk.deploy` was given for a plan deployed from a kernel, kept as they were; ``None`` otherwise.
-        ``asked`` is the bind's table of what the caller's arrays answered (:class:`~hawk._place.Asked`): a rebind asks again
-        only the arrays it is given. A call the kernel's program binds makes its plan by :meth:`of_program` instead."""
+        A call the kernel's program binds makes its plan by :meth:`of_program` instead."""
         self._kernel = kernel
         self._broadcast = broadcast
         self._settings = settings
         self._place = place
         self._held: dict = {}
-        self._asked = _place.Asked() if asked is None else asked
         self._programmed = False
         self._wrapped: dict = {}
         self._structure = structure
@@ -1499,31 +1681,43 @@ class BoundPlan:
         deployed,
     ) -> BoundPlan | None:
         """The plan of a call the kernel's program binds (:meth:`LoadedKernel.program_call`): made through the door of
-        ``place`` (``unit``, the kernel's unit on it), each plane wrapped and all bound in one door call, which checks
-        them. ``given`` is what :attr:`planes` reports, ``stated`` the ``(n_samples, layout)`` the caller stated, ``deployed``
-        the plan's deployment (:func:`hawk.deploy`), else ``None``. ``None`` when the door refuses the call: the general
-        path then checks it and words the refusal."""
-        door, device = place.door, place.device
-        ndarray = getattr(sys.modules.get("numpy"), "ndarray", None)
+        ``place`` (``unit``, the kernel's unit on it) with every view bound, in one door call, which checks them and reads the
+        sample count the arrays at ``call.votes`` state when hawk states none. ``given`` is what :attr:`planes` reports,
+        ``stated`` the ``(n_samples, layout)`` the caller stated, ``deployed`` the plan's deployment (:func:`hawk.deploy`),
+        else ``None``. ``None`` when the door refuses the call: the general path then checks it and words the refusal."""
+        door, device, program = place.door, place.device, kernel.program
+        arrays, stream = _offered(door, call.views, device)
+        uniform_slots = [program.uniforms[name] for name in call.uniforms]
+        uniforms = list(call.uniforms.values())
+        policy = _aerie.EG_REDUCE_COMPENSATED
         try:
-            handle = door.plan_new(
-                unit, structure, _aerie.EG_REDUCE_COMPENSATED, call.n, **ranges
-            )
-            wrapped = [
-                door.plane_wrap(view)
-                if type(view) is ndarray
-                else _place.wrap(door, view, device)
-                for view in call.views
-            ]
-            program = kernel.program
-            door.bind(
-                handle,
-                program.indices,
-                wrapped,
-                [program.uniforms[name] for name in call.uniforms],
-                list(call.uniforms.values()),
-            )
-        except (_aerie.NotWritten, _aerie.BadRequest, _aerie.Fault):
+            if ranges:  # the door's one call makes a plan of the whole range: a partitioned plan binds after it is made
+                handle, n = (
+                    door.plan_new(unit, structure, policy, call.n, **ranges),
+                    call.n,
+                )
+                door.bind_arrays(
+                    handle, program.indices, arrays, uniform_slots, uniforms, stream
+                )
+            else:
+                handle, n, _, _ = door.plan_bind(
+                    unit,
+                    structure,
+                    policy,
+                    -1 if call.n is None else call.n,
+                    program.indices,
+                    arrays,
+                    uniform_slots,
+                    uniforms,
+                    stream,
+                    call.votes or None,
+                )
+        except _BIND_REFUSALS:
+            return None
+        if (
+            not n or n > program.most_samples
+        ):  # the general path words a count the program does not run
+            door.plan_free(handle)
             return None
         self = cls.__new__(cls)
         self._kernel, self._place, self._door, self._plan, self._n = (
@@ -1531,32 +1725,36 @@ class BoundPlan:
             place,
             door,
             handle,
-            call.n,
+            n,
         )
-        self._programmed, self._store = True, None
+        self._programmed, self._store, self._counters = True, None, call.counters
         self._producers = (
             () if device == _place.HOST else _place.foreign(call.views, device)
         )
-        self._unread = (call, given, wrapped, (structure, ranges, stated, deployed))
+        self._unread = (call, given, n, (structure, ranges, stated, deployed))
         return self
 
     def __getattr__(self, name: str):
-        """The state a plan :meth:`of_program` made holds as the bind kept it, made when first read: its arguments, its
-        wrapped planes by name and what the caller stated. A launch reads none of it."""
+        """The state a plan :meth:`of_program` made holds as the bind kept it, made when first read: its arguments and what
+        the caller stated. A launch reads none of it."""
         unread = self.__dict__.pop("_unread", None)
         if unread is None:
             raise AttributeError(
                 f"{type(self).__name__!r} object has no attribute {name!r}"
             )
-        call, given, wrapped, (structure, ranges, stated, deployed) = unread
+        call, given, n, (structure, ranges, stated, deployed) = unread
         self._structure, self._ranges, self._stated = structure, ranges, stated
         self._broadcast = None if deployed is None else (deployed.kernel, {})
         self._settings = None if deployed is None else deployed.settings
-        self._held, self._asked = {}, call.asked
-        names = [slot.name for slot in self._kernel.program.planes]
-        self._wrapped = dict(zip(names, wrapped))
+        self._held = {}
+        names = self._kernel.program.slot_names
         self._arguments = _Arguments(
-            call.n, given, dict(zip(names, call.views)), call.uniforms, {}, {}, given
+            n,
+            given,
+            dict(zip(names, call.views)),
+            call.uniforms,
+            call.counters,
+            {},
         )
         return getattr(self, name)
 
@@ -1574,19 +1772,14 @@ class BoundPlan:
         )
         self._wire(arguments)
 
-    def _wire(self, arguments: _Arguments, kept: frozenset = frozenset()) -> None:
+    def _wire(self, arguments: _Arguments) -> None:
         """Wrap ``arguments``' planes and bind them with its uniforms, replacing the planes of the earlier bind. A plane over the
         caller's array comes from the graph's store when this plan has joined one, else it is this plan's own. The handles
         are held while bound, since a launch hands some of them to the library as the caller's (a stage's reduction); those of
-        the earlier bind free themselves. ``kept``: the slots whose plane of the earlier bind stays, over an array a rebind was
-        not given, so that array is not exported again. Every plane lives where the plan's place is: no array is asked."""
+        the earlier bind free themselves. Every plane lives where the plan's place is: no array is asked."""
         door, kernel, device = self._door, self._kernel, self._place.device
         wrapped, views = {}, dict(arguments.planes)
         for name, view in arguments.planes.items():
-            if name in kept:
-                wrapped[name] = self._wrapped[name]
-                views[name] = self._arguments.planes[name]
-                continue
             if self._store is None:
                 wrapped[name] = through_door(_place.wrap, door, view, device)
                 continue
@@ -1611,6 +1804,7 @@ class BoundPlan:
         )
         self._wrapped = wrapped
         self._arguments = arguments._replace(planes=views)
+        self._counters = arguments.counters
         self._producers = _place.foreign(views.values(), device)
         self._held = {}  # what ``planes`` handed out was of the arrays bound before
 
@@ -1810,9 +2004,7 @@ class BoundPlan:
             raise (
                 self._closed() if not self._plan.live else HawkError(str(refusal))
             ) from refusal
-        if (
-            not self._programmed and self._arguments.counters
-        ):  # a kernel the program binds has no counter
+        if self._counters:
             self.settle_counters()
         return tiles
 
@@ -1892,10 +2084,10 @@ class BoundPlan:
         """Add what a run counted to the counter arrays the caller bound (``finished_count``, a dispatch group's branch
         counters); nothing when it bound none. ``counted`` has the shape of :meth:`counters` and defaults to it. The adds run
         with the card of the plan's place current."""
-        if self._arguments.counters:
+        if self._counters:
             counted = self.counters() if counted is None else counted
             with self._place.card_current():
-                self._kernel._fill_counters(counted, self._arguments.counters)
+                self._kernel._fill_counters(counted, self._counters)
 
     def counters(self) -> dict:
         """The library's counters of the plan: ``finished`` and ``steps`` (``None`` when the kernel has none) and ``mix``.
@@ -1908,7 +2100,7 @@ class BoundPlan:
         An extent stated by label at bind (``e=``) stays too; a rebind may state it again, and a value that contradicts a bound
         plane is refused by name.
 
-        Arrays the kernel's program binds are asked, counted and wrapped alone, and the door checks them; any other rebind runs
+        Arrays the kernel's program binds are bound in one door call, which checks them; any other rebind runs
         the checks of :meth:`hawk.plans.Plan.bind` over the whole set. The sample count cannot change. A plane bound
         broadcast keeps its pattern: it takes any shape of it, or the compact buffer it holds, and another pattern is refused.
         """
@@ -1916,9 +2108,7 @@ class BoundPlan:
             return self
         n_samples, layout = self._stated
         held = self._arguments
-        asked = (_place.Asked() if self._asked is None else self._asked).kept(
-            value for name, value in held.given.items() if name not in planes
-        )
+        asked = _place.Asked()
         shown = merged = {**held.given, **planes}
         # the arrays given live where the bound ones do: a launch runs on one door
         _place.place_of(merged, self._kernel.path.name, asked)
@@ -1941,22 +2131,13 @@ class BoundPlan:
                 f"{self._kernel.path.name}: rebind cannot change the sample count, bound for {self._n}, "
                 f"got {arguments.n_samples}; bind a new plan"
             )
-        given = {id(_place.unmarked(value)) for value in planes.values()}
-        kept = frozenset(
-            name
-            for name, source in arguments.sources.items()
-            if held.sources.get(name) is source
-            and id(_place.unmarked(source)) not in given
-            and self._store is None
-        )
-        self._asked = asked
-        self._wire(arguments, kept)
+        self._wire(arguments)
         return self
 
     def _rebound(self, planes: dict) -> bool:
-        """Rebind ``planes`` by the kernel's program: each given array asked its place once, its count read, its plane wrapped
-        and the given slots bound in one door call, the other slots staying as they are. ``False`` when a value leaves the
-        program (the general rebind then checks and words it); nothing has changed then."""
+        """Rebind ``planes`` by the kernel's program: each given array viewed and the given slots bound in one door call, which
+        checks each array's place and extent against the plan, the other slots staying as they are. ``False`` when a value
+        leaves the program or the door refuses it (the general rebind then checks and words it); nothing has changed then."""
         kernel, door, device = self._kernel, self._door, self._place.device
         program = kernel.program
         ndarray = getattr(sys.modules.get("numpy"), "ndarray", None)
@@ -1974,67 +2155,49 @@ class BoundPlan:
                 uniforms[name] = value
                 continue
             if type(value) is ndarray and not slot.viewed:
-                if device != _place.HOST or (slot.votes and value.shape != (self._n,)):
-                    return False
                 view = value
             else:
                 if asked is None and type(value) is not ndarray:
                     asked = _place.Asked()
                 found = (
                     kernel._program_view(slot, value, ndarray, asked)
-                    if _place_of_value(value, ndarray, asked) == device
+                    if _place_of_first(value, ndarray, asked, device) is not None
                     else None
                 )
-                if found is None or (slot.votes and found[1] != self._n):
+                if found is None or found[1] not in (None, self._n):
                     return False
                 view = found[0]
             indices.append(slot.index)
             views.append(view)
+        arrays, stream = _offered(door, views, device)
         try:
-            if (
-                device == _place.HOST
-            ):  # host memory: no card to make current, every view NumPy's or wrapped as given
-                wrapped = [
-                    door.plane_wrap(view)
-                    if type(view) is ndarray
-                    else _place.wrap(door, view, device)
-                    for view in views
-                ]
-            else:
-                with self._place.card_current():
-                    wrapped = [_place.wrap(door, view, device) for view in views]
-            door.bind(
-                self._plan,
-                indices,
-                wrapped,
-                [program.uniforms[name] for name in uniforms],
-                list(uniforms.values()),
-            )
-        except (_aerie.NotWritten, _aerie.BadRequest, _aerie.Fault):
+            with self._place.card_current():  # a host place enters nothing
+                door.bind_arrays(
+                    self._plan,
+                    indices,
+                    arrays,
+                    [program.uniforms[name] for name in uniforms],
+                    list(uniforms.values()),
+                    stream,
+                )
+        except _BIND_REFUSALS:
             return False
         held = self._arguments
         if (
             self.__dict__.get("_owned") is not held
         ):  # the held dicts are copied once, then this plan's own
-            given = dict(held.given)
-            sources = given if held.sources is held.given else dict(held.sources)
             held = self._arguments = self._owned = held._replace(
-                given=given,
+                given=dict(held.given),
                 planes=dict(held.planes),
                 uniforms=dict(held.uniforms),
-                sources=sources,
             )
         names = [name for name in planes if name not in uniforms]
         held.given.update(planes)
         held.planes.update(zip(names, views))
         held.uniforms.update(uniforms)
-        if held.sources is not held.given:
-            held.sources.update((name, planes[name]) for name in names)
-        self._wrapped.update(zip(names, wrapped))
         if device != _place.HOST:
             self._producers = _place.foreign(held.planes.values(), device)
         self._held = {}
-        self._asked = asked
         return True
 
     def close(self) -> None:
@@ -2256,16 +2419,6 @@ def _shared_shapes_checked(sidecar: dict, arrays: dict, asked: _place.Asked) -> 
                 f"{tuple(shape)} (one value for every sample), got shape {got}"
             )
     return arrays
-
-
-def _without_unused_planes(kernel_artifact: LoadedKernel, arrays: dict) -> dict:
-    """``arrays`` without the planes the kernel declares but its body never reads or writes (a plane of a later stage of a split
-    kernel is no such plane): the compiled kernel has no slot for them, so a caller that binds one shared dict to several kernels is accepted and the plane is ignored."""
-    unused = (
-        set(kernel_artifact.declared.get("unused_planes") or ())
-        - kernel_artifact._plane_names()
-    )
-    return {name: value for name, value in arrays.items() if name not in unused}
 
 
 def _refuse_unbound_names(

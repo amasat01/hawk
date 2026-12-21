@@ -971,18 +971,27 @@ def build(kernel, directory, *, name: str | None = None, **settings) -> Artifact
 
 def _one_unit(name: str, answer: dict, does: str) -> dict:
     """The one unit with a text of the lowering ``answer`` of the kernel ``name``, else a refusal naming why it runs as several:
-    a split with a team stage is a team kernel, any other split a reduction over samples (the answer's records decide, not the
-    name). ``does`` says what the caller publishes."""
+    a split with a unit worked by a team is a team kernel, any other split a reduction over samples (the answer's records
+    decide, not the name). ``does`` says what the caller publishes."""
     written = [unit for unit in answer["units"] if unit["texts"]]
     if len(written) == 1:
         return written[0]
-    stages = (stage for unit in answer["units"] for stage in unit["meta"]["stages"])
-    if any(stage.get("team") is not None for stage in stages):
+    if any(_worked_by_a_team(unit) for unit in answer["units"]):
         cause = "is worked by a team per sample, so it runs as several stages, one launch each"
     else:
         cause = "reads a value reduced over samples, so it runs as several launches"
     raise HawkError(
         f"{name!r} {cause}: {does} ONE artifact — call build_bundle([kernel], ...) instead"
+    )
+
+
+def _worked_by_a_team(unit: dict) -> bool:
+    """Whether the backend states a team for ``unit``: in a stage's record (a stage worked by a team per sample), or in the
+    record of a target whose library writes the unit in a form of its own (a warp per lane)."""
+    stages = unit["meta"]["stages"]
+    targets = unit["description"]["targets"].values()
+    return any(stage.get("team") is not None for stage in stages) or any(
+        target.get("team") is not None for target in targets
     )
 
 

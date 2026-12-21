@@ -64,8 +64,11 @@ def plans(cache_dir):
 
 
 def _uniforms(counting: _Counting) -> list:
-    """The uniform values of the one bind ``counting`` saw, each with its type."""
-    (values,) = [args[4] for name, args in counting.calls if name == "bind"]
+    """The uniform values of the one bind ``counting`` saw, each with its type: a bind of planes or of the caller's
+    arrays, whose uniform values are both the fifth argument."""
+    (values,) = [
+        args[4] for name, args in counting.calls if name in ("bind", "bind_arrays")
+    ]
     return [(type(value), value) for value in values]
 
 

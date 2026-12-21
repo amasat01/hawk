@@ -101,6 +101,23 @@ def test_a_bundle_with_a_host_target_has_the_team_form_refused_by_the_host_card_
         )
 
 
+def test_a_segmented_kernel_whose_device_unit_is_a_warp_per_lane_is_refused_by_emit_source_as_worked_by_a_team():
+    """Oracle: the backend's record of the device target states the team of the warp form, so the split is a team kernel's,
+    not a reduction's."""
+    from hawk.artifact import emit_source
+
+    seg, _ = W.segmented_units(W.fill_mask_seg)
+    with pytest.raises(
+        HawkError, match=r"worked by a team per sample.*call build_bundle"
+    ):
+        emit_source(
+            seg,
+            targets=("cuda",),
+            options=W.arch_options(_a1_arch()),
+            settings=BuildSettings(wide_form="team"),
+        )
+
+
 # -- what the build writes -----------------------------------------------------------------------
 
 
