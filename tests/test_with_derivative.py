@@ -31,7 +31,7 @@ def test_with_derivative_values_match_the_function_and_its_derivative():
     x = np.linspace(-2.0, 2.0, 257)
     dx = np.linspace(0.5, 1.5, 257)
     y, dy = np.zeros_like(x), np.zeros_like(x)
-    hawk.deploy(k).run(x=x, p=3.0, y=y, dot_x=dx, dot_y=dy)
+    hawk.deploy(k)(x=x, p=3.0, y=y, dot_x=dx, dot_y=dy)
     np.testing.assert_allclose(y, 3.0 * np.sin(x), rtol=1e-14, atol=1e-15)
     np.testing.assert_allclose(dy, 3.0 * np.cos(x) * dx, rtol=1e-14, atol=1e-15)
 

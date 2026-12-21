@@ -13,7 +13,7 @@ script written against the old package can be moved line by line.
 | Old call | hawk call | Note |
 |---|---|---|
 | `eagle.deploy(k)`, `eagle.plan.auto([k], ...)` | `hawk.deploy(k)` | a list of kernels is one bundle: `hawk.deploy([k, k_jvp])` |
-| `eagle.deploy(k).run(x=...)` | `hawk.deploy(k).run(x=...)` | or call the plan: `plan(x=...)` |
+| `eagle.deploy(k).run(x=...)` | `hawk.deploy(k)(x=...)` | a plan is called |
 | `run(returns="cupy")`, `run(returns="torch")`, `run(returns="jax")` | `hawk.deploy(k)` runs where the arrays live | `returns=` is gone; for a NumPy array use `hawk.to_numpy(result)`; for a framework array use `cupy.from_dlpack(hawk.asarray(x, device=))`, or `hawk.frameworks.jax.function(k)(x)`, which returns a JAX array |
 | `eagle.simulate(k, scalar_type=, dispatch="segmented")` | `hawk.deploy(k, scalar_type="float32", dispatch="segmented")` | `simulate` takes planes only and refuses both keywords by name |
 | a one-sample run, `float(one)` | `one.item()`, or `float(one[0])` | the result has shape `(1,)`, not `()` |
@@ -66,7 +66,7 @@ script written against the old package can be moved line by line.
 | none | `g.arrays()`, `g.node_kinds()` | what a built graph carries and the kind of each node |
 | `eagle.GraphPipeline`, `eagle.GraphComposer` | `hawk.GraphPipeline`, `hawk.GraphComposer` | |
 | `eagle.diff.reverse(g.record, ...)` | `hawk.reverse(g.record, ...)` | |
-| `run(..., returns="numpy")`, `simulate(..., returns="numpy")`, a direct call with `returns="numpy"`, `SimResult.returned("numpy")` | `hawk.to_numpy(plan.run(...))`, `hawk.to_numpy(hawk.simulate(...))` | `to_numpy` takes one array or a whole result (a mapping, a tuple or list, a result object, nested), converts each array and leaves the rest; `returns=` is gone, so a plane may be named `returns` |
+| `run(..., returns="numpy")`, `simulate(..., returns="numpy")`, a direct call with `returns="numpy"`, `SimResult.returned("numpy")` | `hawk.to_numpy(plan(...))`, `hawk.to_numpy(hawk.simulate(...))` | `to_numpy` takes one array or a whole result (a mapping, a tuple or list, a result object, nested), converts each array and leaves the rest; `returns=` is gone, so a plane may be named `returns` |
 | `reverse(record, seeds, returns="numpy")` | `hawk.reverse(record, seeds)`, then `hawk.to_numpy(grad)` | gradients are NumPy arrays on the host; the keyword is refused by name |
 | `reverse(wrt=["x"])` where `x` names the arrays of two launches | `wrt=["square.x"]` | the launch's name qualifies the plane; a bare name that is ambiguous is refused with the choices |
 | a plan bound by hand in a recorded graph | `hawk.deploy(k, reverse=True)` | a plan made without it has no vjp and the reverse refuses it by name |

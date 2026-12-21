@@ -659,7 +659,9 @@ def outcome(plan, form: str, arrays: dict) -> str:
             halves = hawk.plan(plan.kernel, hawk.HostSerial, npartitions=2)
             halves.bind(**stated, **arrays).close()
             return "accepted"
-        out = plan.run(**stated, **arrays)
+        out = plan(**stated, **arrays)
+        if out is None:  # a kernel with no output plane runs and returns nothing
+            return "accepted"
         out = out if isinstance(out, dict) else {"": out}
         return "accepted " + " ".join(
             f"{k}={float(np.sum(hawk.to_numpy(v)))!r}" for k, v in sorted(out.items())
@@ -707,15 +709,15 @@ def test_an_accepted_call_reaches_none_of_the_checks_that_word_refusals(
     ):
         plans[kernel].bind(**base(kernel)).close()
         if plans[kernel].kernel.output_names():
-            plans[kernel].run(**base(kernel))
+            plans[kernel](**base(kernel))
     plans["gridded"].bind(x=_ramp(0), y=np.zeros(N), row=ROWS).close()
-    plans["gridded"].run(x=_ramp(0, (ROWS, COLS)))
-    plans["recorded"].run(p=_Fields(pos=_ramp(0, (2, N)), mass=_ramp(1)))
-    plans[BROADCAST].run(x=1.5, row=ROWS)
-    plans["switched"].run(**base("switched") | {"k": np.arange(N) % 3})
-    plans["six"].run(**{k: v for k, v in base("six").items() if k in "abc"})
-    plans["peak"].run(x=_ramp(0))
-    plans["totals"].run(v=_ramp(0, (2, N)))
+    plans["gridded"](x=_ramp(0, (ROWS, COLS)))
+    plans["recorded"](p=_Fields(pos=_ramp(0, (2, N)), mass=_ramp(1)))
+    plans[BROADCAST](x=1.5, row=ROWS)
+    plans["switched"](**base("switched") | {"k": np.arange(N) % 3})
+    plans["six"](**{k: v for k, v in base("six").items() if k in "abc"})
+    plans["peak"](x=_ramp(0))
+    plans["totals"](v=_ramp(0, (2, N)))
     counted = np.zeros(1, dtype=np.uint32)
     bound = plans["floor_reached"].bind(**base("floor_reached"), **{FINISHED: counted})
     bound.launch()
@@ -747,7 +749,7 @@ def test_a_plain_kernel_enters_neither_the_lane_nor_the_broadcast_module(
     bound.launch()
     bound.rebind(a=_ramp(7))
     bound.close()
-    plans["six"].run(**{k: v for k, v in base("six").items() if k in "abc"})
+    plans["six"](**{k: v for k, v in base("six").items() if k in "abc"})
     assert entered == []
 
 
@@ -913,7 +915,7 @@ RECORDED = {
     "doubled-width-4": "refused, HawkError: kernel 'doubled': plane 'v' is declared 3 component(s) wide, so at n=64 its plane is (3, 64); got (4, 64); pass a slice of 64 samples",
     "floor-finished-2": "refused, HawkError: kernel 'floor_reached': argument 'finished_count': this counter has 1 cell(s), got shape (2,)",
     "floor-finished-float": "accepted",
-    "floor-finished-given": "refused, HawkError: units: this kernel declares no output plane, so run() has nothing to return",
+    "floor-finished-given": "accepted",
     "floor-finished-list": "refused, HawkError: kernel 'floor_reached': argument 'finished_count': the library fills this counter after the launch; pass a writable array, numpy.zeros(1, dtype=numpy.uint32)",
     "floor-finished-read-only": "refused, HawkError: kernel 'floor_reached': argument 'finished_count': the library fills this counter after the launch, so it must be writable, got a read-only array",
     "floor-terminated-left-out": "refused, HawkError: kernel 'floor_reached': argument 'terminated': this kernel declares a 'terminated' slot for it, but no value was bound",
@@ -932,7 +934,7 @@ RECORDED = {
     "floor_reached-h-strided": "refused, HawkError: kernel 'floor_reached': argument 'h': hawk.runtime binds a plane at computed sample offsets, so it must be C-contiguous, got a strided buffer — pass np.ascontiguousarray(h)",
     "floor_reached-h-subclass": "accepted",
     "floor_reached-missing": "refused, HawkError: kernel 'floor_reached': argument 'h': this kernel declares a 'plane_in' slot for it, but no value was bound",
-    "floor_reached-run": "refused, HawkError: units: this kernel declares no output plane, so run() has nothing to return",
+    "floor_reached-run": "accepted",
     "floor_reached-stray": "refused, HawkError: kernel 'floor_reached': ['stray'] are not planes it declares (declared: ['finished_count', 'h', 'terminated'])",
     "floor_reached-terminated-0d": "refused, HawkError: hawk.run: 'terminated' is one sample (shape ()) but 'h' is a batch of 64 (shape (64,)); a call is one sample or one batch, never both. A value shared by every sample is a Param (scalar) or a Table (vector); a Grid kernel's per-sample input also takes a scalar; or tile it once: np.full(64, terminated)",
     "floor_reached-terminated-2d": "refused, HawkError: kernel 'floor_reached': plane 'terminated' is declared 1 component(s) wide, so at n=64 its plane is (64,); got (1, 64); pass a slice of 64 samples",
@@ -1483,7 +1485,7 @@ RECORDED = {
     "spread-bind": "accepted",
     "spread-halves": "refused, HawkError: units: this kernel reads a value reduced over every sample, so it runs over every sample (no base= or count=)",
     "spread-missing": "refused, HawkError: hawk.run: no bound PER-SAMPLE plane to read the sample count from (arg_spec carries none of ('plane_in', 'terminated', 'mutable', 'out') bound in arrays) — a lookup/wide_in/plane_out plane's own length is a runtime quantity unrelated to n_samples and never votes; pass n_samples= explicitly",
-    "spread-run": "refused, HawkError: units: this kernel declares no output plane, so run() has nothing to return",
+    "spread-run": "accepted",
     "spread-s-0d": "refused, HawkError: kernel 'spread': the cell 's' holds 1 value(s); it is one value per column, 2 here",
     "spread-s-2d": "accepted",
     "spread-s-by-column": "accepted",

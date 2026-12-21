@@ -24,7 +24,7 @@ def _on_card(kernel, out, name="v", **planes):
     cupy = pytest.importorskip("cupy")
     result = cupy.asarray(out)
     given = {key: cupy.asarray(value) if isinstance(value, np.ndarray) else value for key, value in planes.items()}
-    hawk.deploy(kernel).run(**given, **{name: result})
+    hawk.deploy(kernel)(**given, **{name: result})
     return cupy.asnumpy(result)
 
 

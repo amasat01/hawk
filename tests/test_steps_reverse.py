@@ -96,8 +96,8 @@ def built(tmp_path_factory):
         )
         sv = hawk.Kernel(f"{name}_sv", step_vjp(k, wrt=WRT[name]))
         kernels += [k, fused, fz, sv]
-        derivative[fz.name] = (fused.name, "0" * 64)
-        derivative[sv.name] = (k.name, "0" * 64)
+        derivative[fz.name] = fused.name
+        derivative[sv.name] = k.name
     hawk.build(kernels, out, targets=("host",), derivative=derivative)
     return {n: hawk.load(out, n) for n in [k.name for k in kernels]}, out
 
@@ -308,7 +308,7 @@ def test_the_fused_reverse_on_the_device_matches_the_per_step_reverse(
         [k, fused, fz, sv],
         tmp_path_factory.mktemp("steps_reverse_dev"),
         targets=("cuda", "host"),
-        derivative={fz.name: (fused.name, "0" * 64), sv.name: (k.name, "0" * 64)},
+        derivative={fz.name: fused.name, sv.name: k.name},
     )
     arts = {
         a.name: hawk.load(bundle.directory, a.name, a.description) for a in bundle.artifacts

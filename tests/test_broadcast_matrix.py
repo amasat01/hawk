@@ -113,7 +113,7 @@ def test_forward_matches_broadcast_to_through_every_door(run_cache, cache_dir, r
     np.testing.assert_allclose(np.asarray(mscal(m, x, a=A)), want, rtol=1e-13)
     plan = hawk.deploy(mscal, targets=("host",), cache_dir=cache_dir)
     np.testing.assert_allclose(np.asarray(plan(m, x, a=A)), want, rtol=1e-13)
-    np.testing.assert_allclose(np.asarray(plan.run(M=m, x=x, out=np.zeros(LANE), a=A)), want, rtol=1e-13)
+    np.testing.assert_allclose(np.asarray(plan(M=m, x=x, out=np.zeros(LANE), a=A)), want, rtol=1e-13)
     out = np.zeros(LANE)
     plan.bind(M=m, x=x, out=out, a=A).launch()
     np.testing.assert_allclose(out, want, rtol=1e-13)

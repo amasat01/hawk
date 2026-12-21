@@ -396,7 +396,7 @@ def test_the_compiled_kernel_of_an_alias_equals_numpy(name, tmp_path):
     helpers = _helpers(**helper_sources)
     plan = hawk.deploy(_alias_kernel(body, helpers), targets=("host",), cache_dir=str(tmp_path))
     out = np.zeros(len(_XS))
-    plan.run(x=_XS, v=np.tile(_V[:, None], (1, len(_XS))), a=np.tile(_A[:, :, None], (1, 1, len(_XS))), y=out)
+    plan(x=_XS, v=np.tile(_V[:, None], (1, len(_XS))), a=np.tile(_A[:, :, None], (1, 1, len(_XS))), y=out)
     want = [_python(body, helpers, x, v=_V, a=_A)["y"] for x in _XS]
     np.testing.assert_allclose(out, want, rtol=1e-12)
 

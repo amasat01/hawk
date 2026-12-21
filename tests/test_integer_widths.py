@@ -276,7 +276,7 @@ def test_an_index_output_reads_back_as_an_int32_array(tmp_path, cache_dir):
     loaded = _loaded(tripled, tmp_path, cache_dir)
     assert loaded.declared["arg_dtypes"]["out"] == "int32"
     idx = np.array([1, -4, 2**30, 715827883], np.int32)
-    got = np.asarray(hawk.plan(loaded).run(idx=idx))
+    got = np.asarray(hawk.plan(loaded)(idx=idx))
     with np.errstate(over="ignore"):
         want = idx * np.int32(3)
     assert got.dtype == np.int32 and np.array_equal(got, want)

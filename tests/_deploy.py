@@ -85,9 +85,12 @@ def resolve_primal(
     or a different session entirely) — a consumer that DOES load a set of
     units is the one that can turn the digest back into a sidecar.
 
-    ``primal_unit`` absent/``None`` means "the same bundle as this
-    derivative" (the original, single-manifest case) and is looked
-    up in ``own_bundle`` directly; any other value is looked up in
+    ``primal_unit`` absent/``None`` means no unit is named: the primal is the
+    unit of that name in the same build (the same key), if that build has
+    one; it is never looked up elsewhere in a folder or the cache. It is
+    looked up in ``own_bundle``, the derivative's own build, and a record
+    whose primal is not there was built without its primal, which is an
+    answer, not a mistake. Any other value is looked up in
     ``other_bundles``, a ``{unit_digest: Bundle}`` map of every OTHER unit
     this consumer has loaded — the shape a real consumer builds once, from
     every manifest it opened, rather than per reference. Refuses NAMING what
@@ -116,6 +119,12 @@ def resolve_primal(
     for artifact in bundle.artifacts:
         if artifact.name == primal_name:
             return artifact.description
+    if unit_digest is None:
+        raise ValueError(
+            f"{sidecar.get('kernel')!r} was built without its primal: no unit is "
+            f"named, and its own build holds no {primal_name!r} (has: "
+            f"{[a.name for a in bundle.artifacts]})"
+        )
     raise ValueError(
         f"{sidecar.get('kernel')!r}'s derivative names primal {primal_name!r}, "
         f"which is not a member of the resolved unit (has: "

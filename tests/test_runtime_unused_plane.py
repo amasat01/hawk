@@ -56,7 +56,7 @@ def test_a_declared_unused_plane_is_ignored_by_a_plan_a_bound_plan_and_a_graph_m
     wanted = x + 1.0
     deployed = hawk.deploy(drops_a_plane)
     y = np.zeros(N)
-    deployed.run(x=x, spare=np.zeros(N), y=y)
+    deployed(x=x, spare=np.zeros(N), y=y)
     np.testing.assert_array_equal(y, wanted)
     y = np.zeros(N)
     bound = deployed.bind(x=x, spare=np.zeros(N), y=y)

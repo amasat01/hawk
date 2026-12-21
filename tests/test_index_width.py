@@ -309,5 +309,5 @@ def test_the_parameter_block_is_not_shifted_at_the_default_width(built):
     count. Running it is what says the block lines up."""
     n = 16
     x = np.arange(n, dtype=float) + 1.0
-    got = hawk.plan(hawk.load(built["fraction"].directory, "fraction")).run(x=x)
+    got = hawk.plan(hawk.load(built["fraction"].directory, "fraction"))(x=x)
     np.testing.assert_allclose(got, D.ref_fraction(x, n))

@@ -32,5 +32,5 @@ def test_a_subclass_of_the_kernel_class_deploys_and_runs_as_a_kernel(private_cac
     table = np.random.default_rng(13).random(LENGTH)
     where = np.arange(LENGTH, dtype=np.int32)[::-1].copy()
     y = np.zeros(LENGTH)
-    hawk.deploy(mine).run(table=table, where=where, y=y)
+    hawk.deploy(mine)(table=table, where=where, y=y)
     np.testing.assert_array_equal(y, table[where])

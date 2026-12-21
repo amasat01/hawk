@@ -36,12 +36,12 @@ def _launch(place, block, **planes):
     declared = {name for _, name in block.arg_spec}
     given = {k: v for k, v in planes.items() if k in declared}
     if place.library is np:
-        hawk.deploy(block).run(**given)
+        hawk.deploy(block)(**given)
         return
     place.library.cuda.Device().synchronize()
     moved = {k: place.array(v) if isinstance(v, np.ndarray) else v for k, v in given.items()}
     place.library.cuda.Device().synchronize()
-    hawk.deploy(block).run(**moved)
+    hawk.deploy(block)(**moved)
     hawk.synchronize()
     for k, v in given.items():
         if isinstance(v, np.ndarray):

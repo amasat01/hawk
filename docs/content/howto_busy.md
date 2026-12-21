@@ -42,7 +42,7 @@ for t in threads:
 print(len(seen), all(np.array_equal(s, want) for s in seen))   # 160 True
 ```
 
-Eight threads launched 160 times and every launch left the closed-form values. Two threads may also call one plan over their own arrays (`plan.run(x=..., y=...)`); each waits its turn and each result is right. Planes the threads share are theirs to order: the wait serialises the launches, not what you read between them.
+Eight threads launched 160 times and every launch left the closed-form values. Two threads may also call one plan over their own arrays (`plan(x=..., y=...)`); each waits its turn and each result is right. Planes the threads share are theirs to order: the wait serialises the launches, not what you read between them.
 
 ## A launch over device memory is queued
 

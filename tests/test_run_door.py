@@ -153,9 +153,9 @@ def test_a_build_finds_its_backends_by_the_word_the_answers_state_whatever_the_m
     text, roster = backends._roster()
     rows = [{**row, "name": f"{row['name']}-machine"} for row in roster["aeries"]]
     monkeypatch.setattr(backends, "_roster", lambda: (text, {**roster, "aeries": rows}))
-    built = hawk.artifact.build_one(
+    built = hawk.build(
         axpb, tmp_path, targets=("host",), cache_dir=str(tmp_path / "store")
-    )
+    ).artifacts[0]
     x, y = np.arange(N, dtype=np.float64), np.zeros(N)
     hawk.run(hawk.load(tmp_path, built.name), x=x, a=2.0, b=1.0, y=y)
     np.testing.assert_array_equal(y, 2.0 * x + 1.0)

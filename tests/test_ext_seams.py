@@ -66,7 +66,7 @@ N = 16
 def _run_host(bundle, kernel, **kw):
     """``kernel`` of ``bundle`` run once over ``kw`` in ONE serial call over the whole range: its fixtures share a lane
     / a mask, so a tiled run would observe the library's schedule, not the seam."""
-    return hawk.plan(hawk.load(bundle.directory, kernel), hawk.HostSerial).run(**kw)
+    return hawk.plan(hawk.load(bundle.directory, kernel), hawk.HostSerial)(**kw)
 
 
 @pytest.mark.parametrize("structure", [hawk.HostSerial, hawk.HostTeam], ids=["serial", "team"])
@@ -160,7 +160,7 @@ def test_sink_contract_a_multi_writer_scatter_commits_every_term_on_the_device(b
     x = np.ones(n)
     lane = (np.arange(n) % lanes).astype(np.int32)
     bundle = built["scatter"]
-    got = hawk.plan(hawk.load(bundle.directory, "scatter"), hawk.DeviceKernel).run(x=cp.asarray(x), lane=cp.asarray(lane))
+    got = hawk.plan(hawk.load(bundle.directory, "scatter"), hawk.DeviceKernel)(x=cp.asarray(x), lane=cp.asarray(lane))
     hawk.synchronize()
     acc = got[0] if isinstance(got, tuple) else got
     acc = np.asarray(acc.get() if hasattr(acc, "get") else acc)
@@ -186,7 +186,7 @@ def test_sink_contract_a_multi_writer_scatter_commits_every_term_on_the_device_c
     x = np.ones(n)
     lane = (np.arange(n) % lanes).astype(np.int32)
     bundle = built["scatter_c_comp"]
-    result = hawk.plan(hawk.load(bundle.directory, "scatter_c"), hawk.DeviceKernel).run(x=cp.asarray(x), lane=cp.asarray(lane))
+    result = hawk.plan(hawk.load(bundle.directory, "scatter_c"), hawk.DeviceKernel)(x=cp.asarray(x), lane=cp.asarray(lane))
     hawk.synchronize()
     acc, acc_c = result["acc"], result["acc_c"]
     acc = np.asarray(acc.get() if hasattr(acc, "get") else acc)

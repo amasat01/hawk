@@ -57,7 +57,7 @@ hawk.run(hawk.load(directory, "gather"), n_samples=3, edges=edges, y=y,
 # y == [1., 8., 9.]   (edges[e * 3 + c])
 ```
 
-`directory` is where `hawk.artifact.build` put the kernel. Because the length is not part of the build, one build serves any number of edges. A `Table` is the better choice when the data has named axes; `Wide` is for a flat `edge x component` block.
+`directory` is where `hawk.build` put the kernel. Because the length is not part of the build, one build serves any number of edges. A `Table` is the better choice when the data has named axes; `Wide` is for a flat `edge x component` block.
 
 ## A wide output: `WideOut`
 

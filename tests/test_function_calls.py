@@ -79,7 +79,7 @@ def _text(kernel, target="host"):
 
 def _run(kernel, cache_dir, x, y):
     out = np.zeros_like(x)
-    hawk.deploy(kernel, targets=("host",), cache_dir=cache_dir).run(x=x, y=y, out=out)
+    hawk.deploy(kernel, targets=("host",), cache_dir=cache_dir)(x=x, y=y, out=out)
     return out
 
 
@@ -284,7 +284,7 @@ def _drag(v, rho):
 
 def _run_planes(kernel, cache_dir, out_shape, **planes):
     out = np.zeros(out_shape)
-    hawk.deploy(kernel, targets=("host",), cache_dir=cache_dir).run(out=out, **planes)
+    hawk.deploy(kernel, targets=("host",), cache_dir=cache_dir)(out=out, **planes)
     return out
 
 

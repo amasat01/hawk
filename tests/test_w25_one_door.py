@@ -48,23 +48,6 @@ def test_a_setting_given_as_a_keyword_of_its_own_is_refused_by_name_naming_setti
         _build(tmp_path, "flat", cache_dir, **stated, **{key: value})
 
 
-def test_the_one_kernel_build_refuses_a_setting_keyword_naming_itself(
-    tmp_path, cache_dir
-):
-    from hawk.artifact import build_one
-
-    with pytest.raises(
-        HawkError, match=r"hawk\.artifact\.build_one: wide_form= is not taken"
-    ):
-        build_one(
-            solve3,
-            tmp_path / "one",
-            targets=("host",),
-            cache_dir=cache_dir,
-            wide_form="thread",
-        )
-
-
 def test_the_form_sets_are_validated_in_one_place():
     from hawk import build_settings
 

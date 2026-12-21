@@ -96,7 +96,7 @@ def _tangent(primal, cache_dir, **planes):
     kernel = Kernel(f"{primal.name}_jvp", hawk.diff.jvp(primal))
     shape = planes["dot_out"].shape if "dot_out" in planes else None
     planes.setdefault("dot_out", np.zeros(LANES) if shape is None else np.zeros(shape))
-    hawk.deploy(kernel, targets=("host",), cache_dir=cache_dir).run(**planes)
+    hawk.deploy(kernel, targets=("host",), cache_dir=cache_dir)(**planes)
     return planes["dot_out"]
 
 
@@ -105,7 +105,7 @@ def _gradients(primal, cache_dir, names, **planes):
     kernel = Kernel(f"{primal.name}_vjp", hawk.diff.vjp(primal))
     for name in names:
         planes[f"bar_{name}"] = np.zeros_like(planes[name])
-    hawk.deploy(kernel, targets=("host",), cache_dir=cache_dir).run(**planes)
+    hawk.deploy(kernel, targets=("host",), cache_dir=cache_dir)(**planes)
     return [planes[f"bar_{name}"] for name in names]
 
 
@@ -331,7 +331,7 @@ def test_the_tangent_of_the_reverse_of_a_traced_function_equals_the_second_deriv
         "x": x, "y": y, "bar_out": np.ones(LANES), "dot_x": np.ones(LANES),
         "dot_bar_x": np.zeros(LANES), "dot_bar_y": np.zeros(LANES),
     }  # fmt: skip
-    hawk.deploy(second, targets=("host",), cache_dir=cache_dir).run(**planes)
+    hawk.deploy(second, targets=("host",), cache_dir=cache_dir)(**planes)
     # outer = (x*x + y) * y: d/dx = 2 x y, whose derivative along x is 2 y; d/dy = x*x + 2 y, along x it is 2 x
     assert _within(planes["dot_bar_x"], [2.0 * y])
     assert _within(planes["dot_bar_y"], [2.0 * x])

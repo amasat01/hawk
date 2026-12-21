@@ -19,7 +19,6 @@ import _oracle as O
 
 import hawk
 import hawk.math as m
-from hawk.artifact import build_one
 
 N = 1 << 21
 
@@ -67,7 +66,7 @@ def _asian_exact() -> float:
 
 
 def test_geometric_asian_with_consecutive_counters_matches_its_closed_form(tmp_path, cache_dir):
-    build_one(asian12, tmp_path / "asian", targets=("host",), cache_dir=cache_dir)
+    hawk.build(asian12, tmp_path / "asian", targets=("host",), cache_dir=cache_dir)
     loaded = O.load(tmp_path / "asian", "asian12")
     y = np.asarray(O.run_kernel(loaded, N, **O.planes(loaded, N, {"seed": _plane(N, 7)})),
                    dtype=np.float64)
@@ -77,7 +76,7 @@ def test_geometric_asian_with_consecutive_counters_matches_its_closed_form(tmp_p
 
 
 def test_uniform_and_normal_on_the_same_pair_are_unrelated(tmp_path, cache_dir):
-    build_one(uniform_and_normal, tmp_path / "un", targets=("host",), cache_dir=cache_dir)
+    hawk.build(uniform_and_normal, tmp_path / "un", targets=("host",), cache_dir=cache_dir)
     loaded = O.load(tmp_path / "un", "uniform_and_normal")
     u, z = (np.asarray(p, dtype=np.float64) for p in O.run_kernel(
         loaded, N, **O.planes(loaded, N, {"seed": _plane(N, 11), "counter": _plane(N, 5)})))
@@ -89,7 +88,7 @@ def test_uniform_and_normal_on_the_same_pair_are_unrelated(tmp_path, cache_dir):
 
 
 def test_mvn_components_0_and_2_have_an_independent_fourth_moment(tmp_path, cache_dir):
-    build_one(mvn_identity, tmp_path / "mvn", targets=("host",), cache_dir=cache_dir)
+    hawk.build(mvn_identity, tmp_path / "mvn", targets=("host",), cache_dir=cache_dir)
     loaded = O.load(tmp_path / "mvn", "mvn_identity")
     chol = np.repeat(np.eye(3).reshape(9, 1), N, axis=1)
     y = np.asarray(O.run_kernel(loaded, N, **O.planes(

@@ -56,14 +56,16 @@ RETIRED: Mapping[str, str] = MappingProxyType({
                 "hawk.native(name, reads=..., returns=..., text={{target: body}})",
     "Kind lanes=": "Kind({slug!r}): lanes= is now samples=: Kind(..., samples=IndexSet()) runs the samples the set lists",
     "Kernel.lane_space": "Kernel.lane_space is now Kernel.sample_space",
+    "Plan.run": "plan.run(...) is gone: a plan runs as a call, plan(...), with the same arguments",
     "Artifact.entries": "Artifact.entries is gone: whether the store answered the build is Artifact.hit (and Bundle.hit), its "
                         "compile time per target is Artifact.seconds, the compiler's warnings Artifact.complaint, and "
                         "what the build made of the unit for each target is Artifact.description['targets'][target]",
     "hawk.artifact.Entry": "hawk.artifact.Entry is gone: whether the store answered a build is Artifact.hit (and Bundle.hit), "
                            "its compile time per target is Artifact.seconds, the compiler's warnings Artifact.complaint, "
                            "and what it made for each target is Artifact.description['targets'][target]",
-    "hawk.artifact.build": "hawk.artifact.build is now hawk.artifact.build_one: it builds ONE kernel into a directory "
-                           "(hawk.build builds several)",
+    "hawk.artifact.build one kernel": "{name} is gone: hawk.build(kernel, directory) builds one kernel; its unit is "
+                                      "hawk.build(kernel, directory).artifacts[0], and .artifacts holds every unit when "
+                                      "the kernel runs as several or is built with reverse=True or record=True",
     "hawk.artifact.build_bundle": "hawk.artifact.build_bundle is now hawk.build: it builds one or more kernels into one "
                                   "library",
     "build record window": "{who}: record= is True or False; the steps a recorded run keeps are window=: write "
@@ -112,6 +114,10 @@ RETIRED_NAMES = ("Accum", "Reduce", "all_samples", "primitive", "lane_position",
 
 #: the retired names of hawk.ext: asking the module for one of them raises its sentence.
 RETIRED_EXT_NAMES = ("SinkPolicy", "sink_policy", "SINK_POLICIES", "listed_lanes", "check_lane_set")
+
+
+#: the names of hawk.artifact that built one kernel; each is refused with the row "hawk.artifact.build one kernel".
+RETIRED_ONE_KERNEL_BUILDS = ("build", "build_one")
 
 
 #: the retired names of hawk.math: asking the module for one of them raises its sentence.

@@ -344,7 +344,7 @@ def test_forward_dispatch_matches_the_serial_oracle_on_the_device(
 
     kw, want = _case_kw_and_want(K, rank, dtype)
     plan = hawk.plan(hawk.load(dispatch_bundle.directory, name), hawk.DeviceKernel, npartitions=1)
-    got = cp.asnumpy(plan.run(**{k: cp.asarray(v) for k, v in kw.items()}))
+    got = cp.asnumpy(plan(**{k: cp.asarray(v) for k, v in kw.items()}))
     np.testing.assert_array_equal(got, want, err_msg=f"{name}: device dispatch")
 
 

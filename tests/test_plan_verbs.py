@@ -312,45 +312,47 @@ def test_a_finished_counter_the_caller_binds_is_filled_after_every_launch(loaded
     assert int(planes["finished_count"][0]) == n
 
 
-def test_run_returns_the_plane_itself_for_one_output(loaded):
+def test_a_call_returns_the_plane_itself_for_one_output(loaded):
     x = np.arange(N, dtype=np.float64)
-    y = hawk.plan(loaded["axpb"]).run(x=x, a=3.0, b=-2.0)
+    y = hawk.plan(loaded["axpb"])(x=x, a=3.0, b=-2.0)
     assert isinstance(y, np.ndarray) and y.shape == (N,)
     np.testing.assert_array_equal(y, 3.0 * x - 2.0)
 
 
-def test_run_returns_a_dict_by_name_for_several_outputs(loaded):
+def test_a_call_returns_a_dict_by_name_for_several_outputs(loaded):
     x = np.arange(N, dtype=np.float64)
-    got = hawk.plan(loaded["two_outputs"]).run(x=x)
+    got = hawk.plan(loaded["two_outputs"])(x=x)
     assert sorted(got) == ["v", "y"]
     np.testing.assert_array_equal(got["y"], 2.0 * x)
     np.testing.assert_array_equal(got["v"], np.stack([x, 2.0 * x, 3.0 * x]))
 
 
-def test_run_makes_a_vector_output_of_a_batch_as_wide_as_itself(loaded):
-    got = hawk.plan(loaded["two_outputs"]).run(x=np.arange(3.0))
+def test_a_call_makes_a_vector_output_of_a_batch_as_wide_as_itself(loaded):
+    got = hawk.plan(loaded["two_outputs"])(x=np.arange(3.0))
     np.testing.assert_array_equal(
         got["v"], np.array([[0, 1, 2], [0, 2, 4], [0, 3, 6.0]])
     )
 
 
-def test_run_writes_an_output_the_caller_binds_in_place_and_returns_it_as_given(loaded):
+def test_a_call_writes_an_output_the_caller_binds_in_place_and_returns_it_as_given(
+    loaded,
+):
     x, y = np.arange(N, dtype=np.float64), np.zeros(N)
-    got = hawk.plan(loaded["axpb"]).run(x=x, a=3.0, b=-2.0, y=y)
+    got = hawk.plan(loaded["axpb"])(x=x, a=3.0, b=-2.0, y=y)
     assert got is y
     np.testing.assert_array_equal(y, 3.0 * x - 2.0)
 
 
-def test_run_returns_the_cell_of_a_sum_over_samples(loaded):
+def test_a_call_returns_the_cell_of_a_sum_over_samples(loaded):
     x = np.arange(N, dtype=np.float64)
-    got = hawk.plan(loaded["total"]).run(x=x)
+    got = hawk.plan(loaded["total"])(x=x)
     assert got.shape == (1,) and got[0] == x.sum()
 
 
-def test_run_makes_a_scatter_target_as_long_as_the_lanes(loaded):
+def test_a_call_makes_a_scatter_target_as_long_as_the_lanes(loaded):
     x = np.arange(12, dtype=np.float64)
     lane = (np.arange(12) % 5).astype(np.int32)
-    got = hawk.plan(loaded["tally"], hawk.HostSerial).run(x=x, lane=lane)
+    got = hawk.plan(loaded["tally"], hawk.HostSerial)(x=x, lane=lane)
     np.testing.assert_array_equal(got, np.bincount(lane, weights=x, minlength=12))
 
 
@@ -380,14 +382,14 @@ def test_every_launch_of_a_split_kernel_equals_the_oracle_and_a_fresh_bind(
 
 def test_to_numpy_of_a_run_hands_numpy_arrays_back(loaded):
     got = hawk.to_numpy(
-        hawk.plan(loaded["two_outputs"]).run(x=np.arange(N, dtype=np.float64))
+        hawk.plan(loaded["two_outputs"])(x=np.arange(N, dtype=np.float64))
     )
     assert all(type(value) is np.ndarray for value in got.values())
 
 
-def test_run_refuses_an_input_the_caller_leaves_out_by_name(loaded):
+def test_a_call_refuses_an_input_the_caller_leaves_out_by_name(loaded):
     with pytest.raises(HawkError, match="argument 'x'"):
-        hawk.plan(loaded["axpb"]).run(a=1.0, b=0.0, n_samples=4)
+        hawk.plan(loaded["axpb"])(a=1.0, b=0.0, n_samples=4)
 
 
 def test_a_plan_over_a_plan_is_refused_by_name(loaded):
@@ -414,10 +416,20 @@ def test_a_structure_that_is_no_marker_is_refused_by_name(loaded):
 
 
 # -- deploy ------------------------------------------------------------------------------------------------------------
+def test_a_loaded_and_a_deployed_plan_take_one_call_with_n_samples_and_give_the_closed_form(
+    loaded, cache_dir
+):
+    x = np.arange(N, dtype=np.float64)
+    for plan in (hawk.plan(loaded["axpb"]), hawk.deploy(axpb, cache_dir=cache_dir)):
+        np.testing.assert_array_equal(
+            plan(x=x, a=3.0, b=-2.0, n_samples=N), 3.0 * x - 2.0
+        )
+
+
 def test_deploy_of_one_kernel_returns_a_plan_that_runs_it(cache_dir):
     plan = hawk.deploy(axpb, cache_dir=cache_dir)
     x = np.arange(N, dtype=np.float64)
-    np.testing.assert_array_equal(plan.run(x=x, a=3.0, b=-2.0), 3.0 * x - 2.0)
+    np.testing.assert_array_equal(plan(x=x, a=3.0, b=-2.0), 3.0 * x - 2.0)
 
 
 def test_deploy_of_a_list_returns_a_tuple_of_plans_in_order(cache_dir):
@@ -429,8 +441,8 @@ def test_deploy_of_a_list_returns_a_tuple_of_plans_in_order(cache_dir):
         "two_outputs",
     ]
     x = np.arange(N, dtype=np.float64)
-    assert plans[0].run(x=x)[0] == x.sum()
-    np.testing.assert_array_equal(plans[2].run(x=x)["y"], 2.0 * x)
+    assert plans[0](x=x)[0] == x.sum()
+    np.testing.assert_array_equal(plans[2](x=x)["y"], 2.0 * x)
 
 
 def test_a_second_deploy_of_the_same_kernel_reuses_the_bundle(cache_dir):
@@ -609,7 +621,7 @@ def test_a_run_over_device_arrays_hawk_made_makes_its_omitted_output_in_that_mem
     xp = _xp("cuda")
     values = np.linspace(-3.0, 5.0, N)
     x = hawk.asarray(values, device="cuda:0")
-    out = hawk.deploy(axpb, cache_dir=cache_dir, targets=("cuda", "host")).run(
+    out = hawk.deploy(axpb, cache_dir=cache_dir, targets=("cuda", "host"))(
         x=x, a=2.0, b=0.0
     )
     assert out.__dlpack_device__() == x.__dlpack_device__()

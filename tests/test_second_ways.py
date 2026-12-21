@@ -14,6 +14,7 @@ from __future__ import annotations
 from collections import defaultdict
 import importlib
 import pkgutil
+import re
 from types import ModuleType, SimpleNamespace
 
 import pytest
@@ -104,14 +105,17 @@ def test_an_approved_pair_of_paths_is_one_object(thing):
         (lambda: hawk.empty, "hawk.zeros"),
         (lambda: hawk.BufferRequirementError, "hawk.errors.BufferRequirementError"),
         (lambda: importlib.import_module("hawk.artifact").build_bundle, "hawk.build"),
+        (lambda: importlib.import_module("hawk.artifact").build, "hawk.build(kernel, directory)"),
+        (lambda: importlib.import_module("hawk.artifact").build_one, "hawk.build(kernel, directory)"),
         (lambda: importlib.import_module("hawk.backends").reset_store, "hawk.artifact.reset"),
         (lambda: importlib.import_module("hawk.graph_builder").make_builder, "@hawk.Graph.builder"),
+        (lambda: importlib.import_module("hawk.plans").Plan(None, hawk.HostTeam, None, None).run, "plan(...)"),
     ],
-    ids=["hawk.empty", "hawk.BufferRequirementError", "hawk.artifact.build_bundle", "hawk.backends.reset_store",
-         "hawk.graph_builder.make_builder"],
+    ids=["hawk.empty", "hawk.BufferRequirementError", "hawk.artifact.build_bundle", "hawk.artifact.build", "hawk.artifact.build_one", "hawk.backends.reset_store",
+         "hawk.graph_builder.make_builder", "plan.run"],
 )
 def test_a_removed_second_way_is_refused_naming_the_one_remaining_spelling(spelling, remaining):
-    with pytest.raises(HawkError, match=remaining.replace(".", r"\.")):
+    with pytest.raises(HawkError, match=re.escape(remaining)):
         spelling()
 
 

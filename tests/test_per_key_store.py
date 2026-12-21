@@ -71,7 +71,7 @@ def _x(keys=KEYS, lanes=LANES, seed=1):
 
 
 def _host(kernel, out, **planes):
-    hawk.deploy(kernel).run(**planes, v=out)
+    hawk.deploy(kernel)(**planes, v=out)
     return out
 
 
@@ -134,7 +134,7 @@ def test_the_form_that_stores_per_lane_keeps_its_bits():
     """A plane with no axes still takes the value in every lane: the read of the key, as before the per-key store."""
     x = _x()
     got = np.zeros(KEYS * LANES)
-    hawk.deploy(per_lane).run(x=x, v=got)
+    hawk.deploy(per_lane)(x=x, v=got)
     assert ("mutable", "v") in per_lane.arg_spec
     np.testing.assert_allclose(got, np.repeat(x.reshape(KEYS, LANES).sum(axis=1) + 1.0, LANES), rtol=BOUND, atol=0.0)
 

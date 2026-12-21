@@ -22,7 +22,6 @@ from hawk.trace.kernel import Kernel
 
 N = 600
 CELLS = 5
-UNIT = "0" * 64
 
 
 @kernel
@@ -39,8 +38,8 @@ STRUCTURES = pytest.mark.parametrize(
 @pytest.fixture(scope="module")
 def built(tmp_path_factory, cache_dir):
     """The bundles of the primal, its forward derivative and its reverse derivative (a bundle holds one execution axis)."""
-    tangent = Kernel("folds_jvp", jvp(folds, wrt=("x",), primal_unit=UNIT))
-    reverse = Kernel("folds_vjp", vjp(folds, primal_unit=UNIT))
+    tangent = Kernel("folds_jvp", jvp(folds, wrt=("x",)))
+    reverse = Kernel("folds_vjp", vjp(folds))
     return {
         k.name: hawk.build(
             [k],
@@ -214,8 +213,8 @@ def test_the_device_derivatives_equal_the_closed_forms(tmp_path, cache_dir):
     from conftest import refuse_device_row
 
     refuse_device_row()
-    tangent = Kernel("folds_jvp", jvp(folds, wrt=("x",), primal_unit=UNIT))
-    reverse = Kernel("folds_vjp", vjp(folds, primal_unit=UNIT))
+    tangent = Kernel("folds_jvp", jvp(folds, wrt=("x",)))
+    reverse = Kernel("folds_vjp", vjp(folds))
     on_device = {
         k.name: hawk.build(
             [k],

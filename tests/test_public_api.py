@@ -331,7 +331,6 @@ _EXPECTED_MANIFEST = {
         "Artifact",
         "Bundle",
         "SourceUnit",
-        "build_one",
         "build_source",
         "cache_stats",
         "default_cache_dir",

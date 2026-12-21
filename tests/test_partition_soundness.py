@@ -131,13 +131,13 @@ def test_the_class_predicts_the_placement(built, bundle_name, kernel, kw, _want)
     split = hawk.plan(hawk.load(bundle.directory, kernel), npartitions=K)
     if sidecar_of(bundle, kernel)["exec_access"] == "cross_sample_write":
         with pytest.raises(HawkError) as excinfo:
-            split.run(**kw)
+            split(**kw)
         message = str(excinfo.value)
         assert "F-e" in message and "cross_sample_write" in message, (
             f"the refusal must name the rule (I3): {message}"
         )
     else:
-        split.run(**kw)
+        split(**kw)
 
 
 @pytest.mark.parametrize("bundle_name,kernel,kw,_want", _CASES, ids=_IDS)
@@ -149,14 +149,14 @@ def test_the_class_predicts_the_placement_on_the_device_structure(built, bundle_
     split = hawk.plan(hawk.load(bundle.directory, kernel), hawk.DeviceKernel, npartitions=K)
     if sidecar_of(bundle, kernel)["exec_access"] == "cross_sample_write":
         with pytest.raises(HawkError) as excinfo:
-            split.run(**_on_device(kw, sidecar_of(bundle, kernel)))
+            split(**_on_device(kw, sidecar_of(bundle, kernel)))
         message = str(excinfo.value)
         assert "F-e" in message and "cross_sample_write" in message, (
             f"the refusal must name the rule (I3): {message}"
         )
     else:
         try:
-            split.run(**_on_device(kw, sidecar_of(bundle, kernel)))
+            split(**_on_device(kw, sidecar_of(bundle, kernel)))
         except HawkError as refusal:
             assert "F-e" not in str(refusal), f"a class that may be split was refused by the placement rule: {refusal}"
 
@@ -193,8 +193,8 @@ def test_a_split_run_agrees_with_the_whole_run_as_the_class_promises(
         # is what is asserted — the promise, stated positively, on the same
         # subject as every other case in this sweep.
         with pytest.raises(HawkError, match="F-e"):
-            hawk.plan(loaded, hawk.HostTeam, npartitions=K).run(**kw)
-        whole = hawk.plan(loaded, hawk.HostTeam, npartitions=1).run(**kw)
+            hawk.plan(loaded, hawk.HostTeam, npartitions=K)(**kw)
+        whole = hawk.plan(loaded, hawk.HostTeam, npartitions=1)(**kw)
         oracle = O.run(bundle.directory, kernel, N, sidecar, **kw)
         for g, w in zip(_tuple(whole), _tuple(oracle)):
             assert np.ascontiguousarray(g).tobytes() ==\
@@ -206,8 +206,8 @@ def test_a_split_run_agrees_with_the_whole_run_as_the_class_promises(
 
     for structure in (hawk.HostTeam, hawk.DeviceKernel):
         place = (lambda row: _on_device(row, sidecar)) if structure is hawk.DeviceKernel else dict
-        whole = _read(hawk.plan(loaded, structure, npartitions=1).run(**place(kw)))
-        split = _read(hawk.plan(loaded, structure, npartitions=K).run(**place(kw)))
+        whole = _read(hawk.plan(loaded, structure, npartitions=1)(**place(kw)))
+        split = _read(hawk.plan(loaded, structure, npartitions=K)(**place(kw)))
         what = f"{kernel} under {structure.name}: whole vs {K} partitions"
         if access == "mapreduce":
             a = _folded(sidecar["exec_op"], np.asarray(whole).ravel().tolist())
@@ -274,8 +274,8 @@ def test_the_invariance_comparison_can_fail(built, tmp_path, cache_dir, monkeypa
     assert sidecar_of(planted, "fraction")["exec_access"] == "sample_local"
     kw = {"x": D.plane(N, w=1)[0]}
     loaded = hawk.load(planted.directory, "fraction")
-    whole = hawk.plan(loaded, hawk.HostTeam, npartitions=1).run(**kw)
-    split = hawk.plan(loaded, hawk.HostTeam, npartitions=K).run(**kw)
+    whole = hawk.plan(loaded, hawk.HostTeam, npartitions=1)(**kw)
+    split = hawk.plan(loaded, hawk.HostTeam, npartitions=K)(**kw)
     assert np.asarray(whole).tobytes() != np.asarray(split).tobytes(), (
         "the planted body - which divides by the partition's own count - came out "
         f"bit-identical whole and over {K} partitions; the invariance comparison "
@@ -283,8 +283,8 @@ def test_the_invariance_comparison_can_fail(built, tmp_path, cache_dir, monkeypa
     )
     # ... and the un-planted artifact, through the identical comparison, agrees:
     real = hawk.load(built["fraction"].directory, "fraction")
-    assert (np.asarray(hawk.plan(real, hawk.HostTeam, npartitions=1).run(**kw)).tobytes()
-            == np.asarray(hawk.plan(real, hawk.HostTeam, npartitions=K).run(**kw)).tobytes())
+    assert (np.asarray(hawk.plan(real, hawk.HostTeam, npartitions=1)(**kw)).tobytes()
+            == np.asarray(hawk.plan(real, hawk.HostTeam, npartitions=K)(**kw)).tobytes())
 
 
 def test_every_access_class_the_contract_names_is_covered_by_a_fixture(built):
@@ -306,7 +306,7 @@ def test_the_serial_oracle_is_the_invariant_arm(built):
 
     loaded = hawk.load(bundle.directory, "vec3_scale")
     for npartitions in (1, 2, K, N):
-        got = hawk.plan(loaded, hawk.HostTeam, npartitions=npartitions).run(**kw)
+        got = hawk.plan(loaded, hawk.HostTeam, npartitions=npartitions)(**kw)
         assert np.asarray(got).tobytes() == np.asarray(oracle).tobytes(), (
             f"HostTeam({npartitions}) differs from the serial oracle"
         )

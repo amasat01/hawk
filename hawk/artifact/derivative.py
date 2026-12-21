@@ -1,8 +1,13 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-"""Per-kernel ``derivative`` description blocks for a bundle, including a primal
-published in a different unit."""
+"""The derivative record of each kernel of a build: what the kernel is (kind, wrt, jump, steps_reverse) and which kernel
+it is the derivative of.
+
+The record names the primal and, when it is not a member of the same build, the unit it was built in, if one is named.
+No unit named means the primal is the unit of that name in the same build (the same key), if that build has one; it is
+never looked up elsewhere in a folder or the cache. A derivative built without its primal keeps its record: the primal's
+name, no unit."""
 
 from __future__ import annotations
 
@@ -14,11 +19,8 @@ from ..errors import HawkError
 
 # -- Per-kernel ``derivative`` resolution, including cross-unit primals. --- #
 def _split_override(override) -> tuple:
-    """One mapping VALUE as ``(primal_name, primal_unit_digest_or_None)``.
-
-    A bare string names a primal publishing in this bundle
-    (``primal_unit=None``); a ``(name, unit_digest)`` pair names one
-    already published, or publishing, in a different unit."""
+    """One mapping VALUE as ``(primal_name, primal_unit_digest_or_None)``: a bare string names a member of this build, a
+    ``(name, unit_digest)`` pair a primal built before, by its unit."""
     if override is None:
         return None, None
     if isinstance(override, str):
@@ -27,38 +29,24 @@ def _split_override(override) -> tuple:
         return override
     raise HawkError(
         f"a derivative mapping value names a primal as a string ({'<name>'!r}) "
-        "or a (name, unit_digest) pair for a primal published in "
-        f"a DIFFERENT unit — got {override!r}"
+        "or a (name, unit_digest) pair for a primal built before — "
+        f"got {override!r}"
     )
 
 
 def _per_kernel_derivative(kernels, names, derivative) -> list:
-    """One ``derivative`` block PER KERNEL — never one value broadcast to
-    every bundle member, which breaks the moment a bundle carries a
-    primal alongside its own vjp/jvp.
+    """One ``derivative`` block per kernel of the build (``None`` for a kernel that is no derivative), never one value for
+    every member.
 
-    Two sources feed each kernel's block, and the mapping overrides one
-    field rather than replacing the whole block: (1) the kernel's own
-    recording — built from :func:`hawk.diff.vjp`/:func:`~hawk.diff.jvp`,
-    ``.sinks`` is a :class:`hawk.diff.transform.Derived` tagged with the
-    direction, the resolved ``wrt`` names and the primal's unit digest
-    when already known; (2) the mapping (:func:`_split_override`), which
-    names the primal and, for a cross-unit reference, its unit, since a
-    kernel's own sinks carry no back-reference to which bundle member it
-    was taken against. A kernel neither ``Derived``-tagged nor named in
-    the mapping gets block ``None`` (an absent description key).
+    A kernel made by :func:`hawk.diff.vjp`/:func:`~hawk.diff.jvp` states its record (``.sinks`` is a
+    :class:`~hawk.diff.transform.Derived`). Its primal is the name given in ``derivative``, else the recorded one. A member
+    of this build is named with no unit, since the build's own unit list holds it; a primal built before is named with the
+    digest given in ``derivative`` as ``(name, unit digest)`` or tagged ``primal_unit=`` at vjp/jvp; a recorded primal that
+    is neither is named with no unit, and the kernel is built without it. A name typed in ``derivative`` with no digest
+    that is no member is refused: it may be a typo, where a recorded name cannot be.
 
-    The same execution-axis rule that keeps one axis per manifest means a
-    ``Table``/``Staged``-reading primal (``cross_sample_read``) and its
-    VJP (a scatter, ``cross_sample_write``) can never share a bundle. A
-    resolved primal outside this bundle is accepted provided a
-    ``primal_unit`` digest names where it lives; the description then carries
-    that digest instead of the implicit ``None`` a same-bundle primal gets.
-
-    Refuses a mapping key naming no bundle member (a silently-ignored
-    typo would ship an untagged kernel), and a resolved primal that is
-    neither a bundle member nor accompanied by a ``primal_unit`` digest —
-    hawk will not guess which other unit "not here" means."""
+    Also refuses a ``derivative`` key naming no member, a name for a kernel that is no derivative, and a derivative whose
+    primal was an unnamed sink set and is named nowhere."""
     if derivative is not None and not isinstance(derivative, Mapping):
         raise HawkError(
             "hawk.build's derivative= is per-kernel: a mapping "
@@ -76,8 +64,7 @@ def _per_kernel_derivative(kernels, names, derivative) -> list:
     out = []
     for k, n in zip(kernels, names):
         auto = k.sinks if isinstance(k.sinks, Derived) else None
-        override_name, override_unit = _split_override(
-            derivative.get(n) if derivative else None)
+        override_name, override_unit = _split_override(derivative.get(n) if derivative else None)
         if override_name is None and auto is None:
             out.append(None)
             continue
@@ -98,22 +85,15 @@ def _per_kernel_derivative(kernels, names, derivative) -> list:
             )
         primal_unit = (override_unit if override_unit is not None
                        else getattr(auto, "primal_unit", None))
-        if primal_name not in names:
-            if primal_unit is None:
-                raise HawkError(
-                    f"{n!r}'s derivative names primal {primal_name!r}, which is "
-                    f"not a member of this bundle; built are {names}, and no "
-                    "primal_unit names the unit it lives in either: a cross-unit primal must be named by "
-                    f"digest — pass derivative={{{n!r}: ({primal_name!r}, "
-                    "<unit digest>)}}, or tag hawk.diff.vjp/jvp's primal_unit= "
-                    "when the primal was already published"
-                )
-        else:
-            # A same-bundle primal is always spelled ``None``, even if a
-            # digest was supplied: this unit's own digest isn't known yet
-            # at this point in the build, and "in this bundle" already
-            # says everything a digest would.
+        if primal_name in names:
+            # a member of this build is named by the build's own unit list: its digest is not known before the build
             primal_unit = None
+        elif primal_unit is None and override_name is not None:
+            raise HawkError(
+                f"derivative= names primal {primal_name!r} for {n!r}, which is not a member of this build; built are "
+                f"{names}: pass derivative={{{n!r}: ({primal_name!r}, <unit digest>)}}, or leave derivative= out to "
+                f"build {n!r} without its primal"
+            )
         block = {"kind": auto.kind, "wrt": list(auto.wrt), "primal": primal_name,
                  "primal_unit": primal_unit}
         if getattr(auto, "jump", None) is not None:
@@ -122,3 +102,19 @@ def _per_kernel_derivative(kernels, names, derivative) -> list:
             block["steps_reverse"] = {"choice": "fused", "steps": auto._fused_steps}
         out.append(block)
     return out
+
+
+def _member_digests(kernels, names, derivative) -> list:
+    """``[(kernel name, primal name, digest)]`` for each derivative whose primal is a member of this build and is also named by
+    a unit digest (in ``derivative`` or tagged at vjp/jvp). A member's unit is this build, so the digest must be this build's
+    key: the caller compares it once the key is known."""
+    stated = []
+    for k, n in zip(kernels, names):
+        if not isinstance(k.sinks, Derived):
+            continue
+        override_name, override_unit = _split_override(derivative.get(n) if derivative else None)
+        primal_name = override_name if override_name is not None else k.sinks.primal
+        digest = override_unit if override_unit is not None else getattr(k.sinks, "primal_unit", None)
+        if primal_name in names and digest is not None:
+            stated.append((n, primal_name, digest))
+    return stated

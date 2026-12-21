@@ -290,7 +290,7 @@ def test_the_slab_reverse_is_the_transpose_of_the_forward(tmp_path, cache_dir):
     # the primal scatters and its reverse gathers: two units, the reverse tagged
     # with the unit its primal lives in
     for sub, derived in (("j", jvp(history, wrt=wrt)),
-                         ("v", vjp(history, wrt=wrt, primal_unit="0" * 64))):
+                         ("v", vjp(history, wrt=wrt))):
         (tmp_path / sub).mkdir()
         hawk.build([history, Kernel(sub, derived)] if sub == "j" else [Kernel(sub, derived)],
                    tmp_path / sub, targets=("host",), cache_dir=cache_dir)

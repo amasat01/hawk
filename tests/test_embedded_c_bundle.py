@@ -38,12 +38,6 @@ def test_a_build_asked_for_the_c_target_beside_host_is_refused_by_name(
         hawk.build(
             [K.drag], tmp_path, targets=("host", "embedded-c"), cache_dir=cache_dir
         )
-    with pytest.raises(
-        HawkError, match="built alone, as source, and a build of it is not published"
-    ):
-        hawk.artifact.build_one(
-            K.drag, tmp_path, targets=("host", "embedded-c"), cache_dir=cache_dir
-        )
 
 
 def test_a_source_build_asked_for_the_c_target_beside_host_is_refused_by_name_and_writes_nothing(

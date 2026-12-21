@@ -31,7 +31,6 @@ import hawk.diff
 import hawk.math
 from hawk import HawkError, Kernel, Mutable, Param, Scalar, Vector, kernel
 from hawk._place import as_target
-from hawk.artifact import build_one
 
 SIZES = (1, 31, 33, 1000, 65536)
 RUN = 4096
@@ -214,7 +213,7 @@ def test_a_stored_and_read_vector_sum_is_bitwise_the_team_run_and_the_rounded_va
     tot, z = np.zeros(3), np.full((3, n), np.nan)
     hawk.run(hawk.load(bundle.directory, "stored_vec"), x=x, tot=tot, z=z)
     team_tot = np.zeros(3)
-    team_z = hawk.deploy(stored_vec, cache_dir=cache_dir).run(x=x, tot=team_tot)
+    team_z = hawk.deploy(stored_vec, cache_dir=cache_dir)(x=x, tot=team_tot)
     assert (
         z.tobytes() == np.asarray(team_z, dtype=np.float64).reshape(z.shape).tobytes()
     )
@@ -287,9 +286,9 @@ def test_a_split_kernel_runs_every_sample(built):
         hawk.run(kernel_, x=_x(64, mode), z=np.zeros(64, dtype=mode), count=32)
 
 
-def test_the_one_kernel_build_of_a_split_kernel_names_hawk_build(tmp_path, cache_dir):
-    with pytest.raises(HawkError, match=r"hawk\.build\(\[kernel\]"):
-        build_one(share, tmp_path, targets=("host",), cache_dir=cache_dir)
+def test_the_build_of_a_split_kernel_alone_publishes_every_stage(tmp_path, cache_dir):
+    built = hawk.build(share, tmp_path, targets=("host",), cache_dir=cache_dir)
+    assert [a.name for a in built.artifacts] == ["share", "share_2"]
 
 
 def test_a_cut_inside_a_for_is_still_refused():

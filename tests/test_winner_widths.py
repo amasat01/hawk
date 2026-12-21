@@ -21,8 +21,6 @@ from hawk.diff import jvp, vjp, with_derivative
 from hawk.trace.kernel import Kernel
 
 WINNERS = {None: "uint32", 64: "uint64"}
-#: The digest a derivative of an ordered fold states for the unit of the primal run whose winners it reads.
-UNIT = "0" * 64
 WIDTHS = pytest.mark.parametrize("width", sorted(WINNERS, key=str))
 
 
@@ -48,9 +46,8 @@ def _put(width):
 
 
 def _derive(verb, primal):
-    """``verb`` of ``primal`` with respect to ``x``; a derivative of an ordered fold reads the winners of a primal run."""
-    ranks = any(getattr(plane, "winner_of", "") for plane in primal.planes.values())
-    return verb(primal, wrt=("x",), **({"primal_unit": UNIT} if ranks else {}))
+    """``verb`` of ``primal`` with respect to ``x``."""
+    return verb(primal, wrt=("x",))
 
 
 def _kernel_of(made, name="derived"):

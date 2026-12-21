@@ -327,8 +327,8 @@ def test_a_per_run_value_is_raised_to_the_digest_of_its_authored_twin_and_runs_t
     raised = hawk.raise_kernel(build, "tests::runTotalShifted")
     assert _ir.digest(raised.walk) == _ir.digest(run_total_shifted.walk)
     got, twin = np.zeros(1), np.zeros(1)
-    hawk.deploy(raised).run(x=X, f=got)
-    hawk.deploy(run_total_shifted).run(x=X, f=twin)
+    hawk.deploy(raised)(x=X, f=got)
+    hawk.deploy(run_total_shifted)(x=X, f=twin)
     assert np.array_equal(got, twin)
     # one sum of N values between one and two, rounded in the library's pairwise order: within N * 2**-53 relative of NumPy's
     np.testing.assert_allclose(got, X.sum() + 1.0, rtol=N * 2.0**-53, atol=0)

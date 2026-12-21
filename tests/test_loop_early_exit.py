@@ -378,7 +378,7 @@ def _device(bundle, name, outs, **kw):
     import cupy as cp
 
     kw = {k: cp.asarray(v) if isinstance(v, np.ndarray) else v for k, v in kw.items()}
-    got = hawk.plan(hawk.load(bundle.directory, name), hawk.DeviceKernel).run(**kw)
+    got = hawk.plan(hawk.load(bundle.directory, name), hawk.DeviceKernel)(**kw)
     by_name = got if isinstance(got, dict) else {outs[0]: got}
     return [np.asarray(by_name[o].get() if hasattr(by_name[o], "get") else by_name[o])
             for o in outs]

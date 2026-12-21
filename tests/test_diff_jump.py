@@ -720,7 +720,7 @@ def test_auto_with_parameter_planes_sums_the_gradient_beside_the_width(
     from hawk.diff import param_planes
 
     planes = param_planes(k_auto)
-    derived = Kernel("g", vjp(planes, wrt=("t",), primal_unit="0" * 64))
+    derived = Kernel("g", vjp(planes, wrt=("t",)))
     hawk.build([derived], tmp_path, targets=("host",), cache_dir=cache_dir)
     side = as_target(sidecar_at(tmp_path, "g"), "host")
     stage2 = side["stages"][1]["cells_out"]
@@ -770,9 +770,9 @@ def test_auto_host_run_equals_the_eagle_plan_run(rig, cache_dir):
     x = _data(n, 5)
     ybar = _ybar(np.where(x < T, A, B), x, n)
     g, cells = _auto(rig, k_auto, ("t",), bar_y=ybar, x=x, t=T, a=A, b=B)
-    derived = Kernel("g", vjp(k_auto, wrt=("t",), primal_unit="0" * 64))
+    derived = Kernel("g", vjp(k_auto, wrt=("t",)))
     width = np.zeros(1)
-    got = hawk.deploy(derived, targets=("host",), cache_dir=cache_dir).run(
+    got = hawk.deploy(derived, targets=("host",), cache_dir=cache_dir)(
         bar_y=ybar, bar_t=np.zeros(n), x=x, t=T, a=A, b=B, jump_h0=width
     )
     assert np.asarray(got).tobytes() == g["t"].tobytes()
@@ -786,7 +786,7 @@ def test_auto_host_run_equals_the_deployed_plan_run(rig, cache_dir):
     x = _data(n, 5)
     ybar = _ybar(np.where(x < T, A, B), x, n)
     g, cells = _auto(rig, k_auto, ("t",), bar_y=ybar, x=x, t=T, a=A, b=B)
-    derived = Kernel("g", vjp(k_auto, wrt=("t",), primal_unit="0" * 64))
+    derived = Kernel("g", vjp(k_auto, wrt=("t",)))
     bar_t, width = np.zeros(n), np.zeros(1)
     hawk.deploy(derived, targets=("host",), cache_dir=cache_dir).bind(
         bar_y=ybar, bar_t=bar_t, x=x, t=T, a=A, b=B, jump_h0=width
@@ -800,7 +800,7 @@ def test_auto_host_run_equals_the_deployed_plan_run(rig, cache_dir):
 # --------------------------------------------------------------------------- #
 def _launch(cache_dir, primal, wrt, n, **planes):
     """The bound reverse derivative of ``primal`` after one launch, its gradient planes zeroed and its cotangent ones."""
-    derived = Kernel("g", vjp(primal, wrt=wrt, primal_unit="0" * 64))
+    derived = Kernel("g", vjp(primal, wrt=wrt))
     bars = {f"bar_{w}": np.zeros(n) for w in wrt}
     bound = hawk.deploy(derived, targets=("host",), cache_dir=cache_dir).bind(
         bar_y=np.ones(n), **bars, **planes
@@ -864,7 +864,7 @@ def test_two_switches_give_two_rows_in_the_order_of_the_kernel(cache_dir):
 def test_a_vector_comparison_counts_each_entry(cache_dir):
     n = 100
     x = np.random.default_rng(11).uniform(-1, 1, (3, n))
-    derived = Kernel("g", vjp(k_vec, wrt=("t",), primal_unit="0" * 64))
+    derived = Kernel("g", vjp(k_vec, wrt=("t",)))
     bound = hawk.deploy(derived, targets=("host",), cache_dir=cache_dir).bind(
         bar_y=np.ones((3, n)), bar_t=np.zeros(n), x=x, t=0.05
     )
@@ -896,7 +896,7 @@ def test_a_switch_in_a_loop_has_no_per_sample_count(cache_dir):
 
 def test_a_kernel_without_a_switch_reports_nothing(cache_dir):
     n = 8
-    derived = Kernel("g", vjp(k_lt_off, wrt=("t",), primal_unit="0" * 64))
+    derived = Kernel("g", vjp(k_lt_off, wrt=("t",)))
     bound = hawk.deploy(derived, targets=("host",), cache_dir=cache_dir).bind(
         bar_t=np.zeros(n)
     )
@@ -1288,7 +1288,7 @@ def _launch_on_card(cache_dir, primal, wrt, n, **planes):
     """``_launch`` over the card: the bound reverse derivative after one launch, its planes cupy arrays."""
     import cupy
 
-    derived = Kernel("g", vjp(primal, wrt=wrt, primal_unit="0" * 64))
+    derived = Kernel("g", vjp(primal, wrt=wrt))
     given = {
         k: (cupy.asarray(v) if isinstance(v, np.ndarray) else v)
         for k, v in planes.items()

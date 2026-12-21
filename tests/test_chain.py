@@ -133,7 +133,7 @@ def _deploy_run(kernel, where: str, dtype: str, planes: dict):
     held = {name: planes[name] for _, name in kernel.arg_spec}
     if where == "host":
         plan = hawk.deploy(kernel, precision=dtype)
-        plan.run(**held)
+        plan(**held)
         return plan
     plan = hawk.deploy(kernel, precision=dtype, targets=("host", where))
     plan(**held)
@@ -451,8 +451,8 @@ def _chain_derivative(case, direction, where, dtype):
     planes = {"x": x, "dot_x": np.ones(n), f"bar_{out}": seed, f"dot_{out}": np.zeros((w, n)), "bar_x": np.zeros(n),
               out: np.zeros((w, n))}
     derive, got_name = (jvp, f"dot_{out}") if direction == "jvp" else (vjp, "bar_x")
-    derived = derive(chained, wrt=("x",), primal_unit="0" * 64)
-    mine, theirs = Kernel("dchain_d", derived), Kernel("ddag_d", derive(dag, wrt=("x",), primal_unit="0" * 64))
+    derived = derive(chained, wrt=("x",))
+    mine, theirs = Kernel("dchain_d", derived), Kernel("ddag_d", derive(dag, wrt=("x",)))
     got, want = _call(mine, planes, where, dtype)[got_name], _call(theirs, planes, where, dtype)[got_name]
     ref = tangent(x) if direction == "jvp" else (seed.astype(LD) * tangent(x)).sum(axis=0)
     def value(shift):

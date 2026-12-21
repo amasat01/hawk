@@ -151,13 +151,13 @@ def host(tmp_path_factory):
     ]
     plans = deploy_for(kernels, str(tmp_path_factory.mktemp("numpy_names")), ("host",))
     return {
-        "unary": np.asarray(plans[0].run(a=FIRST)),
-        "binary": np.asarray(plans[1].run(a=FIRST, b=SECOND)),
-        "condition": np.asarray(plans[2].run(a=FIRST, b=SECOND)),
-        "angle": np.asarray(plans[3].run(re=FIRST, im=SECOND)),
-        "argmax": np.asarray(plans[4].run(a=FIRST, b=SECOND)),
-        "conversion": np.asarray(plans[5].run(a=FIRST)),
-        "builtin": np.asarray(plans[6].run(a=FIRST, b=SECOND)),
+        "unary": np.asarray(plans[0](a=FIRST)),
+        "binary": np.asarray(plans[1](a=FIRST, b=SECOND)),
+        "condition": np.asarray(plans[2](a=FIRST, b=SECOND)),
+        "angle": np.asarray(plans[3](re=FIRST, im=SECOND)),
+        "argmax": np.asarray(plans[4](a=FIRST, b=SECOND)),
+        "conversion": np.asarray(plans[5](a=FIRST)),
+        "builtin": np.asarray(plans[6](a=FIRST, b=SECOND)),
     }
 
 
@@ -303,14 +303,14 @@ def test_the_changed_functions_differentiate_as_a_central_difference_does(tmp_pa
     )
 
     def run(env):
-        return np.asarray(primal.run(**env))
+        return np.asarray(primal(**env))
 
     want = (
         run({k: point[k] + step * tangent[k] for k in point})
         - run({k: point[k] - step * tangent[k] for k in point})
     ) / (2 * step)
     got = np.asarray(
-        forward.run(**point, **{f"dot_{k}": v for k, v in tangent.items()})
+        forward(**point, **{f"dot_{k}": v for k, v in tangent.items()})
     )
     np.testing.assert_allclose(got, want, rtol=1e-6, atol=1e-6)
     np.testing.assert_array_equal(got[7], 0.0)

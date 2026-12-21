@@ -143,7 +143,7 @@ def test_a_number_goes_through_a_plan_bind_and_a_rebind_the_same_way():
 @pytest.mark.parametrize("value", [3.5, 2**40, True])
 def test_a_number_the_plane_dtype_cannot_hold_is_refused_by_name(value):
     with pytest.raises(HawkError, match=r"argument 'n': the Python \w+ .* does not fit the plane's dtype int32"):
-        hawk.deploy(counted).run(n=value, s=2.0)
+        hawk.deploy(counted)(n=value, s=2.0)
 
 
 def test_a_number_for_a_read_plane_runs_a_runner_and_a_graph_as_a_0d_array_does():

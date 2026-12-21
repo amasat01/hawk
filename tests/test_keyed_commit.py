@@ -533,10 +533,10 @@ def test_the_owned_companion_is_not_returned_and_not_asked_for(
     xp = _xp(target)
     key, x, planes = _big_planes("sorted", "float64", xp)
     plan = _plan(ksrt_a, target, "float64", tmp_path, cache_dir)
-    got = plan.run(x=planes["x"], seg=planes["seg"], acc=planes["acc"])
+    got = plan(x=planes["x"], seg=planes["seg"], acc=planes["acc"])
     assert not isinstance(got, dict) and got.shape == (NB,)
     assert ("plane_out", "acc_c") in _ir.arg_spec(ksrt_a.walk)
-    made = plan.run(x=planes["x"], seg=planes["seg"])  # the run makes the target too
+    made = plan(x=planes["x"], seg=planes["seg"])  # the run makes the target too
     for out in (got, made):
         out = np.asarray(out.get() if hasattr(out, "get") else out)[:NB]
         assert _error(out, x, key, NB, "float64", f"run sorted default {target}") <= 1.0

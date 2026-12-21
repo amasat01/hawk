@@ -96,7 +96,7 @@ def test_a_deployed_plan_forced_onto_the_device_runs_forward_over_card_arrays():
     want = 3.0 * x.get()
     np.testing.assert_array_equal(cupy.asnumpy(forced(x, a=3.0)), want)
     y = cupy.zeros(N)
-    forced.run(x=x, a=3.0, y=y)
+    forced(x=x, a=3.0, y=y)
     hawk.synchronize()
     np.testing.assert_array_equal(y.get(), want)
     z = cupy.zeros(N)
@@ -287,7 +287,7 @@ def test_deploy_runs_both_stages_of_a_split_kernel_without_the_caller_wiring_the
     np.testing.assert_allclose(deployed(x), x / x.sum(), rtol=1e-14)
     np.testing.assert_allclose(deployed.on(hawk.HostSerial)(x), x / x.sum(), rtol=1e-14)
     y = np.zeros(7)
-    deployed.run(x=x, y=y)
+    deployed(x=x, y=y)
     np.testing.assert_allclose(y, x / x.sum(), rtol=1e-14)
 
 
@@ -332,7 +332,7 @@ def test_two_threads_run_one_plan_over_their_own_arrays_and_each_result_is_right
         barrier.wait()
         try:
             for _ in range(50):
-                plan.run(x=x, y=y)
+                plan(x=x, y=y)
                 np.testing.assert_array_equal(y, 2.0 * x + 1.0)
             outputs[label] = y
         except Exception as error:  # noqa: BLE001 - any refusal or wrong value is the failure under test
@@ -362,7 +362,7 @@ def test_a_split_kernel_over_card_arrays_attaches_its_stages_and_loads_for_the_d
         cupy.asnumpy(deployed.on(hawk.DeviceKernel)(x)), want, rtol=1e-14
     )
     y = cupy.zeros(7)
-    deployed.run(x=x, y=y)
+    deployed(x=x, y=y)
     hawk.synchronize()
     np.testing.assert_allclose(y.get(), want, rtol=1e-14)
 

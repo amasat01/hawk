@@ -41,7 +41,7 @@ def test_the_device_result_is_bit_identical_with_the_table(tmp_path, cache_dir):
     for tag, table in (("off", False), ("on", True)):
         bundle = _build("cuda", tmp_path / tag, cache_dir, table)
         x, y = cp.asarray(X), cp.zeros(len(X))
-        hawk.plan(hawk.load(bundle.directory, "poly"), hawk.DeviceKernel, npartitions=1).run(x=x, y=y)
+        hawk.plan(hawk.load(bundle.directory, "poly"), hawk.DeviceKernel, npartitions=1)(x=x, y=y)
         got.append(cp.asnumpy(y))
     np.testing.assert_array_equal(*got)
     assert np.any(got[0] != 0.0)

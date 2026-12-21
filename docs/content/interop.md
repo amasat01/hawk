@@ -30,16 +30,14 @@ import tempfile
 
 import hawk
 from hawk import Mutable, Param, Scalar
-from hawk.artifact import build
-import hawk.runtime as rt
 
 @hawk.kernel
 def scale(x: Scalar, a: Param, b: Param, y: Mutable[Scalar]):
     y = a * x + b
 
 work_dir = pathlib.Path(tempfile.mkdtemp())
-build(scale, work_dir, targets=("host",))
-k = rt.load(work_dir, "scale")
+hawk.build([scale], work_dir, targets=("host",))
+k = hawk.load(work_dir, "scale")
 ```
 
 ```python
@@ -47,7 +45,7 @@ import torch
 
 x = torch.arange(8, dtype=torch.float64)
 y = torch.zeros(8, dtype=torch.float64)
-rt.run(k, x=x.numpy(), a=2.0, b=1.0, y=y.numpy())
+hawk.run(k, x=x.numpy(), a=2.0, b=1.0, y=y.numpy())
 print(y)   # written in place through the shared buffer -- no copy back
 # tensor([ 1.,  3.,  5.,  7.,  9., 11., 13., 15.], dtype=torch.float64)
 ```
@@ -176,7 +174,7 @@ graph.replay()
 ## The device crossing
 
 A compiled device artifact (`.ptx`/`.cubin`, from
-`hawk.artifact.build(..., targets=("cuda",))`) is loaded and launched through `hawk.deploy`, which is where
+`hawk.build(..., targets=("cuda",))`) is loaded and launched through `hawk.deploy`, which is where
 `cupy`, CUDA `torch` tensors, Warp arrays and JAX arrays cross — through the same
 DLPack contract `hawk.frameworks.BRIDGES` lists as certified. The gradients of a hawk-derived kernel
 cross too: `jax.grad`, torch autograd and `wp.Tape` each read one (the evidence files of each bridge are in

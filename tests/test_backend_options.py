@@ -10,7 +10,7 @@ import pytest
 
 import hawk
 from hawk import HawkError, Mutable, Param, Scalar
-from hawk.artifact import build_one, emit_source
+from hawk.artifact import emit_source
 
 
 @hawk.kernel
@@ -46,13 +46,6 @@ def test_a_bad_option_is_refused_by_name_on_every_entry_and_nothing_is_written(
             options=options,
             cache_dir=cache,
         ),
-        lambda: build_one(
-            op_affine,
-            tmp_path / "single",
-            targets=("host",),
-            options=options,
-            cache_dir=cache,
-        ),
         lambda: emit_source(op_affine, targets=("host",), options=options),
         lambda: hawk.deploy(
             op_affine, targets=("host",), options=options, cache_dir=cache
@@ -61,15 +54,11 @@ def test_a_bad_option_is_refused_by_name_on_every_entry_and_nothing_is_written(
     for entry in entries:
         with pytest.raises(HawkError, match=why):
             entry()
-    assert (
-        not cache.exists()
-        and not (tmp_path / "bundle").exists()
-        and not (tmp_path / "single").exists()
-    )
+    assert not cache.exists() and not (tmp_path / "bundle").exists()
 
 
 @pytest.mark.parametrize("keyword", ["device_arch", "literal_table", "host_profile", "embedded_profile"])
-@pytest.mark.parametrize("entry", [emit_source, build_one, hawk.build])
+@pytest.mark.parametrize("entry", [emit_source, hawk.build])
 def test_a_removed_keyword_is_refused_as_an_unknown_one(entry, keyword, tmp_path):
     """The old spellings of the target options are gone: each is the ordinary unknown-keyword refusal, naming the keyword."""
     args = (op_affine,) if entry is emit_source else (op_affine, tmp_path)

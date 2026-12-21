@@ -36,13 +36,13 @@ from ..build_settings import (
     refuse_choice,
     settings_of as _settings_of,
 )
-from ..diff import Derived
 from ..errors import HawkError, refuse_moved_keywords
 from ..retired import RETIRED, refuse_retired
 from ..ext import DEFAULT_KIND, _check_index_set, _index_set_of
 from ..targets import DEFAULT_TARGETS, TARGETS
+from ..trace.kernel import Kernel
 from . import request as _request
-from .derivative import _per_kernel_derivative
+from .derivative import _member_digests, _per_kernel_derivative
 
 PUBLISHED = "published.json"
 
@@ -641,10 +641,9 @@ def _setup(
     reverse,
     refine,
     tools_needed: bool = True,
-    untagged: bool = False,
 ) -> _Job:
-    """The :class:`_Job` of a build, with every refusal that needs no backend; ``untagged`` kernels state no derivative tag. The
-    targets were refused by the caller when no backend serves one."""
+    """The :class:`_Job` of a build, with every refusal that needs no backend. The targets were refused by the caller when no
+    backend serves one."""
     options = _user_options(options)
     ids = targets
     _refuse_segmented_position(kernels, names)
@@ -664,12 +663,28 @@ def _setup(
         recordings=_recordings(kernels, record, reverse, refine),
         # a source unit has no stored build to name a primal's unit in, so it states no derivative tag
         derivatives=[None] * len(kernels)
-        if untagged or not backends._plan(ids)["stored"]
+        if not backends._plan(ids)["stored"]
         else _per_kernel_derivative(kernels, names, derivative),
         root=root,
         exports_block=False,
         tools_needed=tools_needed,
     )
+
+
+def _kernels_of(kernels, who: str) -> list:
+    """The kernels of a call that takes one kernel or a list of them, in order: a :class:`~hawk.trace.kernel.Kernel` alone, or
+    a list or tuple of one or more. Anything else is refused by name before any backend call; a generator or a set is refused,
+    not read, because the order of the units is the order the caller wrote."""
+    if isinstance(kernels, Kernel):
+        return [kernels]
+    if not isinstance(kernels, (list, tuple)):
+        raise HawkError(f"{who} takes a kernel or a list of kernels, got {type(kernels).__name__}")
+    if not kernels:
+        raise HawkError(f"{who} needs at least one kernel")
+    for index, item in enumerate(kernels):
+        if not isinstance(item, Kernel):
+            raise HawkError(f"{who} takes a kernel or a list of kernels, got {type(item).__name__} at index {index}")
+    return list(kernels)
 
 
 # -- The public entry points. ----------------------------------------------- #
@@ -693,8 +708,9 @@ def build_bundle(
     refine: bool = False,
     **moved,
 ) -> Bundle:
-    """Build every kernel into ``directory``: one library holding every unit, and ``published.json`` stating them. A build that
-    is already stored, in ``directory`` or, with none given, in the cache folder its key names, is returned with no lowering, build
+    """Build one kernel, or a list or tuple of kernels in its order, into ``directory``: one library holding every unit, and
+    ``published.json`` stating them; :attr:`Bundle.artifacts` holds the built units, the one of a kernel alone at index 0.
+    ``hawk.build(k, d)`` and ``hawk.build([k], d)`` are the same build. A build that is already stored, in ``directory`` or, with none given, in the cache folder its key names, is returned with no lowering, build
     or link call.
 
     ``record=True`` builds every kernel recordable, in the same library as the taping twin that keeps ``window`` steps (a
@@ -718,9 +734,11 @@ def build_bundle(
     The backends store what they build under ``cache_dir`` (default :func:`default_cache_dir`), so a repeat build of an unchanged
     definition runs no compiler.
 
-    ``derivative`` names each derivative kernel's primal, per kernel: ``{kernel_name: primal_name}``, or leave it (``None``) to use a
-    :func:`hawk.diff.vjp`/:func:`~hawk.diff.jvp` kernel's own recorded primal. A primal outside this bundle is named by
-    ``{kernel_name: (primal_name, primal_unit_digest)}`` via its :attr:`Bundle.key`.
+    ``derivative`` names each derivative kernel's primal, per kernel: ``{kernel_name: primal_name}`` for a member of this build,
+    or ``{kernel_name: (primal_name, primal_unit_digest)}`` for a primal built before, by its :attr:`Bundle.key`. Left out, a
+    :func:`hawk.diff.vjp`/:func:`~hawk.diff.jvp` kernel states its own recorded primal; built without it, the record names the
+    primal and no unit. No unit named means the primal is the unit of that name in the same build (the same key), if that
+    build has one; it is never looked up elsewhere in a folder or the cache.
 
     ``options`` are the target options, ``{"<target id>.<key>": value}`` (:mod:`hawk.options`); ``opt_level`` is the optimisation
     level asked of every backend. Only the targets a backend serves are built: any other target is refused by name."""
@@ -740,7 +758,6 @@ def build_bundle(
         record=_recorded_window(record, window),
         reverse=reverse,
         refine=refine,
-        single=False,
         **moved,
     )
 
@@ -771,14 +788,12 @@ def _bundle(
     record: int | None = None,
     reverse: bool = False,
     refine: bool = False,
-    single: bool,
     **moved,
 ) -> Bundle:
-    """:func:`hawk.build`, or with ``single`` the build of the one kernel of :func:`build_one`: a derivative whose primal's unit is
-    not named, given no ``derivative``, then states no derivative tag, and a kernel the lowering answers as several units is refused before
-    anything is built. A build setting given as a keyword of its own (``moved``) is refused by name, naming ``settings=``."""
+    """:func:`hawk.build`. A build setting given as a keyword of its own (``moved``) is refused by name, naming ``settings=``,
+    and so is what is not a kernel or a list of kernels, before any backend call."""
     refuse_moved_keywords(
-        "hawk.artifact.build_one" if single else "hawk.build",
+        "hawk.build",
         moved,
         {
             "mode": RETIRED["precision keyword"],
@@ -788,19 +803,9 @@ def _bundle(
             },
         },
     )
-    precision = precision_word(
-        precision, "hawk.artifact.build_one" if single else "hawk.build"
-    )
-    kernels = list(kernels)
+    precision = precision_word(precision, "hawk.build")
+    kernels = _kernels_of(kernels, "hawk.build")
     names = [name or k.name for k in kernels]
-    sinks = kernels[0].sinks
-    # a build of one kernel holds no primal to name, so its derivative is tagged only when the primal's unit is named
-    untagged = (
-        single
-        and isinstance(sinks, Derived)
-        and getattr(sinks, "primal_unit", None) is None
-        and not derivative
-    )
     ids = _target_ids(targets)
     # a target nobody serves is refused before the plan is asked, with where the search looked
     _refuse_targets(names[0] if names else "", ids)
@@ -826,9 +831,9 @@ def _bundle(
         record=record,
         reverse=reverse,
         refine=refine,
-        untagged=untagged,
     )
     key = backends.build_key(build_inputs(job))
+    _refuse_member_digests(kernels, names, derivative, key)
     root, where = (
         (job.root, "store") if directory is None else (Path(directory), "folder")
     )
@@ -839,9 +844,18 @@ def _bundle(
     if stored["place"] is not None:
         return _bundle_of(root, stored)
     answers = _lower_all(job)
-    if single:
-        _one_unit(names[0], answers[0], "build_one() publishes")
     return _publish(job, answers, root, where, name or "units", key)
+
+
+def _refuse_member_digests(kernels, names, derivative, key: str) -> None:
+    """Refuse, naming both digests, a derivative whose primal is a member of this build but is named by another unit's digest:
+    a member's unit is this build, whose key is ``key``."""
+    for kernel, primal, digest in _member_digests(kernels, names, derivative):
+        if digest != key:
+            raise HawkError(
+                f"{kernel!r} names primal {primal!r}, a member of this build, with the unit {digest}, but this build is "
+                f"{key}: leave the digest out, or build {kernel!r} without {primal!r} to name that unit"
+            )
 
 
 @dataclass(frozen=True)
@@ -935,21 +949,6 @@ class EmitUnit:
     sources: dict
     description: dict
     unit: object
-
-
-def build_one(kernel, directory, *, name: str | None = None, **settings) -> Artifact:
-    """Build ONE kernel into ``directory`` and return its :class:`Artifact`: :func:`hawk.build` of a bundle of one, whose
-    library is named for the unit. A derivative whose primal's unit is not named (``primal_unit``), given no ``derivative=``, is
-    built with no derivative tag: a build of one kernel holds no primal to name. Refuses a kernel that runs as
-    several units (a segmented dispatch, a value reduced over samples): call :func:`hawk.build` with ``[kernel]`` instead."""
-    name = name or kernel.name
-    bundle = _bundle([kernel], directory, name=name, single=True, **settings)
-    if len(bundle.artifacts) != 1:
-        raise HawkError(
-            f"{name!r} runs as several units ({sorted(a.name for a in bundle.artifacts)}): build_one() publishes ONE "
-            "artifact — call hawk.build([kernel], ...) instead"
-        )
-    return bundle.artifacts[0]
 
 
 def _one_unit(name: str, answer: dict, does: str) -> dict:

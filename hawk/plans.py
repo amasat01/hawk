@@ -26,6 +26,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, fields, is_dataclass, replace
 from pathlib import Path
 from types import MappingProxyType
+from typing import NoReturn
 
 import _aerie
 import numpy as np
@@ -34,7 +35,7 @@ from . import _broadcast, _ir, _place, graph_builder, backends
 from ._bind_checks import expand_records, sorted_check_asked
 from ._plane_layout import is_ndarray
 from .errors import BufferRequirementError, HawkError, refuse_moved_keywords
-from .retired import RETIRED
+from .retired import RETIRED, refuse_retired
 from .runtime import BoundPlan, LoadedKernel, load, _through_door
 from .targets import DEFAULT_TARGETS, runs_here
 from .trace.kernel import Kernel, resolve_dispatch
@@ -449,39 +450,36 @@ class Plan:
         finally:
             bound.close()
 
-    def run(self, /, *, n_samples: int | None = None, layout: str | None = None, **planes):
-        """Bind, launch once and return the outputs: the output plane itself for a kernel with one, else a ``dict`` of
-        every output by name.
+    @property
+    def run(self) -> NoReturn:
+        """Refused by name: a plan runs as a call, ``plan(...)``."""
+        refuse_retired("Plan.run")
 
-        An output the caller leaves out is made, zeroed, in the shape and dtype the kernel declares (a plane whose length only
-        the caller knows is refused: bind it; so is an in-out plane the kernel reads before it writes, which needs its initial
-        value); an output the caller binds is written in place and returned as given.
-        Other arguments as in :meth:`bind`; :func:`hawk.to_numpy` of the result gives NumPy arrays.
-        """
-        if not self.kernel.program.outputs:
-            raise HawkError(f"{self.kernel.path.name}: this kernel declares no output plane, so run() has nothing to return")
-        outputs = self._outputs(planes, n_samples, layout)
-        return next(iter(outputs.values())) if len(outputs) == 1 else outputs
+    def __call__(self, /, *args, n_samples: int | None = None, layout: str | None = None, **planes):
+        """Run the kernel once where the arrays live and return its outputs; one convention for every plan.
 
-    def __call__(self, /, *args, **kwargs):
-        """Run the kernel once as a call to it, where the arrays live: ``plan(x, y, a=3)`` takes the planes in the order the
-        kernel declares them (a ``Grid`` declaration is no plane), the rest by name, and a runtime extent by its label.
-        Returns what the kernel body returns, sample-shaped; a kernel that returns nothing gives its one output plane, or a
-        ``dict`` of them by name. An output left out is made, zeroed; an argument the kernel reads before it writes needs a
-        value. Only a plan from :func:`deploy` has the kernel's signature, and its inputs bind as in :meth:`bind`, broadcast
-        included; a plan made from a loaded artifact refuses the call by name.
+        The arrays are named by plane (``plan(x=x, a=3)``) and a runtime extent by its label; ``n_samples`` and ``layout`` are
+        as in :meth:`bind`. A plan from :func:`deploy` has the kernel's signature, so it also takes the planes by position, in
+        the order the kernel declares them (a ``Grid`` declaration is no plane), and returns what the kernel body returns,
+        sample-shaped. A plan made from a loaded artifact carries no signature: it takes its planes by name only. A kernel
+        that returns nothing gives its one output plane, or a ``dict`` of its outputs by name, or ``None`` with none.
+
+        An output left out is made, zeroed, in the shape and dtype the kernel declares (a plane whose length only the caller
+        knows is refused: bind it; so is an in-out plane the kernel reads before it writes, which needs its initial value); an
+        output given is written in place and returned as given. Inputs bind as in :meth:`bind`, broadcast included for a plan
+        from :func:`deploy`. :func:`hawk.to_numpy` of the result gives NumPy arrays.
         """
         deployed = self._deployed
-        if deployed is None:
+        if deployed is None and args:
             raise HawkError(f"{self.kernel.path.name}: this plan was made from a loaded artifact, which carries no call "
-                            "signature; bind its planes by name with plan.bind(...) or plan.run(...)")
-        outputs = self._outputs(self._named(deployed.kernel, args, kwargs), None, None)
-        tree = deployed.kernel.returns
+                            "signature; pass its planes by name, plan(x=..., y=...)")
+        if deployed is not None:
+            planes = self._named(deployed.kernel, args, planes)
+        outputs = self._outputs(planes, n_samples, layout)
+        tree = deployed.kernel.returns if deployed is not None else None
         if tree is not None:
-            result = _filled(tree, outputs)
-        else:
-            result = next(iter(outputs.values())) if len(outputs) == 1 else (outputs or None)
-        return result
+            return _filled(tree, outputs)
+        return next(iter(outputs.values())) if len(outputs) == 1 else (outputs or None)
 
     def _named(self, kernel: Kernel, args: tuple, kwargs: dict) -> dict:
         """``{plane: value}`` of a call ``kernel(*args, **kwargs)``: ``args`` in the order the kernel declares its planes."""
@@ -534,7 +532,9 @@ def plan(loaded: LoadedKernel, structure: Structure = HostTeam, *, npartitions: 
 def deploy(kernels, *, targets=None, precision="float64", cache_dir=None, record: bool = False,
            window: int | None = None, reverse: bool = False, dispatch: str | None = None, options=None, refine: bool = False,
            **moved):
-    """Build one kernel, or a list of them as one bundle, and return its :class:`Plan`, or a tuple of plans in order.
+    """Build one kernel, or a list or tuple of them as one build, and return a :class:`Plan` for a kernel, or a tuple of plans
+    in the list's order: the result has the shape of the input. Anything else is refused by name, as :func:`hawk.build`
+    refuses it. A derivative deployed without its primal is built alone, keeping its record (its primal's name, no unit).
 
     A repeat deploy of an unchanged kernel compiles nothing (the build is cached under ``cache_dir``, default
     :func:`hawk.artifact.default_cache_dir`). ``targets`` defaults to every target whose backend says it runs on this machine; a
@@ -567,14 +567,13 @@ def deploy(kernels, *, targets=None, precision="float64", cache_dir=None, record
     (the architecture of the device the published library will run on, say). They are part of what names the build.
     """
     from .artifact import default_cache_dir
-    from .artifact.build import build_bundle
-    from .artifact.build import precision_word
+    from .artifact.build import _kernels_of, build_bundle, precision_word
     from .build_settings import BuildSettings
 
-    single = not isinstance(kernels, (list, tuple))
-    kernels = [kernels] if single else list(kernels)
     refuse_moved_keywords("hawk.deploy", moved, {"scalar_type": RETIRED["precision keyword"]})
     precision = precision_word(precision, "hawk.deploy")
+    one = isinstance(kernels, Kernel)
+    kernels = _kernels_of(kernels, "hawk.deploy")
     asks = dispatch == "auto" or (isinstance(dispatch, dict) and "auto" in dispatch.values())
     if dispatch is not None:
         _check_dispatch(kernels, dispatch)
@@ -592,16 +591,15 @@ def deploy(kernels, *, targets=None, precision="float64", cache_dir=None, record
     if refine and not record:
         raise HawkError("deploy: refine= builds the units of a refined run beside a recorded one, so it goes with record=True")
     build_settings = BuildSettings(auto_segmented_set=True if asks else None)
-    primals = _primal_units(kernels, settings) or None
     bundle = build_bundle(kernels, precision=precision, targets=ids, cache_dir=cache_dir, settings=build_settings, record=record, window=window,
-                          derivative=primals, reverse=reverse, options=options, refine=refine)
+                          reverse=reverse, options=options, refine=refine)
     built = {artifact.name for artifact in bundle.artifacts}
     plans = []
     for kernel in kernels:
         unit = kernel.name if kernel.name in built else _group_unit(kernel, bundle)
         plans.append(Plan(load(bundle.place, unit), HostTeam, None, None,
                           deployed=_Deployed(kernel, settings, bundle.key)))
-    return plans[0] if single else tuple(plans)
+    return plans[0] if one else tuple(plans)
 
 
 def _check_dispatch(kernels: list, dispatch) -> None:
@@ -661,18 +659,6 @@ def _group_unit(kernel: Kernel, bundle) -> str:
                         "hawk.build and plan each unit of the bundle after hawk.load")
     (units,) = groups.values()
     return units[0]
-
-
-def _primal_units(kernels: list, settings: dict) -> dict:
-    """``{derivative: (primal name, primal unit)}`` for each derivative of ``kernels`` whose primal is not among them: the
-    primal is deployed first, in a bundle of its own, and its unit is what the derivative names."""
-    names = {kernel.name for kernel in kernels}
-    named = {}
-    for kernel in kernels:
-        primal = getattr(kernel.sinks, "source", None)
-        if isinstance(primal, Kernel) and primal.name not in names and kernel.sinks.primal_unit is None:
-            named[kernel.name] = (primal.name, deploy(primal, **settings)._deployed.bundle)
-    return named
 
 
 def _targets_here(targets) -> tuple:

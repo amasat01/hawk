@@ -187,10 +187,10 @@ def test_running_max_matches_on_host_and_device(prior_bundle):
     def two_launches(structure, memory):
         plan = hawk.plan(hawk.load(prior_bundle.directory, "running_apogee"), structure)
         r0 = np.zeros(N)
-        got1 = plan.run(position=memory(np.tile(np.array([3.0, 0.0, 0.0])[:, None], (1, N))),
+        got1 = plan(position=memory(np.tile(np.array([3.0, 0.0, 0.0])[:, None], (1, N))),
                         terminated=memory(mask), r_max=memory(r0))
         r1 = np.asarray(got1.get() if hasattr(got1, "get") else got1)
-        got2 = plan.run(position=memory(np.tile(np.array([9.0, 0.0, 0.0])[:, None], (1, N))),
+        got2 = plan(position=memory(np.tile(np.array([9.0, 0.0, 0.0])[:, None], (1, N))),
                         terminated=memory(mask), r_max=memory(r1))
         return np.asarray(got2.get() if hasattr(got2, "get") else got2)
 

@@ -69,7 +69,7 @@ def _run(kernel, planes, out_shape, cache_dir, target):
     args = {k: xp.asarray(v) for k, v in args.items()}
     # a device row builds the host part too: the unit's record lives in the library that the host part makes
     targets = ("host",) if target == "host" else (target, "host")
-    hawk.deploy(kernel, targets=targets, cache_dir=cache_dir).run(**args)
+    hawk.deploy(kernel, targets=targets, cache_dir=cache_dir)(**args)
     hawk.synchronize()                  # a run over device memory is queued: the plane is read after the wait
     return np.array(args["out"].get() if hasattr(args["out"], "get") else args["out"])
 

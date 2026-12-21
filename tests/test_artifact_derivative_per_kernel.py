@@ -152,5 +152,5 @@ def test_each_loaded_kernel_states_its_derivative_record_and_the_primal_still_ru
         loaded["vec3_scale_vjp"].derivative["kind"] = "jvp"
 
     x = D.plane(8)
-    got = hawk.plan(loaded["vec3_scale"]).run(x=x, a=2.0)
+    got = hawk.plan(loaded["vec3_scale"])(x=x, a=2.0)
     np.testing.assert_allclose(np.asarray(got), D.ref_vec3_scale(x, 2.0))

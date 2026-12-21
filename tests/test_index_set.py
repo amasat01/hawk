@@ -72,9 +72,9 @@ def test_emit_source_is_the_text_build_publishes_with_the_exports_block_and_the_
     # they are given the same ones
     asked = {"host.profile": "native"}
     emitted = hawk.artifact.emit_source(k, options=asked)
-    built = hawk.artifact.build_one(
+    built = hawk.build(
         k, tmp_path, targets=("cuda", "host"), cache_dir=cache_dir, options=asked
-    )
+    ).artifacts[0]
     assert emitted.sources["cuda"].text == (tmp_path / f"{k.name}.cu").read_text()
     # a build's published text states no exports block (the linked library carries it); emit_source's host text states it itself,
     # followed by one blank line, so taking the block out of it leaves the text the build publishes
@@ -115,9 +115,11 @@ def test_describe_and_build_state_the_same_address_bytes(
 ):
     k = hawk.kernel(_square, kind=kind)
     described = hawk.artifact.describe([k], targets=("host",))[k.name]
-    built = hawk.artifact.build_one(
-        k, tmp_path, targets=("host",), cache_dir=cache_dir
-    ).description
+    built = (
+        hawk.build(k, tmp_path, targets=("host",), cache_dir=cache_dir)
+        .artifacts[0]
+        .description
+    )
     assert described["address_bytes"] == built["address_bytes"] == bytes_
 
 

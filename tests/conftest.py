@@ -36,8 +36,8 @@ BOTH = ("cuda", "host")
 # ``--host-only``: run the host rows of every fixture that also builds for a device.
 #
 # A fixture or a row that builds ``targets=("cuda", "host")`` needs the device toolchain for its device half, and without it the
-# whole row reports toolchain-absent, its host half unrun. With ``--host-only`` every build of the tests (``hawk.artifact.build_one``
-# and ``hawk.build``) keeps its host targets only, and a row that needs a device (``refuse_device_row``) is skipped with the
+# whole row reports toolchain-absent, its host half unrun. With ``--host-only`` every build of the tests (``hawk.build``)
+# keeps its host targets only, and a row that needs a device (``refuse_device_row``) is skipped with the
 # reason. The default run builds what the test asks.
 # --------------------------------------------------------------------------------------------------------------------------
 _HOST_ONLY = False
@@ -63,7 +63,7 @@ _DEVICE_SETTINGS = ("fold_rows", "fast_entries", "launch_bounds")
 
 
 def _host_targets_only(build):
-    """``build`` (``hawk.artifact.build_one`` or ``hawk.build``) asked for its host targets only: the device targets, and the
+    """``build`` (``hawk.build``) asked for its host targets only: the device targets, and the
     settings and options that name a device, are left out of the call."""
 
     @functools.wraps(build)
@@ -107,7 +107,6 @@ def pytest_configure(config):
 
         # the test modules import these names after this hook, so each gets the host-only form; hawk.deploy reads the
         # build from its module, so the module's name is replaced too
-        hawk.artifact.build_one = _host_targets_only(hawk.artifact.build_one)
         build_module = importlib.import_module("hawk.artifact.build")
         build_module.build_bundle = _host_targets_only(build_module.build_bundle)
         hawk.build = build_module.build_bundle

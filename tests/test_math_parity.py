@@ -223,9 +223,9 @@ NAMES = [r[0] for r in REFS]
 def _run_all(plans, xp) -> dict:
     """Run the three kernels through their plans; ``name -> result row``."""
     out = {}
-    blocks = (plans[0].run(x=xp.asarray(np.ascontiguousarray(XU))),
-              plans[1].run(a=xp.asarray(np.ascontiguousarray(AB[0])), b=xp.asarray(np.ascontiguousarray(AB[1]))),
-              plans[2].run(a=xp.asarray(np.ascontiguousarray(ABC[0])), b=xp.asarray(np.ascontiguousarray(ABC[1])),
+    blocks = (plans[0](x=xp.asarray(np.ascontiguousarray(XU))),
+              plans[1](a=xp.asarray(np.ascontiguousarray(AB[0])), b=xp.asarray(np.ascontiguousarray(AB[1]))),
+              plans[2](a=xp.asarray(np.ascontiguousarray(ABC[0])), b=xp.asarray(np.ascontiguousarray(ABC[1])),
                            c=xp.asarray(np.ascontiguousarray(ABC[2]))))
     rows = [np.asarray(b.get() if hasattr(b, "get") else b) for b in blocks]
     names = [list(UNARY) + list(PREDICATES), list(BINARY), list(TERNARY)]
@@ -332,11 +332,11 @@ def test_rank1_operands_map_component_wise(tmp_path, target):
     lo = rng.uniform(0.3, 0.9, 9)
     plan = deploy_for(rank1_lifted, str(tmp_path), ("host",) if target == "host" else ("host", "cuda"))
     if target == "host":
-        result = plan.run(v=v, lo=lo)
+        result = plan(v=v, lo=lo)
         y, z = result["y"], result["z"]
     else:
         import cupy as cp
-        result = plan.run(v=cp.asarray(v), lo=cp.asarray(lo))
+        result = plan(v=cp.asarray(v), lo=cp.asarray(lo))
         y, z = cp.asnumpy(result["y"]), cp.asnumpy(result["z"])
     np.testing.assert_allclose(y, np.expm1(v) + np.remainder(v, lo), rtol=1e-14)
     np.testing.assert_array_equal(z, np.clip(v, lo, 1.0))
@@ -555,7 +555,7 @@ def _run_matrix(plans, xp) -> dict:
     out = {}
     prefixes = ["mat"] * 6 + ["mixed"]
     for plan, inputs, prefix in zip(plans, _mat_inputs(), prefixes):
-        got = plan.run(**{k: xp.asarray(v) for k, v in inputs.items()})
+        got = plan(**{k: xp.asarray(v) for k, v in inputs.items()})
         names = [nm for role, nm in plan.kernel.arg_spec if role == "mutable"]
         got = got if isinstance(got, dict) else {names[0]: got}
         for nm in names:
@@ -695,14 +695,14 @@ def test_forward_and_reverse_match_a_central_difference(tmp_path, target):
     h = 1e-6
 
     def run_primal(env):
-        return get(primal.run(**{k: put(v) for k, v in env.items()}))
+        return get(primal(**{k: put(v) for k, v in env.items()}))
 
     # forward: one random tangent direction per sample, every row checked
     t = {k: rng.normal(size=N_FD) for k in p}
     plus = run_primal({k: p[k] + h * t[k] for k in p})
     minus = run_primal({k: p[k] - h * t[k] for k in p})
     fd = (plus - minus) / (2 * h)
-    got = get(fwd.run(**{k: put(v) for k, v in p.items()},
+    got = get(fwd(**{k: put(v) for k, v in p.items()},
                       **{f"dot_{k}": put(v) for k, v in t.items()}))
     np.testing.assert_allclose(got, fd, rtol=1e-6, atol=1e-7)
     # the zero-derivative rows are exactly zero, not merely small
@@ -710,7 +710,7 @@ def test_forward_and_reverse_match_a_central_difference(tmp_path, target):
 
     # reverse: a random adjoint per row, each input's gradient against its own FD
     bar = rng.normal(size=(K_FD, N_FD))
-    result = rev.run(**{k: put(v) for k, v in p.items()}, bar_y=put(bar))
+    result = rev(**{k: put(v) for k, v in p.items()}, bar_y=put(bar))
     grads = {nm: get(g) for nm, g in result.items()}
     assert sorted(grads) == ["bar_a", "bar_b", "bar_c", "bar_x"]
     for name in ("x", "a", "b", "c"):
@@ -828,14 +828,14 @@ def test_matrix_forward_and_reverse_match_a_central_difference(tmp_path, target)
     outs = ("z1", "z2", "z3")
 
     def run_primal(env):
-        res = _outputs(primal, primal.run(**{k: put(v) for k, v in env.items()}))
+        res = _outputs(primal, primal(**{k: put(v) for k, v in env.items()}))
         return np.stack([get(res[z]) for z in outs])
 
     # forward: one random tangent per entry and sample, every output entry checked
     t = {k: rng.normal(size=np.shape(v)) for k, v in p.items()}
     fd = (run_primal({k: p[k] + h * t[k] for k in p})
           - run_primal({k: p[k] - h * t[k] for k in p})) / (2 * h)
-    got = _outputs(fwd, fwd.run(**{k: put(v) for k, v in p.items()},
+    got = _outputs(fwd, fwd(**{k: put(v) for k, v in p.items()},
                                 **{f"dot_{k}": put(v) for k, v in t.items()}))
     got = np.stack([get(got[f"dot_{z}"]) for z in outs])
     np.testing.assert_allclose(got, fd, rtol=1e-6, atol=1e-7)
@@ -843,7 +843,7 @@ def test_matrix_forward_and_reverse_match_a_central_difference(tmp_path, target)
     # reverse: a random adjoint per output entry; each input ENTRY's gradient
     # against its own central difference
     bar = {f"bar_{z}": rng.normal(size=(6, N_FD)) for z in outs}
-    grads = _outputs(rev, rev.run(**{k: put(v) for k, v in p.items()},
+    grads = _outputs(rev, rev(**{k: put(v) for k, v in p.items()},
                                   **{k: put(v) for k, v in bar.items()}))
     assert sorted(grads) == ["bar_B", "bar_X", "bar_Y", "bar_s"]
     weights = np.stack([bar[f"bar_{z}"] for z in outs])

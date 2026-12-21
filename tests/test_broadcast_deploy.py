@@ -91,7 +91,7 @@ def test_deploy_run_call_and_bind_match_numpy_for_each_pattern(plans, rng, shape
     want = 2.0 * _full(x) + 1.0
     np.testing.assert_array_equal(np.asarray(plan(x, a=A)), want)
     np.testing.assert_array_equal(np.asarray(plan(x=x, a=A)), want)
-    np.testing.assert_array_equal(np.asarray(plan.run(x=x, out=np.zeros(LANE), a=A)), want)
+    np.testing.assert_array_equal(np.asarray(plan(x=x, out=np.zeros(LANE), a=A)), want)
     out = np.zeros(LANE)
     plan.bind(x=x, out=out, a=A).launch()
     np.testing.assert_array_equal(out, want)
@@ -104,7 +104,7 @@ def test_deploy_broadcast_vector_input_keeps_its_head(plans, rng, shape):
                            else v.reshape(3, 1, 1, 1), (3, *LANE))
     want = lane[0] * lane[1] + 2.0 * lane[2]
     np.testing.assert_allclose(np.asarray(plans["dmix"](v, a=A)), want, rtol=1e-15)
-    np.testing.assert_allclose(np.asarray(plans["dmix"].run(v=v, out=np.zeros(LANE), a=A)), want, rtol=1e-15)
+    np.testing.assert_allclose(np.asarray(plans["dmix"](v=v, out=np.zeros(LANE), a=A)), want, rtol=1e-15)
 
 
 def test_a_dense_shape_runs_the_plan_itself(plans, rng):
@@ -250,7 +250,7 @@ def test_a_plan_over_a_loaded_artifact_refuses_a_broadcast_shape_by_name(tmp_pat
     with pytest.raises(HawkError, match=R5):
         plan.bind(x=rng.random((A, 1, NC)), out=np.zeros(LANE), a=A)
     with pytest.raises(HawkError, match=R5):
-        plan.run(x=rng.random((A, 1, NC)), out=np.zeros(LANE), a=A)
+        plan(x=rng.random((A, 1, NC)), out=np.zeros(LANE), a=A)
     with pytest.raises(HawkError, match="loaded artifact, which carries no call signature"):
         plan(rng.random(LANE), a=A)
 
@@ -265,7 +265,7 @@ def test_artifact_door_refusal_is_the_plan_refusal(tmp_path_factory, cache_dir, 
 
 def test_written_plane_stays_exact_through_deploy_run(plans, rng):
     with pytest.raises(HawkError, match=r"'out' has shape \(3, 1, 6\).*exact shape \(a, 4, 6\)"):
-        plans["daffine"].run(x=rng.random(LANE), out=np.zeros((A, 1, NC)), a=A)
+        plans["daffine"](x=rng.random(LANE), out=np.zeros((A, 1, NC)), a=A)
 
 
 def test_incompatible_shape_names_both_shapes_through_deploy(plans, rng):
@@ -362,7 +362,7 @@ def test_a_broadcast_call_equals_the_serial_run_of_the_expanded_input_byte_for_b
     """The team plan of the twin and the serial plan of the dense kernel over ``numpy.broadcast_to`` of the same input."""
     x = rng.random(shape)
     team = np.asarray(plans["daffine"](x, a=A))
-    serial = hawk.plan(_loaded_plan(tmp_path_factory, cache_dir), hawk.HostSerial).run(
+    serial = hawk.plan(_loaded_plan(tmp_path_factory, cache_dir), hawk.HostSerial)(
         x=np.ascontiguousarray(_full(x)), out=np.zeros(LANE), a=A)
     assert team.tobytes() == np.asarray(serial).tobytes()
 

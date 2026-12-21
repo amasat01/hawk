@@ -116,7 +116,7 @@ def _run_staged(kernel, directory, cache_dir, *, rows, cells, uniforms=None):
 def _host_value(kernel, dtype=np.float64, **planes):
     """The one-cell output ``f`` of the host build of ``kernel``."""
     out = np.zeros(1, dtype=dtype)
-    hawk.deploy(kernel).run(**planes, f=out)
+    hawk.deploy(kernel)(**planes, f=out)
     return out[0]
 
 
@@ -162,7 +162,7 @@ def test_a_later_launch_reads_the_cell_and_the_per_run_value_in_the_same_run(tmp
     assert f["wout_f"][0] == pytest.approx(total, rel=BOUND)
     assert y["mut_y"] == pytest.approx(x * total, rel=BOUND)
     host_f, host_y = np.zeros(1), np.zeros(N)
-    hawk.deploy(both).run(x=x, f=host_f, y=host_y)
+    hawk.deploy(both)(x=x, f=host_f, y=host_y)
     assert f["wout_f"][0] == pytest.approx(host_f[0], rel=BOUND)
     assert y["mut_y"] == pytest.approx(host_y, rel=BOUND)
 
@@ -196,7 +196,7 @@ def test_a_vector_value_around_a_sum_is_one_cell_of_each_component_on_the_c_targ
     assert out.shape == (3,)
     assert out == pytest.approx(2.0 * v.sum(axis=1) + 1.0, rel=BOUND)
     host = np.zeros(3)
-    hawk.deploy(shifted_vector).run(v=v, f=host)
+    hawk.deploy(shifted_vector)(v=v, f=host)
     assert out == pytest.approx(host, rel=BOUND)
 
 
@@ -205,7 +205,7 @@ def test_a_vector_divided_by_a_run_wide_scalar_is_numpys_on_the_c_target(tmp_pat
     out = _run_staged_vector(mean_direction, tmp_path, cache_dir, rows={"vin_v": v, "psc_w": w})
     assert out == pytest.approx(v.sum(axis=1) / w.sum(), rel=BOUND)
     host = np.zeros(3)
-    hawk.deploy(mean_direction).run(v=v, w=w, f=host)
+    hawk.deploy(mean_direction)(v=v, w=w, f=host)
     assert out == pytest.approx(host, rel=BOUND)
 
 

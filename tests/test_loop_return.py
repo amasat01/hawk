@@ -228,7 +228,7 @@ def test_a_kernel_that_returns_nothing_from_a_nested_loop_keeps_the_mutable_comm
 def test_a_return_that_every_iteration_reaches_gives_the_first_iterations_value(tmp_path):
     plan = hawk.deploy(unconditional_return, targets=("host",), cache_dir=str(tmp_path))
     out = np.zeros(len(XS))
-    plan.run(x=XS, out=out)
+    plan(x=XS, out=out)
     np.testing.assert_allclose(out, 2.0 * XS + 1.0, rtol=1e-14)
 
 
@@ -245,7 +245,7 @@ COMPILED = {
 def test_the_compiled_kernel_returning_from_a_loop_equals_the_interpreter(kernel, more, dtype, tmp_path):
     plan = hawk.deploy(kernel, targets=("host",), cache_dir=str(tmp_path))
     out = np.zeros(len(XS), dtype=dtype)
-    plan.run(x=XS, out=out, **more)
+    plan(x=XS, out=out, **more)
     np.testing.assert_allclose(out, _out(kernel, XS, **{k: int(v[0]) for k, v in more.items()}), rtol=1e-12)
 
 
@@ -253,7 +253,7 @@ def test_the_compiled_kernel_returning_a_vector_from_a_loop_equals_the_interpret
     v = np.array([1.0, -2.0, 0.5])
     plan = hawk.deploy(vector_return, targets=("host",), cache_dir=str(tmp_path))
     out = np.zeros((3, len(XS)))
-    plan.run(x=XS, v=np.tile(v[:, None], (1, len(XS))), out=out)
+    plan(x=XS, v=np.tile(v[:, None], (1, len(XS))), out=out)
     want = [evaluate(vector_return.sinks, {"x": x, "v": v})["out"] for x in XS]
     np.testing.assert_allclose(out.T, want, rtol=1e-12)
 

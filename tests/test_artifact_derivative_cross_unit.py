@@ -108,5 +108,5 @@ def test_both_units_load_and_the_consumer_resolves_the_reference(
 
     table = np.arange(8, dtype=float) * 3.0
     where = ((np.arange(8) * 7 + 3) % 8).astype(np.int64)
-    got = hawk.plan(primal).run(table=table, where=where)
+    got = hawk.plan(primal)(table=table, where=where)
     np.testing.assert_allclose(np.asarray(got), D.ref_gather(table, where))

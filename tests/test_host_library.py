@@ -29,7 +29,7 @@ from conftest import sidecar_of
 import hawk
 from hawk.build_settings import BuildSettings
 from hawk import _ir
-from hawk.artifact import build_one, describe, emit_source, read_published
+from hawk.artifact import describe, emit_source, read_published
 from hawk.errors import HawkError
 
 KERNELS = (D.axpb, D.vec3_scale, D.fraction)
@@ -98,27 +98,23 @@ def test_a_name_given_to_the_bundle_names_its_library(tmp_path, cache_dir):
     ]
 
 
-def test_a_single_kernel_build_is_a_library_named_for_its_unit(tmp_path, cache_dir):
-    artifact = build_one(D.axpb, tmp_path, targets=("host",), cache_dir=cache_dir)
-    assert artifact.library.parent == artifact.place and artifact.library.stem == "axpb"
-    assert (
-        not (artifact.place / "axpb.so").is_symlink()
-        and not (artifact.place / "units.so").exists()
-    )
-
-
 def test_a_unit_library_of_the_previous_release_line_is_refused_naming_the_file_and_the_entry_it_lacks(
     tmp_path, cache_dir
 ):
     """A unit library built by the previous release line has no ``eg_unit_library_meta`` entry, the one the runtime reads first.
     Any shared library without it stands in for one: this is the binding's own."""
-    built = build_one(D.axpb, tmp_path, targets=("host",), cache_dir=cache_dir)
+    built = hawk.build(
+        D.axpb, tmp_path, targets=("host",), cache_dir=cache_dir
+    ).artifacts[0]
     unit = built.library
     unit.unlink()
     shutil.copyfile(_aerie.__file__, unit)
-    # an earlier release published its own library: the build record holds that file's digest
+    # an earlier release published its own library: the build record holds that file's digest under every name that reads it
     record = json.loads((built.place / "published.json").read_text())
-    record["files"][unit.name] = hashlib.sha256(unit.read_bytes()).hexdigest()
+    digest = hashlib.sha256(unit.read_bytes()).hexdigest()
+    for name in record["files"]:
+        if (built.place / name).resolve() == unit.resolve():
+            record["files"][name] = digest
     (built.place / "published.json").write_text(json.dumps(record))
     with pytest.raises(
         HawkError,
@@ -127,33 +123,15 @@ def test_a_unit_library_of_the_previous_release_line_is_refused_naming_the_file_
         hawk.load(tmp_path, "axpb")
 
 
-@pytest.mark.parametrize("first_is_the_bundle", [True, False])
-def test_a_library_is_named_by_the_build_that_asks_whatever_build_filled_the_cache(
-    tmp_path, first_is_the_bundle
-):
-    """Oracle: a set of one unit and a single-kernel build link the same objects with the same text, so the cache serves both one
-    library; each published directory still names it as its own call does (the bundle's name, the unit's name)."""
-    cache = str(tmp_path / "cache")
-    calls = {
-        "bundle": lambda: hawk.build(
-            [D.axpb], tmp_path / "bundle", targets=("host",), cache_dir=cache
-        ),
-        "single": lambda: build_one(
-            D.axpb, tmp_path / "single", targets=("host",), cache_dir=cache
-        ),
-    }
-    for call in ("bundle", "single") if first_is_the_bundle else ("single", "bundle"):
-        calls[call]()
-    bundle, single = (
-        read_published(tmp_path / "bundle"),
-        read_published(tmp_path / "single"),
+def test_a_build_names_its_library_units_and_links_each_unit_to_it(tmp_path):
+    hawk.build(
+        [D.axpb],
+        tmp_path / "bundle",
+        targets=("host",),
+        cache_dir=str(tmp_path / "cache"),
     )
+    bundle = read_published(tmp_path / "bundle")
     assert bundle.library.stem == "units" and sorted(_links(bundle.place)) == ["axpb"]
-    assert (
-        single.library.stem == "axpb"
-        and not single.library.is_symlink()
-        and _links(single.directory) == {}
-    )
 
 
 class _UnitMeta(ctypes.Structure):
@@ -237,7 +215,7 @@ def test_the_set_library_of_a_team_kernel_lists_its_source_unit_and_the_stage_un
     assert listed == {source: stage_units, **{name: [] for name in stage_units}}
 
 
-def test_a_team_kernel_is_refused_by_emit_source_and_build_as_stages_with_the_way_out(
+def test_a_team_kernel_is_refused_by_emit_source_with_the_way_out_and_built_as_its_stages(
     tmp_path,
 ):
     """Oracle: the answer's own records (the stages of ``<kernel>_source`` carry a team member), not the name."""
@@ -248,13 +226,15 @@ def test_a_team_kernel_is_refused_by_emit_source_and_build_as_stages_with_the_wa
         match=r"worked by a team per sample.*several stages.*call hawk.build",
     ):
         emit_source(chol_kernel(_ir.new_context(), 40), targets=("host",))
-    with pytest.raises(
-        HawkError, match=r"worked by a team per sample.*call hawk.build"
-    ):
-        build_one(chol_kernel(_ir.new_context(), 40), tmp_path, targets=("host",))
+    built = hawk.build(chol_kernel(_ir.new_context(), 40), tmp_path, targets=("host",))
+    assert [a.name for a in built.artifacts] == [
+        "la_chol_40",
+        "la_chol_40_2",
+        "la_chol_40_3",
+    ]
 
 
-def test_a_value_reduced_over_samples_is_refused_by_emit_source_and_build_as_several_launches_with_the_way_out(
+def test_a_value_reduced_over_samples_is_refused_by_emit_source_with_the_way_out_and_built_as_its_launches(
     tmp_path,
 ):
     """Oracle: the answer's stages state no team, so the split is the reduction's."""
@@ -262,8 +242,8 @@ def test_a_value_reduced_over_samples_is_refused_by_emit_source_and_build_as_sev
 
     with pytest.raises(HawkError, match=r"reduced over samples.*call hawk.build"):
         emit_source(standard, targets=("host",))
-    with pytest.raises(HawkError, match=r"reduced over samples.*call hawk.build"):
-        build_one(standard, tmp_path, targets=("host",))
+    built = hawk.build(standard, tmp_path, targets=("host",))
+    assert [a.name for a in built.artifacts] == ["standard", "standard_2", "standard_3"]
 
 
 def test_two_units_of_one_name_are_refused_naming_both_kernels(tmp_path, cache_dir):

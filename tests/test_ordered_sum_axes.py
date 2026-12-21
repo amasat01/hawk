@@ -183,9 +183,7 @@ def test_a_vector_sum_over_a_lane_axis_keeping_a_key_axis_of_run_time_length_has
     j = np.random.default_rng(11).standard_normal(LONG)
     r = 1.25
     got = np.asarray(
-        hawk.deploy(make, targets=("host",), cache_dir=cache_dir).run(
-            j=j, r=r, key=KEYS
-        )
+        hawk.deploy(make, targets=("host",), cache_dir=cache_dir)(j=j, r=r, key=KEYS)
     )
     assert got.shape == (LONG, KEYS)
     np.testing.assert_allclose(

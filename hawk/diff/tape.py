@@ -623,9 +623,11 @@ def step_vjp(
     per-sample plane — the same planes the twin binds. A default automatic or
     ``steps=K`` kernel is differentiated through its single step.
 
-    The result is tagged as the derivative of that single step (its name):
-    publish it beside that step, or pass ``primal_unit=`` naming the unit it
-    was published in.
+    The result is tagged as the derivative of that single step (its name).
+    Built beside that step, it is paired with it; ``primal_unit=`` names the
+    unit the step was built in. With neither, no unit is named: the primal is
+    the unit of that name in the same build (the same key), if that build has
+    one; it is never looked up elsewhere in a folder or the cache.
 
     ``steps_reverse="fused"`` on ``hawk.steps(k, K)`` (a fixed integer ``K``)
     instead gives the reverse of ALL ``K`` steps in ONE launch: the same planes

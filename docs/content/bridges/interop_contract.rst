@@ -204,7 +204,7 @@ terms:
 
    plan = hawk.deploy(per_channel)
    x = np.random.default_rng(1).normal(size=(4, 50))
-   print(plan.run(x=x).shape, plan.run(x=x, channel=4).shape)
+   print(plan(x=x).shape, plan(x=x, channel=4).shape)
 
 .. code-block:: text
 

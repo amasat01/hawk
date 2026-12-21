@@ -409,7 +409,7 @@ A hawk kernel declared with ``lanes=IndexSet()`` runs only the lanes in a map yo
 .. code-block:: python
 
    planes = hawk.ActiveSet(positions=close_pairs).planes(plan)   # the lane ids
-   plan.run(pos=pos, d=d, **planes)
+   plan(pos=pos, d=d, **planes)
 
 ``plan.run`` and ``bind`` check the map when they bind it (every id inside ``[0, extent)``, none twice) and name the
 first bad position. A captured graph replays *without* that check. If you rewrite a bound map or its count in

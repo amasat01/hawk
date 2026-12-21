@@ -45,7 +45,7 @@ def _plan(fn, cache_dir):
 @pytest.mark.parametrize("fn", [accumulate, keeps_the_rest])
 def test_run_refuses_an_in_out_plane_it_was_not_given_naming_it_and_the_kernel(cache_dir, fn):
     with pytest.raises(HawkError, match=rf"{fn.name}\(\): 'y' is updated from its previous value.*pass y=") as refused:
-        _plan(fn, cache_dir).run(x=X)
+        _plan(fn, cache_dir)(x=X)
     assert "'y'" in str(refused.value)
 
 
@@ -56,13 +56,13 @@ def test_a_call_refuses_the_same_plane_the_same_way(cache_dir):
 
 def test_run_starts_an_in_out_plane_from_the_array_it_is_given(cache_dir):
     y = np.full(4, 10.0)
-    _plan(accumulate, cache_dir).run(x=X, y=y)
+    _plan(accumulate, cache_dir)(x=X, y=y)
     np.testing.assert_array_equal(y, 10.0 + X)
 
 
 def test_run_makes_an_output_only_plane_the_kernel_writes_first(cache_dir):
-    np.testing.assert_array_equal(_plan(doubles, cache_dir).run(x=X), 2.0 * X)
-    made = _plan(writes_then_reads, cache_dir).run(x=X)
+    np.testing.assert_array_equal(_plan(doubles, cache_dir)(x=X), 2.0 * X)
+    made = _plan(writes_then_reads, cache_dir)(x=X)
     np.testing.assert_array_equal(made["y"], 2.0 * X)
     np.testing.assert_array_equal(made["z"], 2.0 * X + 1.0)
 

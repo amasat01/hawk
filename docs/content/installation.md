@@ -53,7 +53,7 @@ print(hawk.__version__)
 Nothing about authoring, compiling for the **host**, or running through
 `hawk.runtime` needs a GPU, a driver, NVRTC, `nvcc`, — only
 `pip install raptor-hawk` (see above) and a host C++ compiler.
-`hawk.artifact.build(kernel, dir, targets=("host",))` compiles the host
+`hawk.build(kernel, dir, targets=("host",))` compiles the host
 target alone (the default is every target the installed libraries serve; naming `"host"` is what skips
 the GPU side entirely), and `hawk.load`/`hawk.run` execute it directly
 — nothing else is imported on that path, exactly as

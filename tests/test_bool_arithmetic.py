@@ -86,7 +86,7 @@ def _derived(kernel):
     from hawk.diff import jvp
     from hawk.trace.kernel import Kernel
 
-    return Kernel(kernel.name + "_jvp", jvp(kernel, wrt=("x",), primal_unit="0" * 64))
+    return Kernel(kernel.name + "_jvp", jvp(kernel, wrt=("x",)))
 
 
 def _run(kernel, planes, tmp_path, cache_dir, defines=()):

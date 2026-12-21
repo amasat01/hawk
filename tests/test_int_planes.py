@@ -191,10 +191,10 @@ def device_plans(tmp_path_factory):
 
 def _run(plan, planes, target):
     if target == "host":
-        return plan.run(**planes)
+        return plan(**planes)
     import cupy as cp
 
-    got = plan.run(**{k: v if np.ndim(v) == 0 else cp.asarray(v) for k, v in planes.items()})
+    got = plan(**{k: v if np.ndim(v) == 0 else cp.asarray(v) for k, v in planes.items()})
     return {k: cp.asnumpy(v) for k, v in got.items()}
 
 
@@ -247,7 +247,7 @@ def test_concurrent_runs_of_one_integer_plan_are_independent(host_plans):
     def work(k):
         try:
             a, b = _pairs(INT32_EDGES, np.int32)
-            out[k] = plan.run(a=a + np.int32(k), b=b)["add"]
+            out[k] = plan(a=a + np.int32(k), b=b)["add"]
         except Exception as exc:          # pragma: no cover - reported below
             errors.append(exc)
 
@@ -355,9 +355,9 @@ def test_the_gradient_through_a_cast_matches_a_central_difference(tmp_path, targ
     get = (lambda v: np.asarray(v)) if target == "host" else __import__("cupy").asnumpy
 
     def f(x_, a_):
-        return get(primal.run(n=put(n), x=put(x_), a=a_)["y"])
+        return get(primal(n=put(n), x=put(x_), a=a_)["y"])
 
-    grads = rev.run(n=put(n), x=put(x), a=a, bar_y=put(seed))
+    grads = rev(n=put(n), x=put(x), a=a, bar_y=put(seed))
     dx = (f(x + h, a) - f(x - h, a)) / (2 * h) * seed
     da = float(np.sum((f(x, a + h) - f(x, a - h)) / (2 * h) * seed))
     np.testing.assert_allclose(get(grads["bar_x"]), dx, rtol=1e-7, atol=1e-9)
@@ -401,7 +401,7 @@ def test_the_reserved_counters_are_uint32():
 
 def test_the_plan_reads_the_label_and_allocates_to_match(host_plans):
     assert host_plans[2].kernel.sidecar["arg_dtypes"]["to_u"] == "uint32"
-    got = host_plans[2].run(**_cast_inputs())
+    got = host_plans[2](**_cast_inputs())
     assert {k: v.dtype for k, v in got.items()} == {
         "to_i": np.int32, "to_u": np.uint32, "back": np.float64, "wrap_u": np.uint32,
         "wrap_i": np.int32, "shifted": np.int32}

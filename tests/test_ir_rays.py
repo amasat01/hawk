@@ -215,7 +215,7 @@ def _device(kernel, name, arrays, n, cache_dir, tmp, mode="float64"):
     bundle = hawk.build([kernel], tmp, targets=("cuda",), cache_dir=cache_dir,
                           precision=mode)
     planes = {k: cp.asarray(v) for k, v in arrays.items()}
-    hawk.plan(hawk.load(bundle.directory, name), hawk.DeviceKernel, npartitions=1).run(**planes)
+    hawk.plan(hawk.load(bundle.directory, name), hawk.DeviceKernel, npartitions=1)(**planes)
     return bundle, {k: cp.asnumpy(v) for k, v in planes.items()}
 
 

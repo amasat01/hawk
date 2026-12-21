@@ -40,7 +40,6 @@ import hawk
 import hawk.math as M
 import hawk.math as hm
 import hawk.trace.value as T
-from hawk.artifact import build_one
 from hawk import _ir
 from hawk.trace.lane_axes import trace_context
 from hawk.errors import HawkError
@@ -362,7 +361,7 @@ def test_sample_index_is_the_global_index_under_a_partition(tmp_path, cache_dir)
     partition-local one — the same property ``n_samples`` has, and for the same
     reason: an expression that moved with the partitioning would make the serial
     oracle a comparison of a structure against itself."""
-    build_one(lane_value, tmp_path / "lane", targets=("host",), cache_dir=cache_dir)
+    hawk.build(lane_value, tmp_path / "lane", targets=("host",), cache_dir=cache_dir)
     loaded = O.load(tmp_path / "lane", "lane_value")
     whole = O.run_kernel(loaded, N)
     np.testing.assert_array_equal(whole, np.arange(N, dtype=float))
@@ -377,7 +376,7 @@ def test_sample_index_is_the_global_index_under_a_partition(tmp_path, cache_dir)
 
 
 def _run(kernel, directory, cache, **planes):
-    build_one(kernel, directory, targets=("host",), cache_dir=cache)
+    hawk.build(kernel, directory, targets=("host",), cache_dir=cache)
     loaded = O.load(directory, kernel.name)
     wanted = {name: planes[name] for role, name in loaded.arg_spec
               if role in O.INPUT_ROLES or role == "uniform"}

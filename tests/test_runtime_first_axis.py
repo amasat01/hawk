@@ -82,8 +82,8 @@ def test_one_unit_serves_every_size(tmp_path, cache_dir):
 @pytest.mark.parametrize("n", [4, 9])
 def test_the_label_sizes_the_sink_and_the_plane_passed_agrees(n):
     deployed = hawk.deploy(count)
-    by_label = deployed.run(conn=_conn(n), e=2, node=n)
-    by_plane = deployed.run(conn=_conn(n), e=2, b=np.zeros(n))
+    by_label = deployed(conn=_conn(n), e=2, node=n)
+    by_plane = deployed(conn=_conn(n), e=2, b=np.zeros(n))
     assert by_label.shape == (n,)
     np.testing.assert_array_equal(by_label, _want(n))
     np.testing.assert_array_equal(by_plane, _want(n))
@@ -96,20 +96,20 @@ def test_a_label_that_contradicts_the_plane_passed_is_refused(host):
     with pytest.raises(HawkError, match=r"node= is the extent.*positive int"):
         hawk.run(k, conn=_conn(4), b=np.zeros(4), e=2, node=0)
     with pytest.raises(HawkError, match=r"pass node=<extent of 'node'>"):
-        hawk.deploy(count).run(conn=_conn(4), e=2)
+        hawk.deploy(count)(conn=_conn(4), e=2)
 
 
 def test_a_table_first_axis_is_the_plane_passed():
     deployed = hawk.deploy(by_row)
     for rows in (3, 7):
         w = np.arange(rows * 3, dtype=float)
-        got = deployed.run(w=w, e=rows)
+        got = deployed(w=w, e=rows)
         np.testing.assert_array_equal(got, w.reshape(rows, 3)[:, 1] + w.reshape(rows, 3)[:, 2])
 
 
 def test_a_label_a_lane_axis_shares_is_the_lane_extent(host):
     assert lane_sink.planes["b"].axes == (("e", None),)
-    got = hawk.deploy(lane_sink).run(x=np.ones(5), e=5)
+    got = hawk.deploy(lane_sink)(x=np.ones(5), e=5)
     np.testing.assert_array_equal(got, np.ones(5))
 
 
@@ -148,6 +148,6 @@ def test_a_direct_call_takes_the_free_label_as_a_keyword(tmp_path):
     conn = _conn(4)
     got = count(conn, e=2, node=4)
     np.testing.assert_array_equal(got, _want(4))
-    np.testing.assert_array_equal(hawk.deploy(count).run(conn=conn, e=2, node=4), got)
+    np.testing.assert_array_equal(hawk.deploy(count)(conn=conn, e=2, node=4), got)
     with pytest.raises(HawkError, match="node"):
         count(conn, b=np.zeros(5), e=2, node=4)

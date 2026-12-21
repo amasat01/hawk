@@ -9,7 +9,6 @@ from __future__ import annotations
 import pytest
 
 import hawk
-from hawk.artifact import build_one
 from hawk.errors import HawkError
 
 
@@ -20,7 +19,7 @@ def _identity(a: hawk.Scalar, y: hawk.Mutable[hawk.Scalar]):
 
 def test_unknown_target_lists_the_served_names(tmp_path):
     with pytest.raises(HawkError) as err:
-        build_one(_identity, tmp_path / "unit", targets=("device",))
+        hawk.build(_identity, tmp_path / "unit", targets=("device",))
     text = str(err.value)
     assert "target 'device' is served by no backend found" in text
     assert "the served targets are" in text

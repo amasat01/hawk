@@ -28,10 +28,9 @@ from _eval import evaluate
 
 import hawk
 import hawk.math as hm
-from hawk.artifact import build_one
 from hawk.diff import jvp, vjp
 from hawk import _ir
-from hawk import HawkError
+from hawk import HawkError, Kernel
 from hawk.math import exp, log
 
 RNG = np.random.default_rng(20260905)
@@ -162,19 +161,8 @@ def test_the_supplied_jvp_matches_finite_differences(x0):
 def test_the_derived_reverse_ir_deploys_and_runs(tmp_path, cache_dir):
     """The supplied rule builds ORDINARY HAWK IR, so it must survive the whole
     toolchain — walk, emitter, compiler — not merely the interpreter."""
-    from types import SimpleNamespace
-
     sinks = vjp(softplus_kernel)
-    derived = SimpleNamespace(
-        name="softplus_kernel_vjp",
-        sinks=sinks,
-        walk=_ir.canonical(sinks),
-        gradients=sinks.gradients,
-        cotangents=sinks.cotangents,
-        next_values=sinks.next_values,
-        tangents=sinks.tangents,
-        reads_first=frozenset(_ir.prior_reads(_ir.canonical(sinks))),
-    )
+    derived = Kernel("softplus_kernel_vjp", sinks)
     x = RNG.uniform(-2.0, 2.0, size=N)
     bar = RNG.uniform(0.2, 1.4, size=N)
     got = _run(derived, tmp_path / "vjp", cache_dir, x=x, bar_y=bar)
@@ -273,7 +261,7 @@ def test_a_rule_of_the_wrong_arity_or_type_is_refused():
 # --------------------------------------------------------------------------- #
 def _run(kernel, directory, cache, **planes):
     """Emit, compile and RUN one kernel on the host; its single output plane."""
-    build_one(kernel, directory, targets=("host",), cache_dir=cache)
+    hawk.build(kernel, directory, targets=("host",), cache_dir=cache)
     loaded = O.load(directory, kernel.name)
     wanted = {
         name: planes[name]

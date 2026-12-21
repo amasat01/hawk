@@ -80,26 +80,12 @@ def _mem(values, typecode="q"):
     return np.asarray(array.array(typecode, values))
 
 
-#: A PLACEHOLDER unit digest (this file never resolves it — that is
-#: ``test_artifact_derivative_cross_unit.py``'s subject). `gather`'s own VJP
-#: is `cross_sample_write` where `gather` itself is `cross_sample_read`
-#: (the transpose), so refuses building the two in one bundle — this
-#: file only needs `gather_vjp` runnable ON ITS OWN, and this
-#: cross-unit rule (the build's per-kernel derivative rule) is
-#: what makes that possible at all: a `Derived` kernel published without its
-#: primal alongside it must name SOME unit its primal lives in, real or not,
-#: for THIS module's purpose.
-_FAKE_PRIMAL_UNIT = "0" * 64
-
-
 @pytest.fixture(scope="module")
 def gather_vjp_unit(tmp_path_factory, cache_dir):
-    """`gather`'s VJP, published host-only, STANDALONE (see
-    `_FAKE_PRIMAL_UNIT`). A fresh :class:`Kernel` (cheap) so this fixture
+    """`gather`'s VJP, built host-only without its primal (the transpose of a
+    gather is a scatter, a different execution axis). A fresh :class:`Kernel` (cheap) so this fixture
     never shares a mutable IR object with anything else."""
-    vjp_kernel = Kernel(
-        "gather_vjp", vjp(D.gather, wrt=_WRT, primal_unit=_FAKE_PRIMAL_UNIT), {}
-    )
+    vjp_kernel = Kernel("gather_vjp", vjp(D.gather, wrt=_WRT), {})
     directory = tmp_path_factory.mktemp("gather_vjp_unit")
     return hawk.build([vjp_kernel], directory, targets=("host",), cache_dir=cache_dir)
 

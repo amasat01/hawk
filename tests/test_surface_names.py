@@ -133,6 +133,7 @@ TRIGGERS = {
         {"slug": "x"},
     ),
     "Kernel.lane_space": (lambda: _a_kernel().lane_space, {}),
+    "Plan.run": (lambda: importlib.import_module("hawk.plans").Plan(None, hawk.HostTeam, None, None).run, {}),
     "Artifact.entries": (
         lambda: (
             importlib.import_module("hawk.artifact")
@@ -162,7 +163,10 @@ TRIGGERS = {
     "backends.place": (lambda: importlib.import_module("hawk.backends").place, {}),
     "runtime.through_door": (lambda: importlib.import_module("hawk.runtime").through_door, {}),
     "streams.door_in_scope": (lambda: importlib.import_module("hawk.streams").door_in_scope, {}),
-    "hawk.artifact.build": (lambda: importlib.import_module("hawk.artifact").build, {}),
+    "hawk.artifact.build one kernel": (
+        lambda: importlib.import_module("hawk.artifact").build_one,
+        {"name": "hawk.artifact.build_one"},
+    ),
     "build setting keyword": (
         lambda: hawk.build([], wide_form="thread"),
         {"key": "wide_form"},

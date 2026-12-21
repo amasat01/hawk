@@ -147,7 +147,7 @@ def test_a_fused_write_first_kernel_runs_without_its_plane_under_run_a_call_and_
     fused = hawk.steps(hawk.kernel(_scaled_until), 4)
     assert fused.reads_first == frozenset()
     plan = hawk.deploy(fused)
-    assert plan.run(x=x, terminated=np.zeros(N, dtype=bool)).tobytes() == want.tobytes()
+    assert plan(x=x, terminated=np.zeros(N, dtype=bool)).tobytes() == want.tobytes()
     assert plan(x=x, terminated=np.zeros(N, dtype=bool)).tobytes() == want.tobytes()
     stopped = hawk.until_done(plan, max_steps=8, x=x)
     stopped.run()

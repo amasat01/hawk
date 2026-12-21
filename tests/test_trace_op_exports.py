@@ -66,7 +66,6 @@ bypassed). The VJP half stopped compiling, on ``bar_k`` exactly::
 
 from __future__ import annotations
 
-from types import SimpleNamespace
 
 import _oracle as O
 import numpy as np
@@ -75,9 +74,8 @@ from _eval import evaluate
 
 import hawk
 import hawk.math as hm
-from hawk.artifact import build_one
 from hawk.diff import vjp
-from hawk import _ir
+from hawk import Kernel, _ir
 from hawk.trace.lane_axes import trace_context
 from hawk.trace.value import TableRef, node_of
 
@@ -345,7 +343,7 @@ def _env(planes: dict, i: int) -> dict:
 
 def _run(kernel, directory, cache, planes: dict) -> dict:
     """Emit, compile and RUN one kernel on the host; outputs by name."""
-    build_one(kernel, directory, targets=("host",), cache_dir=cache)
+    hawk.build(kernel, directory, targets=("host",), cache_dir=cache)
     loaded = O.load(directory, kernel.name)
     wanted = {name: planes[name] for role, name in loaded.arg_spec
               if role in O.INPUT_ROLES or role == "uniform"}
@@ -360,9 +358,7 @@ def matvocab_run(tmp_path_factory) -> dict:
     cache = str(tmp_path_factory.mktemp("hawk_op_exports_cache"))
     planes = _planes(np.random.default_rng(20260905))
     sinks = vjp(matvocab)
-    derived = SimpleNamespace(name="matvocab_vjp", sinks=sinks,
-                              walk=_ir.canonical(sinks), gradients=sinks.gradients, cotangents=sinks.cotangents, next_values=sinks.next_values, tangents=sinks.tangents,
-                              reads_first=frozenset(_ir.prior_reads(_ir.canonical(sinks))))
+    derived = Kernel("matvocab_vjp", sinks)
     return {"planes": planes,
             "primal": (matvocab.sinks,
                        _run(matvocab, root / "primal", cache, planes)),

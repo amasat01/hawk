@@ -218,12 +218,12 @@ def test_a_launch_runs_where_its_planes_are_whatever_is_current(
 ):
     """A call, a bound launch, a stream of the planes' device and a graph, after the same plan ran on the current device."""
     host = np.arange(float(N))
-    affine_plan.run(x=_there(cp, current, host), a=1.0)
+    affine_plan(x=_there(cp, current, host), a=1.0)
     x, y = _there(cp, at, host), _there(cp, at, np.zeros(N))
     cp.cuda.Device(current).use()
-    made = affine_plan.run(x=x, a=2.0)
+    made = affine_plan(x=x, a=2.0)
     assert made.device.id == at and cp.cuda.runtime.getDevice() == current
-    np.testing.assert_array_equal(_read(cp, made), affine_plan.run(x=host, a=2.0))
+    np.testing.assert_array_equal(_read(cp, made), affine_plan(x=host, a=2.0))
     np.testing.assert_array_equal(_read(cp, made), 2.0 * host + 1.0)
 
     cp.cuda.Device(current).use()
@@ -364,7 +364,7 @@ def test_planes_of_two_devices_are_refused_naming_both_and_nothing_is_written(
     (x0, _y0), (_x1, y1) = _two_devices(cp)
     named = re.escape("'x' is on the DLPack device (2, 0) and 'y' is on (2, 1)")
     for ask in (
-        lambda: affine_plan.run(x=x0, y=y1, a=2.0),
+        lambda: affine_plan(x=x0, y=y1, a=2.0),
         lambda: affine_plan.bind(x=x0, y=y1, a=2.0),
     ):
         with pytest.raises(HawkError, match=named):
@@ -398,7 +398,7 @@ def test_an_adopted_stream_of_another_device_is_refused_by_the_planes_door(
         match="the stream belongs to another context than device 1's primary context",
     ):
         with hawk.Stream(theirs):
-            affine_plan.run(x=x1, y=y1, a=2.0)
+            affine_plan(x=x1, y=y1, a=2.0)
     assert not _read(cp, y1).any()
 
 

@@ -90,7 +90,7 @@ def _text(kernel):
 
 
 def _run(kernel, cache_dir, **planes):
-    hawk.deploy(kernel, targets=("host",), cache_dir=cache_dir).run(**planes)
+    hawk.deploy(kernel, targets=("host",), cache_dir=cache_dir)(**planes)
     return planes
 
 

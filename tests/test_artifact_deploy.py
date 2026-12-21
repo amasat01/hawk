@@ -78,7 +78,7 @@ def test_the_artifact_runs_on_the_host_through_a_plan(
 ):
     bundle = built[bundle_name]
     sc = sidecar_of(bundle, kernel)
-    got = hawk.plan(hawk.load(bundle.directory, kernel)).run(**kw)
+    got = hawk.plan(hawk.load(bundle.directory, kernel))(**kw)
     _compare(got, want, np.float32 if sc["precision"] == "float32" else np.float64)
 
 
@@ -97,7 +97,7 @@ def test_the_artifact_runs_on_the_device_through_a_plan(
         k: cp.asarray(v) if isinstance(v, np.ndarray) else v for k, v in kw.items()
     }
     got = hawk.to_numpy(
-        hawk.plan(hawk.load(bundle.directory, kernel), hawk.DeviceKernel).run(**on_card)
+        hawk.plan(hawk.load(bundle.directory, kernel), hawk.DeviceKernel)(**on_card)
     )
     _compare(got, want, np.float32 if sc["precision"] == "float32" else np.float64)
 
@@ -135,8 +135,8 @@ def test_the_artifact_is_partition_invariant_on_the_host(built):
     column through the triple and nothing else."""
     loaded = hawk.load(built["vec3"].directory, "vec3_scale")
     x = D.plane(N)
-    whole = hawk.plan(loaded).run(x=x, a=-1.25)
+    whole = hawk.plan(loaded)(x=x, a=-1.25)
     split = hawk.plan(
         loaded, partitions=[hawk.Partition(0, 6, N), hawk.Partition(6, N - 6, N)]
-    ).run(x=x, a=-1.25)
+    )(x=x, a=-1.25)
     np.testing.assert_array_equal(whole, split)

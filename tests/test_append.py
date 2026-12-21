@@ -212,7 +212,7 @@ def test_the_count_is_found_by_the_relation_the_unit_states_not_by_the_name_of_a
 
 def test_a_run_that_leaves_the_count_out_gets_it_back_beside_the_list(bundle):
     x = _inputs(10)
-    result = hawk.plan(hawk.load(bundle.directory, "keep_positive")).run(
+    result = hawk.plan(hawk.load(bundle.directory, "keep_positive"))(
         x=x, out=np.full(CAPACITY, np.nan)
     )
     assert int(result["out_count"][0]) == (x > 0.0).sum()
@@ -280,9 +280,7 @@ def test_the_tangent_of_an_appended_value_sits_at_the_place_of_the_value(
 ):
     # oracle: the closed form of the derivative, 3 x^2 -> 6 x dx; each (value, tangent) pair the run stores is the pair NumPy
     # computes for one lane, whichever place the lane was given
-    tangent_kernel = Kernel(
-        "keep_squares_jvp", jvp(keep_squares, wrt=("x",), primal_unit="0" * 64)
-    )
+    tangent_kernel = Kernel("keep_squares_jvp", jvp(keep_squares, wrt=("x",)))
     built = hawk.build(
         [tangent_kernel],
         tmp_path,
@@ -351,7 +349,7 @@ def place_both_signs(
 
 def _reverse(primal, tmp_path, cache_dir):
     """The bundles of ``primal`` and of its reverse derivative (a bundle holds one execution axis), and the derivative's name."""
-    derived = Kernel(f"{primal.name}_vjp", vjp(primal, primal_unit="0" * 64))
+    derived = Kernel(f"{primal.name}_vjp", vjp(primal))
     both = (
         hawk.build(
             [k],
@@ -503,7 +501,7 @@ def test_two_appends_to_one_list_each_read_the_place_of_their_own_ticket(
 
 
 def test_the_device_text_of_the_reverse_reads_the_place_and_takes_no_ticket():
-    derived = Kernel("place_squares_vjp", vjp(place_squares, primal_unit="0" * 64))
+    derived = Kernel("place_squares_vjp", vjp(place_squares))
     text = emit_source(derived, targets=("cuda",)).sources["cuda"].text
     assert "fetchAddAt" not in text and "aether::edge::" in text
 
@@ -514,7 +512,7 @@ def test_the_device_gradient_of_an_appended_value_is_its_derivative_times_the_se
 ):
     import cupy as cp
 
-    derived = Kernel("place_squares_vjp", vjp(place_squares, primal_unit="0" * 64))
+    derived = Kernel("place_squares_vjp", vjp(place_squares))
     # the primal and its reverse run over different execution axes, so each is a bundle of its own
     built, built_reverse = (
         hawk.build(

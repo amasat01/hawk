@@ -713,9 +713,11 @@ class LoadedKernel:
     @property
     def derivative(self) -> MappingProxyType | None:
         """The derivative record of a kernel built as a derivative, read-only: its ``kind`` (``"vjp"`` or ``"jvp"``), the
-        inputs ``wrt``, the ``primal`` kernel it is the derivative of, the ``primal_unit`` when that kernel lives in
-        another bundle and the ``jump`` record of a ``jump=`` derivative, each as the description states it. ``None`` for a
-        kernel that is no derivative."""
+        inputs ``wrt``, the ``primal`` kernel it is the derivative of, the ``primal_unit`` digest of the unit that kernel
+        was built in when one is named, and the ``jump`` record of a ``jump=`` derivative, each as the description states
+        it. ``primal_unit`` ``None`` means no unit is named: the primal is the unit of that name in the same build (the
+        same key), if that build has one; it is never looked up elsewhere in a folder or the cache. ``None`` for a kernel
+        that is no derivative."""
         record = self.sidecar.get("derivative")
         if record is None:
             return None

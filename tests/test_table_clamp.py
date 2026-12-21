@@ -60,7 +60,7 @@ def _deploy_and_run(kernel, target: str, dtype: str, planes: dict) -> dict:
     """``kernel`` deployed for ``target`` and launched once over ``planes``, which hold the result in place: hawk's verbs on
     the host and on the device, where the arrays live. Returns the planes as the launch saw them (device arrays on the device)."""
     if target == "host":
-        hawk.deploy(kernel, precision=dtype).run(**planes)
+        hawk.deploy(kernel, precision=dtype)(**planes)
         return planes
     cupy = pytest.importorskip("cupy")
     planes = {k: device_array(v, cupy) for k, v in planes.items()}

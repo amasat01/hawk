@@ -37,7 +37,6 @@ WORDS = json.dumps(
             "terminated": "Terminated",
             "mutable": "Mutable",
             "plane_out": "Mutable",
-            "out": "Mutable",
         },
         "tag": {"index": "Index"},
         "dtype": {

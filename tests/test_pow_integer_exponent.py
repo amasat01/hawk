@@ -217,11 +217,11 @@ def test_the_derivatives_of_an_array_power_with_zeros_are_built_and_match_the_cl
     planes = {"A": base, "B": exponent}
     flat = {name: value.reshape(-1, lanes) for name, value in planes.items()}
     tangent = np.ones_like(flat["A"])
-    got = forward.run(**flat, dot_A=tangent)
+    got = forward(**flat, dot_A=tangent)
     np.testing.assert_allclose(
         np.asarray(got), want.reshape(-1, lanes), rtol=8 * EPS, atol=0
     )
-    got = reverse.run(**flat, bar_out=tangent)
+    got = reverse(**flat, bar_out=tangent)
     np.testing.assert_allclose(
         np.asarray(got), want.reshape(-1, lanes), rtol=8 * EPS, atol=0
     )
@@ -253,7 +253,7 @@ def test_a_tensor_comparison_and_select_are_built_and_match_numpy(tmp_path):
             [-1.0, 2.0, 0.5, 0.25, 0.0],
         ]
     )
-    got = plan.run(A=a, B=b)
+    got = plan(A=a, B=b)
     want = np.where(a == b, 10.0 * a, np.where(a < 0.5, a - b, b))
     np.testing.assert_array_equal(np.asarray(got), want)
 

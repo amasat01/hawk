@@ -41,9 +41,9 @@ def _cancelling(n: int) -> np.ndarray:
 def test_a_sum_cut_into_partitions_has_the_bits_of_the_uncut_sum(loaded, n):
     """For every partition count the cell equals, bit for bit, the cell of the run in one partition."""
     v = _cancelling(n)
-    whole = np.asarray(hawk.plan(loaded, hawk.HostTeam, npartitions=1).run(v=v))
+    whole = np.asarray(hawk.plan(loaded, hawk.HostTeam, npartitions=1)(v=v))
     for k in PARTITIONS:
-        cut = np.asarray(hawk.plan(loaded, hawk.HostTeam, npartitions=k).run(v=v))
+        cut = np.asarray(hawk.plan(loaded, hawk.HostTeam, npartitions=k)(v=v))
         assert cut.tobytes() == whole.tobytes(), f"{k} partitions of {n} samples: {cut!r} is not {whole!r}"
 
 
@@ -58,7 +58,7 @@ def test_the_uncut_sum_is_the_exact_sum_within_the_bound_of_a_compensated_sum(lo
     exact = math.fsum(terms)
     eps = np.finfo(np.float64).eps
     bound = eps * abs(exact) + 2.0 * (n * eps) ** 2 * math.fsum(np.abs(terms))
-    got = float(np.asarray(hawk.plan(loaded, hawk.HostTeam, npartitions=1).run(v=v)).reshape(-1)[0])
+    got = float(np.asarray(hawk.plan(loaded, hawk.HostTeam, npartitions=1)(v=v)).reshape(-1)[0])
     assert abs(got - exact) <= bound, f"n={n}: {got!r} against {exact!r}, bound {bound!r}"
 
 
@@ -71,7 +71,7 @@ def test_a_sum_cut_into_partitions_on_a_device_has_the_bits_of_the_uncut_sum(tmp
     )
     kernel = hawk.load(bundle.directory, "energy")
     v = hawk.asarray(_cancelling(n), device="cuda:0")
-    whole = hawk.to_numpy(hawk.plan(kernel, hawk.DeviceKernel, npartitions=1).run(v=v))
+    whole = hawk.to_numpy(hawk.plan(kernel, hawk.DeviceKernel, npartitions=1)(v=v))
     for k in PARTITIONS:
-        cut = hawk.to_numpy(hawk.plan(kernel, hawk.DeviceKernel, npartitions=k).run(v=v))
+        cut = hawk.to_numpy(hawk.plan(kernel, hawk.DeviceKernel, npartitions=k)(v=v))
         assert cut.tobytes() == whole.tobytes(), f"{k} partitions of {n} samples: {cut!r} is not {whole!r}"

@@ -74,7 +74,7 @@ def _run(kernel, cache_dir):
               "mode": np.arange(ROWS, dtype=float),
               "scale_t": rng.random(ROWS) + 1.0,
               "out": np.zeros((3, LANES))}
-    hawk.deploy(kernel, cache_dir=cache_dir).run(**planes)
+    hawk.deploy(kernel, cache_dir=cache_dir)(**planes)
     return planes["out"]
 
 

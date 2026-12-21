@@ -127,7 +127,7 @@ def _oracle_run(bundle, kernel, kw):
 
 def _host_plan(bundle, kernel, kw, npartitions: int):
     """The kernel run by a host team plan over ``npartitions`` partitions."""
-    return hawk.plan(hawk.load(bundle.directory, kernel), npartitions=npartitions).run(**kw)
+    return hawk.plan(hawk.load(bundle.directory, kernel), npartitions=npartitions)(**kw)
 
 
 def _device_plan(bundle, kernel, kw, npartitions: int):
@@ -136,7 +136,7 @@ def _device_plan(bundle, kernel, kw, npartitions: int):
 
     on_card = {k: cp.asarray(v) if isinstance(v, np.ndarray) else v for k, v in kw.items()}
     plan = hawk.plan(hawk.load(bundle.directory, kernel), hawk.DeviceKernel, npartitions=npartitions)
-    return hawk.to_numpy(plan.run(**on_card))
+    return hawk.to_numpy(plan(**on_card))
 
 
 def _partitions_for(bundle, kernel) -> tuple:

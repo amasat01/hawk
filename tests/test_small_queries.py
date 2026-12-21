@@ -171,7 +171,7 @@ def test_to_numpy_of_a_whole_result_equals_the_conversion_of_each_array():
 
 def test_to_numpy_of_the_result_of_a_run_with_two_outputs_equals_each_conversion():
     x = np.arange(5.0)
-    result = hawk.deploy(split).run(x=x)
+    result = hawk.deploy(split)(x=x)
     got = hawk.to_numpy(result)
     assert set(got) == {"p", "q"}
     for name, value in result.items():

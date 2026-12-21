@@ -440,21 +440,21 @@ def _feat_resid():
 def test_a_deployed_vector_sum_over_samples_is_payload_first_and_reduced(cache_dir):
     """The made output plane of ``hawk.sum(vector, over=...)`` is ``(W_D, channel, term)``, the reduced result, not the sample grid."""
     feat, resid = _feat_resid()
-    got = np.asarray(_deployed(deployed_sum, cache_dir).run(feat=feat, resid=resid, channel=NC_D))
+    got = np.asarray(_deployed(deployed_sum, cache_dir)(feat=feat, resid=resid, channel=NC_D))
     assert got.shape == (W_D, NC_D, NT_D)
     np.testing.assert_allclose(got, np.einsum("ktb,cb->kct", feat, resid), rtol=1e-13)
 
 
 def test_operand_order_of_the_product_does_not_change_the_deployed_sum(cache_dir):
     feat, resid = _feat_resid()
-    got = np.asarray(_deployed(deployed_sum_swapped, cache_dir).run(feat=feat, resid=resid, channel=NC_D))
+    got = np.asarray(_deployed(deployed_sum_swapped, cache_dir)(feat=feat, resid=resid, channel=NC_D))
     assert got.shape == (W_D, NC_D, NT_D)
     np.testing.assert_allclose(got, np.einsum("ktb,cb->kct", feat, resid), rtol=1e-13)
 
 
 def test_a_deployed_vector_sum_over_one_axis_keeps_the_others(cache_dir):
     feat, resid = _feat_resid()
-    got = np.asarray(_deployed(deployed_sum_over_term, cache_dir).run(feat=feat, resid=resid, channel=NC_D))
+    got = np.asarray(_deployed(deployed_sum_over_term, cache_dir)(feat=feat, resid=resid, channel=NC_D))
     assert got.shape == (W_D, NC_D, B_D)
     np.testing.assert_allclose(got, np.einsum("ktb,cb->kcb", feat, resid), rtol=1e-13)
 
@@ -463,8 +463,8 @@ def test_an_ordered_deployed_vector_sum_is_reduced_and_replays_bitwise(cache_dir
     """The ordered contract fixes the order of the adds, so two runs agree bit for bit; the value is the einsum to rounding."""
     feat, resid = _feat_resid()
     plan = _deployed(deployed_sum_ordered, cache_dir)
-    first = np.asarray(plan.run(feat=feat, resid=resid, channel=NC_D)).copy()
-    again = np.asarray(plan.run(feat=feat, resid=resid, channel=NC_D))
+    first = np.asarray(plan(feat=feat, resid=resid, channel=NC_D)).copy()
+    again = np.asarray(plan(feat=feat, resid=resid, channel=NC_D))
     assert first.shape == (W_D, NC_D, NT_D)
     np.testing.assert_array_equal(first, again)
     np.testing.assert_allclose(first, np.einsum("ktb,cb->kct", feat, resid), rtol=1e-13)
@@ -472,14 +472,14 @@ def test_an_ordered_deployed_vector_sum_is_reduced_and_replays_bitwise(cache_dir
 
 def test_an_ordered_deployed_vector_sum_over_one_axis_keeps_the_others(cache_dir):
     feat, resid = _feat_resid()
-    got = np.asarray(_deployed(deployed_sum_ordered_over_term, cache_dir).run(feat=feat, resid=resid, channel=NC_D))
+    got = np.asarray(_deployed(deployed_sum_ordered_over_term, cache_dir)(feat=feat, resid=resid, channel=NC_D))
     assert got.shape == (W_D, NC_D, B_D)
     np.testing.assert_allclose(got, np.einsum("ktb,cb->kcb", feat, resid), rtol=1e-13)
 
 
 def test_a_deployed_matrix_sum_over_samples_is_payload_first(cache_dir):
     feat, resid = _feat_resid()
-    got = np.asarray(_deployed(deployed_sum_matrix, cache_dir).run(feat=feat, resid=resid, channel=NC_D))
+    got = np.asarray(_deployed(deployed_sum_matrix, cache_dir)(feat=feat, resid=resid, channel=NC_D))
     assert got.shape == (W_D, W_D, NC_D, NT_D)
     np.testing.assert_allclose(got, np.einsum("ktb,ltb,cb->klct", feat, feat, resid), rtol=1e-13)
 
@@ -488,7 +488,7 @@ def test_the_deployed_sum_of_a_broadcast_vector_input_is_reduced(cache_dir):
     """The broadcast twin of the kernel states the same output plane."""
     _, resid = _feat_resid()
     w = np.random.default_rng(5).random((W_D, 1, NT_D, 1))
-    got = np.asarray(_deployed(deployed_sum_broadcast, cache_dir).run(w=w, resid=resid, channel=NC_D))
+    got = np.asarray(_deployed(deployed_sum_broadcast, cache_dir)(w=w, resid=resid, channel=NC_D))
     assert got.shape == (W_D, NC_D, NT_D)
     np.testing.assert_allclose(got, w[:, 0, :, 0][:, None, :] * resid.sum(axis=1)[None, :, None], rtol=1e-13)
 
@@ -499,11 +499,11 @@ def test_the_derivatives_of_a_deployed_vector_sum_are_the_einsums(cache_dir):
     rng = np.random.default_rng(6)
     tangent, seed = rng.random(feat.shape), rng.random((W_D, NC_D, NT_D))
     forward = _deployed(Kernel("sum_jvp", jvp(deployed_sum, wrt=("feat",))), cache_dir)
-    got = np.asarray(forward.run(dot_feat=tangent, resid=resid, channel=NC_D))
+    got = np.asarray(forward(dot_feat=tangent, resid=resid, channel=NC_D))
     assert got.shape == (W_D, NC_D, NT_D)
     np.testing.assert_allclose(got, np.einsum("ktb,cb->kct", tangent, resid), rtol=1e-13)
     reverse = _deployed(Kernel("sum_vjp", vjp(deployed_sum, wrt=("feat",))), cache_dir)
-    got = np.asarray(reverse.run(bar_out=seed, resid=resid, channel=NC_D))
+    got = np.asarray(reverse(bar_out=seed, resid=resid, channel=NC_D))
     assert got.shape == feat.shape
     np.testing.assert_allclose(got, np.einsum("kct,cb->ktb", seed, resid), rtol=1e-13)
 

@@ -53,8 +53,8 @@ def plan(cache_dir):
 
 def test_an_output_left_out_is_made_by_the_door_and_comes_back_as_a_numpy_array(plan):
     x = np.arange(N, dtype=np.float64)
-    first = plan.run(x=x, a=2.0, b=1.0)
-    second = plan.run(x=x, a=3.0, b=0.0)
+    first = plan(x=x, a=2.0, b=1.0)
+    second = plan(x=x, a=3.0, b=0.0)
     assert isinstance(first, np.ndarray) and first.dtype == np.float64 and first.shape == (N,)
     np.testing.assert_array_equal(first, 2.0 * x + 1.0)
     np.testing.assert_array_equal(second, 3.0 * x)          # each call made its own memory
@@ -115,11 +115,11 @@ def test_an_array_on_a_device_no_library_runs_on_is_refused_with_each_librarys_r
     # DLPack device type 7 (Vulkan) is one no library serves, whatever the machine holds; each reason is led by the library's own
     # name, or by its position when it could not state one (a library that does not run here)
     with pytest.raises(HawkError, match=r"no library serves the DLPack device \(7, 0\): (library \d+|\w+): ."):
-        plan.run(x=_Elsewhere(np.arange(N, dtype=np.float64), device=(7, 0)), a=1.0, b=0.0)
+        plan(x=_Elsewhere(np.arange(N, dtype=np.float64), device=(7, 0)), a=1.0, b=0.0)
 
 
 def test_synchronize_waits_on_the_host_door_once_it_is_open(plan):
-    plan.run(x=np.arange(N, dtype=np.float64), a=1.0, b=0.0)
+    plan(x=np.arange(N, dtype=np.float64), a=1.0, b=0.0)
     from hawk import backends
 
     assert any(backend._open_doors() for backend in backends.found().values())
@@ -204,7 +204,7 @@ def column_sums(v: hawk.Vector[6], t: Mutable[hawk.Vector[6]]):
 def test_a_cell_of_several_columns_in_another_library_is_viewed_per_column_by_its_own_slicing(cache_dir):
     v = np.random.default_rng(3).uniform(-2.0, 2.0, (6, N))
     cell = np.full(6, np.nan)
-    hawk.deploy(column_sums, targets=("host",), cache_dir=cache_dir).run(v=v, t=_Viewable(cell))
+    hawk.deploy(column_sums, targets=("host",), cache_dir=cache_dir)(v=v, t=_Viewable(cell))
     np.testing.assert_allclose(cell, v.sum(axis=1), rtol=1e-13)
 
 
@@ -212,9 +212,9 @@ def test_a_cell_with_the_wrong_number_of_values_or_no_slicing_is_refused_by_name
     v = np.random.default_rng(3).uniform(-2.0, 2.0, (6, N))
     plan = hawk.deploy(column_sums, targets=("host",), cache_dir=cache_dir)
     with pytest.raises(HawkError, match=r"the cell 't' holds 3 value\(s\); it is one value per column, 6 here"):
-        plan.run(v=v, t=_Viewable(np.zeros(3)))
+        plan(v=v, t=_Viewable(np.zeros(3)))
     with pytest.raises(HawkError, match=r"the cell 't' \(_Elsewhere\) cannot be viewed per column"):
-        plan.run(v=v, t=_Elsewhere(np.zeros(6), device=(1, 0)))
+        plan(v=v, t=_Elsewhere(np.zeros(6), device=(1, 0)))
 
 
 @hawk.kernel
@@ -224,7 +224,7 @@ def matrix_doubled(a: hawk.Matrix[2, 3], y: Mutable[hawk.Matrix[2, 3]]):
 
 def test_a_matrix_plane_of_another_library_given_component_major_is_viewed_by_its_own_reshape(cache_dir):
     a, y = np.random.default_rng(5).uniform(-2.0, 2.0, (6, N)), np.zeros((6, N))
-    hawk.deploy(matrix_doubled, targets=("host",), cache_dir=cache_dir).run(a=_Viewable(a), y=_Viewable(y))
+    hawk.deploy(matrix_doubled, targets=("host",), cache_dir=cache_dir)(a=_Viewable(a), y=_Viewable(y))
     np.testing.assert_array_equal(y, 2.0 * a)
 
 
@@ -235,5 +235,5 @@ def lane_doubled(lane: hawk.Grid["u", "v":4], x: Scalar) -> Scalar:  # noqa: F82
 
 def test_a_lane_shaped_plane_of_another_library_is_flattened_by_its_own_reshape(cache_dir):
     x, out = np.random.default_rng(9).uniform(-2.0, 2.0, (3, 4)), np.zeros((3, 4))
-    hawk.deploy(lane_doubled, targets=("host",), cache_dir=cache_dir).run(x=_Viewable(x), out=_Viewable(out))
+    hawk.deploy(lane_doubled, targets=("host",), cache_dir=cache_dir)(x=_Viewable(x), out=_Viewable(out))
     np.testing.assert_array_equal(out, 2.0 * x)

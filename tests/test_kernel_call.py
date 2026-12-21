@@ -49,7 +49,7 @@ def test_kernel_call_cpu(private_cache):
     np.testing.assert_array_equal(y, 2.0 * x + 1.0)
     built, first = _bundles(private_cache), _tool_runs()
     assert built and first >= 1
-    twin = hawk.deploy(k).run(x=x, a=2.0, b=1.0)
+    twin = hawk.deploy(k)(x=x, a=2.0, b=1.0)
     np.testing.assert_array_equal(twin, y)
     assert _bundles(private_cache) == built and _tool_runs() == first
     assert k(x, 3.0, 0.0).tolist() == (3.0 * x).tolist()
@@ -118,7 +118,7 @@ def test_every_run_form_ends_in_one_plan_function(private_cache, monkeypatch, tm
     forms = {
         "kernel call": lambda: k(x, 2.0, 1.0),
         "plan call": lambda: plan(x, 2.0, 1.0),
-        "Plan.run": lambda: plan.run(x=x, a=2.0, b=1.0),
+        "Plan.run": lambda: plan(x=x, a=2.0, b=1.0),
         "bind and launch": lambda: plan.bind(x=x, a=2.0, b=1.0, out=np.zeros(4)).launch(),
         "hawk.run": lambda: hawk.run(loaded, x=x, a=2.0, b=1.0, out=np.zeros(4)),
     }
@@ -169,7 +169,7 @@ def _check_binned(xp, deploy):
     kernels = {n: _binned(n) for n in (4, 9)}
     for n in (4, 9, 4):
         conn = np.arange(6, dtype=np.int32) % n
-        out = deploy(kernels[n]).run(conn=xp.asarray(conn), e=2)
+        out = deploy(kernels[n])(conn=xp.asarray(conn), e=2)
         want = np.zeros(n)
         np.add.at(want, conn, 1.0)
         got = out.get() if hasattr(out, "get") else out
@@ -215,7 +215,7 @@ def test_kernel_call_gpu(private_cache):
     assert isinstance(y, cp.ndarray)        # an output made for device inputs is read back by the library the inputs come from
     cp.testing.assert_array_equal(y, 2.0 * x + 1.0)
     first = _tool_runs()
-    twin = hawk.deploy(k).run(x=x, a=2.0, b=1.0)
+    twin = hawk.deploy(k)(x=x, a=2.0, b=1.0)
     cp.testing.assert_array_equal(twin, y)
     assert _tool_runs() == first
 

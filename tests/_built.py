@@ -68,8 +68,8 @@ def kernel_of(sinks) -> Kernel:
     kernel = Kernel("twin", sinks)
     kernel = Kernel(f"twin_{_ir.digest(kernel.walk)[:16]}", sinks)
     if isinstance(sinks, Derived) and sinks.primal is None:
-        # a derivative of a bare sink set has no primal to name; the sidecar needs a name and a unit, not their values
-        sinks.primal, sinks.primal_unit = "primal", "0" * 64
+        # a derivative of a bare sink set has no primal to name; the record needs a name, not its value
+        sinks.primal = "primal"
     return kernel
 
 

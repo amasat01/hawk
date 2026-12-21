@@ -98,9 +98,10 @@ import numpy as np
 import pytest
 from _eval import evaluate
 
-from hawk.artifact import build_one, emit_source
+from hawk.artifact import emit_source
 from hawk.diff import vjp
-from hawk import _ir
+import hawk
+from hawk import Kernel, _ir
 
 OP_KINDS = _ir.OP_KINDS
 mk = _ir.make
@@ -306,7 +307,7 @@ def _vjp_group() -> tuple:
     k = _leaf("uniform", "uniform", "vjpk_k", S)
     m = _leaf("vocab_read", "plane_in", "vjpk_m", M22)
     primal = (_assign("vjpk_W", mk("mul", (k, m)), M22),)
-    return vjp(primal), (
+    return vjp(Kernel("vjpk", primal)), (
         {
             "id": "vjp/scalar_times_rank2",
             "out": "bar_vjpk_k",
@@ -397,22 +398,11 @@ class _Built:
     """One group's compiled host kernel, its outputs and the oracle's answer."""
 
     def __init__(self, name, sinks, cases, directory, cache_dir):
-        from types import SimpleNamespace
-
         self.cases = cases
         self.sinks = sinks
         walk = _ir.canonical(sinks)
-        kernel = SimpleNamespace(
-            name=name,
-            sinks=sinks,
-            walk=walk,
-            gradients={},
-            cotangents={},
-            next_values={},
-            tangents={},
-            reads_first=frozenset(_ir.prior_reads(walk)),
-        )
-        build_one(kernel, directory, targets=("host",), cache_dir=cache_dir)
+        kernel = Kernel(name, sinks)
+        hawk.build(kernel, directory, targets=("host",), cache_dir=cache_dir)
         loaded = O.load(directory, name)
         self.bound = _inputs(cases)
         got = O.run_kernel(loaded, N, **self.bound)

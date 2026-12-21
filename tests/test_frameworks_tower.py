@@ -72,7 +72,7 @@ def test_the_vjp_level_runs_to_the_central_difference_of_the_forward_value(mode)
     level = _axpb().derived("vjp")
     names = _axpb().derived("vjp").derivative.gradients  # {gradient plane: input}
     seed = {"bar_y": v["bar_y"]}
-    got = level.plan(mode).run(x=v["x"], a=v["a"], **seed)
+    got = level.plan(mode)(x=v["x"], a=v["a"], **seed)
     assert {gradient: got[gradient].dtype for gradient in names} == dict.fromkeys(
         names, dtype
     )

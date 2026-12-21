@@ -351,7 +351,7 @@ def test_a_ladder_equals_its_explicit_dispatch_on_the_device(
             hawk.load(bundle.directory, name), hawk.DeviceKernel, npartitions=1
         )
         planes = {p: cp.zeros(n) for p in ("y", "z", "w")}
-        plan.run(k=cp.asarray(kind), x=cp.asarray(x), **planes)
+        plan(k=cp.asarray(kind), x=cp.asarray(x), **planes)
         outs.append({p: v.get() for p, v in planes.items()})
     for p in ("y", "z", "w"):
         np.testing.assert_array_equal(outs[0][p], outs[1][p])

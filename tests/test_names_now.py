@@ -183,11 +183,10 @@ def test_a_sentence_calls_the_document_of_a_build_its_description_not_a_sidecar(
 def _precision_entries():
     """``{who: a call of the entry with the keywords given}`` of every entry that takes ``precision=``."""
     from hawk import embedded
-    from hawk.artifact import build_one, build_source, describe, emit_source
+    from hawk.artifact import build_source, describe, emit_source
 
     return {
         "hawk.build": lambda **kw: hawk.build([], **kw),
-        "hawk.artifact.build_one": lambda **kw: build_one(None, None, name="k", **kw),
         "hawk.artifact.build_source": lambda **kw: build_source(None, None, targets=(), **kw),
         "hawk.artifact.describe": lambda **kw: describe([], **kw),
         "hawk.artifact.emit_source": lambda **kw: emit_source(None, **kw),

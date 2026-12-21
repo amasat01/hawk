@@ -67,9 +67,10 @@ class Derived(tuple):
     transform already knows: which kernel it differentiated (:attr:`primal`,
     or ``None`` for an unnamed sink set), which direction (:attr:`kind`,
     ``"vjp"``/``"jvp"``), with respect to which leaves (:attr:`wrt`, resolved
-    names in traversal order) and which already-published unit the primal
-    lives in (:attr:`primal_unit`, ``None`` meaning "same bundle as this
-    derivative").
+    names in traversal order) and the unit the primal was built in
+    (:attr:`primal_unit`, ``None`` when no unit is named: the primal is the
+    unit of that name in the same build (the same key), if that build has
+    one; it is never looked up elsewhere in a folder or the cache).
 
     A plain ``tuple`` subclass: every consumer of ``vjp``/``jvp`` only
     iterates the result or hands it to ``canonical()``, so tagging is
@@ -364,9 +365,10 @@ def vjp(
 
     ``primal_unit=`` names the digest of the unit ``primal`` was already
     published into (:attr:`hawk.artifact.Bundle.key`), when the
-    caller knows it. Left ``None``, it means either the primal will publish
-    in the same bundle as this derivative, or the caller supplies the unit
-    later through ``derivative={name: (primal_name, unit_digest)}``.
+    caller knows it. Left ``None``, no unit is named: the primal is the unit
+    of that name in the same build (the same key), if that build has one; it
+    is never looked up elsewhere in a folder or the cache. A build may still
+    name the unit through ``derivative={name: (primal_name, unit_digest)}``.
 
     A default automatic kernel is differentiated through its single step:
     the derivative of one step, as for the plain kernel.

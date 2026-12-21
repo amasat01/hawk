@@ -325,7 +325,7 @@ def test_an_expression_around_whole_run_reductions_is_stored_once_in_a_one_cell_
     """Oracle: NumPy over the same values; the sums within n * eps * sum|x|, a count and an extremum exact."""
     k, planes, want = _run_kernels()[index]
     out = np.zeros(1, dtype=np.uint32 if k.name == "counted" else np.float64)
-    hawk.deploy(k).run(**planes, f=out)
+    hawk.deploy(k)(**planes, f=out)
     assert ("plane_out", "f") in k.arg_spec, k.name
     assert out[0] == pytest.approx(want, rel=N * np.finfo(np.float64).eps, abs=0.0), (
         k.name
@@ -348,10 +348,10 @@ def test_a_vector_value_around_whole_run_reductions_is_stored_once_one_cell_per_
     w = np.random.default_rng(9).uniform(1.0, 2.0, N)
     bound = 4 * N * np.finfo(np.float64).eps
     f = np.zeros(3)
-    hawk.deploy(shifted).run(v=v, f=f)
+    hawk.deploy(shifted)(v=v, f=f)
     assert ("plane_out", "f") in shifted.arg_spec
     assert f == pytest.approx(2.0 * v.sum(axis=1) + 1.0, rel=bound)
-    hawk.deploy(mean_direction).run(v=v, w=w, f=f)
+    hawk.deploy(mean_direction)(v=v, w=w, f=f)
     assert f == pytest.approx(v.sum(axis=1) / w.sum(), rel=bound)
 
 
@@ -381,8 +381,8 @@ def test_the_reduction_inside_an_expression_has_the_bits_of_the_bare_form():
     rng = np.random.default_rng(1)
     x, y = rng.normal(size=100003) * 1e3, rng.normal(size=100003)
     t, f = np.zeros(1), np.zeros(1)
-    hawk.deploy(bare).run(x=x, y=y, t=t)
-    hawk.deploy(wrapped).run(x=x, y=y, f=f)
+    hawk.deploy(bare)(x=x, y=y, t=t)
+    hawk.deploy(wrapped)(x=x, y=y, f=f)
     assert f[0] == t[0] + 1.0
 
 
@@ -403,11 +403,11 @@ def test_a_value_with_one_per_sample_leaf_stays_per_sample():
 
     x = np.random.default_rng(5).uniform(0.5, 2.0, N)
     c = np.zeros(N)
-    hawk.deploy(scaled_uniform).run(gain=1.5, c=c)
+    hawk.deploy(scaled_uniform)(gain=1.5, c=c)
     assert ("mutable", "c") in scaled_uniform.arg_spec and np.all(c == 3.0)
     for k, want in ((centred, x - x.mean()), (share, x / x.sum())):
         c = np.zeros(N)
-        hawk.deploy(k).run(x=x, c=c)
+        hawk.deploy(k)(x=x, c=c)
         assert ("mutable", "c") in k.arg_spec, k.name
         assert np.allclose(c, want, rtol=1e-12, atol=0.0), k.name
 
@@ -467,7 +467,7 @@ def test_a_scalar_taken_from_a_whole_run_block_sum_is_stored_once():
 
     j = np.random.default_rng(5).uniform(0.5, 2.0, (40, 64))
     f = np.zeros(1)
-    hawk.deploy(trace).run(j=j, f=f)
+    hawk.deploy(trace)(j=j, f=f)
     assert ("plane_out", "f") in trace.arg_spec
     assert f[0] == pytest.approx(
         (j[0] ** 2 + j[1] ** 2).sum(), rel=64 * np.finfo(np.float64).eps
@@ -525,8 +525,8 @@ def test_a_later_stage_reads_the_value_with_the_bits_of_the_two_stage_idiom(
 
     x = np.random.default_rng(7).normal(size=1003)
     f, y, y_idiom = np.zeros(1), np.zeros_like(x), np.zeros_like(x)
-    hawk.deploy(both).run(x=x, f=f, y=y)
-    hawk.deploy(idiom).run(x=x, y=y_idiom)
+    hawk.deploy(both)(x=x, f=f, y=y)
+    hawk.deploy(idiom)(x=x, y=y_idiom)
     assert np.array_equal(y, y_idiom)
     assert f[0] == pytest.approx(
         x.sum() * 0.5 + 1.0, rel=1003 * np.finfo(np.float64).eps
@@ -592,5 +592,5 @@ def test_a_param_read_per_sample_and_by_a_per_run_value_gets_both_gradients_adde
 def test_a_run_of_zero_samples_stores_the_value_of_the_identities():
     """With no sample every sum holds its identity, so the stored value is the expression of the identities: zero plus one."""
     out = np.full(1, -9.0)
-    hawk.deploy(kernel(_total_plus_one)).run(x=np.zeros(0), f=out)
+    hawk.deploy(kernel(_total_plus_one))(x=np.zeros(0), f=out)
     assert out[0] == 1.0

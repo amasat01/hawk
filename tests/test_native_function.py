@@ -47,7 +47,7 @@ def _text(kernel, target="host"):
 
 def _run(kernel, cache_dir, out_shape=(LANES,), **planes):
     out = np.zeros(out_shape)
-    hawk.deploy(kernel, targets=("host",), cache_dir=cache_dir).run(out=out, **planes)
+    hawk.deploy(kernel, targets=("host",), cache_dir=cache_dir)(out=out, **planes)
     return out
 
 
@@ -226,7 +226,7 @@ def test_natives_of_different_text_built_one_after_the_other_each_run_their_own_
             y = scale(x)
 
         y = np.zeros(4)
-        hawk.deploy(rk, targets=("host",), cache_dir=cache_dir).run(x=x, y=y)
+        hawk.deploy(rk, targets=("host",), cache_dir=cache_dir)(x=x, y=y)
         np.testing.assert_allclose(y, factor * x)
 
 

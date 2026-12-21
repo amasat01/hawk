@@ -52,7 +52,7 @@ def main() -> int:
             again = raised_again(text, name, pathlib.Path(folder))
             same = _ir.digest(again.walk) == _ir.digest(hawk.Kernel(name, derived).walk)
             (plan,) = hawk.deploy([again], cache_dir=folder, targets=("host",))
-            got = np.asarray(plan.run(a=a, b=b, **{extra: np.ones_like(a)}))
+            got = np.asarray(plan(a=a, b=b, **{extra: np.ones_like(a)}))
             equal = bool(np.all(np.abs(got - want) <= 8 * 2.0**-53 * np.abs(want)))
             print(f"{label}: spelled {spelled}, digest equal {same}, values within the bound of NumPy {equal}")
             status |= not (spelled and same and equal)

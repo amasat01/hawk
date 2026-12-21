@@ -110,7 +110,7 @@ def _run_declared(bundle, name, structure=None, **planes):
     declared = {plane for _, plane in sidecar_of(bundle, name)["arg_spec"]}
     loaded = hawk.load(bundle.directory, name)
     plan = hawk.plan(loaded) if structure is None else hawk.plan(loaded, structure)
-    return plan.run(**{k: v for k, v in planes.items() if k in declared})
+    return plan(**{k: v for k, v in planes.items() if k in declared})
 
 
 def _run_on_host(bundle, name, **planes):

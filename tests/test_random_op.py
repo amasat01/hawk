@@ -38,7 +38,6 @@ import hawk
 import hawk.graph as _graph
 import hawk.math as m
 import hawk.trace.decl as _decl
-from hawk.artifact import build_one
 from hawk.diff import jvp, vjp
 from hawk import _ir
 from hawk.errors import HawkError
@@ -220,7 +219,7 @@ def _device_run(bundle, name, n: int, seed, counter) -> np.ndarray:
     import cupy as cp
 
     y = cp.empty(n, dtype=np.float64)
-    got = hawk.plan(hawk.load(bundle.directory, name), hawk.DeviceKernel).run(
+    got = hawk.plan(hawk.load(bundle.directory, name), hawk.DeviceKernel)(
         seed=cp.asarray(_plane(n, seed)), counter=cp.asarray(_plane(n, counter)), y=y)
     cp.cuda.get_current_stream().synchronize()
     return cp.asnumpy(got)
@@ -307,7 +306,7 @@ def test_uniform_distribution_bands(tmp_path, cache_dir):
 
     import _oracle as O
 
-    build_one(draw_uniform, tmp_path / "r3u", targets=("host",), cache_dir=cache_dir)
+    hawk.build(draw_uniform, tmp_path / "r3u", targets=("host",), cache_dir=cache_dir)
     loaded = O.load(tmp_path / "r3u", "draw_uniform")
     planes = O.planes(loaded, n, {"seed": _plane(n, 7), "counter": _plane(n, 0)})
     y = np.asarray(O.run_kernel(loaded, n, **planes))
@@ -326,7 +325,7 @@ def test_normal_distribution_bands(tmp_path, cache_dir):
 
     import _oracle as O
 
-    build_one(draw_normal, tmp_path / "r3n", targets=("host",), cache_dir=cache_dir)
+    hawk.build(draw_normal, tmp_path / "r3n", targets=("host",), cache_dir=cache_dir)
     loaded = O.load(tmp_path / "r3n", "draw_normal")
     planes = O.planes(loaded, n, {"seed": _plane(n, 7), "counter": _plane(n, 0)})
     y = np.asarray(O.run_kernel(loaded, n, **planes))
@@ -494,7 +493,7 @@ def test_a_replay_after_writing_the_wire_records_nothing_again(tmp_path, cache_d
     no new recording. Watched at the binding (the door calls ``record_begin`` and ``record_end``, counted while the graph is
     built and replayed); each replay is held against an eager run of the same planes."""
     n = 4096
-    build_one(draw_uniform, tmp_path / "r6_replay", targets=("host",), cache_dir=cache_dir)
+    hawk.build(draw_uniform, tmp_path / "r6_replay", targets=("host",), cache_dir=cache_dir)
     loaded = hawk.load(tmp_path / "r6_replay", "draw_uniform")
     seed, counter, y = _plane(n, 7), _plane(n, 0), np.zeros(n)
 
@@ -538,10 +537,10 @@ def test_a_by_value_integer_seed_reaches_the_kernel_as_that_integer(tmp_path, ca
     """The by-value ``uniform`` INTEGER wire reaches the kernel as the integer itself, not as the bit pattern of the double
     of the same value (``seed=7`` would read back as ``4619567317775286272``). The reference is the definition of the
     kernel: ``seed * 1.0``, exact for an integer this small."""
-    build_one(readback, tmp_path / "r6_uniform_int", targets=("host",), cache_dir=cache_dir)
+    hawk.build(readback, tmp_path / "r6_uniform_int", targets=("host",), cache_dir=cache_dir)
     loaded = hawk.load(tmp_path / "r6_uniform_int", "readback")
     for seed in (7, 123456789, 2**31 - 1):
-        got = hawk.plan(loaded).run(seed=seed, y=np.zeros(4))
+        got = hawk.plan(loaded)(seed=seed, y=np.zeros(4))
         assert np.all(np.asarray(got) == float(seed)), f"integer uniform {seed} corrupted across the launch: {got}"
 
 
@@ -554,7 +553,7 @@ def test_uniform_by_value_integer_seed_crosses_the_launch_intact(tmp_path, cache
 
     hawk.build([readback], tmp_path / "r6_uniform_int", targets=("cuda",), cache_dir=cache_dir)
     loaded = hawk.load(tmp_path / "r6_uniform_int", "readback")
-    got = hawk.plan(loaded, hawk.DeviceKernel).run(seed=7, y=cp.empty(4, dtype=cp.float64))
+    got = hawk.plan(loaded, hawk.DeviceKernel)(seed=7, y=cp.empty(4, dtype=cp.float64))
     hawk.synchronize()
     acc = cp.asnumpy(got)
     assert np.all(acc == 7.0), f"integer uniform corrupted across the launch: {acc}"
@@ -611,7 +610,7 @@ def test_poisson1_distribution_bands(tmp_path, cache_dir):
 
     import _oracle as O
 
-    build_one(draw_poisson1, tmp_path / "r10h", targets=("host",), cache_dir=cache_dir)
+    hawk.build(draw_poisson1, tmp_path / "r10h", targets=("host",), cache_dir=cache_dir)
     loaded = O.load(tmp_path / "r10h", "draw_poisson1")
     planes = O.planes(loaded, n, {"seed": _plane(n, 7), "counter": _plane(n, 0)})
     y = np.asarray(O.run_kernel(loaded, n, **planes))
@@ -670,7 +669,7 @@ def test_family_distribution_bands(name, tmp_path, cache_dir):
     *_, broken_ok = _family_ok(name, np.full(n, centre), n)
     assert not broken_ok, f"R11 RED: a constant plane must FAIL the {name} band"
 
-    build_one(kernel, tmp_path / name, targets=("host",), cache_dir=cache_dir)
+    hawk.build(kernel, tmp_path / name, targets=("host",), cache_dir=cache_dir)
     loaded = O.load(tmp_path / name, kernel.name)
     planes = O.planes(loaded, n, {"seed": _plane(n, 11), "counter": _plane(n, 0)})
     y = np.asarray(O.run_kernel(loaded, n, **planes), dtype=np.float64)
@@ -685,7 +684,7 @@ def test_multivariate_normal_mean_and_covariance(tmp_path, cache_dir):
     mean = np.array([1.0, -2.0, 0.5])
     chol = np.array([[2.0, 0.0, 0.0], [0.6, 1.5, 0.0], [-0.4, 0.3, 1.0]])
     cov = chol @ chol.T
-    build_one(draw_mvn, tmp_path / "mvn", targets=("host",), cache_dir=cache_dir)
+    hawk.build(draw_mvn, tmp_path / "mvn", targets=("host",), cache_dir=cache_dir)
     loaded = O.load(tmp_path / "mvn", "draw_mvn")
     planes = O.planes(loaded, n, {"seed": _plane(n, 11), "counter": _plane(n, 0),
                                   "chol": np.repeat(chol.reshape(9, 1), n, axis=1)})
@@ -707,8 +706,8 @@ _AETHER_ROOT = os.environ.get("HAWK_AETHER_SOURCE", "")
 def test_matches_the_aether_golden_oracle(tmp_path, cache_dir):
     import _oracle as O
 
-    build_one(draw_uniform, tmp_path / "r4u", targets=("host",), cache_dir=cache_dir)
-    build_one(draw_normal, tmp_path / "r4n", targets=("host",), cache_dir=cache_dir)
+    hawk.build(draw_uniform, tmp_path / "r4u", targets=("host",), cache_dir=cache_dir)
+    hawk.build(draw_normal, tmp_path / "r4n", targets=("host",), cache_dir=cache_dir)
     u_loaded = O.load(tmp_path / "r4u", "draw_uniform")
     n_loaded = O.load(tmp_path / "r4n", "draw_normal")
 

@@ -44,7 +44,7 @@ def _run(kern, out, tmp_path, compiler, monkeypatch, x):
     monkeypatch.setenv("HAWK_DEVICE_COMPILER", compiler)
     bundle = hawk.build([kern], tmp_path / compiler, targets=("cuda",), cache_dir=str(tmp_path / f"c_{compiler}"))
     planes = {"x": cp.asarray(x), out: cp.full(1, cp.nan)}    # the cell: one value per column
-    hawk.plan(hawk.load(bundle.directory, kern.name), hawk.DeviceKernel, npartitions=1).run(**planes)
+    hawk.plan(hawk.load(bundle.directory, kern.name), hawk.DeviceKernel, npartitions=1)(**planes)
     return planes[out].get()
 
 

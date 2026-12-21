@@ -26,7 +26,6 @@ from hawk._place import as_target
 
 N = 600
 CELLS = 5
-UNIT = "0" * 64
 #: values that make every key shared by lanes of equal and of different values, signed zeros and NaN among them
 VALUES = np.array([-1.5, 0.25, 7.0, 0.0, -0.0, np.nan])
 
@@ -341,8 +340,8 @@ def built(tmp_path_factory, cache_dir):
     for label, primal in KERNELS.items():
         kernels = (
             primal,
-            Kernel(f"{label}_jvp", jvp(primal, wrt=("x",), primal_unit=UNIT)),
-            Kernel(f"{label}_vjp", vjp(primal, wrt=("x",), primal_unit=UNIT)),
+            Kernel(f"{label}_jvp", jvp(primal, wrt=("x",))),
+            Kernel(f"{label}_vjp", vjp(primal, wrt=("x",))),
         )
         out[label] = {
             k.name: hawk.build(
@@ -481,8 +480,8 @@ def test_the_device_derivatives_follow_the_lowest_lane_whose_value_is_the_finish
     refuse_device_row()
     primal = KERNELS[kind]
     kernels = (
-        Kernel(f"{kind}_jvp", jvp(primal, wrt=("x",), primal_unit=UNIT)),
-        Kernel(f"{kind}_vjp", vjp(primal, wrt=("x",), primal_unit=UNIT)),
+        Kernel(f"{kind}_jvp", jvp(primal, wrt=("x",))),
+        Kernel(f"{kind}_vjp", vjp(primal, wrt=("x",))),
     )
     bundles = {
         k.name: hawk.build(

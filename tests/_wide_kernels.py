@@ -248,15 +248,13 @@ steps_matvec_k8 = hawk.kernel(steps_matvec_body, steps=8)
 
 
 # -- the derivatives (vjp, jvp) of the same shapes ---------------------------------------------------------------
-# A derivative kernel is built beside its primal's unit in a bundle: here alone, naming a primal unit that is not built.
-
-PRIMAL_UNIT = "0" * 64
+# A derivative kernel is built here alone, without its primal: its record names the primal and no unit.
 
 
 def _derived(name, primal, transform, wrt):
     from hawk.trace.kernel import Kernel
 
-    return Kernel(name, transform(primal, wrt=wrt, primal_unit=PRIMAL_UNIT))
+    return Kernel(name, transform(primal, wrt=wrt))
 
 
 def fill_mask_vjp_kernel():
@@ -1313,7 +1311,7 @@ def _prebuild(cache) -> None:
     (a build is nvcc, a subprocess: threads overlap them, and the compile of the 0.7.2 wheel is not served from a disk cache)."""
     from concurrent.futures import ThreadPoolExecutor
 
-    def build_one(job):
+    def _build_corpus_one(job):
         entry, mode = job
         hawk.deploy(
             CORPUS[entry].kernel,
@@ -1327,7 +1325,11 @@ def _prebuild(cache) -> None:
             run_device(entry, mode, 256, cache_dir=cache, repeats=1)
 
     with ThreadPoolExecutor(int(os.environ.get("HAWK_GATE_JOBS", "6"))) as pool:
-        list(pool.map(build_one, [(e, m) for e in CORPUS for m in CORPUS[e].modes]))
+        list(
+            pool.map(
+                _build_corpus_one, [(e, m) for e in CORPUS for m in CORPUS[e].modes]
+            )
+        )
 
 
 def twin_run(root, cache=None) -> None:

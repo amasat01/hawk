@@ -66,7 +66,7 @@ def test_a_helper_the_rewrite_refuses_runs_as_written_on_a_static_value_and_equa
         y = helper(x)
 
     y = np.zeros_like(X)
-    hawk.deploy(k, targets=("host",), cache_dir=cache_dir).run(x=X, y=y)
+    hawk.deploy(k, targets=("host",), cache_dir=cache_dir)(x=X, y=y)
     np.testing.assert_array_equal(y, factor * X)
 
 
@@ -121,5 +121,5 @@ def test_a_helper_the_rewrite_takes_runs_its_effects_once_and_equals_numpy(cache
 
     assert EFFECTS == ["ran"]
     y = np.zeros_like(X)
-    hawk.deploy(k, targets=("host",), cache_dir=cache_dir).run(x=X, y=y)
+    hawk.deploy(k, targets=("host",), cache_dir=cache_dir)(x=X, y=y)
     np.testing.assert_array_equal(y, np.minimum(X, 1.0))

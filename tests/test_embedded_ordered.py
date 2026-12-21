@@ -52,5 +52,5 @@ def test_an_ordered_scatter_is_written_strictly_and_equals_a_left_fold_and_the_h
     assert reference.tobytes() != _left_fold(key[::-1], value[::-1]).tobytes()
     assert cells.tobytes() == reference.tobytes()
     host = np.zeros(CELLS)
-    hawk.deploy(ordered_bins, targets=("host",), cache_dir=cache_dir).run(key=key, value=value, bins=host)
+    hawk.deploy(ordered_bins, targets=("host",), cache_dir=cache_dir)(key=key, value=value, bins=host)
     assert cells.tobytes() == host.tobytes()
