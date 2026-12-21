@@ -105,7 +105,7 @@ Releases after 0.6.5 are on [GitHub](https://github.com/amasat01/hawk/releases):
 - **Breaking:** the box switch, `HAWK_BOX=0` (it built device kernels without a thread box). The device card of the library chooses; no replacement.
 - **Breaking:** the zig fallback for a host compiler through the `ziglang` pip wheel. A host compiler is `$HAWK_CXX`, else `$CXX`, else `g++` on `PATH`; with none of them the build is refused with a sentence that names these three.
 - **Breaking:** the ambient `with policy.using(...)` and `policy.fold_rows(k)` blocks. Build settings are one explicit value, `hawk.build_settings.BuildSettings(emit_form=, linalg_form=, wide_form=, launch_bounds=, fold_rows=, fast_entries=)`, passed as `settings=` to `build`, `emit_source` and `build_bundle`; a key that no target of the build declares in its manifest is refused by name.
-- **`wide_form="team"` is refused by the library that cannot build it.** In a bundle with a host target the device library refuses it by name, since a warp per lane is for a bundle for the device alone; a host-only build is refused from the host library's card, which builds `"auto"` and `"thread"`.
+- **`wide_form="team"` is refused by the library that cannot build it.** Beside a host target the device library builds the warp per lane and the host library refuses it from its own card, which builds `"auto"` and `"thread"`; a host-only build is refused from the host library's card.
 
 ## 0.7.6 (2026-11-10)
 

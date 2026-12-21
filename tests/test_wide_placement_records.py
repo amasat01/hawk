@@ -33,7 +33,7 @@ def _sidecar(entry, *, targets=BOTH, mode="float64", settings=None, arch=ARCH):
     side = emit_source(
         kernel,
         targets=targets,
-        options={"cuda.arch": arch},
+        options=W.arch_options(arch),
         mode=mode,
         settings=settings,
         **kind,
@@ -149,7 +149,7 @@ def test_the_unit_key_changes_with_the_arch_and_a_host_kernel_states_no_placemen
         return build_key(
             [W.CORPUS["matvec_in"].kernel],
             targets=("cuda",),
-            options={"cuda.arch": arch},
+            options=W.arch_options(arch),
         )
 
     assert key("sm_61") != key("sm_75") and key("sm_61") == key("sm_61")
@@ -158,7 +158,7 @@ def test_the_unit_key_changes_with_the_arch_and_a_host_kernel_states_no_placemen
 
 def _device_text(name):
     return (
-        emit_source(W.CORPUS[name].kernel, targets=BOTH, options={"cuda.arch": ARCH})
+        emit_source(W.CORPUS[name].kernel, targets=BOTH, options=W.arch_options(ARCH))
         .sources["cuda"]
         .text
     )
@@ -170,20 +170,25 @@ STEP_LOOP = re.compile(
 )
 
 
-def test_a_step_loop_writes_the_carried_plane_once_after_the_loop_from_a_shadow_of_the_last_trip():
+def test_a_step_loop_writes_the_carried_plane_once_after_the_loop_from_the_last_trip():
+    """A warp per lane: the plane the steps carry is a register of the lane, set from each trip's new value; after the loop it is
+    staged once (not once per trip) and written out once, by the block, after a barrier."""
     text = _device_text("steps_fill_k8")
     loops = list(STEP_LOOP.finditer(text))
     assert len(loops) == 1
-    stores = [m.start() for m in re.finditer(r"mut_bf\[i\]\.at\(hawk_lk\) =", text)]
-    assert (
-        len(stores) == 1 and stores[0] > loops[0].start()
-    )  # one store of the wide plane, and not inside the step loop
-    assert (
-        "if (hawk_x" in text[loops[0].start() : stores[0]]
-    )  # the loop's exit test is before the store
+    staged = [
+        m.start() for m in re.finditer(r"hawk_stg_mut_bf\[[^\]]*\] = hawk_ws", text)
+    ]
+    assert len(staged) == 1 and staged[0] > loops[0].start()
+    body = text[loops[0].start() : staged[0]]
     assert re.search(
-        r"hawk_v\d+_\d+_c_last = hawk_n\d+_\d+;", text
-    )  # the counter's value at the start of the last trip
+        r"hawk_v\d+_\d+_bf = hawk_n\d+_\d+;", body
+    )  # the trip hands its value on
+    assert "if (hawk_x" in body  # the loop's exit test is before the store
+    assert re.search(r"hawk_ws = hawk_v\d+_\d+_bf;", text[staged[0] - 200 : staged[0]])
+    writes = [m.start() for m in re.finditer(r"mut_bf\[[^\n]*\]\.at\(hawk_e\) =", text)]
+    assert len(writes) == 1 and writes[0] > staged[0]
+    assert "__syncthreads();" in text[staged[0] : writes[0]]
 
 
 def test_a_step_loop_runs_one_loop_the_finish_follows():

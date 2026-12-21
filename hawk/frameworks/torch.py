@@ -78,7 +78,8 @@ from __future__ import annotations
 
 import copy
 import functools
-import itertools
+import hashlib
+import json
 import numbers
 
 import torch
@@ -174,15 +175,63 @@ def _dtype(sig, name, mode):
 
 #: the functions a traced call names to the operator, by the key each states, held for the life
 #: of the process: a compiled graph keeps only the key, and torch does not say when a compiled
-#: graph dies. A key is written when its function is made, never inside a region torch traces
-#: (a write there stops the trace), and holding a function derives and compiles nothing.
+#: graph dies. A key states what its function computes (:func:`_key_of`), so a graph the compiler
+#: kept on disk names the same function in every process, and two functions of one key are the
+#: same computation: the first made is held. A key is written when its function is made, never
+#: inside a region torch traces (a write there stops the trace), and holding a function derives
+#: and compiles nothing; a derivative a kept graph names is made when the graph first runs it.
 _TRACED: dict[str, TorchFunction] = {}
-_KEYS = itertools.count()
+
+
+def _derived_by(word: str, level):
+    """The level made from ``level`` under ``word``, the word it is held by (:func:`_words_to`)."""
+    if word == "step_vjp":
+        return level.stepped()
+    if word == "step_function":
+        return level.step_function()
+    if word == "twin":
+        return level.cell_twin()
+    return level.derived(word)
+
+
+def _key_of(function: TorchFunction) -> str:
+    """The key of ``function``, over a primal level: the kernel's name, then the digest of what
+    the function computes (the traced body, its kind and index width, the inputs it
+    differentiates, the build options), of where it is built (its cache folder, which a gradient
+    is compiled into when first asked) and of how it is called (the layout stated, the
+    positional order). Equal keys are the same computation, built in one place, in any process."""
+    root = function._root
+    kernel = root.kernel
+    stated = [
+        kernel.body_digest,
+        kernel.kind,
+        kernel.index_width,
+        list(function.wrt),
+        repr(sorted((root.options or {}).items())),
+        None if root.cache_dir is None else str(root.cache_dir),
+        function._layout.stated,
+        list(function.inputs),
+    ]
+    digest = hashlib.sha256(json.dumps(stated, default=str).encode()).hexdigest()[:32]
+    return f"{root.label}@{digest}"
+
+
+def _function_named(key: str) -> TorchFunction:
+    """The function ``key`` names: held since it was made, or, for a derivative a graph kept on
+    disk names before this process made it, derived now from the function it descends from (the
+    key is that function's key and the words of the levels between)."""
+    function = _TRACED.get(key)
+    if function is None:
+        root, *words = key.split("/")
+        function = _TRACED[root]
+        for word in words:
+            function = function._function_of(_derived_by(word, function._root))
+    return function
 
 
 def _launch(key: str, planes: list[torch.Tensor]) -> list[torch.Tensor]:
     """The outputs of the function ``key`` names over ``planes``, its inputs in order."""
-    function = _TRACED[key]
+    function = _function_named(key)
     made = function(*planes)
     return list(made) if len(function.outputs) > 1 else [made]
 
@@ -193,7 +242,7 @@ _LAUNCH = torch.library.custom_op("hawk::launch", mutates_args=())(_launch)
 
 @_LAUNCH.register_fake
 def _launch_shapes(key, planes):
-    function = _TRACED[key]
+    function = _function_named(key)
     sig = function._root.sig
     values = dict(zip(function.inputs, planes))
     n = next(v.shape[-1] for k, v in values.items() if not sig.is_cell(k))
@@ -207,7 +256,7 @@ def _launch_shapes(key, planes):
 def _launch_context(ctx, inputs, output) -> None:
     ctx.key, planes = inputs
     # held by the context, so a backward runs after the caller dropped the function
-    ctx.function = _TRACED[ctx.key]
+    ctx.function = _function_named(ctx.key)
     ctx.save_for_backward(*planes)
 
 
@@ -318,6 +367,19 @@ class _Node(torch.autograd.Function):
         return call.function._vmap(call, info.batch_size, in_dims[1:], tensors)
 
 
+def _words_to(top, level) -> tuple:
+    """The words (:func:`_derived_by`) that derive ``level`` from ``top``, its ancestor: each
+    level holds the levels made from it under their word."""
+    if level is top:
+        return ()
+    for word, below in top._derived.items():
+        if below is not None:
+            words = _words_to(below, level)
+            if words is not None:
+                return (word, *words)
+    return None
+
+
 class TorchFunction:
     """A hawk kernel as a callable over torch tensors (see :func:`function`).
 
@@ -346,9 +408,10 @@ class TorchFunction:
         declared = [n for n in kernel.planes if n in root.sig.role]
         self._adopt(root, CallLayout(_WHO, layout), declared)
 
-    def _adopt(self, root, layout, order) -> None:
-        """Be the callable over the level ``root``, whose calls ``layout`` reads and
-        whose inputs are positional in ``order``."""
+    def _adopt(self, root, layout, order, key=None) -> None:
+        """Be the callable over the level ``root``, whose calls ``layout`` reads, whose
+        inputs are positional in ``order`` and which a traced call names by ``key`` (a
+        primal's: :func:`_key_of`)."""
         self._root = root
         sig = root.sig
         self.name = root.label
@@ -360,8 +423,8 @@ class TorchFunction:
         self._layout = layout
         self._plans = BoundSets()
         self._derived = {}
-        self._key = f"{self.name}#{next(_KEYS)}"
-        _TRACED[self._key] = self
+        self._key = _key_of(self) if key is None else key
+        _TRACED.setdefault(self._key, self)
 
     def _function_of(self, level) -> TorchFunction:
         """The function over ``level``, a derivative of this one's kernel, made once.
@@ -370,7 +433,10 @@ class TorchFunction:
             function = self._derived.get(level)
             if function is None:
                 function = object.__new__(TorchFunction)
-                function._adopt(level, CallLayout(_WHO, "component"), level.sig.inputs)
+                key = "/".join((self._key, *_words_to(self._root, level)))
+                function._adopt(
+                    level, CallLayout(_WHO, "component"), level.sig.inputs, key
+                )
                 self._derived[level] = function
             return function
 

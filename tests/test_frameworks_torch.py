@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import gc
 import math
+import os
 import subprocess
 import sys
 import threading
@@ -1071,6 +1072,91 @@ def test_prepare_refuses_an_input_it_would_have_to_make(drag_fn):
     ):
         with pytest.raises(HawkError, match=match):
             drag_fn.prepare(v, cd, c["t"])
+
+
+#: two kernels of one name and different bodies; argv states what the process does first, in order
+#: (``wrap:<kernel>`` wraps one more function, ``compiled:<kernel>`` takes the gradient of a
+#: compiled call of it), then the gradient of a compiled call of ``tripled`` is printed
+_ORDERED_WRAPS = """
+import sys
+
+import torch
+
+import hawk
+from hawk import Mutable, Scalar
+from hawk.frameworks import torch as hawk_torch
+
+
+@hawk.kernel
+def scaled(x: Scalar, y: Mutable[Scalar]):
+    y = x * 2.0
+
+
+doubled = scaled
+
+
+@hawk.kernel
+def scaled(x: Scalar, y: Mutable[Scalar]):
+    y = x * 3.0
+
+
+tripled = scaled
+kernels = {"doubled": doubled, "tripled": tripled}
+wrapped = {}
+
+
+def gradient(call):
+    x = torch.ones(4, dtype=torch.float64, requires_grad=True)
+    (grad,) = torch.autograd.grad(call(x).sum(), x)
+    return float(grad[0])
+
+
+def compiled(name):
+    function = wrapped[name]
+    return torch.compile(lambda x: function(x) * 1.0, fullgraph=True, backend="inductor")
+
+
+for step in sys.argv[2:]:
+    verb, name = step.split(":")
+    if verb == "wrap":
+        wrapped[name] = hawk_torch.function(kernels[name], cache_dir=sys.argv[1])
+    else:
+        gradient(compiled(name))
+print(gradient(compiled("tripled")))
+"""
+
+
+@pytest.mark.parametrize(
+    "steps",
+    [
+        ["wrap:doubled", "wrap:tripled"],
+        ["wrap:doubled", "wrap:tripled", "compiled:doubled"],
+    ],
+    ids=["the-same-order", "another-compiled-gradient-first"],
+)
+def test_a_compiled_gradient_from_the_compilers_disk_cache_calls_the_function_it_was_compiled_for(
+    tmp_path, steps
+):
+    """The compiler keeps a graph and its gradient across processes, and they name the functions
+    they call by the keys they were compiled with: a second process runs the same functions,
+    never none (a derivative it has not made yet) nor another (one it made in another order)."""
+    script = tmp_path / "ordered_wraps.py"
+    script.write_text(_ORDERED_WRAPS)
+    env = {**os.environ, "TORCHINDUCTOR_CACHE_DIR": str(tmp_path / "compiled")}
+    cache_dir = str(tmp_path / "built")
+
+    def gradient_after(steps):
+        done = subprocess.run(
+            [sys.executable, str(script), cache_dir, *steps],
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        assert done.returncode == 0, done.stderr[-1500:]
+        return float(done.stdout.split()[-1])
+
+    assert gradient_after(["wrap:doubled", "wrap:tripled"]) == 3.0
+    assert gradient_after(steps) == 3.0
 
 
 def test_importing_hawk_and_its_bridges_package_imports_no_torch():

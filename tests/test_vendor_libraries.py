@@ -17,8 +17,6 @@ from pathlib import Path
 
 import pytest
 
-pytestmark = pytest.mark.gpu
-
 #: the program each row runs: it uses one library, then prints the mapped library files of its family and the result's error
 SCRIPT = """
 import atexit, re, sys
@@ -52,6 +50,38 @@ print("MAPPED", *mapped)
 FAMILIES = {"nvrtc": "cuda_nvrtc", "cufft": "cufft", "cublas": "cublas"}
 
 
+def _without_toolkits(loader_path: str) -> str:
+    """``loader_path`` (an ``LD_LIBRARY_PATH``) without the folders that hold a library of a family the rows load: a toolkit's
+    folder would be found before the vendor wheels. A folder that holds only the driver (``libcuda.so.1``) stays: on some
+    machines the loader finds the driver only through this path."""
+    kept = [
+        folder
+        for folder in loader_path.split(os.pathsep)
+        if folder
+        and not any(any(Path(folder).glob(f"lib{family}.so*")) for family in FAMILIES)
+    ]
+    return os.pathsep.join(kept)
+
+
+def test_the_loader_path_of_a_row_keeps_the_driver_and_drops_a_toolkit(tmp_path):
+    toolkit, driver, both = tmp_path / "toolkit", tmp_path / "driver", tmp_path / "both"
+    for folder, files in (
+        (toolkit, ["libcublas.so.12"]),
+        (driver, ["libcuda.so.1"]),
+        (both, ["libcuda.so.1", "libnvrtc.so.12"]),
+    ):
+        folder.mkdir()
+        for name in files:
+            (folder / name).touch()
+    given = os.pathsep.join(
+        [str(toolkit), "", str(driver), str(both), str(tmp_path / "absent")]
+    )
+    assert _without_toolkits(given) == os.pathsep.join(
+        [str(driver), str(tmp_path / "absent")]
+    )
+    assert _without_toolkits("") == ""
+
+
 def _site_packages() -> Path:
     """The folder the cuda backend's folder sits in when it was installed from its wheel."""
     import _aerie
@@ -59,6 +89,7 @@ def _site_packages() -> Path:
     return Path(_aerie.__file__).resolve().parent
 
 
+@pytest.mark.gpu
 @pytest.mark.parametrize("family", sorted(FAMILIES))
 def test_a_library_of_a_vendor_wheel_beside_the_backend_is_the_one_loaded(family):
     site = _site_packages()
@@ -67,13 +98,25 @@ def test_a_library_of_a_vendor_wheel_beside_the_backend_is_the_one_loaded(family
     if not (site / "nvidia" / FAMILIES[family] / "lib").is_dir():
         pytest.skip(f"the vendor wheel nvidia/{FAMILIES[family]} is not installed beside the cuda backend (the cuda12 and cuda13 extras bring it)")
     # no nvcc and no toolkit root: the runtime compiler (nvrtc) is the device compiler, and the loader finds only what is installed
-    env = {k: v for k, v in os.environ.items() if k not in ("CUDA_PATH", "HAWK_NVCC", "HAWK_DEVICE_COMPILER", "LD_LIBRARY_PATH")}
+    # and the driver
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if k not in ("CUDA_PATH", "HAWK_NVCC", "HAWK_DEVICE_COMPILER")
+    }
+    env["LD_LIBRARY_PATH"] = _without_toolkits(env.get("LD_LIBRARY_PATH", ""))
     env["PATH"] = os.pathsep.join(d for d in env.get("PATH", "").split(os.pathsep) if not (Path(d) / "nvcc").exists())
     done = subprocess.run([sys.executable, "-c", SCRIPT, family], capture_output=True, text=True, env=env, check=False)
-    assert done.returncode == 0, f"LD_LIBRARY_PATH of the test (the row runs without it): {os.environ.get('LD_LIBRARY_PATH')}\n{done.stderr[-2000:]}"
+    assert done.returncode == 0, (
+        f"LD_LIBRARY_PATH of the row: {env['LD_LIBRARY_PATH']!r}\n{done.stderr[-2000:]}"
+    )
     lines = dict(line.split(" ", 1) for line in done.stdout.splitlines() if line.startswith(("ERROR", "MAPPED")))
     assert float(lines["ERROR"]) < 1e-9
     mapped = lines["MAPPED"].split()
     assert mapped, f"no lib{family} file is mapped by the process"
-    assert all(str(site / "nvidia") in path for path in mapped), mapped
+    wheel = (site / "nvidia" / FAMILIES[family] / "lib").resolve()
+    assert all(Path(path).resolve().is_relative_to(wheel) for path in mapped), (
+        wheel,
+        mapped,
+    )
 

@@ -515,11 +515,7 @@ def _check_bind(
     arg_dtypes = sidecar.get("arg_dtypes", {})
     arg_shapes = sidecar.get("arg_shapes", {})
     plane_axes = sidecar.get("plane_axes") or {}
-    check_sorted = (
-        (sidecar.get("sorted_inputs") or ())
-        if os.environ.get("HAWK_CHECK_SORTED")
-        else ()
-    )
+    check_sorted = (sidecar.get("sorted_inputs") or ()) if sorted_check_asked() else ()
 
     errors: list = []
     for role, name in arg_spec:
@@ -575,6 +571,11 @@ def _check_bind(
         f"kernel {kernel_name!r}: {len(errors)} arguments failed validation:\n"
         + "\n".join(f"  - {e}" for e in errors)
     )
+
+
+def sorted_check_asked() -> bool:
+    """Whether the environment asks each bind to check that inputs declared sorted are sorted."""
+    return bool(os.environ.get("HAWK_CHECK_SORTED"))
 
 
 def expand_records(sidecar: dict, arrays: dict, kernel: str) -> dict:

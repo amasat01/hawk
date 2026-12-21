@@ -28,6 +28,7 @@ from conftest import cuda_target, refuse_device_row, sidecar_of
 import hawk
 from hawk import HawkError, Mutable, Scalar, Table, Vector
 from hawk.artifact import build_bundle
+from hawk.build_settings import BuildSettings
 from hawk.ext import IndexSet, Kind
 from hawk import _ir
 
@@ -48,7 +49,7 @@ def _a1_arch() -> str:
 
 
 def _build(entry, tmp_path, cache_dir, **options):
-    options.setdefault("options", {"cuda.arch": _a1_arch()})
+    options.setdefault("options", W.arch_options(_a1_arch()))
     targets = options.pop("targets", ("cuda",))
     kernel = W.CORPUS[entry].kernel
     kind = {} if W.CORPUS[entry].kind is None else {"kind": W.CORPUS[entry].kind}
@@ -74,8 +75,6 @@ def test_launch_bounds_are_refused_on_a_warp_per_lane_kernel(tmp_path, cache_dir
 
 #: the host library's refusal: its own card does not build the team form
 TEAM_REFUSED_BY_THE_HOST = r'wide_form "team" is not one the target "host" builds: its card\'s wide_forms are \["auto", "thread"\]'
-#: the device library's refusal: it leads a bundle with a host target, and a warp per lane is for a bundle for the device alone
-TEAM_REFUSED_BY_THE_LEADER = r"the cuda backend refuses 'fill_mask': lower: not in this build: a warp per lane in a bundle with a host target"
 
 
 def test_a_host_build_refuses_the_team_form_from_the_host_card(tmp_path, cache_dir):
@@ -89,18 +88,16 @@ def test_a_host_build_refuses_the_team_form_from_the_host_card(tmp_path, cache_d
         )
 
 
-def test_a_bundle_with_a_host_target_has_the_team_form_refused_by_the_device_library_that_leads_it(
-    tmp_path, cache_dir
-):
-    """The first library of the build that refuses answers: the device library leads and is asked first."""
-    refuse_device_row()
-    with pytest.raises(HawkError, match=TEAM_REFUSED_BY_THE_LEADER):
-        build_bundle(
-            [W.fill_mask],
-            tmp_path,
+def test_a_bundle_with_a_host_target_has_the_team_form_refused_by_the_host_card_only():
+    """The device library builds the warp per lane beside a host; the host library refuses it from its own card."""
+    from hawk.artifact import emit_source
+
+    with pytest.raises(HawkError, match=TEAM_REFUSED_BY_THE_HOST):
+        emit_source(
+            W.fill_mask,
             targets=TARGETS_BOTH,
-            cache_dir=cache_dir,
-            wide_form="team",
+            options=W.arch_options(_a1_arch()),
+            settings=BuildSettings(wide_form="team"),
         )
 
 
@@ -239,30 +236,49 @@ def test_the_device_text_writes_the_plane_in_a_loop_and_reads_it_back_by_the_rol
     assert "Item<Real, 512>" not in text and "AETHER_NO_UNROLL()" in text
 
 
-@pytest.mark.parametrize("entry", ["matvec_in", "matvec_computed", "matvec_in_seg"])
-@pytest.mark.parametrize("mode", ["float32", "float64"])
-def test_the_device_text_of_a_wide_row_of_a_two_axis_table_is_a_loop_not_unrolled_elements(
-    entry, mode
-):
-    """Emitted without a compiler, so it runs wherever the lowering does: the 512 reads of a row of a table with two axes
-    are one run over its last axis, written in a loop under ``AETHER_NO_UNROLL`` and never as a 512-element local."""
+def _device_text_beside_a_host(entry, mode):
+    """The cuda text of corpus entry ``entry`` in a build with a host target, emitted without a compiler."""
     from hawk.artifact import emit_source
 
     corpus = W.CORPUS[entry]
     kind = {} if corpus.kind is None else {"kind": corpus.kind}
-    text = (
+    return (
         emit_source(
             corpus.kernel,
             targets=TARGETS_BOTH,
-            options={"cuda.arch": _a1_arch()},
+            options=W.arch_options(_a1_arch()),
             mode=mode,
             **kind,
         )
         .sources["cuda"]
         .text
     )
+
+
+@pytest.mark.parametrize("entry", ["matvec_in_grp"])
+@pytest.mark.parametrize("mode", ["float32", "float64"])
+def test_the_device_text_of_a_wide_row_of_a_two_axis_table_is_a_loop_not_unrolled_elements(
+    entry, mode
+):
+    """Emitted without a compiler, so it runs wherever the lowering does: where the device writes the placed form (a grouped
+    kernel is not a warp per lane), the 512 reads of a row of a table with two axes are one run over its last axis, written in
+    a loop under ``AETHER_NO_UNROLL`` and never as a 512-element local."""
+    text = _device_text_beside_a_host(entry, mode)
     assert "AETHER_NO_UNROLL()" in text and "Item<Real, 512>" not in text
     assert "win_hwd0_i.at(1) =" not in text
+
+
+@pytest.mark.parametrize("entry", ["matvec_in", "matvec_computed"])
+@pytest.mark.parametrize("mode", ["float32", "float64"])
+def test_the_device_text_of_a_wide_row_of_a_two_axis_table_beside_a_host_is_a_warp_per_lane_summed_across_its_lanes(
+    entry, mode
+):
+    """The 512 reads of a row are split over the 32 lanes of a warp (16 each, from the lane's own word) and each output is the
+    warp's sum of the lanes' partial sums: no lane holds the row, and nothing is placed in a loop or a scratch plane."""
+    text = _device_text_beside_a_host(entry, mode)
+    assert "hawk_wl = static_cast<std::int32_t>(threadIdx.x & 31)" in text
+    assert "Item<Real, 16>" in text and "hawk_abi::warp_sum<Real>(" in text
+    assert "Item<Real, 512>" not in text and "AETHER_NO_UNROLL()" not in text
 
 
 def test_the_host_text_renders_a_placement_as_its_value(tmp_path, cache_dir):
@@ -368,12 +384,16 @@ def test_a_wide_output_is_staged_through_a_block_that_serves_several_lanes(
     tmp_path, cache_dir
 ):
     kernel, bundle = _build("fill_mask_jvp", tmp_path, cache_dir, mode="float32")
-    team = sidecar_of(bundle, kernel.name)["stages"][0]["team"]
+    team = cuda_target(sidecar_of(bundle, kernel.name))["team"]
     assert team["lanes"] > 1 and team["threads"] == 32 * team["lanes"]
     kernel, bundle = _build(
         "matvec_in", tmp_path / "narrow", cache_dir, mode="float32"
     )  # 24 elements: a warp is its own block
-    assert sidecar_of(bundle, kernel.name)["stages"][0]["team"] == {"threads": 32}
+    assert cuda_target(sidecar_of(bundle, kernel.name))["team"] == {
+        "threads": 32,
+        "lanes": 1,
+        "warps": 1,
+    }
 
 
 @pytest.mark.parametrize(
@@ -384,7 +404,7 @@ def test_a_stepped_or_automatic_kernel_is_a_warp_per_lane_on_a_device_bundle(
 ):
     kernel, bundle = _build(entry, tmp_path, cache_dir, mode="float32")
     side = sidecar_of(bundle, kernel.name)
-    team = side["stages"][0]["team"]
+    team = cuda_target(side)["team"]
     assert (
         team["threads"] == 32 * team.get("lanes", 1)
         and cuda_target(side)["measured"]["local_bytes"] == 0
@@ -400,7 +420,7 @@ def test_the_text_of_the_one_measured_class_does_not_depend_on_the_arch(
     texts = {
         arch: _unit(
             _build(
-                "matvec_in", tmp_path / arch, cache_dir, options={"cuda.arch": arch}
+                "matvec_in", tmp_path / arch, cache_dir, options=W.arch_options(arch)
             )[1],
             "matvec_in",
         )
@@ -557,6 +577,14 @@ def _line(name: str, ok: bool, detail: str) -> bool:
     return ok
 
 
+def _not_run(name: str, why: str) -> str:
+    """Print that check ``name`` did not run and why, and give its name: a check not run is never a pass."""
+    now = time.perf_counter()
+    print(f"NOT RUN  {name:<8} {why}  [{now - _CLOCK[0]:.0f}s]", flush=True)
+    _CLOCK[0] = now
+    return name
+
+
 def _work(root: str) -> pathlib.Path:
     path = pathlib.Path(root)
     path.mkdir(parents=True, exist_ok=True)
@@ -610,23 +638,40 @@ CACHE = pathlib.Path(
 
 
 def _gate(root: pathlib.Path) -> int:
-    """The correctness checks, which need no other release: A1, C8, A3-numpy, A3-fd, A5."""
-    ok = True
+    """The correctness checks, which need no other release: A1, C8, A3-numpy, A3-fd, A5. Exits 0 when all pass, 1 when one
+    fails, and 2 when none fails but one did not run (a check whose figures the device compiler does not state)."""
+    ok, not_run = True, []
     # A1 and C8: ptxas, from the build
     mine = _resources(root / "tree", CACHE / "tree")
-    bad = {
-        k: v
-        for k, v in mine.items()
-        if (v["spill_store_B"] and k not in W.LOCAL_OK)
-        or max(v["stack_B"], v["local_bytes"]) > W.LOCAL_OK.get(k, 0)
-    }
-    ok &= _line(
-        "A1",
-        not bad,
-        f"{len(mine)} builds at {ARCH}: no spill, stack or local bytes but in the rows the register form wins (W.LOCAL_OK)"
-        if not bad
-        else f"nonzero: { {f'{k[0]}/{k[1]}': (v['stack_B'], v['spill_store_B'], v['local_bytes']) for k, v in bad.items()} }",
+    unstated = sorted(
+        {
+            v["compiler"]
+            for v in mine.values()
+            if None in (v["spill_store_B"], v["stack_B"], v["local_bytes"])
+        }
     )
+    if unstated:
+        not_run.append(
+            _not_run(
+                "A1",
+                f"the device compiler ({', '.join(unstated)}) states no spill figures: ptxas gives them, and this build "
+                "ran none (a runtime-compiler build; put nvcc on PATH or set HAWK_NVCC)",
+            )
+        )
+    else:
+        bad = {
+            k: v
+            for k, v in mine.items()
+            if (v["spill_store_B"] and k not in W.LOCAL_OK)
+            or max(v["stack_B"], v["local_bytes"]) > W.LOCAL_OK.get(k, 0)
+        }
+        ok &= _line(
+            "A1",
+            not bad,
+            f"{len(mine)} builds at {ARCH}: no spill, stack or local bytes but in the rows the register form wins (W.LOCAL_OK)"
+            if not bad
+            else f"nonzero: { {f'{k[0]}/{k[1]}': (v['stack_B'], v['spill_store_B'], v['local_bytes']) for k, v in bad.items()} }",
+        )
     regs = {}
     for arch in dict.fromkeys((ARCH, "sm_80")):
         for bits in (32, 64):
@@ -637,20 +682,26 @@ def _gate(root: pathlib.Path) -> int:
                 root / f"c8_{bits}_{arch}",
                 mode="float32",
                 targets=("cuda",),
-                options={"cuda.arch": arch},
+                options=W.arch_options(arch),
                 cache_dir=CACHE / "tree",
                 kind=kind,
             )
-            regs[arch, bits] = json.loads(
-                (pathlib.Path(bundle.place) / f"{kernel.name}.json").read_text()
-            )["tool"]["cuda"][kernel.name]["regs"]
-    ok &= _line(
-        "C8",
-        regs[ARCH, 32] <= 124
-        and regs[ARCH, 32] <= regs[ARCH, 64]
-        and regs["sm_80", 32] <= regs["sm_80", 64],
-        f"index set regs {ARCH} {regs[ARCH, 64]} -> {regs[ARCH, 32]} (<= 124), sm_80 {regs['sm_80', 64]} -> {regs['sm_80', 32]} (no increase)",
-    )
+            regs[arch, bits] = W.unit_resources(bundle, kernel.name)["regs"]
+    if None in regs.values():
+        not_run.append(
+            _not_run(
+                "C8",
+                "the device compiler states no register count for an image it built (a PTX image states none)",
+            )
+        )
+    else:
+        ok &= _line(
+            "C8",
+            regs[ARCH, 32] <= 124
+            and regs[ARCH, 32] <= regs[ARCH, 64]
+            and regs["sm_80", 32] <= regs["sm_80", 64],
+            f"index set regs {ARCH} {regs[ARCH, 64]} -> {regs[ARCH, 32]} (<= 124), sm_80 {regs['sm_80', 64]} -> {regs['sm_80', 32]} (no increase)",
+        )
     # A3: the corpus against NumPy's bits
     values = []
     for entry in W.CORPUS:
@@ -698,7 +749,9 @@ def _gate(root: pathlib.Path) -> int:
         all(d <= 4.0 for d in deltas.values()),
         f"first launch of a trivial Vector[512] kernel, device MB: f32 {deltas['float32']:.1f}, f64 {deltas['float64']:.1f} (<= 4)",
     )
-    return 0 if ok else 1
+    if not_run:
+        print(f"NOT RUN: {', '.join(not_run)}", flush=True)
+    return 1 if not ok else 2 if not_run else 0
 
 
 def _within_rounding(entry: str, mode: str, out) -> bool:

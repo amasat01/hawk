@@ -80,7 +80,7 @@ ALLOWED = {
     (
         "frameworks/torch.py",
         "_TRACED",
-    ): "the functions a traced torch call names to the one operator, by a string key (an operator argument cannot be an object), held for the life of the process because a compiled graph keeps only the key: only ever added to, each add one atomic dict operation",
+    ): "the functions a traced torch call names to the one operator, by a string key stating the computation (an operator argument cannot be an object; a graph the compiler keeps on disk names the same function in every process), held for the life of the process because a compiled graph keeps only the key: only ever added to, each add one atomic setdefault, so racing makers of one key hold the first",
     (
         "_place.py",
         "_CARD_CALLS",

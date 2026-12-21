@@ -1065,7 +1065,7 @@ def build(name: str, dtype: str, arch: str, directory, cache_dir, **options):
         directory,
         mode=dtype,
         targets=("cuda",),
-        options={"cuda.arch": arch} if arch else {},
+        options=arch_options(arch),
         cache_dir=cache_dir,
         **kind,
         **options,
@@ -1088,22 +1088,37 @@ def unit_text(bundle, name: str) -> str:
 
 
 def resources(bundle, name: str) -> dict:
-    """``{regs, stack_B, spill_store_B, spill_load_B, local_bytes}`` of corpus entry ``name`` as the sidecar records them
-    (the ptxas frame itself, not the ``spills`` flag, which a frame with no spill store leaves false); the largest of its units."""
+    """``{regs, stack_B, spill_store_B, spill_load_B, local_bytes, compiler}`` of corpus entry ``name``: the largest of its
+    units' :func:`unit_resources`, and the device compilers that built them."""
+    rows = [unit_resources(bundle, unit) for unit in unit_names(name)]
+    return {
+        **{k: _largest(r[k] for r in rows) for k in rows[0] if k != "compiler"},
+        "compiler": ", ".join(sorted({r["compiler"] for r in rows})),
+    }
 
-    rows = []
-    for unit in unit_names(name):
-        t = cuda_target(sidecar_at(bundle.directory, unit))
-        rows.append(
-            {
-                **{
-                    k: max(f[k] for f in t["figures"].values())
-                    for k in ("regs", "stack_B", "spill_store_B", "spill_load_B")
-                },
-                "local_bytes": t["measured"]["local_bytes"],
-            }
-        )
-    return {k: max(r[k] for r in rows) for k in rows[0]}
+
+def unit_resources(bundle, unit: str) -> dict:
+    """``{regs, stack_B, spill_store_B, spill_load_B, local_bytes, compiler}`` of the unit ``unit`` of ``bundle`` as its
+    sidecar records them (the ptxas frame itself, not the ``spills`` flag, which a frame with no spill store leaves false);
+    the largest of its entries. A figure the build does not state is ``None``: the spill figures come from ptxas, so a build
+    by the runtime compiler (nvrtc) states none of them, and a PTX image states no figure at all. ``compiler`` is the
+    device compiler that built it."""
+    t = cuda_target(sidecar_at(bundle.directory, unit))
+    figures = list(t["figures"].values())
+    return {
+        **{
+            k: _largest(f[k] for f in figures)
+            for k in ("regs", "stack_B", "spill_store_B", "spill_load_B")
+        },
+        "local_bytes": t["measured"]["local_bytes"],
+        "compiler": t["facts"]["compiler"],
+    }
+
+
+def _largest(values) -> int | None:
+    """The largest of ``values``, or ``None`` when there is none or one of them is not stated."""
+    values = list(values)
+    return None if not values or None in values else max(values)
 
 
 def _run_segmented(entry, dtype, planes, n, cache_dir, repeats, up) -> tuple:
@@ -1273,6 +1288,11 @@ REPEATS = {
     "narrow16": 15,
     "rotate16": 15,
 }
+
+
+def arch_options(arch: str) -> dict:
+    """The build options that state ``arch`` to the cuda backend; none for an empty ``arch``, so the backend picks its own."""
+    return {"cuda.arch": arch} if arch else {}
 
 
 def device_arch() -> str:
