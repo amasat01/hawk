@@ -792,7 +792,7 @@ def run_once(model, arrays: dict, n_samples: int | None, layout: str | None) -> 
         for item in items:
             if isinstance(item, (Plan, Kernel)):
                 plan = item if isinstance(item, Plan) else deployed[id(item)]
-                names = plan.kernel.declared_names()
+                names = plan.kernel.program.names
                 item = plan.bound(
                     {k: v for k, v in arrays.items() if k in names},
                     n_samples=n_samples,
@@ -832,14 +832,14 @@ def _bind_model(plans: list[Plan], planes: dict, n_samples, layout) -> list[Boun
     """Bind every plan over the one namespace ``planes``: each takes the names it declares, and what an earlier plan made
     (an omitted mask or output) is the same array in the next."""
     unknown = sorted(
-        set(planes) - set().union(*(plan.kernel.declared_names() for plan in plans))
+        set(planes) - set().union(*(plan.kernel.program.names for plan in plans))
     )
     if unknown:
         raise HawkError(f"{unknown} are not planes any plan of the model declares")
     namespace, bounds = dict(planes), []
     try:
         for plan in plans:
-            names = plan.kernel.declared_names()
+            names = plan.kernel.program.names
             bound = plan.bound(
                 {name: value for name, value in namespace.items() if name in names},
                 n_samples=n_samples,

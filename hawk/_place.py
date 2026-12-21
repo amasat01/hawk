@@ -248,6 +248,19 @@ def door_of(device: tuple):
         raise HawkError(str(refusal)) from refusal
 
 
+def as_target(description: dict, target: str) -> dict:
+    """The unit of ``description`` as ``target`` sees it: the caller surface (the top level, equal for every target of the
+    build) with each member the target's own ``plan`` states in place of the top-level one (its stages, its source unit, its
+    cells, its digest, the slots of its entry unit). The description itself when the target states no plan."""
+    plan = description["targets"][target].get("plan")
+    return {**description, **plan} if plan else description
+
+
+def target_served(door, targets) -> str:
+    """The one of ``targets`` (target ids of a build) whose backend ``door`` belongs to."""
+    return next(t for t in targets if backends.serving(t).name == door.backend)
+
+
 def stream_of(door) -> int | None:
     """The DLPack stream code a producer orders its pending work against before the door reads its array; ``None`` for a host
     door, which has no stream."""

@@ -543,7 +543,7 @@ def _shared_table(plane: Plane) -> Plane:
 Param = _ParamPlane("uniform", Scalar)
 
 #: ``Terminated`` — the reserved per-sample boolean MASK (role
-#: ``terminated``). Declared, never written: HAWK's guard seam gates on it.
+#: ``terminated``). Declared, never written: hawk's guard seam gates on it.
 Terminated = Plane("terminated", _ir.TensorType((), "bool"))
 
 
@@ -645,7 +645,7 @@ def spell(t: _ir.TensorType) -> str:
 class Meta:
     """``Annotated[Vector[3], Meta(unit="km")]`` — opaque notes on a plane.
 
-    HAWK never reads them: they are written under ``plane_meta`` in the sidecar, by plane
+    hawk never reads them: they are written under ``plane_meta`` in the sidecar, by plane
     name, and the loaded kernel hands them back. Values must be JSON."""
 
     def __init__(self, **notes: object) -> None:
@@ -677,7 +677,7 @@ def resolve(param: str, annotation: object) -> Plane | _ir.Quantity:
     if isinstance(annotation, _ir.TensorType):
         return Plane("in", annotation)
     raise HawkError(
-        f"parameter {param!r}: {annotation!r} is not a HAWK declaration. Annotate "
+        f"parameter {param!r}: {annotation!r} is not a hawk declaration. Annotate "
         "it with a payload type (Scalar / Index / Int32 / UInt32 / Quat / Vector[W] / "
         "Matrix[R,C]), "
         "a Param / Mutable[...] / Table[...] / Staged[...] / Wide[W] / "

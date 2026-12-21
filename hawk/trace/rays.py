@@ -4,7 +4,7 @@
 """The authoring surface of ray intersection, as ``hawk.math`` names it.
 
 Each name is ONE op (the library's ray ops) returning the rank-1 result
-``[hit, a, b, c]`` of the aether primitive, read with ``r[k]``. ``hit`` is 1.0 or
+``[hit, a, b, c]`` of the ray primitive, read with ``r[k]``. ``hit`` is 1.0 or
 0.0 and has zero derivative; the other entries are the computed values also on
 a miss, so a program selects between candidates by ``hit`` and differentiates
 through the live one. A degenerate input (a ray parallel to the triangle, a

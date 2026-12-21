@@ -16,6 +16,7 @@ from conftest import sidecar_of
 
 from hawk import _ir
 from hawk.artifact import build_bundle, describe
+from hawk._place import as_target
 
 #: The context of the shared kernel builders.
 CTX = _ir.new_context()
@@ -28,7 +29,7 @@ TARGETS = [pytest.param("host", id="host"), pytest.param("cuda", marks=DEVICE, i
 def _team_stages(kernel, tmp_path, target, *, mode="float32", form="auto"):
     """The ``team`` records of the stages the sidecar of the ``target`` build of ``kernel`` states, in launch order."""
     bundle = build_bundle([kernel], tmp_path, targets=(target,), mode=mode, options={"host.profile": "native"}, linalg_form=form)
-    return [stage["team"] for stage in sidecar_of(bundle, kernel.name).get("stages", []) if "team" in stage]
+    return [stage["team"] for stage in as_target(sidecar_of(bundle, kernel.name), target).get("stages", []) if "team" in stage]
 
 
 PER_LANE = [pytest.param("host", c, id=f"host-{c}") for c in ("float32", "float64", "thread", "vectors", "n31")]
@@ -47,7 +48,7 @@ def test_a_float32_values_only_eigen_solve_of_at_most_32_rows_on_a_device_is_a_c
     """The sidecar a device build would write, read before any build, so it holds on every machine. The copy stage's team is wider
     than the solve's: its thread count is the device card's, which hawk does not expose, so the row pins its shape and not its value."""
     kernel = eigh_values_kernel(CTX, 32)
-    stages = describe([kernel], targets=("cuda",), mode="float32")[kernel.name]["stages"]
+    stages = as_target(describe([kernel], targets=("cuda",), mode="float32")[kernel.name], "cuda")["stages"]
     teams = [stage["team"] for stage in stages if "team" in stage]
     assert len(teams) == 2 and teams[1] == {"threads": 32}, teams
     assert set(teams[0]) == {"threads"} and teams[0]["threads"] > 32, teams

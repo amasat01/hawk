@@ -15,6 +15,7 @@ import hawk
 import hawk.math as m
 from hawk import Int32, Matrix, Mutable, Vector
 from hawk.artifact import build_bundle, describe
+from hawk._place import as_target
 
 N, LANES = 40, 5
 #: The shipped number of copy threads per block, in the ``lanes`` facts of both libraries.
@@ -69,7 +70,7 @@ def test_the_first_stage_of_a_team_solve_is_a_block_per_lane_copy_and_the_next_i
     target,
 ):
     """The copy stage has ``copy_threads`` threads and no grid of its own; the stage after it is a team stage."""
-    stages = describe([solve], targets=(target,))["solve"]["stages"]
+    stages = as_target(describe([solve], targets=(target,))["solve"], target)["stages"]
     assert (
         stages[0]["team"]["threads"] == COPY_THREADS and "grid" not in stages[0]["team"]
     )

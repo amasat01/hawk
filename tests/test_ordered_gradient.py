@@ -26,6 +26,7 @@ from hawk import Grid, Kernel, Scalar, Table, kernel
 from hawk import runtime as rt
 from hawk.artifact import build_bundle
 from hawk.diff import vjp
+from hawk._place import as_target
 
 KEYS, SAMPLES, PARAMS = 5, 64, 4
 
@@ -111,7 +112,7 @@ def test_the_gradient_is_one_stage_of_the_kernel_and_one_keyed_fold_stage_over_t
     """What the sidecar states about the staging: the kernel's own stage, then one team stage that folds per key, and the two
     scratch planes it works on (a value per lane, a cell per key), with the same number of elements per lane."""
     _, bundle, grad = built
-    side = sidecar_of(bundle, grad.name)
+    side = as_target(sidecar_of(bundle, grad.name), "host")
     first, fold = side["stages"]
     assert first["kernel"] == grad.name and not first.get("team")
     assert fold["kernel"] != grad.name and fold["team"]["grid"] == "keys" and fold["team"]["keyed"]["axes"] == [["net", None]]
@@ -138,7 +139,7 @@ def test_the_reverse_inside_a_loop_adds_each_cell_in_sample_order_bit_for_bit(bu
 def test_the_reverse_inside_a_loop_has_one_slot_per_site_and_trip_and_one_keyed_fold_stage(built_loop):
     """One site (the read of ``W``) at ``PARAMS`` trips: both scratch planes hold ``sites x trips`` slots per lane."""
     _, bundle, grad = built_loop
-    side = sidecar_of(bundle, grad.name)
+    side = as_target(sidecar_of(bundle, grad.name), "host")
     first, fold = side["stages"]
     assert first["kernel"] == grad.name and not first.get("team") and len(side["stages"]) == 2
     assert fold["team"]["grid"] == "keys" and fold["team"]["keyed"]["axes"] == [["net", None]]

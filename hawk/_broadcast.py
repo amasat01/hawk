@@ -470,14 +470,33 @@ def _compacted(
     }
 
 
-def routed(kernel, given: dict, where: str) -> tuple:
+def _shapes_key(kernel, given: dict) -> tuple:
+    """What the classification of a call over ``given`` reads: each value's name, type and shape, and the extent stated by the
+    label of the runtime first axis."""
+    label = kernel.sample_space[0][0]
+    return tuple(
+        (name, type(value), shape_of(value), value if name == label else None)
+        for name, value in given.items()
+    )
+
+
+def routed(kernel, given: dict, where: str, known: dict | None = None) -> tuple:
     """``(patterns, shown, planes)`` for a call of ``kernel`` over ``given``: ``({}, given, given)`` when every per-sample input
     has the exact shape, else the broadcast patterns, the caller's own planes (``given`` and the gradients made) and the
     planes the twin of the patterns binds, each broadcast input, tangent and gradient compacted to the caller's buffer.
 
-    A reverse derivative's omitted gradient of a broadcast input is made, zeroed, in the input's own shape. The gradient of a
-    Python number, which the twin reads by value, is refused."""
-    patterns, heads, extent = classify(kernel, given, where)
+    ``known`` is a plan's ``{shapes: classification}`` of the calls it routed before (:func:`classify` reads only the names,
+    types and shapes of the values and the label's extent), so a call of shapes seen before is not classified again; a
+    refused call is never held. A reverse derivative's omitted gradient of a broadcast input is made, zeroed, in the input's
+    own shape. The gradient of a Python number, which the twin reads by value, is refused."""
+    if known is None:
+        patterns, heads, extent = classify(kernel, given, where)
+    else:
+        key = _shapes_key(kernel, given)
+        held = known.get(key)
+        if held is None:
+            held = known[key] = classify(kernel, given, where)
+        patterns, heads, extent = held
     if not patterns:
         return {}, given, given
     _tangent_patterns(kernel, patterns, given, heads, extent, where)

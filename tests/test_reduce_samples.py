@@ -29,6 +29,7 @@ import hawk
 from hawk import HawkError, Kernel, Matrix, Mutable, Param, Scalar, Vector, kernel
 from hawk.artifact import build_bundle
 from hawk.diff import jvp, param_planes, vjp
+from hawk._place import as_target
 
 SIZES = (1, 31, 32, 33, 1000, 65536)
 TOL = {"float32": 1e-6, "float64": 1e-14}
@@ -239,7 +240,7 @@ def test_a_reduced_value_read_later_is_a_launch_boundary(tmp_path, cache_dir):
         t = hawk.sum(x)
         u = t + 1.0
     bundle = build_bundle([k], tmp_path, targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"})
-    first, second = sidecar_of(bundle, "k")["stages"]
+    first, second = as_target(sidecar_of(bundle, "k"), "host")["stages"]
     assert first["cells_out"] == ["t"] and second["cells_in"] == ["t"]
 
 

@@ -12,7 +12,7 @@ declare the same vocabulary by construction
 
 It exists because ``exp``, ``log``, ``tanh``, ``vec`` and ``max`` want
 spelling without importing forty names one at a time, and because
-three spellings have no free function elsewhere in HAWK yet:
+three spellings have no free function elsewhere in hawk yet:
 
 * :func:`sample_index` — the lane's own index as a value;
 * :func:`split_index` — the ``(major, minor)`` decomposition of a
@@ -23,7 +23,7 @@ three spellings have no free function elsewhere in HAWK yet:
 
 The names match the previous code generator's ``vmath`` where it has
 one, so a re-authored body moves across with its diffs readable;
-semantics do not move (``hawk.math.max`` is HAWK's ``maximum``).
+semantics do not move (``hawk.math.max`` is hawk's ``maximum``).
 
 Importing this module imports the tracer, so ``import hawk`` never
 reaches it: it is asked for by name, ``from hawk import math as m``.
@@ -63,9 +63,9 @@ the arithmetic operators do — equal shapes, or one operand rank-0
 broadcast — and refuses any other combination in the operators' words.
 ``exp`` ``log`` ``sqrt`` ``rsqrt``, the trigonometric functions but
 ``atan2``, ``tanh``, ``abs``, ``power``, ``minimum`` and ``maximum`` lower to
-one aether expression at any rank; the rest, with the comparisons and
+one expression at any rank; the rest, with the comparisons and
 ``land``/``lor``/``lnot``, are mapped entry by entry at trace time and
-re-assembled — aether spells them at rank 0 only — so a class test
+re-assembled — they exist at rank 0 only — so a class test
 or a comparison on a matrix is a bool matrix, the mask
 :func:`where`/:func:`select` takes per entry (a rank-0 branch broadcasts).
 
@@ -240,7 +240,7 @@ def _is_default(x: Any, value: float) -> bool:
 def random_uniform(seed: Any, counter: Any, lo: Any = 0.0, hi: Any = 1.0) -> Value:
     """A uniform draw on the open interval ``(lo, hi)`` — at the defaults exactly the
     primitive op, otherwise the composition ``lo + (hi - lo) * u``,
-    aether's own formula. ``lo``/``hi`` may be traced values, giving the
+    the usual formula. ``lo``/``hi`` may be traced values, giving the
     reparameterisation gradient for free."""
     u = _uniform01(seed, counter)
     if _is_default(lo, 0.0) and _is_default(hi, 1.0):
@@ -258,28 +258,27 @@ def random_normal(seed: Any, counter: Any, mean: Any = 0.0, sd: Any = 1.0) -> Va
 
 
 def random_lognormal(seed: Any, counter: Any, mu: Any = 0.0, sigma: Any = 1.0) -> Value:
-    """``exp(mu + sigma * z)`` — aether's ``Generator::lognormal(mu, sigma)``."""
+    """``exp(mu + sigma * z)`` — the log-normal draw."""
     return exp(_normal01(seed, counter) * sigma + mu)
 
 
 def random_exponential(seed: Any, counter: Any, rate: Any = 1.0) -> Value:
     """An exponential draw with ``rate`` (mean ``1/rate``): ``-log(1 - u)
-    / rate``, not aether's own ``-log(u) / rate``, since ``u`` in
+    / rate``, not ``-log(u) / rate``, since ``u`` in
     the open interval ``(0, 1)`` keeps the argument in ``(0, 1)`` so no sample draws ``+inf``."""
     u = _uniform01(seed, counter)
     return log(u * (-1.0) + 1.0) * (-1.0) / rate
 
 
 def random_bernoulli(seed: Any, counter: Any, p: Any = 0.5) -> Value:
-    """A Bernoulli draw as a real ``1.0`` / ``0.0``: ``u < p`` (aether's rule)."""
+    """A Bernoulli draw as a real ``1.0`` / ``0.0``: ``u < p`` (the usual rule)."""
     return select(_uniform01(seed, counter) < p, 1.0, 0.0)
 
 
 def random_uniform_int(seed: Any, counter: Any, lo: Any, hi: Any) -> Value:
     """An integer draw uniform over the closed range ``[lo, hi]``,
     carried as a real value: ``floor(lo + (hi - lo + 1) * u)`` — ``0 < u < 1``
-    strictly, so ``hi`` is reached and never exceeded (aether's
-    ``uniformInt`` convention)."""
+    strictly, so ``hi`` is reached and never exceeded."""
     return floor(_uniform01(seed, counter) * (hi - lo + 1) + lo)
 
 
@@ -288,8 +287,7 @@ def random_multivariate_normal(
 ) -> Value:
     """A correlated normal vector ``mean + L z`` with ``L`` the (lower)
     Cholesky factor of the covariance and ``z`` D independent standard
-    draws on sub-counters ``counter*D + k`` — aether's
-    ``LowerTriangular`` composition, through the ``mv`` op. Like
+    draws on sub-counters ``counter*D + k``, through the ``mv`` op. Like
     :func:`random_poisson1`'s stride 16: two compositions sharing a seed
     and overlapping sub-counter windows would share uniforms."""
     n_dim = int(_ir.type_of(node_of(cholesky)).shape[0])
@@ -549,7 +547,7 @@ def split_index(minor: int) -> tuple:
     baked into the emitted arithmetic, so a traced value there would
     make the split unknowable at trace time. The remainder is spelled
     ``lane - major * minor`` rather than through a modulo op, since
-    HAWK's op set carries none and the identity is exact for a
+    hawk's op set carries none and the identity is exact for a
     non-negative sample index."""
     if not isinstance(minor, int) or isinstance(minor, bool):
         raise HawkError(

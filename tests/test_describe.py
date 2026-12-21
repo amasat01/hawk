@@ -22,8 +22,18 @@ from conftest import sidecar_of
 
 import hawk
 import hawk.math as M
-from hawk import HawkError, Index, Matrix, Mutable, Scalar, Terminated, Vector, runtime
-from hawk import backends
+from hawk import (
+    HawkError,
+    Index,
+    Matrix,
+    Mutable,
+    Scalar,
+    Terminated,
+    Vector,
+    backends,
+    runtime,
+)
+from hawk._place import as_target
 from hawk.artifact import build_bundle, describe
 from hawk.diff import jvp, vjp
 
@@ -178,24 +188,6 @@ def test_describe_refuses_what_build_refuses_by_the_same_words():
         describe([])
 
 
-def test_a_device_and_host_description_lowers_both_steps_each_library_asked_its_writer_record_once(
-    monkeypatch,
-):
-    """Each step of a two-library build lowers with the writer record of the other: the leader's library answers its
-    follower's, the follower's the leader's; a library is asked once however many steps name it."""
-    asked = []
-    writer = backends.Backend.writer
-
-    def counted(backend):
-        asked.append(backend.name)
-        return writer(backend)
-
-    monkeypatch.setattr(backends.Backend, "writer", counted)
-    document = describe([square], targets=("cuda", "host"))["square"]
-    assert sorted(document["targets"]) == ["cuda", "host"]
-    assert sorted(asked) == sorted({backends.serving(t).name for t in ("cuda", "host")})
-
-
 def test_describe_answers_with_every_tool_hidden(tmp_path):
     """A caller that constructs kernels has no toolchain: the lowering takes the machine's stated facts, no compiler is run."""
     code = textwrap.dedent(
@@ -246,7 +238,7 @@ def test_every_slot_states_its_wire_dtype_uniforms_and_lookup_planes_included():
 def test_every_stage_of_a_split_kernel_carries_the_document_of_its_own_unit(
     tmp_path, cache_dir
 ):
-    document = describe([share], targets=("host",))["share"]
+    document = as_target(describe([share], targets=("host",))["share"], "host")
     bundle = build_bundle(
         [share], tmp_path / "out", targets=("host",), cache_dir=cache_dir
     )
@@ -255,7 +247,13 @@ def test_every_stage_of_a_split_kernel_carries_the_document_of_its_own_unit(
     for stage in document["stages"]:
         assert stage["description"]["kernel"] == stage["kernel"]
         # a description cannot contain itself: the nested one states every member of the built one but ``stages``
-        own = {m: v for m, v in built[stage["kernel"]].items() if m != "stages"}
+        seen = as_target(built[stage["kernel"]], "host")
+        own = {m: v for m, v in seen.items() if m not in ("stages", "targets")}
+        # the overlay is applied: what is left of each target's record is what a build adds beside the lowering's own
+        own["targets"] = {
+            t: {k: v for k, v in record.items() if k != "plan"}
+            for t, record in seen["targets"].items()
+        }
         _same_where_both_have(stage["description"], own)
 
 
@@ -354,7 +352,7 @@ def test_a_changed_byte_of_a_published_file_is_refused_by_name_when_the_folder_i
 def test_every_stage_names_an_artifact_of_the_one_bundle_and_states_that_artifacts_document(
     tmp_path, cache_dir
 ):
-    document = describe([share], targets=("host",))["share"]
+    document = as_target(describe([share], targets=("host",))["share"], "host")
     bundle = build_bundle(
         [share], tmp_path / "out", targets=("host",), cache_dir=cache_dir
     )

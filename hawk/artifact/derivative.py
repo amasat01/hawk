@@ -27,8 +27,8 @@ def _split_override(override) -> tuple:
         return override
     raise HawkError(
         f"a derivative mapping value names a primal as a string ({'<name>'!r}) "
-        "or, since HW7a4, a (name, unit_digest) pair for a primal published in "
-        f"a DIFFERENT unit (S21-O2) — got {override!r}"
+        "or a (name, unit_digest) pair for a primal published in "
+        f"a DIFFERENT unit — got {override!r}"
     )
 
 
@@ -58,11 +58,11 @@ def _per_kernel_derivative(kernels, names, derivative) -> list:
     Refuses a mapping key naming no bundle member (a silently-ignored
     typo would ship an untagged kernel), and a resolved primal that is
     neither a bundle member nor accompanied by a ``primal_unit`` digest —
-    HAWK will not guess which other unit "not here" means."""
+    hawk will not guess which other unit "not here" means."""
     if derivative is not None and not isinstance(derivative, Mapping):
         raise HawkError(
-            "build_bundle's derivative= is per-kernel (HW7a3): a mapping "
-            "{kernel_name: primal_name} (or, since HW7a4, {kernel_name: "
+            "build_bundle's derivative= is per-kernel: a mapping "
+            "{kernel_name: primal_name} (or {kernel_name: "
             "(primal_name, primal_unit_digest)}), or None for a bundle with "
             f"no derivative back-references — got {type(derivative).__name__}"
         )
@@ -85,7 +85,7 @@ def _per_kernel_derivative(kernels, names, derivative) -> list:
             raise HawkError(
                 f"derivative names a primal for {n!r}, but {n!r} carries no "
                 "recorded direction — it was not built by hawk.diff.vjp/jvp, "
-                "so HAWK has no kind/wrt to stamp for it even with a primal "
+                "so hawk has no kind/wrt to stamp for it even with a primal "
                 "name in hand"
             )
         primal_name = override_name if override_name is not None else auto.primal
@@ -103,8 +103,7 @@ def _per_kernel_derivative(kernels, names, derivative) -> list:
                 raise HawkError(
                     f"{n!r}'s derivative names primal {primal_name!r}, which is "
                     f"not a member of this bundle; built are {names}, and no "
-                    "primal_unit names the unit it lives in either ("
-                    "S21-O2, HW7a4): a cross-unit primal must be named by "
+                    "primal_unit names the unit it lives in either: a cross-unit primal must be named by "
                     f"digest — pass derivative={{{n!r}: ({primal_name!r}, "
                     "<unit digest>)}}, or tag hawk.diff.vjp/jvp's primal_unit= "
                     "when the primal was already published"

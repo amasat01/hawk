@@ -369,7 +369,7 @@ class _LoopBuilder:
         if not self.names:
             raise HawkError(
                 f"{self.where}: this `for` assigns no name that is bound before it "
-                "and commits no sink, so it computes nothing observable. A HAWK "
+                "and commits no sink, so it computes nothing observable. A hawk "
                 "loop's whole output is its carried values: bind the "
                 "accumulator before the loop"
             )
@@ -643,7 +643,7 @@ def open_loop(
 def set_component(vector: Any, index: Any, value: Any, name: str) -> Any:
     """``v[k] = e`` — one component of a rank>=1 value replaced.
 
-    A HAWK value is IMMUTABLE, so this becomes a REBINDING:
+    A hawk value is IMMUTABLE, so this becomes a REBINDING:
     ``v = __hawk_setitem__(v, k, e, "v")``. That makes ``v`` an ordinary name,
     so a ``for`` whose body writes its components carries it like a scalar
     accumulator.
@@ -664,7 +664,7 @@ def set_component(vector: Any, index: Any, value: Any, name: str) -> Any:
             f"{name!r}[key] indexes a component; a store by key is "
             f"hawk.scatter({name})[key] += t. {name!r} is a rank-0 value typed "
             f"{_ir.type_of(node)!r}, so it has no components to write; `v[k] = …` writes "
-            "one component of a rank>=1 value (a Vector, a matrix row is not a HAWK form)"
+            "one component of a rank>=1 value (a Vector, a matrix row is not a hawk form)"
         )
     keys = index if isinstance(index, tuple) else (index,)
     shape = _ir.type_of(node).shape
@@ -993,7 +993,7 @@ _I32 = _ir.TensorType((), "i32")
 def _as_switch(value: Value, shared: bool = False) -> Value:
     """An ``if``/``elif``/``else`` chain as a ``switch`` dispatch, when its ``select``
     would run an arm's costly work on every path: the value is a vector or matrix
-    (``aether::select`` evaluates every arm), one of several names the same ``if`` merges
+    (a select evaluates every arm), one of several names the same ``if`` merges
     (``shared``: their arms read the same work, so a ``?:`` names it ahead and runs it in every
     lane), or an arm's own transcendental, division, loop or dispatch is read twice in it. A lone
     rank-0 chain whose costly work inlines into the ``?:`` is lazy already and stays a ``select``.
@@ -1623,7 +1623,7 @@ def _validate(
             raise _err(
                 st,
                 filename,
-                "a `break` is a HAWK form only as `if cond: break` or "
+                "a `break` is a hawk form only as `if cond: break` or "
                 "`if cond: <assignments>; break` — an `if` with no `else` "
                 "whose body is plain assignments and ends in the `break` — "
                 "written as a TOP-LEVEL statement of a `for` body (not "
@@ -1633,7 +1633,7 @@ def _validate(
             raise _err(
                 st,
                 filename,
-                "`continue` is not a HAWK body form — guard the rest of "
+                "`continue` is not a hawk body form — guard the rest of "
                 "the iteration with an `if` instead",
             )
         if isinstance(st, ast.While):
@@ -1701,7 +1701,7 @@ def _validate(
             _validate(st.orelse, filename, sinks, True, in_loop)
         elif isinstance(st, ast.For):
             if st.orelse:
-                raise _err(st, filename, "a `for ... else` clause is not a HAWK form")
+                raise _err(st, filename, "a `for ... else` clause is not a hawk form")
             _check_range(st, filename)
             exits = [x for x in st.body if _is_exit(x)]
             if len(exits) > 1:
@@ -1729,7 +1729,7 @@ def _not_a_form(st: ast.stmt, filename: str) -> HawkError:
     return _err(
         st,
         filename,
-        f"`{type(st).__name__}` is not a HAWK body form; the surface is assignment, "
+        f"`{type(st).__name__}` is not a hawk body form; the surface is assignment, "
         "expression, if/elif/else and a bounded `for` (default-deny)",
     )
 
@@ -2351,20 +2351,20 @@ def _check_expr(expr: ast.expr, filename: str) -> None:
             advice = (
                 _COMPREHENSION_ADVICE if isinstance(n, _COMPREHENSION_NODES) else ""
             )
-            raise _err(n, filename, f"{banned} is not a HAWK body form{advice}")
+            raise _err(n, filename, f"{banned} is not a hawk body form{advice}")
         if isinstance(n, ast.Compare):
             if len(n.ops) != 1:
                 raise _err(
                     n,
                     filename,
-                    "a chained comparison is not a HAWK body form; `x >= 0 & x <= 3` parses as the chain "
+                    "a chained comparison is not a hawk body form; `x >= 0 & x <= 3` parses as the chain "
                     "`x >= (0 & x) <= 3`, so parenthesise each comparison around & and |: `(x >= 0) & (x <= 3)`",
                 )
             if isinstance(n.ops[0], (ast.Is, ast.IsNot, ast.In, ast.NotIn)):
                 raise _err(
                     n,
                     filename,
-                    "identity / membership (`is`, `in`) is not a HAWK body form",
+                    "identity / membership (`is`, `in`) is not a hawk body form",
                 )
         if isinstance(n, ast.Name) and n.id.startswith(PREFIX):
             raise _err(n, filename, f"the name prefix {PREFIX!r} is reserved")
@@ -2410,7 +2410,7 @@ def _check_targets(st: ast.stmt, filename: str) -> None:
             continue
         for n in _stored(t):
             if isinstance(n, ast.Attribute):
-                raise _err(n, filename, "an attribute store is not a HAWK body form")
+                raise _err(n, filename, "an attribute store is not a hawk body form")
             if isinstance(n, ast.Name) and n.id.startswith(PREFIX):
                 raise _err(n, filename, f"the name prefix {PREFIX!r} is reserved")
 
@@ -2468,7 +2468,7 @@ def _check_no_prior_attr(
     stmts: list[ast.stmt], filename: str, own_column: frozenset[str]
 ) -> None:
     """A literal ``x.prior`` on a Mutable/Terminated/WideOut own-column name
-    is no longer a HAWK form — the plane's bare name is an ordinary local,
+    is no longer a hawk form — the plane's bare name is an ordinary local,
     and a read before its first store is the launch-start value
     automatically. Scans the AUTHOR's own, un-rewritten source; ``.prior``
     on any OTHER name (a by-key plane, which has no own-column form
@@ -2485,7 +2485,7 @@ def _check_no_prior_attr(
                 raise _err(
                     n,
                     filename,
-                    "`.prior` is no longer a HAWK form — "
+                    "`.prior` is no longer a hawk form — "
                     f"{own_column_rewrite_advice(n.value.id)}",
                 )
 
@@ -2570,7 +2570,7 @@ def _rewrite_mutable_stores(
                     node,
                     filename,
                     f"kernel {kernel!r}: `{name}[...] = …` is no longer a "
-                    f"HAWK form — {own_column_rewrite_advice(name)}",
+                    f"hawk form — {own_column_rewrite_advice(name)}",
                 )
             if name in finishes:
                 raise _err(
@@ -2619,7 +2619,7 @@ def _rewrite_mutable_stores(
                     node,
                     filename,
                     f"kernel {kernel!r}: `{name}[...] = …` is no longer a "
-                    f"HAWK form — {own_column_rewrite_advice(name)}",
+                    f"hawk form — {own_column_rewrite_advice(name)}",
                 )
             if name in finishes:
                 raise _err(

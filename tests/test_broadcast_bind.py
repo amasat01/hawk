@@ -661,3 +661,27 @@ def test_a_deployed_plan_rebind_keeps_the_pattern_and_takes_any_shape_of_it(
         HawkError, match=r"varying along \[a, c\].*rebound the exact sample shape"
     ):
         bound.rebind(x=rng.random(LANE))
+
+
+def test_a_deployed_plan_classifies_a_shape_of_call_once(run_cache, rng, monkeypatch):
+    """The pattern of a call is a fact of its shapes: a second call of the same shapes reads the pattern the plan holds and
+    asks no plane its kept axes; a call of another shape is classified. Values against NumPy's broadcast."""
+    plan = hawk.deploy(affine)
+    asked = []
+    kept_axes = B.kept_axes
+
+    def counted(*args, **kwargs):
+        asked.append(args[0])
+        return kept_axes(*args, **kwargs)
+
+    monkeypatch.setattr(B, "kept_axes", counted)
+    x = rng.random((A, 1, NC))
+    np.testing.assert_array_equal(plan(x=x, a=A), 2.0 * _full(x) + 1.0)
+    assert asked != []
+    asked.clear()
+    x = rng.random((A, 1, NC))
+    np.testing.assert_array_equal(plan(x=x, a=A), 2.0 * _full(x) + 1.0)
+    assert asked == []
+    x = rng.random((1, NB, NC))
+    np.testing.assert_array_equal(plan(x=x, a=A), 2.0 * _full(x) + 1.0)
+    assert asked != []

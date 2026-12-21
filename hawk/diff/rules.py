@@ -130,7 +130,7 @@ def rule_for(kind: str, rank: int) -> DiffRule:
     if kind in _ir.rule_kinds("bin_vjp"):
         return _binary(kind)
     raise HawkError(
-        f"no derivative rule for node kind {kind!r} (rank {rank}): HAWK's rule table is "
+        f"no derivative rule for node kind {kind!r} (rank {rank}): hawk's rule table is "
         "closed-world, a kind with no derivative is registered with an explicit zero rule, never "
         "omitted, so this is a genuinely undifferentiable node, not a silent zero"
     )

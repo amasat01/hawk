@@ -14,7 +14,7 @@ import os
 from dataclasses import dataclass, fields, replace
 from types import MappingProxyType
 
-from .errors import HawkError
+from .errors import HawkError, SettingError
 
 
 @dataclass(frozen=True)
@@ -47,24 +47,20 @@ class Settings:
 FORMS = ("auto", "static", "rolled")
 
 #: The forms a build may ask of per-lane linear algebra (``linalg_form``): ``auto`` picks by size
-#: (one thread per matrix up to the wing's ``linalg.max_dim``, a team above it), ``thread`` keeps
+#: (one thread per matrix up to the target's ``linalg.max_dim``, a team above it), ``thread`` keeps
 #: every matrix in one lane (refused above that size, by name) and ``team`` runs every
 #: factorisation as a team stage whatever its size.
 LINALG_FORMS = ("auto", "thread", "team")
 
 #: The forms a build may ask of a per-lane value wider than a thread's registers (``wide_form``):
-#: ``auto`` places each such value where the card keeps it (the library), ``thread``
+#: ``auto`` places each such value where the backend's facts keep it (the library), ``thread``
 #: keeps every value in the lane's own registers and local memory (the text before the pass),
 #: and ``team`` is a warp per lane (the library), for the kernels it has a rule for; the others build as ``auto``.
 WIDE_FORMS = ("auto", "thread", "team")
 
-#: How a dense contraction is run is the device card's choice per scalar type; no build setting states it.
-CONTRACTION_REFUSAL = ("contraction is not a build setting: the device card of the backend chooses, per scalar type and architecture, "
+#: How a dense contraction is run is chosen by the backend's facts per scalar type; no build setting states it.
+CONTRACTION_REFUSAL = ("contraction is not a build setting: the backend's facts choose, per scalar type and architecture, "
                        "whether a dense contraction runs as the kernel's own loop or as a matrix product")
-
-
-class SettingError(HawkError, ValueError):
-    """A build setting outside its allowed values: a :class:`~hawk.HawkError` and a ``ValueError`` (both are caught)."""
 
 
 #: setting name -> its allowed values: the ONE table every validation of a form set reads.

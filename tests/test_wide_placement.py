@@ -14,6 +14,7 @@ Run as a script, this file is the wide gate (``make gate-wide``): it builds and 
 import json
 import os
 import pathlib
+import re
 import subprocess
 import sys
 import tempfile
@@ -26,11 +27,11 @@ import pytest
 from conftest import cuda_target, refuse_device_row, sidecar_of
 
 import hawk
-from hawk import HawkError, Mutable, Scalar, Table, Vector
+from hawk import HawkError, Mutable, Scalar, Table, Vector, _ir
+from hawk._place import as_target
 from hawk.artifact import build_bundle
 from hawk.build_settings import BuildSettings
 from hawk.ext import IndexSet, Kind
-from hawk import _ir
 
 TARGETS_BOTH = ("cuda", "host")
 
@@ -251,6 +252,44 @@ def test_the_device_text_writes_the_plane_in_a_loop_and_reads_it_back_by_the_rol
         "hawk_abi::tiled<Real, 512>" in text and "aether::rt::sum(win_hwd0_i)" in text
     )
     assert "Item<Real, 512>" not in text and "AETHER_NO_UNROLL()" in text
+
+
+#: a device entry's signature: its name and its parameter list
+_DEVICE_ENTRY = re.compile(r"__global__\s+void\s+(\w+)\s*\(([^)]*)\)")
+#: a parameter of a device entry that is a slot: ``p_<role>_<slot name>``
+_SLOT_PARAMETER = re.compile(r"\bp_[a-z]+_(\w+)$")
+
+
+def _entry_slots(text: str) -> list:
+    """The slot names of the parameters of the one device entry of ``text``, in their order."""
+    entries = _DEVICE_ENTRY.findall(text)
+    assert len(entries) == 1, [name for name, _ in entries]
+    parameters = [p.strip() for p in entries[0][1].split(",")]
+    return [m.group(1) for p in parameters if (m := _SLOT_PARAMETER.search(p))]
+
+
+@pytest.mark.parametrize(
+    "targets", [("cuda",), TARGETS_BOTH], ids=["device", "beside-a-host"]
+)
+@pytest.mark.parametrize("entry", sorted(W.CORPUS))
+def test_the_device_entry_takes_one_parameter_per_slot_in_the_order_the_description_states(
+    entry, targets
+):
+    """Oracle: the ``arg_spec`` of the unit as the device sees it, which the runtime binds slot by slot, and the description's
+    ``door_made``, the slots the door makes and binds itself; a text that drops or reorders a parameter would read the wrong
+    plane."""
+    from hawk.artifact import emit_source
+
+    corpus = W.CORPUS[entry]
+    kind = {} if corpus.kind is None else {"kind": corpus.kind}
+    unit = emit_source(
+        corpus.kernel, targets=targets, options=W.arch_options(_a1_arch()), **kind
+    )
+    stated = [name for _role, name in as_target(unit.description, "cuda")["arg_spec"]]
+    door_made = unit.description.get("door_made", [])
+    taken = _entry_slots(unit.sources["cuda"].text)
+    assert sorted(set(taken) - set(stated)) == sorted(door_made)
+    assert [name for name in taken if name not in door_made] == stated
 
 
 def _device_text_beside_a_host(entry, mode):

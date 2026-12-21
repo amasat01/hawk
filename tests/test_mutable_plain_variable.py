@@ -144,21 +144,21 @@ def test_a_derivative_refuses_a_launch_start_read_naming_the_plane(transform):
 # the old spellings raise with the rewrite, naming the line.
 # --------------------------------------------------------------------------- #
 def test_an_old_style_prior_read_refuses_with_the_rewrite():
-    with pytest.raises(HawkError, match=r"`\.prior` is no longer a HAWK form"):
+    with pytest.raises(HawkError, match=r"`\.prior` is no longer a hawk form"):
         @kernel(steps=1)
         def bad(dt: Param, x: Mutable[Scalar]):
             x = x.prior + dt  # noqa: F821 - the refused spelling itself
 
 
 def test_an_old_style_subscript_store_refuses_with_the_rewrite():
-    with pytest.raises(HawkError, match=r"`x\[\.\.\.\] = …` is no longer a HAWK form"):
+    with pytest.raises(HawkError, match=r"`x\[\.\.\.\] = …` is no longer a hawk form"):
         @kernel(steps=1)
         def bad(dt: Param, x: Mutable[Scalar]):
             x[...] = x + dt
 
 
 def test_an_old_style_terminated_store_refuses_with_the_rewrite():
-    with pytest.raises(HawkError, match=r"`terminated\[\.\.\.\] = …` is no longer a HAWK form"):
+    with pytest.raises(HawkError, match=r"`terminated\[\.\.\.\] = …` is no longer a hawk form"):
         @kernel(steps=1)
         def bad(t: Scalar, terminated: Terminated):
             terminated[...] = t > 1.0

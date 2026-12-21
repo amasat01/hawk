@@ -26,6 +26,7 @@ from typing import NoReturn
 from .. import _ir
 from .. import options as _options_mod
 from .. import backends
+from .._place import as_target
 from ..build_settings import (
     BuildSettings,
     check as _check_settings,
@@ -401,7 +402,6 @@ class _Job:
     ids: tuple
     plan: dict
     machines: dict
-    writers: dict
     bases: list
     cfg: object
     root: Path
@@ -422,17 +422,6 @@ def _machines(targets, options, opt_level: str, root: Path) -> dict:
             }
         )
         for t in targets
-    }
-
-
-def writers_of(plan: dict, found: dict) -> dict:
-    """``{target id: the writer record its library answers, as text}`` of every step of ``plan`` some other step names as a
-    companion or leader, each library asked once; ``found`` is ``{backend name: its backend}``. A build of one step asks none."""
-    named = {t for step in plan["steps"] for t in step["companions"]}
-    return {
-        step["target"]: found[step["backend"]].writer()
-        for step in plan["steps"]
-        if step["target"] in named
     }
 
 
@@ -535,10 +524,7 @@ def _job(
         derivatives=derivatives,
         build=build,
     )
-    writers = writers_of(plan, backends.found())
-    return _Job(
-        kernels, names, kinds, targets, plan, machines, writers, bases, cfg, root
-    )
+    return _Job(kernels, names, kinds, targets, plan, machines, bases, cfg, root)
 
 
 def _lower(job: _Job, request: dict, dump: str) -> dict:
@@ -546,7 +532,7 @@ def _lower(job: _Job, request: dict, dump: str) -> dict:
     handed on, unread, to every step that follows it; the linking backend merges the answers by the plan."""
     answers, peer = [], None
     for step in job.plan["steps"]:
-        mine = _request.for_step(request, step, job.machines, job.writers, peer)
+        mine = _request.for_step(request, step, job.machines, peer)
         answer = backends.found()[step["backend"]].lower(mine, dump, "")
         if step["follows"] is None:
             peer = answer.get("peer")
@@ -588,9 +574,7 @@ def build_inputs(job: _Job) -> dict:
         for s in job.plan["steps"]
     ]
     requests = [
-        json.dumps(
-            _request.for_step(request, step, job.machines, job.writers), sort_keys=True
-        )
+        json.dumps(_request.for_step(request, step, job.machines), sort_keys=True)
         for request, _dump in job.bases
         for step in job.plan["steps"]
     ]
@@ -986,12 +970,16 @@ def _one_unit(name: str, answer: dict, does: str) -> dict:
 
 
 def _worked_by_a_team(unit: dict) -> bool:
-    """Whether the backend states a team for ``unit``: in a stage's record (a stage worked by a team per sample), or in the
-    record of a target whose library writes the unit in a form of its own (a warp per lane)."""
-    stages = unit["meta"]["stages"]
-    targets = unit["description"]["targets"].values()
-    return any(stage.get("team") is not None for stage in stages) or any(
-        target.get("team") is not None for target in targets
+    """Whether the backend states a team for ``unit`` on any target: in a stage of the target's own stage list (a stage worked
+    by a team per sample), or in the target's record (a library that writes the unit in a form of its own: a warp per lane)."""
+    description = unit["description"]
+    return any(
+        record.get("team") is not None
+        or any(
+            stage.get("team") is not None
+            for stage in as_target(description, target).get("stages") or ()
+        )
+        for target, record in description["targets"].items()
     )
 
 

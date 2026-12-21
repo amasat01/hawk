@@ -10,7 +10,7 @@ launch runs sample ``t`` on lane ``t``; the seams below change which sample a la
 Each seam is a declaration consumed by the walk and the emitter, never a
 post-hoc edit of generated text. This module lands two seams:
 
-* **Sink policy** — how an accumulate sink commits. Built: ``plain``,
+* **Sink contract** — how an accumulate sink commits. Built: ``plain``,
   ``atomic`` and ``compensated`` (Neumaier, correction committed to a
   companion plane the declaration names). A scattered accumulate commits
   through the target's atomic add under ``plain``/``atomic`` alike
@@ -18,7 +18,7 @@ post-hoc edit of generated text. This module lands two seams:
   use under any parallel launch; ``atomic`` just names that commit
   explicitly. An own-column write is a store under ``plain``/``atomic``,
   but an accumulate into the plane's prior value under ``compensated``
-  (see :func:`compensated` for the host-side zeroing contract). ``banded``
+  (see :func:`compensated` for the host-side zeroing contract). ``emulated``
   is a named, unbuilt slot that refuses with its own message.
 * **Guard policy** — which mask gates the sample, and whether one is
   present at all. A set mask skips the sample's whole body. The default
@@ -50,10 +50,10 @@ from typing import Any
 
 from .. import _ir
 from ..errors import HawkError
-from ..retired import refuse_retired
+from ..retired import RETIRED_EXT_NAMES, refuse_retired
 
 __all__ = ["Guard", "IndexSet", "Kind", "Output", "PLAIN", "ATOMIC", "DEFAULT_GUARD",
-           "PlaneType", "sink_policy", "compensated", "operation", "operands"]
+           "PlaneType", "sink_contract", "compensated", "operation", "operands"]
 
 #: The type of a plane or a traced value: ``PlaneType(shape, dtype, tag=None)``, read as ``.shape``, ``.dtype`` and
 #: ``.tag`` (``None`` for a plain number, the tag a quaternion or an index declares otherwise). It is the type
@@ -105,7 +105,7 @@ def operands(value: Any) -> tuple:
 
 
 @dataclass(frozen=True)
-class SinkPolicy:
+class SinkContract:
     """How a sink commits, plus the accumulate target's companion role.
     ``id`` is the declared vocabulary value; ``compensation`` names the
     zeroed ``plane_out`` slot a ``compensated`` commit writes its correction to."""
@@ -117,20 +117,17 @@ class SinkPolicy:
 #: The default. An own-column accumulate is a store; a scattered one
 #: commits through the target's atomic add (``hawk_abi::accum_add``, see
 #: the module docstring).
-PLAIN = SinkPolicy("plain")
+PLAIN = SinkContract("plain")
 #: The scattered commit ``plain`` already makes, named out loud.
-ATOMIC = SinkPolicy("atomic")
+ATOMIC = SinkContract("atomic")
 
-SINK_POLICIES = {"plain": PLAIN, "atomic": ATOMIC}
+SINK_CONTRACTS = {"plain": PLAIN, "atomic": ATOMIC}
 
 #: The seam's NAMED unbuilt slot (the shape, applied to).
-_UNBUILT_SINKS = {
-    "banded": ("emulated double precision",
-               "aether/banded/ (Band / BandCell8) and aether/accum/AccumPlane.h"),
-}
+_UNBUILT_SINKS = {"emulated": "emulated double precision"}
 
 
-def compensated(into: str) -> SinkPolicy:
+def compensated(into: str) -> SinkContract:
     """A Neumaier-compensated accumulate whose correction lands in ``into``.
     The total is always ``target + into``, but what's committed depends
     on the kernel's output: a scattered write commits through the
@@ -147,26 +144,34 @@ def compensated(into: str) -> SinkPolicy:
             "accum plane its correction term is committed to; declare it beside "
             "the target"
         )
-    return SinkPolicy("compensated", into)
+    return SinkContract("compensated", into)
 
 
-def sink_policy(name: str, **kw) -> SinkPolicy:
-    """Resolve an value by name. ``banded`` names what builds it."""
+def sink_contract(name: str, **kw) -> SinkContract:
+    """Resolve a sink contract by name. ``emulated`` is reserved and not built; ``banded``, its earlier spelling, is refused by name."""
     if name == "compensated":
         return compensated(kw.get("into", ""))
-    if name in SINK_POLICIES:
-        return SINK_POLICIES[name]
+    if name in SINK_CONTRACTS:
+        return SINK_CONTRACTS[name]
+    if name == "banded":
+        refuse_retired("sink banded")
     if name in _UNBUILT_SINKS:
-        description, why = _UNBUILT_SINKS[name]
         raise HawkError(
-            f"sink policy {name!r} is a reserved sink policy name and is not built "
-            f"yet ({description}); it will live in {why}. "
-            f"Built policies are {('plain', 'atomic', 'compensated')}"
+            f"sink contract {name!r} is a reserved sink contract name and is not built "
+            f"yet ({_UNBUILT_SINKS[name]}). "
+            f"Built contracts are {('plain', 'atomic', 'compensated')}"
         )
     raise HawkError(
-        f"unknown sink policy {name!r}; the known policies are "
-        f"{tuple(SINK_POLICIES) + ('compensated',) + tuple(_UNBUILT_SINKS)}"
+        f"unknown sink contract {name!r}; the known contracts are "
+        f"{tuple(SINK_CONTRACTS) + ('compensated',) + tuple(_UNBUILT_SINKS)}"
     )
+
+
+def __getattr__(name: str):
+    """Refuse, by name, an earlier spelling of an ``ext`` name; any other missing name is an ``AttributeError``."""
+    if name in RETIRED_EXT_NAMES:
+        refuse_retired(f"ext.{name}")
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 @dataclass(frozen=True)
@@ -392,7 +397,7 @@ class Kind:
     slug: str
     vocabulary: Mapping[str, Any] | tuple = field(default_factory=dict)
     output: Output = field(default_factory=Output.named)
-    sink: SinkPolicy = PLAIN
+    sink: SinkContract = PLAIN
     guard: Guard = DEFAULT_GUARD
     quantities: Sequence[object] = field(default=())
     compile_hook: Callable | None = None
@@ -401,7 +406,7 @@ class Kind:
     lanes: Any = field(default=None, repr=False, compare=False)
 
     def __repr__(self) -> str:
-        # the dataclass spelling for every kind without a lane set, so a kind's
+        # the dataclass spelling for every kind without an index set, so a kind's
         # repr (part of a unit's key) is unchanged for every existing kernel
         shown = [f for f in fields(self) if f.name != "lanes" and (f.name != "samples" or self.samples is not None)]
         return (f"{type(self).__name__}("

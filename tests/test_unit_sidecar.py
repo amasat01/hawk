@@ -12,6 +12,7 @@ from __future__ import annotations
 import pytest
 
 import hawk
+from hawk._place import as_target
 from hawk import Grid, Mutable, Param, Scalar, Terminated, Vector, kernel
 from _unit_sidecar import lowered, sidecar_of_kernel
 from hawk.ext import Guard, Kind
@@ -540,8 +541,11 @@ def _kept(document: dict) -> dict:
 
 
 def written_by_the_library(target_kernel, unit_name, kind=None):
-    """The description of unit unit_name of the kernel's answer, on the members record.md 3.5 keeps."""
-    return _kept(sidecar_of_kernel(target_kernel, unit_name, kind=kind))
+    """The description of unit unit_name of the kernel's answer as the host target runs it, on the members record.md 3.5
+    keeps."""
+    return _kept(
+        as_target(sidecar_of_kernel(target_kernel, unit_name, kind=kind), "host")
+    )
 
 
 def test_a_plain_unit():

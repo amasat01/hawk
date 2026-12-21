@@ -26,7 +26,7 @@ schedule rather than the seam.
 
 This test previously failed via four plants, one per observation:
 
-* ``compensated(into)`` degraded to ``SinkPolicy("plain", into)`` --
+* ``compensated(into)`` degraded to ``SinkContract("plain", into)`` --
   ``AssertionError: the seam changed no emitted text -- it is decorative``;
 * the Neumaier correction replaced by ``0.0 * hawk_prev0`` (artifact still
   different, arithmetic gutted) -- ``AssertionError: the compensated commit must
@@ -88,7 +88,7 @@ def _cancelling():
 # --------------------------------------------------------------------------- #
 # -- the compensated-accum kind.
 # --------------------------------------------------------------------------- #
-def test_sink_policy_produces_a_different_artifact_from_the_default(built):
+def test_sink_contract_produces_a_different_artifact_from_the_default(built):
     """Re-owned: the compensated commit used to hoist a Neumaier,
     abs-branching correction (``hawk_sum0``, ``aether::math::abs``) into the
     KERNEL BODY, ending in a plain, non-atomic store -- a race under any
@@ -100,7 +100,7 @@ def test_sink_policy_produces_a_different_artifact_from_the_default(built):
     the body to the prelude, and the algorithm word changed with them."""
     plain = (built["scatter_c_plain"].place / "scatter_c.cpp").read_text()
     comp = (built["scatter_c_comp"].place / "scatter_c.cpp").read_text()
-    assert plain != comp, "the sink policy changed no emitted text -- it is decorative"
+    assert plain != comp, "the sink contract changed no emitted text -- it is decorative"
     assert "hawk_abi::accum_add(" in plain and "+=" not in plain
     assert "accum_add_compensated" not in plain and "twoSumErr_" not in plain, (
         "a PLAIN unit's prelude must stay byte-identical: it must carry "
@@ -114,7 +114,7 @@ def test_sink_policy_produces_a_different_artifact_from_the_default(built):
         "atomic on both lanes:\n" + comp)
 
 
-def test_sink_policy_the_default_answer_is_wrong_for_the_compensated_kind(built):
+def test_sink_contract_the_default_answer_is_wrong_for_the_compensated_kind(built):
     x, lane = _cancelling()
     exact = float(N - 2)
 
@@ -134,24 +134,24 @@ def test_sink_policy_the_default_answer_is_wrong_for_the_compensated_kind(built)
     )
 
 
-def test_sink_policy_names_a_slot_it_does_not_build():
+def test_sink_contract_names_a_slot_it_does_not_build():
     """A seam value is never silently absent from the vocabulary: ``atomic``
-    and ``banded`` name who builds them and who asks for them."""
+    and ``emulated`` name who builds them and who asks for them."""
     import pytest
 
-    from hawk.ext import sink_policy
+    from hawk.ext import sink_contract
     from hawk import HawkError
 
-    for name in ("banded",):
+    for name in ("emulated",):
         with pytest.raises(HawkError) as excinfo:
-            sink_policy(name)
-        assert "not built" in str(excinfo.value) and "reserved sink policy" in str(excinfo.value)
+            sink_contract(name)
+        assert "not built" in str(excinfo.value) and "reserved sink contract" in str(excinfo.value)
 
 
 
 
 @pytest.mark.gpu
-def test_sink_policy_a_multi_writer_scatter_commits_every_term_on_the_device(built):
+def test_sink_contract_a_multi_writer_scatter_commits_every_term_on_the_device(built):
     """A plain ``+=`` on an ``aether::View`` loses updates under concurrency.
     65536 samples scatter ``1.0`` onto 8 lanes, so every
     lane's exact total is 8192 and a lost update shows as an integer short."""
@@ -169,7 +169,7 @@ def test_sink_policy_a_multi_writer_scatter_commits_every_term_on_the_device(bui
 
 
 @pytest.mark.gpu
-def test_sink_policy_a_multi_writer_scatter_commits_every_term_on_the_device_compensated(built):
+def test_sink_contract_a_multi_writer_scatter_commits_every_term_on_the_device_compensated(built):
     """The compensated device row, mirroring the plain/atomic one above: the
     ``compensated`` branch of ``_commit_scattered`` must not end in a plain,
     non-atomic read-modify-write (a const-aliased read of the target, a
@@ -287,7 +287,7 @@ def test_guard_names_reads_both_spellings():
 
 
 # --------------------------------------------------------------------------- #
-# -- the own-column compensated sink. Same mechanism as the `compensated` sink policy,
+# -- the own-column compensated sink. Same mechanism as the `compensated` sink contract,
 # -- reshaped: a Mutable target
 # -- accumulates into the host's PRIOR value instead of storing, and the
 # -- companion is synthesised by the KIND rather than declared by the author.

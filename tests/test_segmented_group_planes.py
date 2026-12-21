@@ -13,7 +13,7 @@ import numpy as np
 import pytest
 
 import hawk
-from hawk import runtime
+from hawk import backends, runtime
 from hawk.artifact import build_bundle
 
 
@@ -26,9 +26,14 @@ def test_the_source_unit_of_a_staged_group_branch_names_the_other_branches_in_it
 
     monkeypatch.setattr(runtime, "_load_unit", load_unit)
     branch = object.__new__(runtime.LoadedKernel)     # the loader's own state, with no built artifact behind it
-    branch.path, branch.sidecar, branch._units = Path("branch.so"), {"kernel": "branch"}, {}
-    branch._members, branch._stages, branch._source = [{"kernel": "other"}], [], {"name": "source", "digest": ""}
-    branch.unit_on("door")
+    seen = {"kernel": "branch", "targets": {"host": {}}, "source": {"name": "source", "digest": ""}}
+    branch.path, branch.sidecar, branch._units = Path("branch.so"), seen, {}
+    branch._views, branch._stages_by_target = {"host": seen}, {"host": []}
+    branch._members = [{"kernel": "other", "targets": {"host": {}}}]
+    class HostDoor:  # a door of the host backend, held by the loader as a key
+        backend = backends.serving("host").name
+
+    branch.unit_on(HostDoor())
     assert loads[-1] == ("source", ["branch", "other"])
 
 

@@ -37,6 +37,7 @@ from hawk import _ir
 from hawk.artifact import build_bundle, describe
 from hawk.diff import jvp, vjp
 from hawk.ext import IndexSet, Kind, Output
+from hawk._place import as_target
 from conftest import sidecar_of
 
 PER_SAMPLE = Kind("per_sample", output=Output.named("v", broadcast=("v",)))
@@ -211,8 +212,8 @@ def test_the_role_is_the_two_stage_form_the_idiom_gives(tmp_path, cache_dir):
     def idiom(x: Scalar, v: Mutable[Scalar]):
         v = 0.0 * v + hawk.sum(x)
 
-    role_card = describe([role], targets=("host",))["role"]
-    idiom_card = describe([idiom], targets=("host",))["idiom"]
+    role_card = as_target(describe([role], targets=("host",))["role"], "host")
+    idiom_card = as_target(describe([idiom], targets=("host",))["idiom"], "host")
     assert role_card["cells"] == idiom_card["cells"]
     assert [s["kernel"].replace("role", "k") for s in role_card["stages"]] == [
         s["kernel"].replace("idiom", "k") for s in idiom_card["stages"]

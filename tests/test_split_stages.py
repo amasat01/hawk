@@ -22,15 +22,16 @@ import math
 
 import numpy as np
 import pytest
+from _oracle import sidecar_at
+from conftest import assert_within, sidecar_of, sum_bound
+from test_plan_verbs import _counting_compiler
 
 import hawk
 import hawk.diff
 import hawk.math
 from hawk import HawkError, Kernel, Mutable, Param, Scalar, Vector, kernel, runtime
-from conftest import assert_within, sidecar_of, sum_bound
+from hawk._place import as_target
 from hawk.artifact import build, build_bundle
-from _oracle import sidecar_at
-from test_plan_verbs import _counting_compiler
 
 SIZES = (1, 31, 33, 1000, 65536)
 RUN = 4096
@@ -132,7 +133,7 @@ def _tol(mode):
 
 def test_a_read_reduction_is_two_stages(tmp_path, cache_dir):
     bundle = _bundle([share], tmp_path, "float64", cache_dir)
-    found = sidecar_of(bundle, "share")["stages"]
+    found = as_target(sidecar_of(bundle, "share"), "host")["stages"]
     assert [(st["cells_in"], st["cells_out"]) for st in found] == [
         ([], ["cut0"]),
         (["cut0"], []),
@@ -192,9 +193,9 @@ def test_two_stages_through_hawk_run_are_bitwise_the_planned_stages_and_the_roun
 @pytest.mark.parametrize("n", (1, 33, 1000))
 def test_a_stored_and_read_vector_sum_reuses_its_cell(tmp_path, cache_dir, n):
     bundle = _bundle([stored_vec], tmp_path, "float64", cache_dir)
-    found = sidecar_of(bundle, "stored_vec")["stages"]
+    found = as_target(sidecar_of(bundle, "stored_vec"), "host")["stages"]
     assert [c for st in found for c in st["cells_out"]] == ["tot"]
-    side = sidecar_at(bundle.directory, "stored_vec")
+    side = as_target(sidecar_at(bundle.directory, "stored_vec"), "host")
     assert set(side["cells"]) == {"tot"}
     x = _x(n, "float64")
     tot, z = np.zeros(3), np.full((3, n), np.nan)
@@ -231,7 +232,7 @@ def test_a_stored_and_read_vector_sum_is_bitwise_the_team_run_and_the_rounded_va
 @pytest.mark.parametrize("n", (1000, 65536))
 def test_a_three_cut_chain_is_three_stages_and_matches_numpy(built, n):
     bundles, mode = built
-    sidecar = sidecar_at(bundles["standard"].directory, "standard")
+    sidecar = as_target(sidecar_at(bundles["standard"].directory, "standard"), "host")
     assert [s["kernel"] for s in sidecar["stages"]] == [
         "standard",
         "standard_2",
@@ -267,7 +268,7 @@ def test_a_store_waits_for_the_last_stage_reading_the_planes_earlier_value(
     tmp_path, cache_dir
 ):
     bundle = _bundle([rescale], tmp_path, "float64", cache_dir)
-    first = sidecar_of(bundle, "rescale")["stages"]
+    first = as_target(sidecar_of(bundle, "rescale"), "host")["stages"]
     assert [(st["cells_in"], st["cells_out"]) for st in first] == [
         ([], ["cut0"]),
         (["cut0"], []),
@@ -360,7 +361,9 @@ def test_the_vjp_is_split_and_matches_central_differences(
     grad = Kernel(primal.name + "_vjp", hawk.diff.vjp(primal, primal_unit=fwd.key))
     bundle = _bundle([grad], tmp_path / "g", "float64", cache_dir)
     # a promoted gradient is stored once by a stage of its own after the cut that sums it
-    assert len(sidecar_of(bundle, grad.name)["stages"]) == (4 if promoted else 3)
+    assert len(as_target(sidecar_of(bundle, grad.name), "host")["stages"]) == (
+        4 if promoted else 3
+    )
     n, k = 1000, 0.7
     x = _x(n, "float64", lo=-2.0)
     w = np.random.default_rng(7).uniform(-1.0, 1.0, n)
@@ -429,7 +432,7 @@ def test_the_first_stage_states_the_unit_that_lists_its_stages(built):
     that unit, its digest and its slots, and the slots hold every plane of every stage the caller binds."""
     bundles, _ = built
     arts = {a.name: a.description for a in bundles["standard"].artifacts}
-    source = arts["standard"]["source"]
+    source = as_target(arts["standard"], "host")["source"]
     assert source["name"] not in arts and len(source["digest"]) == 64
     caller_planes = {name for side in arts.values() for _role, name in side["arg_spec"]}
     assert (
@@ -444,7 +447,7 @@ def test_the_first_stage_names_every_stage_and_cell(built):
     bundles, _ = built
     arts = {a.name: a.description for a in bundles["standard"].artifacts}
     assert list(arts) == ["standard", "standard_2", "standard_3"]
-    first = arts["standard"]
+    first = as_target(arts["standard"], "host")
     stated = [
         {key: value for key, value in stage.items() if key != "description"}
         for stage in first["stages"]

@@ -32,7 +32,7 @@ import numpy as np
 
 from hawk import _integers
 from hawk.errors import HawkError
-from hawk.runtime import ACTIVE_SET_PLANES, declared_over
+from hawk.runtime import ACTIVE_SET_PLANES
 
 __all__ = [
     "FLOAT_MODES",
@@ -85,33 +85,13 @@ def promote(kernel):
 
 
 def describe_kernel(kernel, *, primals=()) -> dict:
-    """hawk's description of ``kernel``, stated before any build. A derivative is
-    described beside ``primals``, the chain of kernels it is derived from, because
-    hawk describes a derivative only together with its primal."""
+    """hawk's description of ``kernel`` as a caller binds it, stated before any build: the caller surface, the same for every
+    target (a target that runs the kernel in stages states them in its own plan, and the planes between its stages are no slot
+    of the caller's). A derivative is described beside ``primals``, the chain of kernels it is derived from, because hawk
+    describes a derivative only together with its primal."""
     from hawk.artifact import describe
 
-    return _whole(describe([*primals, kernel])[kernel.name])
-
-
-def _whole(description: dict) -> dict:
-    """``description`` as one kernel, the way a run binds it. A kernel built in stages is described by its first stage, which lists
-    the others; the kernel a caller sees takes the planes of every stage that its unit's slot table (``source``) lists, so a plane
-    written by one stage and read by a later one (the planes between the stages) is no slot of the caller's. Any other kernel is
-    answered as it is."""
-    if "source" not in description:
-        return description
-    later = [stage["description"] for stage in description["stages"][1:]]
-    merged = declared_over([description, *later])
-    role_of = {}
-    for record in (description, *later):
-        for role, name in record["arg_spec"]:
-            role_of.setdefault(name, role)
-    merged["arg_spec"] = [
-        [role_of[name], name]
-        for name in description["source"]["slots"]
-        if name in role_of
-    ]
-    return merged
+    return describe([*primals, kernel])[kernel.name]
 
 
 def _carried(kernel, primals) -> frozenset:
@@ -177,7 +157,7 @@ class Signature:
             # the identity map and full count a bridge's plan owns for an active-set kernel
             *(n for _, n in self.arg_spec if n in ACTIVE_SET_PLANES),
         }
-        self._refuse_unbindable(who, description, self.per_cell)
+        self._refuse_unbindable(who, self.per_cell)
         self.state = tuple(
             n
             for r, n in self.arg_spec
@@ -203,17 +183,21 @@ class Signature:
             raise ValueError(f"{who}: kernel {self.name!r} writes no output")
         self.outputs = tuple(outs + ([self.terminated] if self.finishes else []))
 
-    def _refuse_unbindable(self, who, description, per_cell) -> None:
+    def _refuse_unbindable(self, who, per_cell) -> None:
         """Refuse a by-value slot, a role no bridge binds, and a ``plane_out`` no
-        reduction accounts for (a scatter the bridge cannot finish)."""
-        has_cells = bool(description.get("cells"))
+        reduction accounts for (a scatter the bridge cannot finish): the ``plane_out``
+        slots of a kernel that reduces over samples are the planes of its reductions
+        (the caller's cells with their compensation, and the values it stores once for
+        the run, :attr:`cells`), so a kernel with none of those binds no ``plane_out``
+        unless it is per cell."""
+        reduces = bool(self.cells)
         known = INPUT_ROLES | OUTPUT_ROLES | {"plane_out"}
         bad = sorted(
             f"{n} ({r})"
             for r, n in self.arg_spec
             if r in _BY_VALUE
             or r not in known
-            or (r == "plane_out" and not (has_cells or per_cell))
+            or (r == "plane_out" and not (reduces or per_cell))
         )
         if bad:
             raise ValueError(

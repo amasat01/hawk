@@ -465,7 +465,7 @@ class _Recipes:
         as a member of one recipe and leave the manifest :func:`preload` reads."""
         sig = level.sig
         plan = level.plan(mode)
-        known = plan.kernel.declared_names()
+        known = plan.kernel.program.names
         places = _places(platform=platform)
         spec = {
             "device_type": places[0][0],

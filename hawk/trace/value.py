@@ -18,7 +18,7 @@ import itertools
 from typing import Any
 
 from .. import _integers, _ir
-from ..errors import HawkError
+from ..errors import HawkError, refuse_moved_keywords
 from ..retired import RETIRED
 
 _F64 = _ir.TensorType((), "f64")
@@ -353,8 +353,7 @@ class Value:
         STATIC integers are ``component``, checked at trace time; TRACED integers (mixed with static ones
         for the other axes) are ``component_at`` — needed inside a lowered ``for``, where
         ``k`` is a symbolic loop index, not a
-        Python int (it materialises into an ``Item`` first, since aether's
-        EXPRESSION only carries compile-time ``eval<Is...>``). A float is
+        Python int (it materialises into an ``Item`` first). A float is
         refused rather than truncated: rounding would silently read the
         wrong component."""
         keys = k if isinstance(k, tuple) else (k,)
@@ -604,7 +603,7 @@ def _broadcast_shape(kind: str, a: tuple, b: tuple) -> tuple:
 
 def _mapped(kind: str):
     """``kind`` as a free function that maps rank>=1 operands entry by
-    entry (:func:`_elementwise`) — for the kinds aether spells at rank 0 only."""
+    entry (:func:`_elementwise`) — for the kinds that exist at rank 0 only."""
 
     def fn(*args: Any) -> Value:
         return _elementwise(kind, *args)
@@ -618,7 +617,7 @@ def _named(fn, name: str, doc: str):
     return fn
 
 
-#: The kinds aether spells at rank 0 only, mapped entry by entry on a
+#: The kinds that exist at rank 0 only, mapped entry by entry on a
 #: vector or matrix like the functions below.
 atan2 = _named(
     _mapped("atan2"), "atan2", "``atan2(a, b)``, component-wise; operands of any rank."
@@ -763,10 +762,10 @@ def select(cond: Any, on_true: Any, on_false: Any) -> Value:
     return Value(_ir.make_node("Select", ttype, [c, a, b]))
 
 
-def dispatch(kind: Any, branches: Any, strategy: str = "switch") -> Value:
-    """``branches[clamp(kind, 0)]`` — the finite per-element dispatch.
+def dispatch(index: Any = None, branches: Any = None, strategy: str = "switch", **moved: Any) -> Value:
+    """``branches[clamp(index, 0)]`` — the finite per-element dispatch.
 
-    ``kind`` is a per-element integer VALUE, never a Python literal — a body
+    ``index`` is a per-element integer VALUE, never a Python literal — a body
     that knows the branch at TRACE time is writing ordinary control flow, not
     a dispatch. ``strategy`` names one of three lowerings
     (``predicated``/``switch``/``segmented``), or ``auto`` — the one value a
@@ -774,10 +773,14 @@ def dispatch(kind: Any, branches: Any, strategy: str = "switch") -> Value:
     until then it renders as ``switch`` and counts the branch mix); the
     default ``switch`` is what a compiler already picks for a branch-heavy
     chain.
+    The selector was once spelled ``kind=``; that keyword is refused by name.
     The library checks the type and the arity."""
+    refuse_moved_keywords("dispatch", moved, {"kind": RETIRED["dispatch kind="]})
+    if index is None or branches is None:
+        raise TypeError("dispatch() needs an index and the branches")
     bs = [node_of(b) for b in branches]
     ttype = _ir.type_of(bs[0]) if bs else _ir.TensorType((), "f64")
-    selector = node_of(kind)
+    selector = node_of(index)
     if _ir.type_of(selector).dtype in _ir.INT_PLANE_DTYPES:
         selector = _ir.make("cast", (selector,), "i32")
     return Value(dispatch_node(selector, bs, strategy, ttype))
@@ -845,7 +848,7 @@ def _random(kind: str, seed: Any, counter: Any) -> Value:
 def random_uniform(seed: Any, counter: Any) -> Value:
     """A reproducible ``U(0, 1)`` draw, open at both ends.
 
-    ``(seed, counter)`` pick the stream: aether's draw is a PURE function of
+    ``(seed, counter)`` pick the stream: the draw is a PURE function of
     ``(seed, sample index, counter)``, so the SAME pair on the SAME sample is
     bit-identical, host and device, across a captured graph's replay — making
     them GPU-graph wires, not mutable RNG state. Scale with ordinary
@@ -1534,7 +1537,7 @@ class MutableRef(_SinkRef):
         if key is not Ellipsis:
             raise HawkError(
                 f"{self.name!r}: a mutable plane is committed whole — write "
-                "`out[...] = value` (a component-wise store is not a HAWK form)"
+                "`out[...] = value` (a component-wise store is not a hawk form)"
             )
         self.write(value)
 

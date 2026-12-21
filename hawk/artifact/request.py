@@ -504,23 +504,15 @@ def request(
     return out
 
 
-def for_step(
-    request: dict, step: dict, machines: dict, writers: dict, peer=None
-) -> dict:
+def for_step(request: dict, step: dict, machines: dict, peer=None) -> dict:
     """``request`` as the backend of the plan step ``step`` is asked it: the step's target id, the machine answer of that target
-    (``machines`` is ``{target id: answer}``, handed on unread but for the names it reserves), the ids of the targets that follow
-    a leader, the writer record of each companion, a follower's leader among them (``writers`` is ``{target id: the text its
-    library answered}``, handed on unread), and, for a step that follows, ``peer`` (the leader's answer's peer member) under the
-    leader's id."""
+    (``machines`` is ``{target id: answer}``, handed on unread but for the names it reserves), and, for a step that follows,
+    ``peer`` (the leader's answer's peer member) under the leader's id."""
     machine = machines[step["target"]]
     mine = {**request, "target": step["target"], "machine": machine}
     stated = machine.get("stated")
     if isinstance(stated, dict) and "reserved_names" in stated:
         mine["reserved_names"] = stated["reserved_names"]
-    if step["follows"] is None and step["companions"]:
-        mine["companions"] = list(step["companions"])
-    if step["companions"]:
-        mine["writers"] = {t: writers[t] for t in step["companions"]}
     if step["follows"] is not None:
         mine["peer"] = {step["follows"]: peer}
     return mine

@@ -13,6 +13,7 @@ from conftest import sidecar_of
 
 import hawk
 from hawk.artifact import build_bundle, describe
+from hawk._place import as_target
 
 TARGETS = [pytest.param("cuda", marks=pytest.mark.gpu)]
 
@@ -130,7 +131,7 @@ def test_a_column_sum_of_a_plane_read_has_no_copy_in_team_scratch_and_a_computed
             targets=(target,),
             options={"host.profile": "native"},
         )
-        side = sidecar_of(bundle, kernel.name)
+        side = as_target(sidecar_of(bundle, kernel.name), target)
         planes[kernel.name] = (
             sorted(p for p in (side.get("team_planes") or {}) if p.endswith("_u")),
             len(side["stages"]),
@@ -186,7 +187,9 @@ def test_a_banded_device_kernel_that_compensates_asks_the_caller_for_no_correcti
     kernel, and every plane its stages take is one the caller binds or one of the library's own scratch planes (``team_planes``).
     The stages hold the compensation in the partials they fold, so the correction plane the kernel declares is no slot of theirs: a
     bind that names the kernel's own planes leaves nothing unbound."""
-    document = describe([kernel], targets=("cuda",), mode="banded")[kernel.name]
+    document = as_target(
+        describe([kernel], targets=("cuda",), mode="banded")[kernel.name], "cuda"
+    )
     callers = {name for name, plane in kernel.planes.items() if not plane.companion_of}
     stages = [document, *(stage["description"] for stage in document["stages"])]
     taken = {
@@ -357,15 +360,18 @@ def test_a_banded_default_column_sum_builds_the_block_stages_and_not_the_scatter
     """A sum over lane axes is a block sum in a banded build, whatever its contract; a keyed scatter keeps the log."""
     steps = lambda k: {
         st["team"]["grid"]
-        for st in sidecar_of(  # noqa: E731
-            build_bundle(
-                [k],
-                tmp_path / f"{k.name}",
-                mode="banded",
-                targets=("cuda",),
-                options={"host.profile": "native"},
+        for st in as_target(  # noqa: E731
+            sidecar_of(
+                build_bundle(
+                    [k],
+                    tmp_path / f"{k.name}",
+                    mode="banded",
+                    targets=("cuda",),
+                    options={"host.profile": "native"},
+                ),
+                k.name,
             ),
-            k.name,
+            "cuda",
         )["stages"]
         if st.get("team")
     }

@@ -23,6 +23,7 @@ from conftest import assert_within, device_array, device_spill_stores, sidecar_o
 from hawk.artifact import build_bundle
 from hawk.errors import HawkError
 from hawk import _ir
+from hawk._place import as_target
 
 
 
@@ -251,7 +252,7 @@ def _stages(kernel, dtype: str, target: str, tmp_path) -> list:
     """The kernels a bundle of ``kernel`` launches, in order."""
     bundle = build_bundle([kernel], tmp_path / f"{kernel.name}_{target}", targets=(target,), mode=dtype,
                           **({"options": {"cuda.arch": "sm_61"}} if target == "cuda" else {}))
-    side = sidecar_of(bundle, kernel.name)
+    side = as_target(sidecar_of(bundle, kernel.name), target)
     return [st["kernel"] for st in side.get("stages", ())] or [kernel.name]
 
 

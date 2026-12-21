@@ -23,6 +23,7 @@ from hawk import Index, Mutable, Scalar, Terminated, kernel
 from hawk.artifact import build_bundle
 from hawk.diff import jvp, vjp, with_derivative
 from hawk.trace.kernel import Kernel
+from hawk._place import as_target
 
 N = 600
 CELLS = 5
@@ -319,7 +320,9 @@ def test_every_stage_of_a_reverse_cut_into_stages_is_the_reverse_kernels_unit(
     described = {a.name: a.description for a in bundle.artifacts}
     (record,) = described["put"]["derived"]
     assert record["role"] == "step_vjp" and record["kernel"] == name
-    assert [stage["kernel"] for stage in described[name]["stages"]] == [
+    assert [
+        stage["kernel"] for stage in as_target(described[name], "host")["stages"]
+    ] == [
         name,
         f"{name}_2",
     ]

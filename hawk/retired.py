@@ -57,12 +57,21 @@ RETIRED: Mapping[str, str] = MappingProxyType({
     "hawk.artifact.Entry": "hawk.artifact.Entry is gone: whether the store answered a build is Artifact.hit (and Bundle.hit), "
                            "its compile time per target is Artifact.seconds, the compiler's warnings Artifact.complaint, "
                            "and what it made for each target is Artifact.description['targets'][target]",
+    "dispatch kind=": "the selector of dispatch is index: write dispatch(index, branches)",
+    "ext.SinkPolicy": "hawk.ext.SinkPolicy is now hawk.ext.SinkContract",
+    "ext.sink_policy": "hawk.ext.sink_policy is now hawk.ext.sink_contract",
+    "ext.SINK_POLICIES": "hawk.ext.SINK_POLICIES is now hawk.ext.SINK_CONTRACTS",
+    "sink banded": "the sink contract 'banded' is now spelled 'emulated'",
     "graph target options": "a graph runs where its arrays live: place them with hawk.asarray(device=), or choose targets "
                             "and dispatch per kernel with hawk.deploy(targets=, dispatch=)",
 })
 
 #: the retired forms that were names of the package: asking the package for one of them raises its sentence.
 RETIRED_NAMES = ("Accum", "Reduce", "all_samples", "primitive", "lane_position", "raw_device", "RawBlock")
+
+
+#: the retired names of hawk.ext: asking the module for one of them raises its sentence.
+RETIRED_EXT_NAMES = ("SinkPolicy", "sink_policy", "SINK_POLICIES")
 
 
 def refuse_retired(form: str, **names: object) -> NoReturn:

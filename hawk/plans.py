@@ -121,6 +121,8 @@ class Plan:
         self._deployed = deployed
         self._forced = forced
         self._twins: dict = {}
+        #: ``{shapes of a call: its broadcast classification}`` of the calls this plan routed (:func:`~hawk._broadcast.routed`)
+        self._routes: dict = {}
         self._twin_locks: dict = {}
         self._lock = threading.Lock()
         #: ``{device: PlaceProgram}`` of each place a bind has gone through
@@ -278,11 +280,40 @@ class Plan:
 
     def _by_program(self, planes: dict, n_samples: int | None, keep: bool, outputs: bool, span: tuple | None,
                     asked: _place.Asked | None) -> BoundPlan | None:
-        """Bind ``planes`` by the kernel's program (:class:`~hawk.runtime.KernelProgram`): one walk over the kernel's slots
-        views each array (:meth:`~hawk.runtime.LoadedKernel.program_call`), the steps of the kernel's features run when it
-        has any or a plane is left out, and the plan is made with the arrays bound in one door call, which checks them and
-        reads the sample count they state. ``None`` when the call leaves the program or the door refuses it: the general path then checks the
-        call and words the refusal, the door's own sentence when hawk's checks accept what the door refuses."""
+        """Bind ``planes`` by the kernel's program (:class:`~hawk.runtime.KernelProgram`), or, for a plan :func:`deploy` made of
+        a kernel with a ``Grid`` given an input broadcast, by the program of the twin plan of its pattern
+        (:func:`~hawk._broadcast.routed`) over the compact planes. ``None`` when the call leaves the program or the door
+        refuses it: the general path then checks the call and words the refusal, the door's own sentence when hawk's checks
+        accept what the door refuses."""
+        deployed = self._deployed
+        lanes = self.kernel.program.lanes
+        if deployed is None or lanes is None or lanes.axes is None:
+            route = None if deployed is None else (deployed.kernel, {})
+            return self._program_bound(planes, planes, n_samples, keep, outputs, span, asked, route)
+        try:
+            patterns, shown, planes = _broadcast.routed(deployed.kernel, planes, deployed.kernel.name, self._routes)
+        except HawkError:
+            return None
+        if not patterns:
+            return self._program_bound(planes, planes, n_samples, keep, outputs, span, asked, (deployed.kernel, {}))
+        twin = self._twin(patterns)
+        if twin.kernel.program.general is not None:
+            return None
+        taken = {name for _role, name in twin.kernel.arg_spec}  # a derivative linear in an input does not take it
+        planes = {name: value for name, value in planes.items() if name in taken or name not in patterns}
+        return twin._program_bound(planes, shown, n_samples, keep, outputs, span, asked, (deployed.kernel, patterns),
+                                   deployed.settings)
+
+    def _program_bound(self, planes: dict, given: dict, n_samples: int | None, keep: bool, outputs: bool,
+                       span: tuple | None, asked: _place.Asked | None, broadcast: tuple | None,
+                       settings: dict | None = None) -> BoundPlan | None:
+        """Bind ``planes`` by this plan's kernel's program: its records expanded, its lanes settled (the records and lanes
+        steps), one walk over the kernel's slots views each array (:meth:`~hawk.runtime.LoadedKernel.program_call`), the
+        steps of the kernel's features run when it has any or a plane is left out, and the plan is made with the arrays bound
+        in one door call, which checks them and reads the sample count they state. ``given`` is what the plan reports as the
+        caller's arrays, ``broadcast`` the ``(kernel, patterns)`` the call was routed by (:class:`~hawk.runtime.BoundPlan`),
+        ``settings`` those of the deployment it came from, when not this plan's own. ``None`` when the call leaves the
+        program or the door refuses it."""
         kernel = self.kernel
         program = kernel.program
         if program.sorted_inputs and sorted_check_asked():
@@ -291,7 +322,20 @@ class Plan:
             self._reads_first = self.reads_first()
         if not self._reads_first <= planes.keys():
             return None
+        if settings is None and self._deployed is not None:
+            settings = self._deployed.settings
+        stated = (n_samples, None)
         try:
+            if program.records:
+                planes = expand_records(kernel.declared, planes, kernel.declared.get("kernel", "?"))
+                given = planes if broadcast is None or not broadcast[1] else given
+            extents = {}
+            if program.lanes is not None:
+                lane = kernel.program_lanes(planes, n_samples)
+                if lane is None:
+                    return None
+                planes, n_samples, extents = lane
+                given = {name: value for name, value in given.items() if name not in extents}
             call = kernel.program_call(planes, n_samples, asked)
             if call is None:
                 return None
@@ -303,19 +347,19 @@ class Plan:
                     return None
                 call = call._replace(n=n, votes=[])
             ranges = {} if whole else self._ranges(call.n, span)
+            kept = (stated, extents, broadcast, settings)
             if call.like is None and call.complete:  # host memory, nothing to make: no card to make current
-                return BoundPlan.of_program(kernel, call, planes, place.maker, kernel.unit_on(place.door), place.structure, ranges,
-                                            (n_samples, None), self._deployed)
+                return BoundPlan.of_program(kernel, call, given, place.maker, kernel.unit_on(place.door), place.structure,
+                                            ranges, kept)
             make = place.maker if call.like is None else _place.Maker(place.door, call.device, call.like)
-            given = planes
             with make.card_current():
                 if not call.complete:
-                    stepped = kernel.program_steps(call, planes, keep=keep, outputs=outputs, make=make)
+                    stepped = kernel.program_steps(call, planes, given, keep=keep, outputs=outputs, make=make)
                     if stepped is None:
                         return None
                     call, given = stepped
-                return BoundPlan.of_program(kernel, call, given, make, kernel.unit_on(place.door), place.structure, ranges,
-                                            (n_samples, None), self._deployed)
+                return BoundPlan.of_program(kernel, call, given, make, kernel.unit_on(place.door), place.structure,
+                                            ranges, kept)
         except HawkError:
             return None
 

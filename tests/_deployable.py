@@ -38,7 +38,7 @@ from hawk import (
     Vector,
     kernel,
 )
-from hawk.ext import DATA_ONLY, Guard, Kind, sink_policy
+from hawk.ext import DATA_ONLY, Guard, Kind, sink_contract
 from hawk.math import dot, maximum, minimum, n_samples, norm, quat_rotate, tanh
 from hawk import _ir
 
@@ -177,7 +177,7 @@ def vocab(v: Vector[3], k: Param, y: Mutable[Vector[3]]):
 
 
 #: The compensated kind and the mask-free kind.
-COMPENSATED = Kind("compensated", sink=sink_policy("compensated", into="acc_c"))
+COMPENSATED = Kind("compensated", sink=sink_contract("compensated", into="acc_c"))
 MASK_FREE = Kind("data_only", guard=DATA_ONLY)
 #: The two-mask kind: a sample commits only when neither mask is set.
 TWO_MASKS = Kind("two_masks", guard=Guard(masks=("terminated", "rejected")))

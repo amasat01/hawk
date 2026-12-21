@@ -1,10 +1,11 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-"""What a device build places in scratch planes, read from the sidecar the build states (no device compiler is run).
+"""What a build beside a device places in scratch planes, read from the sidecar the build states (no device compiler is run).
 
-A per-lane value wider than a thread's registers is placed in a scratch plane the sidecar names (``launch.wide`` and
-``team_planes``) when the plane form wins over registers, and stays in registers when it does not. The corpus of
+A per-lane value wider than a thread's registers is placed in a scratch plane the plan of the placing target names
+(``launch.wide`` and ``team_planes``) when the plane form wins over registers, and stays in registers when it does not. The
+host places for its own text; the warp text of the device keeps its wide values in its team and places none. The corpus of
 :mod:`_wide_kernels` gives each case a known answer: the width of the wide value is its declared extent, the number of planes is the
 number of values the kernel keeps live at once, and a Mutable output is its own plane, never a scratch plane.
 """
@@ -19,6 +20,7 @@ import pytest
 
 import hawk
 from hawk import Mutable, Table, Vector
+from hawk._place import as_target
 from _unit_sidecar import build_key
 from hawk.artifact import emit_source
 from hawk.build_settings import BuildSettings, SettingError
@@ -27,7 +29,10 @@ BOTH = ("cuda", "host")
 ARCH = "sm_61"
 
 
-def _sidecar(entry, *, targets=BOTH, mode="float64", settings=None, arch=ARCH):
+def _sidecar(
+    entry, *, targets=BOTH, seen_by="host", mode="float64", settings=None, arch=ARCH
+):
+    """The description of ``entry``'s build for ``targets`` as the target ``seen_by`` runs it."""
     kernel = entry.kernel if hasattr(entry, "kernel") else entry
     kind = {} if getattr(entry, "kind", None) is None else {"kind": entry.kind}
     side = emit_source(
@@ -38,7 +43,7 @@ def _sidecar(entry, *, targets=BOTH, mode="float64", settings=None, arch=ARCH):
         settings=settings,
         **kind,
     ).description
-    return side if isinstance(side, dict) else json.loads(side)
+    return as_target(side if isinstance(side, dict) else json.loads(side), seen_by)
 
 
 def _placed(entry, **given) -> dict:
@@ -57,10 +62,26 @@ def test_a_runtime_index_over_a_wide_value_places_it_in_a_scratch_plane_and_the_
     assert "bf" in [name for _, name in side["arg_spec"]]
 
 
-def test_a_row_of_products_read_by_a_rolled_sum_is_placed_and_the_accumulator_is_the_output_plane():
-    assert _placed(W.CORPUS["matvec_in"]) == {
-        "hwd0": W.W
-    }  # the products; the accumulator is written in a loop and read once
+@pytest.mark.parametrize("name", ["matvec_in", "matvec_in_jvp"])
+def test_each_library_places_for_its_own_text_so_the_host_places_nothing_for_a_row_of_products_and_the_warp_device_text_needs_no_scratch_plane(
+    name,
+):
+    entry = W.CORPUS[name]
+    kind = {} if getattr(entry, "kind", None) is None else {"kind": entry.kind}
+    built = emit_source(
+        entry.kernel, targets=BOTH, options=W.arch_options(ARCH), mode="float64", **kind
+    )
+    side = built.description
+    side = side if isinstance(side, dict) else json.loads(side)
+    for target in BOTH:
+        seen = as_target(side, target)
+        assert not seen.get("wide_inputs") and not seen.get("team_planes"), target
+        assert "wide" not in seen["launch"], target
+        assert not re.search(r"hwd\d", built.sources[target].text), target
+    # the warp form: one warp of 32 threads works one sample, which its block holds alone
+    device = side["targets"]["cuda"]
+    assert device["team"] == {"threads": 32, "lanes": 1, "warps": 1}
+    assert device["block"] == 32
 
 
 def test_a_value_computed_once_is_placed_in_place_over_the_plane_it_was_filled_in():
@@ -114,7 +135,7 @@ def test_a_build_setting_of_the_contraction_is_refused_by_name_and_a_wrong_wide_
     )
 
 
-@pytest.mark.parametrize("name", ["fill_mask_jvp", "fill_mask_vjp", "matvec_in_jvp"])
+@pytest.mark.parametrize("name", ["fill_mask_jvp", "fill_mask_vjp"])
 def test_the_derivatives_of_a_wide_kernel_place_what_the_primal_places(name):
     assert _placed(W.CORPUS[name])
 

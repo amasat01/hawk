@@ -154,7 +154,7 @@ def f(x: Scalar, y: Mutable[Scalar]):
 def test_a_comprehension_in_an_inlined_helper_is_refused_naming_the_helper():
     source = "def f(x):\n    if x > 1.0:\n        return x\n    return sum([x for _ in range(2)])\n"
     with pytest.raises(HawkError, match=r"helper 'f' reaches traced control flow, so it is inlined like a kernel body, "
-                                         r"and a kernel body refuses it:.*a list comprehension is not a HAWK body form"):
+                                         r"and a kernel body refuses it:.*a list comprehension is not a hawk body form"):
         _helper_kernel(source)
 
 

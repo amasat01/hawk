@@ -24,6 +24,7 @@ import hawk
 from hawk import Kernel
 from hawk.artifact import build_bundle
 from hawk.diff import vjp
+from hawk._place import as_target
 
 H, P = N.H, N.P
 S = 40
@@ -266,6 +267,6 @@ def test_stage_kernels_of_a_derivative_inherit_the_primal_its_parent_names(bundl
     home = bundles[loss.name]
     built = build_bundle([grad], tmp_path / "g", targets=("host",), cache_dir=cache_dir,
                          options={"host.profile": "native"}, derivative={grad.name: (loss.name, home.key)})
-    stages = sidecar_of(built, grad.name)["stages"]
+    stages = as_target(sidecar_of(built, grad.name), "host")["stages"]
     assert len(stages) == 2
     assert {sidecar_of(built, st["kernel"])["derivative"]["primal"] for st in stages} == {loss.name}

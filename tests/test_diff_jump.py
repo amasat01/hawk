@@ -31,6 +31,7 @@ from hawk import HawkError, Kernel, Mutable, Param, Scalar, Terminated, Vector, 
 from hawk.diff import jvp, vjp
 from hawk.math import floor, land, lor, real, tanh, where
 from hawk import _ir
+from hawk._place import as_target
 from _oracle import sidecar_at
 
 H = 0.04
@@ -333,7 +334,7 @@ def rig(tmp_path_factory, cache_dir):
 
     def sidecar(primal, direction, wrt):
         d = unit(primal, direction, wrt)
-        return sidecar_at(d, "g")
+        return as_target(sidecar_at(d, "g"), "host")
 
     def text(primal, direction, wrt):
         place = hawk.artifact.read_published(
@@ -597,7 +598,7 @@ def _sd(d):
 def _auto(rig, primal, wrt, **inputs):
     """``(gradients, cells)`` of one host run of ``primal``'s auto vjp."""
     d = rig.unit(primal, "vjp", wrt)
-    side = sidecar_at(d, "g")
+    side = as_target(sidecar_at(d, "g"), "host")
     seeds = {k: inputs.pop(k) for k in list(inputs) if k.startswith("bar_")}
     n = np.shape(next(iter(seeds.values())))[-1]
     bars = {f"bar_{w}": np.zeros(n) for w in wrt}
@@ -721,7 +722,7 @@ def test_auto_with_parameter_planes_sums_the_gradient_beside_the_width(
     planes = param_planes(k_auto)
     derived = Kernel("g", vjp(planes, wrt=("t",), primal_unit="0" * 64))
     hawk.build([derived], tmp_path, targets=("host",), cache_dir=cache_dir)
-    side = sidecar_at(tmp_path, "g")
+    side = as_target(sidecar_at(tmp_path, "g"), "host")
     stage2 = side["stages"][1]["cells_out"]
     assert {"cut0", "jump_h0"} <= set(stage2)
     assert (

@@ -45,7 +45,7 @@ import hawk.math as m
 from hawk import HawkError, Index, Mutable, Scalar, Sorted, Table, Terminated
 from hawk.artifact import build_bundle
 from hawk.diff import vjp
-from hawk.ext import Kind, sink_policy
+from hawk.ext import Kind, sink_contract
 from hawk.trace.kernel import Kernel
 from hawk import _ir
 
@@ -174,7 +174,7 @@ VREAD_C = Kernel(
     "kread_vjp_c",
     vjp(kread, wrt=("th",)),
     kind=Kind(
-        "keyed_reverse_compensated", sink=sink_policy("compensated", into="bar_th_c")
+        "keyed_reverse_compensated", sink=sink_contract("compensated", into="bar_th_c")
     ),
 )
 

@@ -4,7 +4,7 @@
 """IR -> IR autodiff: reverse ``vjp`` and forward ``jvp``.
 
 A transform walks the primal DAG once and synthesises a new IR whose sinks are
-the derivative's. HAWK keeps no runtime tape: the derived IR goes through the
+the derivative's. hawk keeps no runtime tape: the derived IR goes through the
 same ``canonical()`` walk, emitter and cache as any primal, so a partially-read
 compound quantity must still bind every wire (a gradient w.r.t. position never
 reads ``vel``).
@@ -127,7 +127,7 @@ class Derived(tuple):
         #: ``K`` of a fused K-step reverse (``step_vjp(..., steps_reverse="fused")``), else ``None``.
         self._fused_steps = None
         #: The kind a kernel built from this derivative takes when it names none: the default kind unless the
-        #: transform states one. It declares the primal's lane set, when the primal has one.
+        #: transform states one. It declares the primal's index set, when the primal has one.
         self._kernel_kind = None
         self.primal = primal
         self.kind = kind
@@ -231,7 +231,7 @@ def _refuse_prior_read(seq: Sequence[Any]) -> None:
     before its first store), naming the plane.
 
     The value it reads is a recurrence across launches; its derivative needs
-    the value the primal launch overwrites, and HAWK keeps no tape. Left
+    the value the primal launch overwrites, and hawk keeps no tape. Left
     unguarded, a jvp would bind the primal's own prior plane read-only
     (correct only if the derived kernel launches before the primal) and a vjp
     would bind the same adjoint plane twice — plausible wrong answers, not
@@ -320,7 +320,7 @@ _DIFFERENTIABLE = FLOATS
 
 
 def _lanes_of(primal: Any) -> Any:
-    """The lane set (:class:`~hawk.ext.IndexSet`) a kernel made of ``primal`` runs, else ``None``: the one its kind declares
+    """The index set (:class:`~hawk.ext.IndexSet`) a kernel made of ``primal`` runs, else ``None``: the one its kind declares
     (an active-set kind runs its map as one), or, for a derivative not yet made a kernel, the one of the kind it states for it."""
     kind = getattr(primal, "_kernel_kind", None) or getattr(primal, "kind", None)
     return listed_lanes(kind) if isinstance(kind, Kind) else None
@@ -330,7 +330,7 @@ def _rederivable(derive):
     """``derive`` with its result remembering how to be made again: the primal
     it differentiated, a ``rebuild(primal)`` that differentiates another one the
     same way (with the resolved ``wrt``), and the primal's launch shape, group
-    and lane set, so a kernel built from it launches over the same lanes and the
+    and index set, so a kernel built from it launches over the same lanes and the
     broadcast door can differentiate a broadcast twin of the primal instead
     (:mod:`hawk._broadcast`)."""
 

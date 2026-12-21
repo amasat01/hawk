@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import warnings
 
-from hawk.errors import HawkError
+from hawk.errors import HawkError, LayoutWarning, ShapeError
 
 __all__ = [
     "LAYOUTS",
@@ -41,19 +41,6 @@ __all__ = [
 
 #: The values of a bridge's ``layout=``.
 LAYOUTS = ("auto", "component", "sample")
-
-
-class LayoutWarning(UserWarning):
-    """A bridge copied a caller's array to fit the kernel: a sample-major plane made
-    component-major, a non-contiguous plane made contiguous, or a float plane cast up
-    to the call's mode. Filterable like any warning;
-    ``warnings.filterwarnings("error", category=LayoutWarning)`` makes every such copy
-    an error."""
-
-
-class ShapeError(HawkError, ValueError):
-    """A call whose arrays' shapes or layout fit no reading: a ``HawkError`` that a
-    caller of a bridge may also catch as the ``ValueError`` a shape check raises."""
 
 
 def warn_promoted(name, have, want, *, stacklevel=1) -> None:

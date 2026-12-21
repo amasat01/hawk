@@ -9,7 +9,7 @@ library, is.
 
 from collections.abc import Mapping
 
-__all__ = ["HawkError", "ToolchainAbsentError"]
+__all__ = ["HawkError", "LayoutWarning", "SettingError", "ShapeError", "ToolchainAbsentError"]
 
 
 class HawkError(Exception):
@@ -29,6 +29,23 @@ class ToolchainAbsentError(HawkError):
         """Make the refusal with its ``message`` and the name of the missing ``toolchain``."""
         super().__init__(message)
         self.toolchain = toolchain
+
+
+class SettingError(HawkError, ValueError):
+    """A build setting outside its allowed values: a :class:`~hawk.HawkError` and a ``ValueError`` (both are caught)."""
+
+
+class ShapeError(HawkError, ValueError):
+    """A call whose arrays' shapes or layout fit no reading: a ``HawkError`` that a
+    caller of a bridge may also catch as the ``ValueError`` a shape check raises."""
+
+
+class LayoutWarning(UserWarning):
+    """A bridge copied a caller's array to fit the kernel: a sample-major plane made
+    component-major, a non-contiguous plane made contiguous, or a float plane cast up
+    to the call's mode. Filterable like any warning;
+    ``warnings.filterwarnings("error", category=LayoutWarning)`` makes every such copy
+    an error."""
 
 
 def refuse_moved_keywords(owner: str, options: Mapping, moved: Mapping[str, str]) -> None:

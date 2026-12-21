@@ -356,7 +356,7 @@ def _orbit(x0, horizon0):
 REFUSED = {
     "a return inside a with of a for": (
         "for _k in range(3):\n    with open('x') as fh:\n        return x\nreturn x",
-        "`With` is not a HAWK body form"),
+        "`With` is not a hawk body form"),
     "a bare return beside a value": (
         "y = x\nfor _k in range(3):\n    if y > 1.0:\n        return\n    y = y + 1.0\nreturn y",
         "a bare `return` in a body that returns a value: every path returns one"),

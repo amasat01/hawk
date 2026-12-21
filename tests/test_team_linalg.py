@@ -32,6 +32,7 @@ from hawk.artifact import build_bundle
 from hawk.build_settings import BuildSettings
 from hawk.trace.kernel import Kernel
 from hawk import _ir
+from hawk._place import as_target
 
 CTX = _ir.new_context()  # the context of the shared kernel builders
 
@@ -96,7 +97,7 @@ def _build(kernel, tmp, target, form):
 
 def _team_stages(kernel, tmp, form="auto"):
     """The ``team`` records of the stages the sidecar of the host build of ``kernel`` states, in launch order."""
-    side = sidecar_of(_build_sum(kernel, tmp, "host", form), kernel.name)
+    side = as_target(sidecar_of(_build_sum(kernel, tmp, "host", form), kernel.name), "host")
     return [s["team"] for s in side.get("stages", []) if "team" in s]
 
 
@@ -414,12 +415,12 @@ def test_a_qr_is_refused_under_the_thread_form_and_when_wide(cache):
 # --- the split, the policy and the refusals ------------------------------------------
 
 def test_a_team_matrix_makes_a_store_stage_a_team_stage_and_a_read_stage(cache):
-    side = sidecar_of(_build(chol_kernel(CTX, 40), cache / "team40", "host", "auto"), chol_kernel(CTX, 40).name)
+    side = as_target(sidecar_of(_build(chol_kernel(CTX, 40), cache / "team40", "host", "auto"), chol_kernel(CTX, 40).name), "host")
     assert ["team" in s for s in side["stages"]] == [True, True, False]       # a matrix of 1024 or more elements is copied by a team
     assert side["stages"][1]["team"]["threads"] == 128
     assert side["team_planes"]["tm0_a"] == {"dtype": "real", "per_lane": 40 * 40}
     big = chol_kernel(CTX, 200)
-    assert sidecar_of(_build(big, cache / "team200", "host", "auto"), big.name)["stages"][1]["team"]["threads"] == 256
+    assert as_target(sidecar_of(_build(big, cache / "team200", "host", "auto"), big.name), "host")["stages"][1]["team"]["threads"] == 256
 
 
 
@@ -427,7 +428,7 @@ def test_a_team_matrix_makes_a_store_stage_a_team_stage_and_a_read_stage(cache):
 def test_the_sidecar_names_the_team_stage_and_its_scratch(cache):
     kernel = lu_kernel(CTX, 40)
     bundle = _build(kernel, cache / "sidecar", "host", "auto")
-    side = sidecar_of(bundle, kernel.name)
+    side = as_target(sidecar_of(bundle, kernel.name), "host")
     first, *team = [s for s in side["stages"] if "team" in s]
     assert first["team"] == {"threads": 256} and len(team) == 1 and team[0]["team"] == {"threads": 128}
     planes = side["team_planes"]
@@ -725,13 +726,13 @@ def test_a_payload_that_is_not_a_product_keeps_the_per_entry_path(cache):
 
 def test_the_sidecar_names_the_block_sum_stage_its_keys_and_its_scratch(cache):
     kernel = gram_kernel(40, ROWS)
-    side = sidecar_of(_build_sum(kernel, cache / "blk_sidecar", "host"), kernel.name)
+    side = as_target(sidecar_of(_build_sum(kernel, cache / "blk_sidecar", "host"), kernel.name), "host")
     (team,) = [s["team"] for s in side["stages"] if "team" in s]
     keys = {"width": 1600, "axes": [["key", None]], "payload": [40, 40]}
     assert team == {"threads": 128, "grid": "keys", "keyed": keys}
     assert side["team_planes"] == {"tmb0_u": {"dtype": "real", "per_lane": 40}}      # stored only: no block scratch
     read = stored_and_read_kernel(40, ROWS)
-    both = sidecar_of(_build_sum(read, cache / "blk_sidecar_read", "host"), read.name)["team_planes"]
+    both = as_target(sidecar_of(_build_sum(read, cache / "blk_sidecar_read", "host"), read.name), "host")["team_planes"]
     assert both["tmb0_g"] == {"dtype": "real", "per_lane": 1600, "keys": keys}
 
 
@@ -752,7 +753,7 @@ def test_a_block_sum_read_back_feeds_a_cholesky_solve(cache, target):
     jk, rk = j.reshape(KEYS, rows, p), r.reshape(KEYS, rows)
     kernel = step_kernel(p, rows)
     bundle = _build_sum(kernel, cache / f"blk_step_{target}", target)
-    assert [bool(s.get("team")) for s in sidecar_of(bundle, kernel.name)["stages"]] == [
+    assert [bool(s.get("team")) for s in as_target(sidecar_of(bundle, kernel.name), "host")["stages"]] == [
         False, True, True, False, True, False]
     out = _run_sum(bundle, kernel, {"j": np.ascontiguousarray(j.T), "r": r}, {"x": np.zeros((p, n))}, target)
     for k in range(KEYS):
@@ -856,7 +857,7 @@ def test_a_product_sum_over_every_lane_at_p71_lowers_to_one_block_sum_of_one_key
 def _planned_team_stages(kernel, form="auto"):
     """The ``team`` records of the stages the plan of ``kernel`` states for the host, in launch order: the sidecar of
     ``emit_source``, which compiles nothing (the stages are a fact of the plan, not of a compile)."""
-    side = hawk.artifact.emit_source(kernel, targets=("host",), settings=BuildSettings(linalg_form=form)).description
+    side = as_target(hawk.artifact.emit_source(kernel, targets=("host",), settings=BuildSettings(linalg_form=form)).description, "host")
     return [s["team"] for s in side.get("stages", []) if "team" in s]
 
 
@@ -867,7 +868,7 @@ def test_a_small_or_thread_form_sum_over_every_lane_keeps_the_per_entry_path():
 
 def test_the_plan_states_the_team_stage_the_per_entry_cases_lack():
     kernel = total_kernel("gram", 71, TOTAL_ROWS)
-    (team,) = [s["team"] for s in hawk.artifact.describe([kernel], targets=("host",))[kernel.name]["stages"] if "team" in s]
+    (team,) = [s["team"] for s in as_target(hawk.artifact.describe([kernel], targets=("host",))[kernel.name], "host")["stages"] if "team" in s]
     assert team["grid"] == "keys"
 
 

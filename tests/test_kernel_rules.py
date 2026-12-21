@@ -91,17 +91,17 @@ def _loop(x, exit_extra: float):
 REFERENCES = {"break": lambda x: np.vectorize(lambda a: _loop(a, 0.0))(x),
               "break with assignments": lambda x: np.vectorize(lambda a: _loop(a, 1.0))(x)}
 
-_WITH_WORDS = "`With` is not a HAWK body form; the surface is assignment, expression, if/elif/else and a bounded `for`"
+_WITH_WORDS = "`With` is not a hawk body form; the surface is assignment, expression, if/elif/else and a bounded `for`"
 REFUSED = {
     "for over a value": ("for q in v:\n    y = q", "a `for` must be bounded by a `range(...)`"),
     "while": ("t = x\nwhile t > 0.0:\n    t = t - 1.0\ny = t",
               "`while` is not a body form: a loop needs a compile-time trip count. Write `for _ in range(CAP):` "
               "with `if lnot(cond): break` as its first statement"),
-    "continue": ("t = x\nfor _ in range(3):\n    continue\ny = t", "`continue` is not a HAWK body form"),
+    "continue": ("t = x\nfor _ in range(3):\n    continue\ny = t", "`continue` is not a hawk body form"),
     "break outside a top-level if": ("t = x\nfor _ in range(3):\n    t = t + 1.0\n    break\ny = t",
-                                     "a `break` is a HAWK form only as `if cond: break`"),
+                                     "a `break` is a hawk form only as `if cond: break`"),
     "for else": ("t = x\nfor _ in range(3):\n    t = t + 1.0\nelse:\n    t = 0.0\ny = t",
-                 "a `for ... else` clause is not a HAWK form"),
+                 "a `for ... else` clause is not a hawk form"),
     "one-sided assignment": ("if x > 0.0:\n    q = x\ny = x",
                              "'q' is assigned in only one branch and is not bound before the `if`"),
     "tuples of two lengths at an if": ("p = (x, x)\nif x > 1.0:\n    p = (x, x, x)\ny = p[0]",
@@ -116,24 +116,24 @@ REFUSED = {
     "a value return in a body that also ends without one": ("y = x\nif x > 1.0:\n    return x",
                                                              "'f': a body that returns a value returns one on every "
                                                              "path; this one can end without a `return` (line 3)"),
-    "lambda": ("g = lambda a: a\ny = x", "a lambda is not a HAWK body form"),
+    "lambda": ("g = lambda a: a\ny = x", "a lambda is not a hawk body form"),
     "list comprehension": ("y = sum([q for q in range(3)])",
-                           "a list comprehension is not a HAWK body form — a kernel body is traced ONCE, so a "
+                           "a list comprehension is not a hawk body form — a kernel body is traced ONCE, so a "
                            "comprehension over a lowered loop's own index would build a single element"),
-    "walrus": ("y = (t := x)", "the walrus operator is not a HAWK body form"),
-    "f-string": ('y = x\nq = f"{x}"', "an f-string is not a HAWK body form"),
-    "chained comparison": ("y = 1.0 if 0.0 < x < 1.0 else 0.0", "a chained comparison is not a HAWK body form"),
-    "membership": ("y = 1.0 if x in (1.0, 2.0) else 0.0", "identity / membership (`is`, `in`) is not a HAWK body form"),
-    "attribute store": ("v.q = 1.0\ny = x", "an attribute store is not a HAWK body form"),
+    "walrus": ("y = (t := x)", "the walrus operator is not a hawk body form"),
+    "f-string": ('y = x\nq = f"{x}"', "an f-string is not a hawk body form"),
+    "chained comparison": ("y = 1.0 if 0.0 < x < 1.0 else 0.0", "a chained comparison is not a hawk body form"),
+    "membership": ("y = 1.0 if x in (1.0, 2.0) else 0.0", "identity / membership (`is`, `in`) is not a hawk body form"),
+    "attribute store": ("v.q = 1.0\ny = x", "an attribute store is not a hawk body form"),
     "reserved prefix": ("__hawk_t = x\ny = x", "the name prefix '__hawk_' is reserved"),
-    "try": ("try:\n    y = x\nexcept Exception:\n    y = x", "`Try` is not a HAWK body form"),
-    "import": ("import math\ny = x", "`Import` is not a HAWK body form"),
-    "del": ("t = x\ndel t\ny = x", "`Delete` is not a HAWK body form"),
-    "global": ("global t\ny = x", "`Global` is not a HAWK body form"),
-    "match": ("match 1:\n    case 1:\n        y = x", "`Match` is not a HAWK body form"),
-    "assert": ("assert x > 0.0\ny = x", "`Assert` is not a HAWK body form"),
-    "raise": ("raise ValueError(1)", "`Raise` is not a HAWK body form"),
-    "nested def": ("def g():\n    pass\ny = x", "`FunctionDef` is not a HAWK body form"),
+    "try": ("try:\n    y = x\nexcept Exception:\n    y = x", "`Try` is not a hawk body form"),
+    "import": ("import math\ny = x", "`Import` is not a hawk body form"),
+    "del": ("t = x\ndel t\ny = x", "`Delete` is not a hawk body form"),
+    "global": ("global t\ny = x", "`Global` is not a hawk body form"),
+    "match": ("match 1:\n    case 1:\n        y = x", "`Match` is not a hawk body form"),
+    "assert": ("assert x > 0.0\ny = x", "`Assert` is not a hawk body form"),
+    "raise": ("raise ValueError(1)", "`Raise` is not a hawk body form"),
+    "nested def": ("def g():\n    pass\ny = x", "`FunctionDef` is not a hawk body form"),
     "other with": ("with open('x') as fh:\n    y = x", _WITH_WORDS),
     "return of a value in a body that ends without one":
         ("if x > 0.0:\n    return x", "can end without a `return` (line 2)"),

@@ -17,16 +17,20 @@ import pytest
 import hawk
 import hawk.math as M
 from hawk import (
+    Grid,
     HawkError,
     Index,
     Mutable,
     Param,
+    Record,
     Scalar,
+    Table,
     Terminated,
     Vector,
     _ir,
     runtime,
 )
+from hawk.ext import Guard, Kind
 
 N = 64
 #: the counter of finished samples a caller may bind beside a kernel's planes
@@ -104,9 +108,43 @@ def binned(
 
 
 @hawk.kernel
+def gridded(lane: Grid["row", "col":8], x: Scalar, y: Mutable[Scalar]):  # noqa: F821 axis labels
+    y = 2.0 * x + lane.col
+
+
+Point = Record(pos=Vector[2], mass=Scalar)
+
+
+@hawk.kernel
+def recorded(p: Point, y: Mutable[Scalar]):
+    y = p.mass * p.pos[0]
+
+
+@hawk.kernel
 def keyed(cell: Index, x: Scalar, y: Mutable[Scalar]):
     with hawk.group(key=cell, keys=4, max_size=16) as g:
         y = g.sum(x)
+
+
+@hawk.kernel
+def row_pair(lane: Grid["e"], w: Table["elem", "c":3], y: Mutable[Scalar]):  # noqa: F821 axis labels
+    y = w.at(elem=lane.e, c=1) + w.at(elem=lane.e, c=2)
+
+
+@hawk.kernel
+def rolled(lane: Grid["row":4, "col":16], x: Scalar, y: Mutable[Scalar]):  # noqa: F821 axis labels
+    with hawk.group(over="row") as g:
+        t = g.scratch("t", Scalar)
+        t[g.rank] = x
+        g.barrier()
+        y = t.at(g.rank + 1, edge="wrap") + 10.0 * g.rank
+
+
+@hawk.kernel(kind=Kind("listed_rows", guard=Guard(active_set=True)), steps=1)
+def listed(rate: Scalar, goal: Param, terminated: Terminated, x: Mutable[Scalar]):
+    xn = x + rate
+    x = xn
+    terminated = xn >= goal
 
 
 KERNELS = (
@@ -120,7 +158,16 @@ KERNELS = (
     peak,
     totals,
     binned,
+    gridded,
+    recorded,
+    row_pair,
+    rolled,
+    listed,
 )
+
+#: the plan a deploy makes of a kernel with a Grid, which takes an input given broadcast (its twin binds it compact)
+BROADCAST = "gridded-deployed"
+ROWS, COLS = N // 8, 8
 
 
 def _ramp(i: int, shape=(N,)):
@@ -147,6 +194,22 @@ def base(kernel: str) -> dict:
         "floor_reached": lambda: {"h": _ramp(-0.5), "terminated": zeros(N, dtype=bool)},
         "peak": lambda: {"x": _ramp(0), "hi": zeros(1)},
         "totals": lambda: {"v": _ramp(0, (2, N)), "s": zeros(2)},
+        "gridded": lambda: {"x": _ramp(0, (ROWS, COLS)), "y": zeros((ROWS, COLS))},
+        "recorded": lambda: {
+            "p": {"pos": _ramp(0, (2, N)), "mass": _ramp(1)},
+            "y": zeros(N),
+        },
+        BROADCAST: lambda: {"x": _ramp(0, (1, COLS)), "y": zeros((ROWS, COLS))},
+        "row_pair": lambda: {"w": _ramp(0, (N * 3,)), "y": zeros(N), "e": N},
+        "rolled": lambda: {"x": _ramp(0, (4, 16)), "y": zeros((4, 16))},
+        "listed": lambda: {
+            "rate": _ramp(0),
+            "goal": 2.0,
+            "terminated": zeros(N, dtype=bool),
+            "x": zeros(N),
+            "active_map": np.array([40, 3, 17, 55, 0], dtype=np.int32),
+            "active_count": np.array([5], dtype=np.uint32),
+        },
         "binned": lambda: {
             "cell": np.arange(N, dtype=np.int32) % 4,
             "x": _ramp(0),
@@ -158,6 +221,13 @@ def base(kernel: str) -> dict:
 
 class _Sub(np.ndarray):
     pass
+
+
+class _Fields:
+    """A record value given as an object whose attributes are its fields."""
+
+    def __init__(self, **fields):
+        self.__dict__.update(fields)
 
 
 def _read_only(value):
@@ -227,6 +297,138 @@ def corpus() -> list:
             "six",
             "run",
             lambda: {k: v for k, v in base("six").items() if k in "abc"},
+        ),
+        "gridded-by-label": (
+            "gridded",
+            "bind",
+            lambda: {"x": _ramp(0), "y": np.zeros(N), "row": ROWS},
+        ),
+        "gridded-by-label-run": (
+            "gridded",
+            "run",
+            lambda: {"x": _ramp(0), "row": ROWS},
+        ),
+        "gridded-label-disagrees": (
+            "gridded",
+            "bind",
+            lambda: base("gridded") | {"row": ROWS + 1},
+        ),
+        "gridded-label-static": (
+            "gridded",
+            "bind",
+            lambda: base("gridded") | {"col": 8},
+        ),
+        "gridded-label-text": (
+            "gridded",
+            "bind",
+            lambda: base("gridded") | {"row": "8"},
+        ),
+        "gridded-n-stated": (
+            "gridded",
+            "bind",
+            lambda: base("gridded") | {"n_samples": N},
+        ),
+        "gridded-shape-contradicts": (
+            "gridded",
+            "bind",
+            lambda: base("gridded") | {"x": _ramp(0, (COLS, ROWS + 1))},
+        ),
+        "gridded-shapes-disagree": (
+            "gridded",
+            "bind",
+            lambda: base("gridded") | {"y": np.zeros((ROWS + 1, COLS))},
+        ),
+        "gridded-fortran": (
+            "gridded",
+            "bind",
+            lambda: base("gridded") | {"x": np.asfortranarray(_ramp(0, (ROWS, COLS)))},
+        ),
+        "gridded-no-extent-run": ("gridded", "run", lambda: {}),
+        "recorded-expanded": (
+            "recorded",
+            "bind",
+            lambda: {"p_pos": _ramp(0, (2, N)), "p_mass": _ramp(1), "y": np.zeros(N)},
+        ),
+        "recorded-object": (
+            "recorded",
+            "run",
+            lambda: {"p": _Fields(pos=_ramp(0, (2, N)), mass=_ramp(1))},
+        ),
+        "recorded-field-missing": (
+            "recorded",
+            "bind",
+            lambda: base("recorded") | {"p": {"pos": _ramp(0, (2, N))}},
+        ),
+        "recorded-field-stray": (
+            "recorded",
+            "bind",
+            lambda: (
+                base("recorded")
+                | {"p": {"pos": _ramp(0, (2, N)), "mass": _ramp(1), "charge": _ramp(2)}}
+            ),
+        ),
+        "recorded-field-twice": (
+            "recorded",
+            "bind",
+            lambda: base("recorded") | {"p_mass": _ramp(1)},
+        ),
+        "recorded-field-short": (
+            "recorded",
+            "bind",
+            lambda: (
+                base("recorded")
+                | {"p": {"pos": _ramp(0, (2, N)), "mass": _ramp(1)[:-1]}}
+            ),
+        ),
+        "recorded-pos-float32": (
+            "recorded",
+            "bind",
+            lambda: (
+                base("recorded")
+                | {"p": {"pos": _ramp(0, (2, N)).astype(np.float32), "mass": _ramp(1)}}
+            ),
+        ),
+        f"{BROADCAST}-bind": (BROADCAST, "bind", lambda: base(BROADCAST)),
+        f"{BROADCAST}-run": (
+            BROADCAST,
+            "run",
+            lambda: {"x": _ramp(0, (1, COLS)), "row": ROWS},
+        ),
+        f"{BROADCAST}-row": (
+            BROADCAST,
+            "bind",
+            lambda: base(BROADCAST) | {"x": _ramp(0, (COLS,))},
+        ),
+        f"{BROADCAST}-column": (
+            BROADCAST,
+            "bind",
+            lambda: base(BROADCAST) | {"x": _ramp(0, (ROWS, 1))},
+        ),
+        f"{BROADCAST}-number": (BROADCAST, "run", lambda: {"x": 1.5, "row": ROWS}),
+        f"{BROADCAST}-exact": (
+            BROADCAST,
+            "bind",
+            lambda: base(BROADCAST) | {"x": _ramp(0, (ROWS, COLS))},
+        ),
+        f"{BROADCAST}-mismatched": (
+            BROADCAST,
+            "bind",
+            lambda: base(BROADCAST) | {"x": _ramp(0, (3, COLS))},
+        ),
+        f"{BROADCAST}-too-wide": (
+            BROADCAST,
+            "bind",
+            lambda: base(BROADCAST) | {"x": _ramp(0, (1, COLS + 1))},
+        ),
+        f"{BROADCAST}-float32": (
+            BROADCAST,
+            "bind",
+            lambda: base(BROADCAST) | {"x": _ramp(0, (1, COLS)).astype(np.float32)},
+        ),
+        f"{BROADCAST}-output-broadcast": (
+            BROADCAST,
+            "bind",
+            lambda: base(BROADCAST) | {"y": np.zeros((1, COLS))},
         ),
         "six-n-stated": ("six", "bind", lambda: base("six") | {"n_samples": N}),
         "six-n-wrong": ("six", "bind", lambda: base("six") | {"n_samples": N - 1}),
@@ -354,16 +556,22 @@ def corpus() -> list:
 CORPUS = {label: (kernel, form, make) for label, kernel, form, make in corpus()}
 
 
-@pytest.fixture(scope="module")
-def plans(tmp_path_factory):
+def plans_in(root) -> dict:
+    """The plan of each kernel of the corpus, built into ``root``, and the deployed plan of :data:`BROADCAST`."""
     built = (*KERNELS, keyed)
-    bundle = hawk.build(
-        list(built), tmp_path_factory.mktemp("bind_program"), targets=("host",)
-    )
-    return {
+    bundle = hawk.build(list(built), root, targets=("host",))
+    made = {
         k.name: hawk.plan(hawk.load(bundle.directory, k.name), hawk.HostSerial)
         for k in built
     }
+    return made | {
+        BROADCAST: hawk.deploy(gridded, targets=("host",)).on(hawk.HostSerial)
+    }
+
+
+@pytest.fixture(scope="module")
+def plans(tmp_path_factory):
+    return plans_in(tmp_path_factory.mktemp("bind_program"))
 
 
 def outcome(plan, form: str, arrays: dict) -> str:
@@ -408,10 +616,20 @@ def test_an_accepted_call_reaches_none_of_the_checks_that_word_refusals(
         "peak",
         "totals",
         "binned",
+        "gridded",
+        "recorded",
+        "row_pair",
+        "rolled",
+        "listed",
+        BROADCAST,
     ):
         plans[kernel].bind(**base(kernel)).close()
         if plans[kernel].kernel.output_names():
             plans[kernel].run(**base(kernel))
+    plans["gridded"].bind(x=_ramp(0), y=np.zeros(N), row=ROWS).close()
+    plans["gridded"].run(x=_ramp(0, (ROWS, COLS)))
+    plans["recorded"].run(p=_Fields(pos=_ramp(0, (2, N)), mass=_ramp(1)))
+    plans[BROADCAST].run(x=1.5, row=ROWS)
     plans["switched"].run(**base("switched") | {"k": np.arange(N) % 3})
     plans["six"].run(**{k: v for k, v in base("six").items() if k in "abc"})
     plans["peak"].run(x=_ramp(0))
@@ -422,6 +640,33 @@ def test_an_accepted_call_reaches_none_of_the_checks_that_word_refusals(
     bound.launch()
     # a sample finishes once: the second launch over the finished mask adds none (the checked bind counts so too)
     assert counted[0] == np.count_nonzero(_ramp(-0.5) <= 0.0)
+
+
+def test_a_plain_kernel_enters_neither_the_lane_nor_the_broadcast_module(
+    plans, monkeypatch
+):
+    import inspect
+
+    from hawk import _broadcast, _lane_bind
+
+    entered = []
+    for module in (_lane_bind, _broadcast):
+        for name, function in inspect.getmembers(module, inspect.isfunction):
+            if function.__module__ == module.__name__:
+
+                def counted(
+                    *args, _name=f"{module.__name__}.{name}", _f=function, **kwargs
+                ):
+                    entered.append(_name)
+                    return _f(*args, **kwargs)
+
+                monkeypatch.setattr(module, name, counted)
+    bound = plans["six"].bind(**base("six"))
+    bound.launch()
+    bound.rebind(a=_ramp(7))
+    bound.close()
+    plans["six"].run(**{k: v for k, v in base("six").items() if k in "abc"})
+    assert entered == []
 
 
 def test_a_rebind_of_one_array_keeps_the_planes_of_the_others(plans):
@@ -919,6 +1164,209 @@ RECORDED = {
     "totals-v-short": "refused, HawkError: kernel 'totals': argument 'v': hawk.runtime binds a plane at computed sample offsets, so it must be C-contiguous, got a strided buffer — pass np.ascontiguousarray(v)",
     "totals-v-strided": "refused, HawkError: kernel 'totals': argument 'v': hawk.runtime binds a plane at computed sample offsets, so it must be C-contiguous, got a strided buffer — pass np.ascontiguousarray(v)",
     "totals-v-subclass": "accepted",
+    "gridded-bind": "accepted",
+    "gridded-by-label": "accepted",
+    "gridded-by-label-run": "accepted =288.0",
+    "gridded-deployed-bind": "accepted",
+    "gridded-deployed-column": "accepted",
+    "gridded-deployed-exact": "accepted",
+    "gridded-deployed-float32": "refused, HawkError: kernel 'gridded': argument 'x': expected dtype float64, got float32 — pass np.asarray(x, dtype=np.float64)",
+    "gridded-deployed-mismatched": "refused, HawkError: gridded: argument 'x' has shape (3, 8), which does not broadcast against (row, 8): a read-only per-sample input may be a scalar, have axes of size 1, or have fewer axes (right-aligned, as in NumPy)",
+    "gridded-deployed-number": "accepted =416.0",
+    "gridded-deployed-output-broadcast": "accepted",
+    "gridded-deployed-row": "accepted",
+    "gridded-deployed-run": "accepted =288.0",
+    "gridded-deployed-too-wide": "refused, HawkError: gridded: argument 'x' has shape (1, 9), which does not broadcast against (row, 8): a read-only per-sample input may be a scalar, have axes of size 1, or have fewer axes (right-aligned, as in NumPy)",
+    "gridded-fortran": 'refused, HawkError: hawk.runtime.run: Grid["row", "col":8]: sample-shaped argument \'x\' (shape (8, 8)) must be C-contiguous to bind without a copy — pass np.ascontiguousarray(x)',
+    "gridded-label-disagrees": 'refused, HawkError: hawk.runtime.run: Grid["row", "col":8]: row=9 gives 72 samples, but the sample-shaped planes bound hold 64',
+    "gridded-label-static": 'refused, HawkError: hawk.runtime.run: Grid["row", "col":8]: the axis \'col\' is static (8); drop col=',
+    "gridded-label-text": 'refused, HawkError: hawk.runtime.run: Grid["row", "col":8]: row= is the extent of the first axis, a positive int; got \'8\'',
+    "gridded-missing": "refused, HawkError: kernel 'gridded': argument 'x': this kernel declares a 'plane_in' slot for it, but no value was bound",
+    "gridded-n-stated": 'refused, HawkError: hawk.runtime.run: Grid["row", "col":8] takes its extent by label, not as a total: pass row=<extent of \'row\'> instead of n=/n_samples=',
+    "gridded-no-extent-run": "refused, HawkError: hawk.runtime.run: Grid[\"row\", \"col\":8] has a runtime first axis 'row' and this launch binds no per-sample plane to read it from; pass row=<extent of 'row'> (a Table's or buffer's length is never the sample count)",
+    "gridded-run": "accepted =288.0",
+    "gridded-shape-contradicts": 'refused, HawkError: hawk.runtime.run: Grid["row", "col":8]: argument \'x\' has shape (8, 9), which does not broadcast against (row, 8): a read-only per-sample input may be a scalar, have axes of size 1, or have fewer axes (right-aligned, as in NumPy)',
+    "gridded-shapes-disagree": 'refused, HawkError: hawk.runtime.run: Grid["row", "col":8]: sample-shaped arguments disagree on the sample shape: (9, 8) vs (8, 8) (\'x\')',
+    "gridded-stray": "refused, HawkError: kernel 'gridded': ['stray'] are not planes it declares (declared: ['x', 'y'])",
+    "gridded-x-0d": "refused, HawkError: gridded: argument 'x' has shape (), which broadcasts against (row, 8) along [] only; this plan was made from a loaded artifact, which reads it per sample; deploy the kernel (hawk.deploy) to bind it as given",
+    "gridded-x-2d": "accepted",
+    "gridded-x-empty": 'refused, HawkError: hawk.runtime.run: Grid["row", "col":8]: argument \'x\' has shape (8, 0), which does not broadcast against (row, 8): a read-only per-sample input may be a scalar, have axes of size 1, or have fewer axes (right-aligned, as in NumPy)',
+    "gridded-x-float32": "refused, HawkError: kernel 'gridded': argument 'x': expected dtype float64, got float32 — pass np.asarray(x, dtype=np.float64)",
+    "gridded-x-fortran": 'refused, HawkError: hawk.runtime.run: Grid["row", "col":8]: argument \'x\' has shape (2, 8, 8), which does not broadcast against (row, 8): a read-only per-sample input may be a scalar, have axes of size 1, or have fewer axes (right-aligned, as in NumPy)',
+    "gridded-x-int64": "refused, HawkError: kernel 'gridded': argument 'x': expected dtype float64, got int64 — pass np.asarray(x, dtype=np.float64)",
+    "gridded-x-list": "refused, HawkError: kernel 'gridded': argument 'x': expected an array (a numpy array or anything that exports DLPack), got list, a plain buffer — wrap it in numpy.asarray(x, ...)",
+    "gridded-x-marked": "refused, HawkError: kernel 'gridded': plane 'x' is declared 1 component(s) wide, so at n=64 its plane is (64,); got (8, 8); pass a slice of 64 samples",
+    "gridded-x-number": "refused, HawkError: gridded: argument 'x' has shape (), which broadcasts against (row, 8) along [] only; this plan was made from a loaded artifact, which reads it per sample; deploy the kernel (hawk.deploy) to bind it as given",
+    "gridded-x-readonly": "accepted",
+    "gridded-x-short": 'refused, HawkError: hawk.runtime.run: Grid["row", "col":8]: argument \'x\' has shape (8, 7), which does not broadcast against (row, 8): a read-only per-sample input may be a scalar, have axes of size 1, or have fewer axes (right-aligned, as in NumPy)',
+    "gridded-x-strided": 'refused, HawkError: hawk.runtime.run: Grid["row", "col":8]: sample-shaped argument \'x\' (shape (8, 8)) must be C-contiguous to bind without a copy — pass np.ascontiguousarray(x)',
+    "gridded-x-subclass": "accepted",
+    "gridded-y-0d": 'refused, HawkError: hawk.runtime.run: Grid["row", "col":8]: argument \'y\' has shape (), but it is written per sample and takes the exact shape (row, 8); only a read-only per-sample input broadcasts',
+    "gridded-y-2d": "accepted",
+    "gridded-y-empty": "refused, HawkError: hawk.runtime.run: Grid[\"row\", \"col\":8]: argument 'y' has shape (8, 0), which contradicts the declaration; expected (row, 8) (the static extents are part of the kernel, only 'row' is the caller's)",
+    "gridded-y-float32": "refused, HawkError: kernel 'gridded': argument 'y': expected dtype float64, got float32 — pass np.asarray(y, dtype=np.float64)",
+    "gridded-y-fortran": "refused, HawkError: kernel 'gridded': 2 arguments failed validation:\n  - argument 'y': hawk.runtime binds a plane at computed sample offsets, so it must be C-contiguous, got a strided buffer — pass np.ascontiguousarray(y)\n  - plane 'y' is declared 1 component(s) wide, so at n=64 its plane is (64,); got (2, 8, 8); pass a slice of 64 samples",
+    "gridded-y-int64": "refused, HawkError: kernel 'gridded': argument 'y': expected dtype float64, got int64 — pass np.asarray(y, dtype=np.float64)",
+    "gridded-y-list": "refused, HawkError: kernel 'gridded': argument 'y': expected an array (a numpy array or anything that exports DLPack), got list, a plain buffer — wrap it in numpy.asarray(y, ...)",
+    "gridded-y-marked": "refused, HawkError: kernel 'gridded': plane 'y' is declared 1 component(s) wide, so at n=64 its plane is (64,); got (8, 8); pass a slice of 64 samples",
+    "gridded-y-number": 'refused, HawkError: hawk.runtime.run: Grid["row", "col":8]: argument \'y\' has shape (), but it is written per sample and takes the exact shape (row, 8); only a read-only per-sample input broadcasts',
+    "gridded-y-readonly": "refused, HawkError: kernel 'gridded': argument 'y': role 'mutable' is written by the kernel, so it must be writable, got a read-only array — pass a writable array, e.g. np.array(y) rather than a read-only view",
+    "gridded-y-short": "refused, HawkError: hawk.runtime.run: Grid[\"row\", \"col\":8]: argument 'y' has shape (8, 7), which contradicts the declaration; expected (row, 8) (the static extents are part of the kernel, only 'row' is the caller's)",
+    "gridded-y-strided": 'refused, HawkError: hawk.runtime.run: Grid["row", "col":8]: sample-shaped argument \'y\' (shape (8, 8)) must be C-contiguous to bind without a copy — pass np.ascontiguousarray(y)',
+    "gridded-y-subclass": "accepted",
+    "recorded-bind": "accepted",
+    "recorded-expanded": "accepted",
+    "recorded-field-missing": "refused, HawkError: kernel 'recorded': record 'p' declares the fields ['mass', 'pos']; the value lacks ['mass']",
+    "recorded-field-short": "refused, HawkError: hawk.runtime.run: the bound per-sample planes disagree on the sample count: [('p_mass', 63), ('p_pos', 64), ('y', 64)] — pass n_samples= explicitly to say which is right",
+    "recorded-field-stray": "refused, HawkError: kernel 'recorded': record 'p' declares the fields ['mass', 'pos']; ['charge'] are not fields of it",
+    "recorded-field-twice": "refused, HawkError: kernel 'recorded': 'p_mass' is given both by itself and as the field 'mass' of 'p'",
+    "recorded-missing": "refused, HawkError: kernel 'recorded': 2 arguments failed validation:\n  - argument 'p_pos': this kernel declares a 'plane_in' slot for it, but no value was bound\n  - argument 'p_mass': this kernel declares a 'plane_in' slot for it, but no value was bound",
+    "recorded-object": "accepted =26.540682414698164",
+    "recorded-pos-float32": "refused, HawkError: kernel 'recorded': argument 'p_pos': expected dtype float64, got float32 — pass np.asarray(p_pos, dtype=np.float64)",
+    "recorded-run": "accepted =26.540682414698164",
+    "recorded-stray": "refused, HawkError: kernel 'recorded': ['stray'] are not planes it declares (declared: ['p_mass', 'p_pos', 'y'])",
+    "recorded-y-0d": "refused, HawkError: hawk.runtime.run: 'y' is one sample (shape ()) but 'p_pos' is a batch of 64 (shape (2, 64)); a call is one sample or one batch, never both. A value shared by every sample is a Param (scalar) or a Table (vector); a Grid kernel's per-sample input also takes a scalar; or tile it once: np.full(64, y)",
+    "recorded-y-2d": "refused, HawkError: kernel 'recorded': plane 'y' is declared 1 component(s) wide, so at n=64 its plane is (64,); got (1, 64); pass a slice of 64 samples",
+    "recorded-y-empty": "refused, HawkError: hawk.runtime.run: the bound per-sample planes disagree on the sample count: [('p_mass', 64), ('p_pos', 64), ('y', 0)] — pass n_samples= explicitly to say which is right",
+    "recorded-y-float32": "refused, HawkError: kernel 'recorded': argument 'y': expected dtype float64, got float32 — pass np.asarray(y, dtype=np.float64)",
+    "recorded-y-fortran": "refused, HawkError: kernel 'recorded': 2 arguments failed validation:\n  - argument 'y': hawk.runtime binds a plane at computed sample offsets, so it must be C-contiguous, got a strided buffer — pass np.ascontiguousarray(y)\n  - plane 'y' is declared 1 component(s) wide, so at n=64 its plane is (64,); got (2, 64); pass a slice of 64 samples",
+    "recorded-y-int64": "refused, HawkError: kernel 'recorded': argument 'y': expected dtype float64, got int64 — pass np.asarray(y, dtype=np.float64)",
+    "recorded-y-list": "refused, TypeError: list exports neither the buffer protocol nor DLPack",
+    "recorded-y-marked": "accepted",
+    "recorded-y-number": "refused, HawkError: hawk.runtime.run: argument 'y' was given a Python float, which cannot be bound by address or receive a write; pass a writable 0-d array (np.array(y))",
+    "recorded-y-readonly": "refused, HawkError: kernel 'recorded': argument 'y': role 'mutable' is written by the kernel, so it must be writable, got a read-only array — pass a writable array, e.g. np.array(y) rather than a read-only view",
+    "recorded-y-short": "refused, HawkError: hawk.runtime.run: the bound per-sample planes disagree on the sample count: [('p_mass', 64), ('p_pos', 64), ('y', 63)] — pass n_samples= explicitly to say which is right",
+    "recorded-y-strided": "refused, HawkError: kernel 'recorded': argument 'y': hawk.runtime binds a plane at computed sample offsets, so it must be C-contiguous, got a strided buffer — pass np.ascontiguousarray(y)",
+    "recorded-y-subclass": "accepted",
+    "listed-active_count-0d": "refused, HawkError: slot 2 ('active_count'): a table needs at least one dimension",
+    "listed-active_count-2d": "refused, HawkError: slot 2 ('active_count'): the index count is one cell, shape (1,)",
+    "listed-active_count-empty": "refused, HawkError: slot 2 ('active_count'): the index count is one cell, shape (1,)",
+    "listed-active_count-float32": "refused, HawkError: kernel 'listed': argument 'active_count': expected dtype uint32, got float32 — pass np.asarray(active_count, dtype=np.uint32)",
+    "listed-active_count-fortran": "refused, HawkError: slot 2 ('active_count'): the index count is one cell, shape (1,)",
+    "listed-active_count-int64": "refused, HawkError: kernel 'listed': argument 'active_count': expected dtype uint32, got int64 — pass np.asarray(active_count, dtype=np.uint32)",
+    "listed-active_count-list": "refused, HawkError: kernel 'listed': argument 'active_count': expected an array (a numpy array or anything that exports DLPack), got list, a plain buffer — wrap it in numpy.asarray(active_count, ...)",
+    "listed-active_count-marked": "accepted",
+    "listed-active_count-number": "refused, HawkError: kernel 'listed': argument 'active_count' was given a Python float, which cannot be bound by address or receive a write; pass a writable 0-d array (np.array(active_count))",
+    "listed-active_count-readonly": "accepted",
+    "listed-active_count-short": "refused, HawkError: slot 2 ('active_count'): the index count is one cell, shape (1,)",
+    "listed-active_count-strided": "accepted",
+    "listed-active_count-subclass": "accepted",
+    "listed-active_map-0d": "refused, HawkError: slot 3 ('active_map'): a table needs at least one dimension",
+    "listed-active_map-2d": "refused, HawkError: slot 3 ('active_map'): the index map is one dimension",
+    "listed-active_map-empty": "accepted",
+    "listed-active_map-float32": "refused, HawkError: kernel 'listed': argument 'active_map': expected dtype int32, got float32 — pass np.asarray(active_map, dtype=np.int32)",
+    "listed-active_map-fortran": "refused, HawkError: kernel 'listed': argument 'active_map': hawk.runtime binds a plane at computed sample offsets, so it must be C-contiguous, got a strided buffer — pass np.ascontiguousarray(active_map)",
+    "listed-active_map-int64": "refused, HawkError: kernel 'listed': argument 'active_map': expected dtype int32, got int64 — pass np.asarray(active_map, dtype=np.int32)",
+    "listed-active_map-list": "refused, HawkError: kernel 'listed': argument 'active_map': expected an array (a numpy array or anything that exports DLPack), got list, a plain buffer — wrap it in numpy.asarray(active_map, ...)",
+    "listed-active_map-marked": "accepted",
+    "listed-active_map-number": "refused, HawkError: kernel 'listed': argument 'active_map' was given a Python float, which cannot be bound by address or receive a write; pass a writable 0-d array (np.array(active_map))",
+    "listed-active_map-readonly": "accepted",
+    "listed-active_map-short": "accepted",
+    "listed-active_map-strided": "refused, HawkError: kernel 'listed': argument 'active_map': hawk.runtime binds a plane at computed sample offsets, so it must be C-contiguous, got a strided buffer — pass np.ascontiguousarray(active_map)",
+    "listed-active_map-subclass": "accepted",
+    "listed-bind": "accepted",
+    "listed-missing": "refused, HawkError: kernel 'listed': argument 'rate': this kernel declares a 'plane_in' slot for it, but no value was bound",
+    "listed-rate-0d": "refused, HawkError: hawk.runtime.run: 'rate' is one sample (shape ()) but 'x' is a batch of 64 (shape (64,)); a call is one sample or one batch, never both. A value shared by every sample is a Param (scalar) or a Table (vector); a Grid kernel's per-sample input also takes a scalar; or tile it once: np.full(64, rate)",
+    "listed-rate-2d": "refused, HawkError: kernel 'listed': plane 'rate' is declared 1 component(s) wide, so at n=64 its plane is (64,); got (1, 64); pass a slice of 64 samples",
+    "listed-rate-empty": "refused, HawkError: hawk.runtime.run: the bound per-sample planes disagree on the sample count: [('rate', 0), ('terminated', 64), ('x', 64)] — pass n_samples= explicitly to say which is right",
+    "listed-rate-float32": "refused, HawkError: kernel 'listed': argument 'rate': expected dtype float64, got float32 — pass np.asarray(rate, dtype=np.float64)",
+    "listed-rate-fortran": "refused, HawkError: kernel 'listed': 2 arguments failed validation:\n  - argument 'rate': hawk.runtime binds a plane at computed sample offsets, so it must be C-contiguous, got a strided buffer — pass np.ascontiguousarray(rate)\n  - plane 'rate' is declared 1 component(s) wide, so at n=64 its plane is (64,); got (2, 64); pass a slice of 64 samples",
+    "listed-rate-int64": "refused, HawkError: kernel 'listed': argument 'rate': expected dtype float64, got int64 — pass np.asarray(rate, dtype=np.float64)",
+    "listed-rate-list": "refused, TypeError: list exports neither the buffer protocol nor DLPack",
+    "listed-rate-marked": "accepted",
+    "listed-rate-number": "refused, HawkError: hawk.runtime.run: 'rate' is one sample (shape ()) but 'x' is a batch of 64 (shape (64,)); a call is one sample or one batch, never both. A value shared by every sample is a Param (scalar) or a Table (vector); a Grid kernel's per-sample input also takes a scalar; or tile it once: np.full(64, rate)",
+    "listed-rate-readonly": "accepted",
+    "listed-rate-short": "refused, HawkError: hawk.runtime.run: the bound per-sample planes disagree on the sample count: [('rate', 63), ('terminated', 64), ('x', 64)] — pass n_samples= explicitly to say which is right",
+    "listed-rate-strided": "refused, HawkError: kernel 'listed': argument 'rate': hawk.runtime binds a plane at computed sample offsets, so it must be C-contiguous, got a strided buffer — pass np.ascontiguousarray(rate)",
+    "listed-rate-subclass": "accepted",
+    "listed-run": "accepted =1.8253968253968254",
+    "listed-stray": "refused, HawkError: kernel 'listed': ['stray'] are not planes it declares (declared: ['active_count', 'active_map', 'finished_count', 'goal', 'rate', 'terminated', 'x'])",
+    "listed-terminated-0d": "refused, HawkError: hawk.runtime.run: 'terminated' is one sample (shape ()) but 'x' is a batch of 64 (shape (64,)); a call is one sample or one batch, never both. A value shared by every sample is a Param (scalar) or a Table (vector); a Grid kernel's per-sample input also takes a scalar; or tile it once: np.full(64, terminated)",
+    "listed-terminated-2d": "refused, HawkError: kernel 'listed': plane 'terminated' is declared 1 component(s) wide, so at n=64 its plane is (64,); got (1, 64); pass a slice of 64 samples",
+    "listed-terminated-empty": "refused, HawkError: hawk.runtime.run: the bound per-sample planes disagree on the sample count: [('rate', 64), ('terminated', 0), ('x', 64)] — pass n_samples= explicitly to say which is right",
+    "listed-terminated-float32": "refused, HawkError: kernel 'listed': argument 'terminated': expected dtype bool, got float32 — pass np.asarray(terminated, dtype=bool)",
+    "listed-terminated-fortran": "refused, HawkError: kernel 'listed': 2 arguments failed validation:\n  - argument 'terminated': hawk.runtime binds a plane at computed sample offsets, so it must be C-contiguous, got a strided buffer — pass np.ascontiguousarray(terminated)\n  - plane 'terminated' is declared 1 component(s) wide, so at n=64 its plane is (64,); got (2, 64); pass a slice of 64 samples",
+    "listed-terminated-int64": "refused, HawkError: kernel 'listed': argument 'terminated': expected dtype bool, got int64 — pass np.asarray(terminated, dtype=bool)",
+    "listed-terminated-list": "refused, TypeError: list exports neither the buffer protocol nor DLPack",
+    "listed-terminated-marked": "accepted",
+    "listed-terminated-number": "refused, HawkError: hawk.runtime.run: argument 'terminated' was given a Python float, which cannot be bound by address or receive a write; pass a writable 0-d array (np.array(terminated))",
+    "listed-terminated-readonly": "refused, HawkError: slot 5 ('terminated'): a read-only plane in a written slot",
+    "listed-terminated-short": "refused, HawkError: hawk.runtime.run: the bound per-sample planes disagree on the sample count: [('rate', 64), ('terminated', 63), ('x', 64)] — pass n_samples= explicitly to say which is right",
+    "listed-terminated-strided": "refused, HawkError: kernel 'listed': argument 'terminated': hawk.runtime binds a plane at computed sample offsets, so it must be C-contiguous, got a strided buffer — pass np.ascontiguousarray(terminated)",
+    "listed-terminated-subclass": "accepted",
+    "listed-x-0d": "refused, HawkError: hawk.runtime.run: 'x' is one sample (shape ()) but 'rate' is a batch of 64 (shape (64,)); a call is one sample or one batch, never both. A value shared by every sample is a Param (scalar) or a Table (vector); a Grid kernel's per-sample input also takes a scalar; or tile it once: np.full(64, x)",
+    "listed-x-2d": "refused, HawkError: kernel 'listed': plane 'x' is declared 1 component(s) wide, so at n=64 its plane is (64,); got (1, 64); pass a slice of 64 samples",
+    "listed-x-empty": "refused, HawkError: hawk.runtime.run: the bound per-sample planes disagree on the sample count: [('rate', 64), ('terminated', 64), ('x', 0)] — pass n_samples= explicitly to say which is right",
+    "listed-x-float32": "refused, HawkError: kernel 'listed': argument 'x': expected dtype float64, got float32 — pass np.asarray(x, dtype=np.float64)",
+    "listed-x-fortran": "refused, HawkError: kernel 'listed': 2 arguments failed validation:\n  - argument 'x': hawk.runtime binds a plane at computed sample offsets, so it must be C-contiguous, got a strided buffer — pass np.ascontiguousarray(x)\n  - plane 'x' is declared 1 component(s) wide, so at n=64 its plane is (64,); got (2, 64); pass a slice of 64 samples",
+    "listed-x-int64": "refused, HawkError: kernel 'listed': argument 'x': expected dtype float64, got int64 — pass np.asarray(x, dtype=np.float64)",
+    "listed-x-list": "refused, TypeError: list exports neither the buffer protocol nor DLPack",
+    "listed-x-marked": "accepted",
+    "listed-x-number": "refused, HawkError: hawk.runtime.run: argument 'x' was given a Python float, which cannot be bound by address or receive a write; pass a writable 0-d array (np.array(x))",
+    "listed-x-readonly": "refused, HawkError: kernel 'listed': argument 'x': role 'mutable' is written by the kernel, so it must be writable, got a read-only array — pass a writable array, e.g. np.array(x) rather than a read-only view",
+    "listed-x-short": "refused, HawkError: hawk.runtime.run: the bound per-sample planes disagree on the sample count: [('rate', 64), ('terminated', 64), ('x', 63)] — pass n_samples= explicitly to say which is right",
+    "listed-x-strided": "refused, HawkError: kernel 'listed': argument 'x': hawk.runtime binds a plane at computed sample offsets, so it must be C-contiguous, got a strided buffer — pass np.ascontiguousarray(x)",
+    "listed-x-subclass": "accepted",
+    "rolled-bind": "accepted",
+    "rolled-missing": "refused, HawkError: kernel 'rolled': argument 'x': this kernel declares a 'plane_in' slot for it, but no value was bound",
+    "rolled-run": "accepted =992.0",
+    "rolled-stray": "refused, HawkError: kernel 'rolled': ['stray'] are not planes it declares (declared: ['group_scratch_t', 'x', 'y'])",
+    "rolled-x-0d": "refused, HawkError: rolled: argument 'x' has shape (), which broadcasts against (4, 16) along [] only; this plan was made from a loaded artifact, which reads it per sample; deploy the kernel (hawk.deploy) to bind it as given",
+    "rolled-x-2d": "accepted",
+    "rolled-x-empty": 'refused, HawkError: hawk.runtime.run: Grid["row":4, "col":16]: argument \'x\' has shape (4, 0), which does not broadcast against (4, 16): a read-only per-sample input may be a scalar, have axes of size 1, or have fewer axes (right-aligned, as in NumPy)',
+    "rolled-x-float32": "refused, HawkError: kernel 'rolled': argument 'x': expected dtype float64, got float32 — pass np.asarray(x, dtype=np.float64)",
+    "rolled-x-fortran": 'refused, HawkError: hawk.runtime.run: Grid["row":4, "col":16]: argument \'x\' has shape (2, 4, 16), which does not broadcast against (4, 16): a read-only per-sample input may be a scalar, have axes of size 1, or have fewer axes (right-aligned, as in NumPy)',
+    "rolled-x-int64": "refused, HawkError: kernel 'rolled': argument 'x': expected dtype float64, got int64 — pass np.asarray(x, dtype=np.float64)",
+    "rolled-x-list": "refused, HawkError: kernel 'rolled': argument 'x': expected an array (a numpy array or anything that exports DLPack), got list, a plain buffer — wrap it in numpy.asarray(x, ...)",
+    "rolled-x-marked": "refused, HawkError: kernel 'rolled': plane 'x' is declared 1 component(s) wide, so at n=64 its plane is (64,); got (4, 16); pass a slice of 64 samples",
+    "rolled-x-number": "refused, HawkError: rolled: argument 'x' has shape (), which broadcasts against (4, 16) along [] only; this plan was made from a loaded artifact, which reads it per sample; deploy the kernel (hawk.deploy) to bind it as given",
+    "rolled-x-readonly": "accepted",
+    "rolled-x-short": 'refused, HawkError: hawk.runtime.run: Grid["row":4, "col":16]: argument \'x\' has shape (4, 15), which does not broadcast against (4, 16): a read-only per-sample input may be a scalar, have axes of size 1, or have fewer axes (right-aligned, as in NumPy)',
+    "rolled-x-strided": 'refused, HawkError: hawk.runtime.run: Grid["row":4, "col":16]: sample-shaped argument \'x\' (shape (4, 16)) must be C-contiguous to bind without a copy — pass np.ascontiguousarray(x)',
+    "rolled-x-subclass": "accepted",
+    "rolled-y-0d": 'refused, HawkError: hawk.runtime.run: Grid["row":4, "col":16]: argument \'y\' has shape (), but it is written per sample and takes the exact shape (4, 16); only a read-only per-sample input broadcasts',
+    "rolled-y-2d": "accepted",
+    "rolled-y-empty": 'refused, HawkError: hawk.runtime.run: Grid["row":4, "col":16]: argument \'y\' has shape (4, 0), which contradicts the declaration; expected (4, 16) (the static extents are part of the kernel)',
+    "rolled-y-float32": "refused, HawkError: kernel 'rolled': argument 'y': expected dtype float64, got float32 — pass np.asarray(y, dtype=np.float64)",
+    "rolled-y-fortran": "refused, HawkError: kernel 'rolled': 2 arguments failed validation:\n  - argument 'y': hawk.runtime binds a plane at computed sample offsets, so it must be C-contiguous, got a strided buffer — pass np.ascontiguousarray(y)\n  - plane 'y' is declared 1 component(s) wide, so at n=64 its plane is (64,); got (2, 4, 16); pass a slice of 64 samples",
+    "rolled-y-int64": "refused, HawkError: kernel 'rolled': argument 'y': expected dtype float64, got int64 — pass np.asarray(y, dtype=np.float64)",
+    "rolled-y-list": "refused, HawkError: kernel 'rolled': argument 'y': expected an array (a numpy array or anything that exports DLPack), got list, a plain buffer — wrap it in numpy.asarray(y, ...)",
+    "rolled-y-marked": "refused, HawkError: kernel 'rolled': plane 'y' is declared 1 component(s) wide, so at n=64 its plane is (64,); got (4, 16); pass a slice of 64 samples",
+    "rolled-y-number": 'refused, HawkError: hawk.runtime.run: Grid["row":4, "col":16]: argument \'y\' has shape (), but it is written per sample and takes the exact shape (4, 16); only a read-only per-sample input broadcasts',
+    "rolled-y-readonly": "refused, HawkError: kernel 'rolled': argument 'y': role 'mutable' is written by the kernel, so it must be writable, got a read-only array — pass a writable array, e.g. np.array(y) rather than a read-only view",
+    "rolled-y-short": 'refused, HawkError: hawk.runtime.run: Grid["row":4, "col":16]: argument \'y\' has shape (4, 15), which contradicts the declaration; expected (4, 16) (the static extents are part of the kernel)',
+    "rolled-y-strided": 'refused, HawkError: hawk.runtime.run: Grid["row":4, "col":16]: sample-shaped argument \'y\' (shape (4, 16)) must be C-contiguous to bind without a copy — pass np.ascontiguousarray(y)',
+    "rolled-y-subclass": "accepted",
+    "row_pair-bind": "accepted",
+    "row_pair-missing": "refused, HawkError: kernel 'row_pair': argument 'w': this kernel declares a 'lookup' slot for it, but no value was bound",
+    "row_pair-run": "accepted =64.33507853403142",
+    "row_pair-stray": "refused, HawkError: kernel 'row_pair': ['stray'] are not planes it declares (declared: ['w', 'w_elem', 'y'])",
+    "row_pair-w-0d": "refused, HawkError: slot 1 ('w'): a plane of one dimension or more is expected",
+    "row_pair-w-2d": "accepted",
+    "row_pair-w-empty": "accepted",
+    "row_pair-w-float32": "refused, HawkError: kernel 'row_pair': argument 'w': expected dtype float64, got float32 — pass np.asarray(w, dtype=np.float64)",
+    "row_pair-w-fortran": "refused, HawkError: kernel 'row_pair': argument 'w': hawk.runtime binds a plane at computed sample offsets, so it must be C-contiguous, got a strided buffer — pass np.ascontiguousarray(w)",
+    "row_pair-w-int64": "refused, HawkError: kernel 'row_pair': argument 'w': expected dtype float64, got int64 — pass np.asarray(w, dtype=np.float64)",
+    "row_pair-w-list": "refused, HawkError: kernel 'row_pair': argument 'w': expected an array (a numpy array or anything that exports DLPack), got list, a plain buffer — wrap it in numpy.asarray(w, ...)",
+    "row_pair-w-marked": "accepted",
+    "row_pair-w-number": "refused, HawkError: kernel 'row_pair': argument 'w' was given a Python float, which cannot be bound by address or receive a write; pass a writable 0-d array (np.array(w))",
+    "row_pair-w-readonly": "accepted",
+    "row_pair-w-short": "refused, HawkError: slot 1 ('w'): a plane of 2 dimension(s) is expected; 191 elements do not fit the plane either: the payload and the stated axes take 3 each, the runtime axis the rest",
+    "row_pair-w-strided": "refused, HawkError: kernel 'row_pair': argument 'w': hawk.runtime binds a plane at computed sample offsets, so it must be C-contiguous, got a strided buffer — pass np.ascontiguousarray(w)",
+    "row_pair-w-subclass": "accepted",
+    "row_pair-y-0d": "refused, HawkError: hawk.runtime.run: Grid[\"e\"]: argument 'y' has shape (), but it is written per sample and takes the exact shape (e); only a read-only per-sample input broadcasts",
+    "row_pair-y-2d": "refused, HawkError: kernel 'row_pair': plane 'y' is declared 1 component(s) wide, so at n=64 its plane is (64,); got (1, 64); pass a slice of 64 samples",
+    "row_pair-y-empty": "refused, HawkError: kernel 'row_pair': plane 'y' is declared 1 component(s) wide, so at n=64 its plane is (64,); got (0,); pass a slice of 64 samples",
+    "row_pair-y-float32": "refused, HawkError: kernel 'row_pair': argument 'y': expected dtype float64, got float32 — pass np.asarray(y, dtype=np.float64)",
+    "row_pair-y-fortran": "refused, HawkError: kernel 'row_pair': 2 arguments failed validation:\n  - argument 'y': hawk.runtime binds a plane at computed sample offsets, so it must be C-contiguous, got a strided buffer — pass np.ascontiguousarray(y)\n  - plane 'y' is declared 1 component(s) wide, so at n=64 its plane is (64,); got (2, 64); pass a slice of 64 samples",
+    "row_pair-y-int64": "refused, HawkError: kernel 'row_pair': argument 'y': expected dtype float64, got int64 — pass np.asarray(y, dtype=np.float64)",
+    "row_pair-y-list": "refused, HawkError: kernel 'row_pair': argument 'y': expected an array (a numpy array or anything that exports DLPack), got list, a plain buffer — wrap it in numpy.asarray(y, ...)",
+    "row_pair-y-marked": "accepted",
+    "row_pair-y-number": "refused, HawkError: hawk.runtime.run: Grid[\"e\"]: argument 'y' has shape (), but it is written per sample and takes the exact shape (e); only a read-only per-sample input broadcasts",
+    "row_pair-y-readonly": "refused, HawkError: kernel 'row_pair': argument 'y': role 'mutable' is written by the kernel, so it must be writable, got a read-only array — pass a writable array, e.g. np.array(y) rather than a read-only view",
+    "row_pair-y-short": "refused, HawkError: kernel 'row_pair': plane 'y' is declared 1 component(s) wide, so at n=64 its plane is (64,); got (63,); pass a slice of 64 samples",
+    "row_pair-y-strided": "refused, HawkError: kernel 'row_pair': argument 'y': hawk.runtime binds a plane at computed sample offsets, so it must be C-contiguous, got a strided buffer — pass np.ascontiguousarray(y)",
+    "row_pair-y-subclass": "accepted",
 }
 
 

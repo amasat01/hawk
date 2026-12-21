@@ -5,7 +5,7 @@
 
 The reverse of an ordered sum accumulates the gradient of each table it reads by key, a scatter-add
 whose atomic order varies between launches. Here every such accumulate (at the top level or in the
-body of a loop) is stated as an ``ordered_accum_write`` of the lowering wing: the lane's contribution into the
+body of a loop) is stated as an ordered accumulate write: the lane's contribution into the
 cell, applied in sample order. That is the math; how a backend keeps the order is its own lowering of the node."""
 
 from __future__ import annotations

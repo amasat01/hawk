@@ -31,6 +31,7 @@ from hawk import Grid, HawkError, Index, Kernel, Mutable, Scalar, Vector, kernel
 from hawk.artifact import build_bundle
 from conftest import sidecar_of
 from hawk import _ir
+from hawk._place import as_target
 
 R, COL = 4, 64
 N = R * COL
@@ -86,7 +87,7 @@ def _tol(mode):
 def test_x_over_its_row_sum_matches_numpy(tmp_path, cache_dir, mode, which):
     bundle = _bundle([which], tmp_path, mode, cache_dir)
     assert [a.name for a in bundle.artifacts] == [which.name, f"{which.name}_2"]
-    assert list(bundle.artifacts[0].description["keyed"]) == ["cut0"]
+    assert list(as_target(bundle.artifacts[0].description, "host")["keyed"]) == ["cut0"]
     x = _x(mode)
     z = np.zeros(N, dtype=mode)
     _run(bundle, which.name, x=x, out=z)
@@ -109,7 +110,7 @@ def test_x_minus_its_row_mean_matches_numpy(tmp_path, cache_dir, mode):
 @pytest.mark.parametrize("mode", ["float64", "float32"])
 def test_a_vector_payload_is_read_back_per_component(tmp_path, cache_dir, mode):
     bundle = _bundle([pair], tmp_path, mode, cache_dir)
-    assert bundle.artifacts[0].description["keyed"]["cut0"]["width"] == 2
+    assert as_target(bundle.artifacts[0].description, "host")["keyed"]["cut0"]["width"] == 2
     x = _x(mode)
     z = np.zeros((2, N), dtype=mode)
     _run(bundle, "pair", x=x, out=z)
@@ -141,7 +142,7 @@ def test_the_vjp_has_three_stages_and_matches_central_differences(tmp_path, cach
     fwd = _bundle([share], tmp_path / "f", "float64", cache_dir)
     grad = Kernel("share_vjp", hawk.diff.vjp(share, primal_unit=fwd.key))
     bundle = _bundle([grad], tmp_path / "g", "float64", cache_dir)
-    assert len(sidecar_of(bundle, grad.name)["stages"]) == 3
+    assert len(as_target(sidecar_of(bundle, grad.name), "host")["stages"]) == 3
     x = _x("float64")
     w = np.random.default_rng(5).uniform(-1, 1, N)
     bar_x = np.zeros(N)
@@ -168,7 +169,7 @@ def test_the_jvp_matches_central_differences(tmp_path, cache_dir):
     dx = np.random.default_rng(5).uniform(-1, 1, N)
     dz = np.zeros(N)
     planes = dict(runtime.load(bundle.directory, "share_jvp").arg_spec)
-    assert len(sidecar_of(bundle, tan.name)["stages"]) == 2, planes
+    assert len(as_target(sidecar_of(bundle, tan.name), "host")["stages"]) == 2, planes
     _run(bundle, "share_jvp", x=x, dot_x=dx, dot_out=dz)
     h = 1e-6
     lo, hi = np.zeros(N), np.zeros(N)

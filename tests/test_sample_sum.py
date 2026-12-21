@@ -32,6 +32,7 @@ from hawk.artifact import build_bundle
 from hawk.diff import param_planes, vjp
 from hawk.errors import HawkError
 from hawk import _ir
+from hawk._place import as_target
 
 SIZES = (1, 31, 32, 33, 1000, 65536)
 #: Row tolerance, relative to the run's sum of |term|.
@@ -181,10 +182,11 @@ def test_host_rows_equal_device_rows_within_the_contract(built, n):
 def test_sidecar_lists_the_cells(built):
     sidecar = sidecar_of(built[0], "law_ss")
     assert "sample_sums" not in sidecar
-    stored = {n for stage in sidecar["stages"] for n in sidecar_of(built[0], stage["kernel"]).get("run_stores", ())}
+    stored = {n for stage in as_target(sidecar, "host")["stages"] for n in sidecar_of(built[0], stage["kernel"]).get("run_stores", ())}
     assert stored == {"bar_b", "bar_k"}     # each stored once: a plane of its own, no cell, no correction
     assert not {"bar_k", "bar_b"} & set(sidecar["cells"]) and not {"bar_k_comp", "bar_b_comp"} & set(sidecar["zeroed_outputs"])
-    assert sidecar["exec_access"] == sidecar_of(built[0], "law_params")["exec_access"]
+    host = as_target(sidecar, "host")
+    assert host["exec_access"] == as_target(sidecar_of(built[0], "law_params"), "host")["exec_access"]
 
 
 # ---- the rows a warp folds in one call (backends.cuda.emit._fold_shape) ----

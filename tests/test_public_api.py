@@ -343,7 +343,7 @@ _EXPECTED_MANIFEST = {
         "compensated",
         "operands",
         "operation",
-        "sink_policy",
+        "sink_contract",
     ],
     "hawk.diff": [
         "ADJOINT_PREFIX",

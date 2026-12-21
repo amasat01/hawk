@@ -18,7 +18,7 @@ import pytest
 import hawk
 import hawk.math as m
 from hawk.diff import vjp
-from hawk.ext import sink_policy
+from hawk.ext import sink_contract
 from hawk import HawkError
 
 ROWS = 4
@@ -103,18 +103,22 @@ def scattered(x: hawk.Scalar, lane: hawk.Index, acc: hawk.Mutable[hawk.Scalar]):
     hawk.scatter(acc, contract="plain")[lane] += x * x
 
 
-def test_the_banded_SINK_policy_is_the_same_named_slot_on_its_own_seam():
-    """ carries the same unbuilt ``banded`` slot, and it refuses the same
-    way: a seam value is never silently absent from the vocabulary."""
+def test_the_emulated_sink_contract_is_a_named_slot_that_is_not_built():
+    """The reserved ``emulated`` slot refuses by name: a seam value is never silently absent from the vocabulary."""
     with pytest.raises(HawkError) as excinfo:
-        sink_policy("banded")
+        sink_contract("emulated")
     message = str(excinfo.value)
     assert "emulated double precision" in message and "not built" in message, message
-    assert "aether/banded/" in message
+    assert "aether" not in message
 
 
-def test_an_unknown_mode_still_shows_banded():
-    """Non-vacuity for the row above: the vocabulary a refusal prints must
-    include ``banded``, or "named rather than absent" means nothing."""
-    with pytest.raises(HawkError, match="banded"):
-        sink_policy("float128")
+def test_the_banded_spelling_of_the_sink_contract_is_refused_naming_emulated():
+    with pytest.raises(HawkError, match="'banded' is now spelled 'emulated'"):
+        sink_contract("banded")
+
+
+def test_an_unknown_sink_contract_still_shows_emulated():
+    """Non-vacuity for the rows above: the vocabulary a refusal prints must
+    include ``emulated``, or "named rather than absent" means nothing."""
+    with pytest.raises(HawkError, match="emulated"):
+        sink_contract("float128")

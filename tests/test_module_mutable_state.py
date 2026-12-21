@@ -56,7 +56,7 @@ BASELINE = {
     "_bind_checks.py": ("_FORMAT_KIND", "_NP_DTYPE_LITERAL", "_WIRE_SPEC"),
     "diff/event.py": ("_OPS", "_SIGN"),
     "diff/jump.py": ("_ORDERED",),
-    "ext/__init__.py": ("SINK_POLICIES", "_UNBUILT_SINKS"),
+    "ext/__init__.py": ("SINK_CONTRACTS", "_UNBUILT_SINKS"),
     "trace/astpass.py": ("_BANNED_EXPR", "_STORE_OPS"),
     "trace/decl.py": ("_FORM_ROLE",),
     "trace/function.py": ("_ACTIVE",),

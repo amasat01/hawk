@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import math
 from math import prod
+from typing import NamedTuple
 
 from . import _broadcast, _integers, _place
 from ._plane_layout import describe
@@ -68,15 +69,103 @@ def free_labels(sidecar: dict) -> set:
     }
 
 
-def stated_extents(sidecar: dict, arrays: dict) -> dict:
-    """The runtime extents the caller stated by label in ``arrays``: the first axis of a ``Grid`` and the free labels of the
-    sinks' runtime axes. A bound plan keeps them, since a call consumes the first-axis label and later reads the sample count
-    from it."""
+class LaneFacts(NamedTuple):
+    """What a kernel's declaration says of its lanes, read once at load: a kernel with none of them has no facts (``None``)."""
+
+    #: ``((label, extent | None), ...)`` of the ``Grid`` it declares, else ``None``
+    axes: tuple | None
+    #: the labels of the sinks' runtime axes that no sample axis shares (:func:`free_labels`)
+    free: frozenset
+    #: the labels a call states an extent by: the free labels and a ``Grid``'s runtime first axis
+    stated: frozenset
+    #: whether it declares ``lanes=IndexSet()``, whose map :func:`bind` checks against the lane count
+    index_set: bool
+    #: ``((name, head), ...)`` of the per-sample planes a ``Grid`` binds lane-shaped: the component axes ahead of the lanes
+    heads: tuple
+
+
+def lane_facts(sidecar: dict, arg_spec, per_sample_roles) -> LaneFacts | None:
+    """The :class:`LaneFacts` of the declaration ``sidecar`` (its slots ``arg_spec``), ``None`` for a kernel that declares
+    no ``Grid``, no runtime axis of its own and no index set."""
     axes = lane_axes(sidecar)
-    labels = set(free_labels(sidecar))
-    if axes and axes[0][1] is None:
-        labels.add(axes[0][0])
-    return {label: arrays[label] for label in labels if label in arrays}
+    free = frozenset(free_labels(sidecar))
+    index_set = (sidecar.get("launch") or {}).get("index_set") is not None
+    if axes is None and not free and not index_set:
+        return None
+    first = {axes[0][0]} if axes and axes[0][1] is None else set()
+    widths, named = sidecar.get("arg_shapes", {}), sidecar.get("plane_axes") or {}
+    compact = sidecar.get("gather_mats") or {}
+    heads = tuple(
+        (name, (int(widths.get(name) or 1),) if int(widths.get(name) or 1) > 1 else ())
+        for role, name in arg_spec
+        if role in per_sample_roles
+        and name not in named
+        and name not in compact
+        and not _has_axes_of_its_own(sidecar, name)
+    )
+    return LaneFacts(
+        None if axes is None else tuple(axes), free, free | first, index_set, heads
+    )
+
+
+def bind_exact(facts: LaneFacts, planes: dict, ndarray) -> tuple | None:
+    """``(planes, n_samples)`` of a call of a ``Grid`` kernel in the form a bind takes as it is: its extent by a positive
+    ``int`` label or none, each per-sample plane a NumPy array either flat or lane-shaped (its component axes, then the
+    declared lane axes, C-contiguous), which binds as its flat view; the count settled by the lanes. ``None`` for any other
+    form, which :func:`bind` refuses or reads with its sentences."""
+    axes = facts.axes
+    first, runtime = axes[0][0], axes[0][1] is None
+    static = tuple(e for _a, e in axes[1:])
+    row = prod(static)
+    out = dict(planes)
+    total = None
+    if runtime and first in out:
+        extent = out.pop(first)
+        if type(extent) is not int or extent < 1:
+            return None
+        total = extent * row
+    seen = flat = None
+    for name, head in facts.heads:
+        value = out.get(name)
+        if value is None:
+            continue
+        if type(value) is not ndarray:
+            return None
+        shape, k = value.shape, len(head)
+        if shape[:k] != head:
+            return None
+        dims = shape[k:]
+        if len(dims) == 1 and len(axes) > 1:
+            flat = dims[0] if flat is None else flat
+            if dims[0] != flat:
+                return None
+            continue
+        lanes = dims[1:] == static if runtime else dims == tuple(e for _a, e in axes)
+        if len(dims) != len(axes) or not lanes or not value.flags.c_contiguous:
+            return None
+        if seen is not None and dims != seen:
+            return None
+        seen = dims
+        out[name] = value.reshape((*head, prod(dims)))
+    counts = {
+        count
+        for count in (total, flat, None if seen is None else prod(seen))
+        if count is not None
+    }
+    if not runtime:
+        counts.add(prod(e for _a, e in axes))
+    if len(counts) != 1:
+        return None
+    (n,) = counts
+    return (out, n) if n % row == 0 and n > 0 else None
+
+
+def stated_extents(facts: LaneFacts | None, arrays: dict) -> dict:
+    """The runtime extents the caller stated by label in ``arrays`` (:attr:`LaneFacts.stated`). A bound plan keeps them, since
+    a call consumes the first-axis label and later reads the sample count from it."""
+    if facts is None:
+        return {}
+    return {label: arrays[label] for label in facts.stated if label in arrays}
 
 
 def output_shape(
@@ -87,7 +176,8 @@ def output_shape(
     shape)``, the component axis only when ``width > 1``), the named-axis
     ``(*payload, *axes)`` for a sink declared with axes (a reduction's output:
     the payload, then the kept sample axes; a runtime axis no sample axis shares
-    takes its extent from ``extents[label]``), else the flat ``(width, n)`` / ``(n,)``."""
+    takes its extent from ``extents[label]``). A plane of a kernel with neither is flat, ``(width, n)`` / ``(n,)``, and
+    its caller makes it without asking here."""
     declared = (sidecar.get("plane_axes") or {}).get(name)
     axes = lane_axes(sidecar)
     if declared is not None:
@@ -109,8 +199,6 @@ def output_shape(
 
         return tuple(declared["payload"]) + tuple(extent(ax) for ax in declared["axes"])
     head = (width,) if width > 1 else ()
-    if axes is None:
-        return head + (n,)
     static = tuple(e for _a, e in axes[1:])
     return head + (n // prod(static),) + static
 
@@ -248,7 +336,7 @@ def _has_axes_of_its_own(sidecar: dict, name: str) -> bool:
     return len((sidecar.get("slot_shapes") or {}).get(name, ())) >= 2
 
 
-def _flat_extent(sidecar: dict, arg_spec, arrays: dict, per_sample_roles) -> int | None:
+def flat_extent(sidecar: dict, arg_spec, arrays: dict, per_sample_roles) -> int | None:
     """The sample count a flat kernel's per-sample planes agree on, when one is bound."""
     for role, name in arg_spec:
         if (
@@ -277,7 +365,7 @@ def bind(sidecar: dict, arg_spec, arrays: dict, n_samples, per_sample_roles) -> 
             if total is not None
             else n_samples
             if n_samples is not None
-            else _flat_extent(sidecar, arg_spec, out, per_sample_roles),
+            else flat_extent(sidecar, arg_spec, out, per_sample_roles),
         )
     return out, total
 

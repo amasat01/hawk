@@ -134,7 +134,7 @@ class BoundSet:
 def bind(level, mode, planes, stream) -> BoundSet:
     """Deploy ``level`` and bind ``planes`` into a plan of its own."""
     plan = level.plan(mode)
-    known = plan.kernel.declared_names()
+    known = plan.kernel.program.names
     given = {name: array for name, array in planes.items() if name in known}
     device = _place.device_of(next(iter(given.values())))
     if plan.kernel.active_set or plan.kernel.lane_set:

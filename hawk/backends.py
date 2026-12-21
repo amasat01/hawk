@@ -236,15 +236,6 @@ class Backend:
         by the plan and states the build calls."""
         return self._call("merge", json.dumps({"plan": plan, "answers": answers}))
 
-    def writer(self) -> str:
-        """The library's writer record as the binding answers it: a text handed on unread to the requests of the other steps of
-        a build."""
-        module, context, library = self._opened()
-        try:
-            return context.backend_writer(library)
-        except (module.NotWritten, module.BadRequest, module.Fault) as refusal:
-            raise self._refused("its writer record", refusal) from refusal
-
     def identity(self) -> str:
         """The identity of the opened library (64 hex digits), which names the code a build ran in."""
         module, context, library = self._opened()

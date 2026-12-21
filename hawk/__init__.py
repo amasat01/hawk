@@ -4,7 +4,7 @@
 """HAWK — Hardware Agnostic Writing of Kernels.
 
 A from-scratch kernel-authoring toolchain: Python authoring surface,
-tensor-typed IR, IR-level autodiff and aether-vocabulary codegen — a pure
+tensor-typed IR, IR-level autodiff and code generation — a pure
 Python package that emits artifacts the backend libraries load and run, and
 reaches them only through the binding they ship.
 

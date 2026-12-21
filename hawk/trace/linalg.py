@@ -232,8 +232,8 @@ def lstsq(j: Any, r: Any) -> tuple[Value, Value]:
     equations, ``J^T J x = J^T r``, by Cholesky. ``info > 0`` when ``J`` is
     rank deficient; the conditioning is squared, as in any normal-equations solve.
 
-    Tracing records the MATH only: one ``lstsq`` node and its ``lstsq_info``. How it is solved is the backend's lowering
-    (:mod:`raptor.wings.base.lstsq`): the normal equations up to the target wing's ``linalg.max_dim`` unknowns, above it Householder
+    Tracing records the MATH only: one ``lstsq`` node and its ``lstsq_info``. How it is solved is the backend's lowering:
+    the normal equations up to the target's ``linalg.max_dim`` unknowns, above it Householder
     QR on a team of threads per sample, which does not square the conditioning (``info`` is then the first column whose ``R``
     diagonal is exactly zero)."""
     jn, rn = node_of(j), node_of(r)

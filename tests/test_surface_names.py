@@ -114,6 +114,10 @@ def _or_contract():
         hawk.scatter(bits, contract="or")[lane] |= x
 
 
+def _ext_name(name: str):
+    return lambda: getattr(hawk.ext, name)
+
+
 #: form -> (what triggers it, the names its sentence is filled with)
 TRIGGERS = {
     "Accum": (_accum, {}),
@@ -143,6 +147,11 @@ TRIGGERS = {
         _or_contract,
         {"where": "hawk.scatter(bits)[key] |= v", "name": "bits"},
     ),
+    "dispatch kind=": (lambda: hm.dispatch(kind=1, branches=[1.0, 2.0]), {}),
+    "sink banded": (lambda: hawk.ext.sink_contract("banded"), {}),
+    "ext.SinkPolicy": (_ext_name("SinkPolicy"), {}),
+    "ext.sink_policy": (_ext_name("sink_policy"), {}),
+    "ext.SINK_POLICIES": (_ext_name("SINK_POLICIES"), {}),
 }
 
 
