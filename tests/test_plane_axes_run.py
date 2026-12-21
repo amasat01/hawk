@@ -15,8 +15,7 @@ import pytest
 
 import hawk
 import hawk.diff
-from hawk import HawkError, Index, Kernel, Mutable, Scalar, Table, kernel, runtime
-from hawk.artifact import build_bundle
+from hawk import HawkError, Index, Kernel, Mutable, Scalar, Table, kernel
 
 ROWS, COLS, N = 5, 4, 64
 
@@ -33,10 +32,10 @@ def scaled_read(
 
 
 def _bundle(kernels, tmp, cache_dir):
-    return build_bundle(
+    return hawk.build(
         kernels,
         tmp,
-        mode="float64",
+        precision="float64",
         targets=("host",),
         cache_dir=cache_dir,
         options={"host.profile": "native"},
@@ -54,7 +53,7 @@ def _data():
 
 
 def _run(bundle, name, **planes):
-    runtime.run(runtime.load(bundle.directory, name), **planes)
+    hawk.run(hawk.load(bundle.directory, name), **planes)
 
 
 def test_a_two_axis_read_with_an_assigned_output_equals_numpy(tmp_path, cache_dir):

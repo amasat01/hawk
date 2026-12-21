@@ -7,7 +7,7 @@ import pytest
 
 import hawk
 from hawk import Grid, Mutable, Scalar, Vector, kernel
-from hawk.artifact import build_bundle, emit_source
+from hawk.artifact import emit_source
 
 NETS, PER_NET = 5, 64
 
@@ -38,7 +38,7 @@ KERNELS = [vector_sum(3), vector_sum(40), two_elements]
 
 @pytest.fixture(scope="module")
 def bundle(tmp_path_factory, cache_dir):
-    return build_bundle(
+    return hawk.build(
         KERNELS,
         tmp_path_factory.mktemp("run_states"),
         targets=("host",),

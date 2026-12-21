@@ -27,8 +27,9 @@ import pytest
 from conftest import sidecar_of
 
 import hawk
+from hawk.build_settings import BuildSettings
 from hawk import _ir
-from hawk.artifact import build, build_bundle, describe, emit_source, read_published
+from hawk.artifact import build_one, describe, emit_source, read_published
 from hawk.errors import HawkError
 
 KERNELS = (D.axpb, D.vec3_scale, D.fraction)
@@ -36,7 +37,7 @@ KERNELS = (D.axpb, D.vec3_scale, D.fraction)
 
 @pytest.fixture(scope="module")
 def three(tmp_path_factory, cache_dir):
-    return build_bundle(
+    return hawk.build(
         list(KERNELS),
         tmp_path_factory.mktemp("three"),
         targets=("host",),
@@ -78,11 +79,11 @@ def test_every_unit_entry_resolves_from_the_one_library(three):
 
 
 def test_a_name_given_to_the_bundle_names_its_library(tmp_path, cache_dir):
-    bundle = build_bundle(
+    bundle = hawk.build(
         [D.axpb, D.fraction], tmp_path, targets=("host",), cache_dir=cache_dir
     )
     assert bundle.library.stem == "units"
-    named = build_bundle(
+    named = hawk.build(
         [D.axpb], tmp_path / "n", targets=("host",), cache_dir=cache_dir, name="law"
     )
     # the one unit is named like the bundle: the library is that file, and no link is needed
@@ -98,7 +99,7 @@ def test_a_name_given_to_the_bundle_names_its_library(tmp_path, cache_dir):
 
 
 def test_a_single_kernel_build_is_a_library_named_for_its_unit(tmp_path, cache_dir):
-    artifact = build(D.axpb, tmp_path, targets=("host",), cache_dir=cache_dir)
+    artifact = build_one(D.axpb, tmp_path, targets=("host",), cache_dir=cache_dir)
     assert artifact.library.parent == artifact.place and artifact.library.stem == "axpb"
     assert (
         not (artifact.place / "axpb.so").is_symlink()
@@ -111,7 +112,7 @@ def test_a_unit_library_of_the_previous_release_line_is_refused_naming_the_file_
 ):
     """A unit library built by the previous release line has no ``eg_unit_library_meta`` entry, the one the runtime reads first.
     Any shared library without it stands in for one: this is the binding's own."""
-    built = build(D.axpb, tmp_path, targets=("host",), cache_dir=cache_dir)
+    built = build_one(D.axpb, tmp_path, targets=("host",), cache_dir=cache_dir)
     unit = built.library
     unit.unlink()
     shutil.copyfile(_aerie.__file__, unit)
@@ -134,10 +135,10 @@ def test_a_library_is_named_by_the_build_that_asks_whatever_build_filled_the_cac
     library; each published directory still names it as its own call does (the bundle's name, the unit's name)."""
     cache = str(tmp_path / "cache")
     calls = {
-        "bundle": lambda: build_bundle(
+        "bundle": lambda: hawk.build(
             [D.axpb], tmp_path / "bundle", targets=("host",), cache_dir=cache
         ),
-        "single": lambda: build(
+        "single": lambda: build_one(
             D.axpb, tmp_path / "single", targets=("host",), cache_dir=cache
         ),
     }
@@ -164,7 +165,7 @@ class _UnitMeta(ctypes.Structure):
         ("name", ctypes.c_char_p),
         ("digest", ctypes.c_uint8 * 32),
         ("pattern", ctypes.c_int32),
-        ("scalar_type", ctypes.c_int32),
+        ("precision", ctypes.c_int32),
         ("n_stages", ctypes.c_int32),
         ("reserved1", ctypes.c_int32),
         ("stages", ctypes.c_void_p),
@@ -223,8 +224,12 @@ def test_the_set_library_of_a_team_kernel_lists_its_source_unit_and_the_stage_un
     from _linalg_kernels import chol_kernel
 
     kernel = chol_kernel(_ir.new_context(), 40)
-    bundle = build_bundle(
-        [kernel], tmp_path, targets=("host",), cache_dir=cache_dir, linalg_form="auto"
+    bundle = hawk.build(
+        [kernel],
+        tmp_path,
+        targets=("host",),
+        cache_dir=cache_dir,
+        settings=BuildSettings(linalg_form="auto"),
     )
     listed = _units_of(ctypes.CDLL(str(bundle.library)))
     stage_units = [artifact.name for artifact in bundle.artifacts]
@@ -240,13 +245,13 @@ def test_a_team_kernel_is_refused_by_emit_source_and_build_as_stages_with_the_wa
 
     with pytest.raises(
         HawkError,
-        match=r"worked by a team per sample.*several stages.*call build_bundle",
+        match=r"worked by a team per sample.*several stages.*call hawk.build",
     ):
         emit_source(chol_kernel(_ir.new_context(), 40), targets=("host",))
     with pytest.raises(
-        HawkError, match=r"worked by a team per sample.*call build_bundle"
+        HawkError, match=r"worked by a team per sample.*call hawk.build"
     ):
-        build(chol_kernel(_ir.new_context(), 40), tmp_path, targets=("host",))
+        build_one(chol_kernel(_ir.new_context(), 40), tmp_path, targets=("host",))
 
 
 def test_a_value_reduced_over_samples_is_refused_by_emit_source_and_build_as_several_launches_with_the_way_out(
@@ -255,17 +260,17 @@ def test_a_value_reduced_over_samples_is_refused_by_emit_source_and_build_as_sev
     """Oracle: the answer's stages state no team, so the split is the reduction's."""
     from test_split_stages import standard
 
-    with pytest.raises(HawkError, match=r"reduced over samples.*call build_bundle"):
+    with pytest.raises(HawkError, match=r"reduced over samples.*call hawk.build"):
         emit_source(standard, targets=("host",))
-    with pytest.raises(HawkError, match=r"reduced over samples.*call build_bundle"):
-        build(standard, tmp_path, targets=("host",))
+    with pytest.raises(HawkError, match=r"reduced over samples.*call hawk.build"):
+        build_one(standard, tmp_path, targets=("host",))
 
 
 def test_two_units_of_one_name_are_refused_naming_both_kernels(tmp_path, cache_dir):
     with pytest.raises(
         HawkError, match=r"'axpb' and 'fraction' both write a unit named 'same'"
     ):
-        build_bundle(
+        hawk.build(
             [D.axpb, D.fraction],
             tmp_path,
             targets=("host",),
@@ -291,7 +296,7 @@ def _exported_index_width(library) -> int:
 def test_the_index_width_a_host_library_exports_is_the_width_its_units_were_compiled_with(
     tmp_path, cache_dir
 ):
-    narrow = build_bundle(
+    narrow = hawk.build(
         [D.fraction], tmp_path / "narrow", targets=("host",), cache_dir=cache_dir
     )
     assert _exported_index_width(narrow.library) == 4

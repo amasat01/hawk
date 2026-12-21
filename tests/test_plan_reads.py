@@ -13,7 +13,6 @@ import pytest
 
 import hawk
 from hawk import HawkError, Mutable, Scalar
-from hawk.artifact import build_bundle
 
 N = 37
 
@@ -25,7 +24,7 @@ def _axpb(x: Scalar, y: Mutable[Scalar]):
 @pytest.fixture(scope="module")
 def loaded(tmp_path_factory, cache_dir):
     kernel = hawk.kernel(_axpb)
-    bundle = build_bundle(
+    bundle = hawk.build(
         [kernel],
         tmp_path_factory.mktemp("reads"),
         targets=("host",),
@@ -120,7 +119,7 @@ def test_load_and_plan_attach_the_stages_of_a_split_kernel_themselves(
 ):
     """A kernel that reads a sum over the samples is split in two units; the caller loads the one name and plans it, and the
     result equals NumPy's (the stage units are loaded by the plan, the device loader is the library's own choice)."""
-    bundle = build_bundle(
+    bundle = hawk.build(
         [_share],
         tmp_path,
         targets=("host",),
@@ -163,7 +162,7 @@ def test_a_serial_plan_counts_one_tile_for_each_stated_partition_and_the_read_ru
 def test_a_plan_whose_tiles_are_known_only_when_it_runs_refuses_the_count_by_name(
     tmp_path, cache_dir
 ):
-    bundle = build_bundle(
+    bundle = hawk.build(
         [_share],
         tmp_path,
         targets=("host",),

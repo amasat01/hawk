@@ -21,7 +21,7 @@ from _eval import evaluate
 import hawk
 from hawk import Grid, HawkError, Mutable, Scalar, Vector, _ir
 from hawk import math as m
-from hawk.artifact import build_bundle, emit_source
+from hawk.artifact import emit_source
 from hawk.diff import jvp, vjp
 
 EDGES = ("clamp", "wrap", "zero")
@@ -88,7 +88,7 @@ KERNELS = {(rank, form, edge): (_grid2 if rank == 2 else _grid3)(form, edge)
 @pytest.fixture(scope="module")
 def bundle(tmp_path_factory, cache_dir):
     """Every kernel of :data:`KERNELS` built for the host, once."""
-    return build_bundle(list(KERNELS.values()), tmp_path_factory.mktemp("lane_reads"), targets=("host",),
+    return hawk.build(list(KERNELS.values()), tmp_path_factory.mktemp("lane_reads"), targets=("host",),
                         cache_dir=cache_dir, options={"host.profile": "native"})
 
 
@@ -115,7 +115,7 @@ def laplacian(lane: Grid["row":5, "col":7], u: Scalar, y: Mutable[Scalar]):
 def test_a_five_point_stencil_written_with_near_equals_the_numpy_stencil(tmp_path, cache_dir):
     """Oracle: the stencil on the field padded by ``np.pad(mode="edge")``."""
     field = RNG.normal(size=(5, 7))
-    bundle = build_bundle([laplacian], tmp_path, targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"})
+    bundle = hawk.build([laplacian], tmp_path, targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"})
     padded = np.pad(field, 1, mode="edge")
     want = padded[:-2, 1:-1] + padded[2:, 1:-1] + padded[1:-1, :-2] + padded[1:-1, 2:] - 4.0 * field
     for structure in (hawk.HostSerial, hawk.HostTeam):
@@ -131,7 +131,7 @@ def shifted(lane: Grid["row", "col":4], u: Scalar, y: Mutable[Scalar]):
 
 def test_a_grid_with_a_run_time_axis_reads_neighbours_at_any_extent(tmp_path, cache_dir):
     """Oracle: ``np.pad`` wrap along the run-time axis, constant 0 along the static one, for two extents of one build."""
-    bundle = build_bundle([shifted], tmp_path, targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"})
+    bundle = hawk.build([shifted], tmp_path, targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"})
     loaded = hawk.load(bundle.directory, "shifted")
     for rows in (2, 5):
         field = RNG.normal(size=(rows, 4))
@@ -149,7 +149,7 @@ def test_a_flat_read_beside_a_read_by_axis_keeps_its_flat_edge_rule(tmp_path, ca
 
     both = _named(hawk.kernel(both), f"both_{edge}")
     field = RNG.normal(size=(3, 4))
-    bundle = build_bundle([both], tmp_path, targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"})
+    bundle = hawk.build([both], tmp_path, targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"})
     out = np.zeros_like(field)
     hawk.run(hawk.load(bundle.directory, both.name), u=field, y=out)
     flat, at = field.reshape(-1), np.arange(12) + 5
@@ -298,7 +298,7 @@ def test_every_neighbour_equals_numpy_padding_on_the_device(tmp_path, cache_dir,
     kernel = KERNELS[rank, "near", edge]
     field = RNG.normal(size=SHAPES[rank])
     offsets = list(itertools.product((-1, 0, 1), repeat=rank))
-    bundle = build_bundle([kernel], tmp_path, targets=("cuda", "host"), cache_dir=cache_dir)
+    bundle = hawk.build([kernel], tmp_path, targets=("cuda", "host"), cache_dir=cache_dir)
     out = cp.zeros((len(offsets), *field.shape))
     _launch(bundle, kernel.name, "cuda", {"u": cp.asarray(field), "y": out}).launch()
     cp.cuda.Device().synchronize()

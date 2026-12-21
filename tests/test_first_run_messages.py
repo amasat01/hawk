@@ -12,7 +12,6 @@ import pytest
 
 import hawk
 from hawk import HawkError, Scalar, ToolchainAbsentError
-from hawk.artifact import build_bundle
 
 
 @hawk.kernel
@@ -22,7 +21,7 @@ def scaled(x: Scalar) -> Scalar:
 
 def build_on_host(tmp_path):
     """Build ``scaled`` for the host under a cache of its own, so no earlier build answers for it."""
-    return build_bundle(
+    return hawk.build(
         [scaled],
         tmp_path / "bundle",
         targets=("host",),

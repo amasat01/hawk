@@ -22,8 +22,6 @@ import pytest
 import hawk
 import hawk.math
 from hawk import HawkError, Kernel, Mutable, Scalar, Vector, kernel
-from hawk import runtime
-from hawk.artifact import build_bundle
 
 SIZES = (1, 31, 32, 33, 1000, 100003, 300007)
 OPS = ("sum", "mean", "max", "min")
@@ -46,9 +44,9 @@ def built(request, tmp_path_factory, cache_dir):
     # one bundle per kernel: a bundle declares one execution axis, and the
     # cells' ops differ
     kernels = {f"cell_{op}": _scalar(op).sinks for op in OPS} | {"wide": wide.sinks}
-    bundles = {name: build_bundle([Kernel(name, sinks)],
+    bundles = {name: hawk.build([Kernel(name, sinks)],
                                   tmp_path_factory.mktemp(f"run_{name}_{request.param}"),
-                                  mode=request.param, targets=("host",),
+                                  precision=request.param, targets=("host",),
                                   cache_dir=cache_dir, options={"host.profile": "native"})
                for name, sinks in kernels.items()}
     return bundles, request.param
@@ -59,9 +57,9 @@ def _x(n, mode):
 
 
 def _hawk_cell(bundles, name, n, mode, columns=1):
-    kernel_ = runtime.load(bundles[name].directory, name)
+    kernel_ = hawk.load(bundles[name].directory, name)
     t = np.full(columns, np.nan, dtype=mode)
-    runtime.run(kernel_, x=_x(n, mode), t=t)
+    hawk.run(kernel_, x=_x(n, mode), t=t)
     return kernel_, t
 
 
@@ -161,6 +159,6 @@ def test_a_cell_equals_numpy(built, op, n):
 
 def test_binding_the_rows_instead_of_the_cell_names_the_cell(built):
     bundles, mode = built
-    kernel_ = runtime.load(bundles["cell_sum"].directory, "cell_sum")
+    kernel_ = hawk.load(bundles["cell_sum"].directory, "cell_sum")
     with pytest.raises(HawkError, match=r"bind \['t'\]"):
-        runtime.run(kernel_, x=_x(64, mode))
+        hawk.run(kernel_, x=_x(64, mode))

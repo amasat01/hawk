@@ -217,7 +217,7 @@ class _Refused:
             f"helper {name!r} reaches traced control flow, so it is inlined like a kernel "
             "body, and a kernel body refuses it: "
             f"{self.refusal} — rewrite the helper in the kernel-body form (no comprehension "
-            "over a traced value), or use `m.where`/`m.select`; "
+            "over a traced value), or use `m.where`; "
             "a helper with only static Python (a `for` over a list, arithmetic) runs as written"
         ) from None
 

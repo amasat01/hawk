@@ -33,8 +33,8 @@ transform: the loop's static range is :data:`AUTO_K_MAX` trips, and its
 runtime trip count is read once per launch from the reserved ``lookup``
 word :data:`~hawk._ir.FUSED_STEPS_PLANE` (set by the runner, never
 bound by the host, clamped below at 0, any word above ``AUTO_K_MAX``
-running that many steps). The sidecar records
-the sidecar's ``finish.steps == "auto"`` and ``finish.steps_max == AUTO_K_MAX``. The
+running that many steps). The description records
+the description's ``finish.steps == "auto"`` and ``finish.steps_max == AUTO_K_MAX``. The
 derived kernel carries the single step as ``.one_step``: its entry
 branches once per launch on the word, a word of ``1`` running that step's
 straight-line body and any other word the fused loop.
@@ -54,7 +54,7 @@ from .. import _ir
 from ..errors import HawkError
 
 #: The static bound of a ``steps="auto"`` loop: the most steps any launch
-#: can take (the sidecar's ``finish.steps_max``).
+#: can take (the description's ``finish.steps_max``).
 AUTO_K_MAX = 64
 
 #: The type of the ``fused_steps`` word and of the loop's runtime trip count.

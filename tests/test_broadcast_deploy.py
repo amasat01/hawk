@@ -155,13 +155,13 @@ def test_a_forced_plan_runs_the_twin_of_a_broadcast_input_under_its_own_structur
 
 def test_deploy_options_reach_the_twin(tmp_path, rng, deploys):
     cache = str(tmp_path / "opts")
-    plan = hawk.deploy(daffine, targets=("host",), cache_dir=cache, scalar_type="float32")
+    plan = hawk.deploy(daffine, targets=("host",), cache_dir=cache, precision="float32")
     x = rng.random((A, 1, NC)).astype(np.float32)
     got = np.asarray(plan(x, a=A))
     assert got.dtype == np.float32
     np.testing.assert_allclose(got, 2.0 * _full(x) + 1.0, rtol=1e-6)
     (_twin, settings), = deploys
-    assert settings["scalar_type"] == "float32" and settings["cache_dir"] == cache and settings["targets"] == ("host",)
+    assert settings["precision"] == "float32" and settings["cache_dir"] == cache and settings["targets"] == ("host",)
 
 
 # 4. rebinding a bound broadcast plane
@@ -237,12 +237,9 @@ def _loaded_plan(tmp_path_factory, cache_dir):
 
     from conftest import sidecar_of
 
-    from hawk import runtime as rt
-    from hawk.artifact import build_bundle
-
-    bundle = build_bundle([daffine], pathlib.Path(tmp_path_factory.mktemp("bd_art")) / "affine",
+    bundle = hawk.build([daffine], pathlib.Path(tmp_path_factory.mktemp("bd_art")) / "affine",
                           targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"})
-    return rt.load(bundle.directory, "daffine", sidecar_of(bundle, "daffine"))
+    return hawk.load(bundle.directory, "daffine", sidecar_of(bundle, "daffine"))
 
 
 R5 = r"daffine: argument 'x' has shape \(3, 1, 6\), which broadcasts against \(a, 4, 6\) along \[a, c\] only.*loaded artifact.*hawk.deploy"
@@ -259,10 +256,9 @@ def test_a_plan_over_a_loaded_artifact_refuses_a_broadcast_shape_by_name(tmp_pat
 
 
 def test_artifact_door_refusal_is_the_plan_refusal(tmp_path_factory, cache_dir, rng):
-    from hawk import runtime as rt
 
     with pytest.raises(HawkError, match=R5):
-        rt.run(_loaded_plan(tmp_path_factory, cache_dir), x=rng.random((A, 1, NC)), out=np.zeros(LANE), a=A)
+        hawk.run(_loaded_plan(tmp_path_factory, cache_dir), x=rng.random((A, 1, NC)), out=np.zeros(LANE), a=A)
 
 
 # 7. exact planes stay exact; a bad shape names both shapes
@@ -375,7 +371,7 @@ def test_a_broadcast_call_equals_the_serial_run_of_the_expanded_input_byte_for_b
 def test_a_derivative_deployed_in_each_precision_names_the_primal_built_in_that_precision(tmp_path, rng, scalar_type, dtype):
     x, g = (rng.random((A, 1, NC)) + 0.5).astype(dtype), (rng.random(LANE) - 0.5).astype(dtype)
     d = Kernel("dcube_vjp_" + scalar_type, vjp(dcube, wrt=("x",)))
-    plan = hawk.deploy(d, scalar_type=scalar_type, cache_dir=str(tmp_path / scalar_type))
+    plan = hawk.deploy(d, precision=scalar_type, cache_dir=str(tmp_path / scalar_type))
     got = np.asarray(plan(x=x, bar_out=g, a=A))
     assert got.dtype == dtype
     np.testing.assert_allclose(got, _summed(3.0 * _full(x) ** 2 * g, x.shape), rtol=1e-5 if dtype == np.float32 else 1e-12,

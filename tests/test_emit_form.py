@@ -19,10 +19,9 @@ import pytest
 from conftest import sidecar_of
 
 import hawk
+from hawk.build_settings import BuildSettings
 import hawk.math as m
 from hawk import Matrix, Mutable, Scalar, Vector
-from hawk import runtime as rt
-from hawk.artifact import build_bundle
 from hawk.errors import HawkError
 
 LANES = 12
@@ -67,7 +66,7 @@ def eigen(n):
 
 def test_an_unknown_form_is_refused_by_name(tmp_path):
     with pytest.raises(HawkError, match="emit_form must be one of"):
-        build_bundle([product(3, 3)], tmp_path, targets=("host",), emit_form="fast")
+        hawk.build([product(3, 3)], tmp_path, targets=("host",), settings=BuildSettings(emit_form="fast"))
 
 
 def test_the_forms_compute_the_same_bits_on_the_host(tmp_path, cache_dir):
@@ -77,11 +76,11 @@ def test_the_forms_compute_the_same_bits_on_the_host(tmp_path, cache_dir):
     a[0, 3], a[1, :], b[2, 0], b[4, :2] = np.nan, -0.0, np.inf, (-0.0, -np.inf)
     got = {}
     for form in ("static", "rolled"):
-        bundle = build_bundle([reductions(n)], pathlib.Path(tmp_path) / form, targets=("host",), cache_dir=cache_dir,
-                              options={"host.profile": "native"}, emit_form=form)
-        loaded = rt.load(bundle.directory, "k_red", sidecar_of(bundle, "k_red"))
+        bundle = hawk.build([reductions(n)], pathlib.Path(tmp_path) / form, targets=("host",), cache_dir=cache_dir,
+                              options={"host.profile": "native"}, settings=BuildSettings(emit_form=form))
+        loaded = hawk.load(bundle.directory, "k_red", sidecar_of(bundle, "k_red"))
         out = {k: np.zeros(LANES) for k in "srt"}
-        rt.run(loaded, a=np.ascontiguousarray(a.T), b=np.ascontiguousarray(b.T), **out)
+        hawk.run(loaded, a=np.ascontiguousarray(a.T), b=np.ascontiguousarray(b.T), **out)
         got[form] = out
     for k in "srt":
         s_, r_ = got["static"][k], got["rolled"][k]

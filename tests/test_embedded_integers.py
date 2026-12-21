@@ -101,7 +101,7 @@ def casts(x: Scalar, n: Int32, u: UInt32, to_i: Mutable[Int32], to_u: Mutable[UI
           wrap_u: Mutable[UInt32], wrap_i: Mutable[Int32]):
     to_i = m.int32(x)
     to_u = m.uint32(x)
-    back = m.real(n) * 0.5 + m.real(u)
+    back = m.floating(n) * 0.5 + m.floating(u)
     wrap_u = m.uint32(n)
     wrap_i = m.int32(u)
 

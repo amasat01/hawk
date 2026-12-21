@@ -54,7 +54,6 @@ from hawk import Scalar as _Scalar
 from hawk import Terminated as _Terminated
 from hawk import Vector as _Vector
 from hawk import kernel as _hkernel
-from hawk.artifact import build_bundle as _build_bundle
 from hawk.ext import Kind as _Kind
 from hawk.ext import Output as _Output
 from hawk.ext import compensated as _compensated
@@ -371,7 +370,7 @@ def _sequential_launch(bundle, name, terms, *, terminated=None,
 
 
 def test_own_column_compensated_recovers_the_exact_sum(tmp_path, cache_dir):
-    bundle = _build_bundle([own_column_compensated_solo], tmp_path / "exact_sum",
+    bundle = hawk.build([own_column_compensated_solo], tmp_path / "exact_sum",
                            targets=("host",), cache_dir=cache_dir)
     y, c = _sequential_launch(bundle, "own_column_compensated_solo", _COMPENSATED_TERMS)
     np.testing.assert_array_equal(y + c, np.full(N, 6.0))
@@ -380,7 +379,7 @@ def test_own_column_compensated_recovers_the_exact_sum(tmp_path, cache_dir):
     # accumulate -- unlike the SCATTERED form, there is no "naive accumulate"
     # own-column policy to contrast against, so the naive answer here is
     # simply the LAST launch's term, not a lossy running sum.
-    plain_bundle = _build_bundle([own_column_plain_twin], tmp_path / "exact_sum_plain",
+    plain_bundle = hawk.build([own_column_plain_twin], tmp_path / "exact_sum_plain",
                                  targets=("host",), cache_dir=cache_dir)
     y_plain, _ = _sequential_launch(plain_bundle, "own_column_plain_twin",
                                     _COMPENSATED_TERMS, companion=False)
@@ -407,7 +406,7 @@ def contraction_probe(a: _Scalar, b: _Scalar, z: _Mutable[_Scalar]):
 
 def test_store_compensated_appears_once_inside_the_guard(tmp_path, cache_dir):
     refuse_device_row()
-    bundle = _build_bundle([own_column_compensated_solo], tmp_path / "guard_once",
+    bundle = hawk.build([own_column_compensated_solo], tmp_path / "guard_once",
                            targets=("cuda", "host"), cache_dir=cache_dir)
     for src in ("own_column_compensated_solo.cpp", "own_column_compensated_solo.cu"):
         text = (bundle.place / src).read_text()
@@ -417,7 +416,7 @@ def test_store_compensated_appears_once_inside_the_guard(tmp_path, cache_dir):
         commit_pos = text.index("hawk_abi::store_compensated(")
         assert guard_pos < commit_pos, "the commit must sit INSIDE the guard block"
 
-    plain_bundle = _build_bundle([own_column_plain_twin], tmp_path / "guard_once_plain",
+    plain_bundle = hawk.build([own_column_plain_twin], tmp_path / "guard_once_plain",
                                  targets=("cuda", "host"), cache_dir=cache_dir)
     for src in ("own_column_plain_twin.cpp", "own_column_plain_twin.cu"):
         text = (plain_bundle.place / src).read_text()
@@ -427,7 +426,7 @@ def test_store_compensated_appears_once_inside_the_guard(tmp_path, cache_dir):
 
 def test_the_companion_is_an_ordinary_synthesised_mutable_slot(tmp_path,
                                                                 cache_dir):
-    bundle = _build_bundle([own_column_compensated_solo], tmp_path / "companion_slot",
+    bundle = hawk.build([own_column_compensated_solo], tmp_path / "companion_slot",
                            targets=("host",), cache_dir=cache_dir)
     sc = sidecar_of(bundle, "own_column_compensated_solo")
     assert ["mutable", "c"] in sc["arg_spec"]
@@ -438,7 +437,7 @@ def test_the_companion_is_an_ordinary_synthesised_mutable_slot(tmp_path,
 
 def test_a_terminated_sample_keeps_its_prior_target_and_companion_bytes(
         tmp_path, cache_dir):
-    bundle = _build_bundle([own_column_compensated_solo], tmp_path / "terminated_bytes",
+    bundle = hawk.build([own_column_compensated_solo], tmp_path / "terminated_bytes",
                            targets=("host",), cache_dir=cache_dir)
     mask = np.zeros(N, dtype=bool)
     mask[0] = True
@@ -472,7 +471,7 @@ def test_a_companion_name_colliding_with_a_parameter_refuses():
 
 
 def test_matches_the_neumaier_reference_bit_for_bit(tmp_path, cache_dir):
-    bundle = _build_bundle([own_column_compensated_solo], tmp_path / "neumaier_parity",
+    bundle = hawk.build([own_column_compensated_solo], tmp_path / "neumaier_parity",
                            targets=("host",), cache_dir=cache_dir)
     y, c = _sequential_launch(bundle, "own_column_compensated_solo", _COMPENSATED_TERMS)
     ref_s, ref_c = _neumaier_reference(_COMPENSATED_TERMS)
@@ -482,7 +481,7 @@ def test_matches_the_neumaier_reference_bit_for_bit(tmp_path, cache_dir):
 
 def test_returned_output_plus_compensated_accumulates_onto_a_prior_sum(
         tmp_path, cache_dir):
-    bundle = _build_bundle([own_column_compensated_returns], tmp_path / "returned_prior_sum",
+    bundle = hawk.build([own_column_compensated_returns], tmp_path / "returned_prior_sum",
                            targets=("host",), cache_dir=cache_dir)
     text = (bundle.place / "own_column_compensated_returns.cpp").read_text()
     assert "hawk_abi::store_compensated(" in text, (
@@ -562,7 +561,7 @@ def _vector_sequential_launch(bundle, name, terms, prior, *, mask_param=True):
 
 def test_vector_named_output_compensated_recovers_the_exact_sum_per_component(
         tmp_path, cache_dir):
-    bundle = _build_bundle([vector_own_column_compensated_solo],
+    bundle = hawk.build([vector_own_column_compensated_solo],
                            tmp_path / "vector_named", targets=("host",),
                            cache_dir=cache_dir)
     text = (bundle.place / "vector_own_column_compensated_solo.cpp").read_text()
@@ -589,7 +588,7 @@ def test_vector_named_output_compensated_recovers_the_exact_sum_per_component(
 
 def test_vector_returned_output_compensated_recovers_the_exact_sum_per_component(
         tmp_path, cache_dir):
-    bundle = _build_bundle([vector_own_column_compensated_returns],
+    bundle = hawk.build([vector_own_column_compensated_returns],
                            tmp_path / "vector_returned", targets=("host",),
                            cache_dir=cache_dir)
     text = (bundle.place / "vector_own_column_compensated_returns.cpp").read_text()
@@ -624,7 +623,7 @@ def vector_own_column_compensated_drag(x: _Vector[3], *, k: _Param):
 
 def test_vector_returned_compound_expression_compensated_recovers_the_exact_sum(
         tmp_path, cache_dir):
-    bundle = _build_bundle([vector_own_column_compensated_returns_scaled],
+    bundle = hawk.build([vector_own_column_compensated_returns_scaled],
                            tmp_path / "vector_scaled", targets=("host",),
                            cache_dir=cache_dir)
     prior = np.array([10.0, -5.0, 100.0])
@@ -638,7 +637,7 @@ def test_vector_returned_compound_expression_compensated_recovers_the_exact_sum(
 
 
 def test_a_drag_shaped_compensated_return_compiles_on_host(tmp_path, cache_dir):
-    bundle = _build_bundle([vector_own_column_compensated_drag],
+    bundle = hawk.build([vector_own_column_compensated_drag],
                            tmp_path / "vector_drag", targets=("host",),
                            cache_dir=cache_dir)
     text = (bundle.place / "vector_own_column_compensated_drag.cpp").read_text()
@@ -662,7 +661,7 @@ def test_compensation_stays_exact_under_fma_contraction(tmp_path, cache_dir):
     2^-60 tail . The probe kernel shows this very build
     does contract (non-vacuity)."""
     bundle, probed = (
-        _build_bundle([k], tmp_path / sub, targets=("host",),
+        hawk.build([k], tmp_path / sub, targets=("host",),
                       cache_dir=cache_dir, options={"host.profile": "native-vector-math"})
         for k, sub in ((own_column_compensated_product, "fma_comp"),
                        (contraction_probe, "fma_probe")))

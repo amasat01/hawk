@@ -16,7 +16,6 @@ import pytest
 import hawk
 from hawk import HawkError, Matrix, Mutable, Scalar, Vector
 from hawk import math as m
-from hawk.artifact import build_bundle
 
 RNG = np.random.default_rng(20261209)
 LANES = 19  # two groups of 8 and a last one of 3
@@ -66,7 +65,7 @@ KERNELS = [vector_norm, vector_scratch, vector_running, vector_before, vector_la
 @pytest.fixture(scope="module")
 def bundle(tmp_path_factory, cache_dir):
     """Every kernel above built for the host in float64, once."""
-    return build_bundle(
+    return hawk.build(
         KERNELS,
         tmp_path_factory.mktemp("group_vector"),
         targets=("host",),

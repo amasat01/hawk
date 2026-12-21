@@ -34,7 +34,7 @@ def _kernel(carried: bool):
         row, _col = m.split_index(WIDTH)
         case = m.int32(mode.at(row) + 0.5)
         scale = scale_t.at(row)
-        zero = 0.0 * m.real(lane)
+        zero = 0.0 * m.floating(lane)
         st = m.vec(m.where(case == 1, 1.0, 0.0) + zero, -1e30 + zero, zero, zero,
                    (scale + zero) if carried else zero)
         for i in range(STEPS):

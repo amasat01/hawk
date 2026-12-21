@@ -16,7 +16,7 @@ from types import MappingProxyType
 
 from .. import _ir
 from ..errors import HawkError
-from ..ext import PLAIN, DEFAULT_GUARD, DATA_ONLY, DEFAULT_KIND, listed_lanes
+from ..ext import PLAIN, DEFAULT_GUARD, DATA_ONLY, DEFAULT_KIND, _index_set_of
 from ..trace import steps as _steps
 from ..trace.decl import Plane, role_of
 from ..trace.kernel import _declared, correction_slots
@@ -377,7 +377,7 @@ def _part(kernel, *, settings, position: dict) -> dict:
         out["steps"], out["steps_max"] = "auto", _steps.AUTO_K_MAX
     lanes = _axes(
         getattr(kernel, "sample_space", ((None, None),))
-    )  # the default the sidecar writer takes
+    )  # the default the description writer takes
     if lanes:
         out["lane_space"] = lanes
     shared = [n for n, p in planes.items() if isinstance(p, Plane) and p.shared]
@@ -442,7 +442,7 @@ def request(
     kernel,
     *,
     name: str,
-    scalar: str,
+    precision: str,
     kind,
     settings,
     position: dict,
@@ -451,8 +451,8 @@ def request(
     derivative=None,
     build=None,
 ) -> dict:
-    """The request of ``kernel`` as a dict, stating no target (:func:`for_step` states it): ``name`` the unit name wanted, ``scalar``
-    the scalar mode's name, ``kind`` the kind the kernel is built under, ``settings`` the :class:`hawk.build_settings.Settings` of
+    """The request of ``kernel`` as a dict, stating no target (:func:`for_step` states it): ``name`` the unit name wanted, ``precision``
+    the precision's word, ``kind`` the kind the kernel is built under, ``settings`` the :class:`hawk.build_settings.Settings` of
     the build, ``position`` the handle of each node (:func:`hawk._ir.dump_numbers`). The texts carry the
     self-check block of a library unit unless ``exports_block`` is false, which a build asks: its units are linked with the text of the
     set, which carries the block once. ``derived`` are the :class:`hawk.diff.recording.DerivedUnit` built with ``kernel`` in one
@@ -467,7 +467,7 @@ def request(
         body = {"Plain": _member(kernel, name, position)}
     out = {
         "name": name,
-        "scalar": _camel(scalar),
+        "precision": _camel(precision),
         "kind": _kind(kind),
         "body": body,
     }
@@ -524,7 +524,9 @@ def _unit_kind(unit, kind):
         return kind
     guard = replace(kind.guard, active_set=False)
     return replace(
-        kind, samples=listed_lanes(kind) if unit.over == "listed" else None, guard=guard
+        kind,
+        samples=_index_set_of(kind) if unit.over == "listed" else None,
+        guard=guard,
     )
 
 

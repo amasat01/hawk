@@ -138,7 +138,7 @@ def closest_hit(tables: BVHTables, o: Any, d: Any, tmax: Any = None, *, depth: i
         raise HawkError(
             f"closest_hit: the tree is {bvh.depth} levels deep, past depth={depth}; pass "
             f"depth={bvh.depth} or more (a shorter stack would drop nodes without saying)")
-    zero = 0.0 * m.real(o[0])
+    zero = 0.0 * m.floating(o[0])
     limit = (m.inf if tmax is None else tmax) + zero
     out = call(_traverse, None,
         o, d, limit, m.vec(*([0.0] * (depth + 2))), 1.0 + zero, zero, bvh.n_nodes, depth + 2,
@@ -174,13 +174,13 @@ def _traverse(o, d, best, stack, top, zero, n, slots, leaf, lo, hi, left, right,
                             m.vec(tri.at(at9), tri.at(at9 + 1), tri.at(at9 + 2)),
                             m.vec(tri.at(at9 + 3), tri.at(at9 + 4), tri.at(at9 + 5)),
                             m.vec(tri.at(at9 + 6), tri.at(at9 + 7), tri.at(at9 + 8)), best)
-            better = m.land(m.land(inside, j < size_leaf), m.land(hit[0] > 0.5, hit[1] < best))
+            better = m.logical_and(m.logical_and(inside, j < size_leaf), m.logical_and(hit[0] > 0.5, hit[1] < best))
             best = m.where(better, hit[1], best)
             bu = m.where(better, hit[2], bu)
             bv = m.where(better, hit[3], bv)
-            where = m.where(better, m.real(pos), where)
-        push = m.land(inside, size_leaf < 1)
-        stack[m.index(top, slots)] = m.real(right.at(node))
-        stack[m.index(top + 1.0, slots)] = m.real(left.at(node))
+            where = m.where(better, m.floating(pos), where)
+        push = m.logical_and(inside, size_leaf < 1)
+        stack[m.index(top, slots)] = m.floating(right.at(node))
+        stack[m.index(top + 1.0, slots)] = m.floating(left.at(node))
         top = top + m.where(push, 2.0, 0.0)
     return m.vec(best, bu, bv, where)

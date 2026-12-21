@@ -79,7 +79,7 @@ def test_the_artifact_runs_on_the_host_through_a_plan(
     bundle = built[bundle_name]
     sc = sidecar_of(bundle, kernel)
     got = hawk.plan(hawk.load(bundle.directory, kernel)).run(**kw)
-    _compare(got, want, np.float32 if sc["scalar_type"] == "float32" else np.float64)
+    _compare(got, want, np.float32 if sc["precision"] == "float32" else np.float64)
 
 
 @pytest.mark.parametrize(
@@ -99,7 +99,7 @@ def test_the_artifact_runs_on_the_device_through_a_plan(
     got = hawk.to_numpy(
         hawk.plan(hawk.load(bundle.directory, kernel), hawk.DeviceKernel).run(**on_card)
     )
-    _compare(got, want, np.float32 if sc["scalar_type"] == "float32" else np.float64)
+    _compare(got, want, np.float32 if sc["precision"] == "float32" else np.float64)
 
 
 def test_every_gap_row_of_h51_is_closed(built):

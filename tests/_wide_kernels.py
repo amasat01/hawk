@@ -364,7 +364,7 @@ def fill_mask_seg(
     for j in range(W):
         r[j] = a * (j + 1.5)
     bf = r * mask_vec(swg, W) + m.dispatch(k, [0.0, 1.0, 2.0], strategy="auto")
-    k = m.select(k > 99, k - 1, k)
+    k = m.where(k > 99, k - 1, k)
     cn = c + 1.0
     c = cn
     terminated = cn >= SEG_STEPS
@@ -382,7 +382,7 @@ def matvec_in_seg(
     for r in range(ROWS):
         acc[r] = m.sum(x * row_vec(w, r, W))
     y = acc + m.dispatch(k, [0.0, 1.0, 2.0], strategy="auto")
-    k = m.select(k > 99, k - 1, k)
+    k = m.where(k > 99, k - 1, k)
     cn = c + 1.0
     c = cn
     terminated = cn >= SEG_STEPS
@@ -1055,15 +1055,14 @@ def finite_difference(name: str, planes: dict, n: int, h: float = 0.5) -> np.nda
 def build(name: str, dtype: str, arch: str, directory, cache_dir, **options):
     """The bundle of corpus entry ``name`` for the device in scalar mode ``dtype`` (``float32``/``float64``) at ``arch``; an
     empty ``arch`` states none, and the backend picks its own."""
-    from hawk.artifact import build_bundle
 
     entry = CORPUS[name]
     kind = {} if entry.kind is None else {"kind": entry.kind}
     kernel = segmented_units(entry.kernel)[0] if entry.segmented else entry.kernel
-    return build_bundle(
+    return hawk.build(
         [kernel],
         directory,
-        mode=dtype,
+        precision=dtype,
         targets=("cuda",),
         options=arch_options(arch),
         cache_dir=cache_dir,
@@ -1131,7 +1130,7 @@ def _run_segmented(entry, dtype, planes, n, cache_dir, repeats, up) -> tuple:
         entry.kernel,
         dispatch="segmented",
         targets=("host", "cuda"),
-        scalar_type=dtype,
+        precision=dtype,
         cache_dir=str(cache_dir),
     )
     times, out = [], None
@@ -1216,7 +1215,7 @@ def run_device(
     plan = hawk.deploy(
         entry.kernel,
         targets=("host", "cuda"),
-        scalar_type=dtype,
+        precision=dtype,
         cache_dir=str(cache_dir),
     )
     stepping = (
@@ -1319,7 +1318,7 @@ def _prebuild(cache) -> None:
         hawk.deploy(
             CORPUS[entry].kernel,
             targets=("host", "cuda"),
-            scalar_type=mode,
+            precision=mode,
             cache_dir=str(cache),
         )
         if CORPUS[
@@ -1417,7 +1416,7 @@ def memory_delta(mode: str) -> float:
         return (total - free) / 2**20
 
     real, n = (np.float32 if mode == "float32" else np.float64), 65536
-    plan = hawk.deploy(trivial, targets=("host", "cuda"), scalar_type=mode)
+    plan = hawk.deploy(trivial, targets=("host", "cuda"), precision=mode)
     bound = plan.bind(x=cp.ones((W, n), real), y=cp.zeros((W, n), real))
     before = used()
     bound.launch()

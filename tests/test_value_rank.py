@@ -16,8 +16,7 @@ from _eval import evaluate
 
 import hawk
 import hawk.math as hm
-from hawk import HawkError, Mutable, Param, Scalar, Tensor, runtime
-from hawk.artifact import build_bundle
+from hawk import HawkError, Mutable, Param, Scalar, Tensor
 from hawk.diff import jvp, vjp
 
 SHAPE = (2, 3, 4)
@@ -56,16 +55,16 @@ def test_elementwise_operations_and_element_access_equal_numpy():
 
 
 def test_a_rank_three_value_is_built_and_run_on_the_host(tmp_path, cache_dir):
-    bundle = build_bundle(
+    bundle = hawk.build(
         [_elementwise],
         tmp_path,
-        mode="float64",
+        precision="float64",
         targets=("host",),
         cache_dir=cache_dir,
         options={"host.profile": "native"},
     )
     x, y = RNG.uniform(0.5, 2, 16), np.zeros(16)
-    runtime.run(runtime.load(bundle.directory, "_elementwise"), a=A, x=x, y=y)
+    hawk.run(hawk.load(bundle.directory, "_elementwise"), a=A, x=x, y=y)
     np.testing.assert_allclose(y, [_oracle(A, v) for v in x], rtol=1e-13)
 
 
@@ -112,17 +111,17 @@ def test_a_shared_tensor_is_read_at_traced_indices_from_memory_and_equals_numpy(
 
 
 def test_a_shared_tensor_read_on_the_host_equals_numpy(tmp_path, cache_dir):
-    bundle = build_bundle(
+    bundle = hawk.build(
         [_shared_read],
         tmp_path,
-        mode="float64",
+        precision="float64",
         targets=("host",),
         cache_dir=cache_dir,
         options={"host.profile": "native"},
     )
     i, j, k = (RNG.integers(0, e, 16).astype(np.int32) for e in SHAPE)
     y = np.zeros(16)
-    runtime.run(runtime.load(bundle.directory, "_shared_read"), a=A, i=i, j=j, k=k, y=y)
+    hawk.run(hawk.load(bundle.directory, "_shared_read"), a=A, i=i, j=j, k=k, y=y)
     np.testing.assert_array_equal(y, A[i, j, k])
 
 
@@ -186,15 +185,15 @@ def _plane_io_partials(a):
 
 
 def _a_plane_run(tmp_path, cache_dir, a, y):
-    bundle = build_bundle(
+    bundle = hawk.build(
         [_plane_io],
         tmp_path,
-        mode="float64",
+        precision="float64",
         targets=("host",),
         cache_dir=cache_dir,
         options={"host.profile": "native"},
     )
-    runtime.run(runtime.load(bundle.directory, "_plane_io"), a=a, y=y)
+    hawk.run(hawk.load(bundle.directory, "_plane_io"), a=a, y=y)
 
 
 def test_a_per_sample_input_and_a_mutable_output_of_rank_three_equal_numpy_on_the_host(
@@ -306,10 +305,10 @@ def _mixed_store(
 def _host_rows(tmp_path, cache_dir, kernel, name, **arrays):
     """Build ``kernel`` for the host and run it over the per-lane ``arrays``; the plane outputs are bound flat."""
     # a folder holds one build: each kernel publishes into its own
-    bundle = build_bundle(
-        [kernel], tmp_path / name, mode="float64", targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"}
+    bundle = hawk.build(
+        [kernel], tmp_path / name, precision="float64", targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"}
     )
-    runtime.run(runtime.load(bundle.directory, name), **arrays)
+    hawk.run(hawk.load(bundle.directory, name), **arrays)
 
 
 LANES = 12

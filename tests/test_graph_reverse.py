@@ -539,16 +539,20 @@ def test_strict_refuses_a_gradient_through_a_scatter_add_with_the_librarys_text_
     np.testing.assert_allclose(hawk.reverse(graph.record, {"y": np.ones(N)})["table"], GATHER_GRADIENT, rtol=RTOL)
 
 
-def test_the_policy_words_are_the_librarys_one_deterministic_order_and_the_others_are_refused_by_name():
+def test_the_contract_of_a_reverse_is_the_librarys_one_compensated_order_and_the_others_are_refused_by_name():
     x, w, y, z = X.copy(), W.copy(), np.zeros(N), np.zeros(N)
     graph = chain(x, w, y, z)
     graph()
-    for word in ("compensated", "auto"):
-        assert hawk.reverse(graph.record, {"z": np.ones(N)}, policy=word).report.bitwise["x"]
-    with pytest.raises(HawkError, match="policy='ordered' asks for the sums over samples in plain sample order"):
-        hawk.reverse(graph.record, {"z": np.ones(N)}, policy="ordered")
-    with pytest.raises(HawkError, match=r"policy='fast' is not one of \['auto', 'compensated', 'ordered'\]"):
-        hawk.reverse(graph.record, {"z": np.ones(N)}, policy="fast")
+    assert hawk.reverse(graph.record, {"z": np.ones(N)}).report.bitwise["x"]
+    assert hawk.reverse(graph.record, {"z": np.ones(N)}, contract="compensated").report.bitwise["x"]
+    with pytest.raises(HawkError, match="contract='fixed' asks for the sums over samples in a plain fixed order"):
+        hawk.reverse(graph.record, {"z": np.ones(N)}, contract="fixed")
+    with pytest.raises(HawkError, match=r"contract='ordered' is a word of the old policy="):
+        hawk.reverse(graph.record, {"z": np.ones(N)}, contract="ordered")
+    with pytest.raises(HawkError, match=r"contract='fast' is not 'compensated'"):
+        hawk.reverse(graph.record, {"z": np.ones(N)}, contract="fast")
+    with pytest.raises(HawkError, match=r"policy= is not taken; choose how the sums over samples of a gradient"):
+        hawk.reverse(graph.record, {"z": np.ones(N)}, policy="compensated")
     with pytest.raises(HawkError, match="strict= is True or False"):
         hawk.reverse(graph.record, {"z": np.ones(N)}, strict=1)
 

@@ -31,30 +31,30 @@ reaches it: it is asked for by name, ``from hawk import math as m``.
 Element-wise math, on host and device alike, with numpy's names:
 
 * exp / log: ``exp`` ``exp2`` ``expm1`` ``log`` ``log2`` ``log10``
-  ``log1p`` ``power`` (``pow``, ``**``) ``sqrt`` ``rsqrt`` ``cbrt`` ``hypot``
+  ``log1p`` ``pow`` (``**``) ``sqrt`` ``rsqrt`` ``cbrt`` ``hypot``
 * trigonometric: ``sin`` ``cos`` ``tan`` ``asin`` ``acos`` ``atan`` ``atan2``
 * hyperbolic: ``sinh`` ``cosh`` ``tanh`` ``asinh`` ``acosh`` ``atanh``
 * rounding: ``floor`` ``ceil`` ``trunc`` ``round`` ``rint``
-* misc: ``absolute`` (``abs``) ``sign`` ``spacing`` ``copysign`` ``fmod`` ``remainder``
-  ``fdim`` ``fma`` ``clip`` ``minimum`` (``min``) ``maximum`` (``max``)
+* misc: ``abs`` ``sign`` ``spacing`` ``copysign`` ``fmod`` ``remainder``
+  ``fdim`` ``fma`` ``clip`` ``minimum`` (``min``) ``maximum`` (``max``) ``fmin`` ``fmax``
   ``isnan`` ``isinf`` ``isfinite``
 * special: ``erf`` ``erfc``
 * constants: ``nan`` ``inf``
 * conversions: ``int32`` ``uint32`` (to a 32-bit integer plane value) and
-  ``real`` (to the kernel's floating type) — the only way an integer and a
+  ``floating`` (to the kernel's floating type) — the only way an integer and a
   float meet (see :data:`hawk.Int32`); ``index(x, n)`` (a float to an index
   into an extent of ``n``: truncated, then clamped to ``[0, n)``)
 
 Per-sample linear algebra on small square matrices (the tuples carry the
 status last; ``info`` is zero when the factorisation held, and a failed sample
-returns zeros): ``solve`` ``lu`` ``lu_solve`` ``inv`` ``det`` ``cholesky``
+returns zeros): ``solve`` ``lu_factor`` ``lu_solve`` ``inv`` ``det`` ``cholesky``
 ``chol_from`` ``cho_solve`` ``eigh`` ``lstsq`` ``lm_step`` ``mvn_sample``, and the builders
 ``eye`` ``diag`` ``diagonal`` ``trace`` ``tril`` ``mat``. They are defined in
 :mod:`hawk.trace.linalg` and reference page ``linear_algebra``.
 
-Semantics differing from numpy, by design: ``round`` is C's (halves away
-from zero; ``rint`` is numpy's half-to-even ``np.round``), and
-``minimum``/``maximum`` ignore a NaN operand (``np.fmin``/``np.fmax``).
+Semantics differing from numpy, by design: ``max`` and ``min`` take two values, as ``maximum`` and
+``minimum`` do (``np.max`` reduces an array; a value's own maximum is ``v.max()``), and a kernel cannot raise, so a
+failed factorisation is a status, not an exception.
 ``remainder`` is numpy's floor-mod (sign of the divisor), ``fmod`` C's
 (sign of the dividend). The class tests return ``bool``.
 
@@ -62,12 +62,12 @@ Shapes: every element-wise function takes vector and matrix operands as
 the arithmetic operators do — equal shapes, or one operand rank-0
 broadcast — and refuses any other combination in the operators' words.
 ``exp`` ``log`` ``sqrt`` ``rsqrt``, the trigonometric functions but
-``atan2``, ``tanh``, ``abs``, ``power``, ``minimum`` and ``maximum`` lower to
+``atan2``, ``tanh``, ``abs``, ``pow``, ``fmin`` and ``fmax`` lower to
 one expression at any rank; the rest, with the comparisons and
-``land``/``lor``/``lnot``, are mapped entry by entry at trace time and
+``logical_and``/``logical_or``/``logical_not``, are mapped entry by entry at trace time and
 re-assembled — they exist at rank 0 only — so a class test
 or a comparison on a matrix is a bool matrix, the mask
-:func:`where`/:func:`select` takes per entry (a rank-0 branch broadcasts).
+:func:`where` takes per entry (a rank-0 branch broadcasts).
 
 Derivatives: the rounding family, ``sign``, ``spacing`` and the class tests carry a
 zero derivative. ``abs`` takes ``+1`` at zero (as JAX); ``copysign`` is
@@ -90,9 +90,10 @@ from typing import Any
 
 from . import _integers, _ir
 from .errors import HawkError
+from .retired import RETIRED_MATH_NAMES, refuse_retired
 from .trace.value import (
     Value,
-    absolute,
+    abs,
     acos,
     acosh,
     as_pure,
@@ -127,30 +128,32 @@ from .trace.value import (
     isfinite,
     isinf,
     isnan,
-    land,
-    lnot,
     log,
     log1p,
     log2,
     log10,
-    lor,
+    fmax,
+    fmin,
     maximum,
     minimum,
+    floating,
+    logical_and,
+    logical_not,
+    logical_or,
+    where,
     n_samples,
     node_of,
     norm,
     outer,
-    power,
+    pow,
     quat_conj,
     quat_mul,
     quat_recip,
     quat_rotate,
     remainder,
-    real,
     rint,
     rsqrt,
     sample_index,
-    select,
     sign,
     spacing,
     sin,
@@ -161,7 +164,6 @@ from .trace.value import (
     transpose,
     trunc,
     uint32,
-    vsum,
 )
 from .trace.linalg import (
     chol_from,
@@ -175,7 +177,7 @@ from .trace.linalg import (
     inv,
     lm_step,
     lstsq,
-    lu,
+    lu_factor,
     lu_solve,
     mat,
     mvn_sample,
@@ -206,9 +208,6 @@ def mean(x: Any, axis: Any = None) -> Value:
 #: aliases of :func:`hawk.trace.minimum`/:func:`~hawk.trace.maximum`.
 max = maximum  # noqa: A001 - a namespace module's names are its API (cf. numpy)
 min = minimum  # noqa: A001
-#: ``np.abs``/``np.pow``: aliases of :func:`absolute`/:func:`power`.
-abs = absolute  # noqa: A001
-pow = power  # noqa: A001
 
 #: Knuth's product method, truncated: ``P[X >= 16] < 1e-13`` at ``lambda = 1``.
 _POISSON1_DRAWS = 16
@@ -228,7 +227,7 @@ def random_poisson1(seed: Any, counter: Any) -> Value:
     for k in range(_POISSON1_DRAWS):
         u = _uniform01(seed, base + k)
         product = u if product is None else product * u
-        hit = select(product > _POISSON1_L, 1.0, 0.0)
+        hit = where(product > _POISSON1_L, 1.0, 0.0)
         count = hit if count is None else count + hit
     return count
 
@@ -272,7 +271,7 @@ def random_exponential(seed: Any, counter: Any, rate: Any = 1.0) -> Value:
 
 def random_bernoulli(seed: Any, counter: Any, p: Any = 0.5) -> Value:
     """A Bernoulli draw as a real ``1.0`` / ``0.0``: ``u < p`` (the usual rule)."""
-    return select(_uniform01(seed, counter) < p, 1.0, 0.0)
+    return where(_uniform01(seed, counter) < p, 1.0, 0.0)
 
 
 def random_uniform_int(seed: Any, counter: Any, lo: Any, hi: Any) -> Value:
@@ -296,10 +295,8 @@ def random_multivariate_normal(
     return cholesky @ z + mean
 
 
-#: The spec's own spelling, ``hawk.math.random.uniform``/``.normal`` — a
-#: tiny attribute namespace over the same functions ``__all__`` exports
-#: flat, never a second implementation (``m.random.uniform is
-#: m.random_uniform``).
+#: The random draws, spelled as NumPy and JAX spell them: ``hawk.math.random.uniform``, ``.normal``, ... This namespace
+#: is their one public path; the functions it holds are defined above.
 random = SimpleNamespace(
     uniform=random_uniform,
     normal=random_normal,
@@ -319,10 +316,9 @@ inf = float("inf")
 __all__ = [
     "abs",
     "abs2",
-    "absolute",
     "acos",
     "acosh",
-    "arg",
+    "angle",
     "argmax",
     "as_pure",
     "as_vec3",
@@ -355,7 +351,10 @@ __all__ = [
     "inv",
     "lm_step",
     "lstsq",
-    "lu",
+    "logical_and",
+    "logical_not",
+    "logical_or",
+    "lu_factor",
     "lu_solve",
     "mat",
     "mvn_sample",
@@ -366,8 +365,11 @@ __all__ = [
     "exp2",
     "expm1",
     "fdim",
+    "floating",
     "floor",
     "fma",
+    "fmax",
+    "fmin",
     "fmod",
     "hypot",
     "index",
@@ -376,13 +378,10 @@ __all__ = [
     "isfinite",
     "isinf",
     "isnan",
-    "land",
-    "lnot",
     "log",
     "log10",
     "log1p",
     "log2",
-    "lor",
     "max",
     "maximum",
     "mean",
@@ -394,29 +393,19 @@ __all__ = [
     "outer",
     "pair_index",
     "pow",
-    "power",
     "quat_conj",
     "quat_mul",
     "quat_recip",
     "quat_rotate",
-    "random_bernoulli",
-    "random_exponential",
-    "random_lognormal",
-    "random_multivariate_normal",
-    "random_normal",
-    "random_poisson1",
-    "random_uniform",
-    "random_uniform_int",
+    "random",
     "ray_aabb",
     "ray_sphere",
     "ray_tri",
-    "real",
     "remainder",
     "rint",
     "round",
     "rsqrt",
     "sample_index",
-    "select",
     "sign",
     "sin",
     "sinh",
@@ -431,7 +420,6 @@ __all__ = [
     "trunc",
     "uint32",
     "vec",
-    "vsum",
     "where",
 ]
 
@@ -457,10 +445,6 @@ def vec(*components: Any) -> Value:
         else:
             flat.append(c)
     return _vec(*flat)
-
-
-#: The ``np.where`` spelling of :func:`select`.
-where = select
 
 
 def _pair(z: Any, name: str) -> tuple:
@@ -492,9 +476,9 @@ def abs2(z: Any) -> Value:
     return re * re + im * im
 
 
-def arg(z: Any) -> Value:
-    """The phase of a ``Vector[2]`` (re, im), ``atan2(im, re)``."""
-    re, im = _pair(z, "arg")
+def angle(z: Any) -> Value:
+    """The phase of a ``Vector[2]`` (re, im), ``atan2(im, re)`` (``np.angle``)."""
+    re, im = _pair(z, "angle")
     return atan2(im, re)
 
 
@@ -503,8 +487,8 @@ def argmax(v: Any, /, *components: Any) -> Value:
     (``argmax(logits)``), of a Python list of rank-0 values, or of
     rank-0 components given positionally (``argmax(a, b, c)``).
 
-    A select chain over the components — no new op kind. Ties go to the
-    lower index, as ``np.argmax``; a NaN component never wins. The index
+    A where chain over the components — no new op kind. Ties go to the
+    lower index, and the first NaN component wins, as ``np.argmax``. The index
     literals are minted through :func:`~hawk.trace.value.index_node`,
     the ``i32`` spelling, since a bare ``int`` in a body is the real
     number."""
@@ -525,9 +509,9 @@ def argmax(v: Any, /, *components: Any) -> Value:
     best = Value(index_node(0))
     best_value = comps[0]
     for j in range(1, len(comps)):
-        wins = comps[j] > best_value
-        best = select(wins, Value(index_node(j)), best)
-        best_value = select(wins, comps[j], best_value)
+        wins = logical_and(logical_not(isnan(best_value)), logical_or(comps[j] > best_value, isnan(comps[j])))
+        best = where(wins, Value(index_node(j)), best)
+        best_value = where(wins, comps[j], best_value)
     return best
 
 
@@ -590,9 +574,9 @@ def pair_index() -> tuple:
     # the estimate is clamped to the 32-bit range, where it is exact wherever the map is (j < 2**27 for every k < 2**53),
     # and takes the sample index's dtype as every index of the kernel does, so j and the row starts never overflow
     one, zero = Value(index_node(1)), Value(index_node(0))
-    j = index(sqrt(2.0 * real(k) + 0.25) + 0.5, _integers.range_of("i32")[1] + 1)
-    j = j - select(k < _tri(j), one, zero)
-    j = j + select(k >= _tri(j + one), one, zero)
+    j = index(sqrt(2.0 * floating(k) + 0.25) + 0.5, _integers.range_of("i32")[1] + 1)
+    j = j - where(k < _tri(j), one, zero)
+    j = j + where(k >= _tri(j + one), one, zero)
     return k - _tri(j), j
 
 
@@ -613,3 +597,10 @@ def take(buf: Any, /, *positional: Any, **named: Any) -> Value:
             "declaration the at(expr) form applies to"
         )
     return reader(*positional, **named)
+
+
+def __getattr__(name: str):
+    """Refuse, by name, an earlier spelling of a ``hawk.math`` name; any other missing name is an ``AttributeError``."""
+    if name in RETIRED_MATH_NAMES:
+        refuse_retired(f"math.{name}")
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

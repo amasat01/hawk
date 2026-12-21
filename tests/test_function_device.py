@@ -35,7 +35,6 @@ from test_helper_defs import side
 import hawk
 import hawk.math as m
 from hawk import HawkError, Kernel
-from hawk.artifact import build_bundle
 from hawk.diff import jvp, vjp
 
 STEPS = 5
@@ -48,7 +47,7 @@ def _device(kernel_or_kernels, directory, cache_dir, name, **planes):
         if isinstance(kernel_or_kernels, list)
         else [kernel_or_kernels]
     )
-    bundle = build_bundle(
+    bundle = hawk.build(
         kernels,
         directory,
         targets=("cuda", "host"),
@@ -285,7 +284,7 @@ def test_a_device_text_that_names_a_plane_fails_to_compile_and_the_failure_names
         out = peek(x)
 
     with pytest.raises(HawkError) as refused:
-        build_bundle([kern], tmp_path, targets=("cuda",), cache_dir=cache_dir)
+        hawk.build([kern], tmp_path, targets=("cuda",), cache_dir=cache_dir)
     message = str(refused.value)
     assert 'compile of "kern" failed' in message
     assert re.search(r"<native function peek_device>[:(]2[:)]", message), message

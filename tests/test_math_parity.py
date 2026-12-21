@@ -16,7 +16,7 @@ Three claims per function, over a corpus that enumerates the special values
   reference within :data:`ULP` (libdevice and the host vector packets are not
   glibc), and EXACTLY for the functions that round once by definition;
 * every function agrees with numpy within :data:`ULP` (exactly for the exact
-  set), ``round`` against C's half-away-from-zero rule rather than ``np.round``.
+  set), ``round`` and ``maximum``/``minimum`` included (halves to even, a missing value propagated).
 
 Derivatives: a forward and a reverse kernel of one body carrying every
 function are compared with a central difference of the SAME target's compiled
@@ -33,7 +33,6 @@ import math
 
 import numpy as np
 import pytest
-from _eval import c_round
 from conftest import deploy_for
 
 import hawk
@@ -80,7 +79,7 @@ UNARY = {
     "erfc": (_libm("erfc", 1), np.vectorize(math.erfc, otypes=[float]), False),
     "ceil": (_libm("ceil", 1), np.ceil, True),
     "trunc": (_libm("trunc", 1), np.trunc, True),
-    "round": (_libm("round", 1), c_round, True),
+    "round": (_libm("rint", 1), np.round, True),
     "rint": (_libm("rint", 1), np.rint, True),
     "sign": (np.sign, np.sign, True),
 }
@@ -137,8 +136,8 @@ def unary_all(x: Scalar, y: Mutable[Vector[21]]):
         m.exp2(x), m.expm1(x), m.log2(x), m.log10(x), m.log1p(x), m.cbrt(x),
         m.sinh(x), m.cosh(x), m.asinh(x), m.acosh(x), m.atanh(x), m.erf(x),
         m.erfc(x), m.ceil(x), m.trunc(x), m.round(x), m.rint(x), m.sign(x),
-        m.select(m.isnan(x), 1.0, 0.0), m.select(m.isinf(x), 1.0, 0.0),
-        m.select(m.isfinite(x), 1.0, 0.0))
+        m.where(m.isnan(x), 1.0, 0.0), m.where(m.isinf(x), 1.0, 0.0),
+        m.where(m.isfinite(x), 1.0, 0.0))
 
 
 @hawk.kernel
@@ -311,11 +310,11 @@ def test_the_reference_agrees_with_numpy(row):
     (_assert_bitwise if exact else _assert_ulps)(name, ref, twin, inputs)
 
 
-def test_round_is_c_round_not_numpy_round():
-    """``round`` rounds halves away from zero; numpy's ``np.round`` is ``rint``."""
+def test_round_halves_to_even_as_numpy_round():
+    """``round`` rounds halves to even, as ``np.round`` (and so ``rint``)."""
     halves = np.array([0.5, 1.5, 2.5, -0.5, -2.5])
-    np.testing.assert_array_equal(UNARY["round"][0](halves), [1.0, 2.0, 3.0, -1.0, -3.0])
-    np.testing.assert_array_equal(np.round(halves), UNARY["rint"][0](halves))
+    np.testing.assert_array_equal(UNARY["round"][0](halves), [0.0, 2.0, 2.0, -0.0, -2.0])
+    np.testing.assert_array_equal(np.round(halves), UNARY["round"][0](halves))
 
 
 def test_domain_edges_are_in_the_corpus():
@@ -375,7 +374,7 @@ OLD_UNARY = {
 }
 OLD_BINARY = {
     "atan2": (_libm("atan2", 2), False), "power": (_libm("pow", 2), False),
-    "minimum": (_libm("fmin", 2), True), "maximum": (_libm("fmax", 2), True),
+    "minimum": (np.minimum, True), "maximum": (np.maximum, True),
 }
 
 
@@ -463,7 +462,7 @@ def mat_binary(A: Matrix[2, 3], B: Matrix[2, 3], y_hypot: Mutable[Matrix[2, 3]],
     y_remainder = m.remainder(A, B)
     y_fdim = m.fdim(A, B)
     y_atan2 = m.atan2(A, B)
-    y_power = m.power(A, B)
+    y_power = m.pow(A, B)
     y_minimum = m.minimum(A, B)
     y_maximum = m.maximum(A, B)
 
@@ -486,7 +485,7 @@ def mat_mixed(A: Matrix[2, 3], s: Scalar, y_hypot: Mutable[Matrix[2, 3]],
     y_hypot = m.hypot(A, s)
     y_fmod = m.fmod(s, A)
     y_atan2 = m.atan2(s, A)
-    y_power = m.power(A, s)
+    y_power = m.pow(A, s)
     y_minimum = m.minimum(s, A)
     y_fma = m.fma(A, s, A)
     y_clip = m.clip(A, s, 1.0)
@@ -637,8 +636,8 @@ def test_rank0_operands_still_mint_one_op():
     call is the op itself, so a rank-0 body's IR (and its digest) is unchanged."""
     a, b = _leaf((), "a"), _leaf((), "b")
     for value, kind in ((m.atan2(a, b), "atan2"), (m.expm1(a), "expm1"),
-                        (a < b, "lt"), (m.lnot(a < b), "lnot"),
-                        (m.land(a < b, b < a), "land")):
+                        (a < b, "lt"), (m.logical_not(a < b), "lnot"),
+                        (m.logical_and(a < b, b < a), "land")):
         assert value.node.field_text("kind") == kind
 
 
@@ -737,8 +736,8 @@ def finishing_math(x: Scalar, a: Scalar, terminated: Terminated,
          + m.sign(a) + m.hypot(x, a) + m.copysign(x, a) + m.fmod(a, x)
          + m.remainder(a, x) + m.fdim(x, a) + m.fma(x, a, u) + m.clip(a, 0.0, x)
          + m.abs(a) + m.pow(x, 1.5))
-    y = m.select(m.isfinite(s), s, 0.0) + m.select(m.isnan(a), 1.0, 0.0) \
-        + m.select(m.isinf(a), 1.0, 0.0)
+    y = m.where(m.isfinite(s), s, 0.0) + m.where(m.isnan(a), 1.0, 0.0) \
+        + m.where(m.isinf(a), 1.0, 0.0)
     t1 = t + 1.0
     t = t1
     terminated = t1 >= 1.0
@@ -751,7 +750,7 @@ def _finishing_reference(x, a):
     return (np.exp2(u) + np.expm1(u) + np.log2(x) + np.log10(x) + np.log1p(u)
             + np.cbrt(x) + np.sinh(u) + np.cosh(u) + np.arcsinh(x)
             + np.arccosh(x + 1.0) + np.arctanh(u * 0.5) + erf(x) + erfc(x)
-            + np.ceil(x) + np.trunc(x) + c_round(x) + np.rint(x) + np.sign(a)
+            + np.ceil(x) + np.trunc(x) + np.round(x) + np.rint(x) + np.sign(a)
             + np.hypot(x, a) + np.copysign(x, a) + np.fmod(a, x)
             + np.remainder(a, x) + np.maximum(x - a, 0.0) + (x * a + u)
             + np.clip(a, 0.0, x) + np.abs(a) + x ** 1.5)
@@ -789,7 +788,7 @@ def smooth_mat(X: Matrix[2, 3], Y: Matrix[2, 3], B: Matrix[2, 3], s: Scalar,
                + m.fdim(Y, B) + m.atan2(X, B) + m.hypot(X, s))
     z3 = (m.fma(X, Y, B) + m.clip(Y, B, B + s) + m.where(Y > 0.0, X * Y, B)
                + m.floor(X) + m.ceil(Y) + m.sign(Y) + m.round(X)
-               + m.sqrt(X) * m.exp(X) + m.maximum(X, B) + m.power(X, s)
+               + m.sqrt(X) * m.exp(X) + m.maximum(X, B) + m.pow(X, s)
                + m.abs(Y) * X + m.minimum(s * 0.3, X))
 
 

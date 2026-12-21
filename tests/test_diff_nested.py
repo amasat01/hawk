@@ -35,7 +35,6 @@ from conftest import one_cell_outputs, refuse_device_row, sidecar_of
 import hawk
 import hawk.math as hm
 from hawk import Kernel, Mutable, Param, Scalar, Terminated, Vector
-from hawk.artifact import build_bundle
 from hawk.diff import jvp, param_planes, vjp
 
 N = 12
@@ -146,7 +145,7 @@ def bundle(request, tmp_path_factory, cache_dir):
     root = tmp_path_factory.mktemp("nested_" + request.param)
     kernels = [law, LAW_P] + [k for c, k in PLAIN.items() if c] + [
         k for c, k in PROMOTED.items() if c]
-    built = build_bundle(kernels, root, mode=request.param, targets=("cuda", "host"),
+    built = hawk.build(kernels, root, precision=request.param, targets=("cuda", "host"),
                          cache_dir=cache_dir, options={"host.profile": "native"})
     return request.param, built
 
@@ -156,7 +155,7 @@ def bundle64(tmp_path_factory, cache_dir):
     root = tmp_path_factory.mktemp("nested_ref64")
     kernels = [law, LAW_P] + [k for c, k in PLAIN.items() if c] + [
         k for c, k in PROMOTED.items() if c]
-    return build_bundle(kernels, root, mode="float64", targets=("cuda", "host"),
+    return hawk.build(kernels, root, precision="float64", targets=("cuda", "host"),
                         cache_dir=cache_dir, options={"host.profile": "native"})
 
 
@@ -459,7 +458,7 @@ DRAG_ALL = {**{f"drag:{c}": k for c, k in DRAG.items()},
 
 def _drag_bundle(root, mode, cache_dir):
     kernels = [k for t in (DRAG, DRAG_P) for k in t.values()]
-    return build_bundle(kernels, root, mode=mode, targets=("cuda", "host"),
+    return hawk.build(kernels, root, precision=mode, targets=("cuda", "host"),
                         cache_dir=cache_dir, options={"host.profile": "native"})
 
 

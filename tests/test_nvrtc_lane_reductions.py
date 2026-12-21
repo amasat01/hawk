@@ -69,5 +69,5 @@ def banded_chain(x: Scalar, y: Scalar, out: Mutable[Scalar]):
 def test_a_banded_device_chain_builds_under_a_forced_nvrtc_from_the_sealed_headers(tmp_path, monkeypatch):
     """The banded carrier's headers ship with the package: a banded device unit compiles with no checkout and no nvcc."""
     monkeypatch.setenv("HAWK_DEVICE_COMPILER", "nvrtc")
-    bundle = hawk.artifact.build_bundle([banded_chain], tmp_path / "bundle", mode="banded", targets=("cuda",), cache_dir=str(tmp_path / "c"))
+    bundle = hawk.build([banded_chain], tmp_path / "bundle", precision="emulated", targets=("cuda",), cache_dir=str(tmp_path / "c"))
     assert any(a.name == "banded_chain" for a in bundle.artifacts)

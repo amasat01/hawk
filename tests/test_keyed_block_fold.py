@@ -19,7 +19,6 @@ from conftest import _launch, _xp
 
 import hawk
 from hawk import Grid, Kernel, Scalar, kernel
-from hawk.artifact import build_bundle
 from hawk.targets import TARGETS
 
 
@@ -42,7 +41,7 @@ def _scatter():
 @pytest.mark.parametrize("extent, keys", [(2048, 1), (2048, 3), (1000, 2), (1 << 16, 2)])
 def test_the_delivered_sum_is_within_the_compensated_bound(tmp_path, cache_dir, target, extent, keys):
     kern = _sum(extent)
-    bundle = build_bundle([kern], tmp_path, mode="float64", targets=("cuda", "host"), cache_dir=cache_dir,
+    bundle = hawk.build([kern], tmp_path, precision="float64", targets=("cuda", "host"), cache_dir=cache_dir,
                           options={"host.profile": "native"})
     xp = _xp(target)
     x = np.random.default_rng(extent + keys).uniform(-1.0, 1.0, (keys, extent)) * 10.0 ** np.random.default_rng(3).integers(-3, 3, (keys, extent))

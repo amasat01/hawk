@@ -20,7 +20,6 @@ from conftest import _launch  # noqa: F401  (keeps the host-only hooks of the su
 
 import hawk
 from hawk import Index, Mutable, Scalar, Terminated, kernel
-from hawk.artifact import build_bundle
 from hawk.diff import jvp, vjp, with_derivative
 from hawk.trace.kernel import Kernel
 from hawk._place import as_target
@@ -314,7 +313,7 @@ def test_every_stage_of_a_reverse_cut_into_stages_is_the_reverse_kernels_unit(
     from hawk.diff.recording import graph_reverse_unit
 
     name = graph_reverse_unit(put).kernel.name
-    bundle = build_bundle(
+    bundle = hawk.build(
         [put], tmp_path, targets=("host",), cache_dir=cache_dir, reverse=True
     )
     described = {a.name: a.description for a in bundle.artifacts}
@@ -346,10 +345,10 @@ def built(tmp_path_factory, cache_dir):
             Kernel(f"{label}_vjp", vjp(primal, wrt=("x",), primal_unit=UNIT)),
         )
         out[label] = {
-            k.name: build_bundle(
+            k.name: hawk.build(
                 [k],
                 tmp_path_factory.mktemp(k.name),
-                mode="float64",
+                precision="float64",
                 targets=("host",),
                 cache_dir=cache_dir,
             )
@@ -457,8 +456,8 @@ def test_a_built_kernel_made_with_its_derivative_follows_the_lane_whose_value_it
 ):
     # oracle: the first-lane bit scan of the plane the same launch stored
     both = with_derivative(put, wrt=("x",))
-    bundle = build_bundle(
-        [both], tmp_path, mode="float64", targets=("host",), cache_dir=cache_dir
+    bundle = hawk.build(
+        [both], tmp_path, precision="float64", targets=("host",), cache_dir=cache_dir
     )
     rng = np.random.default_rng(1)
     key, x, live = _inputs(1, "plain")
@@ -486,10 +485,10 @@ def test_the_device_derivatives_follow_the_lowest_lane_whose_value_is_the_finish
         Kernel(f"{kind}_vjp", vjp(primal, wrt=("x",), primal_unit=UNIT)),
     )
     bundles = {
-        k.name: build_bundle(
+        k.name: hawk.build(
             [k],
             tmp_path / k.name,
-            mode="float64",
+            precision="float64",
             targets=("cuda", "host"),
             cache_dir=cache_dir,
         )

@@ -57,7 +57,6 @@ import pytest
 
 import hawk
 from hawk import Mutable, Param, Scalar, Terminated
-from hawk.artifact import build_bundle
 from hawk.ext import Guard, Kind
 
 N = 1003
@@ -124,7 +123,7 @@ PROFILES = (*EXACT_PROFILES, "native-vector-math")
 @pytest.fixture(scope="module")
 def bundles(tmp_path_factory):
     cache = str(tmp_path_factory.mktemp("simd_cache"))
-    return {p: build_bundle([osc_step], tmp_path_factory.mktemp(f"simd_{p}"),
+    return {p: hawk.build([osc_step], tmp_path_factory.mktemp(f"simd_{p}"),
                             targets=("host",), cache_dir=cache, options={"host.profile": p})
             for p in PROFILES}
 
@@ -262,7 +261,7 @@ ACTIVE = Kind("active_set", guard=Guard(active_set=True))
 @pytest.fixture(scope="module")
 def mapped(tmp_path_factory):
     cache = str(tmp_path_factory.mktemp("simd_map_cache"))
-    return {p: build_bundle([osc_step], tmp_path_factory.mktemp(f"simd_map_{p}"),
+    return {p: hawk.build([osc_step], tmp_path_factory.mktemp(f"simd_map_{p}"),
                             targets=("host",), cache_dir=cache, options={"host.profile": p},
                             kind=ACTIVE)
             for p in EXACT_PROFILES}
@@ -319,7 +318,7 @@ def test_an_active_set_build_is_bit_identical_on_every_map(mapped):
 def test_a_cross_sample_kernel_keeps_the_plain_loop(tmp_path):
     from _kernels import gather
 
-    bundle = build_bundle([gather], tmp_path / "g", targets=("host",),
+    bundle = hawk.build([gather], tmp_path / "g", targets=("host",),
                           cache_dir=str(tmp_path / "c"))
     cpp = (bundle.place / "gather.cpp").read_text()
     assert "ivdep" not in cpp and "for (std::int64_t hawk_i = base;" in cpp

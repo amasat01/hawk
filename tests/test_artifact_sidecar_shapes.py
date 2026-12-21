@@ -210,9 +210,9 @@ def test_every_plane_bound_slot_declares_its_shape_and_dtype(
                 f"{kernel}: {role} {name!r} declares arg_widths {widths[name]}, "
                 f"arg_shapes says {expected} — the two must agree"
             )
-        assert dtypes[name] == _expected_dtype(ttype, sc["scalar_type"]), (
+        assert dtypes[name] == _expected_dtype(ttype, sc["precision"]), (
             f"{kernel}: {role} {name!r} declares dtype {dtypes[name]!r}, "
-            f"expected {_expected_dtype(ttype, sc['scalar_type'])!r}"
+            f"expected {_expected_dtype(ttype, sc['precision'])!r}"
         )
 
 
@@ -225,7 +225,7 @@ def test_a_lookup_tables_row_count_is_none_in_shapes_absent_from_widths(built):
     sc = sidecar_of(built["gather"], "gather")
     assert sc["arg_shapes"]["table"] is None
     assert "table" not in sc["arg_widths"]
-    assert sc["arg_dtypes"]["table"] == sc["scalar_type"]
+    assert sc["arg_dtypes"]["table"] == sc["precision"]
 
 
 def test_an_integer_per_sample_plane_is_told_apart_from_a_real_one(built):

@@ -1,0 +1,7 @@
+kernel shadow, shapes per sample, types as traced (before a build's precision=)
+    x: array float64
+    %4 = for _k in range(0, 3) with x_1 = x:
+        %3: float64 = x_1 + x
+        x_1 = %3
+    %5: float64 = %4.x_1
+    y = %5                                     # Mutable

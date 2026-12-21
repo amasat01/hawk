@@ -51,7 +51,7 @@ from test_host_interchange import (
 
 from hawk import Mutable, Param, Scalar, Terminated, UInt32, Vector
 from hawk import math as m
-from hawk.artifact import build_bundle, emit_source
+from hawk.artifact import emit_source
 from hawk.build_settings import BuildSettings
 from hawk.errors import ToolchainAbsentError
 
@@ -160,7 +160,7 @@ def _cuobjdump() -> str:
 def _compile(arch, tmp) -> dict:
     """``{entry: {regs, stack, spill, local, ops}}`` of the kernel's cubin on ``arch``: the registers, stack and spills from the
     figures the build states, the instruction counts from the SASS."""
-    bundle = build_bundle(
+    bundle = hawk.build(
         [rkf78_attempt],
         tmp / arch,
         targets=("cuda",),

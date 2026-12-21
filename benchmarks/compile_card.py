@@ -5,7 +5,7 @@
 """Card C3 (local only): compile turnaround of the device build.
 
 Every number is written by the run: each row is a FRESH python process that
-builds the kernels through ``hawk.artifact.build_bundle`` against a private
+builds the kernels through ``hawk.build`` against a private
 cache directory (``HAWK_CACHE_DIR``), so a ``cold`` row starts from an empty
 cache and a ``warm`` row from the cache the cold row filled -- no memo of
 any kind crosses a process. Each child also counts the subprocesses it
@@ -69,7 +69,9 @@ def child(args) -> None:
         real(self, argv, *a, **k)
     sp.Popen.__init__ = counting
     t0 = time.perf_counter()
-    from hawk.artifact import build_bundle
+    import hawk
+
+    build = hawk.build  # the first read of hawk.build imports the build module
     if args.heavy:
         sys.path.insert(0, str(_TESTS))
         from _linalg_kernels import lu_kernel
@@ -83,8 +85,8 @@ def child(args) -> None:
     root = pathlib.Path(args.work)
     for name, (kern, kw) in units.items():
         t = time.perf_counter()
-        b = build_bundle([kern], root / name, targets=(args.target,), device_arch="sm_61",
-                         cache_dir=args.cache, host_profile="native", **kw)
+        b = build([kern], root / name, targets=(args.target,), cache_dir=args.cache,
+                  options={"cuda.arch": "sm_61", "host.profile": "native"}, **kw)
         out["build_s"][name] = round(time.perf_counter() - t, 4)
         out["artifacts"][name] = hashlib.sha256(b"".join(
             p.read_bytes() for p in sorted((root / name).glob("*.cubin")) + sorted((root / name).glob("*.so")))).hexdigest()[:16]

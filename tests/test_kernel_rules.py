@@ -96,7 +96,7 @@ REFUSED = {
     "for over a value": ("for q in v:\n    y = q", "a `for` must be bounded by a `range(...)`"),
     "while": ("t = x\nwhile t > 0.0:\n    t = t - 1.0\ny = t",
               "`while` is not a body form: a loop needs a compile-time trip count. Write `for _ in range(CAP):` "
-              "with `if lnot(cond): break` as its first statement"),
+              "with `if logical_not(cond): break` as its first statement"),
     "continue": ("t = x\nfor _ in range(3):\n    continue\ny = t", "`continue` is not a hawk body form"),
     "break outside a top-level if": ("t = x\nfor _ in range(3):\n    t = t + 1.0\n    break\ny = t",
                                      "a `break` is a hawk form only as `if cond: break`"),

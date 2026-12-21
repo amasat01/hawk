@@ -18,7 +18,7 @@ def draws(seed: Index, step: Index, y: Mutable[Vector[7]]):
               m.random.poisson1(seed, step))              # counts, mean 1
 ```
 
-Every draw returns a real value, so a count or a coin is `1.0`, `2.0`, and so on. The flat names (`m.random_uniform`, `m.random_normal`, ...) are the same functions. Scale and shift with the optional arguments or with ordinary arithmetic; both are differentiable in `lo`, `hi`, `mean` and `sd`.
+Every draw returns a real value, so a count or a coin is `1.0`, `2.0`, and so on. Scale and shift with the optional arguments or with ordinary arithmetic; both are differentiable in `lo`, `hi`, `mean` and `sd`.
 
 ## Correlated normals
 

@@ -1,7 +1,7 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-"""The standalone C target through ``hawk.build`` / ``build_bundle``.
+"""The standalone C target through ``hawk.build``.
 
 ``targets=("embedded-c", ...)`` routes through :mod:`hawk.embedded` (render, audit,
 toolchain checks, report) and never through the eagle manifest: a ``c``

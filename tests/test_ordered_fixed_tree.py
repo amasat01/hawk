@@ -17,7 +17,6 @@ from conftest import _xp, sidecar_of
 
 import hawk
 from hawk import Grid, Index, Mutable, Scalar, kernel
-from hawk.artifact import build_bundle
 from hawk.ext import IndexSet, Kind
 
 THREADS_ENV = "HAWK_TEAM_THREADS"
@@ -73,7 +72,7 @@ def test_ordered_sum_is_the_numpy_tree_bitwise_and_replays(
     tmp_path, cache_dir, target, n
 ):
     k = _total(n)
-    bundle = build_bundle(
+    bundle = hawk.build(
         [k],
         tmp_path,
         targets=("cuda", "host"),
@@ -152,7 +151,7 @@ def test_host_ordered_sum_is_the_numpy_tree_bitwise_across_thread_counts(
     tmp_path, cache_dir, threads, n
 ):
     _omp_threads(threads)
-    bundle = build_bundle(
+    bundle = hawk.build(
         [_total(n)],
         tmp_path,
         targets=("host",),
@@ -171,7 +170,7 @@ def test_host_ordered_sum_is_the_numpy_tree_bitwise_across_thread_counts(
     "cells", [7, 1000, 1500]
 )  # 1500: more cells than the shared bins hold
 def test_ordered_scatter_walk_has_the_serial_bits(tmp_path, cache_dir, target, cells):
-    bundle = build_bundle(
+    bundle = hawk.build(
         [add],
         tmp_path,
         targets=("cuda", "host"),
@@ -201,7 +200,7 @@ def test_ordered_sum_bits_do_not_depend_on_the_team_size(
 ):
     monkeypatch.setenv(THREADS_ENV, str(threads))
     n = 2 * 65536 + 4321
-    bundle = build_bundle(
+    bundle = hawk.build(
         [_total(n)],
         tmp_path,
         targets=("cuda", "host"),
@@ -226,7 +225,7 @@ def _set_total(rows):
 def test_an_index_set_build_keeps_the_general_block_sum(tmp_path, cache_dir):
     """An index-set build has no virtual-lane stage: the listed rows of each key add in order (host run)."""
     rows, keys = 300, 5
-    bundle = build_bundle(
+    bundle = hawk.build(
         [_set_total(rows)],
         tmp_path,
         targets=("host",),
@@ -238,10 +237,9 @@ def test_an_index_set_build_keeps_the_general_block_sum(tmp_path, cache_dir):
         np.random.default_rng(4).choice(keys * rows, 700, replace=False)
     ).astype(np.int32)
     out = np.zeros(keys)
-    from hawk import runtime as rt
 
-    rt.run(
-        rt.load(bundle.directory, "total_set", sidecar_of(bundle, "total_set")),
+    hawk.run(
+        hawk.load(bundle.directory, "total_set", sidecar_of(bundle, "total_set")),
         x=x,
         out=out,
         active_map=live,

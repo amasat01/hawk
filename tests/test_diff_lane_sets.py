@@ -14,7 +14,7 @@ import pytest
 
 import hawk
 from hawk import Grid, HawkError, Index, Kernel, Mutable, Param, Scalar, Table, Terminated
-from hawk.artifact import build, build_bundle
+from hawk.artifact import build_one
 from hawk.diff import jvp, param_planes, step_vjp, vjp
 from hawk.ext import DEFAULT_KIND, IndexSet, Kind
 
@@ -217,7 +217,7 @@ def test_the_derivative_of_a_broadcast_input_runs_the_lane_set(form, target, cac
 def test_a_bundle_of_a_kernel_and_its_vjp_builds_the_vjp_over_the_same_set(form, stated, target, tmp_path, cache_dir):
     primal = hawk.kernel(_square, kind=KINDS[form])
     adjoint = Kernel("square_vjp", vjp(primal))
-    bundle = build_bundle([primal, adjoint], tmp_path, targets=(target,), cache_dir=cache_dir,
+    bundle = hawk.build([primal, adjoint], tmp_path, targets=(target,), cache_dir=cache_dir,
                           kind=KINDS[form] if stated else None, derivative={"square_vjp": primal.name})
     structure = hawk.HostTeam if target == "host" else hawk.DeviceKernel
     planes = {"x": _array(target, X), "bar_y": _array(target, SEED), "bar_x": _array(target, np.full(4, HELD))}
@@ -234,7 +234,7 @@ def test_a_derivative_states_the_lanes_of_its_primal_and_nothing_else():
 
 def test_a_build_takes_a_kind_over_the_same_set_for_a_derivative(tmp_path, cache_dir):
     adjoint = Kernel("square_vjp", vjp(hawk.kernel(_square, kind=SET)))
-    built = build(adjoint, tmp_path, targets=("host",), cache_dir=cache_dir, kind=SET)
+    built = build_one(adjoint, tmp_path, targets=("host",), cache_dir=cache_dir, kind=SET)
     assert built.description["launch"]["index_set"] == {"width": 32}
 
 
@@ -243,13 +243,13 @@ def _kernel_under(kind, tmp_path, cache_dir):
 
 
 def _build_under(kind, tmp_path, cache_dir):
-    return build(Kernel("derived", jvp(hawk.kernel(_square, kind=SET))), tmp_path, targets=("host",),
+    return build_one(Kernel("derived", jvp(hawk.kernel(_square, kind=SET))), tmp_path, targets=("host",),
                  cache_dir=cache_dir, kind=kind)
 
 
 def _bundle_under(kind, tmp_path, cache_dir):
     primal = hawk.kernel(_square, kind=SET)
-    return build_bundle([primal, Kernel("derived", vjp(primal))], tmp_path, targets=("host",), cache_dir=cache_dir,
+    return hawk.build([primal, Kernel("derived", vjp(primal))], tmp_path, targets=("host",), cache_dir=cache_dir,
                         kind=kind, derivative={"derived": primal.name})
 
 

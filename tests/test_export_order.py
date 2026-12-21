@@ -15,7 +15,6 @@ import pytest
 import hawk
 import hawk.math
 from hawk import HawkError, Mutable, Scalar, _place
-from hawk.artifact import build_bundle
 
 LANES = 1_000_000
 
@@ -31,8 +30,8 @@ def churn(x: Scalar, y: Mutable[Scalar]):
 @pytest.fixture(scope="module")
 def built(tmp_path_factory):
     directory = tmp_path_factory.mktemp("export_order")
-    host = build_bundle([churn], directory / "host", targets=("host",))
-    card = build_bundle([churn], directory / "card", targets=("cuda",))
+    host = hawk.build([churn], directory / "host", targets=("host",))
+    card = hawk.build([churn], directory / "card", targets=("cuda",))
     x = np.linspace(0.1, 1.0, LANES)
     want = np.zeros(LANES)
     hawk.plan(hawk.load(host.directory, "churn"), hawk.HostSerial).bind(

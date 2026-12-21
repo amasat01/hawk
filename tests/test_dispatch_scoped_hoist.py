@@ -74,10 +74,8 @@ def test_switch_numeric_matches_numpy_on_the_host(tmp_path_factory, cache_dir):
     import _oracle as O
     from conftest import sidecar_of
 
-    from hawk.artifact import build_bundle
-
     root = tmp_path_factory.mktemp("hawk_disp1_numeric")
-    bundle = build_bundle([_dk_switch], root, targets=("host",), cache_dir=cache_dir)
+    bundle = hawk.build([_dk_switch], root, targets=("host",), cache_dir=cache_dir)
     n = 64
     rng = np.random.default_rng(20260910)
     kind = rng.integers(-2, 5, size=n).astype(np.int32)
@@ -140,10 +138,8 @@ def test_a_switch_in_a_loop_body_matches_numpy_on_the_host(tmp_path_factory, cac
     import _oracle as O
     from conftest import sidecar_of
 
-    from hawk.artifact import build_bundle
-
     root = tmp_path_factory.mktemp("hawk_disp_loop")
-    bundle = build_bundle(
+    bundle = hawk.build(
         [_dk_switch_in_loop], root, targets=("host",), cache_dir=cache_dir
     )
     n = 48
@@ -278,10 +274,8 @@ def test_a_ladder_equals_its_explicit_dispatch_on_the_host(tmp_path_factory, cac
     import _oracle as O
     from conftest import sidecar_of
 
-    from hawk.artifact import build_bundle
-
     root = tmp_path_factory.mktemp("hawk_ladder_host")
-    bundle = build_bundle(
+    bundle = hawk.build(
         [_dk_ladder, _dk_ladder_explicit], root, targets=("host",), cache_dir=cache_dir
     )
     n = 64
@@ -344,10 +338,9 @@ def test_a_ladder_equals_its_explicit_dispatch_on_the_device(
     tmp_path_factory, cache_dir
 ):
     import cupy as cp
-    from hawk.artifact import build_bundle
 
     root = tmp_path_factory.mktemp("hawk_ladder_cuda")
-    bundle = build_bundle(
+    bundle = hawk.build(
         [_dk_ladder, _dk_ladder_explicit], root, targets=("cuda",), cache_dir=cache_dir
     )
     n = 256

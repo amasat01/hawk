@@ -3,7 +3,7 @@
 
 """Every public entry that can reach a lowering pass sets the machine descriptor itself.
 
-The surface: ``hawk.artifact.emit_source`` and ``hawk.artifact.build_bundle``. Each runs on a tiny kernel in a fresh process, so no
+The surface: ``hawk.artifact.emit_source`` and ``hawk.build``. Each runs on a tiny kernel in a fresh process, so no
 test fixture and no earlier ``policy.using`` block supplies a machine."""
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ SCRIPT = """
 import contextvars, json, sys
 import hawk
 from hawk import Mutable, Param, Scalar
-from hawk.artifact import build_bundle, emit_source
+from hawk.artifact import emit_source
 
 @hawk.kernel
 def entry_affine(x: Scalar, a: Param, b: Param, y: Mutable[Scalar]):
@@ -26,7 +26,7 @@ def entry_affine(x: Scalar, a: Param, b: Param, y: Mutable[Scalar]):
 k, work = entry_affine, sys.argv[1]
 calls = {
     "hawk.artifact.emit_source": lambda: emit_source(k, targets=("host",)),
-    "hawk.artifact.build_bundle": lambda: build_bundle([k], work + "/bundle", targets=("host",), cache_dir=work + "/cache"),
+    "hawk.build": lambda: hawk.build([k], work + "/bundle", targets=("host",), cache_dir=work + "/cache"),
 }
 out = {}
 for name, call in calls.items():

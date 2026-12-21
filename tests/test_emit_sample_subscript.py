@@ -98,7 +98,7 @@ import numpy as np
 import pytest
 from _eval import evaluate
 
-from hawk.artifact import build, emit_source
+from hawk.artifact import build_one, emit_source
 from hawk.diff import vjp
 from hawk import _ir
 
@@ -412,7 +412,7 @@ class _Built:
             tangents={},
             reads_first=frozenset(_ir.prior_reads(walk)),
         )
-        build(kernel, directory, targets=("host",), cache_dir=cache_dir)
+        build_one(kernel, directory, targets=("host",), cache_dir=cache_dir)
         loaded = O.load(directory, name)
         self.bound = _inputs(cases)
         got = O.run_kernel(loaded, N, **self.bound)

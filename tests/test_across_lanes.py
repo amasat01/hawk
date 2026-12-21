@@ -26,7 +26,6 @@ import hawk.math as m
 from hawk import (Grid, HawkError, Index, Kernel, Matrix, Mutable, Param, Scalar,
                   Table, Vector, kernel)
 from hawk import _lane_bind as LB
-from hawk.artifact import build_bundle
 from hawk.diff import jvp, vjp
 from hawk import _ir
 
@@ -217,7 +216,7 @@ def built(request, tmp_path_factory, cache_dir):
     root = tmp_path_factory.mktemp(f"across_{request.param}")
     out = {}
     for g, group in enumerate(GROUPS):
-        bundle = build_bundle(list(group), root / str(g), mode=request.param,
+        bundle = hawk.build(list(group), root / str(g), precision=request.param,
                               targets=("cuda", "host"), cache_dir=cache_dir,
                               options={"host.profile": "native"})
         out.update({k.name: bundle for k in group})

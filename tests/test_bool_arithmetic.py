@@ -15,36 +15,36 @@ import pytest
 from conftest import sidecar_of
 
 import hawk
+from hawk.build_settings import BuildSettings
 import hawk.math as m
 from hawk import HawkError, Mutable, Scalar
-from hawk.artifact import build_bundle
 
 N = 41
 
 
 @hawk.kernel
 def both(x: Scalar, y: Mutable[Scalar]):
-    y = m.select((x >= 0.0) & (x <= 3.0), x * x, -x)
+    y = m.where((x >= 0.0) & (x <= 3.0), x * x, -x)
 
 
 @hawk.kernel
 def either(x: Scalar, y: Mutable[Scalar]):
-    y = m.select((x <= 1.0) | (x >= 2.0), x * x, -x)
+    y = m.where((x <= 1.0) | (x >= 2.0), x * x, -x)
 
 
 @hawk.kernel
 def differ(x: Scalar, y: Mutable[Scalar]):
-    y = m.select((x >= 0.0) ^ (x >= 2.0), x * x, -x)
+    y = m.where((x >= 0.0) ^ (x >= 2.0), x * x, -x)
 
 
 @hawk.kernel
 def negated(x: Scalar, y: Mutable[Scalar]):
-    y = m.select(~((x >= 0.0) & (x <= 3.0)), -x, x * x)
+    y = m.where(~((x >= 0.0) & (x <= 3.0)), -x, x * x)
 
 
 @hawk.kernel
 def worded(x: Scalar, y: Mutable[Scalar]):
-    y = m.select(x >= 0.0 and x <= 3.0 or not x <= 100.0, x * x, -x)
+    y = m.where(x >= 0.0 and x <= 3.0 or not x <= 100.0, x * x, -x)
 
 
 @hawk.kernel
@@ -52,7 +52,7 @@ def looped(x: Scalar, y: Mutable[Scalar]):
     inside = (x >= 0.0) & (x <= 3.0)             # held across the loop: a bool lane row on the host interchange
     acc = x
     for _ in range(20):
-        acc = m.select(inside, acc * 1.5, acc + x)
+        acc = m.where(inside, acc * 1.5, acc + x)
     y = acc
 
 
@@ -90,7 +90,7 @@ def _derived(kernel):
 
 
 def _run(kernel, planes, tmp_path, cache_dir, defines=()):
-    b = build_bundle([kernel], tmp_path, targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"}, wide_form="thread",
+    b = hawk.build([kernel], tmp_path, targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"}, settings=BuildSettings(wide_form="thread"),
                      defines=defines)
     loaded = O.load(b.directory, kernel.name, sidecar_of(b, kernel.name))
     return np.asarray(O.run_kernel(loaded, N, **planes))
@@ -115,14 +115,14 @@ def _refused(body, match="takes numbers, not a bool"):
 
 def test_the_dfnx_shaped_product_of_two_conditions_is_refused():
     def body(x: Scalar, y: Mutable[Scalar]):
-        y = m.select((x >= 0.0) * (x <= 3.0), x * x, -x)
+        y = m.where((x >= 0.0) * (x <= 3.0), x * x, -x)
 
     _refused(body, r"op 'mul' takes numbers, not a bool condition")
 
 
 def test_a_sum_of_conditions_is_refused():
     def body(x: Scalar, y: Mutable[Scalar]):
-        y = m.select((x >= 0.0) + (x <= 3.0), x * x, -x)
+        y = m.where((x >= 0.0) + (x <= 3.0), x * x, -x)
 
     _refused(body)
 
@@ -136,28 +136,28 @@ def test_a_condition_times_a_number_is_refused():
 
 def test_a_negated_condition_is_refused():
     def body(x: Scalar, y: Mutable[Scalar]):
-        y = m.select(-(x >= 0.0), x, -x)
+        y = m.where(-(x >= 0.0), x, -x)
 
     _refused(body)
 
 
 def test_min_of_two_conditions_is_refused():
     def body(x: Scalar, y: Mutable[Scalar]):
-        y = m.select(m.min(x >= 0.0, x <= 3.0), x, -x)
+        y = m.where(m.min(x >= 0.0, x <= 3.0), x, -x)
 
     _refused(body)
 
 
 def test_a_precedence_slip_names_the_parenthesised_spelling():
     def body(x: Scalar, y: Mutable[Scalar]):
-        y = m.select(x >= 0.0 & x <= 3.0, x, -x)
+        y = m.where(x >= 0.0 & x <= 3.0, x, -x)
 
     _refused(body, r"parenthesise each comparison around & and \|.*\(x >= 0\) & \(x <= 3\)")
 
 
 def test_a_traced_value_in_a_python_truth_test_names_the_same_remedy():
     def body(x: Scalar, y: Mutable[Scalar]):
-        y = m.select(bool(x >= 0.0), x, -x)
+        y = m.where(bool(x >= 0.0), x, -x)
 
     _refused(body, r"no truth value.*parenthesise each comparison around & and \|")
 
@@ -172,7 +172,7 @@ def test_the_device_returns_numpys_values_for_the_primal_and_its_derivative(name
 
     def run(k, **planes):
         dev = {n: cp.asarray(np.ascontiguousarray(v)) for n, v in planes.items()}
-        hawk.deploy(k, targets=("host", "cuda"), scalar_type="float64", cache_dir=cache_dir).bind(**dev).launch()
+        hawk.deploy(k, targets=("host", "cuda"), precision="float64", cache_dir=cache_dir).bind(**dev).launch()
         hawk.synchronize()
         return np.asarray(dev[[n for n in planes if n.startswith(("y", "dot_y"))][0]].get())
 

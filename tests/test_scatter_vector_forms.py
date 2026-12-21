@@ -16,7 +16,7 @@ from conftest import _launch
 
 import hawk
 from hawk import HawkError, Index, Mutable, Vector, kernel
-from hawk.artifact import build_bundle, emit_source
+from hawk.artifact import emit_source
 from hawk.diff import jvp, vjp
 
 N = 1500
@@ -43,8 +43,8 @@ def matrix_extremes(i: Index, m: Vector[4], lo: Mutable[Vector[4], "row":3]):  #
 
 @pytest.fixture(scope="module")
 def bundle(tmp_path_factory, cache_dir):
-    return build_bundle([vector_extremes, vector_store, matrix_extremes], tmp_path_factory.mktemp("vector_forms"),
-                        mode="float64", targets=("cuda", "host"), cache_dir=cache_dir)
+    return hawk.build([vector_extremes, vector_store, matrix_extremes], tmp_path_factory.mktemp("vector_forms"),
+                        precision="float64", targets=("cuda", "host"), cache_dir=cache_dir)
 
 
 def _crowded(rng, n):

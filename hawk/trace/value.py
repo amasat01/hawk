@@ -6,10 +6,10 @@
 A :class:`Value` wraps one IR node; every operator mints an
 :func:`hawk._ir.make` call, building the DAG as the body runs once. Free
 functions below cover what operators can't spell (``norm``, ``dot``,
-``cross``, ``select``); three REF objects cover the write side (a mutable
+``cross``, ``where``); three REF objects cover the write side (a mutable
 plane, a wide plane) plus a :class:`TableRef` read
 with ``t.at(i)``. A :class:`Value` has no truth value — control flow reaches
-the IR only through the ``ast`` pass's ``select`` rewrite.
+the IR only through the ``ast`` pass's ``where`` rewrite.
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ _BOOL = _ir.TensorType((), "bool")
 _I32 = _ir.TensorType((), "i32")
 INDEX = _I32
 INT32 = _ir.TensorType((), "int32")
-#: the stored type of an ``Index`` plane: the tag marks it for the sidecar
+#: the stored type of an ``Index`` plane: the tag marks it for the description
 INDEX32 = _ir.TensorType((), "int32", "index")
 
 
@@ -433,7 +433,7 @@ class Value:
             "a traced value has no truth value: control flow is rewritten into "
             "select nodes by the ast pass. This fires when a traced value "
             "reaches a Python branch or comprehension the pass does not own — use "
-            "select(cond, a, b). Combine conditions with `and` / `or` / `not` or with & | ~, and parenthesise "
+            "where(cond, a, b). Combine conditions with `and` / `or` / `not` or with & | ~, and parenthesise "
             "each comparison around & and |: `x >= 0 & x <= 3` parses as `x >= (0 & x) <= 3`, "
             "so write `(x >= 0) & (x <= 3)`. A lambda kernel is one expression the pass does not rewrite: "
             "a branch on a traced value in it (`a if c else b`, `and`, `or`) is written hawk.math.where(c, a, b), "
@@ -479,7 +479,7 @@ def index(x: Any, n: int) -> Value:
     if isinstance(n, bool) or not isinstance(n, int) or n < 1:
         raise HawkError(f"index: the extent must be a Python integer >= 1, got {n!r}")
     dtype = _index_dtype_of(n - 1)
-    return _cast(minimum(maximum(real(x), 0.0), float(n - 1)), dtype)
+    return _cast(fmin(fmax(floating(x), 0.0), float(n - 1)), dtype)
 
 
 def uint32(x: Any) -> Value:
@@ -495,15 +495,16 @@ def uint32(x: Any) -> Value:
     return _cast(x, "uint32")
 
 
-def real(x: Any) -> Value:
-    """``x`` as the kernel's floating type (``Real``: float64, or float32 under
-    ``mode="float32"``). The derivative with respect to an integer is zero.
+def floating(x: Any) -> Value:
+    """``x`` as the kernel's floating type (float64, or float32 under
+    ``precision="float32"``; NumPy's ``floating`` is the family of these types). The derivative with respect
+    to an integer is zero. ``np.real`` is a complex number's real part, which this is not.
 
     :param x: a traced rank-0 number.
     :returns: the rank-0 floating value.
     :raises HawkError: for a bool or a rank>=1 value.
 
-    Example: ``y = hawk.math.real(n) * x``"""
+    Example: ``y = hawk.math.floating(n) * x``"""
     return _cast(x, "f64")
 
 
@@ -542,8 +543,12 @@ def _binary(kind: str):
     return fn
 
 
-minimum = _binary("min")
-maximum = _binary("max")
+fmin = _binary("min")
+fmin.__name__ = fmin.__qualname__ = "fmin"
+fmin.__doc__ = "The smaller of two values; a missing value (NaN) is ignored (``np.fmin``). Any rank."
+fmax = _binary("max")
+fmax.__name__ = fmax.__qualname__ = "fmax"
+fmax.__doc__ = "The larger of two values; a missing value (NaN) is ignored (``np.fmax``). Any rank."
 dot = _binary("dot")
 cross = _binary("cross")
 #: The outer product ``u v^T``, a FREE function because Python has no infix
@@ -553,7 +558,6 @@ outer = _binary("outer")
 quat_mul = _binary("quat_mul")
 quat_rotate = _binary("quat_rotate")
 norm = _unary("norm")
-vsum = _unary("sum")
 transpose = _unary("transpose")
 
 
@@ -622,23 +626,27 @@ def _named(fn, name: str, doc: str):
 atan2 = _named(
     _mapped("atan2"), "atan2", "``atan2(a, b)``, component-wise; operands of any rank."
 )
-land = _named(
-    _mapped("land"), "land", "Logical and of two bool values, component-wise."
+logical_and = _named(
+    _mapped("land"), "logical_and", "Logical and of two bool values, component-wise (``np.logical_and``)."
 )
-lor = _named(_mapped("lor"), "lor", "Logical or of two bool values, component-wise.")
-lnot = _named(_mapped("lnot"), "lnot", "Logical not of a bool value, component-wise.")
+logical_or = _named(
+    _mapped("lor"), "logical_or", "Logical or of two bool values, component-wise (``np.logical_or``)."
+)
+logical_not = _named(
+    _mapped("lnot"), "logical_not", "Logical not of a bool value, component-wise (``np.logical_not``)."
+)
 
 
-def _lifted(kind: str, doc: str, params: tuple = ("x",)):
+def _lifted(kind: str, doc: str, params: tuple = ("x",), name: str | None = None):
     def fn(*args: Any) -> Value:
         if len(args) != len(params):
             raise HawkError(
-                f"{kind}({', '.join(params)}) takes {len(params)} argument(s), "
+                f"{name or kind}({', '.join(params)}) takes {len(params)} argument(s), "
                 f"got {len(args)}"
             )
         return _elementwise(kind, *args)
 
-    fn.__name__ = fn.__qualname__ = kind
+    fn.__name__ = fn.__qualname__ = name or kind
     fn.__doc__ = doc
     return fn
 
@@ -666,9 +674,9 @@ atanh = _lifted(
 ceil = _lifted("ceil", f"Smallest integer >= ``x`` (``np.ceil``). {_D} {_Z}")
 trunc = _lifted("trunc", f"Integer part, toward zero (``np.trunc``). {_D} {_Z}")
 round = _lifted(  # noqa: A001 - a namespace module's names are its API (cf. numpy)
-    "round",
-    "Nearest integer, halves AWAY from zero (C ``round``; ``np.round`` "
-    f"rounds halves to even, which is :func:`rint`). {_D} {_Z}",
+    "rint",
+    f"Nearest integer, halves to even (``np.round`` with no decimals). {_D} {_Z}",
+    name="round",
 )
 rint = _lifted("rint", f"Nearest integer, halves to even (``np.rint``). {_D} {_Z}")
 sign = _lifted(
@@ -718,13 +726,11 @@ isinf = _lifted("isinf", f"``True`` where ``x`` is +-inf (``np.isinf``); {_B}")
 isfinite = _lifted(
     "isfinite", f"``True`` where ``x`` is neither inf nor NaN (``np.isfinite``); {_B}"
 )
-#: ``np.absolute``/``np.power``: the ``abs(x)``/``x ** y`` operators as functions.
-absolute = _unary("abs")
-absolute.__name__ = absolute.__qualname__ = "absolute"
-absolute.__doc__ = "``|x|`` (``np.absolute``; also ``abs(x)``). Any rank."
-power = _binary("pow")
-power.__name__ = power.__qualname__ = "power"
-power.__doc__ = "``a ** b`` (``np.power``; also the ``**`` operator). Any rank."
+#: The ``abs(x)`` and ``x ** y`` operators as functions.
+abs = _unary("abs")  # noqa: A001 - a namespace module's names are its API (cf. numpy)
+abs.__doc__ = "``|x|`` (``np.abs``; also ``abs(x)``). Any rank."
+pow = _binary("pow")  # noqa: A001
+pow.__doc__ = "``a ** b`` (``np.pow``; also the ``**`` operator). Any rank."
 
 
 def vec(*components: Any) -> Value:
@@ -732,17 +738,17 @@ def vec(*components: Any) -> Value:
     return _op("vec", *components)
 
 
-def select(cond: Any, on_true: Any, on_false: Any) -> Value:
-    """``cond ? a: b`` — what the ast pass rewrites control flow into.
+def where(cond: Any, on_true: Any, on_false: Any) -> Value:
+    """``np.where(cond, a, b)``, the one three-way choice: what the ast pass rewrites control flow into.
     Component-wise on a vector or matrix: the mask is rank-0 or the
     branches' shape, and a rank-0 branch broadcasts. A bare ``int`` branch takes the type of the other branch
     when that is an integer (as ``x + 1`` does) and a float beside a float; an integer and a float value are refused
-    (cast one with ``m.float64``). :func:`hawk.math.where` is this function."""
+    (cast one with ``m.float64``)."""
     c = node_of(cond)
     a, b = _operands((on_true, on_false))
     shape = _broadcast_shape(
-        "select",
-        _broadcast_shape("select", _ir.type_of(c).shape, _ir.type_of(a).shape),
+        "where",
+        _broadcast_shape("where", _ir.type_of(c).shape, _ir.type_of(a).shape),
         _ir.type_of(b).shape,
     )
     if shape:
@@ -756,10 +762,48 @@ def select(cond: Any, on_true: Any, on_false: Any) -> Value:
     ttype = _ir.type_of(a)
     if ttype != _ir.type_of(b):
         raise HawkError(
-            f"select: the branches disagree — {ttype!r} vs {_ir.type_of(b)!r}; "
+            f"where: the branches disagree — {ttype!r} vs {_ir.type_of(b)!r}; "
             "cast one with m.float64(...) or write the literal in the other's type"
         )
     return Value(_ir.make_node("Select", ttype, [c, a, b]))
+
+
+def _propagating(pick: Any, a: Any, b: Any) -> Value:
+    """``pick`` (:func:`fmax` or :func:`fmin`) of ``a`` and ``b``, except that a missing value (NaN) in either gives
+    NaN, in any argument order. It is ONE choice, so that a fold of it in a loop is differentiated in reverse like any
+    other choice: where an operand that can hold a missing value (a float value, not an integer or a finite number
+    written in the body) is missing, the result is the sum of the two, which is NaN, and its derivative the sum's."""
+    maybe = [x for x in (a, b) if _can_be_missing(x)]
+    if not maybe:
+        return pick(a, b)
+    if len(maybe) == 1:
+        missing = isnan(maybe[0])
+    else:
+        # `isnan(a) or isnan(b)`, as the test of one value: a, where it is missing, else b (an `or` of two tests is not
+        # lowered at every rank)
+        missing = isnan(where(isnan(a), a, b))
+    return where(missing, a + b, pick(a, b))
+
+
+def _can_be_missing(x: Any) -> bool:
+    if isinstance(x, (Value, _ir.Node)):
+        dtype = _ir.type_of(node_of(x)).dtype
+        return dtype != "bool" and dtype not in _ir.INT_PLANE_DTYPES
+    return isinstance(x, float) and x != x
+
+
+def maximum(a: Any, b: Any) -> Value:
+    """The larger of two values, as ``np.maximum``: a missing value (NaN) in either operand gives NaN.
+    ``np.max(a)`` reduces an array; this takes two values (a value's own maximum is ``v.max()``), and
+    :func:`fmax` is the one that ignores a missing value. Any rank."""
+    return _propagating(fmax, a, b)
+
+
+def minimum(a: Any, b: Any) -> Value:
+    """The smaller of two values, as ``np.minimum``: a missing value (NaN) in either operand gives NaN.
+    ``np.min(a)`` reduces an array; this takes two values (a value's own minimum is ``v.min()``), and
+    :func:`fmin` is the one that ignores a missing value. Any rank."""
+    return _propagating(fmin, a, b)
 
 
 def dispatch(index: Any = None, branches: Any = None, strategy: str = "switch", **moved: Any) -> Value:
@@ -828,7 +872,7 @@ def sample_index() -> Value:
 def sample_position() -> Value:
     """This sample's position ``t`` in the launch, as a value: ``base + flat``.
 
-    Equal to :func:`sample_index` in a plain launch. Under a lane set
+    Equal to :func:`sample_index` in a plain launch. Under a index set
     (``Kind(..., samples=IndexSet())``) :func:`sample_index` is the lane the map
     names, ``map[t]``, and this is ``t`` itself, the slot a compacted output
     ``out[sample_position()]`` is written at."""

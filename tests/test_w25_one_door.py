@@ -1,9 +1,8 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-"""Build settings have one door, ``settings=``: a legacy keyword still works alone (it is folded into the settings at the
-entry), an equal one beside a settings is accepted, a disagreeing one is refused by name with both values, and the unit is the same
-whichever way the setting arrived."""
+"""Build settings have one door, ``settings=``: a setting given as a keyword of its own is refused by name, naming
+``settings=``, alone or beside the settings, at both build entries; the settings' values are checked in one place."""
 
 from __future__ import annotations
 
@@ -12,7 +11,6 @@ import pytest
 import hawk
 import hawk.math as m
 from hawk import Matrix, Mutable, Vector
-from hawk.artifact import build_bundle
 from hawk.build_settings import BuildSettings
 from hawk import HawkError
 
@@ -30,69 +28,41 @@ def solve3(A: Matrix[3, 3], b: Vector[3], x: Mutable[Vector[3]]):
 
 
 def _build(tmp_path, tag, cache_dir, **kw):
-    return build_bundle(
+    return hawk.build(
         [solve3], tmp_path / tag, targets=("host",), cache_dir=cache_dir, **kw
     )
 
 
-@pytest.mark.parametrize("key", sorted(SETTINGS))
-def test_an_agreeing_keyword_beside_the_settings_is_accepted(tmp_path, cache_dir, key):
-    value, _ = SETTINGS[key]
-    _build(
-        tmp_path,
-        "agree",
-        cache_dir,
-        settings=BuildSettings(**{key: value}),
-        **{key: value},
-    )
-
-
-@pytest.mark.parametrize("key", sorted(SETTINGS))
-def test_a_disagreeing_keyword_is_refused_by_name_with_both_values(
-    tmp_path, cache_dir, key
+@pytest.mark.parametrize("key", [*sorted(SETTINGS), "launch_bounds"])
+@pytest.mark.parametrize("beside", [None, "settings"])
+def test_a_setting_given_as_a_keyword_of_its_own_is_refused_by_name_naming_settings(
+    tmp_path, cache_dir, key, beside
 ):
-    value, other = SETTINGS[key]
-    with pytest.raises(
-        HawkError, match=rf"{key}={other!r} disagrees with settings\.{key}={value!r}"
-    ):
-        _build(
-            tmp_path,
-            "clash",
-            cache_dir,
-            settings=BuildSettings(**{key: value}),
-            **{key: other},
-        )
-
-
-def test_a_disagreeing_launch_bounds_keyword_is_refused_by_name_with_both_values(
-    tmp_path, cache_dir
-):
+    value = SETTINGS[key][0] if key in SETTINGS else (128, 2)
+    stated = {} if beside is None else {"settings": BuildSettings(**{key: value})}
     with pytest.raises(
         HawkError,
-        match=r"launch_bounds=\(128, 2\) disagrees with settings\.launch_bounds=\(256, 1\)",
+        match=rf"hawk\.build: {key}= is not taken; {key} is a build setting: pass "
+        rf"settings=hawk\.build_settings\.BuildSettings\({key}=\.\.\.\)",
     ):
-        _build(
-            tmp_path,
-            "lb",
-            cache_dir,
-            settings=BuildSettings(launch_bounds=(256, 1)),
-            launch_bounds=(128, 2),
-        )
+        _build(tmp_path, "flat", cache_dir, **stated, **{key: value})
 
 
-@pytest.mark.parametrize("key", sorted(SETTINGS))
-def test_a_keyword_alone_and_the_settings_alone_make_the_same_unit(
-    tmp_path, cache_dir, key
+def test_the_one_kernel_build_refuses_a_setting_keyword_naming_itself(
+    tmp_path, cache_dir
 ):
-    value, _ = SETTINGS[key]
-    by_keyword = _build(tmp_path, "kw", cache_dir, **{key: value})
-    by_settings = _build(
-        tmp_path, "pol", cache_dir, settings=BuildSettings(**{key: value})
-    )
-    assert by_keyword.key == by_settings.key
-    assert (by_keyword.place / "solve3.cpp").read_text() == (
-        by_settings.place / "solve3.cpp"
-    ).read_text()
+    from hawk.artifact import build_one
+
+    with pytest.raises(
+        HawkError, match=r"hawk\.artifact\.build_one: wide_form= is not taken"
+    ):
+        build_one(
+            solve3,
+            tmp_path / "one",
+            targets=("host",),
+            cache_dir=cache_dir,
+            wide_form="thread",
+        )
 
 
 def test_the_form_sets_are_validated_in_one_place():
@@ -139,7 +109,12 @@ def test_launch_bounds_on_a_build_whose_targets_take_none_are_refused_by_the_lib
         HawkError,
         match='build settings key "launch_bounds" is declared by none of the targets',
     ):
-        _build(tmp_path, "bounded", cache_dir, launch_bounds=(128, 2))
+        _build(
+            tmp_path,
+            "bounded",
+            cache_dir,
+            settings=BuildSettings(launch_bounds=(128, 2)),
+        )
 
 
 @pytest.mark.parametrize("good", [(128, 2), [64, 1]])

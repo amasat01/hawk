@@ -35,7 +35,6 @@ from conftest import _launch, _xp, sidecar_of
 
 import hawk
 from hawk import Index, Mutable, Param, Scalar, Terminated, Vector, kernel
-from hawk.artifact import build_bundle
 from hawk.diff.tape import tape, tape_width, taped_planes
 from hawk.errors import HawkError
 from hawk import _ir
@@ -106,12 +105,12 @@ def bundle(tmp_path_factory, cache_dir):
     root = tmp_path_factory.mktemp("tape")
     # distinct names: the W=8 twin is the same kernel name, so it gets its own unit
     return {
-        "main": build_bundle([osc, TWINS["osc"], TWINS["spin"], spin],
+        "main": hawk.build([osc, TWINS["osc"], TWINS["spin"], spin],
                              root / "main", targets=("cuda", "host"),
                              cache_dir=cache_dir, options={"host.profile": "native"}),
-        "w8": build_bundle([TWINS["osc_w8"]], root / "w8", targets=("cuda", "host"),
+        "w8": hawk.build([TWINS["osc_w8"]], root / "w8", targets=("cuda", "host"),
                            cache_dir=cache_dir, options={"host.profile": "native"}),
-        "auto": build_bundle([TWINS["osc_auto"], TWINS["osc_timed"]], root / "auto",
+        "auto": hawk.build([TWINS["osc_auto"], TWINS["osc_timed"]], root / "auto",
                              targets=("cuda", "host"), cache_dir=cache_dir,
                              options={"host.profile": "native"}),
     }

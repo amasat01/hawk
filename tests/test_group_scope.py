@@ -153,7 +153,7 @@ def test_a_group_size_is_a_value_of_the_body():
     @hawk.kernel
     def sized(x: Scalar, y: Mutable[Scalar]):
         with hawk.group(lanes=8) as g:
-            y = x / m.real(g.size)
+            y = x / m.floating(g.size)
 
     assert tuple(_group_of(sized).field_ints("phases")) == (0,)
 
@@ -338,7 +338,7 @@ def test_an_output_stored_inside_and_outside_the_scope_is_refused_by_name():
 
 def test_a_kernel_with_a_count_group_is_built_for_the_host(tmp_path, cache_dir):
     """The host text of a group body is written: the build gives a bundle whose kernel loads."""
-    bundle = hawk.artifact.build_bundle(
+    bundle = hawk.build(
         [ring], tmp_path, targets=("host",), cache_dir=cache_dir
     )
     assert hawk.load(bundle.directory, "ring") is not None

@@ -17,7 +17,6 @@ import hawk
 import hawk.diff
 from hawk import HawkError, Scalar, Vector
 from hawk import math as m
-from hawk.artifact import build_bundle
 
 RNG = np.random.default_rng(20261124)
 N = 37
@@ -42,7 +41,7 @@ minus = hawk.kernel(lambda a, b: a - b, name="minus", types=(Scalar, Scalar))
 
 @pytest.fixture(scope="module")
 def bundle(tmp_path_factory, cache_dir):
-    return build_bundle(
+    return hawk.build(
         [add, sum_and_product, scaled, minus],
         tmp_path_factory.mktemp("lambda"),
         targets=("host",),

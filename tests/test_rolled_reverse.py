@@ -18,8 +18,6 @@ from conftest import sidecar_of
 import hawk
 import hawk.math as m
 from hawk import Kernel
-from hawk import runtime as rt
-from hawk.artifact import build_bundle
 from hawk.diff import jvp, vjp
 from hawk.errors import HawkError
 
@@ -138,9 +136,9 @@ def host(tmp_path_factory, cache_dir):
     def get(name, primal, sinks):
         d = root / name
         d.mkdir()
-        bundle = build_bundle([primal, Kernel(name, sinks)], d, targets=("host",),
-                              cache_dir=cache_dir, options={"host.profile": "native"}, mode="float64")
-        return rt.load(bundle.directory, name, sidecar_of(bundle, name))
+        bundle = hawk.build([primal, Kernel(name, sinks)], d, targets=("host",),
+                              cache_dir=cache_dir, options={"host.profile": "native"}, precision="float64")
+        return hawk.load(bundle.directory, name, sidecar_of(bundle, name))
 
     return get
 
@@ -164,7 +162,7 @@ def test_the_rolled_switch_vjp_host_kernel_equals_the_twin(host):
     bar_y[0] = rng.normal(size=count)
     planes = {"bar_theta": np.full((n * S.W, count), 7.5),
               "bar_x": np.full((n * S.ROWS, count), 7.5)}
-    rt.run(art, x=x, theta=theta, kinds=kinds, terminated=term, bar_y=bar_y, **planes,
+    hawk.run(art, x=x, theta=theta, kinds=kinds, terminated=term, bar_y=bar_y, **planes,
            layout="samples_last")
     for s in range(count):
         if term[s]:
@@ -185,7 +183,7 @@ def _folded(x: hawk.Vector[4], theta: hawk.Vector[6], y: hawk.Mutable[hawk.Scala
     the per-iteration commit must ADD."""
     total = 0.0
     for e in range(4):
-        total = total + theta[m.index(0.5 * m.real(e), 6)] * x[e]
+        total = total + theta[m.index(0.5 * m.floating(e), 6)] * x[e]
     y = total
 
 
@@ -197,7 +195,7 @@ def test_two_iterations_hitting_one_slot_accumulate(host):
     x, theta = rng.normal(size=(4, count)), rng.normal(size=(6, count))
     seed = rng.normal(size=count)
     bar = np.full((6, count), 7.5)
-    rt.run(art, x=x, theta=theta, bar_y=seed, bar_theta=bar, layout="samples_last")
+    hawk.run(art, x=x, theta=theta, bar_y=seed, bar_theta=bar, layout="samples_last")
     for s in range(count):
         want = np.zeros(6)
         want[0], want[1] = seed[s] * (x[0, s] + x[1, s]), seed[s] * (x[2, s] + x[3, s])
@@ -221,7 +219,7 @@ def _gather_in_a_case(x: hawk.Vector[4], kinds: hawk.Vector[4],
     t = 0.0
     for e in range(4):
         t = m.dispatch(m.int32(kinds[e]),
-                       [theta[m.index(t + 0.5 * m.real(e), 6)] * x[e], t * 0.5 + x[e] * x[e]],
+                       [theta[m.index(t + 0.5 * m.floating(e), 6)] * x[e], t * 0.5 + x[e] * x[e]],
                        strategy="switch")
     y = t
 
@@ -272,7 +270,7 @@ def _promoted_and_gathered(x: hawk.Vector[4], theta: hawk.Vector[6], g: hawk.Par
                            y: hawk.Mutable[hawk.Scalar]):
     t = 0.0
     for e in range(4):
-        t = t + g * theta[m.index(0.5 * m.real(e), 6)] * x[e]
+        t = t + g * theta[m.index(0.5 * m.floating(e), 6)] * x[e]
     y = t
 
 

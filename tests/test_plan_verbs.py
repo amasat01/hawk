@@ -20,7 +20,6 @@ from test_chain import _fan_in_oracle, fan_in
 
 import hawk
 from hawk import HawkError, Mutable, Param, Scalar, Terminated, Vector
-from hawk.artifact import build_bundle
 from hawk.targets import runs_here
 
 N = 37
@@ -65,7 +64,7 @@ def loaded(tmp_path_factory, cache_dir):
     declares one execution axis)."""
     out = {}
     for kernels in ([axpb, two_outputs, total, ramp, share], [tally]):
-        bundle = build_bundle(
+        bundle = hawk.build(
             kernels,
             tmp_path_factory.mktemp("plan_verbs"),
             targets=("host",),
@@ -516,8 +515,8 @@ def test_deploy_for_a_device_target_that_does_not_run_here_is_refused_with_the_l
 
 
 def test_deploy_in_the_banded_type_is_refused_on_the_host(cache_dir):
-    with pytest.raises(HawkError, match="banded runs on device execution paths"):
-        hawk.deploy(axpb, scalar_type="banded", cache_dir=cache_dir)
+    with pytest.raises(HawkError, match="emulated runs on device execution paths"):
+        hawk.deploy(axpb, precision="emulated", cache_dir=cache_dir)
 
 
 # -- arrays ------------------------------------------------------------------------------------------------------------
@@ -645,14 +644,14 @@ def test_synchronize_returns_with_nothing_pending():
 
 
 @pytest.mark.parametrize("shape", [(), (7,), (3, 4)])
-def test_banded_unpack_of_banded_pack_returns_the_float32_exact_values_in_their_shape(
+def test_emulated_unpack_of_emulated_pack_returns_the_float32_exact_values_in_their_shape(
     shape,
 ):
     rng = np.random.default_rng(5)
     values = rng.uniform(-8.0, 8.0, shape).astype(np.float32).astype(np.float64)
-    cells = hawk.banded_pack(values)
+    cells = hawk.emulated_pack(values)
     assert cells.dtype == np.uint64 and cells.shape == shape
-    back = hawk.banded_unpack(cells)
+    back = hawk.emulated_unpack(cells)
     assert back.dtype == np.float64 and back.shape == shape
     np.testing.assert_array_equal(back, values)
 
@@ -685,7 +684,7 @@ def _mix_after(plan_dir, words, preload):
 def walker_dir(tmp_path_factory, cache_dir):
     from test_dispatch_mix_and_guard import walker
 
-    return build_bundle(
+    return hawk.build(
         [walker],
         tmp_path_factory.mktemp("walker_mix"),
         targets=("host",),

@@ -1,0 +1,5 @@
+kernel negpow, shapes per sample, types as traced (before a build's precision=)
+    x: array float64
+    %4: float64 = 2.0 ** x
+    y = (-2.0) ** x          # Mutable
+    z = -%4                  # Mutable

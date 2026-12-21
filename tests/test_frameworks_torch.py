@@ -34,9 +34,9 @@ import hawk  # noqa: E402
 from hawk import Int32, Mutable, Param, Scalar, Terminated, Vector  # noqa: E402
 from hawk.errors import HawkError  # noqa: E402
 from hawk.ext import Guard, Kind  # noqa: E402
-from hawk.frameworks import LayoutWarning  # noqa: E402
+from hawk.errors import LayoutWarning  # noqa: E402
 from hawk.frameworks import torch as hawk_torch  # noqa: E402
-from hawk.math import dot, real, sqrt  # noqa: E402
+from hawk.math import dot, floating, sqrt  # noqa: E402
 from test_plan_verbs import _counting_compiler  # noqa: E402
 from torch.autograd import forward_ad  # noqa: E402
 
@@ -88,7 +88,7 @@ def square(x: Scalar, y: Mutable[Scalar]):
 
 @hawk.kernel
 def shift(x: Scalar, s: Param[Int32], y: Mutable[Scalar]):
-    y = x + real(s)
+    y = x + floating(s)
 
 
 @hawk.kernel(kind=Kind("torch_active_square", guard=Guard(active_set=True)))

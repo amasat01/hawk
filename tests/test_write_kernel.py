@@ -17,7 +17,6 @@ from _written import run_lanes
 import hawk
 import hawk.math as m
 from hawk import HawkError, Mutable, Param, Scalar, Vector, _ir
-from hawk.artifact import build_bundle
 
 SOURCES = pathlib.Path(__file__).parent / "data" / "raised"
 BUILD = {
@@ -189,7 +188,7 @@ def test_the_winner_of_a_run_is_written_as_argmin_and_argmax_and_runs_as_numpy(
     assert "aether::argmin(x)" in text and "aether::argmax(x)" in text
     again = _raised_from_text(text, winners_authored.name, tmp_path)
     assert _ir.digest(again.walk) == _ir.digest(winners_authored.walk)
-    bundle = build_bundle(
+    bundle = hawk.build(
         [again], tmp_path / "bundle", targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"}
     )
     # A tie for both extremes (the lowest lane wins) and a NaN lane that never wins; then a plane of nothing but NaN,
@@ -212,7 +211,7 @@ def test_the_winner_of_a_run_is_written_as_argmin_and_argmax_and_runs_as_numpy(
 def index_as_value(x: Scalar, out: Mutable[Scalar]):
     total = 0.0
     for i in range(6):
-        weight = m.real(i) * x + i * 0.5
+        weight = m.floating(i) * x + i * 0.5
         if i >= 2:
             weight = weight + x
         total = total + weight * weight
@@ -224,7 +223,7 @@ def index_pair_as_value(x: Scalar, out: Mutable[Scalar]):
     total = 0.0
     for i in range(4):
         for j in range(3):
-            total = total + (m.real(i) - j) * x
+            total = total + (m.floating(i) - j) * x
     out = total
 
 

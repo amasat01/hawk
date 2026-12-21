@@ -19,7 +19,7 @@ import pytest
 import hawk
 import hawk.math as M
 from hawk import Mutable, Param, Scalar, Terminated, Vector
-from hawk.artifact import build_bundle, emit_source
+from hawk.artifact import emit_source
 
 N = 65536
 MODE_BAND = 1
@@ -105,7 +105,7 @@ def test_on_a_card_a_plan_of_partitions_is_paced_band_by_band_and_answers_as_the
     import cupy as cp
 
     kernel = _climb("auto")
-    bundle = build_bundle([kernel], tmp_path, targets=("cuda",), cache_dir=cache_dir)
+    bundle = hawk.build([kernel], tmp_path, targets=("cuda",), cache_dir=cache_dir)
     loaded = hawk.load(bundle.directory, kernel.name)
     answers, reports = {}, {}
     for count in (1, parts):

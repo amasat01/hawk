@@ -11,23 +11,19 @@ The authoring vocabulary (``kernel``, ``Param``, ``Mutable``, ``Table``,
 and ``aether.wings.base`` is internal: their ``__all__`` is the small
 "IR access" surface a downstream package reads.
 
-TWO rows pin this:
-
-1. :func:`test_the_public_manifest_is_exactly_this` — the per-surface
-   ``__all__`` set, sorted, pinned verbatim. A name silently added or
-   removed from a public surface fails here first, by name.
-2. :func:`test_no_public_name_answers_to_two_paths` — no public name is
-   reachable from more than one of the surfaces below.
+:func:`test_the_public_manifest_is_exactly_this` pins the per-surface
+``__all__`` set, sorted, verbatim: a name silently added or removed from a
+public surface fails here first, by name. That no object answers to two
+public paths unless approved is ``tests/test_second_ways.py``.
 """
 
 from __future__ import annotations
-
-from collections import defaultdict
 
 import hawk
 import hawk.artifact
 import hawk.compose
 import hawk.diff
+import hawk.errors
 import hawk.ext
 import hawk.graph
 import hawk.graph_builder
@@ -51,6 +47,7 @@ _SURFACES = {
     "hawk.ext": hawk.ext,
     "hawk.diff": hawk.diff,
     "hawk.artifact": hawk.artifact,
+    "hawk.errors": hawk.errors,
 }
 
 #: The exact, sorted public name set per surface — the MANIFEST. Any name
@@ -60,7 +57,6 @@ _SURFACES = {
 _EXPECTED_MANIFEST = {
     "hawk": [
         "ActiveSet",
-        "BufferRequirementError",
         "DerivativeRecord",
         "DeviceKernel",
         "Event",
@@ -82,7 +78,7 @@ _EXPECTED_MANIFEST = {
         "Portion",
         "Quantity",
         "Quat",
-        "Record",
+        "Fields",
         "Requirements",
         "Rows",
         "Scalar",
@@ -101,8 +97,8 @@ _EXPECTED_MANIFEST = {
         "__version__",
         "append",
         "asarray",
-        "banded_pack",
-        "banded_unpack",
+        "emulated_pack",
+        "emulated_unpack",
         "build",
         "chain",
         "compact",
@@ -112,7 +108,6 @@ _EXPECTED_MANIFEST = {
         "derivative_record",
         "device_props",
         "embedded",
-        "empty",
         "fft",
         "function",
         "geometry",
@@ -158,10 +153,8 @@ _EXPECTED_MANIFEST = {
     "hawk.math": [
         "abs",
         "abs2",
-        "absolute",
         "acos",
         "acosh",
-        "arg",
         "argmax",
         "as_pure",
         "as_vec3",
@@ -206,16 +199,12 @@ _EXPECTED_MANIFEST = {
         "isfinite",
         "isinf",
         "isnan",
-        "land",
         "lm_step",
-        "lnot",
         "log",
         "log10",
         "log1p",
         "log2",
-        "lor",
         "lstsq",
-        "lu",
         "lu_solve",
         "mat",
         "max",
@@ -230,29 +219,19 @@ _EXPECTED_MANIFEST = {
         "outer",
         "pair_index",
         "pow",
-        "power",
         "quat_conj",
         "quat_mul",
         "quat_recip",
         "quat_rotate",
-        "random_bernoulli",
-        "random_exponential",
-        "random_lognormal",
-        "random_multivariate_normal",
-        "random_normal",
-        "random_poisson1",
-        "random_uniform",
-        "random_uniform_int",
+        "random",
         "ray_aabb",
         "ray_sphere",
         "ray_tri",
-        "real",
         "remainder",
         "rint",
         "round",
         "rsqrt",
         "sample_index",
-        "select",
         "sign",
         "sin",
         "sinh",
@@ -270,8 +249,15 @@ _EXPECTED_MANIFEST = {
         "trunc",
         "uint32",
         "vec",
-        "vsum",
         "where",
+        "angle",
+        "floating",
+        "fmax",
+        "fmin",
+        "logical_and",
+        "logical_not",
+        "logical_or",
+        "lu_factor",
     ],
     "hawk.runtime": [
         "BoundPlan",
@@ -279,55 +265,25 @@ _EXPECTED_MANIFEST = {
         "PlaneStore",
         "check_scatter_status",
         "dispatch_costs",
-        "load",
-        "run",
         "steps_reverse_table",
     ],
-    "hawk.plans": [
-        "BufferRequirementError",
-        "DeviceKernel",
-        "HostSerial",
-        "HostTeam",
-        "Partition",
-        "Plan",
-        "Requirements",
-        "asarray",
-        "banded_pack",
-        "banded_unpack",
-        "deploy",
-        "device_props",
-        "empty",
-        "host_threads",
-        "import_buffer",
-        "pinned",
-        "plan",
-        "set_host_threads",
-        "synchronize",
-        "to_numpy",
-        "zeros",
-    ],
-    "hawk.compose": ["GraphComposer"],
-    "hawk.graph_builder": ["Recorder", "attach", "current", "make_builder"],
+    "hawk.plans": ["Plan"],
+    "hawk.compose": [],
+    "hawk.graph_builder": ["Recorder", "attach", "current"],
     "hawk.runner": [
-        "ActiveSet",
         "GradientReport",
         "Gradients",
         "RunRecord",
         "RunReport",
         "Runner",
         "SimResult",
-        "simulate",
-        "until_done",
     ],
     "hawk.graph": [
         "ArrayInfo",
         "DriverGraph",
         "Edge",
-        "Graph",
-        "GraphPipeline",
         "GraphRecord",
         "HostTable",
-        "reverse",
     ],
     "hawk.ext": [
         "ATOMIC",
@@ -362,12 +318,20 @@ _EXPECTED_MANIFEST = {
         "vjp",
         "with_derivative",
     ],
+    "hawk.errors": [
+        "BufferRequirementError",
+        "FloatModeError",
+        "HawkError",
+        "LayoutWarning",
+        "SettingError",
+        "ShapeError",
+        "ToolchainAbsentError",
+    ],
     "hawk.artifact": [
         "Artifact",
         "Bundle",
         "SourceUnit",
-        "build",
-        "build_bundle",
+        "build_one",
         "build_source",
         "cache_stats",
         "default_cache_dir",
@@ -389,82 +353,4 @@ def test_the_public_manifest_is_exactly_this():
             f"{surface}.__all__ drifted from the pinned manifest:\n"
             f"  missing (pinned, not exported): {sorted(set(want) - set(got))}\n"
             f"  extra (exported, not pinned):    {sorted(set(got) - set(want))}"
-        )
-
-
-#: The top-level convenience doors (``hawk.__init__``'s ``_TOP_LEVEL_DOORS``)
-#: that answer at ``hawk`` ON PURPOSE beside a submodule's own export of the
-#: same name -- ``load``/``run`` are the identical object as
-#: ``hawk.runtime``'s, and the plan verbs the identical objects as
-#: ``hawk.plans``' (and the runner verbs the identical objects as ``hawk.runner``'s, the graph verbs as ``hawk.graph``'s), reached by a second spelling; ``build`` is a
-#: DIFFERENT object than ``hawk.artifact.build`` (the deployment-unit door
-#: vs. the single-kernel primitive), overloaded across the two surfaces by
-#: name alone. Every other duplicate below still fails: this is the one
-#: named exception, not a loophole.
-_TOP_LEVEL_DOOR_NAMES = frozenset(
-    {
-        "build",
-        "load",
-        "run",
-        "plan",
-        "deploy",
-        "Partition",
-        "HostTeam",
-        "HostSerial",
-        "DeviceKernel",
-        "asarray",
-        "to_numpy",
-        "synchronize",
-        "banded_pack",
-        "banded_unpack",
-        "ActiveSet",
-        "until_done",
-        "simulate",
-        "Graph",
-        "GraphComposer",
-        "GraphPipeline",
-        "reverse",
-        "device_props",
-        "host_threads",
-        "set_host_threads",
-        "empty",
-        "pinned",
-        "zeros",
-        "import_buffer",
-        "Requirements",
-        "BufferRequirementError",
-    }
-)
-
-#: The reductions named twice ON PURPOSE: ``hawk.<op>`` reduces across lanes
-#: (``over=``), ``hawk.math.<op>`` within one value (``np.sum`` over its own
-#: axes, ``np.fmax``/``np.fmin`` of two values). Different objects, the second
-#: named exception.
-_ACROSS_AND_WITHIN = frozenset({"sum", "mean", "max", "min"})
-
-
-def test_no_public_name_answers_to_two_paths():
-    """No public name is reachable from more than one surface, except the
-    top-level convenience doors in :data:`_TOP_LEVEL_DOOR_NAMES`, which
-    answer at ``hawk`` by design beside their submodule's own export, and the
-    reductions in :data:`_ACROSS_AND_WITHIN`."""
-    owners: dict[str, set] = defaultdict(set)
-    for surface, mod in _SURFACES.items():
-        for name in mod.__all__:
-            owners[name].add(surface)
-    duplicates = {name: paths for name, paths in owners.items() if len(paths) > 1}
-    unexpected = {
-        name: paths
-        for name, paths in duplicates.items()
-        if not (name in _TOP_LEVEL_DOOR_NAMES and "hawk" in paths and len(paths) == 2)
-        and not (name in _ACROSS_AND_WITHIN and paths == {"hawk", "hawk.math"})
-    }
-    assert not unexpected, (
-        f"these public names answer to MORE THAN ONE canonical path: {unexpected}"
-    )
-    for name in _TOP_LEVEL_DOOR_NAMES:
-        assert duplicates.get(name) and "hawk" in duplicates[name], (
-            f"{name!r} was expected to answer at both 'hawk' and its own "
-            f"submodule; got {duplicates.get(name)} -- update "
-            "_TOP_LEVEL_DOOR_NAMES if the door moved or was removed"
         )

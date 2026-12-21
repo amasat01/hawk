@@ -17,7 +17,7 @@ import pytest
 import hawk
 from hawk import Grid, HawkError, Index, Matrix, Mutable, Scalar, Vector
 from hawk import math as m
-from hawk.artifact import build_bundle, emit_source
+from hawk.artifact import emit_source
 
 EDGES = ("clamp", "wrap", "zero")
 RNG = np.random.default_rng(20261123)
@@ -156,7 +156,7 @@ def beside_keyed(
     acc: Mutable[Scalar, "bin":4],  # noqa: F821 axis labels
 ):
     with hawk.group(lanes=8) as g:
-        y = x * m.real(g.size)
+        y = x * m.floating(g.size)
     hawk.scatter(acc, contract="plain")[cell] += x
 
 
@@ -164,7 +164,7 @@ def beside_keyed(
 def before_reads_prior(x: Scalar, y: Mutable[Scalar], z: Mutable[Scalar]):
     z = y + x
     with hawk.group(lanes=8) as g:
-        y = x * m.real(g.size)
+        y = x * m.floating(g.size)
 
 
 @hawk.kernel
@@ -173,7 +173,7 @@ def shared_add(
 ):  # noqa: F821 axis labels
     hawk.scatter(acc, contract="plain")[cell] += 4.0 * x
     with hawk.group(lanes=8) as g:
-        y = x * m.real(g.size)
+        y = x * m.floating(g.size)
     hawk.scatter(acc, contract="plain")[cell] += 2.0 * x
 
 
@@ -182,14 +182,14 @@ def beside_compensated(
     cell: Index, x: Scalar, y: Mutable[Scalar], acc: Mutable[Scalar, "bin":4]
 ):  # noqa: F821 axis labels
     with hawk.group(lanes=8) as g:
-        y = x * m.real(g.size)
+        y = x * m.floating(g.size)
     hawk.scatter(acc)[cell] += x
 
 
 @hawk.kernel
 def after_writes_what_the_body_reads(x: Scalar, w: Mutable[Scalar], y: Mutable[Scalar]):
     with hawk.group(lanes=8) as g:
-        y = w + x * m.real(g.size)
+        y = w + x * m.floating(g.size)
     w = x + 1.0
 
 
@@ -222,13 +222,13 @@ def matrix_mix(a: Matrix[2, 2], y: Mutable[Scalar]):
 @hawk.kernel
 def vector_fill(x: Scalar, w: Mutable[Vector[3]]):
     with hawk.group(lanes=16) as g:
-        w = m.vec([x, 2.0 * x, m.real(g.rank)])
+        w = m.vec([x, 2.0 * x, m.floating(g.rank)])
 
 
 @hawk.kernel
 def matrix_fill(x: Scalar, w: Mutable[Matrix[2, 2]]):
     with hawk.group(lanes=16) as g:
-        w = m.outer(m.vec([x, 2.0 * x]), m.vec([m.real(g.rank), m.real(g.size)]))
+        w = m.outer(m.vec([x, 2.0 * x]), m.vec([m.floating(g.rank), m.floating(g.size)]))
 
 
 def _ring_in_place(edge, lanes):
@@ -253,7 +253,7 @@ def _ring_in_place(edge, lanes):
 @hawk.kernel
 def scale_in_place(x: Mutable[Scalar]):
     with hawk.group(lanes=8) as g:
-        x = x * m.real(g.size)
+        x = x * m.floating(g.size)
 
 
 @hawk.kernel
@@ -298,7 +298,7 @@ KERNELS = (
 @pytest.fixture(scope="module")
 def bundle(tmp_path_factory, cache_dir):
     """Every kernel above built for the host, once."""
-    return build_bundle(
+    return hawk.build(
         KERNELS,
         tmp_path_factory.mktemp("group_host"),
         targets=("host",),
@@ -310,7 +310,7 @@ def bundle(tmp_path_factory, cache_dir):
 @pytest.fixture(scope="module")
 def keyed_bundle(tmp_path_factory, cache_dir):
     """The kernel with a keyed add, built apart: a bundle holds one kind of access."""
-    return build_bundle(
+    return hawk.build(
         [beside_keyed],
         tmp_path_factory.mktemp("group_keyed"),
         targets=("host",),
@@ -322,7 +322,7 @@ def keyed_bundle(tmp_path_factory, cache_dir):
 @pytest.fixture(scope="module")
 def shared_bundle(tmp_path_factory, cache_dir):
     """The kernel that adds into one plane from before, inside and after its scope, built apart (a keyed access)."""
-    return build_bundle(
+    return hawk.build(
         [shared_add, beside_compensated],
         tmp_path_factory.mktemp("group_shared"),
         targets=("host",),
@@ -929,7 +929,7 @@ SCRATCH_SIZES = (LOCAL_LIMIT, LOCAL_LIMIT + 1, 80_000, 4_000_000)
 @pytest.fixture(scope="module")
 def scratch_bundle(tmp_path_factory, cache_dir):
     """The scratch ring at each size: below the limit, above it, and the two sizes that overran a worker's stack."""
-    return build_bundle(
+    return hawk.build(
         [_scratch_ring(lanes) for lanes in SCRATCH_SIZES],
         tmp_path_factory.mktemp("group_scratch"),
         targets=("host",),

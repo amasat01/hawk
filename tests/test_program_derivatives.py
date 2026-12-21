@@ -584,7 +584,7 @@ def test_the_tangent_kernel_is_deployed_with_the_settings_the_programs_kernel_wa
     """A single stated target, a non-default scalar type and a cache directory of its own are kept, not defaulted. (A
     contraction is not a build setting: ``deploy`` refuses it by name, so there is no non-default one to carry.)"""
     plan = hawk.deploy(
-        square, targets=("host",), scalar_type="float32", cache_dir=str(tmp_path)
+        square, targets=("host",), precision="float32", cache_dir=str(tmp_path)
     )
 
     @hawk.Graph.builder
@@ -598,7 +598,7 @@ def test_the_tangent_kernel_is_deployed_with_the_settings_the_programs_kernel_wa
     dx = DX.astype(np.float32)
     graph = hawk.diff.jvp(single)(x, y, t, tangents={"x": dx.copy()})
     tangent_launches = [launch.bound for launch in graph._launches]
-    assert {bound.settings["scalar_type"] for bound in tangent_launches} == {"float32"}
+    assert {bound.settings["precision"] for bound in tangent_launches} == {"float32"}
     assert {bound.settings["targets"] for bound in tangent_launches} == {("host",)}
     assert {bound.settings["cache_dir"] for bound in tangent_launches} == {
         str(tmp_path)

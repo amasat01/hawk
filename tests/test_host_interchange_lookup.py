@@ -27,8 +27,9 @@ import numpy as np
 import pytest
 from conftest import sidecar_of
 
+import hawk
 from hawk import _ir
-from hawk.artifact import build_bundle, emit_source
+from hawk.artifact import emit_source
 
 ROWS = ["fill_mask", "matvec_computed", "masked_sum", "wide51"]
 PLAIN = ("HAWK_HOST_INTERCHANGE=0",)
@@ -69,7 +70,7 @@ def test_both_loop_shapes_return_the_same_bits_and_numpy_s(name, tmp_path, cache
         planes_run = {k: v.copy() for k, v in planes.items()}
         planes_run[entry.out] = np.zeros(out)
         k = entry.kernel
-        b = build_bundle([k], tmp_path / f"d{len(defines)}", targets=("host",), cache_dir=cache_dir, defines=defines,
+        b = hawk.build([k], tmp_path / f"d{len(defines)}", targets=("host",), cache_dir=cache_dir, defines=defines,
                          options={"host.profile": "native"})
         kernel = O.load(b.directory, k.name, sidecar_of(b, k.name))
         got.append(np.array(O.run_kernel(kernel, n, **planes_run)))

@@ -4,7 +4,7 @@
 """The authoring surface: Python -> IR by operator-overload tracing.
 
 ``@kernel`` traces a decorated function whose PARAMETERS are its declared
-vocabulary and whose body is rewritten by the ``ast`` pass into ``select``
+vocabulary and whose body is rewritten by the ``ast`` pass into ``where``
 nodes.
 Importing this package loads the binding (:mod:`hawk._ir`), so :mod:`hawk` itself binds
 these names LAZILY and a light consumer keeps paying only for
@@ -16,7 +16,7 @@ statement, keeping the values its carried names held at the break, as in
 Python. ``if cond: S; break`` also works: ``S`` is plain assignments (names,
 scalars, vectors, augmented assignment), run on the exiting trip after
 ``cond`` was read. ``while`` is refused — write
-``for _ in range(CAP): if lnot(cond): break`` instead. ``continue``, a
+``for _ in range(CAP): if logical_not(cond): break`` instead. ``continue``, a
 nested ``break``, and a second ``break`` in one loop are refused too.
 
 The ``break`` is a real per-sample exit:
@@ -65,7 +65,7 @@ from .decl import Scalar as Scalar
 from .decl import Sorted as Sorted
 from .decl import Staged as Staged
 from .decl import Table as Table
-from .decl import Record as Record
+from .decl import Fields as Fields
 from .decl import Rows as Rows
 from .decl import Tensor as Tensor
 from .decl import Terminated as Terminated

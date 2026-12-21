@@ -49,7 +49,6 @@ from hawk import (
     _ir,
     kernel,
 )
-from hawk.artifact import build_bundle
 from hawk.diff import jvp, vjp
 from hawk.errors import HawkError
 
@@ -106,7 +105,7 @@ def test_the_derived_kernel_is_named_and_records_its_steps():
             derived,
             steps=derived.steps,
             fmt="ptx",
-            scalar_type="float64",
+            precision="float64",
         )
         assert meta["finish"] == {
             "mask": "terminated",
@@ -279,7 +278,7 @@ def bundles(tmp_path_factory, cache_dir):
     )
     # Host under the EXACT profile: K fused steps against K = 1 bit for bit
     # (the default fast profile may fuse the two loop shapes differently).
-    return build_bundle(
+    return hawk.build(
         kernels,
         root / "steps",
         targets=("cuda", "host"),
@@ -292,7 +291,7 @@ def bundles(tmp_path_factory, cache_dir):
 def active_bundle(tmp_path_factory, cache_dir):
     """The active-set kind's auto kernel: a bundle has ONE kind."""
     root = tmp_path_factory.mktemp("steps_active")
-    return build_bundle(
+    return hawk.build(
         [osc_active_auto],
         root / "steps_active",
         targets=("cuda", "host"),
@@ -369,9 +368,7 @@ def test_the_auto_kernel_is_named_and_records_auto_steps():
         assert {("lookup", "fused_steps"), ("lookup", "finished_count")} <= spec
         assert spec - set(base.arg_spec) == {("lookup", "fused_steps")}
         assert _ir.slot_type(auto.walk, "lookup", "fused_steps").dtype == "i32"
-        meta = sidecar_of_kernel(
-            auto, steps=auto.steps, fmt="ptx", scalar_type="float64"
-        )
+        meta = sidecar_of_kernel(auto, steps=auto.steps, fmt="ptx", precision="float64")
         assert meta["finish"] == {
             "mask": "terminated",
             "counter": "finished_count",
@@ -380,13 +377,13 @@ def test_the_auto_kernel_is_named_and_records_auto_steps():
         }
         # the word is the runner's seam, not a cross-sample read of the body
         plain = sidecar_of_kernel(
-            base, steps=base.steps, fmt="ptx", scalar_type="float64"
+            base, steps=base.steps, fmt="ptx", precision="float64"
         )
         assert meta["exec_access"] == plain["exec_access"] == "sample_local"
         # the steps word is the integer of the kernel's index width: int32 in a kernel that states none
         assert meta["arg_dtypes"]["fused_steps"] == "int32"
     fixed = sidecar_of_kernel(
-        hawk.steps(osc, 16), steps=16, fmt="ptx", scalar_type="float64"
+        hawk.steps(osc, 16), steps=16, fmt="ptx", precision="float64"
     )
     assert "steps_max" not in fixed["finish"]
 
@@ -716,13 +713,12 @@ def test_hawk_steps_of_the_default_kernel_derives_from_its_step():
 def test_the_hawk_host_runtime_takes_one_step_without_the_word(
     tmp_path_factory, cache_dir
 ):
-    """``hawk.runtime.run`` of the default kernel with no ``fused_steps``:
+    """``hawk.run`` of the default kernel with no ``fused_steps``:
     one step per launch (``t`` advances by ``dt`` per launch). Non-vacuity: a
     caller's word of 5 takes five."""
-    from hawk import runtime
 
     default = kernel(_osc_body)
-    bundle = build_bundle(
+    bundle = hawk.build(
         [default],
         tmp_path_factory.mktemp("default") / "b",
         targets=("host",),
@@ -730,14 +726,14 @@ def test_the_hawk_host_runtime_takes_one_step_without_the_word(
     )
     sidecar = sidecar_of(bundle, "_osc_body")
     assert sidecar["finish"]["steps"] == "auto"
-    host = runtime.load(bundle.directory, "_osc_body", sidecar)
+    host = hawk.load(bundle.directory, "_osc_body", sidecar)
     count_dtype = np.dtype(sidecar["arg_dtypes"]["finished_count"])
 
     def launches(count, **word):
         planes, _ = _planes("osc", np)
         planes["t_final"] = np.full(N, np.inf)
         for _ in range(count):
-            runtime.run(
+            hawk.run(
                 host,
                 dt=DT,
                 terminated=np.zeros(N, dtype=bool),

@@ -14,8 +14,6 @@ from conftest import sidecar_of
 
 import hawk
 from hawk import HawkError, Index, Mutable, Scalar, Table
-from hawk import runtime as rt
-from hawk.artifact import build_bundle
 from hawk.ext import IndexSet, Kind
 
 SET = Kind("lane_set", samples=IndexSet())
@@ -37,7 +35,7 @@ def _chain(x: Table[Scalar], perm: Table[Index], idx: Index, y: Mutable[Scalar])
 
 def _wide_math(idx: Index, y: Mutable[Scalar]):
     # a literal past the 32-bit range makes the expression 64-bit, so this product does not wrap
-    y = hawk.math.real(idx * 3_000_000_000 // 3_000_000_000)
+    y = hawk.math.floating(idx * 3_000_000_000 // 3_000_000_000)
 
 
 KERNELS = {
@@ -53,7 +51,7 @@ KERNELS = {
 def built(tmp_path_factory, cache_dir):
     out = {}
     for name, k in KERNELS.items():
-        out[name] = build_bundle(
+        out[name] = hawk.build(
             [k],
             tmp_path_factory.mktemp(name),
             targets=("cuda", "host"),
@@ -65,7 +63,7 @@ def built(tmp_path_factory, cache_dir):
 
 def _load(built, name):
     bundle, k = built[name], KERNELS[name]
-    return rt.load(bundle.directory, k.name, sidecar_of(bundle, k.name))
+    return hawk.load(bundle.directory, k.name, sidecar_of(bundle, k.name))
 
 
 def _data(dtype=np.int32):
@@ -85,7 +83,7 @@ def test_the_sidecar_records_int32_for_an_index_plane_and_int64_for_index_int64(
 def test_a_gather_by_an_int32_index_reads_the_right_rows_on_the_host(built):
     x, idx = _data()
     y = np.zeros(N)
-    rt.run(_load(built, "gather"), x=x, idx=idx, y=y, n_samples=N)
+    hawk.run(_load(built, "gather"), x=x, idx=idx, y=y, n_samples=N)
     np.testing.assert_array_equal(y, x[idx] * 2.0)
 
 
@@ -94,7 +92,7 @@ def test_a_gather_by_an_int32_index_under_an_index_set_reads_the_right_rows_on_t
 ):
     x, idx = _data()
     y = np.zeros(N)
-    rt.run(
+    hawk.run(
         _load(built, "gather_set"),
         x=x,
         idx=idx,
@@ -112,13 +110,13 @@ def test_a_table_of_index_and_a_read_at_another_lane_take_int32_on_the_host(buil
     x, idx = _data()
     perm = np.random.default_rng(5).permutation(N).astype(np.int32)
     y = np.zeros(N)
-    rt.run(_load(built, "chain"), x=x, perm=perm, idx=idx, y=y, n_samples=N)
+    hawk.run(_load(built, "chain"), x=x, perm=perm, idx=idx, y=y, n_samples=N)
     np.testing.assert_array_equal(y, x[perm[idx]] + idx[0] * 0.5)
 
 
 def test_index_arithmetic_with_a_literal_past_2_31_is_computed_in_64_bits(built):
     y = np.zeros(4)
-    rt.run(
+    hawk.run(
         _load(built, "wide"),
         idx=np.array([1, 7, 2**31 - 1, 5], np.int32),
         y=y,
@@ -130,10 +128,10 @@ def test_index_arithmetic_with_a_literal_past_2_31_is_computed_in_64_bits(built)
 def test_index_int64_binds_int64_and_refuses_an_int32_column_by_name_on_the_host(built):
     x, idx = _data(np.int64)
     y = np.zeros(N)
-    rt.run(_load(built, "gather64"), x=x, idx=idx, y=y, n_samples=N)
+    hawk.run(_load(built, "gather64"), x=x, idx=idx, y=y, n_samples=N)
     np.testing.assert_array_equal(y, x[idx] * 2.0)
     with pytest.raises(HawkError, match=r"'idx'.*expected dtype int64, got int32"):
-        rt.run(
+        hawk.run(
             _load(built, "gather64"),
             x=x,
             idx=idx.astype(np.int32),
@@ -145,7 +143,7 @@ def test_index_int64_binds_int64_and_refuses_an_int32_column_by_name_on_the_host
 def test_an_int64_column_that_fits_is_converted_to_int32_on_the_host(built):
     x, idx = _data(np.int64)
     y = np.zeros(N)
-    rt.run(_load(built, "gather"), x=x, idx=idx, y=y, n_samples=N)
+    hawk.run(_load(built, "gather"), x=x, idx=idx, y=y, n_samples=N)
     np.testing.assert_array_equal(y, x[idx] * 2.0)
 
 
@@ -155,7 +153,7 @@ def test_an_int64_column_with_a_value_past_int32_is_refused_by_name(built):
     with pytest.raises(
         HawkError, match=r"'idx': values exceed int32; declare Index\[int64\]"
     ):
-        rt.run(_load(built, "gather"), x=x, idx=idx, y=np.zeros(N), n_samples=N)
+        hawk.run(_load(built, "gather"), x=x, idx=idx, y=np.zeros(N), n_samples=N)
 
 
 def test_a_plan_bind_refuses_an_index_column_of_the_wrong_width_and_run_converts_it(
@@ -171,7 +169,7 @@ def test_a_plan_bind_refuses_an_index_column_of_the_wrong_width_and_run_converts
     with pytest.raises(HawkError, match=r"'idx'.*expected dtype int64, got int32"):
         hawk.plan(wide).bind(x=x, idx=idx.astype(np.int32), y=np.zeros(N), n_samples=N)
     y = np.zeros(N)
-    rt.run(kernel, x=x, idx=idx, y=y, n_samples=N)
+    hawk.run(kernel, x=x, idx=idx, y=y, n_samples=N)
     np.testing.assert_array_equal(y, x[idx] * 2.0)
 
 
@@ -185,7 +183,7 @@ def test_an_int32_column_binds_without_a_copy(built):
 def test_a_float_column_is_still_refused_by_name(built):
     x, idx = _data()
     with pytest.raises(HawkError, match=r"'idx'.*expected dtype int32, got float64"):
-        rt.run(
+        hawk.run(
             _load(built, "gather"),
             x=x,
             idx=idx.astype(np.float64),

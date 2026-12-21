@@ -1,9 +1,9 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-"""The launch shape a kernel declares (``hawk.Grid[...]``), read at the host bind door.
+"""The launch shape a kernel declares (``hawk.Grid[...]``), read at the host bind runtime.
 
-The sidecar's ``launch.lane_space`` is ``{"axes": [{"label", "extent"}, ...],
+The description's ``launch.lane_space`` is ``{"axes": [{"label", "extent"}, ...],
 "group"}``: the FIRST extent may be ``None`` (runtime-sized), the later ones are
 static, and the LAST axis varies fastest. A kernel that declares no ``Grid`` has
 one unlabelled runtime axis, and none of this applies to it.
@@ -38,7 +38,7 @@ def lane_axes(sidecar: dict) -> list | None:
 def gather_columns(sidecar: dict, name: str, n: int):
     """The column count the compact Matrix plane ``name`` must have at ``n`` samples
     (the product of the extents of the axes it varies along, a runtime one being
-    ``n`` over the static ones); ``None`` when the sidecar records no pattern."""
+    ``n`` over the static ones); ``None`` when the description records no pattern."""
     kept = (sidecar.get("gather_mats") or {}).get(name)
     axes = lane_axes(sidecar)
     if kept is None or axes is None:
@@ -192,7 +192,7 @@ def output_shape(
                 return runtime
             if (extents or {}).get(ax["label"]) is None:
                 raise HawkError(
-                    f"hawk.runtime.run: {name!r} has a runtime axis "
+                    f"hawk.run: {name!r} has a runtime axis "
                     f"{ax['label']!r}; pass {ax['label']}=<extent of {ax['label']!r}>"
                 )
             return extents[ax["label"]]
@@ -212,7 +212,7 @@ def check_total(sidecar: dict, n: int) -> None:
     row = prod(e for _a, e in axes[1:])
     if n % row if axes[0][1] is None else n != row * axes[0][1]:
         raise HawkError(
-            f"hawk.runtime.run: {n} samples do not fit {spelling(axes)} "
+            f"hawk.run: {n} samples do not fit {spelling(axes)} "
             + (
                 f"(a whole number of rows of {row})"
                 if axes[0][1] is None
@@ -228,11 +228,11 @@ _NARROW_EXTENT = _integers.range_of("i32")[1]
 def index_width(
     extent: int,
     *,
-    scalar_type: str = "float64",
+    precision: str = "float64",
     forced: int | str = "auto",
     map_bits: int | None = None,
 ) -> int:
-    """The map word, 32 or 64 bits, of a lane set over ``extent`` dense lanes.
+    """The map word, 32 or 64 bits, of an index set over ``extent`` dense lanes.
 
     ``"auto"`` is 32 and promotes to 64 only past the largest ``i32`` lane (a pair
     grid of 65537 items); ``forced`` 32 or 64 is taken as given. ``map_bits``
@@ -242,7 +242,7 @@ def index_width(
     if forced not in ("auto", 32, 64):
         raise HawkError(f"IndexSet width is 'auto', 32 or 64, got {forced!r}")
     wide = extent > _NARROW_EXTENT
-    if wide and scalar_type == "float32":
+    if wide and precision == "float32":
         raise HawkError(
             f"an index set over {extent} samples needs 64-bit sample ids, which a float32 "
             "kernel cannot hold (a pair kernel's ids are exact only in the 32-bit index range): "
@@ -275,7 +275,7 @@ def check_index_set(sidecar: dict, arrays: dict, extent: int | None) -> None:
     """The bind checks of a kernel that declares ``lanes=IndexSet()``: the map
     holds ``active_count[0]`` lanes, each in ``[0, extent)`` and none twice, and
     its word is the unit's. Refuses naming the FIRST offending position. A
-    kernel without a lane set is returned as it came. A map and a count in
+    kernel without a index set is returned as it came. A map and a count in
     device memory are read back for the check."""
     spec = (sidecar.get("launch") or {}).get("index_set")
     lanes, live = (
@@ -308,9 +308,9 @@ def check_index_set(sidecar: dict, arrays: dict, extent: int | None) -> None:
     if (
         extent is not None
         and extent > _NARROW_EXTENT
-        and sidecar.get("scalar_type") == "float32"
+        and sidecar.get("precision") == "float32"
     ):
-        index_width(extent, scalar_type="float32")
+        index_width(extent, precision="float32")
     if held > mv.nbytes // mv.itemsize:
         raise HawkError(
             f"{where}: active_count is {held}, but active_map holds only "
@@ -380,7 +380,7 @@ def _bind_grid(
     static = tuple(e for _a, e in axes[1:])
     slots = {name for _r, name in arg_spec}
     out = dict(arrays)
-    where = f"hawk.runtime.run: {spelling(axes)}"
+    where = f"hawk.run: {spelling(axes)}"
     if n_samples is not None or ("n" in out and "n" not in slots):
         out.pop("n", None)
         raise HawkError(

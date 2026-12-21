@@ -1,0 +1,19 @@
+kernel power_vjp, shapes per sample, types as traced (before a build's precision=)
+    x: array float64
+    bar_y: array float64
+    %7 = for _i in range(0, 4) with acc = 1.0:
+        %4: float64 = acc * x
+        %5 = sin(acc)
+        %6 = %4 + %5
+        acc = %6
+    %19 = for _i in range(3, -1, -1) with bar_acc = bar_y, bar_x_1 = 0.0; count_tail=True:
+        %9: float64 = %7.tape.acc[_i]; literal=0
+        %11 = cos(%9)
+        %12 = bar_acc * %11
+        %13 = bar_acc * x
+        %15 = %12 + %13
+        %14 = bar_acc * %9
+        %18 = bar_x_1 + %14
+        bar_acc, bar_x_1 = %15, %18
+    %20: float64 = %19.bar_x_1
+    bar_x = %20                                                                              # Mutable

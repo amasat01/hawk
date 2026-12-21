@@ -17,9 +17,10 @@ from typing import Any
 
 from . import _place, graph_builder
 from .errors import HawkError
-from .runtime import through_door
+from .retired import refuse_retired
+from .runtime import _through_door
 
-__all__ = ["Stream", "apply", "door_in_scope", "in_scope"]
+__all__ = ["apply", "in_scope"]  # Stream is spelled hawk.Stream
 
 #: The scope this context is in: ``(stream, outer scope, open)``, or ``None`` outside every scope. ``open`` is set while the
 #: thread that entered the scope is inside it; a copy of the context made for another thread shares it, so that leaving the
@@ -31,7 +32,7 @@ _SCOPE: contextvars.ContextVar = contextvars.ContextVar(
 
 def _current() -> tuple | None:
     """The innermost scope still open, else ``None``. A scope the calling thread inherited and whose starter has left is not in
-    scope any more: the doors this thread stated for it are put back here, as leaving would have."""
+    scope any more: the runtimes this thread stated for it are put back here, as leaving would have."""
     scope = _SCOPE.get()
     left = []
     while scope is not None and not scope[2].is_set():
@@ -48,23 +49,23 @@ def in_scope() -> bool:
 
 
 def apply(door: Any) -> None:
-    """State the stream of the scope to ``door`` on the calling thread, at call time, before every launch a door queues. The
-    scope is read on the calling thread and the door keeps its stream in use per thread, so a launch made on another thread is
+    """State the stream of the scope to ``door`` on the calling thread, at call time, before every launch a runtime queues. The
+    scope is read on the calling thread and the runtime keeps its stream in use per thread, so a launch made on another thread is
     placed by that thread's own scope. Outside every scope there is nothing to state: leaving a scope has already put back the
-    doors its thread used."""
+    runtimes its thread used."""
     scope = _current()
     if scope is None:
         return
-    through_door(door.stream_use, scope[0]._handle)
+    _through_door(door.stream_use, scope[0]._handle)
     scope[0]._doors.add(door)
     scope[0]._stated_here().add(door)
 
 
-def door_in_scope() -> Any:
-    """The door the stream in scope launches on, else the host's door (where a call with no array and no stream runs).
+def _door_in_scope() -> Any:
+    """The runtime the stream in scope launches on, else the host's runtime (where a call with no array and no stream runs).
 
-    A stream knows its door once it has launched through it, and a stream the library made knows it from the start; a stream
-    adopted and not yet launched on, or one launched on over several doors, has no one door and is refused by name."""
+    A stream knows its runtime once it has launched through it, and a stream the library made knows it from the start; a stream
+    adopted and not yet launched on, or one launched on over several runtimes, has no one runtime and is refused by name."""
     scope = _current()
     if scope is None:
         return _place.door_of(_place.HOST)
@@ -73,23 +74,23 @@ def door_in_scope() -> Any:
         raise HawkError(
             "hawk.Stream: the stream in scope is on "
             + (
-                "no door yet (launch on it once, or make it with device=)"
+                "no runtime yet (launch on it once, or make it with device=)"
                 if not doors
-                else "several doors"
+                else "several runtimes"
             )
-            + ", so the door of this call is not known"
+            + ", so the runtime of this call is not known"
         )
     return next(iter(doors))
 
 
 def _door_of_device(device: str) -> Any:
-    """The door of the device ``device`` names (``"<target>:<ordinal>"``, as :func:`hawk.asarray` reads it); the text itself goes
-    on to the door unparsed."""
+    """The runtime of the device ``device`` names (``"<target>:<ordinal>"``, as :func:`hawk.asarray` reads it); the text itself goes
+    on to the runtime unparsed."""
     # plans imports the runtime, which calls apply: the import is made here to break that cycle.
     from . import plans
 
     target, ordinal = plans._device_target(device, "hawk.Stream")
-    return through_door(_place.open_door, target, ordinal)
+    return _through_door(_place.open_door, target, ordinal)
 
 
 def _raw_handle(theirs: Any) -> int:
@@ -129,7 +130,7 @@ class Stream:
             self._handle = _raw_handle(theirs)
             return
         self._maker = _door_of_device(device)
-        self._handle = through_door(self._maker.stream_new, device)
+        self._handle = _through_door(self._maker.stream_new, device)
         self._doors.add(self._maker)
 
     def _check_open(self, verb: str) -> None:
@@ -161,12 +162,12 @@ class Stream:
         return self
 
     def _stated_here(self) -> set:
-        """The doors this stream was stated to on the calling thread: only those are put back when that thread leaves the scope,
-        because a door keeps its stream in use per thread."""
+        """The runtimes this stream was stated to on the calling thread: only those are put back when that thread leaves the scope,
+        because a runtime keeps its stream in use per thread."""
         return self._stated.__dict__.setdefault("doors", set())
 
     def __exit__(self, *exc: object) -> None:
-        """Leave the scope: the outer stream is in scope again on every door this thread stated this stream to, also after an
+        """Leave the scope: the outer stream is in scope again on every runtime this thread stated this stream to, also after an
         exception."""
         _, outer, opened = _SCOPE.get()
         opened.clear()
@@ -174,11 +175,11 @@ class Stream:
         self._put_back(_current())
 
     def _put_back(self, outer: tuple | None) -> None:
-        """State ``outer``'s stream (the library's own when there is none) on the doors this stream was stated to on the calling
+        """State ``outer``'s stream (the library's own when there is none) on the runtimes this stream was stated to on the calling
         thread."""
         back = 0 if outer is None else outer[0]._handle
         for door in self._stated_here():
-            through_door(door.stream_use, back)
+            _through_door(door.stream_use, back)
             if outer is not None:
                 outer[0]._doors.add(door)
                 outer[0]._stated_here().add(door)
@@ -192,10 +193,17 @@ class Stream:
                 "hawk.Stream.synchronize: an adopted stream is waited for by the library that made it; synchronize it there"
             )
         self._check_open("synchronize")
-        through_door(self._maker.stream_sync, self._handle)
+        _through_door(self._maker.stream_sync, self._handle)
 
     def close(self) -> None:
         """Free a stream the library made at once, after the work queued on it; an adopted stream is the caller's and stays.
         Closing twice is harmless."""
         if self._maker is not None and self._handle.live:
-            through_door(self._maker.stream_free, self._handle)
+            _through_door(self._maker.stream_free, self._handle)
+
+
+def __getattr__(name: str):
+    """Refuse, by name, an earlier name of this module; any other missing name is an ``AttributeError``."""
+    if name == "door_in_scope":
+        refuse_retired("streams.door_in_scope")
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

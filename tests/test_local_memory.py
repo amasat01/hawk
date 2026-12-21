@@ -12,8 +12,9 @@ from __future__ import annotations
 from _linalg_kernels import lu_kernel
 from conftest import cuda_target, sidecar_of
 
+import hawk
 from hawk import _ir
-from hawk.artifact import build_bundle
+from hawk.build_settings import BuildSettings
 
 #: The device's per-thread local memory limit the card states (512 KB).
 LOCAL_LIMIT_B = 512 * 1024
@@ -22,7 +23,7 @@ LOCAL_LIMIT_B = 512 * 1024
 def test_a_team_form_matrix_holds_no_per_thread_frame_and_the_sidecar_states_the_limit(
     tmp_path, cache_dir
 ):
-    bundle = build_bundle(
+    bundle = hawk.build(
         [lu_kernel(_ir.new_context(), 71)],
         tmp_path,
         targets=("cuda",),
@@ -43,15 +44,15 @@ def test_a_wide_value_placed_in_a_plane_holds_no_local_frame_and_the_thread_form
 ):
     from _wide_kernels import fill_mask
 
-    placed = build_bundle(
+    placed = hawk.build(
         [fill_mask], tmp_path / "auto", targets=("cuda",), cache_dir=cache_dir
     )
-    pinned = build_bundle(
+    pinned = hawk.build(
         [fill_mask],
         tmp_path / "thread",
         targets=("cuda",),
         cache_dir=tmp_path / "cache",
-        wide_form="thread",
+        settings=BuildSettings(wide_form="thread"),
     )
     assert cuda_target(sidecar_of(placed, "fill_mask"))["measured"]["local_bytes"] == 0
     assert (

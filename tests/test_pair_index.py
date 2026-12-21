@@ -29,8 +29,6 @@ from conftest import sidecar_of
 import hawk
 from hawk import Grid, Index, Kernel, Mutable, Scalar, Table, UInt32, kernel
 from hawk import math as m
-from hawk import runtime as rt
-from hawk.artifact import build_bundle
 from hawk.diff import jvp, vjp
 
 MODES = ("float64", "float32")
@@ -53,8 +51,8 @@ def _window():
         i, j = m.pair_index()
         k = m.sample_index()
         cell = k - ((k >> 6) << 6)
-        hawk.scatter(si, contract="plain")[cell] += m.real(i)
-        hawk.scatter(sj, contract="plain")[cell] += m.real(j)
+        hawk.scatter(si, contract="plain")[cell] += m.floating(i)
+        hawk.scatter(sj, contract="plain")[cell] += m.floating(j)
 
     return window
 
@@ -87,7 +85,7 @@ def poly(lane: Grid["pair"], x: Table["node"], d: Mutable[Scalar], rs: Mutable["
 def near(lane: Grid["pair"], x: Table["node"], mask: Mutable[UInt32]):
     """Bit ``j`` of row ``i`` of a symmetric-free adjacency mask: ``x_i * x_j > 0.5``."""
     i, j = m.pair_index()
-    bit = m.select(
+    bit = m.where(
         x.at(i) * x.at(j) > 0.5, m.uint32(1) << m.uint32(j & 31), m.uint32(0)
     )
     hawk.scatter(mask)[i * WORDS + (j >> 5)] |= bit
@@ -121,10 +119,10 @@ def bundles(tmp_path_factory, cache_dir):
     out = {}
     for mode in MODES:
         for ks in ([pairs], [energy, poly, near]):
-            b = build_bundle(
+            b = hawk.build(
                 ks,
                 tmp_path_factory.mktemp(f"pair_{mode}"),
-                mode=mode,
+                precision=mode,
                 targets=("cuda", "host"),
                 cache_dir=cache_dir,
             )
@@ -134,7 +132,7 @@ def bundles(tmp_path_factory, cache_dir):
 
 def _host(bundles, mode, k):
     b = bundles[mode, k.name]
-    return rt.load(b.directory, k.name, sidecar_of(b, k.name))
+    return hawk.load(b.directory, k.name, sidecar_of(b, k.name))
 
 
 # ---- the map, on the host -------------------------------------------------
@@ -146,7 +144,7 @@ def test_every_lane_is_its_pair_on_the_host(bundles, mode, n_items):
     """``N = 5000`` is 12.5 million lanes, past ``float32``'s first wrong estimate."""
     n = n_items * (n_items - 1) // 2
     oi, oj = np.zeros(n, np.int32), np.zeros(n, np.int32)
-    rt.run(_host(bundles, mode, pairs), oi=oi, oj=oj, pair=n)
+    hawk.run(_host(bundles, mode, pairs), oi=oi, oj=oj, pair=n)
     want_i, want_j = _pairs(n_items)
     assert np.array_equal(oj, want_j) and np.array_equal(oi, want_i)
     assert (oi < oj).all()
@@ -167,14 +165,14 @@ def _edge_bases(limit):
 @pytest.mark.parametrize("mode, limit", [("float64", 2**53), ("float32", 2**31)])
 def test_edge_lanes_are_exact_at_a_high_base(mode, limit, tmp_path, cache_dir):
     window = _window()
-    b = build_bundle(
-        [window], tmp_path, mode=mode, targets=("host",), cache_dir=cache_dir
+    b = hawk.build(
+        [window], tmp_path, precision=mode, targets=("host",), cache_dir=cache_dir
     )
-    a = rt.load(b.directory, window.name, sidecar_of(b, window.name))
+    a = hawk.load(b.directory, window.name, sidecar_of(b, window.name))
     real = np.float32 if mode == "float32" else np.float64
     for base in _edge_bases(limit):
         si, sj = np.zeros(64, real), np.zeros(64, real)
-        rt.run(a, si=si, sj=sj, pair=base + 64, base=base, count=64, w=64)
+        hawk.run(a, si=si, sj=sj, pair=base + 64, base=base, count=64, w=64)
         want = np.array([_true(base + c) for c in range(64)], dtype=np.float64)
         got = np.stack([si, sj], axis=1)
         assert np.array_equal(got[(np.arange(base, base + 64) % 64)], want), (
@@ -195,7 +193,7 @@ def test_per_pair_output_and_row_sum_equal_numpy(bundles):
     n = n_items * (n_items - 1) // 2
     x = _x(n_items)
     d, rs = np.zeros(n), np.zeros(n_items)
-    rt.run(_host(bundles, "float64", energy), x=x, d=d, rs=rs, pair=n, node=n_items)
+    hawk.run(_host(bundles, "float64", energy), x=x, d=d, rs=rs, pair=n, node=n_items)
     i, j = _pairs(n_items)
     want = x[i] * x[j] ** 2 + x[i] ** 2 * x[j] + np.sin(x[i] - x[j])
     np.testing.assert_allclose(d, want, rtol=1e-14, atol=1e-14)
@@ -210,7 +208,7 @@ def test_an_or_mask_written_from_the_pair_grid_equals_numpy(bundles, n_items):
     n = n_items * (n_items - 1) // 2
     x = _x(n_items)
     mask = np.zeros(n_items * WORDS, np.uint32)
-    rt.run(_host(bundles, "float64", near), x=x, mask=mask, pair=n)
+    hawk.run(_host(bundles, "float64", near), x=x, mask=mask, pair=n)
     i, j = _pairs(n_items)
     on = x[i] * x[j] > 0.5
     want = np.zeros(n_items * WORDS, np.uint32)
@@ -230,8 +228,8 @@ def test_products_and_the_or_mask_equal_numpy_in_both_scalar_modes(
     """Host arm of the old strict-C row: ``poly`` (products only) and ``near`` at n_items = 100 in each
     scalar mode, read back against numpy at that mode's width."""
     bundles = {
-        (mode, k.name): build_bundle(
-            [poly, near], tmp_path, mode=mode, targets=("host",), cache_dir=cache_dir
+        (mode, k.name): hawk.build(
+            [poly, near], tmp_path, precision=mode, targets=("host",), cache_dir=cache_dir
         )
         for k in (poly, near)
     }
@@ -241,7 +239,7 @@ def test_products_and_the_or_mask_equal_numpy_in_both_scalar_modes(
     x = _x(n_items).astype(dt)
     i, j = _pairs(n_items)
     d, rs = np.zeros(n, dt), np.zeros(n_items, dt)
-    rt.run(_host(bundles, mode, poly), x=x, d=d, rs=rs, pair=n, node=n_items)
+    hawk.run(_host(bundles, mode, poly), x=x, d=d, rs=rs, pair=n, node=n_items)
     want = x[i] * x[j] * x[j] * x[i]
     tol = 1e-5 if mode == "float32" else 1e-14
     np.testing.assert_allclose(d, want, rtol=tol, atol=tol)
@@ -249,7 +247,7 @@ def test_products_and_the_or_mask_equal_numpy_in_both_scalar_modes(
     np.add.at(row, j, want)
     np.testing.assert_allclose(rs, row, rtol=100 * tol, atol=100 * tol)
     mask = np.zeros(n_items * WORDS, np.uint32)
-    rt.run(_host(bundles, mode, near), x=x, mask=mask, pair=n)
+    hawk.run(_host(bundles, mode, near), x=x, mask=mask, pair=n)
     on = x[i] * x[j] > 0.5
     expected = np.zeros(n_items * WORDS, np.uint32)
     np.bitwise_or.at(
@@ -350,7 +348,7 @@ def test_an_or_mask_and_a_row_sum_on_the_device_equal_the_host(bundles):
     mask = cp.zeros(n_items * WORDS, cp.uint32)
     _launch(bundles, "float64", near, {"x": cp.asarray(x), "mask": mask, "pair": n})
     h = np.zeros(n_items * WORDS, np.uint32)
-    rt.run(_host(bundles, "float64", near), x=x, mask=h, pair=n)
+    hawk.run(_host(bundles, "float64", near), x=x, mask=h, pair=n)
     cp.cuda.Device().synchronize()
     assert mask.get().tobytes() == h.tobytes()
     d, rs = cp.zeros(n), cp.zeros(n_items)

@@ -11,7 +11,6 @@ import pytest
 
 import hawk
 from hawk import HawkError, Mutable, Param, Scalar, Terminated
-from hawk.artifact import build_bundle
 
 N = 37
 GOAL = 3.0
@@ -38,7 +37,7 @@ def ramp(rate: Scalar, goal: Param, terminated: Terminated, x: Mutable[Scalar]):
 @pytest.fixture(scope="module")
 def loaded(tmp_path_factory, cache_dir):
     """``{kernel name: loaded kernel}`` of one host bundle."""
-    bundle = build_bundle([axpb, twice, ramp], tmp_path_factory.mktemp("graph_verbs"), targets=("host",),
+    bundle = hawk.build([axpb, twice, ramp], tmp_path_factory.mktemp("graph_verbs"), targets=("host",),
                           cache_dir=cache_dir)
     return {k.name: hawk.load(bundle.directory, k.name) for k in (axpb, twice, ramp)}
 

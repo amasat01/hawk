@@ -26,7 +26,7 @@ from typing import Any
 
 from .. import _integers, _ir
 from ..errors import HawkError
-from ..ext import DEFAULT_KIND, Kind, listed_lanes
+from ..ext import DEFAULT_KIND, Kind, _index_set_of
 from ..trace.decl import correction_name
 from ..trace.kernel import correction_declarations
 from ..trace.value import DISPATCH_STRATEGIES, dispatch_node, dispatch_strategy
@@ -73,7 +73,7 @@ class Derived(tuple):
 
     A plain ``tuple`` subclass: every consumer of ``vjp``/``jvp`` only
     iterates the result or hands it to ``canonical()``, so tagging is
-    invisible to them. :func:`hawk.artifact.build_bundle` reads the tag
+    invisible to them. :func:`hawk.build` reads the tag
     to tell a derivative kernel from a primal one, and to let a derivative's
     primal live in a different unit named by that unit's digest rather than by
     bundle membership — needed because a VJP's scatter and its primal's
@@ -121,7 +121,7 @@ class Derived(tuple):
         #: A forward derivative's tangent planes as the transform named them, inputs and outputs alike: each tangent
         #: plane mapped to the primal plane it is the tangent of. Empty for a reverse derivative.
         self.tangents = {} if tangents is None else tangents
-        #: The sidecar ``jump`` record of a derivative smoothed through its
+        #: The description ``jump`` record of a derivative smoothed through its
         #: switches (``@kernel(jump=...)``), else ``None``.
         self.jump = jump
         #: ``K`` of a fused K-step reverse (``step_vjp(..., steps_reverse="fused")``), else ``None``.
@@ -323,7 +323,7 @@ def _lanes_of(primal: Any) -> Any:
     """The index set (:class:`~hawk.ext.IndexSet`) a kernel made of ``primal`` runs, else ``None``: the one its kind declares
     (an active-set kind runs its map as one), or, for a derivative not yet made a kernel, the one of the kind it states for it."""
     kind = getattr(primal, "_kernel_kind", None) or getattr(primal, "kind", None)
-    return listed_lanes(kind) if isinstance(kind, Kind) else None
+    return _index_set_of(kind) if isinstance(kind, Kind) else None
 
 
 def _rederivable(derive):
@@ -331,7 +331,7 @@ def _rederivable(derive):
     it differentiated, a ``rebuild(primal)`` that differentiates another one the
     same way (with the resolved ``wrt``), and the primal's launch shape, group
     and index set, so a kernel built from it launches over the same lanes and the
-    broadcast door can differentiate a broadcast twin of the primal instead
+    broadcast runtime can differentiate a broadcast twin of the primal instead
     (:mod:`hawk._broadcast`)."""
 
     @functools.wraps(derive)
@@ -372,7 +372,7 @@ def vjp(
     the derivative of one step, as for the plain kernel.
 
     ``strategy={group: strategy}`` sets the lowering of the derived dispatches
-    of the primal's dispatch GROUP ``group`` (the sidecar's positional
+    of the primal's dispatch GROUP ``group`` (the description's positional
     ``dispatch<i>`` name), which otherwise inherit the primal's strategy: the
     reverse takes its own structure. Any of
     the dispatch strategies of the library is accepted; an unknown group
@@ -1474,7 +1474,7 @@ def _strategy_overrides(
 ) -> dict[Any, str]:
     """``{dispatch node: strategy}`` for :func:`vjp`'s ``strategy=``,
     resolving each group name through the primal's own walk (the numbering
-    its sidecar publishes). Refuses an unknown group or strategy by name."""
+    its description publishes). Refuses an unknown group or strategy by name."""
     if not strategy:
         return {}
     walk = getattr(primal, "walk", None)
@@ -1886,7 +1886,7 @@ def _sinks_of(
         )
     # Termination is DISCRETE: a primal's finish statement has no derivative,
     # so the derived kernel binds no counter, writes no mask and carries no
-    # sidecar ``finish``; it keeps the primal's mask READ (``_mask_termination``).
+    # description ``finish``; it keeps the primal's mask READ (``_mask_termination``).
     kept = _ir.expand_stores([s for s in sinks if not _ir.is_a(s, "finish", "group")])
     kept = (*kept, *groups_in(sinks))
     # a reverse derivative reads every sink of a group too
@@ -1948,7 +1948,7 @@ def _wrt(seq: Iterable[Any], wrt: Sequence[str] | None) -> tuple[Any, ...]:
         raise HawkError(
             f"wrt names {integers}: an integer plane (int32/uint32) carries no "
             "derivative; drop it from wrt= (a float computed from it through "
-            "hawk.math.real is differentiated with respect to its float inputs)"
+            "hawk.math.floating is differentiated with respect to its float inputs)"
         )
     unknown = [
         w for w in wanted if not any(leaf.field_text("name") == w for leaf in leaves)

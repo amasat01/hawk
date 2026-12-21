@@ -297,7 +297,6 @@ def _device_runner(bundle, arts):
 def test_the_fused_reverse_on_the_device_matches_the_per_step_reverse(
     tmp_path_factory, name
 ):
-    from hawk.artifact import build_bundle
 
     k = PRIMALS[name]
     fused = hawk.steps(k, K)
@@ -305,16 +304,14 @@ def test_the_fused_reverse_on_the_device_matches_the_per_step_reverse(
         f"{name}_fz", step_vjp(fused, wrt=WRT[name], steps_reverse="fused")
     )
     sv = hawk.Kernel(f"{name}_sv", step_vjp(k, wrt=WRT[name]))
-    bundle = build_bundle(
+    bundle = hawk.build(
         [k, fused, fz, sv],
         tmp_path_factory.mktemp("steps_reverse_dev"),
         targets=("cuda", "host"),
         derivative={fz.name: (fused.name, "0" * 64), sv.name: (k.name, "0" * 64)},
     )
-    from hawk.runtime import load
-
     arts = {
-        a.name: load(bundle.directory, a.name, a.description) for a in bundle.artifacts
+        a.name: hawk.load(bundle.directory, a.name, a.description) for a in bundle.artifacts
     }
     cls = np.arange(N) % (K + 2)
     ref, got, mag, _, _ = _reverse(

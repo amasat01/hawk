@@ -27,7 +27,7 @@ def lu_twin(n: int):
     @hawk.kernel
     def luSolves(a: Matrix[n, n], b: Vector[n], c: Matrix[n, 2], x: Mutable[Vector[n]], xs: Mutable[Matrix[n, 2]],
                  det: Mutable[Scalar]):
-        factor, _ = m.lu(a)
+        factor, _ = m.lu_factor(a)
         x = m.lu_solve(factor, b)
         xs = m.lu_solve(factor, c)
         det = m.det(a)
@@ -53,7 +53,7 @@ def choleskyFromSolve(l: Matrix[3, 3], b: Vector[3], x: Mutable[Vector[3]]):
 @hawk.kernel
 def factorStatus3(a: Matrix[3, 3], luFailed: Mutable[Scalar], luSecond: Mutable[Scalar], cholFailed: Mutable[Scalar],
                   cholSecond: Mutable[Scalar], eighSet: Mutable[Scalar], eighClose: Mutable[Scalar]):
-    _, lu_info = m.lu(a)
+    _, lu_info = m.lu_factor(a)
     _, chol_info = m.cholesky(a)
     _, _, eigh_info = m.eigh(a)
     luFailed = m.where(lu_info > 0, 1.0, 0.0)

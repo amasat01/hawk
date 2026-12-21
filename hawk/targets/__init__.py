@@ -36,7 +36,7 @@ class _Targets(Mapping):
 
     def __getitem__(self, key) -> Target:
         try:
-            key = backends.target_id(key)
+            key = backends.exact_id(key)
         except HawkError:
             raise KeyError(key) from None
         for backend in backends.found().values():
@@ -93,7 +93,7 @@ def buildable(target: str) -> bool:
         default_cache_dir,
     )  # the artifact package imports this one: a module-level import would be a cycle
 
-    target = backends.target_id(target)
+    target = backends.exact_id(target)
     ask = {
         "target": target,
         "options": {},
@@ -112,7 +112,7 @@ def runs_here(target: str) -> tuple:
         default_cache_dir,
     )  # the artifact package imports this one: a module-level import would be a cycle
 
-    target = backends.target_id(target)
+    target = backends.exact_id(target)
     ask = {
         "target": target,
         "options": {},
@@ -142,7 +142,7 @@ def machine(target: str, *, options=None, opt_level: str = "") -> dict:
         default_cache_dir,
     )  # the artifact package imports this one: a cycle
 
-    target = backends.target_id(target)
+    target = backends.exact_id(target)
     machine = _machines(
         (target,), _user_options(options), opt_level, default_cache_dir()
     )[target]

@@ -14,7 +14,7 @@ from .errors import HawkError
 
 # -- Sample-major planes. A per-sample plane of declared width w >= 2 is
 # component-major, (w, L); most array code stores vectors sample-major,
-# (L, w). HAWK binds by ADDRESS and never copies, so it accepts a
+# (L, w). hawk binds by ADDRESS and never copies, so it accepts a
 # sample-major plane only when its transpose is C-contiguous (its bytes
 # ARE the native (w, L) layout); any other is refused with the fix named,
 # or copied by a backend door that warns.
@@ -51,7 +51,7 @@ class _Marked:
 def samples_first(x):
     """Mark ``x`` as sample-major: its FIRST axis holds the samples,
     ``(N, w)``. Zero-copy, honoured for any shape, accepted by every hawk
-    (and backend) door that binds per-sample planes, and it beats the call's
+    (and backend) runtime that binds per-sample planes, and it beats the call's
     ``layout=``; a shape that contradicts it is refused naming the argument.
     hawk still binds by address, so a ``samples_first`` plane must be a free
     transposed view (its ``.T`` C-contiguous), as any sample-major plane."""
@@ -147,7 +147,7 @@ def describe(value, name=None):
             raise TypeError(f"{type(value).__name__} exports neither the buffer protocol nor DLPack") from None
     from . import _place, backends  # _place reads this module's layout marker
 
-    return _Described(_place.layout(backends.host().runtime_door(), value, name))
+    return _Described(_place.layout(backends.host()._runtime_door(), value, name))
 
 
 def _is_single(shape: tuple, width: int) -> bool:

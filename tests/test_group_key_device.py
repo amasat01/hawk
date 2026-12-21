@@ -27,7 +27,6 @@ from test_group_key_host import (
 import hawk
 from hawk import HawkError, Index, Mutable, Param, Scalar, Terminated
 from hawk import math as m
-from hawk.artifact import build_bundle
 
 pytestmark = pytest.mark.gpu
 
@@ -54,13 +53,13 @@ def ramp(rate: Param, terminated: Terminated, t: Mutable[Scalar]):
 @hawk.kernel
 def key_place_open(cell: Index, y: Mutable[Scalar]):
     with hawk.group(key=cell, keys=KEYS) as g:  # no stated bound on a run
-        y = m.real(g.rank) * 1000.0 + m.real(g.size)
+        y = m.floating(g.rank) * 1000.0 + m.floating(g.size)
 
 
 @pytest.fixture(scope="module")
 def bundle(tmp_path_factory, cache_dir):
     """The kernels built for the card and the host in 64-bit floats, once."""
-    return build_bundle(
+    return hawk.build(
         [key_sum, key_scan, key_place, key_bounded, key_long, key_place_open, ramp],
         tmp_path_factory.mktemp("group_key_device"),
         targets=("cuda", "host"),

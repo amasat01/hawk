@@ -75,7 +75,7 @@ def grid_fill(x: Vector[COLS], out: Mutable[Vector[ROWS * COLS]]):
     acc = _zeros_grid()
     for r in range(ROWS):
         for c in range(COLS):
-            acc[r * COLS + c] = x[c] * m.real(r + 1)
+            acc[r * COLS + c] = x[c] * m.floating(r + 1)
     out = acc
 
 
@@ -92,7 +92,7 @@ def _host(kernel, directory, cache_dir, given):
     hawk.build([kernel], directory, targets=("host",), options={"host.profile": "native"}, cache_dir=cache_dir)
     loaded = O.load(directory, kernel.name)
     bound = O.planes(loaded, N, given)
-    hawk.runtime.run(loaded, base=0, count=N, n_samples=N, **bound)
+    hawk.run(loaded, base=0, count=N, n_samples=N, **bound)
     return bound
 
 
@@ -179,7 +179,7 @@ def _reverse(kernel, wrt, directory, cache_dir, cotangent, **given):
     hawk.build([kernel, reverse], directory / "h", targets=("host",), options={"host.profile": "native"}, cache_dir=cache_dir)
     loaded = O.load(directory / "h", reverse.name)
     bound = O.planes(loaded, N, shaped)
-    hawk.runtime.run(loaded, base=0, count=N, n_samples=N, **bound)
+    hawk.run(loaded, base=0, count=N, n_samples=N, **bound)
     assert status == 0
     return held[f"mut_bar_{wrt}"], np.asarray(bound[f"bar_{wrt}"])
 

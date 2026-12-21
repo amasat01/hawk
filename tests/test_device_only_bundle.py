@@ -12,7 +12,6 @@ import pytest
 
 import hawk
 from hawk import Mutable, Scalar
-from hawk.artifact import build_bundle
 
 
 @hawk.kernel
@@ -22,7 +21,7 @@ def doubled(x: Scalar, y: Mutable[Scalar]):
 
 @pytest.fixture(scope="module")
 def device_only(tmp_path_factory, cache_dir):
-    return build_bundle(
+    return hawk.build(
         [doubled],
         tmp_path_factory.mktemp("device_only"),
         targets=("cuda",),

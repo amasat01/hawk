@@ -9,7 +9,6 @@ from conftest import sum_bound
 import hawk
 from hawk import Grid, Mutable, Scalar, kernel
 from hawk import _ir
-from hawk.artifact import build_bundle
 from hawk.errors import HawkError
 
 
@@ -101,7 +100,7 @@ def test_two_sums_of_one_condition_run_each_under_its_own_contract(tmp_path):
         plain = hawk.sum(x, where=x > 0.0)
         exact = hawk.sum(x, where=x > 0.0, contract="compensated")
 
-    bundle = build_bundle([both], tmp_path, mode="float32", targets=("host",), options={"host.profile": "native"})
+    bundle = hawk.build([both], tmp_path, precision="float32", targets=("host",), options={"host.profile": "native"})
     x = np.random.default_rng(3).uniform(-2, 2, 1000).astype(np.float32)
     planes = {"x": x, "plain": np.zeros(1, np.float32), "exact": np.zeros(1, np.float32)}
     bound = hawk.plan(hawk.load(bundle.directory, "both")).bind(**planes)

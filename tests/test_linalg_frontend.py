@@ -22,8 +22,6 @@ from conftest import sidecar_of
 import hawk
 import hawk.math as m
 from hawk import Grid, Index, Matrix, Mutable, Param, Scalar, Vector
-from hawk import runtime as rt
-from hawk.artifact import build_bundle
 from hawk.diff import jvp, vjp
 from hawk.ext import Guard, Kind
 from hawk.errors import HawkError
@@ -42,10 +40,10 @@ def host(tmp_path_factory, cache_dir):
         kw = dict(targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"})
         extra = {}
         if primal is not None:
-            home = build_bundle([primal], pathlib.Path(root) / primal.name, **kw)
+            home = hawk.build([primal], pathlib.Path(root) / primal.name, **kw)
             extra = {"derivative": {kernel.name: (primal.name, home.key)}}
-        bundle = build_bundle([kernel], pathlib.Path(root) / kernel.name, **kw, **extra)
-        return rt.load(bundle.directory, kernel.name, sidecar_of(bundle, kernel.name))
+        bundle = hawk.build([kernel], pathlib.Path(root) / kernel.name, **kw, **extra)
+        return hawk.load(bundle.directory, kernel.name, sidecar_of(bundle, kernel.name))
     return build
 
 
@@ -59,7 +57,7 @@ def _run(compiled, inputs, outs, lanes=LANES):
     sink = {name: np.zeros(lanes if width == 1 else (width, lanes),
                            dtype=np.int32 if name.startswith("i_") else np.float64)
             for name, width in outs.items()}
-    rt.run(compiled, **{k: _plane(v, lanes) for k, v in inputs.items()}, **sink)
+    hawk.run(compiled, **{k: _plane(v, lanes) for k, v in inputs.items()}, **sink)
     return {name: plane.reshape(outs[name], lanes).T for name, plane in sink.items()}
 
 
@@ -107,7 +105,7 @@ def test_the_surface_matches_numpy_and_zeroes_a_failed_lane(host):
                            dtype=np.int32 if name.startswith("i_") else np.float64)
             for name, width in widths.items()}
     planes = {k: (v if k == "mu" else _plane(v)) for k, v in inputs.items()}
-    rt.run(compiled, **planes, **sink)
+    hawk.run(compiled, **planes, **sink)
     got = {name: plane.reshape(widths[name], LANES).T for name, plane in sink.items()}
     for lane in range(LANES):
         a, s, rhs = mats[lane], spd[lane], inputs["b"][lane]
@@ -182,7 +180,7 @@ def test_an_lu_factor_is_not_a_matrix():
     with pytest.raises(HawkError, match="an LU factor is not a matrix"):
         @hawk.kernel
         def arithmetic(A: Matrix[3, 3], y: Mutable[Matrix[3, 3]]):
-            factor, _ = m.lu(A)
+            factor, _ = m.lu_factor(A)
             y = factor * 2.0
 
 
@@ -198,7 +196,7 @@ def draw(seed: Index, counter: Index, mu: Vector[3], S: Matrix[3, 3],
 def draw_by_hand(seed: Index, counter: Index, mu: Vector[3], S: Matrix[3, 3],
                  y: Mutable[Vector[3]]):
     chol, _ = m.cholesky(S)
-    y = m.random_multivariate_normal(seed, counter, mu, chol)
+    y = m.random.multivariate_normal(seed, counter, mu, chol)
 
 
 def test_mvn_sample_is_the_mean_plus_the_cholesky_factor_times_the_draws(host):
@@ -208,9 +206,9 @@ def test_mvn_sample_is_the_mean_plus_the_cholesky_factor_times_the_draws(host):
     inputs = {"seed": np.full(count, 7, np.int32), "counter": np.zeros(count, np.int32),
               "mu": np.tile(mean, (count, 1)), "S": np.tile(cov.ravel(), (count, 1))}
     sink = {"y": np.zeros((3, count))}
-    rt.run(host(draw), **{k: _plane(v, count) for k, v in inputs.items()}, **sink)
+    hawk.run(host(draw), **{k: _plane(v, count) for k, v in inputs.items()}, **sink)
     twin = {"y": np.zeros((3, count))}
-    rt.run(host(draw_by_hand), **{k: _plane(v, count) for k, v in inputs.items()}, **twin)
+    hawk.run(host(draw_by_hand), **{k: _plane(v, count) for k, v in inputs.items()}, **twin)
     assert np.array_equal(sink["y"], twin["y"])
     y = sink["y"].T
     assert np.all(np.abs(y.mean(axis=0) - mean) < 5 * np.sqrt(np.diag(cov) / count))

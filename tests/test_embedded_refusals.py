@@ -57,16 +57,16 @@ def without_the_c_backend(monkeypatch):
     hawk.backends.forget()
 
 
-@pytest.mark.parametrize("door", ["export", "build", "build_bundle"])
+@pytest.mark.parametrize("door", ["export", "build", "hawk.build"])
 def test_every_door_says_no_backend_serves_c_when_the_library_is_absent(
     door, without_the_c_backend, tmp_path, cache_dir
 ):
     calls = {
         "export": lambda: export(K.drag, tmp_path / "e", cache_dir=cache_dir),
-        "build": lambda: hawk.artifact.build(
+        "build": lambda: hawk.artifact.build_one(
             K.drag, tmp_path / "b", targets=("host", "embedded-c"), cache_dir=cache_dir
         ),
-        "build_bundle": lambda: hawk.build(
+        "hawk.build": lambda: hawk.build(
             [K.drag], tmp_path / "u", targets=("embedded-c",), cache_dir=cache_dir
         ),
     }

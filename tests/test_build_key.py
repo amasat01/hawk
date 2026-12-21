@@ -74,7 +74,7 @@ def test_the_key_changes_when_a_declaration_changes():
 
 def test_the_key_changes_when_the_mode_changes():
     one = make_axpb()
-    assert build_key([one], targets=HOST) != build_key([one], targets=HOST, mode="float32")
+    assert build_key([one], targets=HOST) != build_key([one], targets=HOST, precision="float32")
 
 
 def test_the_key_changes_when_the_opt_level_changes():

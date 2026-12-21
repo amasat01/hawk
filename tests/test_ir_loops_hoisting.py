@@ -38,7 +38,7 @@ def per_iteration_guard(x: hawk.Scalar, n: hawk.Scalar, a: hawk.Table["k":T],
                         y: hawk.Mutable[hawk.Scalar]):
     s = x
     for k in range(T):
-        s = s + m.where(m.real(k) < n, a.at(m.index(n, T)), 0.0)
+        s = s + m.where(m.floating(k) < n, a.at(m.index(n, T)), 0.0)
     y = s
 
 

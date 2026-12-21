@@ -28,7 +28,7 @@ from _eval import evaluate
 
 import hawk
 import hawk.math as hm
-from hawk.artifact import build
+from hawk.artifact import build_one
 from hawk.diff import jvp, vjp
 from hawk import _ir
 from hawk import HawkError
@@ -257,7 +257,7 @@ def test_a_rule_of_the_wrong_arity_or_type_is_refused():
         def uses_two(a: hawk.Scalar, b: hawk.Scalar, y: hawk.Mutable[hawk.Scalar]):
             y = two_in(a, b)
 
-    @hawk.function(name="hw7a_bad_type", vjp=lambda v, bar: hm.norm(v) * hm.vsum(bar))
+    @hawk.function(name="hw7a_bad_type", vjp=lambda v, bar: hm.norm(v) * hm.sum(bar))
     def wrong_rank(v):
         return v * 2.0
 
@@ -273,7 +273,7 @@ def test_a_rule_of_the_wrong_arity_or_type_is_refused():
 # --------------------------------------------------------------------------- #
 def _run(kernel, directory, cache, **planes):
     """Emit, compile and RUN one kernel on the host; its single output plane."""
-    build(kernel, directory, targets=("host",), cache_dir=cache)
+    build_one(kernel, directory, targets=("host",), cache_dir=cache)
     loaded = O.load(directory, kernel.name)
     wanted = {
         name: planes[name]

@@ -6,7 +6,7 @@
 
 One call path serves them all. Called inside a graph builder or block, the call records one node of the graph; called
 anywhere else it runs once. Either way the result arrays are made at the call, in the memory of the first operand, and
-``out=`` passes the caller's own instead. hawk picks no realisation: the runtime door makes the plan, checks the typing and
+``out=`` passes the caller's own instead. hawk picks no realisation: the runtime makes the plan, checks the typing and
 runs the node, and its reason for a refusal reaches the author unparsed.
 """
 
@@ -21,9 +21,9 @@ import _aerie
 from . import _place, graph_builder, streams
 from .errors import HawkError, refuse_moved_keywords
 from .retired import RETIRED
-from .runtime import through_door
+from .runtime import _through_door
 
-__all__ = ["compact", "copy", "fft", "matmul", "reduce", "reorder", "scan", "sort"]
+__all__: list[str] = []  # each collective is spelled at the top level: hawk.compact, hawk.copy, ...
 
 _OPS = MappingProxyType(
     {
@@ -54,7 +54,7 @@ _NORMS = MappingProxyType(
         "ortho": _aerie.EG_FFT_NORM_ORTHO,
     }
 )
-#: The DLPack type codes the runtime runs, as the words the sidecar spells a dtype with.
+#: The DLPack type codes the runtime runs, as the words the description spells a dtype with.
 #: The DLPack device type of pinned host memory (the page-locked memory a device copies to and from inside a recording).
 _PINNED_HOST = 3
 
@@ -62,10 +62,10 @@ _KIND_WORDS = MappingProxyType({0: "int", 1: "uint", 2: "float"})
 
 
 class Collective:
-    """One whole-plane node: what it is called, the door of the memory it runs in, the arrays it touches and the door call that
+    """One whole-plane node: what it is called, the runtime of the memory it runs in, the arrays it touches and the runtime call that
     runs it over their planes.
 
-    ``arrays`` are the operands in the order ``run`` takes their planes. ``plan`` is the door's plan handle for a transform or
+    ``arrays`` are the operands in the order ``run`` takes their planes. ``plan`` is the runtime's plan handle for a transform or
     a matrix product (``None`` for the others), freed with the node. ``kind`` is the operation (``"reduce"``, ``"scan"``,
     ``"reorder"``, ``"copy"``, ``"matmul"``, ``"fft"``, ``"compact"``, ``"sort"``) and ``op`` its fold where it has one;
     ``redo(arrays)`` calls the same operation over other ``arrays`` of the same roles (the derivative of a program calls it
@@ -85,19 +85,19 @@ class Collective:
         redo: Callable | None = None,
         exclusive: bool = False,
     ) -> None:
-        """Make the node ``label`` over ``arrays`` held by ``door``; ``run(door, planes)`` calls the door with ``plan``, the library's handle of the operation (``None`` for one that has
+        """Make the node ``label`` over ``arrays`` held by ``door``; ``run(door, planes)`` calls the runtime with ``plan``, the library's handle of the operation (``None`` for one that has
         none), which frees itself with this node."""
         self.label, self.arrays, self.run, self.plan = label, arrays, run, plan
         self.kind, self.op, self.redo, self.exclusive = kind, op, redo, exclusive
-        self.door = door
+        self._door = door
 
     def record(self, door: Any, store: Any) -> None:
         """Record the node into the open recording of ``door`` over the planes the graph's ``store`` holds for its arrays."""
-        through_door(self.run, door, [store.plane(array) for array in self.arrays])
+        _through_door(self.run, door, [store.plane(array) for array in self.arrays])
 
 
 def _door_of(array: Any, label: str) -> Any:
-    """The door of the memory ``array`` lives in."""
+    """The runtime of the memory ``array`` lives in."""
     device = _place.device_of(array)
     if device is None:
         raise HawkError(
@@ -111,18 +111,18 @@ def _call(node: Collective) -> None:
     recorder = graph_builder.current()
     if recorder is not None:
         graph = recorder._graph()
-        graph._store_over(node.door)
+        graph._store_over(node._door)
         graph._append(node)
         return
-    door = node.door
-    planes = [through_door(_place.wrap, door, array) for array in node.arrays]
+    door = node._door
+    planes = [_through_door(_place.wrap, door, array) for array in node.arrays]
     streams.apply(door)
-    through_door(node.run, door, planes)
-    through_door(door.sync)
+    _through_door(node.run, door, planes)
+    _through_door(door.sync)
 
 
 def _word(dtype: tuple) -> str:
-    """The sidecar word of the DLPack ``(code, bits, samples)`` dtype."""
+    """The description word of the DLPack ``(code, bits, samples)`` dtype."""
     code, bits = dtype[0], dtype[1]
     return "bool" if code == 6 else f"{_KIND_WORDS[code]}{bits}"
 
@@ -133,12 +133,12 @@ def _made(like: Any, shape: tuple, dtype: tuple) -> Any:
 
 
 def _layout(door: Any, array: Any) -> dict:
-    """The door's reading of ``array``: ``shape``, ``dtype`` and ``device``."""
+    """The runtime's reading of ``array``: ``shape``, ``dtype`` and ``device``."""
     return _place.layout(door, array)
 
 
 def _result(out: Any, like: Any, shape: tuple, dtype: tuple) -> Any:
-    """``out`` as the caller gave it, else the array the door makes beside ``like``."""
+    """``out`` as the caller gave it, else the array the runtime makes beside ``like``."""
     return out if out is not None else _made(like, shape, dtype)
 
 
@@ -333,7 +333,7 @@ def reorder(planes: Any, order: Any) -> None:
 def copy(src: Any, dst: Any) -> Any:
     """Copy the plane ``src`` into the plane ``dst`` (the same shape and dtype, in any memory); returns ``dst``.
 
-    Between host and device memory the copy runs on the device's door. Inside a graph it is one copy node, and the host side
+    Between host and device memory the copy runs on the device's runtime. Inside a graph it is one copy node, and the host side
     must be pinned memory (:func:`hawk.pinned`): a pageable host array is refused by name.
     """
     here, there = _place.device_of(src), _place.device_of(dst)
@@ -387,7 +387,7 @@ def matmul(
         _aerie.EG_GEMM_TRANS_B if transpose_b else 0
     )
     flags |= _aerie.EG_GEMM_ACCUMULATE if accumulate else 0
-    plan = through_door(
+    plan = _through_door(
         door.gemm_new,
         la["shape"],
         lb["shape"],
@@ -460,7 +460,7 @@ def _transform(
         real_side = (*data[:halved], 2 * (data[halved] - 1), *data[halved + 1 :])
         made = real_side
     result = _result(out, p, made, dtype)
-    plan = through_door(
+    plan = _through_door(
         door.fft_new,
         kind,
         _NORMS[norm],

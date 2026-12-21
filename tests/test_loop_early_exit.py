@@ -36,8 +36,6 @@ from conftest import sidecar_of
 import hawk
 import hawk.math as m
 from hawk import Kernel, Mutable, Param, Scalar, Terminated, Vector
-from hawk import runtime as rt
-from hawk.artifact import build_bundle
 from hawk.diff import jvp, vjp
 from hawk.ext import Guard, Kind
 from hawk import _ir
@@ -361,16 +359,16 @@ def bundles(tmp_path_factory, cache_dir):
                _derived(gated_sum, vjp, "gated_sum_vjp"),
                _derived(middle, vjp, "middle_vjp"),
                _derived(middle, jvp, "middle_jvp"), _derived(head, jvp, "head_jvp")]
-    out = {"main": build_bundle(kernels, root / "main", targets=("cuda", "host"),
+    out = {"main": hawk.build(kernels, root / "main", targets=("cuda", "host"),
                                 cache_dir=cache_dir)}
-    out["map"] = build_bundle([trajectory], root / "map", targets=("host",),
+    out["map"] = hawk.build([trajectory], root / "map", targets=("host",),
                               cache_dir=cache_dir, kind=MAP)
     return out
 
 
 def _host(bundle, name, **kw):
-    art = rt.load(bundle.directory, name, sidecar_of(bundle, name))
-    rt.run(art, **kw)
+    art = hawk.load(bundle.directory, name, sidecar_of(bundle, name))
+    hawk.run(art, **kw)
 
 
 def _device(bundle, name, outs, **kw):

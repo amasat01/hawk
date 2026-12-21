@@ -41,7 +41,7 @@ def _host_cells(kernel, given, directory, cache_dir):
     cells = {name: np.zeros(1) for _, name in host.arg_spec if name in ("total", "high")}
     bound = O.planes(host, N, {**given, **cells})
     bound.pop("total_comp", None)  # the runtime makes the compensation plane itself
-    hawk.runtime.run(host, base=0, count=N, n_samples=N, **bound)
+    hawk.run(host, base=0, count=N, n_samples=N, **bound)
     return {name: bound[name][0] for name in cells}
 
 

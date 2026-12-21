@@ -15,7 +15,7 @@ import pytest
 
 import hawk
 from hawk import HawkError, Mutable, Scalar, backends, kernel
-from hawk.artifact import build, build_bundle
+from hawk.artifact import build_one
 
 HOST = ("host",)
 N = 8
@@ -41,8 +41,8 @@ def run_loaded(folder, name: str) -> np.ndarray:
 def test_a_second_kernel_built_into_one_work_folder_leaves_both_loadable_by_name(
     tmp_path, cache_dir
 ):
-    first = build(doubled, tmp_path, targets=HOST, cache_dir=cache_dir)
-    second = build(shifted, tmp_path, targets=HOST, cache_dir=cache_dir)
+    first = build_one(doubled, tmp_path, targets=HOST, cache_dir=cache_dir)
+    second = build_one(shifted, tmp_path, targets=HOST, cache_dir=cache_dir)
     x = np.arange(N, dtype=np.float64)
     np.testing.assert_array_equal(run_loaded(tmp_path, "doubled"), 2.0 * x)
     np.testing.assert_array_equal(run_loaded(tmp_path, "shifted"), x + 3.0)
@@ -54,8 +54,12 @@ def test_a_second_kernel_built_into_one_work_folder_leaves_both_loadable_by_name
 def test_a_kernel_rebuilt_under_its_name_with_a_changed_body_loads_the_new_body(
     tmp_path, cache_dir
 ):
-    older = build(doubled, tmp_path, name="scaled", targets=HOST, cache_dir=cache_dir)
-    newer = build(shifted, tmp_path, name="scaled", targets=HOST, cache_dir=cache_dir)
+    older = build_one(
+        doubled, tmp_path, name="scaled", targets=HOST, cache_dir=cache_dir
+    )
+    newer = build_one(
+        shifted, tmp_path, name="scaled", targets=HOST, cache_dir=cache_dir
+    )
     x = np.arange(N, dtype=np.float64)
     np.testing.assert_array_equal(run_loaded(tmp_path, "scaled"), x + 3.0)
     # the older build stays, read at its own place
@@ -66,8 +70,8 @@ def test_a_kernel_rebuilt_under_its_name_with_a_changed_body_loads_the_new_body(
 def test_a_repeat_build_into_a_work_folder_makes_no_lower_build_or_link_call(
     tmp_path, cache_dir, monkeypatch
 ):
-    first = build(doubled, tmp_path, targets=HOST, cache_dir=cache_dir)
-    build(shifted, tmp_path, targets=HOST, cache_dir=cache_dir)
+    first = build_one(doubled, tmp_path, targets=HOST, cache_dir=cache_dir)
+    build_one(shifted, tmp_path, targets=HOST, cache_dir=cache_dir)
 
     def refused(self, *args, **kwargs):
         raise AssertionError(
@@ -76,7 +80,7 @@ def test_a_repeat_build_into_a_work_folder_makes_no_lower_build_or_link_call(
 
     for call in ("lower", "merge", "build", "link", "publish"):
         monkeypatch.setattr(backends.Backend, call, refused)
-    again = build(doubled, tmp_path, targets=HOST, cache_dir=cache_dir)
+    again = build_one(doubled, tmp_path, targets=HOST, cache_dir=cache_dir)
     assert (again.place, again.library) == (first.place, first.library)
 
 
@@ -102,7 +106,7 @@ def test_a_build_states_whether_the_store_answered_it_and_a_repeat_runs_no_compi
 ):
     """The reference is what the call did: a kernel this store never held is compiled, its repeat is not."""
     cache = str(tmp_path / "store")
-    first = build_bundle(
+    first = hawk.build(
         [offset_scaled], tmp_path / "out", targets=HOST, cache_dir=cache
     )
     assert first.hit is False and first.artifacts[0].hit is False
@@ -119,7 +123,7 @@ def test_a_build_states_whether_the_store_answered_it_and_a_repeat_runs_no_compi
         )
 
     monkeypatch.setattr(backends.Backend, "build", compiled)
-    again = build_bundle(
+    again = hawk.build(
         [offset_scaled], tmp_path / "out", targets=HOST, cache_dir=cache
     )
     assert again.hit is True and again.artifacts[0].hit is True
@@ -131,7 +135,7 @@ def test_a_build_states_whether_the_store_answered_it_and_a_repeat_runs_no_compi
 def test_the_entries_of_an_artifact_and_the_entry_record_are_refused_naming_where_their_facts_are(
     tmp_path, cache_dir
 ):
-    built = build(doubled, tmp_path, targets=HOST, cache_dir=cache_dir)
+    built = build_one(doubled, tmp_path, targets=HOST, cache_dir=cache_dir)
     with pytest.raises(
         HawkError,
         match=r"Artifact\.entries is gone: .*Artifact\.hit.*Artifact\.seconds.*Artifact\.complaint",
@@ -150,7 +154,7 @@ def test_the_entries_of_an_artifact_and_the_entry_record_are_refused_naming_wher
 def test_a_compiler_warning_comes_back_as_the_complaint_of_its_target(tmp_path):
     """Redefining the builtin macro ``__DATE__`` is a warning every C++ compiler gives, so the compile of any kernel
     complains, deterministically, naming the macro."""
-    built = build(
+    built = build_one(
         doubled,
         tmp_path,
         targets=HOST,

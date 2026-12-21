@@ -29,9 +29,9 @@ from test_plan_verbs import _counting_compiler
 import hawk
 import hawk.diff
 import hawk.math
-from hawk import HawkError, Kernel, Mutable, Param, Scalar, Vector, kernel, runtime
+from hawk import HawkError, Kernel, Mutable, Param, Scalar, Vector, kernel
 from hawk._place import as_target
-from hawk.artifact import build, build_bundle
+from hawk.artifact import build_one
 
 SIZES = (1, 31, 33, 1000, 65536)
 RUN = 4096
@@ -98,10 +98,10 @@ def plain(x: Scalar, t: Mutable[Scalar]):
 
 
 def _bundle(kernels, tmp, mode, cache_dir):
-    return build_bundle(
+    return hawk.build(
         kernels,
         tmp,
-        mode=mode,
+        precision=mode,
         targets=("host",),
         cache_dir=cache_dir,
         options={"host.profile": "native"},
@@ -145,13 +145,13 @@ def test_two_stages_through_hawk_run_match_numpy(built, n):
     bundles, mode = built
     x = _x(n, mode)
     z = np.full(n, np.nan, dtype=mode)
-    runtime.run(runtime.load(bundles["share"].directory, "share"), x=x, z=z)
+    hawk.run(hawk.load(bundles["share"].directory, "share"), x=x, z=z)
     want = x.astype(np.float64) / x.astype(np.float64).sum()
     np.testing.assert_allclose(z, want, rtol=_tol(mode), atol=0)
 
 
 def _planned_stages(bundle, name, **inputs):
-    """The stages of ``name`` run by a team plan: the host threads share each stage, where ``runtime.run`` runs it serially. A
+    """The stages of ``name`` run by a team plan: the host threads share each stage, where ``hawk.run`` runs it serially. A
     kernel that reads a value reduced over every sample runs over the whole range, so the plan cannot be cut into partitions."""
     hawk.plan(hawk.load(bundle.directory, name)).bind(**inputs).launch()
 
@@ -181,7 +181,7 @@ def test_two_stages_through_hawk_run_are_bitwise_the_planned_stages_and_the_roun
     bundles, mode = built
     x = _x(n, mode)
     z = np.full(n, np.nan, dtype=mode)
-    runtime.run(runtime.load(bundles["share"].directory, "share"), x=x, z=z)
+    hawk.run(hawk.load(bundles["share"].directory, "share"), x=x, z=z)
     planned = np.full(n, np.nan, dtype=mode)
     _planned_stages(bundles["share"], "share", x=x, z=planned)
     assert z.tobytes() == planned.tobytes()
@@ -199,7 +199,7 @@ def test_a_stored_and_read_vector_sum_reuses_its_cell(tmp_path, cache_dir, n):
     assert set(side["cells"]) == {"tot"}
     x = _x(n, "float64")
     tot, z = np.zeros(3), np.full((3, n), np.nan)
-    runtime.run(runtime.load(bundle.directory, "stored_vec"), x=x, tot=tot, z=z)
+    hawk.run(hawk.load(bundle.directory, "stored_vec"), x=x, tot=tot, z=z)
     v = np.stack([x, x * x, 2.0 * x])
     np.testing.assert_allclose(tot, v.sum(axis=1), rtol=1e-12, atol=0)
     np.testing.assert_allclose(z, v / v.sum(axis=1, keepdims=True), rtol=1e-12, atol=0)
@@ -212,7 +212,7 @@ def test_a_stored_and_read_vector_sum_is_bitwise_the_team_run_and_the_rounded_va
     bundle = _bundle([stored_vec], tmp_path, "float64", cache_dir)
     x = _x(n, "float64")
     tot, z = np.zeros(3), np.full((3, n), np.nan)
-    runtime.run(runtime.load(bundle.directory, "stored_vec"), x=x, tot=tot, z=z)
+    hawk.run(hawk.load(bundle.directory, "stored_vec"), x=x, tot=tot, z=z)
     team_tot = np.zeros(3)
     team_z = hawk.deploy(stored_vec, cache_dir=cache_dir).run(x=x, tot=team_tot)
     assert (
@@ -242,8 +242,8 @@ def test_a_three_cut_chain_is_three_stages_and_matches_numpy(built, n):
     x = _x(n, mode)
     mu, t = np.zeros(1, dtype=mode), np.zeros(1, dtype=mode)
     z = np.full(n, np.nan, dtype=mode)
-    runtime.run(
-        runtime.load(bundles["standard"].directory, "standard"), x=x, mu=mu, z=z, t=t
+    hawk.run(
+        hawk.load(bundles["standard"].directory, "standard"), x=x, mu=mu, z=z, t=t
     )
     xd = x.astype(np.float64)
     tol = 1e-10 if mode == "float64" else 1e-3
@@ -257,7 +257,7 @@ def test_a_vector_reduction_is_read_back_column_by_column(built):
     n = 1000
     x = _x(n, mode)
     z = np.full((3, n), np.nan, dtype=mode)
-    runtime.run(runtime.load(bundles["centred"].directory, "centred"), x=x, z=z)
+    hawk.run(hawk.load(bundles["centred"].directory, "centred"), x=x, z=z)
     v = np.stack([x, x * x, 2.0 * x]).astype(np.float64)
     np.testing.assert_allclose(
         z, v - v.mean(axis=1, keepdims=True), rtol=1e-3, atol=_tol(mode) * 10
@@ -275,21 +275,21 @@ def test_a_store_waits_for_the_last_stage_reading_the_planes_earlier_value(
     ]
     y0 = _x(100, "float64")
     y, z = y0.copy(), np.zeros(100)
-    runtime.run(runtime.load(bundle.directory, "rescale"), y=y, z=z)
+    hawk.run(hawk.load(bundle.directory, "rescale"), y=y, z=z)
     np.testing.assert_allclose(z, y0 / y0.sum(), rtol=1e-12)
     np.testing.assert_array_equal(y, 2.0 * y0)
 
 
 def test_a_split_kernel_runs_every_sample(built):
     bundles, mode = built
-    kernel_ = runtime.load(bundles["share"].directory, "share")
+    kernel_ = hawk.load(bundles["share"].directory, "share")
     with pytest.raises(HawkError, match="every sample"):
-        runtime.run(kernel_, x=_x(64, mode), z=np.zeros(64, dtype=mode), count=32)
+        hawk.run(kernel_, x=_x(64, mode), z=np.zeros(64, dtype=mode), count=32)
 
 
-def test_build_names_build_bundle_for_a_split_kernel(tmp_path, cache_dir):
-    with pytest.raises(HawkError, match="build_bundle"):
-        build(share, tmp_path, targets=("host",), cache_dir=cache_dir)
+def test_the_one_kernel_build_of_a_split_kernel_names_hawk_build(tmp_path, cache_dir):
+    with pytest.raises(HawkError, match=r"hawk\.build\(\[kernel\]"):
+        build_one(share, tmp_path, targets=("host",), cache_dir=cache_dir)
 
 
 def test_a_cut_inside_a_for_is_still_refused():
@@ -336,7 +336,7 @@ def test_a_cut_read_inside_a_for_runs_and_matches_numpy(tmp_path, cache_dir, mod
     for looped in (with_index, alone):
         bundle = _bundle([looped], tmp_path / looped.name, mode, cache_dir)
         z = np.full(x.size, np.nan, dtype=mode)
-        runtime.run(runtime.load(bundle.directory, looped.name), x=x, z=z)
+        hawk.run(hawk.load(bundle.directory, looped.name), x=x, z=z)
         assert_within(z, want, bound)
 
 
@@ -370,12 +370,12 @@ def test_the_vjp_is_split_and_matches_central_differences(
 
     def loss(kv):
         z = np.zeros(n)
-        runtime.run(runtime.load(fwd.directory, "wave"), x=x, k=kv, z=z)
+        hawk.run(hawk.load(fwd.directory, "wave"), x=x, k=kv, z=z)
         return float(w @ z)
 
     bar_k = np.zeros(1) if promoted else np.zeros(n)
-    runtime.run(
-        runtime.load(bundle.directory, grad.name),
+    hawk.run(
+        hawk.load(bundle.directory, grad.name),
         x=x,
         bar_z=w,
         bar_x=np.zeros(n),
@@ -483,7 +483,7 @@ def test_a_keyed_compensated_sum_in_a_split_kernel_is_folded(tmp_path, cache_dir
     x = (rng.uniform(-1, 1, n) * np.exp(rng.uniform(0, 8, n))).astype(mode)
     acc = np.zeros(n // RUN, dtype=mode)
     z = np.zeros(n, dtype=mode)
-    runtime.run(runtime.load(bundle.directory, "split_keyed"), x=x, z=z, acc=acc)
+    hawk.run(hawk.load(bundle.directory, "split_keyed"), x=x, z=z, acc=acc)
     terms = x.astype(np.float64).reshape(-1, RUN)
     want = np.array([math.fsum(t) for t in terms])
     err = np.abs(acc.astype(np.float64) - want)

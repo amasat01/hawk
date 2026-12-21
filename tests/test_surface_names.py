@@ -55,11 +55,8 @@ def test_math_is_listed_among_the_names_of_hawk():
 @pytest.mark.parametrize(
     "alias, target",
     [
-        ("where", "select"),
         ("max", "maximum"),
         ("min", "minimum"),
-        ("abs", "absolute"),
-        ("pow", "power"),
     ],
 )
 def test_each_math_alias_is_its_target(alias, target):
@@ -118,6 +115,10 @@ def _ext_name(name: str):
     return lambda: getattr(hawk.ext, name)
 
 
+def _math_name(name: str):
+    return lambda: getattr(hm, name)
+
+
 #: form -> (what triggers it, the names its sentence is filled with)
 TRIGGERS = {
     "Accum": (_accum, {}),
@@ -152,6 +153,40 @@ TRIGGERS = {
     "ext.SinkPolicy": (_ext_name("SinkPolicy"), {}),
     "ext.sink_policy": (_ext_name("sink_policy"), {}),
     "ext.SINK_POLICIES": (_ext_name("SINK_POLICIES"), {}),
+    "ext.listed_lanes": (_ext_name("listed_lanes"), {}),
+    "ext.check_lane_set": (_ext_name("check_lane_set"), {}),
+    "Record": (lambda: hawk.Record, {}),
+    "banded_pack": (lambda: hawk.banded_pack, {}),
+    "banded_unpack": (lambda: hawk.banded_unpack, {}),
+    "precision banded": (lambda: hawk.deploy([], precision="banded"), {"who": "hawk.deploy"}),
+    "backends.place": (lambda: importlib.import_module("hawk.backends").place, {}),
+    "runtime.through_door": (lambda: importlib.import_module("hawk.runtime").through_door, {}),
+    "streams.door_in_scope": (lambda: importlib.import_module("hawk.streams").door_in_scope, {}),
+    "hawk.artifact.build": (lambda: importlib.import_module("hawk.artifact").build, {}),
+    "build setting keyword": (
+        lambda: hawk.build([], wide_form="thread"),
+        {"key": "wide_form"},
+    ),
+    "reverse contract word": (
+        lambda: importlib.import_module("hawk.runner").check_reverse_options(False, "auto", "hawk.reverse"),
+        {"who": "hawk.reverse", "word": "auto"},
+    ),
+    "math.select": (_math_name("select"), {}),
+    "math.vsum": (_math_name("vsum"), {}),
+    "math.land": (_math_name("land"), {}),
+    "math.lor": (_math_name("lor"), {}),
+    "math.lnot": (_math_name("lnot"), {}),
+    "math.arg": (_math_name("arg"), {}),
+    "math.real": (_math_name("real"), {}),
+    "math.lu": (_math_name("lu"), {}),
+    "math.absolute": (_math_name("absolute"), {}),
+    "math.power": (_math_name("power"), {}),
+    "empty": (lambda: hawk.empty, {}),
+    "BufferRequirementError": (lambda: hawk.BufferRequirementError, {}),
+    "hawk.artifact.build_bundle": (lambda: importlib.import_module("hawk.artifact").build_bundle, {}),
+    "build record window": (lambda: hawk.build([], record=16), {"who": "hawk.build", "window": 16}),
+    "backends.reset_store": (lambda: importlib.import_module("hawk.backends").reset_store, {}),
+    "graph_builder.make_builder": (lambda: importlib.import_module("hawk.graph_builder").make_builder, {}),
 }
 
 
@@ -169,6 +204,28 @@ def test_a_retired_form_is_refused_with_the_words_of_its_row(form):
     if form == "all_samples store":
         words = words.split(": ", 1)[1]
     assert words in str(got.value)
+
+
+#: each retired hawk.math name and the spelling its sentence names.
+MATH_REPLACEMENTS = {
+    "select": "where",
+    "vsum": "sum",
+    "land": "logical_and",
+    "lor": "logical_or",
+    "lnot": "logical_not",
+    "arg": "angle",
+    "real": "floating",
+    "lu": "lu_factor",
+    "absolute": "abs",
+    "power": "pow",
+}
+
+
+@pytest.mark.parametrize("old, new", sorted(MATH_REPLACEMENTS.items()))
+def test_a_retired_math_name_is_not_exported_and_its_sentence_names_the_new_spelling(old, new):
+    assert old not in hm.__all__ and new in dir(hm)
+    assert f"hawk.math.{new}" in retired_table().RETIRED[f"math.{old}"]
+    assert set(MATH_REPLACEMENTS) == set(retired_table().RETIRED_MATH_NAMES)
 
 
 def test_the_store_refusal_names_the_line_of_the_store():
@@ -199,6 +256,9 @@ PINNED_MOVED = {
     "reduce policy=": 'choose how a sum is added with contract=: "compensated" for the old "compensated" and "auto", "fixed" for the old "ordered"',
     "reduce comp=": 'there is no companion plane; contract="compensated" (the default) keeps the partial error inside the reduction',
     "reverse returns=": "gradients are NumPy arrays on the host: convert one with hawk.to_numpy(gradient)",
+    "reverse policy=": 'choose how the sums over samples of a gradient are added with contract=: "compensated" for the old '
+    '"compensated" and "auto"; the library adds them in one compensated order, so the old "ordered" has none',
+    "precision keyword": "the precision is precision=: 'float64', 'float32' (or any NumPy spelling of them) or 'emulated'",
     "graph target options": "a graph runs where its arrays live: place them with hawk.asarray(device=), or choose targets and dispatch per kernel "
     "with hawk.deploy(targets=, dispatch=)",
 }
@@ -214,7 +274,9 @@ def _moved_refusals() -> dict:
         ),
         "reduce comp=": str(raised(lambda: collectives.reduce(None, "sum", comp="x"))),
         "reverse returns=": str(raised(lambda: graph.reverse(None, {}, returns=True))),
+        "reverse policy=": str(raised(lambda: graph.reverse(None, {}, policy="auto"))),
         "graph target options": str(raised(lambda: hawk.Graph().build(device=0))),
+        "precision keyword": str(raised(lambda: hawk.deploy([], scalar_type="float32"))),
     }
 
 
@@ -282,11 +344,7 @@ def test_unary_plus_traces_to_the_value_itself():
 
 
 def test_the_where_spelling_keeps_the_note_on_integer_branches():
-    assert "integer" in hm.select.__doc__ and "refused" in hm.select.__doc__
-
-
-def test_empty_is_zeros():
-    assert hawk.empty is hawk.zeros
+    assert "integer" in hm.where.__doc__ and "refused" in hm.where.__doc__
 
 
 # The sentences of the forms the table has always held, as they have always read: a changed word is a changed refusal.

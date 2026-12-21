@@ -1,7 +1,7 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-"""A ``Record`` is a name for a group of planes of one extent: no storage and no node of its own.
+"""A ``Fields`` is a name for a group of planes of one extent: no storage and no node of its own.
 
 A kernel over a record equals, by canonical digest, the same kernel written with the separate planes under the
 expanded names; values are compared with NumPy, which is independent of the code under test.
@@ -18,12 +18,11 @@ from conftest import sidecar_of
 
 import hawk
 import hawk.math as hm
-from hawk import HawkError, _ir, Mutable, Record, Scalar, Vector, runtime
-from hawk.artifact import build_bundle
+from hawk import HawkError, _ir, Mutable, Fields, Scalar, Vector
 
 N = 12
 RNG = np.random.default_rng(20261122)
-Particle = Record(pos=Vector[3], mass=Scalar)
+Particle = Fields(pos=Vector[3], mass=Scalar)
 
 
 def _over_a_record():
@@ -88,10 +87,10 @@ def test_the_record_kernel_equals_numpy_by_the_python_evaluation():
 
 
 def _bundle(tmp_path, cache_dir):
-    return build_bundle(
+    return hawk.build(
         [_over_a_record()],
         tmp_path,
-        mode="float64",
+        precision="float64",
         targets=("host",),
         cache_dir=cache_dir,
         options={"host.profile": "native"},
@@ -107,7 +106,7 @@ def test_a_call_binds_the_expanded_names_a_mapping_or_an_object_alike_on_the_hos
     tmp_path, cache_dir
 ):
     bundle = _bundle(tmp_path, cache_dir)
-    kernel = runtime.load(bundle.directory, "energy")
+    kernel = hawk.load(bundle.directory, "energy")
     d = _data()
     pos, mass = d.pop("p_pos"), d.pop("p_mass")
     results = []
@@ -117,7 +116,7 @@ def test_a_call_binds_the_expanded_names_a_mapping_or_an_object_alike_on_the_hos
         {"p": SimpleNamespace(pos=pos, mass=mass)},
     ):
         y = np.zeros(N)
-        runtime.run(kernel, **form, **d, y=y)
+        hawk.run(kernel, **form, **d, y=y)
         results.append(y)
     want = _oracle({"p_pos": pos, "p_mass": mass, **d})
     for y in results:
@@ -127,18 +126,18 @@ def test_a_call_binds_the_expanded_names_a_mapping_or_an_object_alike_on_the_hos
 def test_a_record_value_missing_a_field_or_clashing_with_an_expanded_name_is_refused(
     tmp_path, cache_dir
 ):
-    kernel = runtime.load(_bundle(tmp_path, cache_dir).directory, "energy")
+    kernel = hawk.load(_bundle(tmp_path, cache_dir).directory, "energy")
     d = _data()
     pos, mass = d.pop("p_pos"), d.pop("p_mass")
     with pytest.raises(
         HawkError,
         match=r"record 'p' declares the fields \['mass', 'pos'\]; the value lacks \['mass'\]",
     ):
-        runtime.run(kernel, p={"pos": pos}, **d, y=np.zeros(N))
+        hawk.run(kernel, p={"pos": pos}, **d, y=np.zeros(N))
     with pytest.raises(
         HawkError, match="given both by itself and as the field 'mass' of 'p'"
     ):
-        runtime.run(
+        hawk.run(
             kernel, p={"pos": pos, "mass": mass}, p_mass=mass, **d, y=np.zeros(N)
         )
 
@@ -156,9 +155,9 @@ def test_a_field_the_record_lacks_is_refused_naming_its_fields():
 
 def test_a_declaration_is_refused_when_empty_called_or_given_a_non_payload_field():
     with pytest.raises(HawkError, match="at least one field"):
-        Record()
+        Fields()
     with pytest.raises(HawkError, match="field 'pos' takes a payload type"):
-        Record(pos=3)
+        Fields(pos=3)
     with pytest.raises(HawkError, match="annotated, not called"):
         Particle()
 
@@ -180,10 +179,10 @@ def _reads_only_the_position():
 
 
 def _spread_bundle(tmp_path, cache_dir):
-    return build_bundle(
+    return hawk.build(
         [_reads_only_the_position()],
         tmp_path,
-        mode="float64",
+        precision="float64",
         targets=("host",),
         cache_dir=cache_dir,
         options={"host.profile": "native"},
@@ -193,18 +192,18 @@ def _spread_bundle(tmp_path, cache_dir):
 def test_a_whole_record_binds_to_a_kernel_that_reads_one_field_and_equals_numpy(
     tmp_path, cache_dir
 ):
-    kernel = runtime.load(_spread_bundle(tmp_path, cache_dir).directory, "spread")
+    kernel = hawk.load(_spread_bundle(tmp_path, cache_dir).directory, "spread")
     pos, mass = RNG.normal(size=(3, N)), RNG.uniform(0.5, 2, N)
     for whole in ({"pos": pos, "mass": mass}, SimpleNamespace(pos=pos, mass=mass)):
         y = np.zeros(N)
-        runtime.run(kernel, p=whole, y=y)
+        hawk.run(kernel, p=whole, y=y)
         np.testing.assert_allclose(y, np.linalg.norm(pos, axis=0), rtol=1e-13)
 
 
 def test_an_undeclared_field_is_refused_naming_the_record_and_the_field(
     tmp_path, cache_dir
 ):
-    kernel = runtime.load(_spread_bundle(tmp_path, cache_dir).directory, "spread")
+    kernel = hawk.load(_spread_bundle(tmp_path, cache_dir).directory, "spread")
     pos, mass = RNG.normal(size=(3, N)), RNG.uniform(0.5, 2, N)
     for whole in (
         {"pos": pos, "mass": mass, "charge": mass},
@@ -213,4 +212,4 @@ def test_an_undeclared_field_is_refused_naming_the_record_and_the_field(
         with pytest.raises(
             HawkError, match=r"record 'p' declares .*\['charge'\] are not fields"
         ):
-            runtime.run(kernel, p=whole, y=np.zeros(N))
+            hawk.run(kernel, p=whole, y=np.zeros(N))

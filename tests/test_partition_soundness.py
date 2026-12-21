@@ -185,7 +185,7 @@ def test_a_split_run_agrees_with_the_whole_run_as_the_class_promises(
     exactly that reason; every other permitted class is bit-gated."""
     bundle = built[bundle_name]
     sidecar = sidecar_of(bundle, kernel)
-    access, scalar_type = sidecar["exec_access"], sidecar["scalar_type"]
+    access, scalar_type = sidecar["exec_access"], sidecar["precision"]
     loaded = hawk.load(bundle.directory, kernel)
     if access == "cross_sample_write":
         # NOT a skip: a skipped row is pinned and certifies nothing. What the

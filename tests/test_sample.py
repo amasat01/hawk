@@ -23,7 +23,6 @@ from conftest import sidecar_of
 import hawk
 import hawk.diff
 from hawk import HawkError, Kernel, Mutable, Scalar, Table, Vector, kernel
-from hawk.artifact import build_bundle
 
 TARGETS = ["host", pytest.param("cuda", marks=pytest.mark.gpu)]
 FILTERS = ("nearest", "linear")
@@ -107,7 +106,7 @@ def _table(dimension, seed=3):
 def _built(dimension, filter_, edge, directory, cache_dir):
     """The bundle of the sampler kernel, for the device as well as the host (a row that needs the device is skipped
     without one)."""
-    return build_bundle(
+    return hawk.build(
         [_sampler(dimension, filter_, edge)],
         directory,
         targets=("cuda", "host"),
@@ -120,9 +119,8 @@ def _launch(bundle, name, target, planes, out):
     """One launch of kernel ``name`` over the NumPy ``planes``; the plane ``out`` afterwards."""
     planes = {k: v.copy() if k == out else v for k, v in planes.items()}
     if target == "host":
-        from hawk import runtime as rt
 
-        rt.run(rt.load(bundle.directory, name, sidecar_of(bundle, name)), **planes)
+        hawk.run(hawk.load(bundle.directory, name, sidecar_of(bundle, name)), **planes)
         return planes[out]
     import cupy as cp
 
@@ -159,13 +157,12 @@ def vector_sampler(p: Table[Vector[3], "i":6], x: Scalar, y: Mutable[Vector[3]])
 
 def test_a_table_of_vectors_is_sampled_component_by_component(tmp_path, cache_dir):
     """Reference: ``np.interp`` of each component over the cell numbers (it holds the end elements beyond them)."""
-    from hawk import runtime as rt
 
-    bundle = build_bundle([vector_sampler], tmp_path, cache_dir=cache_dir, targets=("host",), options={"host.profile": "native"})
+    bundle = hawk.build([vector_sampler], tmp_path, cache_dir=cache_dir, targets=("host",), options={"host.profile": "native"})
     table = np.random.default_rng(4).uniform(-2, 2, (3, 6))
     x = np.array([-1.5, 0.0, 0.5, 2.25, 5.0, 7.5])
     y = np.zeros((3, len(x)))
-    rt.run(rt.load(bundle.directory, "vector_sampler"), p=table, x=x, y=y)
+    hawk.run(hawk.load(bundle.directory, "vector_sampler"), p=table, x=x, y=y)
     want = np.array([np.interp(x, np.arange(6), component) for component in table])
     np.testing.assert_allclose(y, want, rtol=1e-12, atol=1e-12)
 
@@ -191,12 +188,12 @@ def _away_from_cells(dimension, seed=11):
 
 def _derivative_bundles(dimension, edge, tmp_path, cache_dir, filter_="linear"):
     primal = _sampler(dimension, filter_, edge)
-    built = build_bundle([primal], tmp_path / "p", cache_dir=cache_dir, targets=("host",), options={"host.profile": "native"})
+    built = hawk.build([primal], tmp_path / "p", cache_dir=cache_dir, targets=("host",), options={"host.profile": "native"})
     forward = Kernel("fwd", hawk.diff.jvp(primal, primal_unit=built.key))
     reverse = Kernel("rev", hawk.diff.vjp(primal, primal_unit=built.key))
     return {
-        "fwd": build_bundle([forward], tmp_path / "f", cache_dir=cache_dir, targets=("host",), options={"host.profile": "native"}),
-        "rev": build_bundle([reverse], tmp_path / "r", cache_dir=cache_dir, targets=("host",), options={"host.profile": "native"}),
+        "fwd": hawk.build([forward], tmp_path / "f", cache_dir=cache_dir, targets=("host",), options={"host.profile": "native"}),
+        "rev": hawk.build([reverse], tmp_path / "r", cache_dir=cache_dir, targets=("host",), options={"host.profile": "native"}),
     }
 
 
@@ -212,9 +209,8 @@ def test_the_forward_derivative_is_the_weighted_table_tangent_plus_the_slopes(
     dot_p, dot_x = rng.uniform(-1, 1, table.shape), rng.uniform(-1, 1, x.shape)
     planes = {"p": table, **{f"x{k}": x[k] for k in range(dimension)}, "dot_p": dot_p}
     planes |= {f"dot_x{k}": dot_x[k] for k in range(dimension)} | {"dot_y": np.zeros(N)}
-    from hawk import runtime as rt
 
-    rt.run(rt.load(bundles["fwd"].directory, "fwd"), **planes)
+    hawk.run(hawk.load(bundles["fwd"].directory, "fwd"), **planes)
     want = interpolate(dot_p, x, "linear", edge) + sum(
         _slope(table, x, k, "linear", edge) * dot_x[k] for k in range(dimension)
     )
@@ -233,9 +229,8 @@ def test_the_reverse_derivative_is_the_transpose_of_the_weights_and_the_slopes(
     bar_p, bar_x = np.zeros(table.shape), np.zeros(x.shape)
     planes = {"p": table, **{f"x{k}": x[k] for k in range(dimension)}, "bar_y": bar_y, "bar_p": bar_p}
     planes |= {f"bar_x{k}": bar_x[k] for k in range(dimension)}
-    from hawk import runtime as rt
 
-    rt.run(rt.load(bundles["rev"].directory, "rev"), **planes)
+    hawk.run(hawk.load(bundles["rev"].directory, "rev"), **planes)
     want_p = np.zeros(table.shape)
     for cell in np.ndindex(*table.shape):
         unit = np.zeros(table.shape)
@@ -253,20 +248,19 @@ def test_a_nearest_sample_has_no_derivative_in_its_coordinates_and_moves_with_th
     """``floor`` has a zero derivative: the forward kernel declares no plane for a coordinate's tangent (a launch that
     names one is refused), the reverse kernel's adjoint of a coordinate stays zero, and the table's derivatives are
     those of the element read."""
-    from hawk import runtime as rt
 
     bundles = _derivative_bundles(2, "clamp", tmp_path, cache_dir, filter_="nearest")
     table, x = _table(2), _away_from_cells(2)
     rng = np.random.default_rng(8)
     dot_p, bar_y = rng.uniform(-1, 1, table.shape), rng.uniform(-1, 1, N)
     forward = {"dot_p": dot_p, "x0": x[0], "x1": x[1], "dot_y": np.zeros(N)}
-    rt.run(rt.load(bundles["fwd"].directory, "fwd"), **forward)
+    hawk.run(hawk.load(bundles["fwd"].directory, "fwd"), **forward)
     np.testing.assert_allclose(forward["dot_y"], interpolate(dot_p, x, "nearest", "clamp"), atol=1e-13)
     with pytest.raises(HawkError, match="dot_x0"):
-        rt.run(rt.load(bundles["fwd"].directory, "fwd"), **forward, dot_x0=np.zeros(N))
+        hawk.run(hawk.load(bundles["fwd"].directory, "fwd"), **forward, dot_x0=np.zeros(N))
     reverse = {"x0": x[0], "x1": x[1], "bar_y": bar_y, "bar_p": np.zeros(table.shape)}
     reverse |= {"bar_x0": np.zeros(N), "bar_x1": np.zeros(N)}
-    rt.run(rt.load(bundles["rev"].directory, "rev"), **reverse)
+    hawk.run(hawk.load(bundles["rev"].directory, "rev"), **reverse)
     assert not reverse["bar_x0"].any() and not reverse["bar_x1"].any()
     want_p = np.zeros(table.shape)
     for cell in np.ndindex(*table.shape):

@@ -14,7 +14,6 @@ import pytest
 
 import hawk
 from hawk import backends, runtime
-from hawk.artifact import build_bundle
 
 
 def test_the_source_unit_of_a_staged_group_branch_names_the_other_branches_in_its_deps(monkeypatch):
@@ -43,7 +42,7 @@ def test_a_segmented_group_runs_without_the_scratch_plane_of_its_sweep(name, mod
     entry, real = W.CORPUS[name], np.float32 if mode == "float32" else np.float64
     n = 4096
     seg, units = W.segmented_units(entry.kernel)
-    bundle = build_bundle([seg], tmp_path, mode=mode, targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"})
+    bundle = hawk.build([seg], tmp_path, precision=mode, targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"})
     kernel = hawk.load(bundle.directory, units[0])
     assert not [plane for _, plane in kernel.bind_spec if plane.startswith("hwd")], "a member's scratch is no slot of the group"
     planes = entry.planes(np.random.default_rng(7), real, n, True)
@@ -58,7 +57,7 @@ def test_a_segmented_group_runs_without_the_scratch_plane_of_its_sweep(name, mod
 def test_deploy_with_a_segmented_dispatch_returns_the_plan_of_the_group(name, mode, cache_dir):
     entry, real = W.CORPUS[name], np.float32 if mode == "float32" else np.float64
     n = 4096
-    plan = hawk.deploy(entry.kernel, dispatch="segmented", targets=("host",), scalar_type=mode, cache_dir=cache_dir)
+    plan = hawk.deploy(entry.kernel, dispatch="segmented", targets=("host",), precision=mode, cache_dir=cache_dir)
     planes = entry.planes(np.random.default_rng(7), real, n, True)
     run = {k: np.ascontiguousarray(v) for k, v in planes.items()}
     run[entry.out] = np.zeros(entry.shape(n), real)

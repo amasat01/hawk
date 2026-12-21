@@ -16,7 +16,6 @@ import _oracle as O
 import numpy as np
 
 import hawk
-from hawk import runtime
 from hawk import Index, Int32, Mutable, Param, Scalar, Terminated
 from hawk.diff.tape import tape
 from hawk.embedded import export
@@ -52,7 +51,7 @@ def _host_run(twin, directory, cache_dir, given, steps, tape_on=1):
     bound = O.planes(kernel, N, {**given, "terminated": np.zeros(N, bool), "finished_count": np.zeros(1, np.uint32),
                                   "dt": DT, "tape_on": tape_on})
     for _ in range(steps):
-        runtime.run(kernel, base=0, count=N, n_samples=N, **bound)
+        hawk.run(kernel, base=0, count=N, n_samples=N, **bound)
     return bound
 
 

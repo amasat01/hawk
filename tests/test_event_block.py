@@ -79,7 +79,7 @@ def restitution(v: Mutable[Scalar], e: Param):
 
 @hawk.kernel
 def two_ways(h: Scalar, terminated: Terminated):
-    terminated = m.lor(h <= 0.0, h >= 5.0)
+    terminated = m.logical_or(h <= 0.0, h >= 5.0)
 
 
 @hawk.kernel

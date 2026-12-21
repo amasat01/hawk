@@ -146,7 +146,7 @@ def _dtypes_of_index(extent, width=None):
 
     @kernel(index_width=width)
     def at(x: Scalar, y: Mutable[Scalar]):
-        y = hawk.math.real(hawk.math.index(x, extent))
+        y = hawk.math.floating(hawk.math.index(x, extent))
 
     return {_ir.type_of(n).dtype for n in _nodes(at)}
 
@@ -170,7 +170,7 @@ def test_the_pair_of_a_64_bit_kernel_is_computed_in_64_bits():
     @kernel(index_width=64)
     def pairs(lane: Grid["pair"], s: Mutable[Scalar]):  # noqa: F821
         i, j = hawk.math.pair_index()
-        s = hawk.math.real(i) + hawk.math.real(j)
+        s = hawk.math.floating(i) + hawk.math.floating(j)
 
     dtypes = {_ir.type_of(n).dtype for n in _nodes(pairs)}
     assert "i64" in dtypes and "i32" not in dtypes

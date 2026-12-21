@@ -82,7 +82,7 @@ _INDEX64 = PayloadType((), "i64")
 #: The 32-bit integer plane payloads: stored at 4 bytes (``np.int32`` /
 #: ``np.uint32``), wrapping ``+ - *``, Python's ``//``/``%`` sign rules, the
 #: bitwise operators and shifts; mixed with a float only through
-#: ``hawk.math.real``/``int32``/``uint32``; never differentiated.
+#: ``hawk.math.floating``/``int32``/``uint32``; never differentiated.
 Int32 = PayloadType((), "int32")
 UInt32 = PayloadType((), "uint32")
 Quat = PayloadType((4,), "f64", "quaternion")
@@ -116,7 +116,7 @@ class Matrix:
 
 
 class RecordView:
-    """What a kernel body sees for a ``Record`` parameter: ``rec.pos`` is the plane ``<parameter>_pos``."""
+    """What a kernel body sees for a ``Fields`` parameter: ``rec.pos`` is the plane ``<parameter>_pos``."""
 
     __slots__ = ("_name", "_fields")
 
@@ -141,15 +141,15 @@ class RecordView:
         )
 
 
-class Record:
-    """``Record(pos=Vector[3], mass=Scalar)`` — a NAME for a group of per-sample planes of one extent.
+class Fields:
+    """``Fields(pos=Vector[3], mass=Scalar)`` — a NAME for a group of per-sample planes of one extent.
 
     A kernel parameter annotated with a record expands to one plane per field, named
     ``<parameter>_<field>``, and the body reads ``rec.pos``. The record has no storage and no node of
     its own: the kernel equals the same kernel written with the separate planes. A call binds one array
     per expanded name, or the parameter's own name given a mapping or an object with exactly the fields
     the kernel reads.
-    The sidecar lists the grouping under ``records`` for a tool that shows it.
+    The description lists the grouping under ``records`` for a tool that shows it.
     """
 
     __slots__ = ("fields",)
@@ -158,22 +158,22 @@ class Record:
         """Declare the fields, each a payload type (``Scalar``, ``Vector[W]``, ``Index``, ...)."""
         if not fields:
             raise HawkError(
-                "Record(...) needs at least one field, e.g. Record(pos=Vector[3], mass=Scalar)"
+                "Fields(...) needs at least one field, e.g. Fields(pos=Vector[3], mass=Scalar)"
             )
         for field, ttype in fields.items():
             if field.startswith("_") or keyword.iskeyword(field):
                 raise HawkError(
-                    f"Record(...): {field!r} cannot be a field name; it starts with an underscore or is reserved"
+                    f"Fields(...): {field!r} cannot be a field name; it starts with an underscore or is reserved"
                 )
             if not isinstance(ttype, _ir.TensorType):
                 raise HawkError(
-                    f"Record(...): field {field!r} takes a payload type (Scalar, Vector[W], ...), got {ttype!r}"
+                    f"Fields(...): field {field!r} takes a payload type (Scalar, Vector[W], ...), got {ttype!r}"
                 )
         self.fields = tuple(fields.items())
 
     def __call__(self, *args: object, **kwargs: object) -> object:
         """Refuse a call: a declaration is only annotated (``typing.Annotated`` wants a callable before Python 3.11)."""
-        raise HawkError("a Record DECLARATION is annotated, not called")
+        raise HawkError("a Fields DECLARATION is annotated, not called")
 
     def planes(self, parameter: str) -> dict:
         """The planes the parameter ``parameter`` expands to: ``{<parameter>_<field>: Plane}``, in field order."""
@@ -192,7 +192,7 @@ class Rows:
     ``<parameter>_values``. ``offsets`` holds one start per row plus the end (CSR style), so row ``i`` is
     ``values[offsets[i]:offsets[i + 1]]``. In the body ``row = rows[i]`` gives ``row.length`` and the loop
     ``for x in row.bounded(64):``, which visits at most 64 entries of the row: a longer row is TRUNCATED at the
-    bound, an empty row visits none. The relation is listed in the sidecar under ``rows``. A call binds the
+    bound, an empty row visits none. The relation is listed in the description under ``rows``. A call binds the
     two planes by their names, or the parameter's own name given a mapping or an object with ``offsets`` and
     ``values``.
     """
@@ -264,9 +264,9 @@ class Plane:
     #: ``Param[Vector[W]]``/``Param[Matrix[R,C]]``/``Param[Table[...]]``: the
     #: shape of the ONE value every lane shares (empty for any other plane).
     shared: tuple = ()
-    #: ``Annotated[T, Meta(...)]``: opaque ``(key, value)`` pairs the sidecar carries for a reader.
+    #: ``Annotated[T, Meta(...)]``: opaque ``(key, value)`` pairs the description carries for a reader.
     meta: tuple = ()
-    #: ``(parameter, field, form)`` of a plane that is one field of a :class:`Record` parameter (form ``"record"``) or
+    #: ``(parameter, field, form)`` of a plane that is one field of a :class:`Fields` parameter (form ``"record"``) or
     #: one of the two planes of a :class:`Rows` parameter (form ``"rows"``), else empty.
     group: tuple = ()
     #: The name of the appended plane a one-element count belongs to (``hawk.append``), else empty.
@@ -645,7 +645,7 @@ def spell(t: _ir.TensorType) -> str:
 class Meta:
     """``Annotated[Vector[3], Meta(unit="km")]`` — opaque notes on a plane.
 
-    hawk never reads them: they are written under ``plane_meta`` in the sidecar, by plane
+    hawk never reads them: they are written under ``plane_meta`` in the description, by plane
     name, and the loaded kernel hands them back. Values must be JSON."""
 
     def __init__(self, **notes: object) -> None:

@@ -29,7 +29,6 @@ from conftest import refuse_device_row
 
 import hawk
 from hawk import Mutable, Scalar, kernel
-from hawk.artifact import build_bundle
 from hawk.math import n_samples
 
 #: The layout array's positional index of ``sizeof(aether::idx_t)``.
@@ -49,7 +48,7 @@ def _fraction_stating_64_bit_indices():
 @pytest.fixture(scope="module")
 def wide_bundle(tmp_path_factory, cache_dir):
     """The SAME kernel, stating a 64-bit index width."""
-    return build_bundle(
+    return hawk.build(
         [_fraction_stating_64_bit_indices()],
         tmp_path_factory.mktemp("hawk_wideidx"),
         targets=("cuda", "host"),
@@ -156,7 +155,7 @@ def _requests_of_every_derived_kind(width):
         asked = request.request(
             primal,
             name=primal.name,
-            scalar="float64",
+            precision="float64",
             kind=primal.kind,
             settings=default_settings(),
             position=dict(zip(roots, _ir.dump_numbers(copies))),
@@ -221,7 +220,7 @@ def test_every_request_of_a_derived_kernel_carries_the_width_its_primal_states(w
 
 @kernel(index_width=64)
 def _wide_scale(x: Scalar, y: Mutable[Scalar]):
-    y = x * hawk.math.real(hawk.math.sample_index())
+    y = x * hawk.math.floating(hawk.math.sample_index())
 
 
 @kernel(index_width=64, steps=1)
@@ -232,7 +231,7 @@ def _wide_walk(
     x: Mutable[Scalar],
     t: Mutable[Scalar],
 ):
-    x = x + dt * hawk.math.real(hawk.math.sample_index()) * x
+    x = x + dt * hawk.math.floating(hawk.math.sample_index()) * x
     tn = t + dt
     t = tn
     terminated = tn >= t_final

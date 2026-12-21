@@ -3,7 +3,7 @@
 
 """A kernel built in the ``banded`` scalar mode runs end to end: hawk emits
 and compiles it, the device library runs it over planes of 8-byte cells packed by
-``hawk.banded_pack``, and the unpacked answer is held against the float64
+``hawk.emulated_pack``, and the unpacked answer is held against the float64
 build of the same kernel on the device.
 
 The kernel is a mul/add/div chain with two transcendentals and three
@@ -45,20 +45,19 @@ def _run(mode: str, target: str, tmp_path) -> tuple:
 
 def _run_kernel(kernel, inputs: dict, mode: str, target: str, tmp_path) -> tuple:
     """``kernel`` (one ``out`` plane after its inputs) built in ``mode`` and run on ``target`` over ``inputs``."""
-    from hawk.artifact import build_bundle
 
-    bundle = build_bundle([kernel], tmp_path / f"{mode}_{target}", mode=mode, targets=(target,), options={"host.profile": "native"})
+    bundle = hawk.build([kernel], tmp_path / f"{mode}_{target}", precision=mode, targets=(target,), options={"host.profile": "native"})
     planes = {k: hawk.asarray(v) for k, v in {**inputs, "out": np.zeros(N)}.items()}
-    if mode == "banded":
-        planes = {k: hawk.banded_pack(v) for k, v in planes.items()}
+    if mode == "emulated":
+        planes = {k: hawk.emulated_pack(v) for k, v in planes.items()}
     if target == "cuda":
         planes = {k: hawk.asarray(v, device="cuda:0") for k, v in planes.items()}
     hawk.plan(hawk.load(bundle.directory, kernel.name), hawk.DeviceKernel).bind(**planes).launch()
     if target == "cuda":
         hawk.synchronize()
     out = hawk.to_numpy(planes["out"])
-    if mode == "banded":
-        return np.asarray(hawk.banded_unpack(out)).copy(), np.asarray(out).view(np.uint64).copy()
+    if mode == "emulated":
+        return np.asarray(hawk.emulated_unpack(out)).copy(), np.asarray(out).view(np.uint64).copy()
     return np.asarray(out).copy(), None
 
 
@@ -68,7 +67,7 @@ def _ulp53(got: np.ndarray, want: np.ndarray) -> np.ndarray:
 
 @pytest.mark.gpu
 def test_a_banded_kernel_on_the_gpu_is_within_the_bound_of_its_float64_build(tmp_path):
-    got, _ = _run("banded", "cuda", tmp_path)
+    got, _ = _run("emulated", "cuda", tmp_path)
     want, _ = _run("float64", "cuda", tmp_path)
     assert _ulp53(got, want).max() <= CHAIN_ULP53
 
@@ -77,6 +76,6 @@ def test_the_float32_exact_inputs_of_the_chain_survive_a_banded_round_trip_on_th
     """The inputs of the device rows above are float32-exact, so packing them into banded cells loses nothing: the
     unpacked values are the inputs, bit for bit."""
     for values in _inputs():
-        cells = hawk.banded_pack(values)
+        cells = hawk.emulated_pack(values)
         assert cells.dtype == np.uint64 and cells.shape == values.shape
-        np.testing.assert_array_equal(hawk.banded_unpack(cells), values)
+        np.testing.assert_array_equal(hawk.emulated_unpack(cells), values)

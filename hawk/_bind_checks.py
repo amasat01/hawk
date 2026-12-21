@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Bind-time inference and validation: the sample count read off the bound
-planes, and every argument checked against the sidecar's declaration before
+planes, and every argument checked against the description's declaration before
 any address is taken."""
 
 from __future__ import annotations
@@ -30,7 +30,7 @@ _PER_SAMPLE_ROLES = _ir.PER_SAMPLE_ROLES
 #: by construction. ``plane_out`` is subtler: when written
 #: at their own column their plane genuinely IS n_samples long, but that
 #: fact lives in the walk's per-sink ``.index``, invisible to a deployed
-#: artifact's flat sidecar — so the role is excluded categorically.
+#: artifact's flat description — so the role is excluded categorically.
 #: Refusing to vote fails loudly; voting on an unrelated buffer's length
 #: fails silently (see :func:`_n_from`'s docstring).
 _NEVER_VOTES = ("lookup", "wide_in", "plane_out")
@@ -78,7 +78,7 @@ def _n_from(
             continue
         value = arrays[name]
         if isinstance(value, (bool, int, float, complex)):
-            raise HawkError(f"hawk.runtime.run: {number_refusal(name, value)}")
+            raise HawkError(f"hawk.run: {number_refusal(name, value)}")
         # the NATIVE trailing extent: a sample-major (L, w) plane's count is
         # its leading axis, never its width
         width = int((arg_shapes or {}).get(name) or 1)
@@ -86,7 +86,7 @@ def _n_from(
         kind = choice.of(name, mv, width)
         if kind in ("ambiguous", "conflict"):
             raise HawkError(
-                "hawk.runtime.run: "
+                "hawk.run: "
                 + layout_refusal(
                     kind, name, tuple(mv.shape), width, choice.axes.get(name)
                 )
@@ -97,10 +97,10 @@ def _n_from(
         else:
             batch = batch or (name, tuple(mv.shape), votes[name])
     if single is not None and batch is not None:
-        raise HawkError(f"hawk.runtime.run: {mixed_refusal(single, batch)}")
+        raise HawkError(f"hawk.run: {mixed_refusal(single, batch)}")
     if not votes:
         raise HawkError(
-            "hawk.runtime.run: no bound PER-SAMPLE plane to read the sample "
+            "hawk.run: no bound PER-SAMPLE plane to read the sample "
             f"count from (arg_spec carries none of {_PER_SAMPLE_ROLES} bound "
             "in arrays) — a lookup/wide_in/plane_out plane's own "
             "length is a runtime quantity unrelated to n_samples and never "
@@ -109,7 +109,7 @@ def _n_from(
     lengths = set(votes.values())
     if len(lengths) != 1:
         raise HawkError(
-            "hawk.runtime.run: the bound per-sample planes disagree on the "
+            "hawk.run: the bound per-sample planes disagree on the "
             f"sample count: {sorted(votes.items())} — pass n_samples= "
             "explicitly to say which is right"
         )
@@ -505,7 +505,7 @@ def _check_bind(
     — before any address is taken. Raises ONE :class:`~hawk.HawkError`
     naming every failing argument, or returns silently when all match.
 
-    The declaration is read from the sidecar alone — ``arg_dtypes`` and
+    The declaration is read from the description alone — ``arg_dtypes`` and
     ``arg_shapes`` — so nothing here
     special-cases a kernel or feature by name. ``asked`` is the bind's table of
     what its arrays answer (:class:`~hawk._place.Asked`)."""
@@ -579,9 +579,9 @@ def sorted_check_asked() -> bool:
 
 
 def expand_records(sidecar: dict, arrays: dict, kernel: str) -> dict:
-    """``arrays`` with every ``Record`` or ``Rows`` parameter given under its own name replaced by one array per field.
+    """``arrays`` with every ``Fields`` or ``Rows`` parameter given under its own name replaced by one array per field.
 
-    The groups are the sidecar's ``records`` and ``rows``, each ``{parameter: {field: plane name}}`` over every field
+    The groups are the description's ``records`` and ``rows``, each ``{parameter: {field: plane name}}`` over every field
     the type declares. The value is a mapping or an object with the fields. THE RULE: a declared field the body never
     reads is accepted and ignored (the caller passes the whole record); a declared field the body reads and the value
     lacks is refused, and so is a field the type does not declare (found among a mapping's keys or an object's own

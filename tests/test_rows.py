@@ -19,8 +19,7 @@ from conftest import sidecar_of
 
 import hawk
 import hawk.math as hm
-from hawk import HawkError, Index, Mutable, Rows, Scalar, runtime
-from hawk.artifact import build_bundle
+from hawk import HawkError, Index, Mutable, Rows, Scalar
 from hawk.diff import jvp, vjp
 
 BOUND = 4
@@ -37,7 +36,7 @@ def row_sum(r: Rows(Index, Scalar), i: Index, w: Scalar, y: Mutable[Scalar]):
     total = 0.0
     for x in row.bounded(4):
         total = total + x * x * w
-    y = total + hm.real(row.length)
+    y = total + hm.floating(row.length)
 
 
 def _oracle(i, w, values=VALUES):
@@ -117,10 +116,10 @@ def test_the_derivatives_through_the_row_loop_equal_the_numpy_formulas():
 
 
 def _bundle(tmp_path, cache_dir):
-    return build_bundle(
+    return hawk.build(
         [row_sum],
         tmp_path,
-        mode="float64",
+        precision="float64",
         targets=("host",),
         cache_dir=cache_dir,
         options={"host.profile": "native"},
@@ -135,7 +134,7 @@ def test_the_sidecar_lists_the_relation(tmp_path, cache_dir):
 def test_the_rows_run_on_the_host_by_plane_names_a_mapping_or_an_object_alike(
     tmp_path, cache_dir
 ):
-    loaded = runtime.load(_bundle(tmp_path, cache_dir).directory, "row_sum")
+    loaded = hawk.load(_bundle(tmp_path, cache_dir).directory, "row_sum")
     i = np.array([0, 1, 2, 3, 4, 3, 0], dtype=np.int32)
     w = RNG.uniform(0.5, 2, len(i))
     want = [_oracle(int(a), float(b)) for a, b in zip(i, w)]
@@ -145,7 +144,7 @@ def test_the_rows_run_on_the_host_by_plane_names_a_mapping_or_an_object_alike(
         {"r": SimpleNamespace(offsets=OFFSETS, values=VALUES)},
     ):
         y = np.zeros(len(i))
-        runtime.run(loaded, **form, i=i, w=w, y=y)
+        hawk.run(loaded, **form, i=i, w=w, y=y)
         np.testing.assert_allclose(y, want, rtol=1e-13)
 
 

@@ -9,7 +9,8 @@ library, is.
 
 from collections.abc import Mapping
 
-__all__ = ["HawkError", "LayoutWarning", "SettingError", "ShapeError", "ToolchainAbsentError"]
+__all__ = ["BufferRequirementError", "FloatModeError", "HawkError", "LayoutWarning", "SettingError", "ShapeError",
+           "ToolchainAbsentError"]
 
 
 class HawkError(Exception):
@@ -38,6 +39,15 @@ class SettingError(HawkError, ValueError):
 class ShapeError(HawkError, ValueError):
     """A call whose arrays' shapes or layout fit no reading: a ``HawkError`` that a
     caller of a bridge may also catch as the ``ValueError`` a shape check raises."""
+
+
+class FloatModeError(HawkError, TypeError, ValueError):
+    """A call's floating planes name no single float32/float64 build."""
+
+
+class BufferRequirementError(HawkError):
+    """A buffer failed a :class:`hawk.Requirements` check; the message has one ``"<check>: required <want>, got <have>"``
+    clause for each check that failed."""
 
 
 class LayoutWarning(UserWarning):

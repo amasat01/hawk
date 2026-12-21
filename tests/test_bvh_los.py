@@ -26,7 +26,6 @@ from test_ir_rays import _device
 
 import hawk
 from hawk import HawkError, Index, Mutable, Scalar, Table, Vector
-from hawk.artifact import build_bundle
 from hawk.geometry import PLANES, build_bvh, closest_hit
 
 RNG = np.random.default_rng(29)
@@ -126,8 +125,8 @@ def world(tmp_path_factory, cache_dir):
     units = {}
     for mode, dtype in (("float64", np.float64), ("float32", np.float32)):
         k = _kernel(bvh)
-        b = build_bundle([k], pathlib.Path(root) / mode, targets=("host",), cache_dir=cache_dir,
-                         options={"host.profile": "native"}, mode=mode)
+        b = hawk.build([k], pathlib.Path(root) / mode, targets=("host",), cache_dir=cache_dir,
+                         options={"host.profile": "native"}, precision=mode)
         units[dtype] = (b, k)
     return tris, o, d, bvh, units
 
@@ -177,6 +176,6 @@ def test_the_f32_traversal_at_depth_32_has_no_spills(world, cache_dir, tmp_path)
     """The stack lives in a local frame by design, and the device build of the f32 traversal at depth 32 spills nothing."""
     bvh = world[3]
     k = _kernel(bvh, depth=32)
-    bundle = build_bundle([k], tmp_path, targets=("cuda",), cache_dir=cache_dir, mode="float32")
+    bundle = hawk.build([k], tmp_path, targets=("cuda",), cache_dir=cache_dir, precision="float32")
     stores = device_spill_stores(bundle, k.name, tmp_path)
     assert stores and set(stores) == {0}, stores

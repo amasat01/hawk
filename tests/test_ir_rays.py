@@ -23,7 +23,6 @@ from conftest import sidecar_of
 import hawk
 import hawk.math as m
 from hawk import HawkError, Mutable, Scalar, Vector
-from hawk.artifact import build_bundle
 
 V3 = Vector[3]
 
@@ -54,8 +53,8 @@ def loaded(tmp_path_factory, cache_dir):
     out = {}
     for mode, dtype in (("float64", np.float64), ("float32", np.float32)):
         for name, k in KERNELS.items():
-            bundle = build_bundle([k], pathlib.Path(root) / f"{name}_{mode}", targets=("host",),
-                                  cache_dir=cache_dir, options={"host.profile": "native"}, mode=mode)
+            bundle = hawk.build([k], pathlib.Path(root) / f"{name}_{mode}", targets=("host",),
+                                  cache_dir=cache_dir, options={"host.profile": "native"}, precision=mode)
             out[name, dtype] = (bundle, k)
     return out
 
@@ -213,8 +212,8 @@ def test_a_one_metre_facet_at_orbit_scale_is_better_in_scene_local_coordinates(l
 def _device(kernel, name, arrays, n, cache_dir, tmp, mode="float64"):
     import cupy as cp
 
-    bundle = build_bundle([kernel], tmp, targets=("cuda",), cache_dir=cache_dir,
-                          mode=mode)
+    bundle = hawk.build([kernel], tmp, targets=("cuda",), cache_dir=cache_dir,
+                          precision=mode)
     planes = {k: cp.asarray(v) for k, v in arrays.items()}
     hawk.plan(hawk.load(bundle.directory, name), hawk.DeviceKernel, npartitions=1).run(**planes)
     return bundle, {k: cp.asnumpy(v) for k, v in planes.items()}

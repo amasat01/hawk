@@ -12,7 +12,6 @@ import pytest
 
 import hawk
 from hawk import HawkError, Mutable, Scalar
-from hawk.artifact import build_bundle
 from hawk.ext import IndexSet, Kind
 
 PRE = Kind("prefix", samples=IndexSet(prefix=True))
@@ -36,7 +35,7 @@ def _plan(fn, tmp_path_factory, cache_dir, kind=None):
     kernel = hawk.kernel(fn, kind=kind) if kind else hawk.kernel(fn)
     directory = tmp_path_factory.mktemp(fn.__name__)
     options = {"kind": kind} if kind else {}
-    bundle = build_bundle(
+    bundle = hawk.build(
         [kernel],
         directory,
         targets=("host",),

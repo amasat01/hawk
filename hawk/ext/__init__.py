@@ -13,8 +13,8 @@ post-hoc edit of generated text. This module lands two seams:
 * **Sink contract** — how an accumulate sink commits. Built: ``plain``,
   ``atomic`` and ``compensated`` (Neumaier, correction committed to a
   companion plane the declaration names). A scattered accumulate commits
-  through the target's atomic add under ``plain``/``atomic`` alike
-  (``hawk_abi::accum_add``) — a scattered read-modify-write has no correct
+  through the target's atomic add under ``plain``/``atomic`` alike — a
+  scattered read-modify-write has no correct
   use under any parallel launch; ``atomic`` just names that commit
   explicitly. An own-column write is a store under ``plain``/``atomic``,
   but an accumulate into the plane's prior value under ``compensated``
@@ -115,8 +115,7 @@ class SinkContract:
 
 
 #: The default. An own-column accumulate is a store; a scattered one
-#: commits through the target's atomic add (``hawk_abi::accum_add``, see
-#: the module docstring).
+#: commits through the target's atomic add (see the module docstring).
 PLAIN = SinkContract("plain")
 #: The scattered commit ``plain`` already makes, named out loud.
 ATOMIC = SinkContract("atomic")
@@ -124,7 +123,7 @@ ATOMIC = SinkContract("atomic")
 SINK_CONTRACTS = {"plain": PLAIN, "atomic": ATOMIC}
 
 #: The seam's NAMED unbuilt slot (the shape, applied to).
-_UNBUILT_SINKS = {"emulated": "emulated double precision"}
+_UNBUILT_SINKS = {"emulated": "a kernel sums in the emulated precision when it is built with precision='emulated'"}
 
 
 def compensated(into: str) -> SinkContract:
@@ -285,7 +284,7 @@ class IndexSet:
                 else "IndexSet(width=64)" if self.width == 64 else "IndexSet()")
 
 
-def listed_lanes(kind: Kind) -> IndexSet | None:
+def _index_set_of(kind: Kind) -> IndexSet | None:
     """The samples a unit of ``kind`` runs when a caller lists them: the kind's own set, else, for a kind reading an active-set
     map, the map form (the same ``active_map`` and ``active_count`` planes, with no mask to follow). ``None``: it runs every sample.
     A derivative of a kernel over a set runs the samples of this set."""
@@ -294,11 +293,11 @@ def listed_lanes(kind: Kind) -> IndexSet | None:
     return IndexSet() if kind.guard.active_set else None
 
 
-def check_lane_set(name: str, lanes: IndexSet, kind: Kind) -> None:
+def _check_index_set(name: str, lanes: IndexSet, kind: Kind) -> None:
     """Refuse, for the kernel ``name`` that runs the samples of ``lanes`` as the kernel it differentiates does, a ``kind``
     that runs every sample or the other form of set: its derivatives would be those of another function. The map word may
     differ, the bind checks the map against it."""
-    held = listed_lanes(kind)
+    held = _index_set_of(kind)
     if held is None or held.prefix != lanes.prefix:
         raise HawkError(
             f"{name!r} runs the samples of {lanes!r}, as the kernel it differentiates does, and kind {kind.slug!r} "

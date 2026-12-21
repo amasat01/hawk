@@ -20,10 +20,10 @@ import _aerie
 
 from . import _place, graph_builder
 from .errors import HawkError
-from .runtime import through_door
+from .runtime import _through_door
 from .trace.decl import Mutable, Plane
 
-__all__ = ["host_step"]
+__all__: list[str] = []  # its one public name is spelled at the top level
 
 _READ = _aerie.EG_ACCESS_READ
 _NOT_BITWISE = _aerie.EG_HOST_NODE_NOT_BITWISE
@@ -191,11 +191,11 @@ class BoundHostStep:
         device, like = found
         self.step = step
         self.planes = arrays
-        self.door = _place.door_of(device)
+        self._door = _place.door_of(device)
         # the array library the caller's arrays come from reads the library's views
         self._from_dlpack = _place.reader(like)
         # the library's stream, which waits for what the function queues; None on the host
-        self._stream = None if device == _place.HOST else _place.stream_of(self.door)
+        self._stream = None if device == _place.HOST else _place.stream_of(self._door)
 
     @property
     def views(self) -> dict:
@@ -206,14 +206,14 @@ class BoundHostStep:
         """Record the step, as the node ``name``, into the recording ``door`` has open, over the planes of ``store``. The
         recording keeps the node alive, so the handle made here frees itself on return."""
         step = self.step
-        node = through_door(
+        node = _through_door(
             door.host_node,
             name,
             self._run,
             self._reverse if step.reverses else None,
             0 if step.reverse_bitwise else _NOT_BITWISE,
         )
-        through_door(
+        _through_door(
             door.host_call,
             node,
             [store.plane(self.planes[a.name]) for a in step.arguments],

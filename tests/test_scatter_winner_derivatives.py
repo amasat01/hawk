@@ -17,7 +17,6 @@ from conftest import _launch  # noqa: F401  (keeps the host-only hooks of the su
 
 import hawk
 from hawk import Index, Mutable, Scalar, kernel
-from hawk.artifact import build_bundle
 from hawk.diff import jvp, vjp
 from hawk.trace.kernel import Kernel
 
@@ -43,10 +42,10 @@ def built(tmp_path_factory, cache_dir):
     tangent = Kernel("folds_jvp", jvp(folds, wrt=("x",), primal_unit=UNIT))
     reverse = Kernel("folds_vjp", vjp(folds, primal_unit=UNIT))
     return {
-        k.name: build_bundle(
+        k.name: hawk.build(
             [k],
             tmp_path_factory.mktemp(k.name),
-            mode="float64",
+            precision="float64",
             targets=("host",),
             cache_dir=cache_dir,
         )
@@ -218,10 +217,10 @@ def test_the_device_derivatives_equal_the_closed_forms(tmp_path, cache_dir):
     tangent = Kernel("folds_jvp", jvp(folds, wrt=("x",), primal_unit=UNIT))
     reverse = Kernel("folds_vjp", vjp(folds, primal_unit=UNIT))
     on_device = {
-        k.name: build_bundle(
+        k.name: hawk.build(
             [k],
             tmp_path / k.name,
-            mode="float64",
+            precision="float64",
             targets=("cuda", "host"),
             cache_dir=cache_dir,
         )

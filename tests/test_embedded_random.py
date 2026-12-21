@@ -31,9 +31,9 @@ def test_uniform_and_normal_draws_are_the_host_builds_bytes(tmp_path, cache_dir)
     mode = "float64"  # the integer planes of the seed and counter are held as reals, exact to 2^53 only in this mode
     rng = np.random.default_rng(41)
     seed, counter = rng.integers(0, 2**31 - 1, size=N).astype(np.int32), rng.integers(0, 50, size=N).astype(np.int32)
-    art = export(draws, tmp_path / "c", mode=mode, cache_dir=cache_dir)
+    art = export(draws, tmp_path / "c", precision=mode, cache_dir=cache_dir)
     status, held = E.run_c(art, tmp_path, N, psc_seed=seed, psc_counter=counter)
-    hawk.build([draws], tmp_path / "h", targets=("host",), mode=mode, options={"host.profile": "native"}, cache_dir=cache_dir)
+    hawk.build([draws], tmp_path / "h", targets=("host",), precision=mode, options={"host.profile": "native"}, cache_dir=cache_dir)
     g, u = O.run(tmp_path / "h", "draws", N, seed=seed, counter=counter)
     assert status == 0
     assert held["mut_u"].tobytes() == np.asarray(u).tobytes() and held["mut_g"].tobytes() == np.asarray(g).tobytes()

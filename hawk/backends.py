@@ -13,8 +13,8 @@ and raw names and takes its checked answers and refusals as they are.
 
 hawk looks in the folders that installed distributions declare under the entry-point group
 ``hawk.backends`` (the value is a data path, nothing is imported) and in the folders of the
-environment variable ``HAWK_BACKEND_PATH``. It asks a library for nothing but the door calls of
-:class:`Backend`: the machine, the lowering, one unit's build, the link, the store's state, and the runtime door that
+environment variable ``HAWK_BACKEND_PATH``. It asks a library for nothing but the runtime calls of
+:class:`Backend`: the machine, the lowering, one unit's build, the link, the store's state, and the runtime that
 loads and launches the built units.
 """
 
@@ -30,6 +30,7 @@ from pathlib import Path
 
 from . import _pairing
 from .errors import HawkError, ToolchainAbsentError
+from .retired import refuse_retired
 
 ENTRY_POINT_GROUP = "hawk.backends"
 SEARCH_ENV = "HAWK_BACKEND_PATH"
@@ -131,15 +132,15 @@ class Backend:
             return self._open
 
     def library(self) -> object:
-        """The binding's opaque object for this backend's opened library, as its door calls take it; opened on the first call."""
+        """The binding's opaque object for this backend's opened library, as its runtime calls take it; opened on the first call."""
         return self._opened()[2]
 
-    def runtime_door(self, device: int | None = None):
-        """Return the runtime door of this library: one :class:`_aerie.Door` for the host (``device=None``) or one for each
+    def _runtime_door(self, device: int | None = None):
+        """Return the runtime of this library: one :class:`_aerie.Door` for the host (``device=None``) or one for each
         device ordinal, each made by the binding on first use and kept with the opened library.
 
-        Units, planes and plans are made through it; its context admits one calling thread at a time, and a device door has
-        one stream. A library that cannot make the door refuses by its reason.
+        Units, planes and plans are made through it; its context admits one calling thread at a time, and a device runtime has
+        one stream. A library that cannot make the runtime refuses by its reason.
         """
         module, _context, library = self._opened()
         try:
@@ -147,11 +148,11 @@ class Backend:
         except (module.NotWritten, module.BadRequest, module.Fault) as refusal:
             place = "" if device is None else f" for device {device}"
             raise HawkError(
-                f"the {self.name} backend at {self.folder} has no runtime door{place}: {refusal}"
+                f"the {self.name} backend at {self.folder} has no runtime{place}: {refusal}"
             ) from refusal
 
-    def open_doors(self) -> tuple:
-        """Return the runtime doors the binding has made from this library so far; none is made, and the library is not
+    def _open_doors(self) -> tuple:
+        """Return the runtimes the binding has made from this library so far; none is made, and the library is not
         opened, by asking."""
         with self._lock:
             opened = self._open
@@ -169,7 +170,7 @@ class Backend:
         return error
 
     def _call(self, door: str, *args) -> dict:
-        """Call door function ``door`` and return its JSON answer parsed."""
+        """Call runtime function ``door`` and return its JSON answer parsed."""
         module, context, library = self._opened()
         try:
             return json.loads(getattr(context, "backend_" + door)(library, *args))
@@ -286,7 +287,7 @@ def _roster() -> tuple:
 @functools.lru_cache(maxsize=None)
 def _backend(row: str) -> Backend:
     """The one :class:`Backend` of a roster row (its JSON text); it is kept for the process, so a search again hands back the
-    same object, with its opened library and its doors, for a row that did not change."""
+    same object, with its opened library and its runtimes, for a row that did not change."""
     manifest = json.loads(row)
     return Backend(Path(manifest["folder"]), manifest)
 
@@ -320,7 +321,7 @@ def published(folder: Path, ask: dict) -> str:
     return _ask("published", str(folder), json.dumps(ask))
 
 
-def reset_store(root: Path) -> None:
+def _reset_store(root: Path) -> None:
     """Remove the folders the store wrote under ``root``, for every backend at once. A root the store never wrote is refused
     by the library's sentence and nothing under it is touched."""
     _ask("store", "reset", str(root))
@@ -328,9 +329,9 @@ def reset_store(root: Path) -> None:
 
 def forget() -> None:
     """Search again on the next call (the environment or the installed distributions changed). A backend found again keeps its
-    :class:`Backend`, its opened library and its doors."""
+    :class:`Backend`, its opened library and its runtimes."""
     _roster.cache_clear()
-    serving.cache_clear()
+    _served.cache_clear()
     _plan.cache_clear()
     _target_id.cache_clear()
 
@@ -343,9 +344,8 @@ def targets() -> dict:
 
 
 @functools.lru_cache(maxsize=None)
-def serving(target: str) -> Backend:
-    """Return the backend that serves ``target``, in any spelling of its id; a target nobody serves is refused by name.
-    The answer is kept per spelling until :func:`forget`; a refusal is not kept.
+def _served(target: str) -> dict:
+    """The binding's serving answer for ``target``, kept per spelling until :func:`forget`; a refusal is not kept.
 
     The binding states the folders that were searched; where those folders come from is what this module decides, so the
     refusal ends with it: a reader with no backend installed learns how one is found.
@@ -357,19 +357,32 @@ def serving(target: str) -> Backend:
         raise HawkError(
             f"{refusal}; backend folders are found through {places}"
         ) from refusal
-    return found()[json.loads(answer)["backend"]]
+    return json.loads(answer)
 
 
-def place(text: str) -> tuple:
-    """``(backend, target id, ordinal)`` of the place ``text`` names, as the binding's serving answer reads it: a target id, or
+def serving(target: str) -> Backend:
+    """Return the backend that serves ``target``, in any spelling of its id or by its class word (``"cpu"``, ``"gpu"``); a
+    target nobody serves is refused by name."""
+    return found()[_served(target)["backend"]]
+
+
+def exact_id(target: str) -> str:
+    """The id of the served target ``target`` names: its id in any spelling, or a class word (``"cpu"``, ``"gpu"``), which
+    names the one served target of that class (an exact id wins over a class word). A target nobody serves, and a class two
+    served targets share, are refused by the binding's sentence, which names them."""
+    return _served(target_id(target))["id"]
+
+
+def device(text: str) -> tuple:
+    """``(backend, target id, ordinal)`` of the device ``text`` names, as the binding's serving answer reads it: a target id, or
     ``"<target>:<ordinal>"`` of a target a device enters. ``ordinal`` is what the answer states (a device target's id alone is its
-    first device), ``None`` for a target no device enters; a text that is no place is refused by the binding's sentence."""
+    first device), ``None`` for a target no device enters; a text that names no device is refused by the binding's sentence."""
     answer = json.loads(_ask("serving", _roster()[0], text))
     return found()[answer["backend"]], answer["id"], answer.get("ordinal")
 
 
 def host() -> Backend:
-    """The backend whose library a runtime enters by symbol, as the roster names it: its door makes the planes and runs the units
+    """The backend whose library a runtime enters by symbol, as the roster names it: its runtime makes the planes and runs the units
     of host memory, and a build links its units into its library. A search that holds none is refused by name."""
     name = _roster()[1]["host_backend"]
     if name is None:
@@ -386,3 +399,12 @@ def _plan(targets: tuple) -> dict:
     the word a user reads (``backend``, ``linker_backend``, ``loads_backend``) and by its machine name, and is handed back to the
     binding as it came."""
     return json.loads(_ask("plan", _roster()[0], json.dumps(list(targets))))
+
+
+def __getattr__(name: str):
+    """Refuse, by name, an earlier spelling of a name of this module; any other missing name is an ``AttributeError``."""
+    if name == "place":
+        refuse_retired("backends.place")
+    if name == "reset_store":
+        refuse_retired("backends.reset_store")
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

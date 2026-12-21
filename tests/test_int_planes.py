@@ -127,7 +127,7 @@ def casts(x: Scalar, n: Int32, u: UInt32, s: Param[Int32], to_i: Mutable[Int32],
           wrap_i: Mutable[Int32], shifted: Mutable[Int32]):
     to_i = m.int32(x)
     to_u = m.uint32(x)
-    back = m.real(n) * 0.5 + m.real(u)
+    back = m.floating(n) * 0.5 + m.floating(u)
     wrap_u = m.uint32(n)
     wrap_i = m.int32(u)
     shifted = n + s
@@ -310,7 +310,7 @@ def test_param_takes_only_a_scalar_or_an_integer():
 # --------------------------------------------------------------------------- #
 @hawk.kernel
 def scaled(n: Int32, x: Scalar, a: Param, y: Mutable[Scalar], c: Mutable[Int32]):
-    y = m.real(n) * a * m.sin(x) + m.real(m.int32(x * 3.0))
+    y = m.floating(n) * a * m.sin(x) + m.floating(m.int32(x * 3.0))
     c = n * 2
 
 
@@ -381,7 +381,7 @@ def mixing(k: Index, terminated: Terminated, y: Mutable[Scalar]):
 def _sidecar(kernel):
     from _unit_sidecar import sidecar_of_kernel
 
-    return sidecar_of_kernel(kernel, fmt="host", scalar_type="float64")
+    return sidecar_of_kernel(kernel, fmt="host", precision="float64")
 
 
 def test_every_integer_plane_is_labelled_with_its_own_dtype():

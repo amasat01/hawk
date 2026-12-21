@@ -31,10 +31,9 @@ from hawk import (
     UInt32,
     Vector,
     kernel,
-    runtime,
 )
 from hawk import _ir
-from hawk.artifact import build_bundle, describe
+from hawk.artifact import describe
 from hawk.diff import jvp, vjp
 from hawk.ext import IndexSet, Kind, Output
 from hawk._place import as_target
@@ -127,15 +126,15 @@ def _total_kernel(kind, op="sum"):
 
 
 def _run(kernels, tmp_path, cache_dir, mode, **planes):
-    bundle = build_bundle(
+    bundle = hawk.build(
         kernels,
         tmp_path,
-        mode=mode,
+        precision=mode,
         targets=("host",),
         cache_dir=cache_dir,
         options={"host.profile": "native"},
     )
-    runtime.run(runtime.load(bundle.directory, kernels[0].name), **planes)
+    hawk.run(hawk.load(bundle.directory, kernels[0].name), **planes)
     return bundle
 
 
@@ -488,7 +487,7 @@ def test_the_value_is_stored_when_sample_zero_is_not_live_and_when_no_sample_is(
     """Oracle: NumPy over the live lanes; with none live the sum holds its identity and the value is that plus one."""
     kind = Kind("lane_set", samples=IndexSet())
     k = hawk.kernel(_total_plus_one, kind=kind)
-    bundle = build_bundle(
+    bundle = hawk.build(
         [k],
         tmp_path,
         targets=("host",),
@@ -498,8 +497,8 @@ def test_the_value_is_stored_when_sample_zero_is_not_live_and_when_no_sample_is(
     )
     x = np.random.default_rng(6).uniform(1.0, 2.0, 40)
     out = np.full(1, -9.0)
-    runtime.run(
-        runtime.load(bundle.directory, k.name, sidecar_of(bundle, k.name)),
+    hawk.run(
+        hawk.load(bundle.directory, k.name, sidecar_of(bundle, k.name)),
         x=x,
         f=out,
         n_samples=40,

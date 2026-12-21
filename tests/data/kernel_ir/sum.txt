@@ -1,0 +1,4 @@
+kernel energy, shapes per sample, types as traced (before a build's precision=)
+    v: array float64[3]
+    %1: float64 = dot(v, v)
+    total = hawk.sum(%1)      # Mutable

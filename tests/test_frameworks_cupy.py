@@ -163,7 +163,7 @@ def test_a_default_stream_word_is_the_current_cards_stream_without_a_driver_ques
 def test_a_handle_the_driver_answers_with_an_error_is_refused_by_name(helpers):
     with pytest.raises(
         HawkError,
-        match=r"user_stream: the driver gives no card for the stream handle 0xd .*live stream",
+        match=r"user_stream: the driver gives no device for the stream handle 0xd .*live stream",
     ):
         with helpers.user_stream(13):
             pass

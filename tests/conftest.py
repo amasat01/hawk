@@ -36,8 +36,8 @@ BOTH = ("cuda", "host")
 # ``--host-only``: run the host rows of every fixture that also builds for a device.
 #
 # A fixture or a row that builds ``targets=("cuda", "host")`` needs the device toolchain for its device half, and without it the
-# whole row reports toolchain-absent, its host half unrun. With ``--host-only`` every build of the tests (``hawk.artifact.build``
-# and ``build_bundle``) keeps its host targets only, and a row that needs a device (``refuse_device_row``) is skipped with the
+# whole row reports toolchain-absent, its host half unrun. With ``--host-only`` every build of the tests (``hawk.artifact.build_one``
+# and ``hawk.build``) keeps its host targets only, and a row that needs a device (``refuse_device_row``) is skipped with the
 # reason. The default run builds what the test asks.
 # --------------------------------------------------------------------------------------------------------------------------
 _HOST_ONLY = False
@@ -63,7 +63,7 @@ _DEVICE_SETTINGS = ("fold_rows", "fast_entries", "launch_bounds")
 
 
 def _host_targets_only(build):
-    """``build`` (``hawk.artifact.build`` or ``build_bundle``) asked for its host targets only: the device targets, and the
+    """``build`` (``hawk.artifact.build_one`` or ``hawk.build``) asked for its host targets only: the device targets, and the
     settings and options that name a device, are left out of the call."""
 
     @functools.wraps(build)
@@ -82,7 +82,6 @@ def _host_targets_only(build):
         if not kept:
             pytest.skip("--host-only: this row builds for a device only")
         if device:
-            kwargs.pop("launch_bounds", None)
             if kwargs.get("options"):
                 kwargs["options"] = {
                     k: v
@@ -102,11 +101,16 @@ def pytest_configure(config):
     global _HOST_ONLY
     _HOST_ONLY = config.getoption("--host-only")
     if _HOST_ONLY:
+        import importlib
+
         import hawk.artifact
 
-        # the test modules import these names after this hook, so each gets the host-only form
-        hawk.artifact.build = _host_targets_only(hawk.artifact.build)
-        hawk.artifact.build_bundle = _host_targets_only(hawk.artifact.build_bundle)
+        # the test modules import these names after this hook, so each gets the host-only form; hawk.deploy reads the
+        # build from its module, so the module's name is replaced too
+        hawk.artifact.build_one = _host_targets_only(hawk.artifact.build_one)
+        build_module = importlib.import_module("hawk.artifact.build")
+        build_module.build_bundle = _host_targets_only(build_module.build_bundle)
+        hawk.build = build_module.build_bundle
 
 
 #: ``(bundle name, kernels, kwargs)`` — the fixture set rows ///
@@ -114,7 +118,7 @@ def pytest_configure(config):
 _UNITS = (
     ("axpb", [D.axpb], {}),
     ("vec3", [D.vec3_scale], {}),
-    ("vec3_f32", [D.vec3_scale], {"mode": "float32"}),
+    ("vec3_f32", [D.vec3_scale], {"precision": "float32"}),
     ("mat", [D.mat_apply], {}),
     ("multi", [D.two_outputs], {}),
     ("gather", [D.gather], {}),
@@ -150,7 +154,7 @@ def built(tmp_path_factory, cache_dir) -> dict:
     root = tmp_path_factory.mktemp("hawk_artifacts")
     out = {}
     for name, kernels, kw in _UNITS:
-        out[name] = hawk.artifact.build_bundle(
+        out[name] = hawk.build(
             kernels,
             pathlib.Path(root) / name,
             targets=BOTH,

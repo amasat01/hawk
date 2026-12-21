@@ -20,8 +20,6 @@ from conftest import sidecar_of
 import hawk
 import hawk.math as m
 from hawk import Matrix, Mutable, Vector
-from hawk import runtime as rt
-from hawk.artifact import build_bundle
 
 LANES = 8
 
@@ -79,16 +77,16 @@ def _plane(a):
 def build(tmp_path_factory, cache_dir):
     def make_(kernel, targets=("host",)):
         # a folder holds one build: each call publishes into its own
-        bundle = build_bundle(
+        bundle = hawk.build(
             [kernel],
             tmp_path_factory.mktemp(kernel.name),
             targets=targets,
             cache_dir=cache_dir,
             options={"host.profile": "native"},
-            mode="float64",
+            precision="float64",
         )
         return bundle, (
-            rt.load(bundle.directory, kernel.name, sidecar_of(bundle, kernel.name))
+            hawk.load(bundle.directory, kernel.name, sidecar_of(bundle, kernel.name))
             if "host" in targets
             else None
         )
@@ -106,7 +104,7 @@ def test_products_past_the_static_compile_wall_match_numpy(build, n):
     ):
         _, loaded = build(kernel)
         c = np.zeros((n * n, LANES))
-        rt.run(loaded, **planes, C=c)
+        hawk.run(loaded, **planes, C=c)
         np.testing.assert_allclose(
             c.T.reshape(LANES, n, n), want, rtol=1e-12, atol=1e-12 * n
         )
@@ -118,7 +116,7 @@ def test_lstsq_past_the_static_compile_wall_matches_numpy(build, n):
     j, r = rng.standard_normal((LANES, n + 2, n)), rng.standard_normal((LANES, n + 2))
     _, loaded = build(lstsq_kernel(n))
     x, info = np.zeros((n, LANES)), np.zeros(LANES, np.int32)
-    rt.run(loaded, J=_plane(j), r=_plane(r), x=x, i_x=info)
+    hawk.run(loaded, J=_plane(j), r=_plane(r), x=x, i_x=info)
     want = np.stack([np.linalg.solve(a.T @ a, a.T @ v) for a, v in zip(j, r)])
     np.testing.assert_allclose(x.T, want, rtol=1e-8, atol=1e-8)
     assert not info.any()

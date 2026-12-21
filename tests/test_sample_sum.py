@@ -28,7 +28,6 @@ from conftest import _launch, _xp, refuse_device_row, sidecar_of
 
 import hawk
 from hawk import Kernel, Mutable, Param, Scalar, kernel
-from hawk.artifact import build_bundle
 from hawk.diff import param_planes, vjp
 from hawk.errors import HawkError
 from hawk import _ir
@@ -68,10 +67,10 @@ RAT_PROMOTED = param_planes(rat)
 @pytest.fixture(scope="module", params=["float64", "float32"])
 def built(request, tmp_path_factory, cache_dir):
     root = tmp_path_factory.mktemp(f"sample_sum_{request.param}")
-    bundle = build_bundle([PROMOTED, Kernel("law_ss", VJP), rat, RAT_PROMOTED,
+    bundle = hawk.build([PROMOTED, Kernel("law_ss", VJP), rat, RAT_PROMOTED,
                            Kernel("rat_ss", vjp(RAT_PROMOTED, wrt=("x",) + COEFFS)),
                            Kernel("rat_vjp", vjp(rat, wrt=("x",) + COEFFS))],
-                          root, mode=request.param,
+                          root, precision=request.param,
                           targets=("cuda", "host"), cache_dir=cache_dir,
                           options={"host.profile": "native"})
     return bundle, request.param
@@ -229,7 +228,7 @@ def folded(tmp_path_factory):
     from hawk.build_settings import BuildSettings
     out = {}
     for k in FOLD_KS:
-        out[k] = build_bundle([kern for kern, _ in FOLDS.values()], tmp_path_factory.mktemp(f"fold_{k}"), mode="float64",
+        out[k] = hawk.build([kern for kern, _ in FOLDS.values()], tmp_path_factory.mktemp(f"fold_{k}"), precision="float64",
                               targets=("cuda", "host"), cache_dir=str(tmp_path_factory.mktemp(f"fold_cache_{k}")),
                               options={"host.profile": "native"}, settings=None if k is None else BuildSettings(fold_rows=k))
     return out

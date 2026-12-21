@@ -13,13 +13,12 @@ from conftest import sidecar_of
 
 import hawk
 from hawk import HawkError, Mutable, Scalar, backends, kernel, runtime
-from hawk.artifact import build_bundle
 
 
 def test_one_door_is_made_for_a_library_and_every_kernel_runs_through_it(built):
     """The door belongs to the opened library: asked twice it is the same object, and two loaded kernels hold it."""
-    door = backends.serving("host").runtime_door()
-    assert backends.serving("host").runtime_door() is door
+    door = backends.serving("host")._runtime_door()
+    assert backends.serving("host")._runtime_door() is door
     axpb = O.load(built["axpb"].directory, "axpb", sidecar_of(built["axpb"], "axpb"))
     vec3 = O.load(
         built["vec3"].directory, "vec3_scale", sidecar_of(built["vec3"], "vec3_scale")
@@ -48,7 +47,7 @@ def share(x: Scalar, z: Mutable[Scalar]):
 
 def _share_bundle(tmp_path, cache_dir):
     """A kernel run in stages, built for the host into ``tmp_path``."""
-    return build_bundle([share], tmp_path, targets=("host",), cache_dir=cache_dir)
+    return hawk.build([share], tmp_path, targets=("host",), cache_dir=cache_dir)
 
 
 def test_a_load_reads_the_record_of_the_build_once_through_the_binding(
@@ -63,10 +62,10 @@ def test_a_load_reads_the_record_of_the_build_once_through_the_binding(
         "published",
         lambda folder, ask: asked.append((folder, ask)) or answer(folder, ask),
     )
-    loaded = runtime.load(bundle.directory, "share")
+    loaded = hawk.load(bundle.directory, "share")
     assert asked == [(bundle.directory, {"unit": "share"})]
     x, z = np.arange(1.0, 9.0), np.zeros(8)
-    runtime.run(loaded, x=x, z=z)
+    hawk.run(loaded, x=x, z=z)
     np.testing.assert_allclose(z, x / x.sum(), rtol=1e-12)
 
 
@@ -76,7 +75,7 @@ def test_a_load_of_a_build_whose_file_changed_is_refused_by_name(tmp_path, cache
     source = next(bundle.place.glob("*.cpp"))
     source.write_text(source.read_text() + "\n")
     with pytest.raises(HawkError, match="does not match its digest"):
-        runtime.load(bundle.directory, "share")
+        hawk.load(bundle.directory, "share")
 
 
 def test_the_steps_reverse_rows_are_the_ones_the_description_states_for_a_target():
@@ -95,5 +94,5 @@ def test_a_run_writes_the_callers_array_in_place_and_leaves_no_state_behind(buil
     x = np.arange(16, dtype=float)
     for _ in range(50):
         y = np.zeros(16)
-        runtime.run(kernel, x=x, a=2.0, b=1.0, y=y)
+        hawk.run(kernel, x=x, a=2.0, b=1.0, y=y)
         np.testing.assert_array_equal(y, 2.0 * x + 1.0)

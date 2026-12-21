@@ -32,8 +32,8 @@ def check(options) -> None:
 
 
 def of_target(options, target: str) -> dict:
-    """The options under the prefix ``target``, prefix dropped."""
-    return {key: v for k, v in options.items() for prefix, _, key in [k.partition(".")] if backends.target_id(prefix) == target}
+    """The options whose prefix names ``target``, by its id in any spelling or by its class word, prefix dropped."""
+    return {key: v for k, v in options.items() for prefix, _, key in [k.partition(".")] if backends.exact_id(prefix) == target}
 
 
 def canon(name: str, value) -> str:

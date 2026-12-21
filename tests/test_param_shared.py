@@ -147,9 +147,8 @@ def test_a_call_with_the_wrong_shape_is_refused_by_name():
 
 def test_the_sidecar_records_the_natural_shapes_additively(tmp_path):
     from conftest import sidecar_of
-    from hawk.artifact import build_bundle
 
-    bundle = build_bundle([rotate, dot_whole, grid_table], tmp_path, targets=("host",),
+    bundle = hawk.build([rotate, dot_whole, grid_table], tmp_path, targets=("host",),
                           options={"host.profile": "native"})
     assert sidecar_of(bundle, rotate.name)["param_shapes"] == {"A": [2, 2]}
     assert sidecar_of(bundle, dot_whole.name)["param_shapes"] == {"w": [6]}
@@ -159,18 +158,16 @@ def test_the_sidecar_records_the_natural_shapes_additively(tmp_path):
 
 
 def test_the_host_runtime_binds_a_shared_value_by_its_shape(tmp_path):
-    import hawk.runtime as rt
     from conftest import sidecar_of
-    from hawk.artifact import build_bundle
 
-    bundle = build_bundle([rotate], tmp_path, targets=("host",), options={"host.profile": "native"})
-    loaded = rt.load(bundle.directory, rotate.name, sidecar_of(bundle, rotate.name))
+    bundle = hawk.build([rotate], tmp_path, targets=("host",), options={"host.profile": "native"})
+    loaded = hawk.load(bundle.directory, rotate.name, sidecar_of(bundle, rotate.name))
     x = np.ascontiguousarray(_lanes())
     y = np.zeros((2, LANES))
-    rt.run(loaded, x=x, A=A22, y=y)
+    hawk.run(loaded, x=x, A=A22, y=y)
     np.testing.assert_allclose(y, A22 @ x, rtol=1e-14)
     with pytest.raises(HawkError, match=r"'A' is a shared parameter of shape \(2, 2\)"):
-        rt.run(loaded, x=x, A=np.ones(4), y=y)
+        hawk.run(loaded, x=x, A=np.ones(4), y=y)
 
 
 # --------------------------------------------------------------------------- #

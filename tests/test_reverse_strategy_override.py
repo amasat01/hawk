@@ -105,12 +105,12 @@ def by_input(dt: Param, kind: Index, x: Mutable[Scalar]):
 @kernel(steps=1)
 def by_state(dt: Param, kind: Index, x: Mutable[Scalar], c: Mutable[Index]):
     x = x + dt * M.dispatch(c, [x, -x], strategy="auto")
-    c = M.select(x > 0.0, kind, kind + 1)
+    c = M.where(x > 0.0, kind, kind + 1)
 
 
 @kernel(steps=1)
 def by_mask(dt: Param, kind: Index, terminated: Terminated, x: Mutable[Scalar]):
-    sel = M.select(terminated, kind, kind + 1)
+    sel = M.where(terminated, kind, kind + 1)
     x = x + dt * M.dispatch(sel, [x, -x])
     terminated = x > 3.0
 
@@ -129,7 +129,7 @@ def test_a_selector_reading_a_plane_the_kernel_writes_is_not(k):
 
 @kernel(steps=1)
 def by_uniform(dt: Param, kind: Index, x: Mutable[Scalar]):
-    x = x + dt * M.dispatch(M.select(dt > 0.5, kind, kind + 1), [x, -x])
+    x = x + dt * M.dispatch(M.where(dt > 0.5, kind, kind + 1), [x, -x])
 
 
 def test_a_uniform_the_selector_reads_is_listed_and_stays_static():

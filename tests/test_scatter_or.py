@@ -20,7 +20,6 @@ from conftest import _launch
 
 import hawk
 from hawk import HawkError, Index, Int32, Mutable, Scalar, UInt32, kernel
-from hawk.artifact import build_bundle
 from hawk.diff import jvp, vjp
 
 N = 1000
@@ -53,8 +52,8 @@ def _oracle(word, bit, dtype):
 
 @pytest.fixture(scope="module")
 def bundle(tmp_path_factory, cache_dir):
-    return build_bundle([mark, mark_signed], tmp_path_factory.mktemp("or"),
-                        mode="float64", targets=("cuda", "host"), cache_dir=cache_dir)
+    return hawk.build([mark, mark_signed], tmp_path_factory.mktemp("or"),
+                        precision="float64", targets=("cuda", "host"), cache_dir=cache_dir)
 
 
 @pytest.mark.parametrize("name, dtype", [("mark", np.uint32), ("mark_signed", np.int32)])
@@ -130,7 +129,7 @@ def test_many_lanes_into_a_plane_with_two_axes_equal_bitwise_or_at_on_the_host(t
     i = rng.integers(0, 3, N).astype(np.int32)
     k = rng.integers(0, 4, N).astype(np.int32)
     bit = (np.uint32(1) << (np.arange(N) % 32).astype(np.uint32)).astype(np.uint32)
-    bundle = build_bundle([mark_two_axes], tmp_path, mode="float64", targets=("host",), cache_dir=cache_dir)
+    bundle = hawk.build([mark_two_axes], tmp_path, precision="float64", targets=("host",), cache_dir=cache_dir)
     mask = np.zeros((3, 4), np.uint32)
     _launch(bundle, "mark_two_axes", "host", {"i": i, "k": k, "bit": bit, "mask": mask}).launch()
     want = np.zeros((3, 4), np.uint32)
@@ -164,7 +163,7 @@ def test_the_device_two_axis_or_equals_bitwise_or_at(tmp_path, cache_dir):
     import cupy as cp
 
     i, k, bit = _two_axis_or_inputs()
-    bundle = build_bundle([mark_two_axes], tmp_path, mode="float64", targets=("cuda", "host"), cache_dir=cache_dir)
+    bundle = hawk.build([mark_two_axes], tmp_path, precision="float64", targets=("cuda", "host"), cache_dir=cache_dir)
     mask = cp.zeros((3, 4), np.uint32)
     _launch(bundle, "mark_two_axes", "cuda", {"i": cp.asarray(i), "k": cp.asarray(k), "bit": cp.asarray(bit),
                                               "mask": mask}).launch()

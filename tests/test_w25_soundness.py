@@ -6,10 +6,9 @@ import pathlib
 import numpy as np
 import pytest
 
+import hawk
 import hawk.math as m
 from hawk import Matrix, Mutable, Vector, _ir, kernel
-from hawk import runtime as rt
-from hawk.artifact import build_bundle
 
 HERE = pathlib.Path(__file__).resolve().parent
 LANES = 8
@@ -20,7 +19,7 @@ LANES = 8
 
 def _run(bundle, name, **planes):
     art = next(a for a in bundle.artifacts if a.name == name)
-    rt.run(rt.load(bundle.directory, name, art.description), **planes)
+    hawk.run(hawk.load(bundle.directory, name, art.description), **planes)
 
 
 @kernel
@@ -48,7 +47,7 @@ def test_lstsq_above_max_dim_in_a_loop_body_is_lowered_to_qr_and_the_per_lane_wr
         x = acc
 
     with pytest.raises(HawkError, match="op qr of rank > 0"):
-        build_bundle([wide], tmp_path / "wide", targets=("host",), cache_dir=cache_dir)
+        hawk.build([wide], tmp_path / "wide", targets=("host",), cache_dir=cache_dir)
 
 
 @pytest.mark.parametrize("k,rows,cols,trips", [(gn_loop, 4, 3, 3)])
@@ -61,7 +60,7 @@ def test_lstsq_in_a_loop_body_runs_against_numpy(tmp_path, cache_dir, k, rows, c
     r = rng.standard_normal((LANES, rows))
     pl = lambda a: np.ascontiguousarray(a.reshape(LANES, -1).T)
     x = np.zeros((cols, LANES))
-    bundle = build_bundle([k], tmp_path / k.name, targets=("host",), cache_dir=cache_dir)
+    bundle = hawk.build([k], tmp_path / k.name, targets=("host",), cache_dir=cache_dir)
     _run(bundle, k.name, J=pl(J), r=pl(r), x=x)
     for lane in range(LANES):
         acc = np.zeros(cols)

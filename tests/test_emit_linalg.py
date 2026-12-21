@@ -27,8 +27,8 @@ from _linalg_kernels import (
 from conftest import sidecar_of
 from scipy.linalg import lapack
 
-from hawk import runtime as rt
-from hawk.artifact import build_bundle, emit_source
+import hawk
+from hawk.artifact import emit_source
 from hawk import _ir
 from hawk.trace.value import dispatch_node
 from hawk.trace.kernel import Kernel
@@ -51,15 +51,15 @@ def build(tmp_path_factory, cache_dir):
     root = tmp_path_factory.mktemp("la_artifacts")
 
     def make(kernel, mode):
-        bundle = build_bundle(
+        bundle = hawk.build(
             [kernel],
             pathlib.Path(root) / f"{kernel.name}_{mode}",
             targets=("host",),
             cache_dir=cache_dir,
             options={"host.profile": "native"},
-            mode=mode,
+            precision=mode,
         )
-        return rt.load(bundle.directory, kernel.name, sidecar_of(bundle, kernel.name))
+        return hawk.load(bundle.directory, kernel.name, sidecar_of(bundle, kernel.name))
 
     return make
 
@@ -91,7 +91,7 @@ def _run(kernel, planes, outs, mode):
         for name, width in outs.items()
     }
     declared = {name for _, name in kernel.arg_spec}
-    rt.run(kernel, **{k: v for k, v in planes.items() if k in declared}, **sink)
+    hawk.run(kernel, **{k: v for k, v in planes.items() if k in declared}, **sink)
     return {name: plane.reshape(outs[name], LANES).T for name, plane in sink.items()}
 
 
@@ -390,7 +390,7 @@ def test_factorisations_inside_the_arms_of_a_dispatch_run_per_case(build, strate
     vecs = rng.standard_normal((LANES, n))
     kinds = np.arange(LANES, dtype=np.int32) % 3
     x = np.zeros((n, LANES))
-    rt.run(
+    hawk.run(
         build(kernel, "float64"),
         A=_plane(mats.reshape(LANES, -1)),
         b=_plane(vecs),
@@ -417,7 +417,7 @@ def test_factorisations_inside_the_arms_of_a_dispatch_run_per_case(build, strate
 )
 def test_the_device_source_compiles_to_ptx(make, n, tmp_path, cache_dir):
     kernel = make(CTX, n)
-    bundle = build_bundle(
+    bundle = hawk.build(
         [kernel], tmp_path / kernel.name, targets=("cuda",), cache_dir=cache_dir
     )
     assert (

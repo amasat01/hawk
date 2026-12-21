@@ -13,7 +13,6 @@ from conftest import sidecar_of
 
 import hawk
 from hawk import HawkError, Meta, Mutable, Scalar, Vector
-from hawk.artifact import build_bundle
 
 
 @hawk.kernel
@@ -27,14 +26,14 @@ def plain(x: Vector[3], y: Mutable[Scalar]):
 
 
 def test_the_notes_travel_in_the_sidecar(tmp_path):
-    bundle = build_bundle([noted, plain], tmp_path, targets=("host",), options={"host.profile": "native"})
+    bundle = hawk.build([noted, plain], tmp_path, targets=("host",), options={"host.profile": "native"})
     meta = sidecar_of(bundle, noted.name)
     assert meta["plane_meta"] == {"x": {"frame": "J2000", "unit": "km"}}
     assert "plane_meta" not in sidecar_of(bundle, plain.name)
 
 
 def test_the_notes_come_back_through_the_loaded_kernel(tmp_path):
-    bundle = build_bundle([noted, plain], tmp_path, targets=("host",), options={"host.profile": "native"})
+    bundle = hawk.build([noted, plain], tmp_path, targets=("host",), options={"host.profile": "native"})
 
     def loaded(kernel):
         return hawk.load(bundle.directory, kernel.name)

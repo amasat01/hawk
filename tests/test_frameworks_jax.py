@@ -49,7 +49,7 @@ import jax.numpy as jnp  # noqa: E402
 import hawk  # noqa: E402
 from hawk import Mutable, Param, Scalar, Terminated, Vector  # noqa: E402
 from hawk.errors import HawkError  # noqa: E402
-from hawk.frameworks import LayoutWarning  # noqa: E402
+from hawk.errors import LayoutWarning  # noqa: E402
 from hawk.frameworks import jax as hawk_jax  # noqa: E402
 from hawk.ext import Guard, Kind  # noqa: E402
 from hawk.math import dot, sqrt  # noqa: E402
@@ -1266,8 +1266,8 @@ def test_a_jax_input_is_bound_in_place_and_not_copied(tmp_path):
         w = v * 2.0
         bound = _vec_plan(tmp_path).bind(v=v, w=w, a=np.zeros((3, 5)))
         assert bound.views["v"] is v
-        plane = _place.wrap(bound.door, v)
-        seen = _place.read(bound.door, plane, _place.HOST)
+        plane = _place.wrap(bound._door, v)
+        seen = _place.read(bound._door, plane, _place.HOST)
         assert seen.__array_interface__["data"][0] == v.unsafe_buffer_pointer()
         bound.launch()
         np.testing.assert_array_equal(bound.planes["a"], np.asarray(v) * 3.0)
@@ -1315,7 +1315,7 @@ def test_a_device_jax_input_is_read_in_place_and_the_written_plane_is_a_card_arr
     out = cp.zeros((3, 5))
     bound = _vec_plan(tmp_path).bind(v=v, w=v, a=out)
     assert bound.views["v"] is v
-    seen = _place.read(bound.door, _place.wrap(bound.door, v), _place.device_of(v))
+    seen = _place.read(bound._door, _place.wrap(bound._door, v), _place.device_of(v))
     assert cp.from_dlpack(seen).data.ptr == v.unsafe_buffer_pointer()
     bound.launch()
     result = jax.dlpack.from_dlpack(out)

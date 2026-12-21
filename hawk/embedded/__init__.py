@@ -12,7 +12,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
 
-from ..errors import HawkError
+from ..errors import HawkError, refuse_moved_keywords
+from ..retired import RETIRED
 
 #: The caps of a profile: ``None`` (no cap) or a non-negative ``int``.
 _CAPS = ("max_trips", "max_ops", "max_stack_bytes")
@@ -90,13 +91,14 @@ def export(
     kernel,
     directory,
     *,
-    mode: str = "float64",
+    precision="float64",
     kind=None,
     name: str | None = None,
     options=None,
     opt_level: str = "",
     profile: EmbeddedProfile | None = None,
     cache_dir=None,
+    **moved,
 ) -> EmbeddedArtifact:
     """Write ``<name>.c``, ``<name>.h`` and ``<name>.embedded.json`` of ``kernel`` into ``directory``.
 
@@ -105,6 +107,12 @@ def export(
     built under (:class:`EmbeddedProfile`); a cap the unit exceeds is refused by name.
     """
     from ..artifact import build_source
+    from ..artifact.build import precision_word
+
+    refuse_moved_keywords(
+        "hawk.embedded.export", moved, {"mode": RETIRED["precision keyword"]}
+    )
+    precision = precision_word(precision, "hawk.embedded.export")
 
     # This module exists to call the embedded C backend, so it is the one place that spells its target; the id the build
     # answers by is the binding's canonical form of that spelling.
@@ -115,7 +123,7 @@ def export(
     units = build_source(
         kernel,
         directory,
-        mode=mode,
+        precision=precision,
         targets=(target,),
         kind=kind,
         name=name,

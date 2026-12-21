@@ -51,7 +51,7 @@ def oscillator(omega: Scalar, nstop: Scalar, dt: Param, terminated: Terminated,
 
 @hawk.kernel
 def counted(n: Int32, s: Scalar, y: Mutable[Scalar]):
-    y = s * hm.real(n) + 1.0
+    y = s * hm.floating(n) + 1.0
 
 
 def _batch():

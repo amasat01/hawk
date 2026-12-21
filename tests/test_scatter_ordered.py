@@ -20,7 +20,6 @@ import hawk
 import hawk.math as m
 from hawk import HawkError, Index, Mutable, Scalar, Terminated, Vector, kernel
 from hawk.ext import IndexSet, Kind
-from hawk.artifact import build_bundle
 from hawk.diff import vjp
 
 SET = Kind("lane_set", samples=IndexSet())
@@ -40,16 +39,16 @@ def add_sq(key: Index, x: Scalar, acc: Mutable[Scalar]):
 @pytest.fixture(scope="module")
 def bundles(tmp_path_factory, cache_dir):
     root = tmp_path_factory.mktemp("scatter_ordered")
-    out = {"add": build_bundle([add], root / "add", targets=("cuda", "host"), cache_dir=cache_dir,
+    out = {"add": hawk.build([add], root / "add", targets=("cuda", "host"), cache_dir=cache_dir,
                                options={"host.profile": "native"})}
-    sq = build_bundle([add_sq], root / "sq", targets=("cuda", "host"), cache_dir=cache_dir,
+    sq = hawk.build([add_sq], root / "sq", targets=("cuda", "host"), cache_dir=cache_dir,
                       options={"host.profile": "native"})
     back = vjp(add_sq, wrt=("x",), primal_unit=sq.key)
     from hawk import Kernel
 
     grad = Kernel("add_sq_grad", back)
     out["sq"] = sq
-    out["grad"] = build_bundle([grad], root / "grad", targets=("cuda", "host"), cache_dir=cache_dir,
+    out["grad"] = hawk.build([grad], root / "grad", targets=("cuda", "host"), cache_dir=cache_dir,
                                options={"host.profile": "native"})
     return out
 
@@ -60,10 +59,9 @@ def _exec(bundle, name, target, planes, out="acc", state=None):
     planes = {k: v.copy() if k == out else v for k, v in planes.items()}
     state = {} if state is None else state
     if target == "host":
-        from hawk import runtime as rt
 
-        kern = state.setdefault("kern", rt.load(bundle.directory, name, sidecar_of(bundle, name)))
-        rt.run(kern, **planes)
+        kern = state.setdefault("kern", hawk.load(bundle.directory, name, sidecar_of(bundle, name)))
+        hawk.run(kern, **planes)
         return planes[out]
     import cupy as cp
 
@@ -163,11 +161,10 @@ def test_the_vjp_is_a_gather_and_matches_finite_differences(bundles, target):
         return float(g @ _run(bundles["sq"], "add_sq", target, key, v, cells))
 
     if target == "host":
-        from hawk import runtime as rt
 
         bar = np.zeros(n)
-        kern = rt.load(bundles["grad"].directory, "add_sq_grad", sidecar_of(bundles["grad"], "add_sq_grad"))
-        rt.run(kern, key=key, x=x, bar_acc=g, bar_x=bar)
+        kern = hawk.load(bundles["grad"].directory, "add_sq_grad", sidecar_of(bundles["grad"], "add_sq_grad"))
+        hawk.run(kern, key=key, x=x, bar_acc=g, bar_x=bar)
     else:
         import cupy as cp
 
@@ -234,7 +231,7 @@ def more(tmp_path_factory, cache_dir):
     kernels = {"add_term": add_term, "add_masked": add_masked, "add_vec": add_vec,
                "add_grid": add_grid, "add_vec_grid": add_vec_grid,
                "add_loop": add_loop, "add_two": add_two, "_add_set": hawk.kernel(_add_set, kind=SET)}
-    return {n: build_bundle([k], root / n, targets=("cuda", "host"), cache_dir=cache_dir,
+    return {n: hawk.build([k], root / n, targets=("cuda", "host"), cache_dir=cache_dir,
                             options={"host.profile": "native"}) for n, k in kernels.items()}
 
 
@@ -288,11 +285,10 @@ def test_poisoned_partial_sums_do_not_change_the_result(bundles, target):
     key, x = _case(5000, 9, seed=11)
     acc = np.zeros(9)
     if target == "host":
-        from hawk import runtime as rt
 
         # the library makes the scratch planes between the stages and keeps them in the plan: the partial sums of the first
         # launch are what the second launch starts over, and its first stage must zero them
-        bound = hawk.plan(rt.load(bundles["add"].directory, "add", sidecar_of(bundles["add"], "add"))).bind(
+        bound = hawk.plan(hawk.load(bundles["add"].directory, "add", sidecar_of(bundles["add"], "add"))).bind(
             key=key, x=x, acc=acc)
         bound.launch()
         again = np.zeros(9)
@@ -412,7 +408,7 @@ def test_nested_and_stepped_loops_are_unrolled_adds_in_program_order(bundles_loo
 @pytest.fixture(scope="module")
 def bundles_loops(tmp_path_factory, cache_dir):
     root = tmp_path_factory.mktemp("scatter_ordered_loops")
-    return {n: build_bundle([k], root / n, targets=("cuda", "host"), cache_dir=cache_dir, options={"host.profile": "native"})
+    return {n: hawk.build([k], root / n, targets=("cuda", "host"), cache_dir=cache_dir, options={"host.profile": "native"})
             for n, k in (("add_nested", add_nested), ("add_step", add_step))}
 
 
@@ -427,11 +423,10 @@ def test_a_launch_that_stopped_after_the_per_lane_stage_does_not_poison_the_next
     halved = {**every, "terminated": term}
     bundle = more["add_term"]
     if target == "host":
-        from hawk import runtime as rt
 
-        kern = rt.load(bundle.directory, "add_term", sidecar_of(bundle, "add_term"))
+        kern = hawk.load(bundle.directory, "add_term", sidecar_of(bundle, "add_term"))
         halved["acc"] = np.zeros(cells)
-        rt.run(kern, **halved)
+        hawk.run(kern, **halved)
         got = halved["acc"]
     else:
         needs_hawk("read the planes between the stages of a split kernel and stop a run after stage k: hawk.run_stages(loaded, planes, *, stop=None) -> {plane name: array}")

@@ -1,0 +1,5 @@
+kernel chol, shapes per sample, types as traced (before a build's precision=)
+    a: array float64[3,3]
+    b: array float64[3]
+    %2: float64[3,3] (chol_factor) = Op.chol(a)
+    y: float64[3] = cho_solve(%2, b)              # Mutable

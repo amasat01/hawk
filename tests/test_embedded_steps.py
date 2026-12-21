@@ -144,7 +144,7 @@ def test_a_loop_counted_at_run_time_runs_its_count_held_to_the_stated_maximum(tm
     status, held = E.run_c(art, tmp_path, N, psc_x=x, psc_n=n)
     kernel = _host(powers, tmp_path / "h", cache_dir)
     bound = O.planes(kernel, N, {"x": x, "n": n})
-    hawk.runtime.run(kernel, base=0, count=N, n_samples=N, **bound)
+    hawk.run(kernel, base=0, count=N, n_samples=N, **bound)
     y = O.returned(kernel, bound)
     assert status == 0
     assert held["mut_y"].tobytes() == y.tobytes()
@@ -199,7 +199,7 @@ def test_a_finishing_kernel_sets_its_mask_and_counts_each_newly_finished_sample_
     for _ in range(STEPS):
         status, _ = E.run_c(art, tmp_path, N, uniforms={"uni_dt": DT}, **planes_c)
         assert status == 0
-        hawk.runtime.run(kernel, base=0, count=N, n_samples=N, **planes_h)
+        hawk.run(kernel, base=0, count=N, n_samples=N, **planes_h)
     for field, name in (("mut_x", "x"), ("mut_v", "v"), ("mut_t", "t")):
         assert planes_c[field].tobytes() == planes_h[name].tobytes(), name
     assert mask_c.astype(bool).tobytes() == mask_h.tobytes() and count_c[0] == count_h[0] > 0
@@ -246,7 +246,7 @@ def test_steps_of_a_finishing_kernel_are_bit_identical_to_the_host_build(tmp_pat
     planes_h = O.planes(kernel, N, {"x": x.copy(), "v": v.copy(), "t": t.copy(), "t_final": t_final, "dt": DT,
                                     "terminated": mask_h, "finished_count": count_h})
     status, _ = E.run_c(art, tmp_path, N, uniforms={"uni_dt": DT}, **planes_c)
-    hawk.runtime.run(kernel, base=0, count=N, n_samples=N, **planes_h)
+    hawk.run(kernel, base=0, count=N, n_samples=N, **planes_h)
     assert status == 0 and count_c[0] == count_h[0]
     for field, name in (("mut_x", "x"), ("mut_v", "v"), ("mut_t", "t")):
         assert planes_c[field].tobytes() == planes_h[name].tobytes(), name

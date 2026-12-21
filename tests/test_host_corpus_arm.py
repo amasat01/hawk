@@ -21,7 +21,6 @@ from conftest import sidecar_of
 import hawk
 import hawk.math as m
 from hawk import Index, Mutable, Vector
-from hawk.artifact import build_bundle
 from hawk import _ir
 from hawk.trace.kernel import Kernel
 from hawk import Terminated
@@ -34,13 +33,13 @@ _TOL = {"float64": 1e-12, "float32": 1e-5}
 
 
 def _host(tmp_path, cache_dir, kernel, mode="float64", **kw):
-    bundle = build_bundle([kernel], tmp_path / f"{kernel.name}_{mode}", mode=mode, targets=("host",),
+    bundle = hawk.build([kernel], tmp_path / f"{kernel.name}_{mode}", precision=mode, targets=("host",),
                           options={"host.profile": "native"}, cache_dir=cache_dir, **kw)
     return O.load(bundle.directory, kernel.name, sidecar_of(bundle, kernel.name))
 
 
 def _run(loaded, count, **planes):
-    O.runtime.run(loaded, base=0, count=count, n_samples=count, **planes)
+    hawk.run(loaded, base=0, count=count, n_samples=count, **planes)
     return planes
 
 
@@ -99,7 +98,7 @@ def test_a_vector_over_a_vector_is_the_componentwise_quotient(mode, tmp_path, ca
 
 @hawk.kernel
 def scaled(n: hawk.Int32, x: hawk.Scalar, a: hawk.Param, y: Mutable[hawk.Scalar], c: Mutable[hawk.Int32]):
-    y = m.real(n) * a * m.sin(x) + m.real(m.int32(x * 3.0))
+    y = m.floating(n) * a * m.sin(x) + m.floating(m.int32(x * 3.0))
     c = n * 2
 
 
@@ -309,7 +308,7 @@ def test_the_reverse_of_the_drag_kernel_equals_the_interpreter(mode, tmp_path, c
              "bar_out": rng.uniform(-2.0, 2.0, (3, N)).astype(real)}
     names = [nm for role, nm in kernel.arg_spec if role in O.OUTPUT_ROLES]
     outs = {nm: np.zeros(given["state"].shape if nm == "bar_state" else (N,), real) for nm in names}
-    bundle = build_bundle([K.drag, kernel], tmp_path / mode, mode=mode, targets=("host",), options={"host.profile": "native"},
+    bundle = hawk.build([K.drag, kernel], tmp_path / mode, precision=mode, targets=("host",), options={"host.profile": "native"},
                           cache_dir=cache_dir)       # a derivative is built beside its primal
     loaded = O.load(bundle.directory, kernel.name, sidecar_of(bundle, kernel.name))
     got = _run(loaded, N, **given, **outs)

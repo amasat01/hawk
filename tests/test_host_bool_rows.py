@@ -12,9 +12,9 @@ import pytest
 from conftest import sidecar_of
 
 import hawk
+from hawk.build_settings import BuildSettings
 import hawk.math as m
 from hawk import Mutable, Scalar, Table
-from hawk.artifact import build_bundle
 
 K = 14
 N = 37
@@ -32,19 +32,19 @@ def search(z: Scalar, nodes: Table["i":K], y: Mutable[Scalar]):  # noqa: F821 - 
         else:
             low = mid
     iz = m.floor((low + high) / 2.0)
-    iz = m.select(iz < 2.0, 2.0, iz)
-    iz = m.select(iz > 13.0, 13.0, iz)
+    iz = m.where(iz < 2.0, 2.0, iz)
+    iz = m.where(iz > 13.0, 13.0, iz)
     x0 = nodes.at(iz - 1.0)
     x1 = nodes.at(iz)
     x2 = nodes.at(iz + 1.0)
     t = (z - x1) / (x2 - x1)
     left = z < x1
-    w = m.select(left, (z - x0) / (x1 - x0), t)
-    inside = m.select(below, False, m.select(z >= x0, z <= x2, left))
+    w = m.where(left, (z - x0) / (x1 - x0), t)
+    inside = m.where(below, False, m.where(z >= x0, z <= x2, left))
     acc = 0.0
     for j in range(40):
-        acc = acc + m.select(inside, w, 0.5) * m.select(below, x0, x1) * (z - x2) * j
-    y = m.select(inside, w * w * (3.0 - 2.0 * w), acc)
+        acc = acc + m.where(inside, w, 0.5) * m.where(below, x0, x1) * (z - x2) * j
+    y = m.where(inside, w * w * (3.0 - 2.0 * w), acc)
 
 
 def _derived(kind):
@@ -58,7 +58,7 @@ def _derived(kind):
 @pytest.mark.parametrize("which", ["primal", "jvp", "vjp"])
 def test_a_binary_search_kernel_and_its_derivatives_build_on_the_host_interchange(which, wide_form, tmp_path, cache_dir):
     k = search if which == "primal" else _derived(which)
-    b = build_bundle([k], tmp_path / "b", targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"}, wide_form=wide_form)
+    b = hawk.build([k], tmp_path / "b", targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"}, settings=BuildSettings(wide_form=wide_form))
     O.load(b.directory, k.name, sidecar_of(b, k.name))
 
 
@@ -68,9 +68,9 @@ def flagged(z: Scalar, nodes: Table["i":K], y: Mutable[Scalar]):  # noqa: F821 -
     acc = z
     for j in range(20):
         hit = z < nodes.at(j % K)
-        seen = m.select(hit, True, seen)
-        acc = m.select(seen, acc * 1.5, acc + z)
-    y = m.select(seen, acc, -acc)
+        seen = m.where(hit, True, seen)
+        acc = m.where(seen, acc * 1.5, acc + z)
+    y = m.where(seen, acc, -acc)
 
 
 @pytest.mark.parametrize("which", ["primal", "jvp", "vjp"])
@@ -79,7 +79,7 @@ def test_a_bool_carried_through_a_loop_builds_on_the_host_interchange(which, tmp
     from hawk.trace.kernel import Kernel
 
     k = flagged if which == "primal" else Kernel("flagged_" + which, {"jvp": jvp, "vjp": vjp}[which](flagged, wrt=("z",), primal_unit="0" * 64))
-    b = build_bundle([k], tmp_path / "b", targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"}, wide_form="thread")
+    b = hawk.build([k], tmp_path / "b", targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"}, settings=BuildSettings(wide_form="thread"))
     O.load(b.directory, k.name, sidecar_of(b, k.name))
 
 
@@ -91,7 +91,7 @@ def _basis(z, nodes, iz):
             lo = nodes.at(iz + (r + 1 - d))
             hi = nodes.at(iz + (r + 1))
             den = hi - lo
-            ratio = m.select(den == 0.0, 0.0, 1.0 / den)
+            ratio = m.where(den == 0.0, 0.0, 1.0 / den)
             tmp = b[r] * ratio
             b[r] = saved + (hi - z) * tmp
             saved = (z - lo) * tmp
@@ -110,8 +110,8 @@ def spline(z: Scalar, nodes: Table["i":K], y: Mutable[Scalar]):  # noqa: F821 - 
         else:
             low = mid
     iz = m.floor((low + high) / 2.0)
-    iz = m.select(iz < 2.0, 2.0, iz)
-    iz = m.select(iz > 11.0, 11.0, iz)
+    iz = m.where(iz < 2.0, 2.0, iz)
+    iz = m.where(iz > 11.0, 11.0, iz)
     b = _basis(z, nodes, iz)
     y = b[0] + 2.0 * b[1] + 3.0 * b[2] + b[3]
 
@@ -123,5 +123,5 @@ def test_a_spline_after_a_search_builds_on_the_host_interchange(which, wide_form
     from hawk.trace.kernel import Kernel
 
     k = spline if which == "primal" else Kernel("spline_" + which, {"jvp": jvp, "vjp": vjp}[which](spline, wrt=("z",), primal_unit="0" * 64))
-    b = build_bundle([k], tmp_path / "b", targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"}, wide_form=wide_form)
+    b = hawk.build([k], tmp_path / "b", targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"}, settings=BuildSettings(wide_form=wide_form))
     O.load(b.directory, k.name, sidecar_of(b, k.name))

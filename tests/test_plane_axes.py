@@ -434,11 +434,9 @@ def test_a_vector_read_from_a_plane_with_two_axes_equals_numpy_on_the_device(tmp
     import cupy as cp
     from conftest import _launch
 
-    from hawk.artifact import build_bundle
-
     lanes = 40
     where = np.array([_draw(FIELD.shape[1:], edge) for _ in range(lanes)], dtype=np.int32)
-    bundle = build_bundle([hawk.Kernel(f"read_{edge}", _vector_read(edge))], tmp_path, targets=("cuda", "host"),
+    bundle = hawk.build([hawk.Kernel(f"read_{edge}", _vector_read(edge))], tmp_path, targets=("cuda", "host"),
                           cache_dir=cache_dir)
     out = cp.zeros((3, lanes))
     planes = {"p": cp.asarray(FIELD), "i0": cp.asarray(where[:, 0].copy()), "i1": cp.asarray(where[:, 1].copy()), "y": out}
@@ -456,9 +454,7 @@ def _read_on_the_card(tmp_path, cache_dir, kernel, **planes):
     import cupy as cp
     from conftest import _launch
 
-    from hawk.artifact import build_bundle
-
-    bundle = build_bundle([kernel], tmp_path, targets=("cuda", "host"), cache_dir=cache_dir)
+    bundle = hawk.build([kernel], tmp_path, targets=("cuda", "host"), cache_dir=cache_dir)
     held = {name: cp.asarray(values) for name, values in planes.items()}
     _launch(bundle, kernel.name, "cuda", held).launch()
     cp.cuda.Device().synchronize()

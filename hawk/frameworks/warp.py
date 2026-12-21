@@ -4,7 +4,7 @@
 """A hawk per-sample kernel inside a Warp program: :func:`function`.
 
 ``fn = function(kernel)`` is a callable over ``wp.array`` planes. A call binds the
-arrays into a plan of the deployed kernel and launches it on the door of their place:
+arrays into a plan of the deployed kernel and launches it on the runtime of their place:
 on Warp's current stream of the arrays' device, stated through :class:`hawk.Stream` (no
 host sync, so it orders after earlier Warp launches and before later ones, and a
 ``wp.ScopedCapture`` records it), or on the host for CPU arrays.
@@ -29,11 +29,11 @@ Planes are ``(n,)`` for a scalar, ``(width, n)`` (component-major) or ``(n, widt
 (sample-major) for a vector or matrix, ``(1,)`` for a ``Param``, one value per column
 for a sum over samples. ``layout=`` of :func:`function` reads or states which of the two
 a call is in; results, gradients and ``out=`` are in it. A sample-major or
-non-contiguous input is copied with a :class:`~hawk.frameworks.LayoutWarning` (a tape
+non-contiguous input is copied with a :class:`~hawk.errors.LayoutWarning` (a tape
 records the copy), ``out=`` is contiguous, and a capture takes no call that copies.
 The build follows
 the call's dtype, float32 or float64; a narrower float plane is cast up on the device
-with a :class:`~hawk.frameworks.LayoutWarning` and the cast is on the tape. Outputs are
+with a :class:`~hawk.errors.LayoutWarning` and the cast is on the tape. Outputs are
 zeroed before the launch (a terminated sample stays zero); a ``Terminated`` mask the
 kernel finishes comes back as the last output, a copy of the input mask.
 

@@ -18,7 +18,6 @@ import pytest
 import hawk
 from hawk import Grid, Index, Mutable, Scalar, Vector
 from hawk import math as m
-from hawk.artifact import build_bundle
 from hawk.trace.kernel import Kernel
 
 RNG = np.random.default_rng(20261127)
@@ -159,7 +158,7 @@ def _tangent(primal):
 def bundle(tmp_path_factory, cache_dir):
     """Every primal and its tangent kernel, built for the host in float64, once."""
     kernels = [k for p in PRIMALS for k in (p, _tangent(p))]
-    return build_bundle(
+    return hawk.build(
         kernels,
         tmp_path_factory.mktemp("group_jvp"),
         targets=("host",),
@@ -171,7 +170,7 @@ def bundle(tmp_path_factory, cache_dir):
 @pytest.fixture(scope="module")
 def share_bundle(tmp_path_factory, cache_dir):
     """The normalisations and their tangents, built apart from the other kernels."""
-    return build_bundle(
+    return hawk.build(
         [k for p in SHARES for k in (p, _tangent(p))],
         tmp_path_factory.mktemp("group_jvp_share"),
         targets=("host",),
@@ -397,7 +396,7 @@ def test_the_tangent_of_integer_scratch_and_the_rank_and_size_is_nothing():
             k = g.scratch("k", hawk.Index)
             k[g.rank] = g.rank
             g.barrier()
-            y = x * m.real(k.at(g.rank + 1, edge="wrap")) + m.real(g.size)
+            y = x * m.floating(k.at(g.rank + 1, edge="wrap")) + m.floating(g.size)
 
     derived = hawk.diff.jvp(counted)
     assert set(derived.tangents) == {"dot_x", "dot_y"}
@@ -411,7 +410,7 @@ def test_a_scratch_plane_no_lane_reads_still_gets_its_tangent_plane_beside_it():
         with hawk.group(lanes=8) as g:
             t = g.scratch("t", Scalar)
             t[g.rank] = x
-            y = x * m.real(g.size)
+            y = x * m.floating(g.size)
 
     derived = hawk.diff.jvp(unread)
     names = {s.field_text("name") for s in derived[0].field_nodes("scratch")}
@@ -428,7 +427,7 @@ def keyed_add(
     """Each lane adds the square of its value into the cell it names, beside a per-lane output."""
     with hawk.group(lanes=8) as g:
         hawk.scatter(acc, contract="plain")[cell] += x * x
-        total = x * x * m.real(g.size)
+        total = x * x * m.floating(g.size)
 
 
 @hawk.kernel
@@ -438,14 +437,14 @@ def keyed_store(
     """Each lane stores the square of its value into the cell it names (distinct cells), beside a per-lane output."""
     with hawk.group(lanes=8) as g:
         hawk.scatter(slot, conflict="any")[cell] = x * x
-        total = x * x * m.real(g.size)
+        total = x * x * m.floating(g.size)
 
 
 @pytest.fixture(scope="module")
 def keyed_bundle(tmp_path_factory, cache_dir):
     """The keyed kernels and their tangents, built for the host in float64."""
     kernels = [k for p in (keyed_add, keyed_store) for k in (p, _tangent(p))]
-    return build_bundle(
+    return hawk.build(
         kernels,
         tmp_path_factory.mktemp("group_jvp_keyed"),
         targets=("host",),

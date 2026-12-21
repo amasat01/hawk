@@ -21,8 +21,6 @@ import hawk
 import hawk.math as m
 from hawk import Grid, HawkError, Mutable, Scalar, Vector
 from hawk import _lane_bind as LB
-from hawk import runtime as rt
-from hawk.artifact import build_bundle
 from hawk.trace.decl import Plane
 
 BINS = 16
@@ -43,9 +41,9 @@ def loaded(tmp_path_factory, cache_dir):
     root = tmp_path_factory.mktemp("hawk_axis_sinks")
     out = {}
     for k in (hist, cells):
-        bundle = build_bundle([k], pathlib.Path(root) / k.name, targets=("host",),
+        bundle = hawk.build([k], pathlib.Path(root) / k.name, targets=("host",),
                               cache_dir=cache_dir, options={"host.profile": "native"})
-        out[k.name] = rt.load(bundle.directory, k.name, sidecar_of(bundle, k.name))
+        out[k.name] = hawk.load(bundle.directory, k.name, sidecar_of(bundle, k.name))
     return out
 
 
@@ -95,7 +93,7 @@ def test_an_omitted_sink_is_allocated_zero_and_filled(loaded):
     x = np.random.default_rng(5).random(1000)
     bins = np.zeros(LB.output_shape(k.sidecar, "bins", 1, len(x)))
     assert bins.shape == (BINS,)
-    rt.run(k, x=x, bins=bins)
+    hawk.run(k, x=x, bins=bins)
     np.testing.assert_array_equal(bins, _ref_hist(x))
 
 
@@ -104,9 +102,9 @@ def test_a_passed_sink_keeps_its_contents(loaded):
     x = np.random.default_rng(6).random(500)
     start = np.arange(BINS, dtype=float) * 100.0
     bins = start.copy()
-    rt.run(k, x=x, bins=bins)
+    hawk.run(k, x=x, bins=bins)
     np.testing.assert_array_equal(bins, start + _ref_hist(x))
-    rt.run(k, x=x, bins=bins)
+    hawk.run(k, x=x, bins=bins)
     np.testing.assert_array_equal(bins, start + 2 * _ref_hist(x))
 
 
@@ -115,7 +113,7 @@ def test_two_axes_bind_payload_then_axes(loaded):
     x = np.random.default_rng(7).random((4, 8))
     tb = np.zeros(LB.output_shape(k.sidecar, "tb", 1, 32))
     assert tb.shape == (4, 8)
-    rt.run(k, x=x, tb=tb)
+    hawk.run(k, x=x, tb=tb)
     np.testing.assert_array_equal(tb, x)
 
 
@@ -130,4 +128,4 @@ def test_a_wrong_bound_shape_is_refused_naming_the_axes(loaded, name, shape, wan
     sink = "bins" if name == "hist" else "tb"
     kw = ({"x": np.zeros(8)} if name == "hist" else {"x": np.zeros((4, 8))})
     with pytest.raises(HawkError, match=want):
-        rt.run(k, **kw, **{sink: np.zeros(shape)})
+        hawk.run(k, **kw, **{sink: np.zeros(shape)})

@@ -28,7 +28,6 @@ from _own_views import OwnViews
 from conftest import sidecar_of
 
 import hawk
-from hawk import runtime as rt
 from hawk._plane_layout import plane_layout
 from hawk.errors import HawkError
 
@@ -37,7 +36,7 @@ N = 8
 
 def _vec3(built):
     bundle = built["vec3"]
-    return rt.load(bundle.directory, "vec3_scale", sidecar_of(bundle, "vec3_scale"))
+    return hawk.load(bundle.directory, "vec3_scale", sidecar_of(bundle, "vec3_scale"))
 
 
 def _x(n=N):
@@ -47,7 +46,7 @@ def _x(n=N):
 def test_native_plane_runs(built):
     x = _x()
     y = np.zeros((3, N))
-    rt.run(_vec3(built), x=x, a=2.0, y=y)
+    hawk.run(_vec3(built), x=x, a=2.0, y=y)
     np.testing.assert_allclose(y, 2.0 * x)
 
 
@@ -57,7 +56,7 @@ def test_a_transposed_view_binds_zero_copy_both_ways(built):
     place, so the caller's (3, N) storage holds the answer."""
     x = _x()
     y_native = np.zeros((3, N))
-    rt.run(_vec3(built), x=x.T, a=2.0, y=y_native.T)
+    hawk.run(_vec3(built), x=x.T, a=2.0, y=y_native.T)
     np.testing.assert_allclose(y_native, 2.0 * x)
 
 
@@ -65,7 +64,7 @@ def test_n_is_inferred_from_the_leading_axis_of_a_transposed_view(built):
     """``_n_from`` must vote L, not the width 3, for an (L, 3) view."""
     x = _x(5)
     y = np.zeros((3, 5))
-    rt.run(_vec3(built), x=x.T, a=1.0, y=y.T)
+    hawk.run(_vec3(built), x=x.T, a=1.0, y=y.T)
     np.testing.assert_allclose(y, x)
 
 
@@ -95,7 +94,7 @@ def test_a_sample_major_array_of_another_library_binds_as_its_own_transpose(buil
     arrays = {name: held(array) for name, array in memory.items()}
     kernel = _vec3(built)
     put(x)
-    rt.run(kernel, a=2.0, **arrays)
+    hawk.run(kernel, a=2.0, **arrays)
     np.testing.assert_array_equal(written(), 2.0 * x)
     bound = hawk.plan(kernel, hawk.HostTeam if place == "host" else hawk.DeviceKernel).bind(a=-3.0, **arrays)
     assert {name: _address(bound.views[name]) for name in arrays} == {name: _address(arrays[name]) for name in arrays}
@@ -119,7 +118,7 @@ def test_one_sample_of_another_librarys_array_binds_as_a_batch_of_one(built, pla
         return memory["y"] if place == "host" else library.asnumpy(memory["y"])
 
     kernel = _vec3(built)
-    rt.run(kernel, a=2.0, **arrays)
+    hawk.run(kernel, a=2.0, **arrays)
     np.testing.assert_array_equal(written(), [2.0, 4.0, 8.0])
     bound = hawk.plan(kernel, hawk.HostTeam if place == "host" else hawk.DeviceKernel).bind(a=-3.0, **arrays)
     assert {name: _address(bound.views[name]) for name in arrays} == {name: _address(arrays[name]) for name in arrays}
@@ -136,14 +135,14 @@ def test_a_contiguous_sample_major_plane_is_refused_with_the_fix(built):
     y = np.zeros((3, N))
     with pytest.raises(HawkError, match=r"(?s)'x'.*sample-major.*\(8, 3\).*"
                                         r"\(3, L\).*ascontiguousarray\(x\.T\)"):
-        rt.run(_vec3(built), x=x, a=2.0, y=y, n_samples=N)
+        hawk.run(_vec3(built), x=x, a=2.0, y=y, n_samples=N)
 
 
 def test_a_contiguous_sample_major_output_is_refused(built):
     x = _x()
     y = np.zeros((N, 3))
     with pytest.raises(HawkError, match=r"'y'.*sample-major"):
-        rt.run(_vec3(built), x=x, a=2.0, y=y, n_samples=N)
+        hawk.run(_vec3(built), x=x, a=2.0, y=y, n_samples=N)
 
 
 def test_a_square_plane_needs_its_axis_said(built):
@@ -152,8 +151,8 @@ def test_a_square_plane_needs_its_axis_said(built):
     x = _x(3)
     y = np.zeros((3, 3))
     with pytest.raises(HawkError, match="samples_first"):
-        rt.run(_vec3(built), x=x, a=3.0, y=y)
-    rt.run(_vec3(built), x=x, a=3.0, y=y, layout="samples_last")
+        hawk.run(_vec3(built), x=x, a=3.0, y=y)
+    hawk.run(_vec3(built), x=x, a=3.0, y=y, layout="samples_last")
     np.testing.assert_allclose(y, 3.0 * x)
 
 
@@ -183,7 +182,7 @@ def test_plane_layout_single_sample_corpus():
 
 def _scalar(built):
     bundle = built["axpb"]
-    return rt.load(bundle.directory, "axpb", sidecar_of(bundle, "axpb"))
+    return hawk.load(bundle.directory, "axpb", sidecar_of(bundle, "axpb"))
 
 
 def test_one_sample_equals_its_batch_column_bit_for_bit(built):
@@ -192,11 +191,11 @@ def test_one_sample_equals_its_batch_column_bit_for_bit(built):
     x = _x(7)
     y = np.zeros((3, 7))
     k = _vec3(built)
-    rt.run(k, x=x, a=1.5, y=y)
+    hawk.run(k, x=x, a=1.5, y=y)
     assert len({tuple(c) for c in y.T}) == 7
     for i in range(7):
         yi = np.zeros(3)
-        rt.run(k, x=np.ascontiguousarray(x[:, i]), a=1.5, y=yi)
+        hawk.run(k, x=np.ascontiguousarray(x[:, i]), a=1.5, y=yi)
         assert np.array_equal(yi, y[:, i])
         assert all(not np.array_equal(yi, y[:, j]) for j in range(7) if j != i)
 
@@ -205,20 +204,20 @@ def test_one_scalar_sample_is_a_zero_d_array_written_in_place(built):
     k = _scalar(built)
     x = np.arange(5, dtype=float) * 0.5 + 1.0
     y = np.zeros(5)
-    rt.run(k, x=x, a=2.0, b=-1.0, y=y)
+    hawk.run(k, x=x, a=2.0, b=-1.0, y=y)
     for i in range(5):
         yi = np.zeros(())
-        rt.run(k, x=np.array(x[i]), a=2.0, b=-1.0, y=yi)
+        hawk.run(k, x=np.array(x[i]), a=2.0, b=-1.0, y=yi)
         assert yi == y[i]
 
 
 def test_one_matrix_sample_binds_as_r_by_c(built):
     bundle = built["mat"]
-    k = rt.load(bundle.directory, "mat_apply", sidecar_of(bundle, "mat_apply"))
+    k = hawk.load(bundle.directory, "mat_apply", sidecar_of(bundle, "mat_apply"))
     m = np.arange(9, dtype=float).reshape(3, 3) + 1.0
     v = np.array([1.0, -2.0, 0.5])
     y = np.zeros(3)
-    rt.run(k, m=m, v=v, y=y)
+    hawk.run(k, m=m, v=v, y=y)
     assert np.array_equal(y, m @ v)
 
 
@@ -226,19 +225,19 @@ def test_a_mix_of_one_sample_and_a_batch_is_refused_naming_both(built):
     with pytest.raises(HawkError, match=(
             r"'x' is one sample \(shape \(3,\)\) but 'y' is a batch of 8 "
             r"\(shape \(3, 8\)\); a call is one sample or one batch, never both")):
-        rt.run(_vec3(built), x=np.ones(3), a=1.0, y=np.zeros((3, N)))
+        hawk.run(_vec3(built), x=np.ones(3), a=1.0, y=np.zeros((3, N)))
 
 
 def test_a_python_number_bound_to_a_plane_the_kernel_writes_is_refused(built):
     with pytest.raises(HawkError, match=(
             r"argument 'y' was given a Python float, which cannot be bound by "
             r"address or receive a write; pass a writable 0-d array \(np.array\(y\)\)")):
-        rt.run(_scalar(built), x=np.array(2.0), a=1.0, b=0.0, y=0.0)
+        hawk.run(_scalar(built), x=np.array(2.0), a=1.0, b=0.0, y=0.0)
 
 
 def test_a_python_number_for_a_plane_the_kernel_reads_is_that_one_sample(built):
     y = np.zeros(())
-    rt.run(_scalar(built), x=2.0, a=3.0, b=0.5, y=y)
+    hawk.run(_scalar(built), x=2.0, a=3.0, b=0.5, y=y)
     assert y == 3.0 * 2.0 + 0.5
 
 
@@ -250,4 +249,4 @@ def test_a_plane_longer_than_n_samples_is_refused_with_the_slice_to_pass(built):
     y = np.zeros((3, L))
     with pytest.raises(HawkError, match=rf"plane 'x' is declared 3 component\(s\) wide, so at n={N} its plane is "
                                         rf"\(3, {N}\); got \(3, {L}\); pass a slice of {N} samples"):
-        rt.run(_vec3(built), x=x, a=2.0, y=y, n_samples=N)
+        hawk.run(_vec3(built), x=x, a=2.0, y=y, n_samples=N)

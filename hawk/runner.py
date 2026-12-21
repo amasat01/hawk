@@ -11,7 +11,7 @@ over one namespace of planes: a name is one plane in every plan that declares it
 
 A run can be recorded (``record=True``) and reversed (:func:`hawk.reverse`): the library keeps the states the reverse
 needs and runs the vjp of the step backwards over them. The taping twin and the vjp of the step are units of the kernel's own
-library, named by the ``derived`` records of its sidecar (:func:`hawk.deploy` with ``record=True`` builds them). ``events="refine"`` locates each
+library, named by the ``derived`` records of its description (:func:`hawk.deploy` with ``record=True`` builds them). ``events="refine"`` locates each
 stop inside its stop step (:class:`Runner` ``t_stop`` and ``event_status``).
 """
 
@@ -30,20 +30,18 @@ from .errors import HawkError
 from .host_steps import BoundHostStep
 from ._plane_layout import describe
 from .plans import Plan, deploy, to_numpy
-from .runtime import BoundPlan, LoadedKernel, through_door
+from .retired import refuse_retired
+from .runtime import BoundPlan, LoadedKernel, _through_door
 from . import _ir
 from .trace import Kernel
 
 __all__ = [
-    "ActiveSet",
     "GradientReport",
     "Gradients",
     "RunRecord",
     "RunReport",
     "Runner",
     "SimResult",
-    "simulate",
-    "until_done",
 ]
 
 #: The door's words for where a stop is taken, and for a sample with no crossing in its stop step.
@@ -127,7 +125,7 @@ class ActiveSet:
 
         loaded = kernel.kernel if isinstance(kernel, Plan) else kernel
         names = (
-            loaded.active_set or loaded.lane_set
+            loaded.active_set or loaded.index_set
             if isinstance(loaded, LoadedKernel)
             else ()
         )
@@ -276,24 +274,21 @@ class Gradients(Mapping):
         return f"<hawk.Gradients {sorted(self._values)}>"
 
 
-#: The words of ``policy=`` of a reverse and what the library does for each: it makes the sums over samples of a gradient in one
-#: deterministic compensated order, which ``"compensated"`` and ``"auto"`` ask for. ``"ordered"`` asks for a plain sum in sample
-#: order, which the library does not do.
-_POLICIES = MappingProxyType({"compensated": True, "auto": True, "ordered": False})
-
-
-def check_reverse_options(strict, policy, who: str) -> bool:
-    """``strict`` as a bool, after refusing by name a ``strict`` that is no bool and a ``policy`` the library does not do."""
+def check_reverse_options(strict, contract, who: str) -> bool:
+    """``strict`` as a bool, after refusing by name a ``strict`` that is no bool and a ``contract`` the library does not do:
+    it adds the sums over samples of a gradient in one deterministic compensated order, ``"compensated"``."""
     if not isinstance(strict, bool):
         raise HawkError(f"{who}: strict= is True or False, got {strict!r}")
-    if policy not in _POLICIES:
-        raise HawkError(f"{who}: policy={policy!r} is not one of {sorted(_POLICIES)}")
-    if not _POLICIES[policy]:
+    if contract in ("auto", "ordered"):
+        refuse_retired("reverse contract word", who=who, word=contract)
+    if contract == "fixed":
         raise HawkError(
-            f"{who}: policy={policy!r} asks for the sums over samples in plain sample order; the library sums them in "
-            "one deterministic compensated order ('compensated' or 'auto'), and strict=True refuses a gradient that "
-            "is not reproducible instead of reporting it"
+            f"{who}: contract='fixed' asks for the sums over samples in a plain fixed order; the library adds them in "
+            "one deterministic compensated order (contract='compensated'), and strict=True refuses a gradient that is "
+            "not reproducible instead of reporting it"
         )
+    if contract != "compensated":
+        raise HawkError(f"{who}: contract={contract!r} is not 'compensated'")
     return strict
 
 
@@ -346,10 +341,10 @@ class Runner:
         # the framework arrays bound: the door's stream waits for their pending writes before each run and reset
         self._producers = _place.foreign(array for bound in bounds for array in bound.views.values())
         self._layout = layout
-        self._door = bounds[0].door
-        if any(bound.door is not self._door for bound in bounds):
+        self._door = bounds[0]._door
+        if any(bound._door is not self._door for bound in bounds):
             raise HawkError(
-                "Runner: the plans of one model run on one door, and their planes are in more than one memory; "
+                "Runner: the plans of one model run on one runtime, and their planes are in more than one memory; "
                 "bind them all in the same place"
             )
         self._counted = [{"finished": 0, "steps": None, "mix": ()} for _ in bounds]
@@ -395,12 +390,12 @@ class Runner:
         self._step_graphs = [graph for graph, _ in step_graphs]
         if any(graph._door is not self._door for graph in self._step_graphs):
             raise HawkError(
-                "Runner: the host steps and the plans of one model run on one door, and their arrays are in "
+                "Runner: the host steps and the plans of one model run on one runtime, and their arrays are in "
                 "more than one memory; bind them all in the same place"
             )
         if step_graphs:
             options["steps"] = [(graph._graph, after) for graph, after in step_graphs]
-        self._handle = through_door(
+        self._handle = _through_door(
             self._door.runner_new,
             [bound.handle for bound in bounds],
             max_steps,
@@ -437,8 +432,8 @@ class Runner:
         streams.apply(self._door)
         _place.order_behind(self._door, self._producers)
         started = time.perf_counter()
-        report = through_door(self._door.run, self._handle)
-        through_door(self._door.sync)
+        report = _through_door(self._door.run, self._handle)
+        _through_door(self._door.sync)
         wall = time.perf_counter() - started
         for i, bound in enumerate(self._bounds):
             latest = bound.counters()
@@ -501,7 +496,7 @@ class Runner:
         self._check_open("reset")
         streams.apply(self._door)
         _place.order_behind(self._door, self._producers)
-        through_door(self._door.runner_reset, self._handle)
+        _through_door(self._door.runner_reset, self._handle)
         self._counted = [
             {"finished": 0, "steps": None, "mix": ()} for _ in self._bounds
         ]
@@ -511,7 +506,7 @@ class Runner:
         ``-1`` where the loop has none), and for a reverse its ``steps_reverse`` choice, ``reverse_passes`` and
         ``reverse_bitwise``. This is the one read-back of the loop's policy."""
         self._check_open("figures")
-        return through_door(self._door.runner_figures, self._handle)
+        return _through_door(self._door.runner_figures, self._handle)
 
     def t_stop(self):
         """The time each sample stopped at, located inside its stop step, as an array of the time plane's type in the runner's
@@ -538,10 +533,10 @@ class Runner:
             "status": place.zeros(template.shape[-1:], "int8"),
         }
         wrapped = [
-            through_door(_place.wrap, self._door, made[name])
+            _through_door(_place.wrap, self._door, made[name])
             for name in ("t_stop", "status")
         ]
-        through_door(self._door.run_events, self._handle, *wrapped)
+        _through_door(self._door.run_events, self._handle, *wrapped)
         return [made[name] for name in which]
 
     def _place_like(self, array):
@@ -561,7 +556,7 @@ class Runner:
 
         self._check_open("pipeline")
         return Graph.from_handle(
-            self._door, through_door(self._door.runner_graph, self._handle)
+            self._door, _through_door(self._door.runner_graph, self._handle)
         )
 
     @property
@@ -617,9 +612,9 @@ class Runner:
                 )
         door, sides = self._door, []
         for views in (seeds, grad_views):
-            planes = [through_door(_place.wrap, door, view) for view in views.values()]
+            planes = [_through_door(_place.wrap, door, view) for view in views.values()]
             sides.append(([kernel.slot(name) for name in views], planes))
-        through_door(door.reverse, self._handle, *sides)
+        _through_door(door.reverse, self._handle, *sides)
         figures = self.figures()
         bitwise = bool(figures["reverse_bitwise"])
         if strict and not bitwise:
@@ -639,7 +634,7 @@ class Runner:
         """Free the library's runner and plans at once; every later call on this runner is refused as closed. Closing twice
         is harmless."""
         if self._handle.live:
-            through_door(self._door.runner_free, self._handle)
+            _through_door(self._door.runner_free, self._handle)
         for bound in self._bounds:
             bound.close()
 

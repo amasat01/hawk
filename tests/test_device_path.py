@@ -122,7 +122,7 @@ def test_synchronize_waits_on_the_host_door_once_it_is_open(plan):
     plan.run(x=np.arange(N, dtype=np.float64), a=1.0, b=0.0)
     from hawk import backends
 
-    assert any(backend.open_doors() for backend in backends.found().values())
+    assert any(backend._open_doors() for backend in backends.found().values())
     assert hawk.synchronize() is None
 
 
@@ -171,7 +171,7 @@ def test_asarray_names_the_form_of_a_device(device, refused_by):
 
 @pytest.mark.parametrize("device", ["cuda:1", "cuda"])
 def test_a_device_place_is_read_by_the_binding_with_its_ordinal(device):
-    backend, target, ordinal = backends.place(device)
+    backend, target, ordinal = backends.device(device)
     assert (backend.name, target, ordinal) == ("cuda", "cuda", int(device.partition(":")[2] or 0))
 
 

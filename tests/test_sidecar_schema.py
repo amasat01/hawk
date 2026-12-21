@@ -32,7 +32,7 @@ def _grid(lane: Grid["channel", "sample":8], x: Scalar) -> Scalar:
 
 
 def _sidecar(kernel):
-    return sidecar_of_kernel(kernel, fmt="host", scalar_type="float64")
+    return sidecar_of_kernel(kernel, fmt="host", precision="float64")
 
 
 @pytest.mark.parametrize("kernel", [_flat, _grid], ids=["flat", "grid"])

@@ -36,7 +36,6 @@ from conftest import sidecar_of
 
 import hawk
 from hawk import Mutable, Param, Scalar, Terminated, kernel
-from hawk.artifact import build_bundle
 from _unit_sidecar import finish_mask, sidecar_of_kernel
 from hawk.errors import HawkError
 from hawk import _ir
@@ -98,7 +97,7 @@ def test_the_walk_records_the_finish_and_binds_the_counter():
 
 def test_a_finishing_kernels_sidecar_declares_the_finish():
     meta = sidecar_of_kernel(osc_finish, steps=osc_finish.steps, fmt="ptx",
-                        scalar_type="float64")
+                        precision="float64")
     assert meta["finish"] == {"mask": "terminated", "counter": "finished_count",
                               "steps": 1}
     assert meta["terminated_readonly"] is False
@@ -110,7 +109,7 @@ def test_a_finishing_kernels_sidecar_declares_the_finish():
 def test_a_non_finishing_kernel_keeps_its_readonly_sidecar():
     import _deployable as D
 
-    plain = sidecar_of_kernel(D.diagnostic, fmt="ptx", scalar_type="float64")
+    plain = sidecar_of_kernel(D.diagnostic, fmt="ptx", precision="float64")
     assert "finish" not in plain and plain["terminated_readonly"] is True
     assert ["lookup", "finished_count"] not in plain["arg_spec"]
 
@@ -188,7 +187,7 @@ def test_a_finish_inside_a_for_refuses():
 @pytest.fixture(scope="module")
 def bundles(tmp_path_factory, cache_dir):
     root = tmp_path_factory.mktemp("finish")
-    return build_bundle([osc_finish, stop_only], root / "finish",
+    return hawk.build([osc_finish, stop_only], root / "finish",
                         targets=("cuda", "host"), cache_dir=cache_dir)
 
 
@@ -324,7 +323,7 @@ def test_an_active_set_build_of_a_finishing_kernel_keeps_the_finish(tmp_path,
     from hawk.ext import Guard, Kind
 
     active = Kind("finish_active", guard=Guard(active_set=True))
-    bundle = build_bundle([osc_finish], tmp_path / "active", kind=active,
+    bundle = hawk.build([osc_finish], tmp_path / "active", kind=active,
                           targets=("cuda", "host"), cache_dir=cache_dir)
     side = sidecar_of(bundle, "osc_finish")
     assert side["finish"] == {"mask": "terminated", "counter": "finished_count",

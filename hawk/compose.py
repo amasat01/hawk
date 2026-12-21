@@ -12,7 +12,7 @@ from .graph import Graph
 from .retired import RETIRED
 from .runtime import BoundPlan
 
-__all__ = ["GraphComposer"]
+__all__: list[str] = []  # GraphComposer is spelled hawk.GraphComposer
 
 _MODES = ("sequenced", "conditional")
 

@@ -27,7 +27,7 @@ PARTITIONS = (2, 3, 7)
 def loaded(tmp_path_factory):
     """``energy`` (the sum over samples of ``v . v``) built once for this machine."""
     root = tmp_path_factory.mktemp("sum_partitions")
-    bundle = hawk.artifact.build_bundle([D.energy], root / "bundle", targets=("host",), cache_dir=root / "cache")
+    bundle = hawk.build([D.energy], root / "bundle", targets=("host",), cache_dir=root / "cache")
     return hawk.load(bundle.directory, "energy")
 
 
@@ -66,7 +66,7 @@ def test_the_uncut_sum_is_the_exact_sum_within_the_bound_of_a_compensated_sum(lo
 @pytest.mark.parametrize("n", COUNTS)
 def test_a_sum_cut_into_partitions_on_a_device_has_the_bits_of_the_uncut_sum(tmp_path, n):
     """The same on the device structure, over arrays in device memory: the cell of every cut is that of one partition."""
-    bundle = hawk.artifact.build_bundle(
+    bundle = hawk.build(
         [D.energy], tmp_path / "bundle", targets=("cuda", "host"), cache_dir=tmp_path / "cache"
     )
     kernel = hawk.load(bundle.directory, "energy")

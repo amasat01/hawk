@@ -420,7 +420,9 @@ def test_a_recording_of_a_time_stepped_kernel_states_the_start_copy_and_its_grad
 def test_a_build_refuses_what_it_cannot_record_by_name(cache_dir):
     with pytest.raises(HawkError, match="window= is the steps a recorded run keeps"):
         hawk.deploy(one, window=4, cache_dir=cache_dir)
-    with pytest.raises(HawkError, match="record= is a window of steps"):
+    with pytest.raises(
+        HawkError, match="window= is the number of steps a recorded run keeps"
+    ):
         hawk.deploy(one, record=True, window=0, cache_dir=cache_dir)
 
 

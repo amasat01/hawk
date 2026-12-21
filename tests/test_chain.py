@@ -20,7 +20,6 @@ import hawk
 import hawk.math as m
 from hawk import Mutable, Scalar, Vector
 from conftest import assert_within, device_array, device_spill_stores, sidecar_of
-from hawk.artifact import build_bundle
 from hawk.errors import HawkError
 from hawk import _ir
 from hawk._place import as_target
@@ -133,10 +132,10 @@ def _deploy_run(kernel, where: str, dtype: str, planes: dict):
     deployed plan."""
     held = {name: planes[name] for _, name in kernel.arg_spec}
     if where == "host":
-        plan = hawk.deploy(kernel, scalar_type=dtype)
+        plan = hawk.deploy(kernel, precision=dtype)
         plan.run(**held)
         return plan
-    plan = hawk.deploy(kernel, scalar_type=dtype, targets=("host", where))
+    plan = hawk.deploy(kernel, precision=dtype, targets=("host", where))
     plan(**held)
     hawk.synchronize()
     return plan
@@ -250,7 +249,7 @@ def test_chain_refuses_a_cross_sample_read():
 
 def _stages(kernel, dtype: str, target: str, tmp_path) -> list:
     """The kernels a bundle of ``kernel`` launches, in order."""
-    bundle = build_bundle([kernel], tmp_path / f"{kernel.name}_{target}", targets=(target,), mode=dtype,
+    bundle = hawk.build([kernel], tmp_path / f"{kernel.name}_{target}", targets=(target,), precision=dtype,
                           **({"options": {"cuda.arch": "sm_61"}} if target == "cuda" else {}))
     side = as_target(sidecar_of(bundle, kernel.name), target)
     return [st["kernel"] for st in side.get("stages", ())] or [kernel.name]
@@ -265,7 +264,7 @@ def _stages(kernel, dtype: str, target: str, tmp_path) -> list:
 def test_a_chain_on_the_device_spills_nothing_to_local_memory(chained, dtype, tmp_path):
     """The library fences the register file of a fused chain: its device build, cut or whole, keeps every stage out of
     local memory."""
-    bundle = build_bundle([chained], tmp_path, targets=("cuda",), mode=dtype)
+    bundle = hawk.build([chained], tmp_path, targets=("cuda",), precision=dtype)
     stores = device_spill_stores(bundle, chained.name, tmp_path)
     assert stores and set(stores) == {0}, stores
 
@@ -329,11 +328,11 @@ def _guarded_run(kernel, target, dead, group_live=None):
               **{nm: xp.full((8, n), 7.0) for _, nm in kernel.arg_spec if nm not in ("x", "terminated")}}
     if group_live is not None and target == "host":
         # a host whose rule cuts the chain (avx2, sse2) runs it as stages, which ``hawk.load`` loads as one split kernel
-        bundle = build_bundle([kernel], pathlib.Path(group_live) / kernel.name, targets=(target,))
+        bundle = hawk.build([kernel], pathlib.Path(group_live) / kernel.name, targets=(target,))
         loaded = hawk.load(bundle.directory, kernel.name)
         hawk.plan(loaded).bind(**planes, **hawk.ActiveSet(dead).planes(loaded)).launch()
     elif group_live is not None:
-        plan = hawk.deploy(kernel, scalar_type="float64", targets=("host", target))
+        plan = hawk.deploy(kernel, precision="float64", targets=("host", target))
         made = hawk.ActiveSet(dead).planes(plan)        # the map and count of the live groups, made on the host, copied over
         plan(**planes, **{name: device_array(value, xp) for name, value in made.items()})
         hawk.synchronize()

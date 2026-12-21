@@ -16,7 +16,7 @@ kernel alongside its own gradient is expected to (see
 ``hawk/tests/test_artifact_derivative_per_kernel.py``). Every plane the
 derivative kernels declare (``bar_x``, ``bar_x_next``, ``dot_x``,
 ``dot_x_next``) is named through ``hawk.diff.ADJOINT_PREFIX``/
-``TANGENT_PREFIX`` and then confirmed against the built bundle's own sidecars
+``TANGENT_PREFIX`` and then confirmed against the built bundle's own descriptions
 -- never assumed.
 
 The device arm (``--device``) checks hawk's vjp/jvp against
@@ -39,7 +39,7 @@ at the default batch (65536). ``--sweep`` prints the same table over batch
 sizes 1, 32, 4096, 65536 and 1048576 (reps=1 per point, comfortably under two
 minutes). The measured numbers come from the ``vjp_vs_torch`` row of the runtime's feature card; this sweep is a demo
 measurement, not a benchmark, so run ``--sweep`` for the actual numbers on
-your own card.
+your own device.
 
 Run it with ``python examples/autodiff_vs_torch.py --host`` (CPU) or
 ``--device`` (GPU, needs torch); add ``--sweep`` for the timing table over
@@ -159,13 +159,13 @@ def build_artifact(directory, targets) -> object:
     primal = step_kernel()
     vjp_kernel, jvp_kernel = derivative_kernels(primal)
     return hawk.build([primal, vjp_kernel, jvp_kernel], pathlib.Path(directory),
-                        mode="float32", targets=tuple(targets))
+                        precision="float32", targets=tuple(targets))
 
 
 # --------------------------------------------------------------------------- #
 # The consumer side: load the artifact and run it.
 # --------------------------------------------------------------------------- #
-def _sidecar(bundle, name: str) -> dict:
+def _description(bundle, name: str) -> dict:
     return next(a.description for a in bundle.artifacts if a.name == name)
 
 
@@ -181,7 +181,7 @@ def _plane_names() -> SimpleNamespace:
     ``<prefix>_<primal plane>`` via ``hawk.diff.ADJOINT_PREFIX``/
     ``TANGENT_PREFIX`` -- never a bare string literal. Every caller still
     confirms the ROLE each one actually got by reading it off the built
-    bundle's own sidecar (see :func:`_assert_plane_roles`), rather than
+    bundle's own description (see :func:`_assert_plane_roles`), rather than
     trusting the naming rule alone."""
     from hawk.diff import ADJOINT_PREFIX, TANGENT_PREFIX
 
@@ -195,8 +195,8 @@ def _plane_names() -> SimpleNamespace:
 
 
 def _assert_plane_roles(kernel, expected: dict) -> None:
-    """Read ``kernel.arg_spec`` (taken straight from the sidecar) and confirm every expected plane is there with the role
-    named -- the "read from sidecars, never guess" check applied to the
+    """Read ``kernel.arg_spec`` (taken straight from the description) and confirm every expected plane is there with the role
+    named -- the "read from descriptions, never guess" check applied to the
     example's OWN bindings, not only to the test."""
     roles = {name: role for role, name in kernel.arg_spec}
     for name, role in expected.items():

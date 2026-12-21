@@ -68,7 +68,7 @@ def either(dt: Param, terminated: Terminated, x: Mutable[Scalar], t: Mutable[Sca
     x = x + dt
     tn = t + dt
     t = tn
-    terminated = hawk.math.lor(x > 1.0, tn >= 2.0)
+    terminated = hawk.math.logical_or(x > 1.0, tn >= 2.0)
 
 
 def _env(rng, names):
@@ -145,13 +145,13 @@ def test_a_moving_surface_keeps_its_time_and_parameter_dependence():
 @kernel(steps=1)
 def both(dt: Param, terminated: Terminated, x: Mutable[Scalar]):
     x = x + dt
-    terminated = hawk.math.land(x > 1.0, x < 2.0)
+    terminated = hawk.math.logical_and(x > 1.0, x < 2.0)
 
 
 @kernel(steps=1)
 def negated(dt: Param, terminated: Terminated, x: Mutable[Scalar]):
     x = x + dt
-    terminated = hawk.math.lnot(x < 1.0)
+    terminated = hawk.math.logical_not(x < 1.0)
 
 
 @kernel(steps=1)

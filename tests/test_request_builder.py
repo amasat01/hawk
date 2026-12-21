@@ -136,7 +136,7 @@ def built(target, *, settings=None, kind=None):
     return request.request(
         target,
         name=target.name,
-        scalar="float64",
+        precision="float64",
         kind=kind or target.kind,
         settings=settings or default_settings(),
         position=position,
@@ -158,7 +158,7 @@ def plain(name, sinks, declared=()):
 
 def test_a_plain_kernel_states_one_body_its_planes_and_one_step():
     assert built(axpb) == {
-        "name": "axpb", "scalar": "Float64", "kind": KIND,
+        "name": "axpb", "precision": "Float64", "kind": KIND,
         "body": plain("axpb", [5]), "planes": ["x", "y"], "steps": 1, "lane_space": [{}],
     }  # fmt: skip
 
@@ -167,7 +167,7 @@ def test_a_chain_names_each_member_as_a_body():
     chained = hawk.chain(first, second, name="c12")
     members = chained.members
     assert built(chained) == {
-        "name": "c12", "scalar": "Float64", "kind": KIND,
+        "name": "c12", "precision": "Float64", "kind": KIND,
         "body": {"Chain": [
             {"name": "first", "sinks": sinks_at(chained, members[0]), "declared": [], **BODY},
             {"name": "second", "sinks": sinks_at(chained, members[1]), "declared": [], **BODY},

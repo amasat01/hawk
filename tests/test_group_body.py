@@ -18,7 +18,6 @@ import hawk
 import hawk.diff
 from hawk import HawkError, Index, Matrix, Mutable, Scalar, Vector, _ir
 from hawk import math as m
-from hawk.artifact import build_bundle
 
 RNG = np.random.default_rng(20261124)
 BINS = 5
@@ -27,19 +26,19 @@ BINS = 5
 @hawk.kernel
 def vector_out(x: Scalar, y: Mutable[Vector[3]]):
     with hawk.group(lanes=8) as g:
-        y = m.vec([x, 2.0 * x, m.real(g.rank)])
+        y = m.vec([x, 2.0 * x, m.floating(g.rank)])
 
 
 @hawk.kernel
 def matrix_out(x: Scalar, y: Mutable[Matrix[2, 2]]):
     with hawk.group(lanes=8) as g:
-        y = m.outer(m.vec([x, 2.0 * x]), m.vec([m.real(g.rank), m.real(g.size)]))
+        y = m.outer(m.vec([x, 2.0 * x]), m.vec([m.floating(g.rank), m.floating(g.size)]))
 
 
 @pytest.fixture(scope="module")
 def wide(tmp_path_factory, cache_dir):
     """The kernels that commit a vector or a matrix per lane, built for the host once."""
-    return build_bundle(
+    return hawk.build(
         [vector_out, matrix_out],
         tmp_path_factory.mktemp("group_wide"),
         targets=("host",),
@@ -100,7 +99,7 @@ def keyed_add(
 ):  # noqa: F821 axis labels
     with hawk.group(lanes=8) as g:
         hawk.scatter(acc, contract="plain")[cell] += x
-        total = x * m.real(g.size)
+        total = x * m.floating(g.size)
 
 
 @hawk.kernel
@@ -109,7 +108,7 @@ def keyed_store(
 ):  # noqa: F821 axis labels
     with hawk.group(lanes=8) as g:
         hawk.scatter(slot, conflict="any")[cell] = x
-        total = x * m.real(g.size)
+        total = x * m.floating(g.size)
 
 
 @hawk.kernel
@@ -141,8 +140,8 @@ def unrolled(x: Scalar, y: Mutable[Scalar]):
     with hawk.group(lanes=8) as g:
         acc = 0.0 * x
         for j in range(3):
-            acc = acc + x * m.real(j)
-        y = acc + m.real(g.rank)
+            acc = acc + x * m.floating(j)
+        y = acc + m.floating(g.rank)
 
 
 def _group(kernel):
@@ -182,7 +181,7 @@ def test_a_keyed_store_with_a_conflict_rule_in_the_scope_is_a_sink_of_the_group(
 @pytest.fixture(scope="module")
 def bundle(tmp_path_factory, cache_dir):
     """The kernels that run, built for the host once."""
-    return build_bundle(
+    return hawk.build(
         [keyed_add, keyed_store, keyed_add_compensated, appended],
         tmp_path_factory.mktemp("group_body"),
         targets=("host",),
@@ -193,7 +192,7 @@ def bundle(tmp_path_factory, cache_dir):
 @pytest.fixture(scope="module")
 def sample_local(tmp_path_factory, cache_dir):
     """The kernels that write only their own lane's cells (a bundle holds one kind of access), built for the host."""
-    return build_bundle(
+    return hawk.build(
         [parity, unrolled, pick, counted, exits],
         tmp_path_factory.mktemp("group_body_local"),
         targets=("host",),
@@ -238,7 +237,7 @@ def keyed_add_compensated(
 ):  # noqa: F821 axis labels
     with hawk.group(lanes=8) as g:
         hawk.scatter(acc)[cell] += x
-        total = x * m.real(g.size)
+        total = x * m.floating(g.size)
 
 
 def test_a_compensated_keyed_add_in_a_group_equals_fsum_per_cell_beside_an_output(
@@ -384,7 +383,7 @@ def test_a_kernel_with_a_group_has_no_derivative_yet_at_every_entry_but_jvp_and_
 def appended(x: Scalar, out: Mutable[Scalar, "item":64], y: Mutable[Scalar]):  # noqa: F821 axis labels
     with hawk.group(lanes=8) as g:
         hawk.append(out, value=x, when=x > 0.0)
-        y = x * m.real(g.size)
+        y = x * m.floating(g.size)
 
 
 @hawk.kernel
@@ -393,7 +392,7 @@ def counted(x: Scalar, n: Index, y: Mutable[Scalar]):
         acc = 0.0 * x
         for k in range(n, max=5):
             acc = acc + x
-        y = acc + 0.0 * m.real(g.rank)
+        y = acc + 0.0 * m.floating(g.rank)
 
 
 @hawk.kernel
@@ -401,10 +400,10 @@ def exits(x: Scalar, n: Index, y: Mutable[Scalar]):
     with hawk.group(lanes=8) as g:
         acc = 0.0 * x
         for k in range(5):
-            if m.lnot(k < n):
+            if m.logical_not(k < n):
                 break
             acc = acc + x
-        y = acc + 0.0 * m.real(g.rank)
+        y = acc + 0.0 * m.floating(g.rank)
 
 
 def test_an_append_in_the_scope_is_one_group_with_the_count_the_list_and_the_output_as_its_sinks():

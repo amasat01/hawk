@@ -25,7 +25,7 @@ eagle's own rank bed states, restated here rather than imported so the two beds
 cannot silently diverge, and NOT widened to whatever the first run happened to
 show. A band fitted to an observation is a description nothing maintains.
 
-WHY THE ORACLE IS THE ONE THAT RUNS SERIALLY. ``hawk.runtime.run`` on the whole range
+WHY THE ORACLE IS THE ONE THAT RUNS SERIALLY. ``hawk.run`` on the whole range
 issues ONE call over ``[0, n)`` with the true ``nSamples``: no tiles, no
 threads, no schedule. eagle's ``HostTeam`` is the
 structure — it tiles — and ``DeviceKernel`` is another. Comparing a structure
@@ -168,7 +168,7 @@ def test_the_host_structure_is_bit_identical_to_the_serial_oracle(
 def test_the_device_structure_is_within_the_ruled_band_of_the_oracle(
         built, bundle_name, kernel, kw, _want):
     bundle = built[bundle_name]
-    scalar_type = sidecar_of(bundle, kernel)["scalar_type"]
+    scalar_type = sidecar_of(bundle, kernel)["precision"]
     oracle = _oracle_run(bundle, kernel, kw)
     for npartitions in _partitions_for(bundle, kernel):
         got = _device_plan(bundle, kernel, kw, npartitions)
@@ -185,7 +185,7 @@ def test_the_oracle_agrees_with_the_numpy_reference(built, bundle_name, kernel,
     contraction, the fourth row by analogy) — never bit-gated, which the
     contract does not ask for and this file does not invent."""
     bundle = built[bundle_name]
-    scalar_type = sidecar_of(bundle, kernel)["scalar_type"]
+    scalar_type = sidecar_of(bundle, kernel)["precision"]
     got = _oracle_run(bundle, kernel, kw)
     for g, w in zip(_tuple(got), _tuple(want)):
         g, w = np.asarray(g, dtype=float), np.asarray(w, dtype=float)
@@ -225,7 +225,7 @@ def test_the_oracle_runs_a_sub_range_when_asked(built):
     kernel = O.load(bundle.directory, "axpb", sidecar_of(bundle, "axpb"))
     x = D.plane(N, w=1)[0]
     y = np.full(N, -7.5)
-    O.runtime.run(kernel, base=10, count=20, n_samples=N, x=x, y=y, a=2.0, b=-1.0)
+    hawk.run(kernel, base=10, count=20, n_samples=N, x=x, y=y, a=2.0, b=-1.0)
     want = D.ref_axpb(x, 2.0, -1.0)
     assert y[10:30].tobytes() == want[10:30].tobytes()
     assert np.all(y[:10] == -7.5) and np.all(y[30:] == -7.5), (
@@ -241,11 +241,10 @@ def test_a_partition_writes_its_window_alone_on_the_host(name, mode, tmp_path, c
     no sample outside it (``drag``: per-sample output; ``scatter``: only the lanes the window's
     samples target)."""
     import _kernels as KK
-    from hawk.artifact import build_bundle
 
     n, base, count = 8, 2, 3
     kernel = {"drag": KK.drag, "scatter": D.scatter}[name]
-    bundle = build_bundle([kernel], tmp_path / name, mode=mode, targets=("host",),
+    bundle = hawk.build([kernel], tmp_path / name, precision=mode, targets=("host",),
                           options={"host.profile": "native"}, cache_dir=cache_dir)
     real = np.float64 if mode == "float64" else np.float32
     rng = np.random.default_rng(20261016)
@@ -256,7 +255,7 @@ def test_a_partition_writes_its_window_alone_on_the_host(name, mode, tmp_path, c
     else:
         values = {"x": rng.uniform(-2.0, 2.0, n).astype(real),
                   "lane": rng.integers(0, n, n).astype(np.int32), "acc": np.zeros(n, dtype=real)}
-    O.runtime.run(loaded, base=base, count=count, n_samples=n, **values)
+    hawk.run(loaded, base=base, count=count, n_samples=n, **values)
     if name == "drag":
         out = values["out"]
         assert not out[:, :base].any() and not out[:, base + count:].any(), (

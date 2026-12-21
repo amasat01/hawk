@@ -37,7 +37,6 @@ from test_group_jvp import (
 import hawk
 from hawk import Index, Mutable, Scalar
 from hawk import math as m
-from hawk.artifact import build_bundle
 from hawk.errors import HawkError
 from hawk.trace.kernel import Kernel
 
@@ -120,7 +119,7 @@ def keyed_add(
     """Each lane adds the square of its value into the cell it names, beside a per-lane output."""
     with hawk.group(lanes=8) as g:
         hawk.scatter(acc, contract="plain")[cell] += x * x
-        total = x * x * m.real(g.size)
+        total = x * x * m.floating(g.size)
 
 
 @hawk.kernel
@@ -129,7 +128,7 @@ def keyed_store_any(
 ):  # noqa: F821 axis labels
     with hawk.group(lanes=8) as g:
         hawk.scatter(slot, conflict="any")[cell] = x * x
-        total = x * x * m.real(g.size)
+        total = x * x * m.floating(g.size)
 
 
 @hawk.kernel
@@ -168,7 +167,7 @@ def _forward(primal):
 def bundle(tmp_path_factory, cache_dir):
     """Every family with its forward and reverse kernels, built for the host in float64, once."""
     kernels = [k for p in FAMILIES for k in (p, _forward(p), _reverse(p))]
-    return build_bundle(
+    return hawk.build(
         kernels,
         tmp_path_factory.mktemp("group_vjp"),
         targets=("host",),
@@ -392,7 +391,7 @@ def test_the_reverse_and_the_forward_derivative_agree_in_the_dot_product_identit
 def share_bundle(tmp_path_factory, cache_dir):
     """The normalisations by the group sum with their forward and reverse kernels, built for the host in float64."""
     kernels = [k for p in SHARES for k in (p, _forward(p), _reverse(p))]
-    return build_bundle(
+    return hawk.build(
         kernels,
         tmp_path_factory.mktemp("group_vjp_share"),
         targets=("host",),
@@ -415,8 +414,8 @@ def keyed_bundle(tmp_path_factory, cache_dir):
     and write across lanes in opposite ways, so they cannot share one bundle)."""
     root = tmp_path_factory.mktemp("group_vjp_keyed")
     options = {"targets": ("host",), "cache_dir": cache_dir, "options": {"host.profile": "native"}}
-    home = build_bundle([keyed_add], root / "primal", **options)
-    return build_bundle(
+    home = hawk.build([keyed_add], root / "primal", **options)
+    return hawk.build(
         [_reverse(keyed_add)],
         root / "reverse",
         derivative={"keyed_add_vjp": ("keyed_add", home.key)},
@@ -470,7 +469,7 @@ def test_a_reverse_derivative_the_group_cannot_hold_is_refused_by_name(primal, r
 def blocked_bundle(tmp_path_factory, cache_dir):
     """The kernels that read one group reduce in two places, with their reverse kernels, built apart."""
     kernels = [k for p in (group_flags, *SHARES) for k in (p, _reverse(p))]
-    return build_bundle(
+    return hawk.build(
         kernels,
         tmp_path_factory.mktemp("group_vjp_blocked"),
         targets=("host",),

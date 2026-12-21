@@ -42,16 +42,15 @@ def test_a_warm_deploy_makes_no_lower_build_or_link_call(tmp_path, calls):
 def test_a_build_into_a_directory_that_holds_the_same_build_makes_no_lower_build_or_link_call(
     tmp_path, calls
 ):
-    from hawk.artifact import build_bundle
 
-    first = build_bundle(
+    first = hawk.build(
         [doubled],
         tmp_path / "out",
         targets=("host",),
         cache_dir=str(tmp_path / "store"),
     )
     calls.clear()
-    again = build_bundle(
+    again = hawk.build(
         [doubled],
         tmp_path / "out",
         targets=("host",),
@@ -61,10 +60,9 @@ def test_a_build_into_a_directory_that_holds_the_same_build_makes_no_lower_build
 
 
 def test_a_stored_build_of_another_request_is_not_answered_for_this_one(tmp_path):
-    from hawk.artifact import build_bundle
 
     def ask(opt_level):
-        return build_bundle(
+        return hawk.build(
             [doubled],
             tmp_path / "out",
             targets=("host",),

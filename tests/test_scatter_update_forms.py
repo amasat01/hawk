@@ -12,7 +12,7 @@ from conftest import _launch
 
 import hawk
 from hawk import HawkError, Index, Int32, Mutable, Scalar, kernel
-from hawk.artifact import build_bundle, emit_source
+from hawk.artifact import emit_source
 from hawk.diff import jvp, vjp
 
 N = 3000
@@ -84,7 +84,7 @@ def test_a_derivative_of_an_update_with_no_derivative_is_refused_by_name(derive,
 
 @pytest.fixture(scope="module")
 def bundle(tmp_path_factory, cache_dir):
-    return build_bundle([racing_store], tmp_path_factory.mktemp("update_forms"), mode="float64",
+    return hawk.build([racing_store], tmp_path_factory.mktemp("update_forms"), precision="float64",
                         targets=("cuda", "host"), cache_dir=cache_dir)
 
 
@@ -127,8 +127,8 @@ def claim_i(key: Index, x: Int32, zero: Int32, y: Mutable[Int32], seen: Mutable[
 
 @pytest.fixture(scope="module")
 def old_bundle(tmp_path_factory, cache_dir):
-    return build_bundle([swap, claim, ticket, swap_i, ticket_i, claim_i], tmp_path_factory.mktemp("old_values"),
-                        mode="float64", targets=("cuda", "host"), cache_dir=cache_dir)
+    return hawk.build([swap, claim, ticket, swap_i, ticket_i, claim_i], tmp_path_factory.mktemp("old_values"),
+                        precision="float64", targets=("cuda", "host"), cache_dir=cache_dir)
 
 
 def _run(bundle, name, **planes):

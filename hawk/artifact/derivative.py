@@ -1,7 +1,7 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-"""Per-kernel ``derivative`` sidecar blocks for a bundle, including a primal
+"""Per-kernel ``derivative`` description blocks for a bundle, including a primal
 published in a different unit."""
 
 from __future__ import annotations
@@ -46,13 +46,13 @@ def _per_kernel_derivative(kernels, names, derivative) -> list:
     names the primal and, for a cross-unit reference, its unit, since a
     kernel's own sinks carry no back-reference to which bundle member it
     was taken against. A kernel neither ``Derived``-tagged nor named in
-    the mapping gets block ``None`` (an absent sidecar key).
+    the mapping gets block ``None`` (an absent description key).
 
     The same execution-axis rule that keeps one axis per manifest means a
     ``Table``/``Staged``-reading primal (``cross_sample_read``) and its
     VJP (a scatter, ``cross_sample_write``) can never share a bundle. A
     resolved primal outside this bundle is accepted provided a
-    ``primal_unit`` digest names where it lives; the sidecar then carries
+    ``primal_unit`` digest names where it lives; the description then carries
     that digest instead of the implicit ``None`` a same-bundle primal gets.
 
     Refuses a mapping key naming no bundle member (a silently-ignored
@@ -61,7 +61,7 @@ def _per_kernel_derivative(kernels, names, derivative) -> list:
     hawk will not guess which other unit "not here" means."""
     if derivative is not None and not isinstance(derivative, Mapping):
         raise HawkError(
-            "build_bundle's derivative= is per-kernel: a mapping "
+            "hawk.build's derivative= is per-kernel: a mapping "
             "{kernel_name: primal_name} (or {kernel_name: "
             "(primal_name, primal_unit_digest)}), or None for a bundle with "
             f"no derivative back-references — got {type(derivative).__name__}"

@@ -115,7 +115,7 @@ def test_an_event_used_inside_a_recording_is_refused_by_name_with_wait_planes_as
 
 def test_an_event_in_the_scope_of_an_adopted_stream_nobody_launched_on_is_refused_by_name():
     with hawk.Stream(0):
-        with pytest.raises(HawkError, match="no door yet"):
+        with pytest.raises(HawkError, match="no runtime yet"):
             hawk.Event().record()
 
 

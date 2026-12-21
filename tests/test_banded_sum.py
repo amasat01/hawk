@@ -45,18 +45,17 @@ def _exact(x):
 
 @pytest.fixture(scope="module")
 def built(tmp_path_factory):
-    from hawk.artifact import build_bundle
 
-    return build_bundle([total], tmp_path_factory.mktemp("banded_sum"), mode="banded", targets=("cuda",))
+    return hawk.build([total], tmp_path_factory.mktemp("banded_sum"), precision="emulated", targets=("cuda",))
 
 
 def _run(built, x):
     planes = {"x": x, "s": np.zeros(1), "s_c": np.zeros(1)}
-    planes = {k: hawk.banded_pack(hawk.asarray(v)) for k, v in planes.items()}
+    planes = {k: hawk.emulated_pack(hawk.asarray(v)) for k, v in planes.items()}
     planes = {k: hawk.asarray(v, device="cuda:0") for k, v in planes.items()}
     hawk.plan(hawk.load(built.directory, "total"), hawk.DeviceKernel).bind(**planes).launch()
     hawk.synchronize()
-    return float(np.asarray(hawk.banded_unpack(hawk.to_numpy(planes["s"])))[0])
+    return float(np.asarray(hawk.emulated_unpack(hawk.to_numpy(planes["s"])))[0])
 
 
 @pytest.mark.gpu

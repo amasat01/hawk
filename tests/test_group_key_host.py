@@ -16,7 +16,6 @@ import pytest
 import hawk
 from hawk import Index, Mutable, Scalar
 from hawk import math as m
-from hawk.artifact import build_bundle
 
 RNG = np.random.default_rng(20261203)
 KEYS = 8
@@ -39,19 +38,19 @@ def key_scan(cell: Index, x: Scalar, y: Mutable[Scalar]):
 @hawk.kernel
 def key_place(cell: Index, y: Mutable[Scalar]):
     with hawk.group(key=cell, keys=KEYS, max_size=MAX_RUN) as g:
-        y = m.real(g.rank) * 1000.0 + m.real(g.size)
+        y = m.floating(g.rank) * 1000.0 + m.floating(g.size)
 
 
 @hawk.kernel
 def key_bounded(cell: Index, y: Mutable[Scalar]):
     with hawk.group(key=cell, keys=KEYS, max_size=3) as g:
-        y = m.real(g.size)
+        y = m.floating(g.size)
 
 
 @pytest.fixture(scope="module")
 def bundle(tmp_path_factory, cache_dir):
     """The kernels above built for the host in 64-bit floats, once."""
-    return build_bundle(
+    return hawk.build(
         [key_sum, key_scan, key_place, key_bounded],
         tmp_path_factory.mktemp("group_key"),
         targets=("host",),

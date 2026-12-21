@@ -21,7 +21,6 @@ from conftest import _launch as _bound_plan
 import hawk
 import hawk.math as m
 from hawk import HawkError, Mutable, Param, Scalar, Terminated, _place, kernel
-from hawk.artifact import build_bundle
 from hawk.diff import jvp, param_planes, vjp
 
 SIZES = (1, 31, 32, 33, 1000)
@@ -92,12 +91,12 @@ def _derivative(x: np.ndarray, dtype: str) -> np.ndarray:
 def bundles(tmp_path_factory, cache_dir):
     """The two derivative kernels built once per precision."""
     return {
-        dtype: build_bundle(
+        dtype: hawk.build(
             [PROMOTED, PROMOTED_VJP, summed, RUN_VJP, mixed, BOTH_VJP],
             tmp_path_factory.mktemp(f"param_gradient_{dtype}"),
             targets=("host",),
             cache_dir=cache_dir,
-            mode=dtype,
+            precision=dtype,
             options={"host.profile": "native"},
         )
         for dtype in DTYPES
@@ -134,7 +133,7 @@ def _per_run(bundles, dtype, x, name="summed_vjp"):
 def _graph(dtype, x):
     """The gradient of ``a`` through a recorded graph of one launch."""
     y = np.zeros(x.size, dtype)
-    plan = hawk.deploy(scaled, reverse=True, scalar_type=dtype)
+    plan = hawk.deploy(scaled, reverse=True, precision=dtype)
     graph = (
         hawk.Graph(record=True)
         .add(plan.bind(x=x.copy(), a=PARAMETER, y=y), name="s")
@@ -148,7 +147,7 @@ def _graph(dtype, x):
 
 def _runner(dtype, x):
     """The gradient of ``a`` through a recorded runner of one step."""
-    plan = hawk.deploy(stepped, record=True, scalar_type=dtype)
+    plan = hawk.deploy(stepped, record=True, precision=dtype)
     runner = hawk.until_done(
         plan,
         max_steps=4,
@@ -283,7 +282,7 @@ def test_a_terminated_sample_adds_nothing_to_the_gradient_of_a_promoted_paramete
     tmp_path, cache_dir
 ):
     """Oracle: ``fsum`` of the per-sample derivative over the samples that run."""
-    bundle = build_bundle(
+    bundle = hawk.build(
         [GATED, GATED_VJP],
         tmp_path,
         targets=("host",),
@@ -311,7 +310,7 @@ def test_the_derivatives_of_a_per_run_gradient_under_a_terminated_plane_equal_th
     """``bar_a = bar sum(x^2)`` is one value for the run: its tangent along ``dot_x`` is ``2 bar sum(x dot_x)`` and its
     cotangent for ``x`` is ``2 bar x`` times the seed of ``bar_a``; both against NumPy."""
     kernels = [gated_total, TOTAL_VJP, TOTAL_TANGENT, TOTAL_COTANGENT]
-    bundle = build_bundle(
+    bundle = hawk.build(
         kernels,
         tmp_path,
         targets=("host",),

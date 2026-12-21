@@ -27,8 +27,7 @@ import pytest
 import hawk
 import hawk.diff
 import hawk.math as m
-from hawk import Grid, HawkError, Index, Kernel, Mutable, Scalar, Vector, kernel, runtime
-from hawk.artifact import build_bundle
+from hawk import Grid, HawkError, Index, Kernel, Mutable, Scalar, Vector, kernel
 from conftest import sidecar_of
 from hawk import _ir
 from hawk._place import as_target
@@ -64,7 +63,7 @@ def whole(x: Scalar) -> Scalar:
 
 
 def _bundle(kernels, tmp, mode, cache_dir):
-    return build_bundle(kernels, tmp, mode=mode, targets=("host",), cache_dir=cache_dir,
+    return hawk.build(kernels, tmp, precision=mode, targets=("host",), cache_dir=cache_dir,
                         options={"host.profile": "native"})
 
 
@@ -73,7 +72,7 @@ def _x(mode, lo=0.5):
 
 
 def _run(bundle, name, **planes):
-    runtime.run(runtime.load(bundle.directory, name), row=R, **planes)
+    hawk.run(hawk.load(bundle.directory, name), row=R, **planes)
 
 
 def _tol(mode):
@@ -168,7 +167,7 @@ def test_the_jvp_matches_central_differences(tmp_path, cache_dir):
     x = _x("float64")
     dx = np.random.default_rng(5).uniform(-1, 1, N)
     dz = np.zeros(N)
-    planes = dict(runtime.load(bundle.directory, "share_jvp").arg_spec)
+    planes = dict(hawk.load(bundle.directory, "share_jvp").arg_spec)
     assert len(as_target(sidecar_of(bundle, tan.name), "host")["stages"]) == 2, planes
     _run(bundle, "share_jvp", x=x, dot_x=dx, dot_out=dz)
     h = 1e-6

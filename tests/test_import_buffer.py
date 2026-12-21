@@ -10,7 +10,8 @@ import numpy as np
 import pytest
 
 import hawk
-from hawk import BufferRequirementError, HawkError, Requirements, import_buffer
+from hawk import HawkError, Requirements, import_buffer
+from hawk.errors import BufferRequirementError
 
 
 class _Exporter:

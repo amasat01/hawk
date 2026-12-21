@@ -179,16 +179,14 @@ def spline_contract_n(w_fold: hawk.Table["row":ROWS, "neuron":N_OUT],
 @pytest.mark.parametrize("n", [7, 64])
 def test_the_launch_counted_form_matches_the_int_form_bitwise(n, tmp_path, cache_dir):
     from conftest import sidecar_of
-    from hawk import runtime as rt
-    from hawk.artifact import build_bundle
     rng = np.random.default_rng(3)
     w, feat = rng.uniform(-1, 1, ROWS), rng.uniform(-1, 1, ROWS * n)
     got = {}
     for tag, count in (("int", n), ("sentinel", m.n_samples)):
         k = _dot_staged(count)
-        bundle = build_bundle([k], tmp_path / tag, targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"})
+        bundle = hawk.build([k], tmp_path / tag, targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"})
         y = np.zeros(n)
-        rt.run(rt.load(bundle.directory, k.name, sidecar_of(bundle, k.name)), w=w, feat=feat, y=y, n_samples=n)
+        hawk.run(hawk.load(bundle.directory, k.name, sidecar_of(bundle, k.name)), w=w, feat=feat, y=y, n_samples=n)
         got[tag] = y
     assert np.array_equal(got["int"], got["sentinel"])
     np.testing.assert_allclose(got["int"], np.einsum("r,rs->s", w, feat.reshape(ROWS, n)), rtol=1e-13)

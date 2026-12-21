@@ -1,0 +1,17 @@
+kernel words, shapes per sample, types as traced (before a build's precision=)
+    x: array float64
+    n: Index int32
+    %2: index32 = astype(n, index32)
+    %3: bool = isnan(x)
+    %5: float64 = x + 1.0
+    %7 = minimum(x, 1.0)
+    %8 = where(%3, %5, %7)
+    %9 = rint(%8)
+    %10: bool = isnan(x)
+    %12: float64 = x + 2.0
+    %14 = minimum(x, 2.0)
+    %15 = where(%10, %12, %14)
+    %18: index32 = remainder(%2, 3)
+    %20 = %2 // 2
+    r = %18 + %20                      # Mutable
+    y: float64 = %9 + %15              # Mutable

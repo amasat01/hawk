@@ -104,11 +104,12 @@ def scattered(x: hawk.Scalar, lane: hawk.Index, acc: hawk.Mutable[hawk.Scalar]):
 
 
 def test_the_emulated_sink_contract_is_a_named_slot_that_is_not_built():
-    """The reserved ``emulated`` slot refuses by name: a seam value is never silently absent from the vocabulary."""
+    """The reserved ``emulated`` slot refuses by name, naming the build's precision= that gives an emulated sum: a seam value is
+    never silently absent from the vocabulary."""
     with pytest.raises(HawkError) as excinfo:
         sink_contract("emulated")
     message = str(excinfo.value)
-    assert "emulated double precision" in message and "not built" in message, message
+    assert "precision='emulated'" in message and "not built" in message, message
     assert "aether" not in message
 
 

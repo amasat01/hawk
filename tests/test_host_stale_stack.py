@@ -22,7 +22,6 @@ import pytest
 
 import hawk
 from hawk import Mutable, Param, Terminated, Vector
-from hawk.artifact import build_bundle
 from hawk.diff import jvp
 from hawk.math import dot, sqrt
 from hawk.trace import Kernel
@@ -43,7 +42,7 @@ def kernel_so(tmp_path_factory):
     # a derived level is a kernel in its own right (its guard is applied again): two nested selects
     first = Kernel("drag_jvp", jvp(drag_guarded))
     work = tmp_path_factory.mktemp("stale_stack")
-    bundle = build_bundle([drag_guarded, first, Kernel("drag_jj", jvp(first))], work / "bundle", targets=("host",), cache_dir=str(work / "cache"))
+    bundle = hawk.build([drag_guarded, first, Kernel("drag_jj", jvp(first))], work / "bundle", targets=("host",), cache_dir=str(work / "cache"))
     (work / "k.so").symlink_to(bundle.library)
     subprocess.run(["c++", "-O1", "-std=c++17", "-o", str(work / "harness"), str(HARNESS), "-ldl"], check=True)
     return work

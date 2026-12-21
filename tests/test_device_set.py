@@ -380,7 +380,7 @@ def test_a_graph_refuses_a_launch_over_another_devices_planes(cp, affine_plan):
     other = affine_plan.bind(x=x1, y=y1, a=2.0)
     with pytest.raises(
         HawkError,
-        match="a graph runs on one door, and this item's planes are in a second device's memory",
+        match="a graph runs on one runtime, and this item's planes are in a second device's memory",
     ):
         graph.add(other)
     assert not _read(cp, y0).any() and not _read(cp, y1).any()

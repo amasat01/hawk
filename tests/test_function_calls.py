@@ -20,7 +20,7 @@ import pytest
 import hawk
 import hawk.math as m
 from hawk import HawkError
-from hawk.artifact import build_bundle, emit_source
+from hawk.artifact import emit_source
 
 USES = 16
 LANES = 64
@@ -114,7 +114,7 @@ def test_the_called_text_is_smaller_than_the_inlined_text(tmp_path):
 def _run_built(kernel, directory, cache_dir, profile, x, y):
     """``kernel`` built for the host under ``profile`` ("native" contracts nothing; "" is the default, which fuses
     multiply-adds) and run over ``x`` and ``y``."""
-    bundle = build_bundle(
+    bundle = hawk.build(
         [kernel],
         directory,
         targets=("host",),
@@ -401,9 +401,11 @@ def test_a_banded_kernel_that_calls_a_function_is_refused_by_the_host_and_writte
     def kern(x: hawk.Scalar, out: hawk.Mutable[hawk.Scalar]):
         out = square_plus_one(x) + square_plus_one(x * 2.0)
 
-    with pytest.raises(HawkError, match="banded runs on device execution paths"):
-        emit_source(kern, mode="banded", targets=("host",))
-    text = emit_source(kern, mode="banded", targets=("cuda",)).sources["cuda"].text
+    with pytest.raises(HawkError, match="emulated runs on device execution paths"):
+        emit_source(kern, precision="emulated", targets=("host",))
+    text = (
+        emit_source(kern, precision="emulated", targets=("cuda",)).sources["cuda"].text
+    )
     assert (
         len(
             re.findall(

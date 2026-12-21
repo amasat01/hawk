@@ -60,11 +60,11 @@ def _deploy_and_run(kernel, target: str, dtype: str, planes: dict) -> dict:
     """``kernel`` deployed for ``target`` and launched once over ``planes``, which hold the result in place: hawk's verbs on
     the host and on the device, where the arrays live. Returns the planes as the launch saw them (device arrays on the device)."""
     if target == "host":
-        hawk.deploy(kernel, scalar_type=dtype).run(**planes)
+        hawk.deploy(kernel, precision=dtype).run(**planes)
         return planes
     cupy = pytest.importorskip("cupy")
     planes = {k: device_array(v, cupy) for k, v in planes.items()}
-    hawk.deploy(kernel, scalar_type=dtype, targets=("host", target))(**planes)
+    hawk.deploy(kernel, precision=dtype, targets=("host", target))(**planes)
     hawk.synchronize()
     return planes
 
@@ -162,14 +162,11 @@ def test_the_hawk_runtime_binds_a_lookup_with_its_own_length(tmp_path, private_c
     """``hawk.run`` packs a table's own element count, so the clamp reads the table's last entry, not the run's."""
     from conftest import sidecar_of
 
-    from hawk import runtime as rt
-    from hawk.artifact import build_bundle
-
-    bundle = build_bundle([pick], tmp_path / "b", targets=("host",))
-    art = rt.load(bundle.directory, pick.name, sidecar_of(bundle, pick.name))
+    bundle = hawk.build([pick], tmp_path / "b", targets=("host",))
+    art = hawk.load(bundle.directory, pick.name, sidecar_of(bundle, pick.name))
     table = np.arange(300.0) + 0.5
     y = np.zeros(4)
-    rt.run(
+    hawk.run(
         art,
         table=table,
         where=np.array([1, 2, 3, 299], np.int32),
@@ -221,16 +218,13 @@ def test_the_hawk_runtime_reads_a_wide_plane_at_the_member_index_for_every_membe
     the plane's element count, so every member reads its own lanes (members past ``n / W`` once read the edge)."""
     from conftest import sidecar_of
 
-    from hawk import runtime as rt
-    from hawk.artifact import build_bundle
-
-    bundle = build_bundle([member_lane], tmp_path / "b", targets=("host",))
-    art = rt.load(
+    bundle = hawk.build([member_lane], tmp_path / "b", targets=("host",))
+    art = hawk.load(
         bundle.directory, member_lane.name, sidecar_of(bundle, member_lane.name)
     )
     n = 512
     x = np.arange(n, dtype="float64") * 0.25
     theta = np.arange(3 * n, dtype="float64") + 0.5
     y = np.zeros(n)
-    rt.run(art, x=x, theta=theta, y=y)
+    hawk.run(art, x=x, theta=theta, y=y)
     np.testing.assert_array_equal(y, x + theta.reshape(n, 3)[:, 2])

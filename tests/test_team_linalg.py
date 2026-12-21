@@ -27,8 +27,6 @@ from scipy.linalg import lapack
 
 import hawk
 from hawk import HawkError
-from hawk import runtime as rt
-from hawk.artifact import build_bundle
 from hawk.build_settings import BuildSettings
 from hawk.trace.kernel import Kernel
 from hawk import _ir
@@ -40,7 +38,7 @@ LANES = 5
 K = 2                                    # right-hand side columns of the kernels
 BAD = 2                                  # the lane given a failing input
 EPS = np.finfo(np.float64).eps
-FORCED = (4, 16, 32)                     # under linalg_form="team"
+FORCED = (4, 16, 32)                     # under settings=BuildSettings(linalg_form="team")
 AUTO = (33, 64, 71, 128)                 # above the one-thread cap: a team, whatever the build asks
 BIG = 512                                # lu and cholesky only (eigh runs N^2 rotations in series)
 DEVICE = pytest.mark.gpu
@@ -92,7 +90,7 @@ def _data(n, make_matrix):
 
 def _build(kernel, tmp, target, form):
     targets = ("host",) if target == "host" else ("cuda", "host")
-    return build_bundle([kernel], tmp, targets=targets, options={"host.profile": "native"}, linalg_form=form)
+    return hawk.build([kernel], tmp, targets=targets, options={"host.profile": "native"}, settings=BuildSettings(linalg_form=form))
 
 
 def _team_stages(kernel, tmp, form="auto"):
@@ -102,8 +100,8 @@ def _team_stages(kernel, tmp, form="auto"):
 
 
 def _build_all(kernels, tmp, target):
-    return build_bundle(kernels, tmp, targets=("host",) if target == "host" else ("cuda", "host"),
-                        options={"host.profile": "native"}, linalg_form="auto")
+    return hawk.build(kernels, tmp, targets=("host",) if target == "host" else ("cuda", "host"),
+                        options={"host.profile": "native"}, settings=BuildSettings(linalg_form="auto"))
 
 
 def _run(bundle, kernel, mats, vecs, rhs, outs, target):
@@ -498,7 +496,7 @@ def test_a_cholesky_solve_in_an_arm_of_a_dispatch_matches_numpy_whether_or_not_t
     bundle = _build(armed, cache / f"arm_chol_{also_outside}", "host", "auto")
     planes = {"A": np.ascontiguousarray(a.reshape(lanes, -1).T), "b": np.ascontiguousarray(b.T), "k": k}
     outs = {name: np.zeros((n, lanes)) for name in (("x", "y") if also_outside else ("out",))}
-    rt.run(rt.load(bundle.directory, armed.name, sidecar_of(bundle, armed.name)), **planes, **outs)
+    hawk.run(hawk.load(bundle.directory, armed.name, sidecar_of(bundle, armed.name)), **planes, **outs)
 
     got = outs["x"] if also_outside else outs["out"]
     for lane in range(lanes):
@@ -539,7 +537,7 @@ def test_a_block_sum_in_an_arm_of_a_dispatch_runs_over_every_lane_and_matches_nu
     terms = j[:, None, :] * j[None, :, :]                  # (40, 40, lanes): outer(j, j) of each lane
     bundle = _build(armed, cache / "arm_block", "host", "auto")
     out = np.zeros((1600, lanes))
-    rt.run(rt.load(bundle.directory, armed.name, sidecar_of(bundle, armed.name)), j=j, k=k, out=out)
+    hawk.run(hawk.load(bundle.directory, armed.name, sidecar_of(bundle, armed.name)), j=j, k=k, out=out)
     got = out.reshape(40, 40, lanes)
 
     eps = np.finfo(np.float64).eps
@@ -620,7 +618,7 @@ def _exact(j, r):
 
 def _build_sum(kernel, tmp, target, form="auto"):
     targets = ("host",) if target == "host" else ("cuda", "host")
-    return build_bundle([kernel], tmp, targets=targets, options={"host.profile": "native"}, linalg_form=form)
+    return hawk.build([kernel], tmp, targets=targets, options={"host.profile": "native"}, settings=BuildSettings(linalg_form=form))
 
 
 def _run_sum(bundle, kernel, planes, outs, target):
@@ -690,8 +688,8 @@ def test_the_vjp_through_a_block_sum_matches_finite_differences(cache, make, tar
     primal = make(p, ROWS)
     pull = Kernel(f"{primal.name}_pull", vjp(primal, wrt=("j",)))
     targets = ("host",) if target == "host" else ("cuda", "host")
-    first = build_bundle([primal], cache / f"vjp_primal_{primal.name}_{target}", targets=targets, options={"host.profile": "native"})
-    bundle = build_bundle([pull], cache / f"vjp_pull_{primal.name}_{target}", targets=targets, options={"host.profile": "native"},
+    first = hawk.build([primal], cache / f"vjp_primal_{primal.name}_{target}", targets=targets, options={"host.profile": "native"})
+    bundle = hawk.build([pull], cache / f"vjp_pull_{primal.name}_{target}", targets=targets, options={"host.profile": "native"},
                           derivative={pull.name: (primal.name, first.key)})
     j, r = _rows(p)
     rng = np.random.default_rng(9)
@@ -800,9 +798,9 @@ def test_a_block_sum_under_an_index_set_sums_the_live_rows_of_each_key(cache):
     j, r = _rows(p)
     live = np.array([0, 2, 3, 5, 6, 7, 8, 12, 14], dtype=np.int32)       # keys of 5 rows: 0 | 1 | 2
     kernel = gram_kernel(p, ROWS, kind=kind)
-    bundle = build_bundle([kernel], cache / "blk_set", targets=("host",), options={"host.profile": "native"})
+    bundle = hawk.build([kernel], cache / "blk_set", targets=("host",), options={"host.profile": "native"})
     out = {"out": np.zeros((p, p, KEYS))}
-    rt.run(rt.load(bundle.directory, kernel.name, sidecar_of(bundle, kernel.name)),
+    hawk.run(hawk.load(bundle.directory, kernel.name, sidecar_of(bundle, kernel.name)),
            j=np.ascontiguousarray(j.T), **out, active_map=live, active_count=np.array([len(live)], np.uint32))
     want = np.zeros((p, p, KEYS))
     for k in range(KEYS):
@@ -901,11 +899,11 @@ def test_the_host_runtime_refuses_a_plane_name_the_kernel_does_not_declare(cache
     name = "gram" if split else "out"
     bundle = _build_sum(kernel, cache / f"names_{split}", "host")
     j, _ = _rows(p)
-    loaded = rt.load(bundle.directory, kernel.name, sidecar_of(bundle, kernel.name))
+    loaded = hawk.load(bundle.directory, kernel.name, sidecar_of(bundle, kernel.name))
     outs = {name: np.zeros((p, p, KEYS)), **({"x": np.zeros(KEYS * ROWS)} if split else {})}
     with pytest.raises(HawkError, match=r"\['grams'\] are not planes it declares"):
-        rt.run(loaded, j=np.ascontiguousarray(j.T), grams=np.zeros((p, p, KEYS)), **outs)
-    rt.run(loaded, j=np.ascontiguousarray(j.T), **outs)                     # the declared names run
+        hawk.run(loaded, j=np.ascontiguousarray(j.T), grams=np.zeros((p, p, KEYS)), **outs)
+    hawk.run(loaded, j=np.ascontiguousarray(j.T), **outs)                     # the declared names run
 
 
 @pytest.mark.parametrize("target", [pytest.param("host", id="host"), pytest.param("cuda", marks=DEVICE, id="cuda")])
@@ -918,7 +916,7 @@ def test_a_transpose_product_sum_under_an_index_set_sums_the_live_lanes_rows(cac
     mat = rng.standard_normal((lanes, TOTAL_ROWS, p))
     live = np.array([0, 2, 3, 5, 6, 7, 8, 12, 14], dtype=np.int32)
     kernel = keyed_transpose_kernel(p, TOTAL_ROWS, ROWS, Kind("lane_set", samples=IndexSet()))
-    bundle = build_bundle([kernel], cache / f"tgram_set_{target}", targets=("host",) if target == "host" else ("cuda", "host"),
+    bundle = hawk.build([kernel], cache / f"tgram_set_{target}", targets=("host",) if target == "host" else ("cuda", "host"),
                           options={"host.profile": "native"})
     planes = {"mat": _plane_of(mat), "active_map": live, "active_count": np.array([len(live)], np.uint32)}
     out = _launch(bundle, kernel, planes, {"out": np.zeros((p, p, KEYS))}, target)

@@ -165,24 +165,21 @@ def test_a_loaded_compact_matrix_artifact_binds_and_checks_its_columns(tmp_path_
 
     from conftest import sidecar_of
 
-    from hawk import runtime as rt
-    from hawk.artifact import build_bundle
-
     shape = SHAPES[0]
     kept = B.kept_axes(shape, (R, R), mscal.sample_space, A)
     var = B.twin(mscal, {"M": kept})
-    bundle = build_bundle([var], pathlib.Path(tmp_path_factory.mktemp("bm_art")) / "k",
+    bundle = hawk.build([var], pathlib.Path(tmp_path_factory.mktemp("bm_art")) / "k",
                           targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"})
     sidecar = sidecar_of(bundle, "mscal")
     assert sidecar["gather_mats"] == {"M": [True, False, True]}
-    art = rt.load(bundle.directory, "mscal", sidecar)
+    art = hawk.load(bundle.directory, "mscal", sidecar)
     m, x = rng.standard_normal(shape), rng.random(LANE)
     out = np.zeros(A * NB * NC)
-    rt.run(art, M=m.reshape(R * R, -1), x=x.reshape(-1), out=out, a=A)
+    hawk.run(art, M=m.reshape(R * R, -1), x=x.reshape(-1), out=out, a=A)
     np.testing.assert_allclose(out.reshape(LANE), _scal(m, x), rtol=1e-13)
     for columns in (A * NC - 1, A * NC + 1):
         with pytest.raises(HawkError, match=rf"bound compact as \(4, 18\) at n_samples=72, got shape \(4, {columns}\)"):
-            rt.run(art, M=np.zeros((R * R, columns)), x=x.reshape(-1), out=out, a=A)
+            hawk.run(art, M=np.zeros((R * R, columns)), x=x.reshape(-1), out=out, a=A)
 
 
 def test_a_hand_written_read_at_another_lane_has_no_matrix_vjp(run_cache):

@@ -45,7 +45,7 @@ _AUTHORING = (
     "Vector",
     "Matrix",
     "Tensor",
-    "Record",
+    "Fields",
     "Rows",
     "Param",
     "Mutable",
@@ -81,28 +81,20 @@ _FROM_STEPS = ("steps",)
 #: The decorator, which :mod:`hawk.trace` holds as its submodule ``kernel``.
 _FROM_KERNEL = ("kernel",)
 
-#: The three top-level convenience doors (plus the two per-array layout
-#: markers, ``hawk.samples_first(x)`` / ``hawk.samples_last(x)``: which axis of
-#: a per-sample plane holds the samples; see :mod:`hawk._plane_layout`) (:pep:`562`, lazy, pure
-#: re-exports): ``{name: (submodule, attribute)}``. ``import hawk`` stays
-#: light and the submodule spellings keep working -- these only ever add a
-#: second spelling, never replace the first.
+#: The calls and classes spelled at the top level (:pep:`562`, lazy): ``{name: (submodule, attribute)}``. ``import hawk``
+#: stays light. The top level is each one's only public path: the submodule that defines it does not list it again.
 #:
-#: ``build`` builds one or more traced kernels into a deployment unit on
-#: disk (:func:`hawk.artifact.build_bundle`; the single-kernel PRIMITIVE
-#: stays at :func:`hawk.artifact.build` under its own name, not re-exported
-#: here). ``load`` opens a built unit's kernel back into a runnable object
-#: (:func:`hawk.runtime.load`). ``run`` binds arguments and runs a loaded
-#: kernel once, in place (:func:`hawk.runtime.run`). ``plan`` plans a loaded kernel under a structure
-#: (``HostTeam``, ``HostSerial``, ``DeviceKernel``) and ``deploy`` builds a kernel into a plan
-#: (:mod:`hawk.plans`, which also holds ``Partition`` and the array verbs ``asarray``, ``empty``, ``pinned``, ``zeros``, ``to_numpy``, ``synchronize``,
-#: ``banded_pack``, ``banded_unpack``). ``until_done`` and ``simulate`` run a model until its samples are done, under an
-#: ``ActiveSet`` where the kernel has one (:mod:`hawk.runner`); ``Graph`` and ``GraphPipeline`` record bound plans and
-#: replay them (``GraphComposer`` runs built graphs under a routing), and ``reverse`` differentiates a
-#: record (:mod:`hawk.graph`). ``no_winner(dtype)`` is the value of an element of a winner plane that no lane won
-#: (:func:`hawk._integers.no_winner`).
+#: ``build`` builds one or more traced kernels into a deployment unit on disk. ``load`` opens a built unit's kernel back
+#: into a runnable object, and ``run`` binds arguments and runs loaded kernels, plans, steps and graphs in order, in
+#: place. ``plan`` plans a loaded kernel under a structure (``HostTeam``, ``HostSerial``, ``DeviceKernel``) and ``deploy``
+#: builds a kernel into a plan; beside them sit ``Partition`` and the array verbs ``asarray``, ``pinned``, ``zeros``,
+#: ``to_numpy``, ``synchronize``, ``emulated_pack``, ``emulated_unpack``. ``until_done`` and ``simulate`` run a model until
+#: its samples are done, under an ``ActiveSet`` where the kernel has one; ``Graph`` and ``GraphPipeline`` record bound
+#: plans and replay them (``GraphComposer`` runs built graphs under a routing), and ``reverse`` differentiates a record.
+#: ``samples_first(x)`` and ``samples_last(x)`` mark which axis of an array holds the samples. ``no_winner(dtype)`` is the
+#: value of an element of a winner array that no sample won.
 _TOP_LEVEL_DOORS = {
-    "build": ("artifact", "build_bundle"),
+    "build": ("artifact.build", "build_bundle"),
     "load": ("runtime", "load"),
     "run": ("runtime", "run"),
     "plan": ("plans", "plan"),
@@ -112,10 +104,8 @@ _TOP_LEVEL_DOORS = {
     "HostSerial": ("plans", "HostSerial"),
     "DeviceKernel": ("plans", "DeviceKernel"),
     "asarray": ("plans", "asarray"),
-    "empty": ("plans", "empty"),
     "import_buffer": ("plans", "import_buffer"),
     "Requirements": ("plans", "Requirements"),
-    "BufferRequirementError": ("plans", "BufferRequirementError"),
     "pinned": ("plans", "pinned"),
     "zeros": ("plans", "zeros"),
     "device_props": ("plans", "device_props"),
@@ -123,8 +113,8 @@ _TOP_LEVEL_DOORS = {
     "set_host_threads": ("plans", "set_host_threads"),
     "to_numpy": ("plans", "to_numpy"),
     "synchronize": ("plans", "synchronize"),
-    "banded_pack": ("plans", "banded_pack"),
-    "banded_unpack": ("plans", "banded_unpack"),
+    "emulated_pack": ("plans", "emulated_pack"),
+    "emulated_unpack": ("plans", "emulated_unpack"),
     "ActiveSet": ("runner", "ActiveSet"),
     "Graph": ("graph", "Graph"),
     "GraphPipeline": ("graph", "GraphPipeline"),
@@ -177,7 +167,7 @@ except ImportError:  # a checkout that was never built: hawk/_version.py is gene
 
 
 def __getattr__(name: str) -> Any:
-    """Bind an authoring name, or a top-level door, lazily (importing hawk
+    """Bind an authoring name, or a top-level runtime, lazily (importing hawk
     imports no heavy tier)."""
     from .retired import RETIRED_NAMES, refuse_retired
 

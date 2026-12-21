@@ -23,6 +23,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import NoReturn
 
+import numpy as np
+
 from .. import _ir
 from .. import options as _options_mod
 from .. import backends
@@ -35,9 +37,9 @@ from ..build_settings import (
     settings_of as _settings_of,
 )
 from ..diff import Derived
-from ..errors import HawkError
-from ..retired import refuse_retired
-from ..ext import DEFAULT_KIND, check_lane_set, listed_lanes
+from ..errors import HawkError, refuse_moved_keywords
+from ..retired import RETIRED, refuse_retired
+from ..ext import DEFAULT_KIND, _check_index_set, _index_set_of
 from ..targets import DEFAULT_TARGETS, TARGETS
 from . import request as _request
 from .derivative import _per_kernel_derivative
@@ -155,13 +157,8 @@ def read_published(
     return _bundle_of(directory, record)
 
 
-def _comparable(value):
-    """A setting as it is compared: a sequence (``launch_bounds``) as a tuple, anything else as it is."""
-    return tuple(value) if isinstance(value, (list, tuple)) else value
-
-
 def _reads_map(kind) -> bool:
-    """Whether ``kind`` reads an index map: a thinning guard or a lane set."""
+    """Whether ``kind`` reads an index map: a thinning guard or a index set."""
     return bool(
         getattr(getattr(kind, "guard", None), "active_set", False)
         or getattr(kind, "samples", None) is not None
@@ -186,7 +183,7 @@ def cache_stats(cache_dir=None) -> dict:
 def reset(cache_dir=None) -> None:
     """Empty every backend's store under ``cache_dir`` (default: :func:`default_cache_dir`)."""
     root = Path(cache_dir) if cache_dir else default_cache_dir()
-    backends.reset_store(root)
+    backends._reset_store(root)
 
 
 def _refuse_segmented_position(kernels, names) -> None:
@@ -206,8 +203,9 @@ def _refuse_segmented_position(kernels, names) -> None:
 
 
 def _target_ids(targets) -> tuple:
-    """``targets`` as a tuple of canonical target ids (:func:`hawk.backends.target_id`): the spelling every lookup below uses."""
-    return tuple(backends.target_id(target) for target in targets)
+    """``targets`` as a tuple of the exact ids of the served targets they name (:func:`hawk.backends.exact_id`, a class word
+    included): the spelling every lookup below uses."""
+    return tuple(backends.exact_id(target) for target in targets)
 
 
 def _refuse_targets(name: str, targets) -> None:
@@ -221,7 +219,7 @@ def _refuse_targets(name: str, targets) -> None:
 
 
 def _only_lanes(kind) -> bool:
-    """Whether ``kind`` declares a lane set and nothing else: the kind of a derivative of a kernel over one."""
+    """Whether ``kind`` declares a index set and nothing else: the kind of a derivative of a kernel over one."""
     return kind.samples is not None and kind == replace(
         DEFAULT_KIND, samples=kind.samples
     )
@@ -231,13 +229,13 @@ def resolve_kind(name: str, kernel_kind, explicit_kind):
     """The ``build(kernel, kind=None)`` rule: ``None`` takes ``kernel.kind``;
     an explicit ``kind`` differing from a non-default ``kernel.kind``
     refuses. A bare-``@kernel`` :data:`DEFAULT_KIND` accepts any explicit
-    ``kind``, and a kind that declares a lane set alone any ``kind`` running
+    ``kind``, and a kind that declares a index set alone any ``kind`` running
     lanes of that form."""
     kernel_kind = kernel_kind if kernel_kind is not None else DEFAULT_KIND
     if explicit_kind is None:
         return kernel_kind
     if _only_lanes(kernel_kind):
-        check_lane_set(name, kernel_kind.samples, explicit_kind)
+        _check_index_set(name, kernel_kind.samples, explicit_kind)
     elif kernel_kind is not DEFAULT_KIND and explicit_kind != kernel_kind:
         raise HawkError(
             f"{name!r}: build() was given kind={explicit_kind!r} but the "
@@ -253,7 +251,7 @@ def _resolve_bundle_kind(names: list, kernels: list, explicit_kind):
     member's own (non-default) kind must agree with the resolved one, and
     with no explicit ``kind`` the members may not disagree among
     themselves either — a bundle renders under one kind. A kind that
-    declares a lane set alone agrees with another member's kind that
+    declares a index set alone agrees with another member's kind that
     declares the same set, or that an active-set kind reads as a map."""
     tagged = [
         (n, getattr(k, "kind", None) or DEFAULT_KIND) for n, k in zip(names, kernels)
@@ -262,14 +260,14 @@ def _resolve_bundle_kind(names: list, kernels: list, explicit_kind):
     if explicit_kind is not None:
         for n, k in tagged:
             if _only_lanes(k):
-                check_lane_set(n, k.samples, explicit_kind)
+                _check_index_set(n, k.samples, explicit_kind)
         conflicting = [
             (n, k) for n, k in tagged if k != explicit_kind and not _only_lanes(k)
         ]
         if conflicting:
             n, k = conflicting[0]
             raise HawkError(
-                f"build_bundle(): kind={explicit_kind!r} was given but {n!r} "
+                f"hawk.build(): kind={explicit_kind!r} was given but {n!r} "
                 f"was traced under kind={k!r}; an explicit kind differing "
                 "from the kernel's own is refused — no silent override"
             )
@@ -277,13 +275,13 @@ def _resolve_bundle_kind(names: list, kernels: list, explicit_kind):
     whole = [k for _n, k in tagged if not _only_lanes(k)]
     distinct: list = []
     for _n, k in tagged:
-        if _only_lanes(k) and any(listed_lanes(w) == k.samples for w in whole):
+        if _only_lanes(k) and any(_index_set_of(w) == k.samples for w in whole):
             continue
         if not any(k == d for d in distinct):
             distinct.append(k)
     if len(distinct) > 1:
         raise HawkError(
-            "build_bundle(): member kernels declare different kinds "
+            "hawk.build(): member kernels declare different kinds "
             f"{[d.slug for d in distinct]}; a bundle renders under ONE kind "
             "— pass kind= explicitly to pick one"
         )
@@ -309,53 +307,40 @@ def _member_kind(kernel, kind, explicit: bool):
     return replace(kind, samples=None, guard=replace(guard, active_set=False))
 
 
-def _resolved_settings(
-    settings,
-    targets,
-    *,
-    emit_form=None,
-    linalg_form=None,
-    wide_form=None,
-    launch_bounds=None,
-):
-    """The :class:`~hawk.build_settings.Settings` of a build: ``settings`` over the defaults, an explicit keyword over both, a
-    keyword that disagrees with ``settings`` refused by name. Values the targets cannot take are the library's refusal."""
+#: the build settings an earlier release took as keywords of their own, which ``settings=`` holds now
+_SETTING_KEYWORDS = ("emit_form", "linalg_form", "wide_form", "launch_bounds")
+
+
+def precision_word(precision, who: str) -> str:
+    """The word of the precision ``precision`` names: ``"emulated"``, or ``"float32"`` or ``"float64"`` for anything
+    ``numpy.dtype`` reads as one of them (``np.float32``, ``"f4"``, ``"single"``, ``float``, ``"d"``, ...). Any other value is
+    refused by name, the earlier word ``"banded"`` with the word that replaced it."""
+    if isinstance(precision, str) and precision == "banded":
+        refuse_retired("precision banded", who=who)
+    if isinstance(precision, str) and precision == "emulated":
+        return precision
+    try:
+        dtype = None if precision is None else np.dtype(precision)
+    except (TypeError, ValueError):
+        dtype = None
+    if dtype is None or dtype.name not in ("float32", "float64"):
+        raise HawkError(
+            f"{who}: precision={precision!r} is no precision: write 'float64', 'float32' or 'emulated'"
+        )
+    return dtype.name
+
+
+def _resolved_settings(settings, targets):
+    """The :class:`~hawk.build_settings.Settings` of a build: ``settings`` over the defaults. Values the targets cannot take are
+    the library's refusal."""
     given = _settings_of(settings, default_settings())
     for key, value in (
-        ("emit_form", emit_form),
-        ("linalg_form", linalg_form),
-        ("wide_form", wide_form),
-        ("launch_bounds", launch_bounds),
-    ):
-        held = None if settings is None else getattr(settings, key)
-        if (
-            value is not None
-            and held is not None
-            and _comparable(value) != _comparable(held)
-        ):
-            raise HawkError(
-                f"{key}={value!r} disagrees with settings.{key}={held!r}: build settings have one door, "
-                "settings=; pass the setting once"
-            )
-    emit_form = given.form if emit_form is None else emit_form
-    linalg_form = given.linalg_form if linalg_form is None else linalg_form
-    wide_form = given.wide_form if wide_form is None else wide_form
-    launch_bounds = given.launch_bounds if launch_bounds is None else launch_bounds
-    for key, value in (
-        ("emit_form", emit_form),
-        ("linalg_form", linalg_form),
-        ("wide_form", wide_form),
+        ("emit_form", given.form),
+        ("linalg_form", given.linalg_form),
+        ("wide_form", given.wide_form),
     ):
         refuse_choice(key, value)
-    return _check_settings(
-        replace(
-            given,
-            form=emit_form,
-            linalg_form=linalg_form,
-            wide_form=wide_form,
-            launch_bounds=launch_bounds,
-        )
-    )
+    return _check_settings(given)
 
 
 def _user_options(options) -> dict:
@@ -383,7 +368,7 @@ def _recordings(kernels, window, reverse: bool = False, refine: bool = False) ->
         return [()] * len(kernels)
     if isinstance(window, bool) or not isinstance(window, int) or window < 1:
         raise HawkError(
-            f"record= is a window of steps, a positive whole number, got {window!r}"
+            f"window= is the number of steps a recorded run keeps, a positive whole number, got {window!r}"
         )
     from ..diff.recording import recording
 
@@ -436,7 +421,7 @@ def _base_requests(
     names,
     kinds,
     *,
-    mode,
+    precision,
     cfg,
     exports_block: bool,
     recordings,
@@ -458,7 +443,7 @@ def _base_requests(
         request = _request.request(
             kernel,
             name=name,
-            scalar=mode,
+            precision=precision,
             kind=kind,
             settings=cfg,
             position=position,
@@ -476,7 +461,7 @@ def _job(
     names,
     *,
     targets,
-    mode,
+    precision,
     kind,
     options,
     opt_level,
@@ -517,7 +502,7 @@ def _job(
         kernels,
         names,
         kinds,
-        mode=mode,
+        precision=precision,
         cfg=cfg,
         exports_block=exports_block,
         recordings=recordings,
@@ -642,7 +627,7 @@ def _publish(
 def _setup(
     kernels,
     *,
-    mode,
+    precision,
     targets,
     kind,
     defines,
@@ -670,7 +655,7 @@ def _setup(
         kernels,
         names,
         targets=ids,
-        mode=mode,
+        precision=precision,
         kind=kind,
         options=options,
         opt_level=opt_level,
@@ -692,7 +677,7 @@ def build_bundle(
     kernels,
     directory=None,
     *,
-    mode: str = "float64",
+    precision="float64",
     targets=DEFAULT_TARGETS,
     kind=None,
     defines=(),
@@ -701,27 +686,26 @@ def build_bundle(
     derivative: Mapping[str, str] | None = None,
     opt_level: str = "",
     options: Mapping | None = None,
-    emit_form: str | None = None,
-    linalg_form: str | None = None,
-    wide_form: str | None = None,
-    launch_bounds: tuple[int, int] | None = None,
     settings: BuildSettings | None = None,
-    record: int | None = None,
+    record: bool = False,
+    window: int | None = None,
     reverse: bool = False,
     refine: bool = False,
+    **moved,
 ) -> Bundle:
     """Build every kernel into ``directory``: one library holding every unit, and ``published.json`` stating them. A build that
     is already stored, in ``directory`` or, with none given, in the cache folder its key names, is returned with no lowering, build
     or link call.
 
-    ``record`` is a window of steps (a positive whole number): every kernel is then built recordable, in the same library as the
-    taping twin that keeps that many steps and the vjp of its step (and of its ``K`` steps), and its description's ``derived``
-    lists them, each with its ``role``, ``kernel`` name and ``digest``. See :func:`hawk.diff.recording.recording`. ``refine=True``
-    (with ``record``) adds the units of a refined run. ``reverse=True`` builds every kernel with its vjp in the same library
+    ``record=True`` builds every kernel recordable, in the same library as the taping twin that keeps ``window`` steps (a
+    positive whole number, default 16) and the vjp of its step (and of its ``K`` steps), and its description's ``derived``
+    lists them, each with its ``role``, ``kernel`` name and ``digest``. See :func:`hawk.diff.recording.recording`. ``window``
+    without ``record`` is refused, and so is a window given as ``record``. ``refine=True`` (with ``record``) adds the units of
+    a refined run. ``reverse=True`` builds every kernel with its vjp in the same library
     instead, the unit :func:`hawk.reverse` takes for a launch of the kernel in a graph.
 
-    An ``emit_form``/``linalg_form``/``wide_form``/``launch_bounds`` left unset is the value of ``settings`` (a
-    :class:`hawk.build_settings.BuildSettings`; the default: ``"auto"``, no bound); an explicit argument wins. ``emit_form`` is how a
+    ``settings`` (a :class:`hawk.build_settings.BuildSettings`; the default: ``"auto"``, no bound) holds the build settings,
+    each refused by name as a keyword of its own: ``emit_form`` is how a
     product, dot, sum or norm is spelled: ``"auto"`` unrolls a site of at most 16 elements and writes a longer one as a loop,
     ``"static"`` unrolls every site, ``"rolled"`` writes every site as a loop, the fast-compile mode. ``linalg_form`` is how
     per-lane linear algebra is worked: ``"auto"`` keeps one thread per matrix up to ``n = 32`` and uses a team of threads per
@@ -743,7 +727,7 @@ def build_bundle(
     return _bundle(
         kernels,
         directory,
-        mode=mode,
+        precision=precision,
         targets=targets,
         kind=kind,
         defines=defines,
@@ -752,23 +736,29 @@ def build_bundle(
         derivative=derivative,
         opt_level=opt_level,
         options=options,
-        emit_form=emit_form,
-        linalg_form=linalg_form,
-        wide_form=wide_form,
-        launch_bounds=launch_bounds,
         settings=settings,
-        record=record,
+        record=_recorded_window(record, window),
         reverse=reverse,
         refine=refine,
         single=False,
+        **moved,
     )
+
+
+def _recorded_window(record, window):
+    """The window of steps of a build asked ``record=``, ``window=``, or ``None`` for a build that records nothing."""
+    if not isinstance(record, bool):
+        refuse_retired("build record window", who="hawk.build", window=record)
+    if window is not None and not record:
+        raise HawkError("hawk.build: window= is the steps a recorded run keeps, so it goes with record=True")
+    return (16 if window is None else window) if record else None
 
 
 def _bundle(
     kernels,
     directory=None,
     *,
-    mode: str = "float64",
+    precision="float64",
     targets=DEFAULT_TARGETS,
     kind=None,
     defines=(),
@@ -777,19 +767,30 @@ def _bundle(
     derivative: Mapping[str, str] | None = None,
     opt_level: str = "",
     options: Mapping | None = None,
-    emit_form: str | None = None,
-    linalg_form: str | None = None,
-    wide_form: str | None = None,
-    launch_bounds: tuple[int, int] | None = None,
     settings: BuildSettings | None = None,
     record: int | None = None,
     reverse: bool = False,
     refine: bool = False,
     single: bool,
+    **moved,
 ) -> Bundle:
-    """:func:`build_bundle`, or with ``single`` the build of the one kernel of :func:`build`: a derivative whose primal's unit is
+    """:func:`hawk.build`, or with ``single`` the build of the one kernel of :func:`build_one`: a derivative whose primal's unit is
     not named, given no ``derivative``, then states no derivative tag, and a kernel the lowering answers as several units is refused before
-    anything is built."""
+    anything is built. A build setting given as a keyword of its own (``moved``) is refused by name, naming ``settings=``."""
+    refuse_moved_keywords(
+        "hawk.artifact.build_one" if single else "hawk.build",
+        moved,
+        {
+            "mode": RETIRED["precision keyword"],
+            **{
+                key: RETIRED["build setting keyword"].format(key=key)
+                for key in _SETTING_KEYWORDS
+            },
+        },
+    )
+    precision = precision_word(
+        precision, "hawk.artifact.build_one" if single else "hawk.build"
+    )
     kernels = list(kernels)
     names = [name or k.name for k in kernels]
     sinks = kernels[0].sinks
@@ -809,17 +810,10 @@ def _bundle(
             f"{(plan['alone'] or plan['steps'])[0]['target']!r} is built alone, as source, and a build of it is not published "
             "as a stored build"
         )
-    cfg = _resolved_settings(
-        settings,
-        ids,
-        emit_form=emit_form,
-        linalg_form=linalg_form,
-        wide_form=wide_form,
-        launch_bounds=launch_bounds,
-    )
+    cfg = _resolved_settings(settings, ids)
     job = _setup(
         kernels,
-        mode=mode,
+        precision=precision,
         targets=ids,
         kind=kind,
         defines=defines,
@@ -846,7 +840,7 @@ def _bundle(
         return _bundle_of(root, stored)
     answers = _lower_all(job)
     if single:
-        _one_unit(names[0], answers[0], "build() publishes")
+        _one_unit(names[0], answers[0], "build_one() publishes")
     return _publish(job, answers, root, where, name or "units", key)
 
 
@@ -866,17 +860,22 @@ def build_source(
     directory,
     *,
     name: str | None = None,
-    mode: str = "float64",
+    precision="float64",
     targets,
     kind=None,
     options: Mapping | None = None,
     opt_level: str = "",
     cache_dir=None,
+    **moved,
 ) -> tuple:
     """Build ``kernel`` for ``targets``, which the plan states built alone, and copy each unit's files into ``directory``.
 
     Nothing is linked or published: a source target has no library. Returns the :class:`SourceUnit` of each unit, in run order (a
     kernel that reads a value reduced over samples runs as several)."""
+    refuse_moved_keywords(
+        "hawk.artifact.build_source", moved, {"mode": RETIRED["precision keyword"]}
+    )
+    precision = precision_word(precision, "hawk.artifact.build_source")
     ids = _target_ids(targets)
     # a target nobody serves is refused before the plan is asked, with where the search looked
     _refuse_targets(name or kernel.name, ids)
@@ -887,7 +886,7 @@ def build_source(
         )
     job = _setup(
         [kernel],
-        mode=mode,
+        precision=precision,
         targets=ids,
         kind=kind,
         defines=(),
@@ -930,7 +929,7 @@ def build_source(
 @dataclass(frozen=True)
 class EmitUnit:
     """What :func:`emit_source` returns: ``sources`` (target id to the text record its backend wrote, with ``.text``, of each as
-    :func:`build_bundle` would build it), the ``description`` of the unit before any build, and ``unit``, the kernel as it was
+    :func:`hawk.build` would build it), the ``description`` of the unit before any build, and ``unit``, the kernel as it was
     emitted."""
 
     sources: dict
@@ -938,17 +937,17 @@ class EmitUnit:
     unit: object
 
 
-def build(kernel, directory, *, name: str | None = None, **settings) -> Artifact:
-    """Build ONE kernel into ``directory`` and return its :class:`Artifact`: :func:`build_bundle` of a bundle of one, whose
+def build_one(kernel, directory, *, name: str | None = None, **settings) -> Artifact:
+    """Build ONE kernel into ``directory`` and return its :class:`Artifact`: :func:`hawk.build` of a bundle of one, whose
     library is named for the unit. A derivative whose primal's unit is not named (``primal_unit``), given no ``derivative=``, is
     built with no derivative tag: a build of one kernel holds no primal to name. Refuses a kernel that runs as
-    several units (a segmented dispatch, a value reduced over samples): call :func:`build_bundle` with ``[kernel]`` instead."""
+    several units (a segmented dispatch, a value reduced over samples): call :func:`hawk.build` with ``[kernel]`` instead."""
     name = name or kernel.name
     bundle = _bundle([kernel], directory, name=name, single=True, **settings)
     if len(bundle.artifacts) != 1:
         raise HawkError(
-            f"{name!r} runs as several units ({sorted(a.name for a in bundle.artifacts)}): build() publishes ONE "
-            "artifact — call build_bundle([kernel], ...) instead"
+            f"{name!r} runs as several units ({sorted(a.name for a in bundle.artifacts)}): build_one() publishes ONE "
+            "artifact — call hawk.build([kernel], ...) instead"
         )
     return bundle.artifacts[0]
 
@@ -965,7 +964,7 @@ def _one_unit(name: str, answer: dict, does: str) -> dict:
     else:
         cause = "reads a value reduced over samples, so it runs as several launches"
     raise HawkError(
-        f"{name!r} {cause}: {does} ONE artifact — call build_bundle([kernel], ...) instead"
+        f"{name!r} {cause}: {does} ONE artifact — call hawk.build([kernel], ...) instead"
     )
 
 
@@ -988,7 +987,7 @@ def _lowered_units(
     names,
     *,
     targets,
-    mode,
+    precision,
     kind,
     options,
     cfg,
@@ -1008,7 +1007,7 @@ def _lowered_units(
         kernels,
         names,
         targets=ids,
-        mode=mode,
+        precision=precision,
         kind=kind,
         options=options,
         opt_level=opt_level,
@@ -1027,24 +1026,29 @@ def describe(
     kernels,
     *,
     targets=None,
-    mode: str = "float64",
+    precision="float64",
     options: Mapping | None = None,
     opt_level: str = "",
+    **moved,
 ) -> dict:
     """``{kernel name: the description a build of it would store}``, answered before any build and with no compiler run.
 
     It is the document the lowering states of the kernel's first unit, so one reader serves a kernel before and after its build;
     it asks each target's backend for its machine and the lowering and nothing more, so it answers on a machine whose tools are
-    absent. ``targets`` left unset is every target a backend serves, as :func:`build_bundle` chooses. A kernel that splits into
+    absent. ``targets`` left unset is every target a backend serves, as :func:`hawk.build` chooses. A kernel that splits into
     several units answers with its first unit, whose ``stages`` list the others, each with the ``description`` of its own unit.
     """
+    refuse_moved_keywords(
+        "hawk.artifact.describe", moved, {"mode": RETIRED["precision keyword"]}
+    )
+    precision = precision_word(precision, "hawk.artifact.describe")
     kernels = list(kernels)
     names = [k.name for k in kernels]
     _job_, answers = _lowered_units(
         kernels,
         names,
         targets=DEFAULT_TARGETS if targets is None else targets,
-        mode=mode,
+        precision=precision,
         kind=None,
         options=options,
         cfg=_resolved_settings(
@@ -1064,25 +1068,30 @@ def emit_source(
     kernel,
     *,
     name: str | None = None,
-    mode: str = "float64",
+    precision="float64",
     targets=DEFAULT_TARGETS,
     kind=None,
     options: Mapping | None = None,
     settings: BuildSettings | None = None,
+    **moved,
 ) -> EmitUnit:
     """Emit ONE kernel's source text and description for ``targets`` without building or writing anything.
 
     The host text is the one a build publishes with the exports block in it (a build states that block once, in the text of its
     set), so it is a whole translation unit a consumer can build alone. Its description states no derivative tag: a source text
-    alone publishes no unit a primal could be named in. Refuses what :func:`build_bundle` refuses otherwise; a machine with
+    alone publishes no unit a primal could be named in. Refuses what :func:`hawk.build` refuses otherwise; a machine with
     no tools raises ``ToolchainAbsentError`` only for a build."""
+    refuse_moved_keywords(
+        "hawk.artifact.emit_source", moved, {"mode": RETIRED["precision keyword"]}
+    )
+    precision = precision_word(precision, "hawk.artifact.emit_source")
     name = name or kernel.name
     ids = _target_ids(targets)
     job, (answer,) = _lowered_units(
         [kernel],
         [name],
         targets=ids,
-        mode=mode,
+        precision=precision,
         kind=kind,
         options=options,
         cfg=_resolved_settings(settings, ids),

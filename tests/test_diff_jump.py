@@ -29,7 +29,7 @@ import pytest
 import hawk
 from hawk import HawkError, Kernel, Mutable, Param, Scalar, Terminated, Vector, kernel
 from hawk.diff import jvp, vjp
-from hawk.math import floor, land, lor, real, tanh, where
+from hawk.math import floor, floating, logical_and, logical_or, tanh, where
 from hawk import _ir
 from hawk._place import as_target
 from _oracle import sidecar_at
@@ -90,7 +90,7 @@ def k_ge(x: Scalar, t: Param, a: Param, b: Param, y: Mutable[Scalar]):
 
 @kernel(jump=H)
 def k_and(x: Scalar, t: Scalar, u: Scalar, v: Scalar, y: Mutable[Scalar]):
-    if land(x < t, u < v):
+    if logical_and(x < t, u < v):
         y = A * x
     else:
         y = B * t
@@ -98,7 +98,7 @@ def k_and(x: Scalar, t: Scalar, u: Scalar, v: Scalar, y: Mutable[Scalar]):
 
 @kernel(jump=H)
 def k_or(x: Scalar, t: Scalar, u: Scalar, v: Scalar, y: Mutable[Scalar]):
-    if lor(x < t, u < v):
+    if logical_or(x < t, u < v):
         y = A * x
     else:
         y = B * t
@@ -171,7 +171,7 @@ def k_loop_carried(x: Scalar, t: Param, y: Mutable[Scalar]):
 def k_loop_sum(x: Scalar, t: Param, y: Mutable[Scalar]):
     total = 0.0
     for k in range(LOOP):
-        total = total + where(x + STEP * real(k) < t, A, B)
+        total = total + where(x + STEP * floating(k) < t, A, B)
     y = total
 
 
@@ -186,7 +186,7 @@ THETA = hawk.Table["edge":N_IN, "basis":NB]
 def _spline(xe, theta, e):
     """One edge's spline (a plain helper: its comprehensions run at trace time)."""
     level = [
-        where(land(xe >= KN[i], xe < KN[i + 1]), 1.0, 0.0) for i in range(len(KN) - 1)
+        where(logical_and(xe >= KN[i], xe < KN[i + 1]), 1.0, 0.0) for i in range(len(KN) - 1)
     ]
     for d in range(1, KO + 1):
         level = [
@@ -1059,7 +1059,7 @@ def test_auto_on_a_switch_inside_a_loop_is_refused():
     def k_auto_loop(x: Scalar, t: Param, y: Mutable[Scalar]):
         total = 0.0
         for k in range(LOOP):
-            total = total + where(x + STEP * real(k) < t, A, B)
+            total = total + where(x + STEP * floating(k) < t, A, B)
         y = total
 
     for derive in (vjp, jvp):
@@ -1076,7 +1076,7 @@ def test_auto_on_a_switch_inside_a_loop_is_refused():
 def k_loop_param(x: Scalar, t: Param, h: Param, y: Mutable[Scalar]):
     total = 0.0
     for k in range(LOOP):
-        total = total + where(x + STEP * real(k) < t, A, B)
+        total = total + where(x + STEP * floating(k) < t, A, B)
     y = total
 
 
@@ -1128,14 +1128,12 @@ def test_the_jump_term_is_emitted_inside_one_support_switch(rig):
 def test_device_matches_host(rig, tmp_path, cache_dir, op):
     import cupy
 
-    from hawk.artifact import build_bundle
-
     primal, pred, _ = _TABLE[op]
     n = 4096
     x = _data(n, 0)
     ybar = _ybar(np.where(pred(x, T), A, B), x, n)
     host = rig.grad(primal, ("t",), {"bar_y": ybar}, x=x, t=T, a=A, b=B)["t"]
-    bundle = build_bundle(
+    bundle = hawk.build(
         [primal, Kernel("g", vjp(primal, wrt=("t",)))],
         tmp_path,
         targets=("cuda",),
@@ -1163,13 +1161,11 @@ def test_device_matches_host(rig, tmp_path, cache_dir, op):
 def test_device_matches_host_through_a_loop(rig, tmp_path, cache_dir):
     import cupy
 
-    from hawk.artifact import build_bundle
-
     n = 2048
     x = np.random.default_rng(1).uniform(-1.5, 0.5, n)
     ybar = np.random.default_rng(2).normal(size=n)
     host = rig.grad(k_loop_carried, ("t",), {"bar_y": ybar}, x=x, t=T)["t"]
-    bundle = build_bundle(
+    bundle = hawk.build(
         [k_loop_carried, Kernel("g", vjp(k_loop_carried, wrt=("t",)))],
         tmp_path,
         targets=("cuda",),
@@ -1196,10 +1192,9 @@ def test_device_matches_host_through_a_loop(rig, tmp_path, cache_dir):
 # --------------------------------------------------------------------------- #
 def _card_unit(primal, direction, wrt, tmp_path, cache_dir):
     """The derivative ``g`` of ``primal`` (``direction`` is ``"vjp"`` or ``"jvp"``), built for the card and loaded."""
-    from hawk.artifact import build_bundle
 
     derive = vjp if direction == "vjp" else jvp
-    bundle = build_bundle(
+    bundle = hawk.build(
         [primal, Kernel("g", derive(primal, wrt=wrt))],
         tmp_path,
         targets=("cuda",),

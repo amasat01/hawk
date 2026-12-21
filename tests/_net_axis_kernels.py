@@ -8,8 +8,6 @@ import numpy as np
 import hawk
 import hawk.math as m
 from hawk import Grid, Kernel, Scalar, Table, kernel
-from hawk import runtime as rt
-from hawk.artifact import build_bundle
 
 H, P = 8, 24                       # padded hidden width; weights per net: (a, b, c) per unit
 
@@ -34,7 +32,7 @@ if __name__ == "__main__":
     W, x, y = rng.normal(size=(K, P)), rng.normal(size=(K, S)), rng.normal(size=(K, S))
     mask = (np.arange(H)[None, :] < np.array([[2], [5], [8]])).astype(float)
     k = net_loss_for(S)
-    home = build_bundle([k], pathlib.Path(tempfile.mkdtemp()), targets=("host",))
+    home = hawk.build([k], pathlib.Path(tempfile.mkdtemp()), targets=("host",))
     out = np.zeros(K)
-    rt.run(rt.load(home.directory, k.name), W=W.ravel(), mask=mask.ravel(), x=x, y=y, out=out)
+    hawk.run(hawk.load(home.directory, k.name), W=W.ravel(), mask=mask.ravel(), x=x, y=y, out=out)
     print("per-net loss", out)

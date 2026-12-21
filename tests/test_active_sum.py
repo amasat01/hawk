@@ -17,7 +17,6 @@ from conftest import _launch
 
 import hawk
 from hawk import HawkError, Kernel, Mutable, Scalar, kernel
-from hawk.artifact import build_bundle
 from hawk.ext import IndexSet, Kind
 
 KINDS = {
@@ -44,7 +43,7 @@ def _folds(kind):
 @pytest.fixture(scope="module", params=list(KINDS))
 def built(request, tmp_path_factory, cache_dir):
     kind = KINDS[request.param]
-    bundle = build_bundle(
+    bundle = hawk.build(
         _folds(kind),
         tmp_path_factory.mktemp(request.param),
         targets=("host",),
@@ -130,7 +129,7 @@ def test_a_sum_under_a_lane_group_above_one_is_refused_by_name(tmp_path, cache_d
         HawkError,
         match="a sum over samples with a lane group above 1 is not written yet",
     ):
-        build_bundle(
+        hawk.build(
             [grouped],
             tmp_path,
             targets=("host",),

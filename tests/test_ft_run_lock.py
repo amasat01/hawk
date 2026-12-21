@@ -1,7 +1,7 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-"""``hawk.runtime.run`` on ONE shared LoadedKernel is one atomic call.
+"""``hawk.run`` on ONE shared LoadedKernel is one atomic call.
 
 Two threads call ``run`` on the same kernel in lockstep, each with its own
 planes and its own by-value uniform, and every result is checked against a
@@ -32,12 +32,12 @@ _HAWK_ROOT = str(Path(hawk.__file__).resolve().parent.parent)
 _CHILD = r"""
 import faulthandler, json, sys, threading
 import numpy as np
-from hawk import runtime
+import hawk
 
 faulthandler.enable()
 faulthandler.dump_traceback_later(120, exit=True)
 directory, sizes, calls = sys.argv[1], json.loads(sys.argv[2]), int(sys.argv[3])
-kernel = runtime.load(directory, "axpb")
+kernel = hawk.load(directory, "axpb")
 sys.setswitchinterval(1e-6)             # a GIL build must switch inside run too
 lockstep = threading.Barrier(len(sizes))
 bad = [0] * len(sizes)
@@ -49,7 +49,7 @@ def work(i):
     for _ in range(calls):
         y = np.zeros(n)
         lockstep.wait()
-        runtime.run(kernel, x=x, a=a, b=b, y=y)
+        hawk.run(kernel, x=x, a=a, b=b, y=y)
         bad[i] += not np.array_equal(y, want)
 
 pool = [threading.Thread(target=work, args=(i,)) for i in range(len(sizes))]

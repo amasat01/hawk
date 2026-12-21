@@ -1,14 +1,14 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-"""Where an array lives, which door serves that place, and how arrays cross it: the one home of hawk's device handling.
+"""Where an array lives, which runtime serves that place, and how arrays cross it: the one home of hawk's device handling.
 
 Arrays cross by the DLPack protocol and nothing else. hawk reads an array's device tuple (``__dlpack_device__``), asks the
-backends for the door of that place (:func:`door_of`), wraps the array as a plane through it and hands arrays back by the
-protocol too: a plane the door makes is read by the array library the caller's own arrays come from (NumPy on the host). hawk
+backends for the runtime of that place (:func:`door_of`), wraps the array as a plane through it and hands arrays back by the
+protocol too: a plane the runtime makes is read by the array library the caller's own arrays come from (NumPy on the host). hawk
 imports no array library, holds no stream and decides nothing about a device: a device context, its stream and its memory are
-the door's, and whether a library runs here is its own machine answer (:func:`hawk.targets.runs_here`). Work hawk does on a
-caller's arrays through their own library runs with their card current, whatever card the caller has current
+the runtime's, and whether a library runs here is its own machine answer (:func:`hawk.targets.runs_here`). Work hawk does on a
+caller's arrays through their own library runs with their device current, whatever device the caller has current
 (:func:`card_current`).
 """
 
@@ -34,7 +34,7 @@ _KINDS = MappingProxyType({"int": 0, "uint": 1, "float": 2})
 
 
 def dlpack_dtype(name: str) -> tuple:
-    """``(DLPack type code, bits)`` of the dtype spelled ``name`` as the sidecar spells it (``float64``, ``uint32``, ``bool``)."""
+    """``(DLPack type code, bits)`` of the dtype spelled ``name`` as the description spells it (``float64``, ``uint32``, ``bool``)."""
     if name == "bool":
         return 6, 8
     parsed = re.fullmatch(r"(u?int|float)(\d+)", name)
@@ -44,7 +44,7 @@ def dlpack_dtype(name: str) -> tuple:
 
 
 class _Exported:
-    """A plane the door made, as an object that exports DLPack: every ask gets an export of its own from the door, so the array
+    """A plane the runtime made, as an object that exports DLPack: every ask gets an export of its own from the runtime, so the array
     can be described, wrapped and read any number of times. It holds the plane's handle, which frees itself with this object;
     the memory stays while an export of it is held."""
 
@@ -69,7 +69,7 @@ class _Exported:
         return self.export(max_version)
 
     def export(self, max_version):
-        """The door's capsule of the plane, with no wait."""
+        """The runtime's capsule of the plane, with no wait."""
         return self._door.plane_dlpack(self._plane, max_version)
 
     def __dlpack_device__(self) -> tuple:
@@ -78,7 +78,7 @@ class _Exported:
 
 
 class _Unwaited:
-    """A plane hawk's door made, as hawk's own door calls take it: exported with no wait, since a bind or a copy keeps the order
+    """A plane hawk's runtime made, as hawk's own runtime calls take it: exported with no wait, since a bind or a copy keeps the order
     of the streams it runs on and the wait of :class:`_Exported` is for a consumer outside hawk."""
 
     def __init__(self, exported: _Exported) -> None:
@@ -95,20 +95,20 @@ class _Unwaited:
 
 
 class _Checked:
-    """An array of another library as a door call takes it: its ``__dlpack__`` must return a DLPack capsule, else the refusal
-    names the array's type and what came back (the door states only that no capsule came)."""
+    """An array of another library as a runtime call takes it: its ``__dlpack__`` must return a DLPack capsule, else the refusal
+    names the array's type and what came back (the runtime states only that no capsule came)."""
 
     def __init__(self, array, name) -> None:
         """Stand for ``array``, bound as argument ``name`` (``None``: not an argument of a call)."""
         self._array = array
         self._name = name
-        # a type seen with no current card (NumPy's) costs this one lookup
+        # a type seen with no current device (NumPy's) costs this one lookup
         self._card = (
             None if _CARD_CALLS.get(type(array), False) is None else _card_of(array)
         )
 
     def __dlpack__(self, **kwargs):
-        """The exporter's capsule, made with the array's card current (:func:`card_current`), refused by name when it is not
+        """The exporter's capsule, made with the array's device current (:func:`card_current`), refused by name when it is not
         one."""
         card = self._card
         if card is None or card[1]() == card[0]:
@@ -130,7 +130,7 @@ class _Checked:
 
 
 def offered(array, name=None):
-    """``array`` as a door call of hawk's takes it (:class:`_Unwaited` for a plane hawk exports, :class:`_Checked` for another
+    """``array`` as a runtime call of hawk's takes it (:class:`_Unwaited` for a plane hawk exports, :class:`_Checked` for another
     library's array); ``name`` is the argument it is bound as, for a refusal."""
     if isinstance(array, _Exported):
         return _Unwaited(array)
@@ -200,7 +200,7 @@ def place_of(arrays: dict, where: str, asked: Asked | None = None) -> tuple | No
     """``(device, first array there)`` of the arrays of one launch, which all live in one place; ``None`` when none is an array.
     ``asked`` is the bind's table of answers (:class:`Asked`), a new one when not given.
 
-    Two places are refused by name: a launch runs on one door, so its planes are in one memory.
+    Two places are refused by name: a launch runs on one runtime, so its planes are in one memory.
     """
     asked = Asked() if asked is None else asked
     found: dict = {}
@@ -220,11 +220,11 @@ def place_of(arrays: dict, where: str, asked: Asked | None = None) -> tuple | No
 
 
 def open_door(target: str, ordinal: int):
-    """The door of ``target``'s backend for device ``ordinal``; a library that cannot make it is refused with the machine's
+    """The runtime of ``target``'s backend for device ``ordinal``; a library that cannot make it is refused with the machine's
     reason why it does not run here."""
     backend = backends.serving(target)
     try:
-        return backend.runtime_door(ordinal)
+        return backend._runtime_door(ordinal)
     except HawkError as refusal:
         runs, why = runs_here(target)
         if not runs:
@@ -235,8 +235,8 @@ def open_door(target: str, ordinal: int):
 
 
 def door_of(device: tuple):
-    """The runtime door of the place ``device`` (a DLPack ``(type, id)``), as the binding answers which library serves it: the
-    host backend's for host memory, else the first installed library whose device type is that one and whose door for device
+    """The runtime of the place ``device`` (a DLPack ``(type, id)``), as the binding answers which library serves it: the
+    host backend's for host memory, else the first installed library whose device type is that one and whose runtime for device
     ``id`` it can make, made on first use and kept. A place no library serves is refused by name with each library's reason."""
     if device == HOST:
         libraries, place = [backends.host().library()], None
@@ -256,14 +256,15 @@ def as_target(description: dict, target: str) -> dict:
     return {**description, **plan} if plan else description
 
 
-def target_served(door, targets) -> str:
-    """The one of ``targets`` (target ids of a build) whose backend ``door`` belongs to."""
-    return next(t for t in targets if backends.serving(t).name == door.backend)
+def target_of(backend: str, targets) -> str | None:
+    """The one of ``targets`` (target ids of a build) that the backend named ``backend`` serves; ``None`` when the build has no
+    target of that backend (a build for the other kind of memory)."""
+    return next((t for t in targets if backends.serving(t).name == backend), None)
 
 
 def stream_of(door) -> int | None:
-    """The DLPack stream code a producer orders its pending work against before the door reads its array; ``None`` for a host
-    door, which has no stream."""
+    """The DLPack stream code a producer orders its pending work against before the runtime reads its array; ``None`` for a host
+    runtime, which has no stream."""
     stream = door.ctx_info()["stream"]
     return stream if stream >= 0 else None
 
@@ -285,9 +286,9 @@ def wrap(door, array, device: tuple | None = None):
 
 
 def foreign(arrays, device: tuple | None = None) -> tuple:
-    """The arrays among ``arrays`` that a library other than hawk's door produces in device memory: the arrays whose pending
-    writes the door's streams do not see by themselves. A host array, an array of no DLPack and a plane hawk's door made
-    (:class:`_Exported`, which the door orders itself) are not among them; one object is named once. ``device`` is the one
+    """The arrays among ``arrays`` that a library other than hawk's runtime produces in device memory: the arrays whose pending
+    writes the runtime's streams do not see by themselves. A host array, an array of no DLPack and a plane hawk's runtime made
+    (:class:`_Exported`, which the runtime orders itself) are not among them; one object is named once. ``device`` is the one
     place all of ``arrays`` live in when the caller knows it (the planes of one bind), so no array is asked its own."""
     if device == HOST:
         return ()
@@ -304,8 +305,8 @@ def foreign(arrays, device: tuple | None = None) -> tuple:
 
 def order_behind(door, producers: tuple) -> None:
     """Order the launches ``door`` queues next behind the pending work of ``producers`` (:func:`foreign`), as a bind does for the
-    arrays it wraps: a DLPack export on the door's stream makes the stream wait for the producer's own, and the capsule is
-    dropped unused. The producers live in the door's one place, so their card is made current once for all of them
+    arrays it wraps: a DLPack export on the runtime's stream makes the stream wait for the producer's own, and the capsule is
+    dropped unused. The producers live in the runtime's one place, so their device is made current once for all of them
     (:func:`card_current`) and each export finds it current. With no producers (every array hawk's own, or on the host)
     nothing is asked."""
     if producers:
@@ -326,8 +327,8 @@ def _library(like):
     )
 
 
-#: For an array library that keeps a current card: its cheapest ask of the calling thread's current card, and how it makes
-#: card ``ordinal`` current for a block and puts the caller's back after it. The calling thread has one current card, which
+#: For an array library that keeps a current device: its cheapest ask of the calling thread's current device, and how it makes
+#: device ``ordinal`` current for a block and puts the caller's back after it. The calling thread has one current device, which
 #: every CUDA library in the process reads, so the library of the caller's own arrays sets it for all of them.
 _CARD_LIBRARIES = MappingProxyType(
     {
@@ -342,18 +343,18 @@ _CARD_LIBRARIES = MappingProxyType(
     }
 )
 
-#: The block that changes nothing: entered when the card is current already or there is none. One object, entered again
+#: The block that changes nothing: entered when the device is current already or there is none. One object, entered again
 #: and again, so the host path makes no scope of its own.
 _NO_SCOPE = contextlib.nullcontext()
 
-#: ``(current card, scope of a card)`` of each array type seen, ``None`` for a type whose library keeps no current card;
+#: ``(current device, scope of a device)`` of each array type seen, ``None`` for a type whose library keeps no current device;
 #: filled on first sight, so an export asks no library question after it.
 _CARD_CALLS: dict = {}
 
 
 def _card_calls(value):
-    """The ``(current card, scope of a card)`` callables of the library the array ``value`` (or the array a layout marker
-    holds) comes from, or ``None`` when it keeps no current card; asked once per type of ``value``."""
+    """The ``(current device, scope of a device)`` callables of the library the array ``value`` (or the array a layout marker
+    holds) comes from, or ``None`` when it keeps no current device; asked once per type of ``value``."""
     calls = _CARD_CALLS.get(type(value), False)
     if calls is False:
         library = _library(unmarked(value))
@@ -364,8 +365,8 @@ def _card_calls(value):
 
 
 def _card_of(array) -> tuple | None:
-    """``(card ordinal, current card, scope of a card)`` of ``array``, a caller's array in the memory of a card of a library
-    that keeps a current card; ``None`` for any other array, which needs no card made current."""
+    """``(device ordinal, current device, scope of a device)`` of ``array``, a caller's array in the memory of a device of a library
+    that keeps a current device; ``None`` for any other array, which needs no device made current."""
     calls = _card_calls(array)
     if calls is None:
         return None
@@ -374,10 +375,10 @@ def _card_of(array) -> tuple | None:
 
 
 def card_current(array):
-    """A block in which the card that holds ``array``, a caller's array, is the calling thread's current card, and the
-    caller's card is current again after it, also when the block raises. hawk's own work on the caller's arrays runs inside:
-    CuPy computes on the current card, and torch exports a tensor only while its card is current. Nothing changes when the
-    card is current already, for an array in host memory, or of a library that keeps no current card."""
+    """A block in which the device that holds ``array``, a caller's array, is the calling thread's current device, and the
+    caller's device is current again after it, also when the block raises. hawk's own work on the caller's arrays runs inside:
+    CuPy computes on the current device, and torch exports a tensor only while its device is current. Nothing changes when the
+    device is current already, for an array in host memory, or of a library that keeps no current device."""
     card = _card_of(array)
     if card is None:
         return _NO_SCOPE
@@ -398,7 +399,7 @@ def reader(like):
 
 
 class Maker:
-    """Makes arrays in the memory of one place by the place's door: zeroed, in a shape and dtype the caller states.
+    """Makes arrays in the memory of one place by the place's runtime: zeroed, in a shape and dtype the caller states.
 
     On the host an array is NumPy's; on a device it is of the library the caller's own arrays (``like``) come from.
     """
@@ -416,7 +417,7 @@ class Maker:
         return cls(door_of(device), device, like)
 
     def copy_of(self, array):
-        """The NumPy array ``array`` in this place's memory, copied through the door; on the host the array itself."""
+        """The NumPy array ``array`` in this place's memory, copied through the runtime; on the host the array itself."""
         if self.device == HOST:
             return array
         stated = layout(self.door, array)
@@ -432,7 +433,7 @@ class Maker:
         return read(self.door, made, self.device, self._like)
 
     def zeros(self, shape, dtype: str):
-        """A zeroed array of ``shape`` and ``dtype`` (a sidecar word) in this place's memory."""
+        """A zeroed array of ``shape`` and ``dtype`` (a description word) in this place's memory."""
         return self._made(shape, dlpack_dtype(dtype))
 
     def pinned(self, shape, dtype: str):
@@ -453,14 +454,14 @@ class Maker:
         return self._made(stated["shape"], stated["dtype"][:2])
 
     def owned(self, shape, dtype: str):
-        """A zeroed plane of ``shape`` and ``dtype`` (a sidecar word) that stays hawk's own writable object, whatever library
+        """A zeroed plane of ``shape`` and ``dtype`` (a description word) that stays hawk's own writable object, whatever library
         the caller's arrays are of, until :meth:`returned` hands it to the caller. The host's is NumPy's."""
         return self._made(shape, dlpack_dtype(dtype), converted=False)
 
     def card_current(self):
-        """A block in which this place's card is current, for an operation on many of the caller's arrays of this place (a
+        """A block in which this place's device is current, for an operation on many of the caller's arrays of this place (a
         bind, filling counters): :func:`card_current` of the caller's array, entered once for the whole operation, so that
-        each export inside finds its card current. The host's place enters nothing."""
+        each export inside finds its device current. The host's place enters nothing."""
         if self.device == HOST or self._like is None:
             return _NO_SCOPE
         return card_current(self._like)
@@ -477,7 +478,7 @@ class Maker:
         return array
 
     def _made(self, shape, dtype: tuple, converted: bool = True):
-        """The zeroed plane of ``shape`` and DLPack ``dtype`` the door makes, as an array of this place (:func:`read`), or
+        """The zeroed plane of ``shape`` and DLPack ``dtype`` the runtime makes, as an array of this place (:func:`read`), or
         its own exported object when not ``converted``."""
         plane = zeroed(self.door, self.device, shape, dtype)
         return read(self.door, plane, self.device, self._like if converted else None)
@@ -485,7 +486,7 @@ class Maker:
 
 def zeroed(door, device: tuple, shape, dtype: tuple):
     """A zeroed plane of ``shape`` and DLPack ``dtype`` (:func:`dlpack_dtype`) that ``door`` makes in the memory of ``device``,
-    as the door's handle, which frees itself."""
+    as the runtime's handle, which frees itself."""
     if device == HOST:
         kind, member = _aerie.EG_MEM_HOST, _aerie.EG_DEVICE_DEFAULT
     else:
@@ -501,7 +502,7 @@ def zeroed(door, device: tuple, shape, dtype: tuple):
 
 def shared_gradient(maker: Maker, dtype: str) -> tuple:
     """``(plane, number)`` for the gradient of a by-value parameter: the 0-d plane the library writes the sum over samples into,
-    and the caller's 0-d array over the same memory, both one array the door made. ``dtype`` is a sidecar word."""
+    and the caller's 0-d array over the same memory, both one array the runtime made. ``dtype`` is a description word."""
     plane = maker.zeros((), dtype)
     return plane, plane
 
@@ -522,7 +523,7 @@ def read(door, plane, device: tuple, like=None):
 
 
 def to_host(array):
-    """``array``, device memory, as a NumPy array: copied by the door of its place into host memory it makes, after the door's
+    """``array``, device memory, as a NumPy array: copied by the runtime of its place into host memory it makes, after the runtime's
     wait. That wait covers every launch on the library's own streams and on a caller's stream while its scope is open
     (:class:`hawk.Stream`)."""
     device = device_of(array)

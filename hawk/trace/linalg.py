@@ -135,35 +135,35 @@ def tril(a: Any) -> Value:
 
 # --- LU --------------------------------------------------------------------------
 
-def lu(a: Any) -> tuple[Value, Value]:
+def lu_factor(a: Any) -> tuple[Value, Value]:
     """``P A = L U``: the factor and its ``info``. Read the factor with
     :func:`lu_solve`; it is not a matrix."""
-    f = _ir.make("lu", (_square("lu", a),))
+    f = _ir.make("lu", (_square("lu_factor", a),))
     return Value(f), Value(_ir.make("lu_info", (f,)))
 
 
 def lu_solve(factor: Any, b: Any) -> Value:
-    """``A x = b`` from :func:`lu`'s factor; ``b`` is a vector or an ``n x k``
+    """``A x = b`` from :func:`lu_factor`'s factor; ``b`` is a vector or an ``n x k``
     matrix. All zeros when the factorisation failed."""
     return Value(_ir.make("lu_solve", (node_of(factor), node_of(b))))
 
 
 def solve(a: Any, b: Any) -> tuple[Value, Value]:
     """``x, info = solve(A, b)``: ``A x = b`` by LU with partial pivoting."""
-    f, info = lu(a)
+    f, info = lu_factor(a)
     return lu_solve(f, b), info
 
 
 def inv(a: Any) -> tuple[Value, Value]:
     """``Ainv, info = inv(A)``: zeros for a singular matrix."""
     node = _square("inv", a)
-    f, info = lu(node)
+    f, info = lu_factor(node)
     return lu_solve(f, eye(_ir.type_of(node).shape[0])), info
 
 
 def det(a: Any) -> Value:
     """``det(A)``, 0 for a singular matrix."""
-    return Value(_ir.make("lu_det", (lu(a)[0].node,)))
+    return Value(_ir.make("lu_det", (lu_factor(a)[0].node,)))
 
 
 # --- Cholesky ----------------------------------------------------------------------

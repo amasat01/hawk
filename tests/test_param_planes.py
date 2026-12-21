@@ -35,7 +35,6 @@ from conftest import assert_within, sidecar_of, sum_bound
 
 import hawk
 from hawk import HawkError, Mutable, Param, Scalar, Terminated, kernel
-from hawk.artifact import build_bundle
 from hawk.diff import param_planes, vjp
 from hawk import _ir
 
@@ -67,7 +66,7 @@ def bundle(tmp_path_factory, cache_dir):
     from hawk import Kernel
 
     root = tmp_path_factory.mktemp("param_planes")
-    return build_bundle(
+    return hawk.build(
         [law, PROMOTED, Kernel("law_pvjp", VJP), Kernel("law_vjp", VJP_PLAIN)],
         root,
         targets=("cuda", "host"),
@@ -92,7 +91,7 @@ def test_plain_kernel_is_unchanged_by_promoting(bundle, tmp_path, cache_dir):
     param_planes(law)
     assert _ir.digest(law.walk) == digest
     assert sidecar_of(bundle, "law")["digest"] == digest
-    alone = build_bundle(
+    alone = hawk.build(
         [law],
         tmp_path,
         targets=("host",),
@@ -341,15 +340,15 @@ def per_cell(tmp_path_factory, cache_dir):
     }
     out = {}
     for key, (kernels, name) in arms.items():
-        b = build_bundle(
+        b = hawk.build(
             kernels,
             root / key,
             targets=("host",),
             cache_dir=cache_dir,
             options={"host.profile": "native"},
-            mode="float64",
+            precision="float64",
         )
-        out[key] = lambda n, b=b: rt.load(b.directory, n, sidecar_of(b, n))
+        out[key] = lambda n, b=b: hawk.load(b.directory, n, sidecar_of(b, n))
     return out, rt
 
 
@@ -363,7 +362,7 @@ def test_per_cell_values_equal_a_loop_over_the_entries(per_cell):
     load, rt = per_cell
     x, cell, g = _cell_case()
     y = np.zeros(x.size)
-    rt.run(
+    hawk.run(
         load["value"]("stateful_params_cells"),
         x=x,
         g=g,
@@ -374,7 +373,7 @@ def test_per_cell_values_equal_a_loop_over_the_entries(per_cell):
     for c in range(CELLS):
         pick = cell == c
         out = np.zeros(pick.sum())
-        rt.run(load["plain"]("stateful"), x=x[pick], g=float(g[c]), y=out)
+        hawk.run(load["plain"]("stateful"), x=x[pick], g=float(g[c]), y=out)
         want[pick] = out
     np.testing.assert_array_equal(y, want)
     assert len(set(np.round(want, 12))) > CELLS  # the entries differ
@@ -384,7 +383,7 @@ def test_per_cell_gradient_is_the_sum_over_the_samples_that_read_the_entry(per_c
     load, rt = per_cell
     x, cell, g = _cell_case()
     bar = np.zeros(CELLS)
-    rt.run(
+    hawk.run(
         load["grad"]("stateful_vjp_cells"),
         x=x,
         g=g,
@@ -396,7 +395,7 @@ def test_per_cell_gradient_is_the_sum_over_the_samples_that_read_the_entry(per_c
     for c in range(CELLS):
         pick = cell == c
         plane_in = np.zeros(pick.sum())
-        rt.run(
+        hawk.run(
             load["plain"]("stateful_vjp"),
             x=x[pick],
             g=float(g[c]),

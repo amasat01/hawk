@@ -264,28 +264,25 @@ def test_the_compiled_host_kernels_equal_the_twin(tmp_path_factory, cache_dir):
     """Reverse and forward of ``carried_into_inner`` compiled for the host: every
     lane of 16 equals the interpreter to host contraction."""
     from conftest import sidecar_of
-
-    from hawk import runtime as rt
-    from hawk.artifact import build_bundle
     from hawk.trace.kernel import Kernel
 
     rev = vjp(carried_into_inner, wrt=("x", "g"))
     fwd = jvp(carried_into_inner, wrt=("x", "g"))
     root = tmp_path_factory.mktemp("nested_loops")
-    bundle = build_bundle([carried_into_inner, Kernel("nested_rev", rev), Kernel("nested_fwd", fwd)],
+    bundle = hawk.build([carried_into_inner, Kernel("nested_rev", rev), Kernel("nested_fwd", fwd)],
                           root, targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"},
-                          mode="float64")
+                          precision="float64")
     rng = np.random.default_rng(3)
     n = 16
     x, g = rng.uniform(-0.6, 0.6, n), rng.uniform(0.4, 1.4, n)
     bar = rng.normal(size=n)
     bx, bg = np.zeros(n), np.zeros(n)
-    rev_run = rt.load(bundle.directory, "nested_rev", sidecar_of(bundle, "nested_rev"))
-    rt.run(rev_run, **declared(rev_run, {"x": x, "g": g, "bar_out": bar, "terminated": np.zeros(n, dtype=bool)}),
+    rev_run = hawk.load(bundle.directory, "nested_rev", sidecar_of(bundle, "nested_rev"))
+    hawk.run(rev_run, **declared(rev_run, {"x": x, "g": g, "bar_out": bar, "terminated": np.zeros(n, dtype=bool)}),
            bar_x=bx, bar_g=bg)
     dx, dg, dout = rng.normal(size=n), rng.normal(size=n), np.zeros(n)
-    fwd_run = rt.load(bundle.directory, "nested_fwd", sidecar_of(bundle, "nested_fwd"))
-    rt.run(fwd_run, **declared(fwd_run, {"x": x, "g": g, "dot_x": dx, "dot_g": dg,
+    fwd_run = hawk.load(bundle.directory, "nested_fwd", sidecar_of(bundle, "nested_fwd"))
+    hawk.run(fwd_run, **declared(fwd_run, {"x": x, "g": g, "dot_x": dx, "dot_g": dg,
                                          "terminated": np.zeros(n, dtype=bool)}), dot_out=dout)
     for s in range(n):
         env = {"x": x[s], "g": g[s], "terminated": False}

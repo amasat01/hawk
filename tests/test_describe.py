@@ -34,7 +34,7 @@ from hawk import (
     runtime,
 )
 from hawk._place import as_target
-from hawk.artifact import build_bundle, describe
+from hawk.artifact import describe
 from hawk.diff import jvp, vjp
 
 #: The members of each ``targets`` record that exist only after a build.
@@ -104,7 +104,7 @@ def test_describe_equals_the_built_sidecar_on_every_member_both_have(
 ):
     kernels, name = SUBJECTS[shape]
     described = describe(kernels, targets=("host",))[name]
-    bundle = build_bundle(
+    bundle = hawk.build(
         kernels, tmp_path / "out", targets=("host",), cache_dir=cache_dir
     )
     _same_where_both_have(described, sidecar_of(bundle, name))
@@ -129,7 +129,7 @@ def test_a_stepping_kernel_states_the_fp64_operation_count_of_one_step_before_an
 ):
     """Oracle: the body of ``osc`` has two multiplies, an add and a subtract on floating-point values: four is the lower bound."""
     described = describe([STEPPED], targets=("host",))[STEPPED.name]
-    built = build_bundle(
+    built = hawk.build(
         [STEPPED], tmp_path / "out", targets=("host",), cache_dir=cache_dir
     )
     count = sidecar_of(built, STEPPED.name)["fp64_ops_ir"]
@@ -171,7 +171,7 @@ def test_a_derived_kernel_states_the_group_and_wire_of_each_joined_plane_name():
 def test_a_host_only_build_states_the_dispatch_cost_record_with_nulls(
     tmp_path, cache_dir
 ):
-    bundle = build_bundle(
+    bundle = hawk.build(
         [square], tmp_path / "out", targets=("host",), cache_dir=cache_dir
     )
     assert runtime.dispatch_costs(sidecar_of(bundle, "square")) == {
@@ -239,7 +239,7 @@ def test_every_stage_of_a_split_kernel_carries_the_document_of_its_own_unit(
     tmp_path, cache_dir
 ):
     document = as_target(describe([share], targets=("host",))["share"], "host")
-    bundle = build_bundle(
+    bundle = hawk.build(
         [share], tmp_path / "out", targets=("host",), cache_dir=cache_dir
     )
     built = {artifact.name: artifact.description for artifact in bundle.artifacts}
@@ -267,7 +267,7 @@ def test_the_stated_machine_of_a_target_is_the_one_the_sidecar_of_a_build_carrie
     from hawk.targets import machine
 
     document = machine("host")
-    bundle = build_bundle(
+    bundle = hawk.build(
         [square], tmp_path / "out", targets=("host",), cache_dir=cache_dir
     )
     assert document and [
@@ -320,7 +320,7 @@ def test_asking_the_machine_with_every_tool_hidden_raises_toolchain_absent(tmp_p
 
 
 def _published_unit(tmp_path, cache_dir):
-    bundle = build_bundle(
+    bundle = hawk.build(
         [square], tmp_path / "out", targets=("host",), cache_dir=cache_dir
     )
     return bundle, json.loads((bundle.place / "published.json").read_text())
@@ -353,7 +353,7 @@ def test_every_stage_names_an_artifact_of_the_one_bundle_and_states_that_artifac
     tmp_path, cache_dir
 ):
     document = as_target(describe([share], targets=("host",))["share"], "host")
-    bundle = build_bundle(
+    bundle = hawk.build(
         [share], tmp_path / "out", targets=("host",), cache_dir=cache_dir
     )
     names = {artifact.name for artifact in bundle.artifacts}
@@ -382,7 +382,7 @@ def test_the_stated_machine_of_a_build_carries_the_exact_word_of_its_resolved_pr
     from hawk.targets import machine
 
     stated = machine("host")
-    bundle = build_bundle(
+    bundle = hawk.build(
         [square], tmp_path / "out", targets=("host",), cache_dir=cache_dir
     )
     assert isinstance(stated["exact"], bool)
@@ -416,7 +416,7 @@ def test_a_dense_contraction_states_its_route_and_products_before_and_after_a_bu
         call[k] for k in ("a_rows", "a_cols", "b_rows", "b_cols", "c_rows", "c_cols")
     ]
     assert shape == [8, 5, 8, 6, 5, 6]
-    bundle = build_bundle(
+    bundle = hawk.build(
         [contract], tmp_path / "out", targets=("host",), cache_dir=cache_dir
     )
     assert sidecar_of(bundle, "contract")["contractions"] == document["contractions"]
@@ -484,10 +484,10 @@ def test_the_body_digest_is_the_identity_of_the_traced_body_alone(tmp_path, cach
     assert square.body_digest == square_again.body_digest
     assert len(square.body_digest) == 64
     assert cube.body_digest != square.body_digest
-    first = build_bundle(
+    first = hawk.build(
         [square], tmp_path / "a", targets=("host",), cache_dir=cache_dir
     )
-    second = build_bundle(
+    second = hawk.build(
         [square_again], tmp_path / "b", targets=("host",), cache_dir=cache_dir
     )
     assert first.key != second.key
@@ -579,7 +579,7 @@ def test_a_reverse_derivative_states_the_output_each_cotangent_plane_seeds(
     described = describe([primal, derived], targets=("host",))
     assert described[derived.name]["cotangent_of"] == seeds
     assert "cotangent_of" not in described[primal.name]
-    bundle = build_bundle(
+    bundle = hawk.build(
         [primal, derived], tmp_path, targets=("host",), cache_dir=cache_dir
     )
     assert sidecar_of(bundle, derived.name)["cotangent_of"] == seeds

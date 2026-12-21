@@ -4,18 +4,22 @@
 """A unit as each target of its build sees it: the caller surface at the top of the description, overlaid by the members the
 target's own plan states. A values-only eigen solve of 32 rows in float32 runs on a device as stages worked by teams and on the
 host as one unit; each target's stage list is read from its own plan, and the host loads, binds and runs the unit by the host's
-facts whatever the device states. Every row here is answered with no device and no device compiler."""
+facts whatever the device states. Every row here is answered with no device; the one device build runs a stand-in compiler, and
+the toolkit's own where the machine has one."""
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
+import pytest
 from _linalg_kernels import eigh_values_kernel
+from _wide_kernels import CORPUS, arch_options
 
 import hawk
 from hawk import _ir
-from hawk import runtime as rt
 from hawk._place import as_target
-from hawk.artifact import build_bundle, describe
+from hawk.artifact import describe
 
 N = 32
 LANES = 8
@@ -25,7 +29,9 @@ KERNEL = eigh_values_kernel(CTX, N)
 
 def _both() -> dict:
     """The description a build of the kernel for the host and the device states, in float32."""
-    return describe([KERNEL], targets=("host", "cuda"), mode="float32")[KERNEL.name]
+    return describe([KERNEL], targets=("host", "cuda"), precision="float32")[
+        KERNEL.name
+    ]
 
 
 def test_the_device_reads_its_stages_from_its_own_plan_and_the_host_from_its_own():
@@ -59,8 +65,8 @@ def test_a_bind_on_the_host_is_neither_refused_nor_staged_by_the_stages_of_the_d
 ):
     """Oracle: ``numpy.linalg.eigvalsh`` in float64 of the float32 matrices; the bound is 4 N roundings of float32 of the
     largest eigenvalue's magnitude, the backward error of a Jacobi solve."""
-    bundle = build_bundle([KERNEL], tmp_path, targets=("host",), mode="float32")
-    kernel = rt.load(bundle.directory, KERNEL.name, _both())
+    bundle = hawk.build([KERNEL], tmp_path, targets=("host",), precision="float32")
+    kernel = hawk.load(bundle.directory, KERNEL.name, _both())
     assert not kernel.sidecar.get("stages")
     assert kernel.program.general is None
     rng = np.random.default_rng(3)
@@ -94,8 +100,81 @@ def test_a_published_build_keeps_every_member_the_lowering_states_for_its_target
     """Oracle: the target's record stated before any build (``describe``: its entry, box, facts and plan, and its ``block``
     and ``team`` where the target states them); publishing adds the build's figures beside them and changes none."""
     planned = describe([standard], targets=("host",))["standard"]["targets"]["host"]
-    bundle = build_bundle([standard], tmp_path, targets=("host",))
+    bundle = hawk.build([standard], tmp_path, targets=("host",))
     published = next(a.description for a in bundle.artifacts if a.name == "standard")
     record = published["targets"]["host"]
     assert "plan" in planned
     assert {key: record.get(key) for key in planned} == planned
+
+
+#: A stand-in device compiler: it states a toolkit version and writes an empty image where it is asked to, so a build for the
+#: device publishes its records with no toolkit on the machine.
+STAND_IN_COMPILER = """#!/bin/sh
+case " $* " in *" --version "*) echo "Cuda compilation tools, release 12.6, V12.6.85"; exit 0;; esac
+out=""
+while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift;; esac; shift; done
+[ -n "$out" ] && : > "$out"
+exit 0
+"""
+
+
+@pytest.mark.parametrize("compiler", ["stand-in", "toolkit"])
+def test_a_published_device_build_keeps_the_block_and_team_its_lowering_states(
+    compiler, tmp_path, monkeypatch
+):
+    """Oracle: the device record stated before any build (``describe``): the warp text of a row of products works one sample
+    per warp of 32 threads, its block and team. The stand-in compiler answers the row on any machine; ``toolkit`` runs the
+    machine's own device compiler (toolchain-absent where there is none)."""
+    if compiler == "stand-in":
+        stand_in = tmp_path / "nvcc"
+        stand_in.write_text(STAND_IN_COMPILER)
+        stand_in.chmod(0o755)
+        monkeypatch.setenv("HAWK_NVCC", str(stand_in))
+    kernel, options = CORPUS["matvec_in"].kernel, arch_options("sm_61")
+    planned = describe([kernel], targets=("cuda",), options=options)[kernel.name]
+    stated = planned["targets"]["cuda"]
+    assert (stated["block"], stated["team"]) == (
+        32,
+        {"threads": 32, "lanes": 1, "warps": 1},
+    )
+    bundle = hawk.build(
+        [kernel], tmp_path / "built", targets=("cuda",), options=options
+    )
+    published = next(a.description for a in bundle.artifacts if a.name == kernel.name)
+    record = published["targets"]["cuda"]
+    assert (record["block"], record["team"]) == (stated["block"], stated["team"])
+
+
+def test_a_description_whose_loading_backend_serves_none_of_its_targets_is_refused_by_name(
+    tmp_path,
+):
+    """The description is the published one with its only target renamed to a target of another backend: its loader is the
+    host's backend, which serves none of its targets. The load ends in a refusal naming the backend and the targets."""
+    bundle = hawk.build([standard], tmp_path, targets=("host",))
+    published = next(a.description for a in bundle.artifacts if a.name == "standard")
+    elsewhere = {**published, "targets": {"cuda": published["targets"]["host"]}}
+    with pytest.raises(
+        hawk.HawkError,
+        match=r"the description says the \w+ backend loads the unit, and names no target that backend serves: \['cuda'\]",
+    ):
+        hawk.load(bundle.directory, "standard", sidecar=elsewhere)
+
+
+def test_the_target_of_a_backend_is_none_in_a_build_with_no_target_of_that_backend():
+    from hawk import _place, backends
+
+    backend = backends.host().name
+    assert _place.target_of(backend, ["cuda"]) is None
+    assert _place.target_of(backend, []) is None
+    assert _place.target_of(backend, ["cuda", "host"]) == "host"
+
+
+def test_no_target_of_a_build_is_found_by_a_next_with_no_default():
+    package = Path(hawk.__file__).parent
+    found = [
+        f"{path.relative_to(package)}:{number}"
+        for path in sorted(package.rglob("*.py"))
+        for number, line in enumerate(path.read_text().splitlines(), 1)
+        if "next(" in line and "targets" in line and "None)" not in line
+    ]
+    assert found == []

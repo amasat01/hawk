@@ -16,7 +16,7 @@ from conftest import _launch
 
 import hawk
 from hawk import HawkError, Index, Int32, Mutable, Scalar, UInt32, kernel
-from hawk.artifact import build_bundle, emit_source
+from hawk.artifact import emit_source
 
 N = 2000
 CELLS = 5
@@ -55,7 +55,7 @@ def mode(request):
 
 @pytest.fixture(scope="module")
 def bundle(mode, tmp_path_factory, cache_dir):
-    return build_bundle([reals, reals_two_axes, ints, bits], tmp_path_factory.mktemp("folds"), mode=mode,
+    return hawk.build([reals, reals_two_axes, ints, bits], tmp_path_factory.mktemp("folds"), precision=mode,
                         targets=("cuda", "host"), cache_dir=cache_dir)
 
 

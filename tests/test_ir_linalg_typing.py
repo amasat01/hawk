@@ -200,6 +200,6 @@ def test_a_dispatch_refuses_factorisation_arms():
 
         @_kernel
         def arms(k: Index, A: Matrix[3, 3], B: Matrix[3, 3], y: Mutable[Vector[3]]):
-            first, _ = m.lu(A)
-            second, _ = m.lu(B)
+            first, _ = m.lu_factor(A)
+            second, _ = m.lu_factor(B)
             y = m.dispatch(k, [first, second])

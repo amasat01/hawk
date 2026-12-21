@@ -47,7 +47,7 @@ def masked_sum(bf: hawk.Vector[NM], w: hawk.Table["row":2, "col":NM],
     """A masked 384-term sum: the mask reads the same component."""
     acc = 0.0
     for j in range(NM):
-        acc = acc + m.select(bf[j] > 0.0, w.at(row=1, col=j) * bf[j], 0.0)
+        acc = acc + m.where(bf[j] > 0.0, w.at(row=1, col=j) * bf[j], 0.0)
     y = acc
 
 

@@ -16,8 +16,6 @@ from conftest import sidecar_of
 
 import hawk
 from hawk import HawkError, Index, Kernel, Mutable, Scalar
-from hawk import runtime as rt
-from hawk.artifact import build_bundle
 from hawk.diff import vjp
 from hawk.ext import IndexSet, Kind
 
@@ -46,16 +44,16 @@ def built(tmp_path_factory, cache_dir):
     for name, fn in (("square", _square), ("loss", _loss), ("bin", _bin)):
         pre = hawk.kernel(fn, kind=PRE)
         dense = hawk.kernel(fn)
-        out[name] = (build_bundle([pre], root / f"{name}_pre", targets=("cuda", "host"), cache_dir=cache_dir,
+        out[name] = (hawk.build([pre], root / f"{name}_pre", targets=("cuda", "host"), cache_dir=cache_dir,
                                   options={"host.profile": "native"}, kind=PRE),
-                     build_bundle([dense], root / f"{name}_dense", targets=("cuda", "host"), cache_dir=cache_dir,
+                     hawk.build([dense], root / f"{name}_dense", targets=("cuda", "host"), cache_dir=cache_dir,
                                   options={"host.profile": "native"}), pre.name)
     loss, plain = hawk.kernel(_loss, kind=PRE), hawk.kernel(_loss)
     grad = Kernel("loss_grad", vjp(loss, wrt=("x",)), {}, kind=PRE)
     dense = Kernel("loss_grad", vjp(plain, wrt=("x",)), {})
-    out["grad"] = (build_bundle([loss, grad], root / "grad_pre", targets=("cuda", "host"), cache_dir=cache_dir,
+    out["grad"] = (hawk.build([loss, grad], root / "grad_pre", targets=("cuda", "host"), cache_dir=cache_dir,
                                 options={"host.profile": "native"}, kind=PRE),
-                   build_bundle([plain, dense], root / "grad_dense", targets=("cuda", "host"), cache_dir=cache_dir,
+                   hawk.build([plain, dense], root / "grad_dense", targets=("cuda", "host"), cache_dir=cache_dir,
                                 options={"host.profile": "native"}), "loss_grad")
     return out
 
@@ -64,7 +62,7 @@ def _go(bundle, name, target, planes, outs):
     """One launch; returns the planes named ``outs`` afterwards."""
     planes = {k: (v.copy() if k in outs else v) for k, v in planes.items()}
     if target == "host":
-        rt.run(rt.load(bundle.directory, name, sidecar_of(bundle, name)), **planes)
+        hawk.run(hawk.load(bundle.directory, name, sidecar_of(bundle, name)), **planes)
         return {k: planes[k] for k in outs}
     import cupy as cp
     dev = {k: cp.asarray(v) for k, v in planes.items()}
@@ -107,11 +105,11 @@ def test_a_sum_adds_the_live_lanes_only(built, target):
 
 def test_the_host_reads_the_count_each_run_from_one_loaded_kernel(built):
     pre, _, name = built["loss"]
-    kern = rt.load(pre.directory, name, sidecar_of(pre, name))
+    kern = hawk.load(pre.directory, name, sidecar_of(pre, name))
     x = np.random.default_rng(3).normal(size=N)
     for m in (N, 5, 100, 0, 64, 65, N):      # a large count after a small one: no stale row is summed
         total = np.zeros(1)
-        rt.run(kern, x=x, total=total, active_count=_count(m))
+        hawk.run(kern, x=x, total=total, active_count=_count(m))
         np.testing.assert_allclose(total[0], float(x[:m] @ x[:m]), rtol=1e-13, atol=0)
 
 
@@ -141,9 +139,9 @@ def test_the_vjp_carries_the_count(built, target):
 
 def test_a_count_above_the_bound_lanes_is_refused_by_name(built):
     pre, _, name = built["square"]
-    kern = rt.load(pre.directory, name, sidecar_of(pre, name))
+    kern = hawk.load(pre.directory, name, sidecar_of(pre, name))
     with pytest.raises(HawkError, match=rf"active_count is {N + 1}, but the kernel is bound at {N} lanes"):
-        rt.run(kern, x=np.zeros(N), y=np.zeros(N), active_count=_count(N + 1))
+        hawk.run(kern, x=np.zeros(N), y=np.zeros(N), active_count=_count(N + 1))
 
 
 def test_a_prefix_has_no_width_and_its_key_is_its_own():

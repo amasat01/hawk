@@ -14,8 +14,7 @@ import pytest
 
 import hawk
 import hawk.math as M
-from hawk import Mutable, Scalar, runtime
-from hawk.artifact import build_bundle
+from hawk import Mutable, Scalar
 
 HEADER_VARIABLES = (
     "HAWK_AETHER_INCLUDE",
@@ -37,17 +36,17 @@ def test_a_host_unit_with_vector_math_builds_with_no_header_tree_named_and_equal
     """Oracle: NumPy's ``exp(x) + sin(x) * cos(x)``, to a few ulps (the library's vector math is not NumPy's)."""
     for variable in HEADER_VARIABLES:
         monkeypatch.delenv(variable, raising=False)
-    bundle = build_bundle(
+    bundle = hawk.build(
         [wave],
         tmp_path / "bundle",
         targets=("host",),
         cache_dir=str(tmp_path / "store"),
         options={"host.profile": profile},
     )
-    loaded = runtime.load(bundle.directory, "wave")
+    loaded = hawk.load(bundle.directory, "wave")
     x = np.random.default_rng(7).uniform(-3.0, 3.0, 1000)
     y = np.full_like(x, np.nan)
-    runtime.run(loaded, x=x, y=y)
+    hawk.run(loaded, x=x, y=y)
     np.testing.assert_allclose(
         y, np.exp(x) + np.sin(x) * np.cos(x), rtol=1e-13, atol=1e-15
     )

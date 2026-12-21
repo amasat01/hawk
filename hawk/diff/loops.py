@@ -312,7 +312,7 @@ def _pullback(
                 "differentiated in REVERSE: reverse-over-reverse through a "
                 "`for` is not built. The adjoint of a tape "
                 "read is a scatter INTO the tape — a write to storage the "
-                "forward loop owns — and HAWK carries no rule for that. "
+                "forward loop owns — and hawk carries no rule for that. "
                 "FORWARD-over-reverse IS built and computes the same "
                 "second-order object: write jvp(vjp(kernel)), whose tangent of "
                 "a tape read is the same row of the AUGMENTED forward loop"
@@ -662,7 +662,7 @@ def _reverse_accumulator(
         nexts = tuple(_ir.make("add", (accums[j], store[t])) for j, t in enumerate(carried))
     else:
         # Scatters only: every input the body reads is a plane, so nothing
-        # sums into a local. The loop still carries one inert slot (a HAWK
+        # sums into a local. The loop still carries one inert slot (a
         # loop's output is its carries) purely to stay expressible; the
         # compiler drops it.
         ttype = _ir.type_of(_carries(loop)[0])

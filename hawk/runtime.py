@@ -1,22 +1,22 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-"""Loading a built kernel and running it over the runtime door of the backend that serves the memory its arrays live in (host or
+"""Loading a built kernel and running it over the runtime of the backend that serves the memory its arrays live in (host or
 device, :mod:`hawk._place`): the one-call :func:`run`, and the :class:`BoundPlan` that :func:`hawk.plan` makes, which both end
-in the same door calls.
+in the same runtime calls.
 
-hawk's part is what no target decides: it resolves a plane's name to its slot from the kernel's sidecar,
+hawk's part is what no target decides: it resolves a plane's name to its slot from the kernel's description,
 classifies each array's layout, infers and checks the sample count and refuses a wrong argument by name, all
 the failures of one call together. Everything that runs is the library's, reached through one
-:class:`_aerie.Door` (:meth:`hawk.backends.Backend.runtime_door`): the unit is loaded, each array is wrapped as a plane,
+:class:`_aerie.Door` (:meth:`hawk.backends.Backend._runtime_door`): the unit is loaded, each array is wrapped as a plane,
 a plan is made over the range, the planes are bound and the plan is launched. The scratch planes a kernel
 owns (the finished counter, the active set of a runner's plans, the compensation companions, the rows of a sum over samples, the
-planes between the stages of a split kernel) are made and folded by the door, so no array library is needed
+planes between the stages of a split kernel) are made and folded by the runtime, so no array library is needed
 here.
 
 Arrays are NumPy arrays or anything else that exports DLPack and the buffer protocol; the plane is the caller's
 memory, written in place. A plain buffer (``array.array``, ``bytes``) exports no DLPack and is refused by name.
-Every bound argument is validated against the sidecar's declaration before the door is called
+Every bound argument is validated against the description's declaration before the runtime is called
 (:meth:`LoadedKernel.arguments`, which :func:`run` and :meth:`hawk.plans.Plan.bind` both call): dtype is exact and fixed by role (every integer-valued role rides a 64-bit wire, and
 ``Terminated`` is always ``bool``), a per-sample plane holds exactly ``n_samples`` samples, every plane is
 C-contiguous and a sink role's plane writable, except a sample-major plane whose transpose is C-contiguous,
@@ -24,11 +24,11 @@ which binds as that view (the rule is ``hawk._plane_layout``'s). A ``(w, w)`` pl
 ``layout="samples_first"``/``"samples_last"`` (per call) or ``hawk.samples_first(x)``/``hawk.samples_last(x)``
 (per array, which wins) says which axis holds the samples.
 
-The shape a caller passes and the shape the door is handed, by role (``w`` the declared width, ``P`` the payload axes the unit
-states for the slot, ``N`` the samples; the door binds by the unit's declared shape):
+The shape a caller passes and the shape the runtime is handed, by role (``w`` the declared width, ``P`` the payload axes the unit
+states for the slot, ``N`` the samples; the runtime binds by the unit's declared shape):
 
 ==============================  ==========================================  ==================================
-role                            the caller passes                           the door is handed
+role                            the caller passes                           the runtime is handed
 ==============================  ==========================================  ==================================
 per-sample plane, scalar        ``(N,)``                                    ``(N,)`` as passed
 per-sample plane, width ``w``   ``(w, N)``, or ``(N, w)`` whose transpose   ``(*P, N)``: ``(w, N)``; a matrix
@@ -41,7 +41,7 @@ a matrix read at lane indices   ``(R*C, m)`` compact                        ``(R
 table (``lookup``)              any contiguous array; a shared parameter    as passed
                                 in its declared shape
 wide plane (``wide_in``,        any contiguous array; a flat ``(W*N,)``     as passed, never reshaped (the
-``plane_out``)                  holds element ``(e, c)`` at ``e*W + c``     door's handle takes its trailing
+``plane_out``)                  holds element ``(e, c)`` at ``e*W + c``     runtime's handle takes its trailing
                                                                             extent)
 cell of a sum over samples      ``(columns,)``, one value per column        one ``(1,)`` view per column slot
 (``cells``)
@@ -51,8 +51,8 @@ uniform                         a Python number or a 0-d array              its 
 
 The library makes and the caller does not bind: the sample count, the finished counter, a dispatch group's branch counters, compensation planes, a cell's rows and the planes between the stages of a split kernel.
 
-Threading. The door's context admits one calling thread at a time: a second thread calling while another is
-inside the door waits for it and then runs, so threads may share one plan and each call returns its own correct result.
+Threading. The runtime's context admits one calling thread at a time: a second thread calling while another is
+inside the runtime waits for it and then runs, so threads may share one plan and each call returns its own correct result.
 """
 
 from __future__ import annotations
@@ -69,6 +69,7 @@ import _aerie
 from . import _broadcast, _integers, _ir, _lane_bind, _place, backends
 from ._bind_checks import (
     _PER_SAMPLE_ROLES,
+    _check_adjoint_arg,
     _check_axes_arg,
     _check_bind,
     _n_from,
@@ -89,6 +90,7 @@ from ._plane_layout import (
     split_marks,
 )
 from .errors import HawkError
+from .retired import refuse_retired
 
 __all__ = [
     "BoundPlan",
@@ -96,8 +98,6 @@ __all__ = [
     "PlaneStore",
     "check_scatter_status",
     "dispatch_costs",
-    "load",
-    "run",
     "steps_reverse_table",
 ]
 
@@ -106,7 +106,7 @@ __all__ = [
 ACTIVE_SET_PLANES = ("active_map", "active_count")
 
 
-#: The door's role code of each derived unit a recorded run takes, by the word the sidecar's ``derived`` records state it.
+#: The door's role code of each derived unit a recorded run takes, by the word the description's ``derived`` records state it.
 _DERIVED_ROLE_CODES = MappingProxyType(
     {
         "tape": _aerie.EG_DERIVED_TAPE,
@@ -120,7 +120,7 @@ _DERIVED_ROLE_CODES = MappingProxyType(
 )
 
 
-def through_door(call, *args, **kwargs):
+def _through_door(call, *args, **kwargs):
     """Return ``call(*args, **kwargs)``; a refusal of the runtime (its own exception types) is raised as
     :class:`~hawk.errors.HawkError`, its reason as given. Any other exception, one a step of the user's raised included, passes
     unchanged."""
@@ -244,7 +244,7 @@ class KernelProgram(NamedTuple):
     #: what the declaration says of the kernel's lanes (:class:`~hawk._lane_bind.LaneFacts`), which the lanes step reads;
     #: ``None`` for a kernel with no ``Grid``, no runtime axis of its own and no index set
     lanes: _lane_bind.LaneFacts | None
-    #: whether a parameter is a ``Record`` or ``Rows``, given by its own name and expanded by the records step
+    #: whether a parameter is a ``Fields`` or ``Rows``, given by its own name and expanded by the records step
     records: bool
     #: the most samples the kernel's sample index holds
     most_samples: int
@@ -255,18 +255,14 @@ class KernelProgram(NamedTuple):
 def _general_reason(kernel: LoadedKernel) -> str | None:
     """The feature that keeps ``kernel`` on the general path, by name, else ``None``."""
     declared = kernel.declared
-    if declared.get("stages"):
-        return "stages"
     if declared.get("param_shapes"):
         return "shared"
-    if declared.get("adjoint_like"):
-        return "adjoint"
     return None
 
 
 def _narrowed(kernel: LoadedKernel, state: CallState, call: _Call) -> CallState:
     """The index step: a call that binds once narrows a 64-bit ``Index`` column whose values fit; a kept bind takes the
-    planes as given, and the door refuses another width."""
+    planes as given, and the runtime refuses another width."""
     if call.keep:
         return state
     declared = kernel.declared
@@ -280,7 +276,7 @@ def _narrowed(kernel: LoadedKernel, state: CallState, call: _Call) -> CallState:
 def _axes_checked(
     kernel: LoadedKernel, state: CallState, call: _Call
 ) -> CallState | None:
-    """The axes step: a plane declared with named axes is held to them here, since the door checks only its element
+    """The axes step: a plane declared with named axes is held to them here, since the runtime checks only its element
     count; ``None`` (the general path words it) when one is not."""
     declared, errors = kernel.declared, []
     for name in declared["plane_axes"]:
@@ -291,6 +287,26 @@ def _axes_checked(
                 state.arrays[name],
                 state.arrays,
                 state.n,
+                errors,
+                call.asked,
+            )
+    return None if errors else state
+
+
+def _adjoints_checked(
+    kernel: LoadedKernel, state: CallState, call: _Call
+) -> CallState | None:
+    """The adjoint step: the gradient of a lookup plane is scattered into by that plane's own index, so it holds as many
+    elements as that plane; the runtime checks no plane against another, so this is checked here. ``None`` (the general path
+    words it) when one holds fewer."""
+    errors = []
+    for name in kernel.declared["adjoint_like"]:
+        if name in state.arrays:
+            _check_adjoint_arg(
+                kernel.declared,
+                name,
+                state.arrays[name],
+                state.arrays,
                 errors,
                 call.asked,
             )
@@ -402,6 +418,8 @@ def _program_of(kernel: LoadedKernel) -> KernelProgram:
     steps.append(_made_outputs)
     if declared.get("plane_axes"):
         steps.append(_axes_checked)
+    if declared.get("adjoint_like"):
+        steps.append(_adjoints_checked)
     if declared.get("counts"):
         steps.append(_made_counts)
     if ((declared.get("derivative") or {}).get("jump") or {}).get("cells"):
@@ -511,9 +529,9 @@ def _cell_columns(
 
 
 def _offered(door, views: list, device: tuple) -> tuple:
-    """``(arrays, stream)`` of the door call that binds ``views``, the caller's memory on ``device``: a NumPy array as it
-    is, another library's through hawk's stand-in (:func:`~hawk._place.offered`), which makes its card current for the one
-    export the door asks of it; the door's stream for device memory, none for host memory (DLPack takes none there)."""
+    """``(arrays, stream)`` of the runtime call that binds ``views``, the caller's memory on ``device``: a NumPy array as it
+    is, another library's through hawk's stand-in (:func:`~hawk._place.offered`), which makes its device current for the one
+    export the runtime asks of it; the runtime's stream for device memory, none for host memory (DLPack takes none there)."""
     if device == _place.HOST:
         ndarray = getattr(sys.modules.get("numpy"), "ndarray", None)
         return [
@@ -603,8 +621,8 @@ def _place_of_value(value, ndarray, asked: _place.Asked) -> tuple | None:
 
 
 def _place_of_first(value, ndarray, asked: _place.Asked, device) -> tuple | None:
-    """Where ``value`` lives for the program's door call: ``device``, the place of the call's first array, once there is one
-    (the door refuses an array of another place, so none is asked here), else :func:`_place_of_value`; ``None`` for a value
+    """Where ``value`` lives for the program's runtime call: ``device``, the place of the call's first array, once there is one
+    (the runtime refuses an array of another place, so none is asked here), else :func:`_place_of_value`; ``None`` for a value
     that is no array or a marked array, which the general path takes."""
     if device is None:
         return _place_of_value(value, ndarray, asked)
@@ -614,7 +632,7 @@ def _place_of_first(value, ndarray, asked: _place.Asked, device) -> tuple | None
 
 
 class LoadedKernel:
-    """One built kernel: its description and its unit, loaded through the door of the backend the description says loads it.
+    """One built kernel: its description and its unit, loaded through the runtime of the backend the description says loads it.
 
     Construction is per kernel; it holds no bound planes. :func:`hawk.plan` makes a plan over it, :func:`run` runs it once.
     """
@@ -635,7 +653,7 @@ class LoadedKernel:
         self.sidecar = sidecar = self._views[target]
         self._described = described
         self.arg_spec = tuple(tuple(pair) for pair in sidecar["arg_spec"])
-        self.scalar_type = sidecar["scalar_type"]
+        self.precision = sidecar["precision"]
         self._units: dict = {}
         self._source = source = sidecar.get("source")
         #: the other units of the segmented dispatch group this unit is a branch of; none for any other kernel
@@ -655,7 +673,7 @@ class LoadedKernel:
         self.unit = self.unit_on(self._door)
         #: the slot table of the loaded unit, in the library's own order: the one place that says which planes a unit has
         #: (a group's table holds the planes its members share, not the scratch each member makes for itself)
-        self._slots = list(through_door(self._door.unit_slot_names, self.unit))
+        self._slots = list(_through_door(self._door.unit_slot_names, self.unit))
         role_of = {}
         for record in sidecars:
             for pair in record["arg_spec"]:
@@ -674,8 +692,8 @@ class LoadedKernel:
             if self.declared.get("launch", {}).get("index_set") is not None
             else names
         )
-        #: the same names for a unit that reads them as a lane set (a derivative of a kernel over an active set), else ()
-        self.lane_set = (
+        #: the same names for a unit that reads them as a index set (a derivative of a kernel over an active set), else ()
+        self.index_set = (
             names
             if self.declared.get("launch", {}).get("index_set") is not None
             else ()
@@ -685,7 +703,7 @@ class LoadedKernel:
         #: the names of the slots the loaded unit says its library makes; the caller need not bind them
         self._made = {
             self._slots[slot]
-            for slot in through_door(self._door.unit_made_slots, self.unit)
+            for slot in _through_door(self._door.unit_made_slots, self.unit)
         }
         #: the cell planes of a kernel in stages that hawk makes zeroed when the caller binds none
         self._filled = _cells_hawk_fills(self.declared)
@@ -716,13 +734,19 @@ class LoadedKernel:
             for entry in self.sidecar.get("dispatch", ())
         )
 
+    def _view_on(self, door) -> tuple:
+        """``(target, view)``: the target of the build that ``door``'s backend serves and the unit as that target sees it. A build
+        with no target of that backend gives ``(None, the unit as its load sees it)``: the unit the library built for the other
+        kind of memory, which the runtime refuses by name when a plan is made of it there."""
+        target = _place.target_of(door.backend, self._views)
+        return (None, self.sidecar) if target is None else (target, self._views[target])
+
     def unit_on(self, door):
-        """The unit loaded through ``door``, once for each door: a plan runs on the door of the place its planes live in. A unit
-        the library built for the other kind of memory is refused by the door, by name."""
+        """The unit loaded through ``door``, once for each runtime: a plan runs on the runtime of the place its planes live in. A unit
+        the library built for the other kind of memory is refused by the runtime, by name."""
         held = self._units.get(door)
         if held is None:
-            target = _place.target_served(door, self._views)
-            seen = self._views[target]
+            target, seen = self._view_on(door)
             later = self._stages_by_target.get(target)
             if later is None:
                 later = self._stages_by_target[target] = _later_stages(
@@ -732,7 +756,8 @@ class LoadedKernel:
                 self._members if seen is self.sidecar else self._group_members(seen)
             )
             # each member is loaded by the digest the target's own library states for it
-            members = [_place.as_target(member, target) for member in members]
+            if target is not None:
+                members = [_place.as_target(member, target) for member in members]
             deps = [_load_unit(door, self.path, member) for member in members]
             if self._with_segmented_set():
                 # the first branch plans the group over the other units, which the fused unit then names beside it
@@ -779,7 +804,7 @@ class LoadedKernel:
         return [twin, "step_vjp", *(["fused_vjp"] if many else [])]
 
     def _derived_records(self, roles, events: str = "step") -> list:
-        """The sidecar's ``derived`` records of ``roles``, in order: the refined run's own units for ``events="refine"``, which
+        """The description's ``derived`` records of ``roles``, in order: the refined run's own units for ``events="refine"``, which
         share the step vjp with a plain recorded run. A role the build did not record is refused by name."""
         recorded = {
             (record["role"], record.get("events", "step")): record
@@ -798,7 +823,7 @@ class LoadedKernel:
             )
             raise HawkError(
                 f"{self.path.name}: its build records no derived unit for {missing}, which a run with events={events!r} "
-                f"takes; the kernel's library must hold {what}, listed in the sidecar's 'derived' (a kernel built "
+                f"takes; the kernel's library must hold {what}, listed in the description's 'derived' (a kernel built "
                 "with record=True that declares time_step= and a smooth stop rule holds them)"
             )
         return [recorded[key] for key in wanted]
@@ -811,10 +836,10 @@ class LoadedKernel:
 
     def derived_units(self, roles, door=None, events: str = "step") -> list:
         """The units of ``roles`` (words of :meth:`derived_roles`) as ``(door role code, unit loaded through door)`` pairs, in order;
-        ``door`` defaults to the door of the load.
+        ``door`` defaults to the runtime of the load.
 
-        The units are the ones the sidecar's ``derived`` list names, ``{"role", "kernel", "digest"}`` each, loaded from this
-        kernel's own library: the door takes a derived unit only from the library of its primal.
+        The units are the ones the description's ``derived`` list names, ``{"role", "kernel", "digest"}`` each, loaded from this
+        kernel's own library: the runtime takes a derived unit only from the library of its primal.
         """
         door = self._door if door is None else door
         return [
@@ -825,7 +850,7 @@ class LoadedKernel:
     def graph_vjp(self, door=None):
         """The unit, loaded through ``door``, that reverses one launch of this kernel in a recorded graph, from this kernel's own
         library, or ``None`` when the build holds none (:func:`hawk.deploy` with ``reverse=True`` makes it). The library takes a
-        vjp only from the library of its launch. ``door`` defaults to the door of the load."""
+        vjp only from the library of its launch. ``door`` defaults to the runtime of the load."""
         door = self._door if door is None else door
         if door not in self._vjps:
             records = [
@@ -844,7 +869,7 @@ class LoadedKernel:
         return self._vjps[door]
 
     def gradient_names(self, events: str = "step") -> tuple:
-        """The planes a recorded run's reverse differentiates with respect to: the ``wrt`` of the step vjp's own sidecar that are
+        """The planes a recorded run's reverse differentiates with respect to: the ``wrt`` of the step vjp's own description that are
         planes of the kernel, and for a refined run those of the vjp of its refine entry too."""
         records = self._derived_records(
             ["step_vjp", *(["refine_vjp"] if events == "refine" else [])], events
@@ -856,8 +881,8 @@ class LoadedKernel:
         return tuple(name for name in wrt if name in self._slot_named)
 
     def _group_members(self, sidecar: dict) -> list:
-        """The sidecars of the other units of the segmented dispatch group this unit is a branch of: its other branches and
-        its selector, which the library plans together with it (the sidecar's ``group_units`` names them). The fused unit of an
+        """The descriptions of the other units of the segmented dispatch group this unit is a branch of: its other branches and
+        its selector, which the library plans together with it (the description's ``group_units`` names them). The fused unit of an
         automatic group built with its segmented set names the units of that set in the same way, and takes all of them."""
         members = []
         for entry in sidecar.get("dispatch", ()):
@@ -886,7 +911,7 @@ class LoadedKernel:
         shown: dict | None = None,
         asked: _place.Asked | None = None,
     ) -> _Arguments:
-        """Check ``arrays`` against the sidecar and return what a plan wraps and binds.
+        """Check ``arrays`` against the description and return what a plan wraps and binds.
 
         ``arrays`` maps a plane's name to an array and a ``uniform``'s to a Python number. Refuses naming every failing
         argument, not just the first. A kernel that declares a ``Grid`` takes its runtime extent by label, and ``n_samples``
@@ -894,7 +919,7 @@ class LoadedKernel:
         ``keep``: they stay bound after the call, so an ``int64`` column for an ``Index`` plane is refused (a copy would stay
         behind when the caller changes the column); a call that binds once narrows one whose values fit.
         ``make`` makes, in the memory the planes live in, every array the call needs and the caller left out.
-        ``outputs``: an output plane the caller left out is made, zeroed, in the shape and dtype the sidecar declares.
+        ``outputs``: an output plane the caller left out is made, zeroed, in the shape and dtype the description declares.
         ``running``: the call runs its samples to done (a runner), so a ``terminated`` mask the caller left out starts
         all-false, and the active set and the step word are the runner's, not bound here.
         ``shown``: the caller's own arrays for the planes of ``arrays`` that are views of them (a broadcast input's compact buffer);
@@ -998,7 +1023,7 @@ class LoadedKernel:
         """``planes`` as the kernel's program binds them, in one walk over its slots: the place of the first array, asked
         once, and each array's view, then each cell's columns and each counter; ``None`` when the call leaves the program for
         the general path (:meth:`arguments`), which words every refusal: a value that is no array, a name the program does
-        not bind. A cell or counter hawk refuses raises its refusal. The door call that binds the views checks what no step
+        not bind. A cell or counter hawk refuses raises its refusal. The runtime call that binds the views checks what no step
         here asks: one place, the sample count the arrays state alike, dtype, shape, contiguity and write access. A call
         that is not :attr:`ProgramCall.complete` is completed by :meth:`program_steps`."""
         program = self.program
@@ -1117,7 +1142,7 @@ class LoadedKernel:
 
     def program_count(self, call: ProgramCall) -> int | None:
         """The sample count the arrays at ``call.votes`` state alike, asked here for a call whose steps or ranges need it before
-        the door call: each array's leading extent, read from its layout; ``None`` when two disagree or one is not one
+        the runtime call: each array's leading extent, read from its layout; ``None`` when two disagree or one is not one
         plane, which the general path words."""
         ndarray = getattr(sys.modules.get("numpy"), "ndarray", None)
         asked = _place.Asked() if call.asked is None else call.asked
@@ -1196,8 +1221,8 @@ class LoadedKernel:
     def _program_view(
         self, slot: SlotFacts, value, ndarray, asked: _place.Asked
     ) -> tuple | None:
-        """``(view, extent)`` of ``value`` bound to ``slot`` by the program: the plane the door wraps and, for a slot of
-        several components, the sample count its view settles (``None`` for any other slot, whose extent the door call
+        """``(view, extent)`` of ``value`` bound to ``slot`` by the program: the plane the runtime wraps and, for a slot of
+        several components, the sample count its view settles (``None`` for any other slot, whose extent the runtime call
         reads); ``None`` for a form the general path takes."""
         if not slot.viewed:
             return value, None
@@ -1241,7 +1266,7 @@ class LoadedKernel:
         self, arrays: dict, n_samples: int, make: Maker, asked: _place.Asked
     ) -> dict:
         """The zeroed arrays, made by ``make``, of the outputs ``arrays`` leaves out, by name, each as long as the lanes unless the
-        sidecar declares its axes, and the gradient of a lookup plane as large as that plane. A wide plane whose axes the sidecar
+        description declares its axes, and the gradient of a lookup plane as large as that plane. A wide plane whose axes the description
         does not declare, whose extent only the caller knows, is refused by name: the caller binds it."""
         sidecar = self.declared
         cells = sidecar.get("cells") or {}
@@ -1260,7 +1285,7 @@ class LoadedKernel:
             if name in arrays or name in winners:
                 continue
             if name in cells:
-                made[name] = make.owned((cells[name]["columns"],), self.scalar_type)
+                made[name] = make.owned((cells[name]["columns"],), self.precision)
                 continue
             if name in (
                 sidecar.get("run_stores") or ()
@@ -1344,7 +1369,7 @@ class LoadedKernel:
         :meth:`BoundPlan.jump_report` reads them."""
         record = (self.declared.get("derivative") or {}).get("jump") or {}
         return {
-            name: make.owned((1,), self.scalar_type)
+            name: make.owned((1,), self.precision)
             for name in record.get("cells", ())
             if name not in arrays
         }
@@ -1577,9 +1602,14 @@ class LoadedKernel:
             role, name, value, LayoutChoice(layout, {}), _place.Asked()
         )
 
-    def refuse_partial_stages(self, partial: bool) -> None:
-        """Refuse a launch over part of the range of a kernel that reads a value reduced over every sample."""
-        if partial and self.sidecar.get("stages"):
+    def in_stages_on(self, door) -> bool:
+        """Whether the unit on ``door`` runs in stages, as the target the runtime serves lowers it: a later stage reads a value
+        reduced over every sample."""
+        return bool(self._view_on(door)[1].get("stages"))
+
+    def refuse_partial_stages(self, partial: bool, door) -> None:
+        """Refuse a launch over part of the range of a kernel that reads a value reduced over every sample on ``door``."""
+        if partial and self.in_stages_on(door):
             raise HawkError(
                 f"{self.path.name}: this kernel reads a value reduced over "
                 "every sample, so it runs over every sample (no base= or count=)"
@@ -1588,7 +1618,7 @@ class LoadedKernel:
     def _fill_counters(self, counted: dict, counters: dict) -> None:
         """Add what the last launch counted (``counted``, :meth:`BoundPlan.counters`) to the arrays the caller bound for the
         finished count and the branch counters: a cell holds its value before the launch plus what the launch counted. The
-        adds run in the caller's array library, so the caller makes the counters' card current (:meth:`BoundPlan.settle_counters`)."""
+        adds run in the caller's array library, so the caller makes the counters' device current (:meth:`BoundPlan.settle_counters`)."""
         if self._FINISHED in counters and counted["finished"] is not None:
             counters[self._FINISHED][0] += counted["finished"]
         offset = 0
@@ -1603,7 +1633,7 @@ class LoadedKernel:
 
     def _own_cell_planes(self, planes: dict) -> list:
         """The one-cell planes of a split kernel's cells the caller did not bind (a cell only a later stage reads
-        is the kernel's own): the unit's slots for them are bound to planes the door makes, zeroed."""
+        is the kernel's own): the unit's slots for them are bound to planes the runtime makes, zeroed."""
         if not self.sidecar.get("stages"):
             return []
         return [
@@ -1615,7 +1645,7 @@ class LoadedKernel:
 
 
 class PlaneStore:
-    """The door planes over the caller's arrays that the launches of one graph share: one plane per region of memory.
+    """The runtime planes over the caller's arrays that the launches of one graph share: one plane per region of memory.
 
     A graph is reversed over the planes its launches name, and the library refuses two planes over one region, so every launch
     of a graph is bound through the graph's store. A plane handle frees itself when the store is collected; a plan bound
@@ -1654,11 +1684,6 @@ class PlaneStore:
             (id(given), stated["shape"], stated["strides"]), (given, view)
         )[1]
 
-    @property
-    def door(self):
-        """The door the store's planes are made by."""
-        return self._door
-
     def entries(self) -> list:
         """The ``(plane, view)`` pairs the store holds, in the order the planes were made."""
         return list(self._held.values())
@@ -1669,7 +1694,7 @@ class PlaneStore:
         key = self.region(view)
         held = self._held.get(key)
         if held is None:
-            handle = through_door(_place.wrap, self._door, view, device)
+            handle = _through_door(_place.wrap, self._door, view, device)
             held = self._held[key] = (handle, view)
         return held[0]
 
@@ -1677,7 +1702,7 @@ class PlaneStore:
 class BoundPlan:
     """A plan over one kernel with its planes bound: launch it as often as needed, rebind planes between launches.
 
-    The planes are the caller's memory, read and written in place; a launch moves no data. The plan's door handle lives until
+    The planes are the caller's memory, read and written in place; a launch moves no data. The plan's runtime handle lives until
     :meth:`close` or until this object is collected; a graph or runner that holds the plan keeps running it after
     :meth:`close`. ``with bound:`` closes it at the end of the block.
     """
@@ -1696,8 +1721,8 @@ class BoundPlan:
         settings: dict | None = None,
         store: PlaneStore | None = None,
     ) -> None:
-        """Make the library's plan, through the door of ``place`` (where the planes live), over ``arguments.n_samples`` samples
-        under ``structure`` (a door structure code) and partitioned by ``ranges`` (the door's ``part_base`` / ``part_count`` or
+        """Make the library's plan, through the runtime of ``place`` (where the planes live), over ``arguments.n_samples`` samples
+        under ``structure`` (a runtime structure code) and partitioned by ``ranges`` (the runtime's ``part_base`` / ``part_count`` or
         ``split_evenly``, else none: the whole range), then bind the planes. ``n_samples`` and ``layout`` are what the caller
         stated, kept for :meth:`rebind`.
         ``broadcast`` is ``(traced kernel, patterns)`` of a plan deployed from a kernel: the patterns the planes were bound in
@@ -1717,7 +1742,7 @@ class BoundPlan:
         self._stated = (n_samples, layout)
         self._n = arguments.n_samples
         self._ranges = ranges
-        self._open(place.door if store is None else store.door, arguments)
+        self._open(place.door if store is None else store._door, arguments)
 
     @classmethod
     def of_program(
@@ -1731,12 +1756,12 @@ class BoundPlan:
         ranges: dict,
         kept: tuple,
     ) -> BoundPlan | None:
-        """The plan of a call the kernel's program binds (:meth:`LoadedKernel.program_call`): made through the door of
-        ``place`` (``unit``, the kernel's unit on it) with every view bound, in one door call, which checks them and reads the
+        """The plan of a call the kernel's program binds (:meth:`LoadedKernel.program_call`): made through the runtime of
+        ``place`` (``unit``, the kernel's unit on it) with every view bound, in one runtime call, which checks them and reads the
         sample count the arrays at ``call.votes`` state when hawk states none. ``given`` is what :attr:`planes` reports;
         ``kept`` is what the plan holds of the call for a rebind: ``(stated, extents, broadcast, settings)``, the
         ``(n_samples, layout)`` the caller stated, the extents it stated by label, the ``(kernel, patterns)`` a deployed plan
-        routed it by (else ``None``) and the deployment's settings (else ``None``). ``None`` when the door refuses the call:
+        routed it by (else ``None``) and the deployment's settings (else ``None``). ``None`` when the runtime refuses the call:
         the general path then checks it and words the refusal."""
         door, device, program = place.door, place.device, kernel.program
         arrays, stream = _offered(door, call.views, device)
@@ -1820,7 +1845,7 @@ class BoundPlan:
         """Make the library's plan through ``door`` and bind ``arguments``' planes; the plan handle a refusal leaves frees
         itself."""
         self._door = door
-        self._plan = through_door(
+        self._plan = _through_door(
             door.plan_new,
             self._kernel.unit_on(door),
             self._structure,
@@ -1839,13 +1864,13 @@ class BoundPlan:
         wrapped, views = {}, dict(arguments.planes)
         for name, view in arguments.planes.items():
             if self._store is None:
-                wrapped[name] = through_door(_place.wrap, door, view, device)
+                wrapped[name] = _through_door(_place.wrap, door, view, device)
                 continue
             if name in arguments.given:
                 views[name] = self._store.view_of(arguments.given[name], view)
             wrapped[name] = self._store.plane(views[name], device)
         for name in kernel._own_cell_planes(arguments.planes):
-            wrapped[name] = through_door(
+            wrapped[name] = _through_door(
                 _place.zeroed,
                 door,
                 self._place.device,
@@ -1870,25 +1895,25 @@ class BoundPlan:
         """Bind this plan's planes through ``store`` from now on, so that a graph over it shares one plane per region of memory
         with the other launches of the graph. The caller's arrays and what a launch reads and writes do not change.
 
-        A store over another door takes the plan there: it is made again through that door under the structure it had, which
+        A store over another runtime takes the plan there: it is made again through that runtime under the structure it had, which
         is what lets a kernel over host arrays run inside a graph of a device. Its planes stay the caller's host memory."""
         if self._store is store:
             return
         self._store = store
-        if store.door is self._door:
+        if store._door is self._door:
             self._wire(self._arguments)
             return
-        self._open(store.door, self._arguments)
+        self._open(store._door, self._arguments)
 
     @property
     def in_host_memory(self) -> bool:
-        """Whether the planes of this plan live in host memory, whichever door it runs through."""
+        """Whether the planes of this plan live in host memory, whichever runtime it runs through."""
         return self._place.device == _place.HOST
 
     @property
     def backend(self) -> str:
         """The name of the backend (as :func:`hawk.backends.found` lists it) whose library runs this plan: the one that owns its
-        door, which is where a launch goes whatever memory the planes are in."""
+        runtime, which is where a launch goes whatever memory the planes are in."""
         return self._door.backend
 
     @property
@@ -1988,11 +2013,6 @@ class BoundPlan:
         return switch_report((self._kernel.derivative or {}).get("jump"), value)
 
     @property
-    def door(self):
-        """The runtime door this plan and its planes belong to: the door of the place the planes live in."""
-        return self._door
-
-    @property
     def kernel(self) -> LoadedKernel:
         """The loaded kernel this plan launches."""
         return self._kernel
@@ -2004,7 +2024,7 @@ class BoundPlan:
 
     @property
     def settings(self) -> dict | None:
-        """The arguments the plan was deployed with (``targets``, ``scalar_type``, ``cache_dir``, ``contraction``, ``record``,
+        """The arguments the plan was deployed with (``targets``, ``precision``, ``cache_dir``, ``contraction``, ``record``,
         ``window``, ``reverse``), or ``None`` for a plan over a loaded artifact."""
         return self._settings
 
@@ -2028,7 +2048,7 @@ class BoundPlan:
         )
 
     def _call(self, call, *args):
-        """``call(*args)``, a door call on this plan; a refusal is raised as :class:`~hawk.errors.HawkError`, naming the plan
+        """``call(*args)``, a runtime call on this plan; a refusal is raised as :class:`~hawk.errors.HawkError`, naming the plan
         as closed when its handle is freed."""
         try:
             return call(*args)
@@ -2073,8 +2093,8 @@ class BoundPlan:
         return self._call(self._door.plan_tiles, self._plan)[0]
 
     def device_capacity(self) -> tuple:
-        """``(resident, wave)``: the samples this plan's device function keeps resident on the card at its register count, and
-        the samples one run launches at once (the smaller of that and the card's width). A plan on the host is refused by the
+        """``(resident, wave)``: the samples this plan's device function keeps resident on the device at its register count, and
+        the samples one run launches at once (the smaller of that and the device's width). A plan on the host is refused by the
         library's reason."""
         return tuple(self._call(self._door.plan_device_capacity, self._plan))
 
@@ -2086,11 +2106,11 @@ class BoundPlan:
         return dict(self._call(self._door.plan_entry_figures, self._plan))
 
     def set_count(self, count: int) -> None:
-        """Run ``count`` lanes from the next launch on: write it into the count plane of the kernel's prefix lane set
+        """Run ``count`` lanes from the next launch on: write it into the count plane of the kernel's prefix index set
         (``IndexSet(prefix=True)``), bound by you or made by ``bind(capacity=...)``. The write is ordered with the launches
         of this plan, so it is legal between replays of a recorded graph, which runs at the count last written.
 
-        ``0`` is legal and runs nothing. A count above the plan's sample count, a kernel with no prefix lane set and a call
+        ``0`` is legal and runs nothing. A count above the plan's sample count, a kernel with no prefix index set and a call
         made while a graph is being recorded are refused by the library's reason.
         """
         if isinstance(count, bool) or not isinstance(count, int) or count < 0:
@@ -2130,8 +2150,8 @@ class BoundPlan:
         )
 
     def wait(self) -> None:
-        """Return when every launch queued on this plan's door has run; a host launch has run when it returns."""
-        through_door(self._door.sync)
+        """Return when every launch queued on this plan's runtime has run; a host launch has run when it returns."""
+        _through_door(self._door.sync)
 
     def enqueue(self) -> None:
         """Queue one launch into the recording in progress: it runs at every replay of the recorded graph, and
@@ -2141,7 +2161,7 @@ class BoundPlan:
     def settle_counters(self, counted: dict | None = None) -> None:
         """Add what a run counted to the counter arrays the caller bound (``finished_count``, a dispatch group's branch
         counters); nothing when it bound none. ``counted`` has the shape of :meth:`counters` and defaults to it. The adds run
-        with the card of the plan's place current."""
+        with the device of the plan's place current."""
         if self._counters:
             counted = self.counters() if counted is None else counted
             with self._place.card_current():
@@ -2158,7 +2178,7 @@ class BoundPlan:
         An extent stated by label at bind (``e=``) stays too; a rebind may state it again, and a value that contradicts a bound
         plane is refused by name.
 
-        Arrays the kernel's program binds are bound in one door call, which checks them; any other rebind runs
+        Arrays the kernel's program binds are bound in one runtime call, which checks them; any other rebind runs
         the checks of :meth:`hawk.plans.Plan.bind` over the whole set. The sample count cannot change. A plane bound
         broadcast keeps its pattern: it takes any shape of it, or the compact buffer it holds, and another pattern is refused.
         """
@@ -2193,9 +2213,9 @@ class BoundPlan:
         return self
 
     def _rebound(self, planes: dict) -> bool:
-        """Rebind ``planes`` by the kernel's program: each given array viewed and the given slots bound in one door call, which
+        """Rebind ``planes`` by the kernel's program: each given array viewed and the given slots bound in one runtime call, which
         checks each array's place and extent against the plan, the other slots staying as they are. ``False`` when a value
-        leaves the program or the door refuses it (the general rebind then checks and words it); nothing has changed then."""
+        leaves the program or the runtime refuses it (the general rebind then checks and words it); nothing has changed then."""
         kernel, door, device = self._kernel, self._door, self._place.device
         program = kernel.program
         ndarray = getattr(sys.modules.get("numpy"), "ndarray", None)
@@ -2262,7 +2282,7 @@ class BoundPlan:
         """Drop the caller's reference of the library's plan at once: every later call on this object is refused as closed, and a
         graph or runner that holds the plan keeps running it. Closing twice is harmless."""
         if self._plan.live:
-            through_door(self._door.plan_free, self._plan)
+            _through_door(self._door.plan_free, self._plan)
 
     def __enter__(self) -> BoundPlan:
         """The plan, closed when the ``with`` block is left."""
@@ -2274,14 +2294,18 @@ class BoundPlan:
 
 
 def _load_door(path: Path, sidecar: dict) -> tuple:
-    """``(door, target)``: the door a load of ``sidecar``'s unit is checked on, the runtime door of the backend the description
+    """``(door, target)``: the runtime a load of ``sidecar``'s unit is checked on, the runtime of the backend the description
     says loads it (the host's, or device 0 of a device backend), and the target of the description that backend serves.
-    Refused by name when that backend's door cannot be made here."""
+    Refused by name when that backend's runtime cannot be made here."""
     backend = backends.found()[sidecar["loads"]]
+    target = _place.target_of(backend.name, sidecar["targets"])
+    if target is None:
+        raise HawkError(
+            f"{path}: the description says the {backend.name} backend loads the unit, and names no target that backend serves: "
+            f"{sorted(sidecar['targets'])}"
+        )
     if backend is backends.host():
-        door = backend.runtime_door()
-        return door, _place.target_served(door, sidecar["targets"])
-    target = next(t for t in sidecar["targets"] if backends.serving(t) is backend)
+        return backend._runtime_door(), target
     try:
         return _place.open_door(target, 0), target
     except HawkError as refusal:
@@ -2303,7 +2327,7 @@ def _later_stages(path: Path, seen: dict, described: dict) -> list:
 
 def _load_unit(door, path: Path, sidecar: dict, deps=()):
     """The unit ``sidecar`` names (``kernel``, ``digest``) from the library at ``path``; ``deps`` are the loaded units it runs."""
-    return through_door(
+    return _through_door(
         door.unit_load,
         str(path),
         sidecar["kernel"],
@@ -2331,7 +2355,7 @@ _NAME_DECLARATIONS = ("index_planes", "sorted_inputs", "unused_planes", "run_sto
 
 
 def declared_over(sidecars: list) -> dict:
-    """The first sidecar with the plane declarations of every stage merged in: a split kernel is bound as one, by the
+    """The first description with the plane declarations of every stage merged in: a split kernel is bound as one, by the
     planes of all its stages. Where stages state the same plane, the first stage's word stands."""
     merged = dict(sidecars[0])
     for key in _DICT_DECLARATIONS:
@@ -2390,14 +2414,14 @@ def steps_reverse_table(sidecar: dict, target: str) -> dict:
 
 
 def dispatch_costs(sidecar: dict) -> dict:
-    """The dispatch-cost record of the sidecar, as the build stored it (empty when the answer stated none)."""
+    """The dispatch-cost record of the description, as the build stored it (empty when the answer stated none)."""
     return dict(sidecar.get("dispatch_costs") or {})
 
 
 def check_scatter_status(kernel: str, team: dict, status, cells: int) -> None:
     """Refuse, by name, a run whose ordered scatter met a key outside ``[0, cells)`` that was not the skip key -1.
 
-    ``kernel`` names the kernel in the refusal, ``team`` is the sidecar's team record of the scatter (its ``of`` names the
+    ``kernel`` names the kernel in the refusal, ``team`` is the description's team record of the scatter (its ``of`` names the
     plane the scatter adds into), ``status`` the plane ``team["status"]`` after the run (flags from element 1) and ``cells``
     the extent of the plane ``team["of"]``. Raises :class:`~hawk.errors.HawkError`; returns ``None`` when no key was dropped."""
     if any(int(f) for f in status[1:]):
@@ -2425,7 +2449,7 @@ def run(
     ``count`` defaults to ``n_samples``, and ``n_samples`` to the count
     every bound per-sample plane agrees on (:func:`_n_from`). Output
     planes are the caller's, written in place; this returns nothing. A
-    thread-box kernel (sidecar ``launch.box``) and a kernel that reads an index set run over the
+    thread-box kernel (description ``launch.box``) and a kernel that reads an index set run over the
     whole range: the library refuses ``base=`` and ``count=`` for them.
 
     A per-sample plane whose shape reads both as component-major ``(w, N)`` and
@@ -2477,7 +2501,7 @@ def _stage_names(first: LoadedKernel) -> set:
 
 
 def _shared_shapes_checked(sidecar: dict, arrays: dict, asked: _place.Asked) -> dict:
-    """``arrays``, each ``Param[Vector/Matrix/Table]`` plane (sidecar ``param_shapes``) checked against its declared
+    """``arrays``, each ``Param[Vector/Matrix/Table]`` plane (description ``param_shapes``) checked against its declared
     shape: one value for every sample, bound in that natural shape."""
     for name, shape in (sidecar.get("param_shapes") or {}).items():
         if name not in arrays:
@@ -2525,5 +2549,12 @@ def _way_out(stray: list) -> str:
     return ""
 
 
-# hawk.streams imports this module for through_door, so it is imported last: a launch reads the stream scope through it.
+# hawk.streams imports this module for _through_door, so it is imported last: a launch reads the stream scope through it.
 from . import streams as _streams  # noqa: E402
+
+
+def __getattr__(name: str):
+    """Refuse, by name, an earlier name of this module; any other missing name is an ``AttributeError``."""
+    if name == "through_door":
+        refuse_retired("runtime.through_door")
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

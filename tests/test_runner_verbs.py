@@ -12,7 +12,6 @@ import pytest
 
 import hawk
 from hawk import HawkError, Mutable, Param, Scalar, Terminated
-from hawk.artifact import build_bundle
 from hawk.ext import Guard, Kind
 
 N = 100
@@ -63,7 +62,7 @@ def loaded(tmp_path_factory, cache_dir):
     """``{kernel name: loaded kernel}`` of the plain kernels (one bundle) and of the two over an active set."""
     out = {}
     for name, kernels in (("plain", [ramp, lead, tail]), ("mapped", [mapped]), ("grouped", [grouped])):
-        bundle = build_bundle(kernels, tmp_path_factory.mktemp(name), targets=("host",), cache_dir=cache_dir)
+        bundle = hawk.build(kernels, tmp_path_factory.mktemp(name), targets=("host",), cache_dir=cache_dir)
         out |= {k.name: hawk.load(bundle.directory, k.name) for k in kernels}
     return out
 
@@ -349,6 +348,6 @@ def test_a_state_plane_named_as_a_field_of_the_result_is_refused(tmp_path, cache
         steps = xn
         terminated = xn >= goal
 
-    bundle = build_bundle([odd], tmp_path, targets=("host",), cache_dir=cache_dir)
+    bundle = hawk.build([odd], tmp_path, targets=("host",), cache_dir=cache_dir)
     with pytest.raises(HawkError, match=r"\['steps'\]"):
         hawk.simulate(hawk.plan(hawk.load(bundle.directory, "odd")), rate=RATE, goal=GOAL, steps=np.zeros(N), max_steps=10)

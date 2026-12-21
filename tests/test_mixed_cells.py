@@ -18,7 +18,6 @@ from conftest import _launch, _xp, device_array
 
 import hawk
 from hawk import Kernel, Mutable, Scalar, kernel
-from hawk.artifact import build_bundle
 
 SIZES = (1, 31, 32, 33, 1000)
 
@@ -88,8 +87,8 @@ KERNELS = {
 def built(request, tmp_path_factory, cache_dir):
     root = tmp_path_factory.mktemp(f"mixed_{request.param}")
     kernels = [Kernel(name, k.sinks) for name, k in KERNELS.items()]
-    return build_bundle(
-        kernels, root, mode=request.param, targets=("host",), cache_dir=cache_dir
+    return hawk.build(
+        kernels, root, precision=request.param, targets=("host",), cache_dir=cache_dir
     ), request.param
 
 
@@ -122,8 +121,8 @@ def test_every_cell_of_a_kernel_of_mixed_folds_is_its_numpy_value(
 def built_for_device(request, tmp_path_factory, cache_dir):
     root = tmp_path_factory.mktemp(f"mixed_device_{request.param}")
     kernels = [Kernel(name, k.sinks) for name, k in KERNELS.items()]
-    return build_bundle(
-        kernels, root, mode=request.param, targets=("cuda", "host"), cache_dir=cache_dir
+    return hawk.build(
+        kernels, root, precision=request.param, targets=("cuda", "host"), cache_dir=cache_dir
     ), request.param
 
 

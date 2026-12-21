@@ -27,7 +27,6 @@ from conftest import refuse_device_row
 
 import hawk
 from hawk import Mutable, Scalar, Terminated, Vector
-from hawk.artifact import build_bundle as _build_bundle
 from hawk.ext import Kind, Output, compensated
 from hawk.errors import HawkError
 from hawk.math import norm
@@ -107,7 +106,7 @@ def _sequential_launch(bundle, name, terms, *, mask=None, extra=()):
 # accumulates the exact compensated sum.
 # --------------------------------------------------------------------------- #
 def test_named_sink_commits_plain_while_the_returned_slot_accumulates(tmp_path, cache_dir):
-    bundle = _build_bundle([returned_with_diagnostic], tmp_path / "b2",
+    bundle = hawk.build([returned_with_diagnostic], tmp_path / "b2",
                            targets=("host",), cache_dir=cache_dir)
     acc, acc_c = np.zeros((3, N)), np.zeros((3, N))
     speed = np.zeros(N)
@@ -128,7 +127,7 @@ def test_named_sink_commits_plain_while_the_returned_slot_accumulates(tmp_path, 
 def test_a_scattered_diagnostic_beside_a_compensated_returned_target_commits_plain(
         tmp_path, cache_dir):
     refuse_device_row()
-    bundle = _build_bundle([returned_with_scatter_diagnostic], tmp_path / "b3",
+    bundle = hawk.build([returned_with_scatter_diagnostic], tmp_path / "b3",
                            targets=("host", "cuda"), cache_dir=cache_dir)
     for src in ("returned_with_scatter_diagnostic.cpp", "returned_with_scatter_diagnostic.cu"):
         text = (bundle.place / src).read_text()
@@ -144,7 +143,7 @@ def test_a_scattered_diagnostic_beside_a_compensated_returned_target_commits_pla
 # slot's prior bytes.
 # --------------------------------------------------------------------------- #
 def test_a_terminated_sample_keeps_both_named_and_returned_bytes(tmp_path, cache_dir):
-    bundle = _build_bundle([returned_with_diagnostic_guarded], tmp_path / "b4",
+    bundle = hawk.build([returned_with_diagnostic_guarded], tmp_path / "b4",
                            targets=("host",), cache_dir=cache_dir)
     mask = np.zeros(N, dtype=bool)
     mask[0] = True

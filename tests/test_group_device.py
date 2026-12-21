@@ -36,7 +36,7 @@ from test_group_host import (
 
 import hawk
 from hawk import Mutable, Scalar, Vector
-from hawk.artifact import build_bundle, emit_source
+from hawk.artifact import emit_source
 
 @hawk.kernel
 def rank_only(x: Scalar, y: Mutable[Scalar]):
@@ -53,7 +53,7 @@ KERNELS = (
 @pytest.fixture(scope="module")
 def bundle(tmp_path_factory, cache_dir):
     """Every kernel above built for the card and the host, once."""
-    return build_bundle(
+    return hawk.build(
         KERNELS,
         tmp_path_factory.mktemp("group_device"),
         targets=("cuda", "host"),
@@ -235,7 +235,7 @@ def _run_host(bundle, name, **planes):
 @pytest.fixture(scope="module")
 def planed_bundle(tmp_path_factory, cache_dir):
     """The scratch ring below, above and far above a block's shared memory, and a group with one scratch of each kind."""
-    return build_bundle(
+    return hawk.build(
         [_scratch_ring(lanes) for lanes in PLANED_SIZES] + [local_and_planed, crossed_scratch],
         tmp_path_factory.mktemp("group_device_planed"),
         targets=("cuda", "host"),

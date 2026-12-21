@@ -42,7 +42,7 @@ def dense_edge(x, th, off=0):
     """Indicator recursion over all intervals, then the full coefficient sum."""
     u = (x - th[off + W - 2]) / th[off + W - 1]
     knots = [knot(q) for q in range(G + 2 * K + 1)]
-    level = [m.where(m.land(u >= knots[i], u < knots[i + 1]), 1.0, 0.0)
+    level = [m.where(m.logical_and(u >= knots[i], u < knots[i + 1]), 1.0, 0.0)
              for i in range(len(knots) - 1)]
     for d in range(1, K + 1):
         level = [((u - knots[i]) / (knots[i + d] - knots[i])) * level[i]
@@ -57,8 +57,8 @@ def dense_edge(x, th, off=0):
 def _on_the_knot(u, jf):
     """``jf`` corrected once against the knots themselves, so a value ON a knot lands in the interval the indicator form
     picks (``u >= knot`` opens the next one)."""
-    up = m.where(m.land(u >= knot(jf + (K + 1.0)), jf < G - 1.0), 1.0, 0.0)
-    down = m.where(m.land(u < knot(jf + float(K)), jf > 0.0), 1.0, 0.0)
+    up = m.where(m.logical_and(u >= knot(jf + (K + 1.0)), jf < G - 1.0), 1.0, 0.0)
+    down = m.where(m.logical_and(u < knot(jf + float(K)), jf > 0.0), 1.0, 0.0)
     return jf + up - down
 
 

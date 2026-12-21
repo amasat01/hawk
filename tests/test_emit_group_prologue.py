@@ -31,7 +31,6 @@ from conftest import sidecar_of
 
 import hawk
 from hawk import Mutable, Param, Scalar, Terminated
-from hawk.artifact import build_bundle
 from hawk.ext import Guard, Kind
 
 
@@ -82,7 +81,7 @@ def test_group_text_carries_the_derived_read_and_the_exit(target, exit_line):
 @pytest.fixture(scope="module")
 def bundles(tmp_path_factory, cache_dir):
     root = tmp_path_factory.mktemp("group_prologue")
-    return {g: build_bundle([_kernel(g)], root / f"g{g}", targets=("cuda", "host"),
+    return {g: hawk.build([_kernel(g)], root / f"g{g}", targets=("cuda", "host"),
                             cache_dir=cache_dir, options={"host.profile": "native"}, kind=MAP)
             for g in (1, G)}
 
@@ -134,7 +133,7 @@ def runner_kernels(tmp_path_factory, cache_dir):
     out = {}
     for group in (1, G):
         kernel = _runner_kernel(group)
-        bundle = build_bundle([kernel], root / f"g{group}", targets=("host",), cache_dir=cache_dir, kind=MAP)
+        bundle = hawk.build([kernel], root / f"g{group}", targets=("host",), cache_dir=cache_dir, kind=MAP)
         out[group] = hawk.load(bundle.directory, kernel.name)
     return out
 

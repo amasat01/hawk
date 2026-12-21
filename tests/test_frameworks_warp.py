@@ -33,7 +33,7 @@ import hawk  # noqa: E402
 from hawk import Mutable, Param, Scalar, Terminated, Vector  # noqa: E402
 from hawk.errors import HawkError  # noqa: E402
 from hawk.ext import Guard, Kind  # noqa: E402
-from hawk.frameworks import LayoutWarning  # noqa: E402
+from hawk.errors import LayoutWarning  # noqa: E402
 from hawk.frameworks import warp as hawk_warp  # noqa: E402
 from hawk.math import dot, sqrt  # noqa: E402
 

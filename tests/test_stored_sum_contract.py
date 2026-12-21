@@ -54,7 +54,7 @@ def _bound(x, dtype):
 
 def _host(contract, dtype, x):
     cell = np.zeros(1, dtype)
-    hawk.deploy(_kernel(contract), targets="host", scalar_type=dtype).bind(
+    hawk.deploy(_kernel(contract), targets="host", precision=dtype).bind(
         x=x.copy(), t=cell
     ).launch()
     return float(cell[0])
@@ -62,7 +62,9 @@ def _host(contract, dtype, x):
 
 def _c(contract, dtype, x, tmp_path, cache_dir):
     """The value the C unit's row cells hold together: each row's sum and its correction, added exactly by ``math.fsum``."""
-    art = export(_kernel(contract), tmp_path / "c", mode=dtype, cache_dir=cache_dir)
+    art = export(
+        _kernel(contract), tmp_path / "c", precision=dtype, cache_dir=cache_dir
+    )
     status, held = E.run_c(art, tmp_path, N, psc_x=x)
     assert status == 0
     cells = held["wout_t"][:ROWS].astype(np.float64)
@@ -130,7 +132,7 @@ def test_a_host_sum_stored_to_a_cell_with_the_ordered_contract_is_refused_by_nam
         Exception,
         match=r"total: a sum of every sample stored to a cell with contract 'ordered' is not written for the host text",
     ):
-        hawk.deploy(_kernel("ordered"), targets="host", scalar_type=dtype)
+        hawk.deploy(_kernel("ordered"), targets="host", precision=dtype)
 
 
 @pytest.mark.parametrize("dtype", DTYPES)
@@ -141,7 +143,7 @@ def test_a_c_sum_stored_to_a_cell_with_the_ordered_contract_is_refused_by_name(
         Exception,
         match=r"total: a sum of every sample stored to a cell with contract 'ordered' is not written for the embedded C text",
     ):
-        export(_kernel("ordered"), tmp_path / "c", mode=dtype, cache_dir=cache_dir)
+        export(_kernel("ordered"), tmp_path / "c", precision=dtype, cache_dir=cache_dir)
 
 
 def test_the_plain_contract_is_not_a_contract_of_a_sum():

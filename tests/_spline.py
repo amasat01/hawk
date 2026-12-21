@@ -50,7 +50,7 @@ def basis_levels(x, kn: tuple, k: int) -> list:
     level below, so the dependency graph fans in at every one of the ``k``
     levels. Written against whatever ``x`` is — a traced value inside a lowered
     loop's scope, in this file's only caller."""
-    level = [m.where(m.land(x >= kn[i], x < kn[i + 1]), 1.0, 0.0)
+    level = [m.where(m.logical_and(x >= kn[i], x < kn[i + 1]), 1.0, 0.0)
              for i in range(len(kn) - 1)]
     for d in range(1, k + 1):
         level = [

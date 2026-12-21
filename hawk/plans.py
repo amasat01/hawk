@@ -12,9 +12,9 @@ per pattern, the kernel's twin (:mod:`hawk._broadcast`) and binds the caller's b
 memory of a launch are the host library's.
 
 Where a plan runs is where its arrays live. Every array crosses by the DLPack protocol, NumPy's and any other library's, host
-memory or device memory alike, and the plan's door is that of the memory the arrays are in (:mod:`hawk._place`): the host
+memory or device memory alike, and the plan's runtime is that of the memory the arrays are in (:mod:`hawk._place`): the host
 library's for host memory, the device library's for device memory, one launch never mixing the two. An output the caller
-leaves out is made by that door and handed back by the same protocol: a NumPy array for host inputs, an array of the library the
+leaves out is made by that runtime and handed back by the same protocol: a NumPy array for host inputs, an array of the library the
 caller's own arrays come from for device inputs. A launch over device memory is queued; the one-call forms (:meth:`Plan.run`,
 calling the plan) wait before they return, and :meth:`~hawk.runtime.BoundPlan.launch` leaves it to :func:`synchronize`.
 """
@@ -33,20 +33,22 @@ import numpy as np
 from . import _broadcast, _ir, _place, graph_builder, backends
 from ._bind_checks import expand_records, sorted_check_asked
 from ._plane_layout import is_ndarray
-from .errors import HawkError
-from .runtime import BoundPlan, LoadedKernel, load, through_door
+from .errors import BufferRequirementError, HawkError, refuse_moved_keywords
+from .retired import RETIRED
+from .runtime import BoundPlan, LoadedKernel, load, _through_door
 from .targets import DEFAULT_TARGETS, runs_here
 from .trace.kernel import Kernel, resolve_dispatch
 
-__all__ = ["DeviceKernel", "HostSerial", "HostTeam", "BufferRequirementError", "Partition", "Plan", "Requirements", "asarray", "banded_pack", "banded_unpack", "deploy", "device_props", "empty", "host_threads", "import_buffer", "pinned", "plan",
-           "set_host_threads", "synchronize", "to_numpy", "zeros"]
+# The calls and structures of this module are spelled at the top level (hawk.deploy, hawk.plan, hawk.zeros, ...): that is
+# their one public path, so this module lists only what the top level does not.
+__all__ = ["Plan"]
 
 
 @dataclass(frozen=True)
 class Structure:
     """How a plan launches its partitions: a marker the caller names, never a decision about hardware.
 
-    ``code`` is the door's structure code.
+    ``code`` is the runtime's structure code.
     """
 
     name: str
@@ -84,13 +86,16 @@ class Partition:
 
 @dataclass(frozen=True)
 class PlaceProgram:
-    """What a plan's bind needs of one place, resolved at the first bind through it: the door that serves the memory, the
-    structure code a launch there runs under, and the maker of the host's memory (a device's maker holds the call's array,
-    so it is made per call)."""
+    """What a plan's bind needs of one place, resolved at the first bind through it: the runtime that serves the memory, the
+    structure code a launch there runs under, the maker of the host's memory (a device's maker holds the call's array,
+    so it is made per call), the unit a launch there runs (a kernel in stages: its source unit, with the units of its
+    stages) and whether that unit reads a value reduced over every sample, so that a launch covers every sample."""
 
     door: object
     structure: int
     maker: _place.Maker
+    unit: object
+    whole: bool
 
 
 @dataclass(frozen=True)
@@ -235,7 +240,7 @@ class Plan:
         deployed = self._deployed
         asked = _place.Asked() if asked is None else asked
         place = self._place(planes, asked)
-        # the checks and the wrap export the caller's arrays: their card made current once, each export finds it current
+        # the checks and the wrap export the caller's arrays: their device made current once, each export finds it current
         with place.card_current():
             plan, patterns, shown = self, {}, None
             if deployed is not None:
@@ -263,7 +268,7 @@ class Plan:
                 asked=asked,
             )
             n = arguments.n_samples
-            plan.kernel.refuse_partial_stages(plan._is_partial(n, span))
+            plan.kernel.refuse_partial_stages(plan._is_partial(n, span), place.door)
             route = None if deployed is None else (deployed.kernel, patterns)
             return BoundPlan(
                 plan.kernel,
@@ -282,9 +287,9 @@ class Plan:
                     asked: _place.Asked | None) -> BoundPlan | None:
         """Bind ``planes`` by the kernel's program (:class:`~hawk.runtime.KernelProgram`), or, for a plan :func:`deploy` made of
         a kernel with a ``Grid`` given an input broadcast, by the program of the twin plan of its pattern
-        (:func:`~hawk._broadcast.routed`) over the compact planes. ``None`` when the call leaves the program or the door
-        refuses it: the general path then checks the call and words the refusal, the door's own sentence when hawk's checks
-        accept what the door refuses."""
+        (:func:`~hawk._broadcast.routed`) over the compact planes. ``None`` when the call leaves the program or the runtime
+        refuses it: the general path then checks the call and words the refusal, the runtime's own sentence when hawk's checks
+        accept what the runtime refuses."""
         deployed = self._deployed
         lanes = self.kernel.program.lanes
         if deployed is None or lanes is None or lanes.axes is None:
@@ -310,10 +315,10 @@ class Plan:
         """Bind ``planes`` by this plan's kernel's program: its records expanded, its lanes settled (the records and lanes
         steps), one walk over the kernel's slots views each array (:meth:`~hawk.runtime.LoadedKernel.program_call`), the
         steps of the kernel's features run when it has any or a plane is left out, and the plan is made with the arrays bound
-        in one door call, which checks them and reads the sample count they state. ``given`` is what the plan reports as the
+        in one runtime call, which checks them and reads the sample count they state. ``given`` is what the plan reports as the
         caller's arrays, ``broadcast`` the ``(kernel, patterns)`` the call was routed by (:class:`~hawk.runtime.BoundPlan`),
         ``settings`` those of the deployment it came from, when not this plan's own. ``None`` when the call leaves the
-        program or the door refuses it."""
+        program or the runtime refuses it."""
         kernel = self.kernel
         program = kernel.program
         if program.sorted_inputs and sorted_check_asked():
@@ -346,10 +351,12 @@ class Plan:
                 if n is None:
                     return None
                 call = call._replace(n=n, votes=[])
+            if place.whole and not whole and self._is_partial(call.n, span):
+                return None  # a launch over part of the range of a kernel in stages: the general path refuses it by name
             ranges = {} if whole else self._ranges(call.n, span)
             kept = (stated, extents, broadcast, settings)
-            if call.like is None and call.complete:  # host memory, nothing to make: no card to make current
-                return BoundPlan.of_program(kernel, call, given, place.maker, kernel.unit_on(place.door), place.structure,
+            if call.like is None and call.complete:  # host memory, nothing to make: no device to make current
+                return BoundPlan.of_program(kernel, call, given, place.maker, place.unit, place.structure,
                                             ranges, kept)
             make = place.maker if call.like is None else _place.Maker(place.door, call.device, call.like)
             with make.card_current():
@@ -358,29 +365,30 @@ class Plan:
                     if stepped is None:
                         return None
                     call, given = stepped
-                return BoundPlan.of_program(kernel, call, given, make, kernel.unit_on(place.door), place.structure,
+                return BoundPlan.of_program(kernel, call, given, make, place.unit, place.structure,
                                             ranges, kept)
         except HawkError:
             return None
 
     def _place_at(self, device: tuple) -> PlaceProgram:
-        """What a bind through the place ``device`` needs, resolved at its first bind: its door, the structure code and the
-        host's maker."""
+        """What a bind through the place ``device`` needs, resolved at its first bind: its runtime, the structure code, the
+        host's maker, the unit the runtime runs and whether it runs in stages."""
         place = self._places.get(device)
         if place is None:
-            door = through_door(_place.door_of, device)
-            place = self._places[device] = PlaceProgram(door, self._structure_code(device), _place.Maker(door, device, None))
+            door = _through_door(_place.door_of, device)
+            place = self._places[device] = PlaceProgram(door, self._structure_code(device), _place.Maker(door, device, None),
+                                                        self.kernel.unit_on(door), self.kernel.in_stages_on(door))
         return place
 
     def _place(self, planes: dict, asked: _place.Asked | None = None) -> _place.Maker:
-        """The maker, and with it the door, of the memory ``planes`` live in: the host's when none is an array. Planes in two
+        """The maker, and with it the runtime, of the memory ``planes`` live in: the host's when none is an array. Planes in two
         places are refused by name. ``asked``: the bind's table of what its arrays answer (:class:`~hawk._place.Asked`)."""
         device, like = _place.place_of(planes, self.kernel.path.name, asked) or (_place.HOST, None)
         place = self._place_at(device)
         return place.maker if like is None or is_ndarray(like) else _place.Maker(place.door, device, like)
 
     def _structure_code(self, device: tuple) -> int:
-        """The door's structure code of a launch over memory on ``device``: the plan's own, which a plan from :func:`deploy`
+        """The runtime's structure code of a launch over memory on ``device``: the plan's own, which a plan from :func:`deploy`
         replaces by the device structure when its planes are in device memory."""
         deployed_over_device = self._deployed is not None and device != _place.HOST and not self._forced
         return DeviceKernel.code if deployed_over_device else self.structure.code
@@ -399,7 +407,7 @@ class Plan:
         ``capacity=n`` is for a kernel built with ``IndexSet(prefix=True)``: the planes hold ``n`` samples, the plan is made at
         ``n``, and the library makes the one-element count plane, set to ``n``, instead of you binding it.
         :meth:`~hawk.runtime.BoundPlan.set_count` then runs any count up to ``n`` with this one bind. A kernel without a prefix
-        lane set refuses it, and so does a bind that also names the count plane or a different ``n_samples``.
+        index set refuses it, and so does a bind that also names the count plane or a different ``n_samples``.
         """
         if capacity is not None:
             planes = self._with_count_plane(planes, capacity, n_samples)
@@ -407,8 +415,8 @@ class Plan:
         return self.bound(planes, n_samples=n_samples, layout=layout, keep=True)
 
     def _with_count_plane(self, planes: dict, capacity: int, n_samples: int | None) -> dict:
-        """``planes`` and the count plane of the kernel's prefix lane set, one ``uint32`` cell holding ``capacity``, in the
-        memory of ``planes``. Refuses, by name, a kernel without a prefix lane set and a bind that states the count itself."""
+        """``planes`` and the count plane of the kernel's prefix index set, one ``uint32`` cell holding ``capacity``, in the
+        memory of ``planes``. Refuses, by name, a kernel without a prefix index set and a bind that states the count itself."""
         import numpy as np
 
         name = self.kernel.path.name
@@ -501,7 +509,7 @@ def _filled(tree, outputs: dict):
 def plan(loaded: LoadedKernel, structure: Structure = HostTeam, *, npartitions: int | None = None,
          partitions=None) -> Plan:
     """Plan a loaded kernel (:func:`hawk.load`) under ``structure``: :data:`HostTeam` (default), :data:`HostSerial` or, over
-    arrays in device memory, :data:`DeviceKernel`; the door refuses a structure that does not fit the memory.
+    arrays in device memory, :data:`DeviceKernel`; the runtime refuses a structure that does not fit the memory.
 
     ``npartitions=k`` splits the range evenly into ``k`` partitions; ``partitions`` states them as
     :class:`Partition` values instead (never both). Neither: the whole range, one partition.
@@ -523,14 +531,16 @@ def plan(loaded: LoadedKernel, structure: Structure = HostTeam, *, npartitions: 
     return Plan(loaded, structure, npartitions, partitions)
 
 
-def deploy(kernels, *, targets=None, scalar_type: str = "float64", cache_dir=None, record: bool = False,
-           window: int | None = None, reverse: bool = False, dispatch: str | None = None, options=None, refine: bool = False):
+def deploy(kernels, *, targets=None, precision="float64", cache_dir=None, record: bool = False,
+           window: int | None = None, reverse: bool = False, dispatch: str | None = None, options=None, refine: bool = False,
+           **moved):
     """Build one kernel, or a list of them as one bundle, and return its :class:`Plan`, or a tuple of plans in order.
 
     A repeat deploy of an unchanged kernel compiles nothing (the build is cached under ``cache_dir``, default
     :func:`hawk.artifact.default_cache_dir`). ``targets`` defaults to every target whose backend says it runs on this machine; a
     stated target (or list) is exactly those, and one that does not run here is refused with its backend's reason.
-    ``scalar_type`` is ``"float64"``, ``"float32"`` or, for a device target, ``"banded"``. The plan takes no ``structure=``: it
+    ``precision`` is ``"float64"``, ``"float32"`` (or any NumPy spelling of them, ``np.float32``, ``"f4"``) or, for a device
+    target, ``"emulated"``. The plan takes no ``structure=``: it
     runs under :data:`HostTeam` over arrays in host memory and :data:`DeviceKernel` over arrays in device memory; :func:`plan`
     over a loaded kernel is the call that states one. The plan keeps the kernel and these settings: calling it runs the kernel (``k(...)`` is ``deploy(k)(...)``), and a per-sample input given
     broadcast builds the kernel's twin for that shape, once, with the same settings.
@@ -556,17 +566,21 @@ def deploy(kernels, *, targets=None, scalar_type: str = "float64", cache_dir=Non
     given to the backend that serves each target: the place to state what a build is made for when that is not this machine
     (the architecture of the device the published library will run on, say). They are part of what names the build.
     """
-    from .artifact import build_bundle, default_cache_dir
+    from .artifact import default_cache_dir
+    from .artifact.build import build_bundle
+    from .artifact.build import precision_word
     from .build_settings import BuildSettings
 
     single = not isinstance(kernels, (list, tuple))
     kernels = [kernels] if single else list(kernels)
+    refuse_moved_keywords("hawk.deploy", moved, {"scalar_type": RETIRED["precision keyword"]})
+    precision = precision_word(precision, "hawk.deploy")
     asks = dispatch == "auto" or (isinstance(dispatch, dict) and "auto" in dispatch.values())
     if dispatch is not None:
         _check_dispatch(kernels, dispatch)
         kernels = [_with_dispatch(kernel, dispatch) for kernel in kernels]
     ids = _targets_here(targets)
-    settings = {"targets": ids, "scalar_type": scalar_type, "cache_dir": cache_dir, "record": record, "window": window,
+    settings = {"targets": ids, "precision": precision, "cache_dir": cache_dir, "record": record, "window": window,
                 "reverse": reverse, "options": options, "refine": refine,
                 "dispatch": "auto" if asks else None}
     if len(kernels) > 1 and any(_has_segmented_group(kernel) for kernel in kernels):
@@ -575,12 +589,11 @@ def deploy(kernels, *, targets=None, scalar_type: str = "float64", cache_dir=Non
     root = Path(cache_dir) if cache_dir else default_cache_dir()
     if window is not None and not record:
         raise HawkError("deploy: window= is the steps a recorded run keeps, so it goes with record=True")
-    asked = (16 if window is None else window) if record else None
     if refine and not record:
         raise HawkError("deploy: refine= builds the units of a refined run beside a recorded one, so it goes with record=True")
     build_settings = BuildSettings(auto_segmented_set=True if asks else None)
     primals = _primal_units(kernels, settings) or None
-    bundle = build_bundle(kernels, mode=scalar_type, targets=ids, cache_dir=cache_dir, settings=build_settings, record=asked,
+    bundle = build_bundle(kernels, precision=precision, targets=ids, cache_dir=cache_dir, settings=build_settings, record=record, window=window,
                           derivative=primals, reverse=reverse, options=options, refine=refine)
     built = {artifact.name for artifact in bundle.artifacts}
     plans = []
@@ -671,7 +684,7 @@ def _targets_here(targets) -> tuple:
         if not ids:
             raise HawkError("no installed backend runs here: " + "; ".join(f"{t}: {why}" for t, (_runs, why) in states.items()))
         return ids
-    ids = tuple(backends.target_id(t) for t in ([targets] if isinstance(targets, str) else targets))
+    ids = tuple(backends.exact_id(t) for t in ([targets] if isinstance(targets, str) else targets))
     plan = backends._plan(ids)
     alone = {row["target"] for row in plan["alone"] + ([] if plan["stored"] else plan["steps"])}
     for target in ids:
@@ -686,7 +699,7 @@ def _targets_here(targets) -> tuple:
 
 def to_numpy(x):
     """``x`` with every array in it as a NumPy array: an array from NumPy or any DLPack producer gives the same memory for host
-    memory, never a copy, and is copied into host memory by its device's door when it lives in device memory.
+    memory, never a copy, and is copied into host memory by its device's runtime when it lives in device memory.
 
     ``x`` is one array or a whole result: a mapping of arrays, a tuple or list of them, a dataclass of them such as what
     :func:`hawk.simulate` returns, nested as they come. What comes back has the same shape, each array converted; whatever is
@@ -712,14 +725,14 @@ def to_numpy(x):
         return x
     if _place.device_of(x) == _place.HOST:
         return np.from_dlpack(x)
-    return through_door(_place.to_host, x)
+    return _through_door(_place.to_host, x)
 
 
 def _device_target(device: str, where: str) -> tuple:
     """``(target id, ordinal)`` of the device place ``device`` (``"<target>:<ordinal>"``, or a device target's id for its first
     device) as the binding reads it, or the binding's refusal by name. A target the binding states no ordinal for is no device."""
     try:
-        _backend, target, ordinal = backends.place(device)
+        _backend, target, ordinal = backends.device(device)
     except HawkError as refusal:
         raise HawkError(f"{where}: {refusal}") from None
     if ordinal is None:
@@ -729,17 +742,17 @@ def _device_target(device: str, where: str) -> tuple:
 
 def device_props(device: str) -> Mapping:
     """The properties of ``device``, ``"<target>:<ordinal>"`` of a device target (the form :func:`asarray` takes), as the
-    device library's door states them: a read-only mapping of exactly the members the door answers (the raw properties and the
+    device library's runtime states them: a read-only mapping of exactly the members the runtime answers (the raw properties and the
     peaks and ridge points the library derives from them), whatever the library names them. hawk adds, renames and computes
     nothing. A device the library does not see is refused by its reason."""
     target, ordinal = _device_target(device, "hawk.device_props")
-    door = through_door(_place.open_door, target, ordinal)
-    return MappingProxyType(through_door(door.device_props, ordinal))
+    door = _through_door(_place.open_door, target, ordinal)
+    return MappingProxyType(_through_door(door.device_props, ordinal))
 
 
 def host_threads() -> int:
     """The most threads a host launch of this process uses, as the host library states it."""
-    return through_door(_place.door_of(_place.HOST).ctx_info)["host_threads"]
+    return _through_door(_place.door_of(_place.HOST).ctx_info)["host_threads"]
 
 
 def set_host_threads(threads: int | None) -> None:
@@ -747,14 +760,14 @@ def set_host_threads(threads: int | None) -> None:
     negative one, is refused by its reason."""
     if threads is not None and (isinstance(threads, bool) or not isinstance(threads, int)):
         raise HawkError(f"hawk.set_host_threads takes a whole number of threads or None, got {threads!r}")
-    through_door(_place.door_of(_place.HOST).host_threads, 0 if threads is None else threads)
+    _through_door(_place.door_of(_place.HOST).host_threads, 0 if threads is None else threads)
 
 
 def asarray(x, device: str | None = None):
     """``x`` as an array. ``device=None`` gives a NumPy array on the host: an array or DLPack producer shares its memory, a
     sequence or a number is copied.
 
-    ``device="<target>:<ordinal>"`` (``"cuda:0"``) gives the array in the memory of that device, copied by the door of the
+    ``device="<target>:<ordinal>"`` (``"cuda:0"``) gives the array in the memory of that device, copied by the runtime of the
     backend serving the target: an object that exports DLPack, which the caller's array library reads with its ``from_dlpack``.
     An array already in that memory is returned as it is.
     """
@@ -765,10 +778,10 @@ def asarray(x, device: str | None = None):
     target, ordinal = _device_target(device, "hawk.asarray")
     here = _place.device_of(x)
     if here not in (None, _place.HOST):
-        if through_door(_place.door_of, here) is through_door(_place.open_door, target, ordinal):
+        if _through_door(_place.door_of, here) is _through_door(_place.open_door, target, ordinal):
             return x
         raise HawkError(f"hawk.asarray: the array is on the DLPack device {here}, not on {device!r}")
-    return through_door(_place.to_device, np.asarray(x), target, ordinal)
+    return _through_door(_place.to_device, np.asarray(x), target, ordinal)
 
 
 def _dtype_word(dtype) -> str:
@@ -777,7 +790,7 @@ def _dtype_word(dtype) -> str:
 
 
 def zeros(shape, dtype: str = "float64", device: str | None = None):
-    """A zeroed array of ``shape`` (a whole number or a tuple of them) and ``dtype``, a dtype word as the sidecar spells it
+    """A zeroed array of ``shape`` (a whole number or a tuple of them) and ``dtype``, a dtype word as the description spells it
     (``"float64"`` by default, ``"float32"``, ``"int64"``, ``"uint32"``, ``"bool"``, one byte a cell).
 
     ``device=None`` gives a NumPy array on the host; ``device="<target>:<ordinal>"`` (``"cuda:0"``) gives the array in
@@ -788,12 +801,8 @@ def zeros(shape, dtype: str = "float64", device: str | None = None):
         maker = _place.Maker.at(_place.HOST)
     else:
         target, ordinal = _device_target(device, "hawk.zeros")
-        maker = through_door(_place.maker_of, target, ordinal)
-    return through_door(maker.zeros, shape, _dtype_word(dtype))
-
-
-#: Zeroed memory, the same as :func:`zeros`.
-empty = zeros
+        maker = _through_door(_place.maker_of, target, ordinal)
+    return _through_door(maker.zeros, shape, _dtype_word(dtype))
 
 
 def pinned(shape, dtype: str = "float64", device: str | None = None):
@@ -808,19 +817,14 @@ def pinned(shape, dtype: str = "float64", device: str | None = None):
         return zeros(shape, dtype)
     shape = (shape,) if isinstance(shape, int) else tuple(shape)
     target, ordinal = _device_target(device, "hawk.pinned")
-    return through_door(through_door(_place.maker_of, target, ordinal).pinned, shape, _dtype_word(dtype))
-
-
-class BufferRequirementError(HawkError):
-    """A buffer failed a :class:`Requirements` check; the message has one ``"<check>: required <want>, got <have>"`` clause for
-    each check that failed."""
+    return _through_door(_through_door(_place.maker_of, target, ordinal).pinned, shape, _dtype_word(dtype))
 
 
 @dataclass(frozen=True)
 class Requirements:
     """What a consumer needs of a buffer; a field left at its default is not checked.
 
-    ``dtype`` is a sidecar dtype word, ``count`` the number of cells, ``shape`` the exact shape, ``contiguous`` row-major
+    ``dtype`` is a description dtype word, ``count`` the number of cells, ``shape`` the exact shape, ``contiguous`` row-major
     contiguity, ``alignment`` the byte multiple the first cell's address must be, ``device`` the host target's id or
     ``"<target>:<ordinal>"`` as in :func:`asarray`, and ``writable`` that the memory may be written (leave it off for a
     read-only input, which accepts any buffer).
@@ -855,7 +859,7 @@ def import_buffer(obj, requirements: Requirements | None = None):
         raise BufferRequirementError(f"hawk.import_buffer: {type(obj).__name__} exports DLPack but states no __dlpack_device__, "
                             "so the memory it lives in is unknown; pass an array that states one")
     where = _place.device_of(obj)
-    stated = through_door(_place.layout, through_door(_place.door_of, where), obj)
+    stated = _through_door(_place.layout, _through_door(_place.door_of, where), obj)
     refused = _unmet(want, stated, where)
     if refused:
         raise BufferRequirementError("hawk.import_buffer: " + "; ".join(refused))
@@ -903,7 +907,7 @@ def _is_at(device: str, where: tuple) -> bool:
     if device in backends.host().targets:
         return where == _place.HOST
     target, ordinal = _device_target(device, "hawk.Requirements")
-    return where != _place.HOST and through_door(_place.door_of, where) is through_door(_place.open_door, target, ordinal)
+    return where != _place.HOST and _through_door(_place.door_of, where) is _through_door(_place.open_door, target, ordinal)
 
 
 def _host_array(x):
@@ -914,29 +918,37 @@ def _host_array(x):
 
 
 def synchronize() -> None:
-    """Return when every launch made so far has finished, on every door in use. A host launch has finished when it returns; a
+    """Return when every launch made so far has finished, on every runtime in use. A host launch has finished when it returns; a
     launch over device memory that was queued (:meth:`~hawk.runtime.BoundPlan.launch`, :meth:`hawk.Graph.launch`) has when this
     returns."""
     for backend in backends.found().values():
-        for door in backend.open_doors():
-            through_door(door.sync)
+        for door in backend._open_doors():
+            _through_door(door.sync)
 
 
-def banded_pack(values):
-    """The 8-byte banded cells (a ``uint64`` array of the same shape) of the float64 ``values``."""
-    import numpy as np
+def _emulated_cell(door, who: str) -> np.dtype:
+    """The NumPy type of one emulated cell, the unsigned integer of the cell's bytes as the runtime states them; a cell no
+    NumPy integer holds is refused by name."""
+    cell_bytes, _partial_bytes = _through_door(door.emulated_layout)
+    try:
+        return np.dtype(f"u{cell_bytes}")
+    except TypeError:
+        raise HawkError(f"{who}: an emulated cell is {cell_bytes} bytes, which no NumPy integer type holds") from None
 
+
+def emulated_pack(values):
+    """The emulated cells (an array of the same shape, of the unsigned integer type of one cell) of the float64 ``values``;
+    a value outside the emulated precision's range is refused by name."""
     values = np.asarray(values, dtype=np.float64)
-    door = backends.host().runtime_door()
-    cells = through_door(door.banded_pack, values.tobytes())
-    return np.frombuffer(cells, dtype=np.uint64).reshape(values.shape).copy()
+    door = backends.host()._runtime_door()
+    cell = _emulated_cell(door, "hawk.emulated_pack")
+    cells = _through_door(door.emulated_pack, values.tobytes())
+    return np.frombuffer(cells, dtype=cell).reshape(values.shape).copy()
 
 
-def banded_unpack(cells):
-    """The float64 values (an array of the same shape) of the banded ``cells``, the inverse of :func:`banded_pack`."""
-    import numpy as np
-
-    cells = np.asarray(cells, dtype=np.uint64)
-    door = backends.host().runtime_door()
-    values = through_door(door.banded_unpack, cells.tobytes())
+def emulated_unpack(cells):
+    """The float64 values (an array of the same shape) of the emulated ``cells``, the inverse of :func:`emulated_pack`."""
+    door = backends.host()._runtime_door()
+    cells = np.asarray(cells, dtype=_emulated_cell(door, "hawk.emulated_unpack"))
+    values = _through_door(door.emulated_unpack, cells.tobytes())
     return np.frombuffer(values, dtype=np.float64).reshape(cells.shape).copy()

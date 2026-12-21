@@ -1,7 +1,7 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-"""``build_bundle(..., derivative=...)`` resolves the ``derivative`` sidecar
+"""``hawk.build(..., derivative=...)`` resolves the ``derivative`` sidecar
 block per kernel, not as one value shared across the whole bundle: a
 ``vjp``/``jvp`` call tags the resulting kernel with its own direction and
 primal at the point the transform computes them, so a bundle mixing a primal
@@ -18,7 +18,6 @@ from conftest import sidecar_of
 
 import hawk
 from hawk import Kernel
-from hawk.artifact import build_bundle
 from hawk.diff import jvp, vjp
 from hawk.errors import HawkError
 
@@ -49,7 +48,7 @@ def _built_unit(tmp_path, cache_dir, *, targets=("host",), **kw):
     this machine alone by default: the rows read the sidecar text and run the
     primal, which need no device."""
     vjp_kernel, jvp_kernel = _derivative_kernels()
-    return build_bundle([D.vec3_scale, vjp_kernel, jvp_kernel], tmp_path,
+    return hawk.build([D.vec3_scale, vjp_kernel, jvp_kernel], tmp_path,
                         targets=targets, cache_dir=cache_dir, **kw)
 
 
@@ -91,7 +90,7 @@ def test_an_explicit_primal_override_is_honoured_over_the_auto_detected_one(
     tag even when the mapping fires (the override supplies ``primal`` alone,
     never a substitute for either)."""
     vjp_kernel, jvp_kernel = _derivative_kernels()
-    bundle = build_bundle(
+    bundle = hawk.build(
         [D.vec3_scale, vjp_kernel, jvp_kernel], tmp_path, targets=("host",),
         cache_dir=cache_dir,
         derivative={"vec3_scale_vjp": "vec3_scale"},
@@ -107,7 +106,7 @@ def test_a_mapping_naming_an_unknown_kernel_is_refused(tmp_path, cache_dir):
     tagged."""
     vjp_kernel, _jvp_kernel = _derivative_kernels()
     with pytest.raises(HawkError, match="not_a_bundle_member"):
-        build_bundle(
+        hawk.build(
             [D.vec3_scale, vjp_kernel], tmp_path, targets=("host",),
             cache_dir=cache_dir,
             derivative={"not_a_bundle_member": "vec3_scale"},
@@ -124,7 +123,7 @@ def test_a_primal_name_outside_the_bundle_is_refused(tmp_path, cache_dir):
     fix did not turn that refusal into a guess."""
     vjp_kernel, _jvp_kernel = _derivative_kernels()
     with pytest.raises(HawkError, match="elsewhere_entirely"):
-        build_bundle(
+        hawk.build(
             [D.vec3_scale, vjp_kernel], tmp_path, targets=("host",),
             cache_dir=cache_dir,
             derivative={"vec3_scale_vjp": "elsewhere_entirely"},

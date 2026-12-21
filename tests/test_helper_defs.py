@@ -163,7 +163,7 @@ def _pairs(dtype):
         p = m.cmul(a, b)
         c = m.conj(a)
         n2 = m.abs2(a)
-        ph = m.arg(a)
+        ph = m.angle(a)
     return k
 
 
@@ -184,7 +184,7 @@ def test_the_pair_helpers_differentiate_against_central_differences():
     @hawk.kernel
     def k(a: hawk.Vector[2], b: hawk.Vector[2], y: hawk.Mutable[hawk.Scalar]):
         z = m.cmul(a, b)
-        y = m.arg(z) + m.abs2(m.conj(z))
+        y = m.angle(z) + m.abs2(m.conj(z))
 
     rng = np.random.default_rng(9)
     a, b = rng.normal(size=2) + 1.0, rng.normal(size=2) + 1.0

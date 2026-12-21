@@ -1,7 +1,7 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-"""A derivative's primal may publish in a different unit, named by that unit's key. ``build_bundle`` accepts a
+"""A derivative's primal may publish in a different unit, named by that unit's key. ``hawk.build`` accepts a
 ``primal_unit`` override (a ``(primal_name, primal_unit_key)`` pair, or the key tagged directly onto ``vjp``/``jvp``'s
 returned ``Derived``) so such a primal can still publish; the description's ``derivative`` block records the referenced
 unit's key, or ``None`` when the primal is in the same bundle.
@@ -17,7 +17,6 @@ from conftest import sidecar_of
 
 import hawk
 from hawk import Kernel
-from hawk.artifact import build_bundle
 from hawk.diff import vjp
 
 #: `table` is the only differentiable leaf of `gather` (`where` is an `Index`,
@@ -27,7 +26,7 @@ _WRT = ("table",)
 
 
 def _primal_bundle(tmp_path, cache_dir, *, targets=("host",)):
-    return build_bundle([D.gather], tmp_path / "primal", targets=targets,
+    return hawk.build([D.gather], tmp_path / "primal", targets=targets,
                         cache_dir=cache_dir)
 
 
@@ -45,7 +44,7 @@ def test_a_cross_unit_primal_reference_publishes_named_by_digest(tmp_path, cache
     the derivative's ``primal_unit`` names the primal's real digest."""
     primal_bundle = _primal_bundle(tmp_path, cache_dir)
     vjp_kernel = _vjp_kernel(primal_unit=primal_bundle.key)
-    vjp_bundle = build_bundle([vjp_kernel], tmp_path / "vjp", targets=("host",),
+    vjp_bundle = hawk.build([vjp_kernel], tmp_path / "vjp", targets=("host",),
                               cache_dir=cache_dir)
 
     primal_sc = sidecar_of(primal_bundle, "gather")
@@ -63,7 +62,7 @@ def test_a_cross_unit_primal_reference_publishes_named_by_digest(tmp_path, cache
 def test_a_wrong_primal_unit_digest_is_refused_by_the_consumer_naming_it(
     tmp_path, cache_dir
 ):
-    """``build_bundle`` cannot validate an EXTERNAL digest at publish time —
+    """``hawk.build`` cannot validate an EXTERNAL digest at publish time —
     the unit it names may not exist yet, or may have been published by a
     different process entirely — so a wrong digest still PUBLISHES; the
     refusal belongs to whoever actually tries to RESOLVE the reference. That
@@ -74,7 +73,7 @@ def test_a_wrong_primal_unit_digest_is_refused_by_the_consumer_naming_it(
     wrong_digest = "f" * len(primal_bundle.key)
     assert wrong_digest != primal_bundle.key
     vjp_kernel = _vjp_kernel(primal_unit=wrong_digest)
-    vjp_bundle = build_bundle([vjp_kernel], tmp_path / "vjp", targets=("host",),
+    vjp_bundle = hawk.build([vjp_kernel], tmp_path / "vjp", targets=("host",),
                               cache_dir=cache_dir)
     vjp_sc = sidecar_of(vjp_bundle, "gather_vjp")
     assert vjp_sc["derivative"]["primal_unit"] == wrong_digest
@@ -95,7 +94,7 @@ def test_both_units_load_and_the_consumer_resolves_the_reference(
     between the two units at load."""
     primal_bundle = _primal_bundle(tmp_path, cache_dir)
     vjp_kernel = _vjp_kernel(primal_unit=primal_bundle.key)
-    vjp_bundle = build_bundle([vjp_kernel], tmp_path / "vjp", targets=("host",),
+    vjp_bundle = hawk.build([vjp_kernel], tmp_path / "vjp", targets=("host",),
                               cache_dir=cache_dir)
 
     primal = hawk.load(primal_bundle.directory, "gather")

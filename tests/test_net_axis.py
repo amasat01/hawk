@@ -22,7 +22,6 @@ from conftest import _launch, _xp, sidecar_of
 
 import hawk
 from hawk import Kernel
-from hawk.artifact import build_bundle
 from hawk.diff import vjp
 from hawk._place import as_target
 
@@ -41,12 +40,12 @@ def bundles(tmp_path_factory, cache_dir):
     for s, contract in ((40, "compensated"), (40, "ordered"), (48, "ordered"), (48, "compensated"),
                       (64, "compensated")):
         loss = N.net_loss_for(s, contract)
-        home = build_bundle([loss], root / loss.name, targets=("cuda", "host"),
+        home = hawk.build([loss], root / loss.name, targets=("cuda", "host"),
                             cache_dir=cache_dir, options={"host.profile": "native"})
         out[loss.name] = home
         if s != 48 or contract == "ordered":
             grad = Kernel(f"net_grad_{s}_{contract}", vjp(loss, wrt=("W",), primal_unit=home.key))
-            out[grad.name] = build_bundle([grad], root / grad.name, targets=("cuda", "host"),
+            out[grad.name] = hawk.build([grad], root / grad.name, targets=("cuda", "host"),
                                           cache_dir=cache_dir, options={"host.profile": "native"})
     return out
 
@@ -265,7 +264,7 @@ def test_stage_kernels_of_a_derivative_inherit_the_primal_its_parent_names(bundl
     loss = N.net_loss_for(40, "ordered")
     grad = Kernel("net_grad_inherit", vjp(loss, wrt=("W",)))
     home = bundles[loss.name]
-    built = build_bundle([grad], tmp_path / "g", targets=("host",), cache_dir=cache_dir,
+    built = hawk.build([grad], tmp_path / "g", targets=("host",), cache_dir=cache_dir,
                          options={"host.profile": "native"}, derivative={grad.name: (loss.name, home.key)})
     stages = as_target(sidecar_of(built, grad.name), "host")["stages"]
     assert len(stages) == 2

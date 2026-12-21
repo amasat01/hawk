@@ -99,9 +99,8 @@ def test_vjp_scatter_adds_nothing_from_a_terminated_sample():
 def _diagnostic_bundle(tmp_path, cache_dir, *, targets):
     vjp_kernel = Kernel("diagnostic_vjp", vjp(D.diagnostic, wrt=("x",)))
     jvp_kernel = Kernel("diagnostic_jvp", jvp(D.diagnostic, wrt=("x",)))
-    from hawk.artifact import build_bundle
 
-    return build_bundle([D.diagnostic, vjp_kernel, jvp_kernel], tmp_path,
+    return hawk.build([D.diagnostic, vjp_kernel, jvp_kernel], tmp_path,
                         targets=targets, cache_dir=cache_dir)
 
 
@@ -177,9 +176,8 @@ def _finishing(x: Scalar, terminated: Terminated, y: Mutable[Scalar]):
 
 
 def _finishing_bundle(tmp_path, cache_dir, targets):
-    from hawk.artifact import build_bundle
 
-    return build_bundle(
+    return hawk.build(
         [_finishing,
          Kernel("finishing_vjp", vjp(_finishing, wrt=("x",))),
          Kernel("finishing_jvp", jvp(_finishing, wrt=("x",)))],

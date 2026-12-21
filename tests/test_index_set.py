@@ -19,10 +19,9 @@ import numpy as np
 import pytest
 
 import hawk
+from hawk.build_settings import BuildSettings
 import hawk.math as m
 from hawk import Grid, Index, Mutable, Scalar, Table
-from hawk import runtime as rt
-from hawk.artifact import build_bundle
 from hawk.ext import DEFAULT_KIND, IndexSet, Kind
 from hawk.errors import HawkError
 from conftest import refuse_device_row, sidecar_of
@@ -73,7 +72,7 @@ def test_emit_source_is_the_text_build_publishes_with_the_exports_block_and_the_
     # they are given the same ones
     asked = {"host.profile": "native"}
     emitted = hawk.artifact.emit_source(k, options=asked)
-    built = hawk.artifact.build(
+    built = hawk.artifact.build_one(
         k, tmp_path, targets=("cuda", "host"), cache_dir=cache_dir, options=asked
     )
     assert emitted.sources["cuda"].text == (tmp_path / f"{k.name}.cu").read_text()
@@ -116,7 +115,7 @@ def test_describe_and_build_state_the_same_address_bytes(
 ):
     k = hawk.kernel(_square, kind=kind)
     described = hawk.artifact.describe([k], targets=("host",))[k.name]
-    built = hawk.artifact.build(
+    built = hawk.artifact.build_one(
         k, tmp_path, targets=("host",), cache_dir=cache_dir
     ).description
     assert described["address_bytes"] == built["address_bytes"] == bytes_
@@ -197,10 +196,10 @@ def bundles(request, tmp_path_factory, cache_dir):
         # a bundle has one execution axis: the keyed pair kernel builds apart
         for group in (("plain", "flat", "grid2"), ("pair",)):
             ks = [_named(BODIES[name], tag) for name in group]
-            bundle = build_bundle(
+            bundle = hawk.build(
                 ks,
                 tmp_path_factory.mktemp(tag),
-                mode=request.param,
+                precision=request.param,
                 targets=("cuda", "host"),
                 cache_dir=cache_dir,
                 options={"host.profile": "native"},
@@ -215,14 +214,14 @@ def bounded(tmp_path_factory, cache_dir):
     out = {}
     for tag, bounds in (("set", None), ("bounded", (128, 4))):
         k = SET(_plain)
-        bundle = build_bundle(
+        bundle = hawk.build(
             [k],
             tmp_path_factory.mktemp(tag),
-            mode="float64",
+            precision="float64",
             targets=("cuda", "host"),
             cache_dir=cache_dir,
             options={"host.profile": "native"},
-            launch_bounds=bounds,
+            settings=BuildSettings(launch_bounds=bounds),
         )
         out[tag, "plain"] = (bundle, k)
     return "float64", out
@@ -248,12 +247,12 @@ def test_launch_bounds_refuse_a_block_the_compiler_would(bad, tmp_path, cache_di
     """The device library's card bounds the block; a host-only build never reaches it (its library takes no launch bounds)."""
     refuse_device_row()
     with pytest.raises(HawkError, match="launch_bounds"):
-        build_bundle(
+        hawk.build(
             [SET(_plain)],
             tmp_path,
             targets=("cuda",),
             cache_dir=cache_dir,
-            launch_bounds=bad,
+            settings=BuildSettings(launch_bounds=bad),
         )
 
 
@@ -287,7 +286,7 @@ def _outputs(name, mode):
 
 def _host(entry):
     bundle, k = entry
-    return rt.load(bundle.directory, k.name, sidecar_of(bundle, k.name))
+    return hawk.load(bundle.directory, k.name, sidecar_of(bundle, k.name))
 
 
 def _run_host(bundles, tag, name, live=None):
@@ -298,7 +297,7 @@ def _run_host(bundles, tag, name, live=None):
         extent = dict(
             extent, active_map=live, active_count=np.array([len(live)], np.uint32)
         )
-    rt.run(
+    hawk.run(
         _host(built[tag, name]),
         **ins,
         **outs,
@@ -399,7 +398,7 @@ def test_sample_position_is_the_map_slot_under_a_set_and_the_lane_id_without_one
     assert "static_cast<std::int32_t>(hawk_t)" in src["cuda"].text
     assert "static_cast<std::int32_t>(hawk_t)" in src["host"].text
     assert "hawk_t" not in _sources(plain, DEFAULT_KIND, name="compact")["host"].text
-    bundle = build_bundle(
+    bundle = hawk.build(
         [mapped],
         tmp_path,
         targets=("host",),
@@ -409,8 +408,8 @@ def test_sample_position_is_the_map_slot_under_a_set_and_the_lane_id_without_one
     x = np.linspace(1.0, 2.0, N)
     slot = np.full(N, -1, np.int32)
     out = np.zeros(N)
-    rt.run(
-        rt.load(bundle.directory, "_compact", sidecar_of(bundle, "_compact")),
+    hawk.run(
+        hawk.load(bundle.directory, "_compact", sidecar_of(bundle, "_compact")),
         x=x,
         out=out,
         slot=slot,
@@ -430,7 +429,7 @@ def _pack(x: Scalar, packed: Mutable["slot"]):
 
 @pytest.fixture(scope="module")
 def pack_bundle(tmp_path_factory, cache_dir):
-    return build_bundle(
+    return hawk.build(
         [SET(_pack)],
         tmp_path_factory.mktemp("pack"),
         targets=("cuda", "host"),
@@ -442,8 +441,8 @@ def pack_bundle(tmp_path_factory, cache_dir):
 def test_a_compacted_output_is_written_in_launch_order_on_the_host(pack_bundle):
     x = np.linspace(1.0, 2.0, N)
     packed = np.zeros(len(MAP) + 3)
-    rt.run(
-        rt.load(pack_bundle.directory, "_pack", sidecar_of(pack_bundle, "_pack")),
+    hawk.run(
+        hawk.load(pack_bundle.directory, "_pack", sidecar_of(pack_bundle, "_pack")),
         x=x,
         packed=packed,
         n_samples=N,
@@ -490,7 +489,7 @@ def wide_bundles(tmp_path_factory, cache_dir):
     for bits in (32, 64):
         kind = Kind("wide", samples=IndexSet(width=bits))
         # a run over more than 2**31 lanes states the 64-bit index its map words need
-        out[bits] = build_bundle(
+        out[bits] = hawk.build(
             [kind(index_width=bits)(_wide)],
             tmp_path_factory.mktemp(f"w{bits}"),
             targets=("host",),
@@ -517,8 +516,8 @@ def test_a_four_entry_map_over_2_pow_31_lanes_runs_on_the_64_bit_unit(wide_bundl
     lanes = np.array([3, 2**31 + 1, 2**31 - 1, WIDE - 1], dtype=np.int64)
     x = np.linspace(0.5, 1.5, 70000)
     rs = np.zeros(70000)
-    rt.run(
-        rt.load(bundle.directory, "_wide", sidecar_of(bundle, "_wide")),
+    hawk.run(
+        hawk.load(bundle.directory, "_wide", sidecar_of(bundle, "_wide")),
         x=x,
         rs=rs,
         pair=WIDE,
@@ -540,7 +539,7 @@ def test_the_width_follows_the_extent_and_refuses_by_name():
     with pytest.raises(HawkError, match="cast the map to int32"):
         index_width(10, map_bits=64)
     with pytest.raises(HawkError, match="float32 kernel cannot hold"):
-        index_width(2**31, scalar_type="float32")
+        index_width(2**31, precision="float32")
     with pytest.raises(HawkError, match="width=32.*cannot address"):
         index_width(2**31, forced=32)
     with pytest.raises(HawkError, match="'auto', 32 or 64"):
@@ -549,20 +548,20 @@ def test_the_width_follows_the_extent_and_refuses_by_name():
 
 @pytest.fixture(scope="module")
 def checked(tmp_path_factory, cache_dir):
-    bundle = build_bundle(
+    bundle = hawk.build(
         [SET(_square)],
         tmp_path_factory.mktemp("checked"),
         targets=("host",),
         cache_dir=cache_dir,
         options={"host.profile": "native"},
     )
-    return rt.load(bundle.directory, "_square", sidecar_of(bundle, "_square"))
+    return hawk.load(bundle.directory, "_square", sidecar_of(bundle, "_square"))
 
 
 def _bind(kernel, lanes, count=None, dtype=np.int32):
     x, y = np.ones(N), np.zeros(N)
     lanes = np.asarray(lanes, dtype=dtype)
-    rt.run(
+    hawk.run(
         kernel,
         x=x,
         y=y,
@@ -620,7 +619,7 @@ def derived(tmp_path_factory, cache_dir):
     primal = SET(_pair)
     tangent = Kernel("pair_jvp", jvp(primal, wrt=("x",)), {}, kind=SET)
     adjoint = Kernel("pair_vjp", vjp(primal, wrt=("x",)), {}, kind=SET)
-    bundle = build_bundle(
+    bundle = hawk.build(
         [primal, tangent, adjoint],
         tmp_path_factory.mktemp("derived"),
         targets=("host",),
@@ -629,7 +628,7 @@ def derived(tmp_path_factory, cache_dir):
         derivative={"pair_jvp": "_pair", "pair_vjp": "_pair"},
     )
     return {
-        k: rt.load(bundle.directory, k, sidecar_of(bundle, k))
+        k: hawk.load(bundle.directory, k, sidecar_of(bundle, k))
         for k in ("_pair", "pair_jvp", "pair_vjp")
     }
 
@@ -641,7 +640,7 @@ def _live():
 
 def _primal(derived, x):
     d, rs = np.zeros(NPAIR), np.zeros(PAIRS)
-    rt.run(derived["_pair"], x=x, d=d, rs=rs, pair=NPAIR, **_live())
+    hawk.run(derived["_pair"], x=x, d=d, rs=rs, pair=NPAIR, **_live())
     return d, rs
 
 
@@ -649,7 +648,7 @@ def test_the_tangent_of_a_keyed_sum_under_a_set_matches_central_differences(deri
     x = np.linspace(0.5, 1.5, PAIRS)
     v = np.random.default_rng(3).normal(size=PAIRS)
     dot_d, dot_rs = np.zeros(NPAIR), np.zeros(PAIRS)
-    rt.run(
+    hawk.run(
         derived["pair_jvp"],
         x=x,
         dot_x=v,
@@ -670,7 +669,7 @@ def test_the_adjoint_of_a_keyed_sum_under_a_set_matches_central_differences(deri
     rng = np.random.default_rng(4)
     u_d, u_rs = rng.normal(size=NPAIR), rng.normal(size=PAIRS)
     bar_x = np.zeros(PAIRS)
-    rt.run(
+    hawk.run(
         derived["pair_vjp"],
         x=x,
         bar_d=u_d,
@@ -771,10 +770,10 @@ def pattern_bundles(request, tmp_path_factory, cache_dir):
     ks = [hawk.kernel(fn) for fn in PATTERNS.values()]
     out = {}
     for name, k in zip(PATTERNS, ks):
-        b = build_bundle(
+        b = hawk.build(
             [k],
             tmp_path_factory.mktemp(name),
-            mode=request.param,
+            precision=request.param,
             targets=("cuda", "host"),
             cache_dir=cache_dir,
             options={"host.profile": "native"},
@@ -789,8 +788,8 @@ def test_the_design_pattern_matches_numpy_on_the_host(pattern_bundles, name):
     bundle, k = built[name]
     n, ins, outs = _pattern_inputs(name, mode)
     outs = outs(0)
-    rt.run(
-        rt.load(bundle.directory, k.name, sidecar_of(bundle, k.name)),
+    hawk.run(
+        hawk.load(bundle.directory, k.name, sidecar_of(bundle, k.name)),
         **ins,
         **outs,
         n_samples=n,
@@ -833,7 +832,7 @@ def test_sample_position_in_a_segmented_unit_is_refused(tmp_path, cache_dir):
         slot = hawk.sample_position()
 
     with pytest.raises(HawkError, match="launch slot.*segmented"):
-        build_bundle([seg], tmp_path, targets=("host",), cache_dir=cache_dir)
+        hawk.build([seg], tmp_path, targets=("host",), cache_dir=cache_dir)
 
 
 def test_the_targets_a_description_states_do_not_depend_on_the_order_they_were_asked():

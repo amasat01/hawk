@@ -39,7 +39,7 @@ def _sidecar(
         kernel,
         targets=targets,
         options=W.arch_options(arch),
-        mode=mode,
+        precision=mode,
         settings=settings,
         **kind,
     ).description
@@ -69,7 +69,11 @@ def test_each_library_places_for_its_own_text_so_the_host_places_nothing_for_a_r
     entry = W.CORPUS[name]
     kind = {} if getattr(entry, "kind", None) is None else {"kind": entry.kind}
     built = emit_source(
-        entry.kernel, targets=BOTH, options=W.arch_options(ARCH), mode="float64", **kind
+        entry.kernel,
+        targets=BOTH,
+        options=W.arch_options(ARCH),
+        precision="float64",
+        **kind,
     )
     side = built.description
     side = side if isinstance(side, dict) else json.loads(side)

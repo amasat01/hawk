@@ -33,7 +33,7 @@ def _edge(feat, th, l, b):
 @hawk.kernel
 def kg_fwd(lane: Index, feat: Table[Scalar], th: Table[Scalar], y: Mutable[Scalar]):
     j, s = m.split_index(BATCH)
-    acc = 0.0 * m.real(lane)
+    acc = 0.0 * m.floating(lane)
     for e in range(N_IN):
         l = e * BATCH + s
         b = (j * N_IN + e) * S_ROW

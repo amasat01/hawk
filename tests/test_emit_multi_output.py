@@ -16,8 +16,7 @@ import linecache
 import numpy as np
 from conftest import sidecar_of
 
-from hawk import runtime as rt
-from hawk.artifact import build_bundle
+import hawk
 
 
 def _source(text: str, tag: str):
@@ -48,11 +47,11 @@ def three_outputs():
 
 def test_early_stores_keep_the_values(tmp_path, cache_dir):
     kernel = three_outputs()
-    bundle = build_bundle([kernel], tmp_path / "k", targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"})
-    art = rt.load(bundle.directory, kernel.name, sidecar_of(bundle, kernel.name))
+    bundle = hawk.build([kernel], tmp_path / "k", targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"})
+    art = hawk.load(bundle.directory, kernel.name, sidecar_of(bundle, kernel.name))
     x = np.linspace(-2.0, 2.0, 33)
     a, b, c = (np.zeros_like(x) for _ in range(3))
-    rt.run(art, x=x, a=a, b=b, c=c)
+    hawk.run(art, x=x, a=a, b=b, c=c)
     np.testing.assert_allclose(a, np.sin(x), rtol=4e-16, atol=1e-300)
     np.testing.assert_allclose(b, np.exp(a), rtol=4e-16)
     np.testing.assert_allclose(c, np.cos(b), rtol=4e-16, atol=1e-300)

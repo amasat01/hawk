@@ -22,7 +22,7 @@ SAMPLES = 24
 def indexBesideReal(x: Scalar, y: Mutable[Scalar]):
     total = 0.0
     for n in range(5):
-        total = total + (n * x - m.real(n) + (x + n) * 0.5) * m.pow(x, n)
+        total = total + (n * x - m.floating(n) + (x + n) * 0.5) * m.pow(x, n)
     y = total
 
 

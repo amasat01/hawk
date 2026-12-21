@@ -72,9 +72,8 @@ from _autodiff_kernels import (
 from _eval import evaluate
 from conftest import sidecar_of
 
+import hawk
 from hawk import HawkError, Kernel
-from hawk import runtime as rt
-from hawk.artifact import build_bundle
 from hawk.diff import jvp, step_jvp, step_vjp, vjp
 
 N = 12
@@ -434,16 +433,16 @@ class Rig:
             targets=("host",),
             cache_dir=self.cache_dir,
             options={"host.profile": "native"},
-            mode=mode,
+            precision=mode,
         )
-        home = build_bundle([case.P], self.root / f"{key}_{mode}" / "p", **kw)
+        home = hawk.build([case.P], self.root / f"{key}_{mode}" / "p", **kw)
         arts = {
-            "p": rt.load(home.directory, case.P.name, sidecar_of(home, case.P.name))
+            "p": hawk.load(home.directory, case.P.name, sidecar_of(home, case.P.name))
         }
         for tag, make in (("jvp", jvp), ("vjp", vjp)):
             d = _derived(case, make, primal_unit=home.key)
-            b = build_bundle([d], self.root / f"{key}_{mode}" / tag, **kw)
-            arts[tag] = rt.load(b.directory, d.name, sidecar_of(b, d.name))
+            b = hawk.build([d], self.root / f"{key}_{mode}" / tag, **kw)
+            arts[tag] = hawk.load(b.directory, d.name, sidecar_of(b, d.name))
 
         def cast(a):
             return (
@@ -465,7 +464,7 @@ class Rig:
                     and base in shapes
                 ):
                     outs[name] = np.zeros(shapes[base], dt)
-            rt.run(
+            hawk.run(
                 art,
                 **{k: cast(v) for k, v in planes.items()},
                 **outs,
@@ -799,16 +798,14 @@ def test_direct_door_vjp_of_a_runtime_axis_table_returns_the_whole_gradient():
 def test_a_gradient_plane_smaller_than_its_lookup_plane_is_refused_before_launch(
     tmp_path, cache_dir
 ):
-    from hawk import runtime as rt
-    from hawk.artifact import build_bundle
 
     kw = dict(
         targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"}
     )
-    home = build_bundle([node_gather], tmp_path / "p", **kw)
+    home = hawk.build([node_gather], tmp_path / "p", **kw)
     derived = Kernel("ng_vjp", vjp(node_gather, wrt=("x", "w"), primal_unit=home.key))
-    bundle = build_bundle([derived], tmp_path / "d", **kw)
-    run = rt.load(
+    bundle = hawk.build([derived], tmp_path / "d", **kw)
+    run = hawk.load(
         bundle.directory, "ng_vjp", next(a.description for a in bundle.artifacts)
     )
     assert run.sidecar["adjoint_like"] == {"bar_w": "w"}
@@ -820,20 +817,19 @@ def test_a_gradient_plane_smaller_than_its_lookup_plane_is_refused_before_launch
         e=6,
     )
     with pytest.raises(HawkError, match="gradient of the lookup plane 'w'"):
-        rt.run(run, bar_w=np.zeros(6), **args)
-    rt.run(run, bar_w=np.zeros((6, 3)), **args)
+        hawk.run(run, bar_w=np.zeros(6), **args)
+    hawk.run(run, bar_w=np.zeros((6, 3)), **args)
 
 
 def test_the_jvp_of_a_compensated_scatter_owns_its_companion(tmp_path, cache_dir):
-    from hawk.artifact import build_bundle
 
     kw = dict(
         targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"}
     )
-    home = build_bundle([keyed_sum_c], tmp_path / "p", **kw)
+    home = hawk.build([keyed_sum_c], tmp_path / "p", **kw)
     derived = Kernel("kc_jvp", jvp(keyed_sum_c, wrt=("x",), primal_unit=home.key))
     assert derived.walk.companions == {"dot_tb_c": "dot_tb"}
-    bundle = build_bundle([derived], tmp_path / "d", **kw)
+    bundle = hawk.build([derived], tmp_path / "d", **kw)
     assert next(a.description for a in bundle.artifacts)["companions"] == {
         "dot_tb_c": "dot_tb"
     }

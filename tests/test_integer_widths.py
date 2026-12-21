@@ -19,8 +19,6 @@ from conftest import sidecar_of
 import hawk
 from hawk import HawkError, Index, Mutable, Scalar, Table, _integers, _ir
 from hawk import math as m
-from hawk import runtime as rt
-from hawk.artifact import build_bundle
 from hawk.embedded import export
 from hawk.trace.value import literal_int
 
@@ -39,21 +37,21 @@ def index_ops(
     div: Mutable[Scalar],
     mod: Mutable[Scalar],
 ):
-    mul = m.real(a * b)
-    shl = m.real(a << b)
-    shr = m.real(a >> b)
-    div = m.real(a // b)
-    mod = m.real(a % b)
+    mul = m.floating(a * b)
+    shl = m.floating(a << b)
+    shr = m.floating(a >> b)
+    div = m.floating(a // b)
+    mod = m.floating(a % b)
 
 
 @hawk.kernel
 def wide_literal(idx: Index, y: Mutable[Scalar]):
-    y = m.real(idx * 3_000_000_000 // 3_000_000_000)
+    y = m.floating(idx * 3_000_000_000 // 3_000_000_000)
 
 
 @hawk.kernel
 def run_total(total: Mutable[Scalar]):
-    total = hawk.sum(m.real(m.sample_index()))
+    total = hawk.sum(m.floating(m.sample_index()))
 
 
 @hawk.kernel
@@ -80,15 +78,15 @@ def _reference(a, b) -> dict:
 
 
 def _loaded(kernel, tmp_path, cache_dir):
-    bundle = build_bundle(
+    bundle = hawk.build(
         [kernel], tmp_path / kernel.name, targets=("host",), cache_dir=cache_dir
     )
-    return rt.load(bundle.directory, kernel.name, sidecar_of(bundle, kernel.name))
+    return hawk.load(bundle.directory, kernel.name, sidecar_of(bundle, kernel.name))
 
 
 def _on_host(tmp_path, cache_dir, a, b) -> dict:
     out = {name: np.zeros(a.size) for name in OUTPUTS}
-    rt.run(_loaded(index_ops, tmp_path, cache_dir), a=a, b=b, **out, n_samples=a.size)
+    hawk.run(_loaded(index_ops, tmp_path, cache_dir), a=a, b=b, **out, n_samples=a.size)
     return out
 
 
@@ -177,14 +175,14 @@ def test_a_literal_past_2_31_makes_the_expression_64_bit(tmp_path, cache_dir):
     assert _ops_dtypes(wide_literal) == {"mul": "i64", "floordiv": "i64"}
     idx = np.array([1, 7, 2**31 - 1, -(2**31), 5], np.int32)
     y = np.zeros(idx.size)
-    rt.run(_loaded(wide_literal, tmp_path, cache_dir), idx=idx, y=y, n_samples=idx.size)
+    hawk.run(_loaded(wide_literal, tmp_path, cache_dir), idx=idx, y=y, n_samples=idx.size)
     np.testing.assert_array_equal(y, idx.astype(np.float64))
 
 
 def test_a_literal_inside_the_32_bit_range_keeps_the_expression_32_bit():
     @hawk.kernel
     def narrow(idx: Index, y: Mutable[Scalar]):
-        y = m.real(idx * 3 // 2)
+        y = m.floating(idx * 3 // 2)
 
     assert _ops_dtypes(narrow) == {"mul": "i32", "floordiv": "i32"}
 
@@ -192,7 +190,7 @@ def test_a_literal_inside_the_32_bit_range_keeps_the_expression_32_bit():
 def test_a_kernel_stating_index_width_64_has_a_64_bit_sample_index_and_literals():
     @hawk.kernel(index_width=64)
     def wide(idx: Index, y: Mutable[Scalar]):
-        y = m.real(m.sample_index() * 3 + idx * 2)
+        y = m.floating(m.sample_index() * 3 + idx * 2)
 
     nodes = _ir.walk_order(wide.walk)
     assert {_ir.type_of(n).dtype for n in nodes if n.cls == "SampleIndex"} == {"i64"}
@@ -203,7 +201,7 @@ def test_a_kernel_stating_index_width_64_has_a_64_bit_sample_index_and_literals(
 def test_n_samples_has_the_dtype_of_the_sample_index(width, dtype):
     @hawk.kernel(index_width=width)
     def mean_share(x: Scalar, y: Mutable[Scalar]):
-        y = x * m.real(m.sample_index()) / m.real(m.n_samples())
+        y = x * m.floating(m.sample_index()) / m.floating(m.n_samples())
 
     nodes = _ir.walk_order(mean_share.walk)
     counts = {
@@ -222,7 +220,7 @@ def test_pair_index_gives_both_members_in_the_dtype_of_the_sample_index(width, d
     def pair_gap(x: Scalar, y: Mutable[Scalar]):
         i, j = m.pair_index()
         members["i"], members["j"] = i, j
-        y = x * m.real(j - i)
+        y = x * m.floating(j - i)
 
     assert {name: _ir.type_of(v.node).dtype for name, v in members.items()} == {
         "i": dtype,
@@ -259,7 +257,7 @@ def test_a_run_past_2_31_minus_1_samples_of_a_32_bit_kernel_is_refused_by_name(
         match=r"kernel 'run_total': a run of 2147483648 samples is more than its sample index "
         r"holds \(2147483647\); .*@hawk.kernel\(index_width=64\)",
     ):
-        rt.run(loaded, total=np.zeros(1), n_samples=2**31)
+        hawk.run(loaded, total=np.zeros(1), n_samples=2**31)
 
 
 def test_an_int32_column_binds_an_index_plane_without_a_copy(tmp_path, cache_dir):
@@ -291,7 +289,7 @@ def test_index_wrap_shift_and_division_give_the_plane_rule_s_results_on_the_devi
     import cupy as cp
 
     a, b = _pairs()
-    bundle = build_bundle(
+    bundle = hawk.build(
         [index_ops], tmp_path / "device", targets=("cuda",), cache_dir=cache_dir
     )
     planes = {

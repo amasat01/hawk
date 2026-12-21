@@ -22,7 +22,7 @@ import pytest
 import hawk
 from hawk import Grid, Mutable, Scalar
 from hawk import math as m
-from hawk.artifact import build_bundle, emit_source
+from hawk.artifact import emit_source
 
 RNG = np.random.default_rng(20261126)
 SIZES = (1, 2, 3, 7, 8, 64, 100)
@@ -229,7 +229,7 @@ KERNELS = (
 @pytest.fixture(scope="module")
 def bundle(tmp_path_factory, cache_dir):
     """Every kernel above built for the host in 64-bit floats, once."""
-    return build_bundle(
+    return hawk.build(
         KERNELS,
         tmp_path_factory.mktemp("group_reduce"),
         targets=("host",),
@@ -241,7 +241,7 @@ def bundle(tmp_path_factory, cache_dir):
 @pytest.fixture(scope="module")
 def big_bundle(tmp_path_factory, cache_dir):
     """The tree sums over groups larger than the slots of the in-leaf tree, built apart."""
-    return build_bundle(
+    return hawk.build(
         [_sum_kernel(n, "tree") for n in BIG],
         tmp_path_factory.mktemp("group_reduce_big"),
         targets=("host",),
@@ -253,10 +253,10 @@ def big_bundle(tmp_path_factory, cache_dir):
 @pytest.fixture(scope="module")
 def bundle32(tmp_path_factory, cache_dir):
     """The sums built for the host in 32-bit floats."""
-    return build_bundle(
+    return hawk.build(
         [_sum_kernel(n, order) for n in SIZES for order in ("tree", "lane")],
         tmp_path_factory.mktemp("group_reduce32"),
-        mode="float32",
+        precision="float32",
         targets=("host",),
         cache_dir=cache_dir,
         options={"host.profile": "native"},

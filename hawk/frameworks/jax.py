@@ -45,7 +45,7 @@ naming each plane copied up); a plane of another dtype is refused by name. Witho
 
 Placement: hawk chooses no device. A lowering names a recipe, and the recipe has one
 member for every device JAX lists for the lowering's platform, each a plan of its own on
-that device's door over the sample count of the lowering, all prepared at the first
+that device's runtime over the sample count of the lowering, all prepared at the first
 lowering. A call runs on the member of the device XLA runs it on, so one jitted function
 runs on whichever device its arrays are on. JAX's rule tables keep every primitive, so a
 recipe lives until the process exits, where its members are freed before their plans.
@@ -344,7 +344,7 @@ _LIVE: dict = {}
 
 
 def _free_all() -> None:
-    """Free every member of every recipe, then the plans they run: the door refuses the other order."""
+    """Free every member of every recipe, then the plans they run: the runtime refuses the other order."""
     members = list(reversed(_LIVE.items()))
     for (key, _), (door, _) in members:
         door.launch_recipe_free(key)
@@ -397,7 +397,7 @@ def _bind_placeholders(plan, device: tuple, spec: dict):
             spec["n"] // spec["cells"],
         )
         planes[spec["cell_plane"]] = maker.copy_of(index)
-    if plan.kernel.active_set or plan.kernel.lane_set:
+    if plan.kernel.active_set or plan.kernel.index_set:
         # every sample live, in order: the map and count the plan owns for this shape
         every = ActiveSet(mask=np.zeros(spec["n"], dtype=bool)).planes(plan)
         planes |= {name: maker.copy_of(array) for name, array in every.items()}
@@ -412,7 +412,7 @@ def _register(spec: dict, bound, place: tuple) -> None:
             bound.close()
             return
         try:
-            bound.door.launch_recipe(
+            bound._door.launch_recipe(
                 bound.handle,
                 spec["operands"],
                 spec["results"],
@@ -423,7 +423,7 @@ def _register(spec: dict, bound, place: tuple) -> None:
         except BaseException:
             bound.close()
             raise
-        _LIVE[spec["key"], place] = (bound.door, bound)
+        _LIVE[spec["key"], place] = (bound._door, bound)
         _free_at_exit()
 
 
@@ -451,7 +451,7 @@ class _Recipes:
         self._numbers: dict = {}
 
     def number(self, level, platform, mode, n, cells) -> tuple:
-        """``(door, recipe key, convention)`` of ``level`` lowered for ``platform`` for ``n`` samples; the door is one
+        """``(door, recipe key, convention)`` of ``level`` lowered for ``platform`` for ``n`` samples; the runtime is one
         member's, for the platform's handler."""
         key = (platform, mode, n, cells)
         with LOCK:
@@ -507,12 +507,12 @@ class _Recipes:
             partial = manifest.with_suffix(f".{os.getpid()}.tmp")
             partial.write_text(json.dumps(spec))
             partial.replace(manifest)
-        return members[0][1].door, spec["key"], convention
+        return members[0][1]._door, spec["key"], convention
 
 
 def _register_handler(door) -> None:
     """Register the launch handler with JAX for the platform of ``door``'s memory: the handler of a device platform when the
-    door's context states a device memory type, else the host platform's. Registering it again is harmless: the name and
+    runtime's context states a device memory type, else the host platform's. Registering it again is harmless: the name and
     the capsule are the same."""
     info = door.ctx_info()
     on_device = not _place.host_type(info["device_type"])
@@ -540,7 +540,7 @@ def preload(cache_dir) -> list:
                 plan = hawk.plan(hawk.load(path.parent, spec["kernel"]), structure)
                 bound = _bind_placeholders(plan, place, spec)
                 # a process that never traced the function has not registered the handler either
-                _register_handler(bound.door)
+                _register_handler(bound._door)
                 _register(spec, bound, place)
             keys.append(spec["key"])
     return keys

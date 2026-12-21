@@ -17,8 +17,6 @@ from conftest import sidecar_of
 
 import hawk
 from hawk import HawkError, Index, Mutable, Scalar, Sorted
-from hawk import runtime as rt
-from hawk.artifact import build_bundle
 from hawk import _ir
 from hawk.trace.decl import Plane
 
@@ -40,9 +38,9 @@ def loaded(tmp_path_factory, cache_dir):
     root = tmp_path_factory.mktemp("hawk_sorted")
     out = {}
     for k in (by_segment, by_index):
-        bundle = build_bundle([k], pathlib.Path(root) / k.name, targets=("host",),
+        bundle = hawk.build([k], pathlib.Path(root) / k.name, targets=("host",),
                               cache_dir=cache_dir, options={"host.profile": "native"})
-        out[k.name] = rt.load(bundle.directory, k.name, sidecar_of(bundle, k.name))
+        out[k.name] = hawk.load(bundle.directory, k.name, sidecar_of(bundle, k.name))
     return out
 
 
@@ -88,7 +86,7 @@ def test_the_sidecar_names_the_sorted_inputs_only_when_declared(loaded):
 def test_a_sorted_plane_binds_and_sums(loaded):
     x, seg, want = _data()
     acc = np.zeros(SEGMENTS)
-    rt.run(loaded["by_segment"], x=x, seg=seg, acc=acc)
+    hawk.run(loaded["by_segment"], x=x, seg=seg, acc=acc)
     np.testing.assert_allclose(acc, want)
 
 
@@ -96,40 +94,40 @@ def test_the_check_is_off_unless_asked(loaded, monkeypatch):
     monkeypatch.delenv("HAWK_CHECK_SORTED", raising=False)
     x, seg, _ = _data()
     seg[7], seg[8] = seg[8] + 1, seg[7]               # break the order
-    rt.run(loaded["by_segment"], x=x, seg=seg, acc=np.zeros(SEGMENTS))
+    hawk.run(loaded["by_segment"], x=x, seg=seg, acc=np.zeros(SEGMENTS))
 
 
 def test_the_check_refuses_the_first_offending_position(loaded, monkeypatch):
     monkeypatch.setenv("HAWK_CHECK_SORTED", "1")
     x, seg, want = _data()
     acc = np.zeros(SEGMENTS)
-    rt.run(loaded["by_segment"], x=x, seg=seg, acc=acc)         # sorted: passes
+    hawk.run(loaded["by_segment"], x=x, seg=seg, acc=acc)         # sorted: passes
     np.testing.assert_allclose(acc, want)
     seg[11], seg[30] = 4, 0                           # two breaks: the first is named
     assert seg[12] < 4
     with pytest.raises(HawkError, match=rf"'seg' is declared Sorted\[Index\] but position 12 "
                                         rf"\({seg[12]}\) is below position 11 \(4\)"):
-        rt.run(loaded["by_segment"], x=x, seg=seg, acc=np.zeros(SEGMENTS))
+        hawk.run(loaded["by_segment"], x=x, seg=seg, acc=np.zeros(SEGMENTS))
 
 
 def test_the_check_only_reads_the_launched_lanes(loaded, monkeypatch):
     monkeypatch.setenv("HAWK_CHECK_SORTED", "1")
     x, seg, _ = _data()
     seg[35] = 0                                       # past the 20 lanes launched, so outside the slices passed
-    rt.run(loaded["by_segment"], x=x[:20], seg=seg[:20], acc=np.zeros(SEGMENTS), n_samples=20)
+    hawk.run(loaded["by_segment"], x=x[:20], seg=seg[:20], acc=np.zeros(SEGMENTS), n_samples=20)
 
 
 def test_an_unsorted_index_is_never_checked(loaded, monkeypatch):
     monkeypatch.setenv("HAWK_CHECK_SORTED", "1")
     x, seg, _ = _data()
-    rt.run(loaded["by_index"], x=x, seg=seg[::-1].copy(), acc=np.zeros(SEGMENTS))
+    hawk.run(loaded["by_index"], x=x, seg=seg[::-1].copy(), acc=np.zeros(SEGMENTS))
 
 
 @pytest.mark.parametrize("name", ["by_segment", "by_index"])
 def test_an_index_binds_an_int32_column(loaded, name):
     x, seg, want = _data()
     acc = np.zeros(SEGMENTS)
-    rt.run(loaded[name], x=x, seg=seg.astype(np.int32), acc=acc)
+    hawk.run(loaded[name], x=x, seg=seg.astype(np.int32), acc=acc)
     np.testing.assert_allclose(acc, want)
 
 
@@ -138,11 +136,11 @@ def test_the_int32_column_is_checked_for_order_too(loaded, monkeypatch):
     x, seg, _ = _data()
     seg = seg[::-1].astype(np.int32)
     with pytest.raises(HawkError, match=r"Sorted\[Index\] but position"):
-        rt.run(loaded["by_segment"], x=x, seg=seg, acc=np.zeros(SEGMENTS))
+        hawk.run(loaded["by_segment"], x=x, seg=seg, acc=np.zeros(SEGMENTS))
 
 
 def test_other_integer_widths_and_floats_are_refused(loaded):
     x, seg, _ = _data()
     for bad in (seg.astype(np.int16), seg.astype(np.float64)):
         with pytest.raises(HawkError, match=r"'seg'.*expected dtype int32"):
-            rt.run(loaded["by_index"], x=x, seg=bad, acc=np.zeros(SEGMENTS))
+            hawk.run(loaded["by_index"], x=x, seg=bad, acc=np.zeros(SEGMENTS))

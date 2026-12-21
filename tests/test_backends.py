@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
+import hawk
 from hawk import backends
 from hawk.errors import HawkError, ToolchainAbsentError
 from hawk.targets import TARGETS
@@ -133,11 +134,9 @@ def test_a_machine_answer_is_kept_as_given(tmp_path, searched, monkeypatch):
 def test_a_build_for_an_unserved_target_is_refused_by_name_before_any_lowering(tmp_path, searched):
     import _deployable as D
 
-    from hawk.artifact import build_bundle
-
     searched(write_aerie(tmp_path / "cpu", "cpu", {"host": HOST_ROW}))
     with pytest.raises(HawkError, match="target 'cuda' is served by no backend found"):
-        build_bundle([D.axpb], tmp_path / "out", targets=("cuda",))
+        hawk.build([D.axpb], tmp_path / "out", targets=("cuda",))
 
 
 def test_a_search_again_keeps_the_backend_objects_it_found_before(tmp_path, searched):

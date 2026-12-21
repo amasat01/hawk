@@ -20,8 +20,6 @@ from conftest import sidecar_of
 import hawk
 import hawk.math as m
 from hawk import Matrix, Mutable, Vector
-from hawk import runtime as rt
-from hawk.artifact import build_bundle
 from hawk.errors import HawkError
 from hawk import _ir
 
@@ -93,16 +91,16 @@ def _plane(a):
 def build(tmp_path_factory, cache_dir):
     def make(kernel, targets=("host",), mode="float64"):
         # a folder holds one build: each call publishes into its own
-        bundle = build_bundle(
+        bundle = hawk.build(
             [kernel],
             tmp_path_factory.mktemp(f"{kernel.name}_{mode}"),
             targets=targets,
             cache_dir=cache_dir,
             options={"host.profile": "native"},
-            mode=mode,
+            precision=mode,
         )
         return bundle, (
-            rt.load(bundle.directory, kernel.name, sidecar_of(bundle, kernel.name))
+            hawk.load(bundle.directory, kernel.name, sidecar_of(bundle, kernel.name))
             if "host" in targets
             else None
         )
@@ -171,7 +169,7 @@ def test_a_two_bus_newton_matches_numpy(build):
     b = rng.uniform(1.5, 2.5, (LANES, 2))
     _, loaded = build(two_bus())
     x = np.zeros((2, LANES))
-    rt.run(loaded, x0=_plane(x0), b=_plane(b), x=x)
+    hawk.run(loaded, x0=_plane(x0), b=_plane(b), x=x)
     want = x0.copy()
     for _ in range(4):
         for k in range(LANES):
@@ -192,7 +190,7 @@ def test_an_assembled_jacobian_solves_like_numpy(build, n):
     c = c + 3.0 * np.sqrt(n) * np.eye(n)
     _, loaded = build(assembled_solve(n))
     x, info = np.zeros((n, LANES)), np.zeros(LANES, np.int32)
-    rt.run(loaded, C=_plane(c), t=_plane(t), b=_plane(b), x=x, i_x=info)
+    hawk.run(loaded, C=_plane(c), t=_plane(t), b=_plane(b), x=x, i_x=info)
     want = np.stack(
         [np.linalg.solve(c[k] + np.diag(3 * t[k] ** 2), b[k]) for k in range(LANES)]
     )
@@ -207,7 +205,7 @@ def test_a_22_by_22_newton_matches_numpy(build):
     b, x0 = rng.uniform(0.5, 1.5, (LANES, n)), rng.uniform(0.3, 0.9, (LANES, n))
     _, loaded = build(newton(n, steps))
     x, info = np.zeros((n, LANES)), np.zeros(LANES, np.int32)
-    rt.run(loaded, C=_plane(c), b=_plane(b), x0=_plane(x0), x=x, i_x=info)
+    hawk.run(loaded, C=_plane(c), b=_plane(b), x0=_plane(x0), x=x, i_x=info)
     want = x0.copy()
     for _ in range(steps):
         for k in range(LANES):

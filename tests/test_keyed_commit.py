@@ -43,7 +43,6 @@ from conftest import _xp
 import hawk
 import hawk.math as m
 from hawk import HawkError, Index, Mutable, Scalar, Sorted, Table, Terminated
-from hawk.artifact import build_bundle
 from hawk.diff import vjp
 from hawk.ext import Kind, sink_contract
 from hawk.trace.kernel import Kernel
@@ -266,10 +265,10 @@ def bundles(request, tmp_path_factory, cache_dir):
         key=lambda k: k.name,
     )
     out = {
-        k.name: build_bundle(
+        k.name: hawk.build(
             [k],
             root / k.name,
-            mode=request.param,
+            precision=request.param,
             targets=("cuda", "host"),
             cache_dir=cache_dir,
             defines=COUNT,
@@ -417,8 +416,12 @@ BIG_AUTO = {"unsorted": knon_a, "sorted": ksrt_a, "uniform": kone_a}
 
 def _plan(kernel, target, mode, tmp_path, cache_dir):
     """The plan of ``kernel``: under the host structure on the host, under the device structure on the device."""
-    bundle = build_bundle(
-        [kernel], tmp_path, mode=mode, targets=("cuda", "host"), cache_dir=cache_dir
+    bundle = hawk.build(
+        [kernel],
+        tmp_path,
+        precision=mode,
+        targets=("cuda", "host"),
+        cache_dir=cache_dir,
     )
     if target == "host":
         return hawk.plan(hawk.load(bundle.directory, kernel.name))
@@ -540,14 +543,13 @@ def test_the_owned_companion_is_not_returned_and_not_asked_for(
 
 
 def test_hawks_own_host_door_folds_the_owned_companion(tmp_path, cache_dir):
-    """``hawk.runtime.run`` owns the companion it is not given and folds it
+    """``hawk.run`` owns the companion it is not given and folds it
     into the target after the launch: the target alone holds the sum."""
-    from hawk import runtime
 
     key, x, planes = _big_planes("unsorted", "float64", np)
-    bundle = build_bundle([knon_a], tmp_path, targets=("host",), cache_dir=cache_dir)
-    runtime.run(
-        runtime.load(bundle.directory, knon_a.name), x=x, key=key, acc=planes["acc"]
+    bundle = hawk.build([knon_a], tmp_path, targets=("host",), cache_dir=cache_dir)
+    hawk.run(
+        hawk.load(bundle.directory, knon_a.name), x=x, key=key, acc=planes["acc"]
     )
     assert _error(planes["acc"], x, key, NB, "float64", "hawk door default host") <= 1.0
 
@@ -626,9 +628,11 @@ def test_the_reverse_of_a_sorted_read_commits_once_per_run(
         _device_counts_unread()
     mode = "float64"
     kernel = VREAD_C if compensated else VREAD
-    kw = dict(mode=mode, targets=("cuda", "host"), cache_dir=cache_dir, defines=COUNT)
-    primal = build_bundle([kread], tmp_path / "p", **kw)
-    bundle = build_bundle(
+    kw = dict(
+        precision=mode, targets=("cuda", "host"), cache_dir=cache_dir, defines=COUNT
+    )
+    primal = hawk.build([kread], tmp_path / "p", **kw)
+    bundle = hawk.build(
         [kernel],
         tmp_path / "v",
         derivative={kernel.name: (kread.name, primal.key)},

@@ -294,7 +294,7 @@ class Level:
                 plan = hawk.deploy(
                     self.kernel,
                     targets=targets,
-                    scalar_type=mode,
+                    precision=mode,
                     options=self.options,
                     cache_dir=self.cache_dir,
                 )

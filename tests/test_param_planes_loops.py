@@ -28,7 +28,6 @@ from conftest import one_cell_outputs, sidecar_of
 import hawk
 import hawk.math as m
 from hawk import Kernel, Mutable, Param, Scalar
-from hawk.artifact import build_bundle
 from hawk.diff import jvp, param_planes, vjp
 
 N = 11
@@ -97,8 +96,8 @@ MODES = {"float64": np.float64, "float32": np.float32}
 @pytest.fixture(scope="module", params=sorted(MODES))
 def bundle(request, tmp_path_factory, cache_dir):
     kernels = [k for fam in FAMILIES.values() for k in fam.values()]
-    return request.param, build_bundle(
-        kernels, tmp_path_factory.mktemp("loops_" + request.param), mode=request.param,
+    return request.param, hawk.build(
+        kernels, tmp_path_factory.mktemp("loops_" + request.param), precision=request.param,
         targets=("cuda", "host"), cache_dir=cache_dir, options={"host.profile": "native"})
 
 

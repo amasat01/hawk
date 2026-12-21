@@ -41,7 +41,7 @@ returns a plausible wrong number.
 
 WHAT STAYS REFUSED, AND WHY IT IS NOT A GAP. Reverse-OVER-reverse still refuses,
 by name: the adjoint of a tape read is a scatter INTO the tape — a write to
-storage the forward loop owns — and HAWK carries no rule for it. The refusal
+storage the forward loop owns — and hawk carries no rule for it. The refusal
 names ``jvp(vjp(kernel))`` as the route that computes the same object, which is
 the one this file certifies. A loop that COMMITS once per iteration also stays
 refused in both directions: that is a derived loop's scatter, and

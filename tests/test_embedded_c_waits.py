@@ -18,7 +18,7 @@ from hawk.errors import HawkError
 
 def _refused(kernel, tmp_path, cache_dir, mode="float64"):
     with pytest.raises(HawkError) as refusal:
-        export(kernel, tmp_path, mode=mode, cache_dir=cache_dir)
+        export(kernel, tmp_path, precision=mode, cache_dir=cache_dir)
     return str(refusal.value)
 
 

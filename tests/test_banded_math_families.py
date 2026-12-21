@@ -105,7 +105,7 @@ FAMILIES = ((exp_log, 5.5), (hyperbolic, 3.5), (inverse_hyperbolic, 3.5), (tange
 
 def _check(kernel, bound, target, tmp_path):
     ins = _planes(kernel.name)
-    got, _ = _run_kernel(kernel, ins, "banded", target, tmp_path)
+    got, _ = _run_kernel(kernel, ins, "emulated", target, tmp_path)
     want, _ = _run_kernel(kernel, ins, "float64", target, tmp_path)
     assert np.all(np.isfinite(got))
     assert _ulp53(got, want).max() <= bound

@@ -38,7 +38,7 @@ import hawk
 import hawk.graph as _graph
 import hawk.math as m
 import hawk.trace.decl as _decl
-from hawk.artifact import build, build_bundle
+from hawk.artifact import build_one
 from hawk.diff import jvp, vjp
 from hawk import _ir
 from hawk.errors import HawkError
@@ -192,7 +192,7 @@ def test_math_random_uniform_refuses_a_literal_float_seed_by_name():
 
         @hawk.kernel
         def literal_seed(y: hawk.Mutable[hawk.Scalar]):
-            y = m.random_uniform(1.5, 0)
+            y = m.random.uniform(1.5, 0)
 
         literal_seed.sinks
 
@@ -209,10 +209,9 @@ def _plane(n: int, value) -> np.ndarray:
 
 
 def _host_run(loaded, n: int, seed, counter) -> np.ndarray:
-    import hawk.runtime as RT
 
     y = np.zeros(n, dtype=np.float64)
-    RT.run(loaded, base=0, count=n, n_samples=n, y=y,
+    hawk.run(loaded, base=0, count=n, n_samples=n, y=y,
           seed=_plane(n, seed), counter=_plane(n, counter))
     return y
 
@@ -232,13 +231,12 @@ def _device_run(bundle, name, n: int, seed, counter) -> np.ndarray:
 # --------------------------------------------------------------------------- #
 @pytest.mark.gpu
 def test_device_replay_and_host_device_twin(tmp_path, cache_dir):
-    import hawk.runtime as RT
 
     n = 65536
-    bundle = build_bundle([draw_uniform], tmp_path / "r2", targets=("cuda", "host"),
+    bundle = hawk.build([draw_uniform], tmp_path / "r2", targets=("cuda", "host"),
                           cache_dir=cache_dir)
     sc = sidecar_of(bundle, "draw_uniform")
-    hloaded = RT.load(bundle.directory, "draw_uniform", sc)
+    hloaded = hawk.load(bundle.directory, "draw_uniform", sc)
 
     dev1 = _device_run(bundle, "draw_uniform", n, 7, 0)
     dev2 = _device_run(bundle, "draw_uniform", n, 7, 0)
@@ -309,7 +307,7 @@ def test_uniform_distribution_bands(tmp_path, cache_dir):
 
     import _oracle as O
 
-    build(draw_uniform, tmp_path / "r3u", targets=("host",), cache_dir=cache_dir)
+    build_one(draw_uniform, tmp_path / "r3u", targets=("host",), cache_dir=cache_dir)
     loaded = O.load(tmp_path / "r3u", "draw_uniform")
     planes = O.planes(loaded, n, {"seed": _plane(n, 7), "counter": _plane(n, 0)})
     y = np.asarray(O.run_kernel(loaded, n, **planes))
@@ -328,7 +326,7 @@ def test_normal_distribution_bands(tmp_path, cache_dir):
 
     import _oracle as O
 
-    build(draw_normal, tmp_path / "r3n", targets=("host",), cache_dir=cache_dir)
+    build_one(draw_normal, tmp_path / "r3n", targets=("host",), cache_dir=cache_dir)
     loaded = O.load(tmp_path / "r3n", "draw_normal")
     planes = O.planes(loaded, n, {"seed": _plane(n, 7), "counter": _plane(n, 0)})
     y = np.asarray(O.run_kernel(loaded, n, **planes))
@@ -444,7 +442,7 @@ def test_capture_replay_write_wire_no_recapture(tmp_path, cache_dir, monkeypatch
     import cupy as cp
 
     n = 4096
-    build_bundle([draw_uniform], tmp_path / "r6", targets=("cuda",), cache_dir=cache_dir)
+    hawk.build([draw_uniform], tmp_path / "r6", targets=("cuda",), cache_dir=cache_dir)
     loaded = hawk.load(tmp_path / "r6", "draw_uniform")
 
     seed_dev = cp.full(n, 7, dtype=cp.int64)
@@ -453,13 +451,13 @@ def test_capture_replay_write_wire_no_recapture(tmp_path, cache_dir, monkeypatch
     bound = hawk.plan(loaded, hawk.DeviceKernel).bind(seed=seed_dev, counter=counter_dev, y=y_dev)
 
     calls = []
-    real = _graph.through_door
+    real = _graph._through_door
 
     def counting(call, *args, **kwargs):
         calls.append(call.__name__)
         return real(call, *args, **kwargs)
 
-    monkeypatch.setattr(_graph, "through_door", counting)
+    monkeypatch.setattr(_graph, "_through_door", counting)
     pipe = hawk.GraphPipeline().add(bound).build()
     recorded = [c for c in calls if c.startswith("record_")]
     assert recorded.count("record_begin") == 1 and recorded.count("record_end") == 1, recorded
@@ -496,18 +494,18 @@ def test_a_replay_after_writing_the_wire_records_nothing_again(tmp_path, cache_d
     no new recording. Watched at the binding (the door calls ``record_begin`` and ``record_end``, counted while the graph is
     built and replayed); each replay is held against an eager run of the same planes."""
     n = 4096
-    build(draw_uniform, tmp_path / "r6_replay", targets=("host",), cache_dir=cache_dir)
+    build_one(draw_uniform, tmp_path / "r6_replay", targets=("host",), cache_dir=cache_dir)
     loaded = hawk.load(tmp_path / "r6_replay", "draw_uniform")
     seed, counter, y = _plane(n, 7), _plane(n, 0), np.zeros(n)
 
     calls = []
-    real = _graph.through_door
+    real = _graph._through_door
 
     def counting(call, *args, **kwargs):
         calls.append(call.__name__)
         return real(call, *args, **kwargs)
 
-    monkeypatch.setattr(_graph, "through_door", counting)
+    monkeypatch.setattr(_graph, "_through_door", counting)
     pipe = hawk.GraphPipeline().add(hawk.plan(loaded).bind(seed=seed, counter=counter, y=y)).build()
     recorded = [c for c in calls if c.startswith("record_")]
     assert recorded.count("record_begin") == 1 and recorded.count("record_end") == 1, recorded
@@ -540,7 +538,7 @@ def test_a_by_value_integer_seed_reaches_the_kernel_as_that_integer(tmp_path, ca
     """The by-value ``uniform`` INTEGER wire reaches the kernel as the integer itself, not as the bit pattern of the double
     of the same value (``seed=7`` would read back as ``4619567317775286272``). The reference is the definition of the
     kernel: ``seed * 1.0``, exact for an integer this small."""
-    build(readback, tmp_path / "r6_uniform_int", targets=("host",), cache_dir=cache_dir)
+    build_one(readback, tmp_path / "r6_uniform_int", targets=("host",), cache_dir=cache_dir)
     loaded = hawk.load(tmp_path / "r6_uniform_int", "readback")
     for seed in (7, 123456789, 2**31 - 1):
         got = hawk.plan(loaded).run(seed=seed, y=np.zeros(4))
@@ -554,7 +552,7 @@ def test_uniform_by_value_integer_seed_crosses_the_launch_intact(tmp_path, cache
     same value would read back as ``4619567317775286272``. The reference is the definition of the kernel: ``seed * 1.0``."""
     import cupy as cp
 
-    build_bundle([readback], tmp_path / "r6_uniform_int", targets=("cuda",), cache_dir=cache_dir)
+    hawk.build([readback], tmp_path / "r6_uniform_int", targets=("cuda",), cache_dir=cache_dir)
     loaded = hawk.load(tmp_path / "r6_uniform_int", "readback")
     got = hawk.plan(loaded, hawk.DeviceKernel).run(seed=7, y=cp.empty(4, dtype=cp.float64))
     hawk.synchronize()
@@ -584,11 +582,10 @@ def _poisson1_ok(plane: np.ndarray, n: int):
 def test_poisson1_matches_the_reference_from_the_devices_own_uniforms(tmp_path, cache_dir):
     import math
 
-    import hawk.runtime as RT
 
     n = 65536
     counter = 3
-    bundle = build_bundle([draw_uniform, draw_poisson1], tmp_path / "r10",
+    bundle = hawk.build([draw_uniform, draw_poisson1], tmp_path / "r10",
                           targets=("cuda", "host"), cache_dir=cache_dir)
     sc_u = sidecar_of(bundle, "draw_uniform")
     sc_p = sidecar_of(bundle, "draw_poisson1")
@@ -600,7 +597,7 @@ def test_poisson1_matches_the_reference_from_the_devices_own_uniforms(tmp_path, 
     assert np.array_equal(dev, ref), (
         "R10: the device poisson1 plane must equal Knuth's count over the device's "
         f"own uniform sub-draws; {int((dev != ref).sum())} lanes differ")
-    host = _host_run(RT.load(bundle.directory, "draw_poisson1", sc_p), n, 7, counter)
+    host = _host_run(hawk.load(bundle.directory, "draw_poisson1", sc_p), n, 7, counter)
     assert np.array_equal(dev, host), "R10: host and device poisson1 must be bit-equal"
     assert not np.array_equal(dev, _device_run(bundle, "draw_poisson1", n, 7, counter + 1)), (
         "R10: replicate counter+1 must draw fresh weights")
@@ -614,7 +611,7 @@ def test_poisson1_distribution_bands(tmp_path, cache_dir):
 
     import _oracle as O
 
-    build(draw_poisson1, tmp_path / "r10h", targets=("host",), cache_dir=cache_dir)
+    build_one(draw_poisson1, tmp_path / "r10h", targets=("host",), cache_dir=cache_dir)
     loaded = O.load(tmp_path / "r10h", "draw_poisson1")
     planes = O.planes(loaded, n, {"seed": _plane(n, 7), "counter": _plane(n, 0)})
     y = np.asarray(O.run_kernel(loaded, n, **planes))
@@ -673,7 +670,7 @@ def test_family_distribution_bands(name, tmp_path, cache_dir):
     *_, broken_ok = _family_ok(name, np.full(n, centre), n)
     assert not broken_ok, f"R11 RED: a constant plane must FAIL the {name} band"
 
-    build(kernel, tmp_path / name, targets=("host",), cache_dir=cache_dir)
+    build_one(kernel, tmp_path / name, targets=("host",), cache_dir=cache_dir)
     loaded = O.load(tmp_path / name, kernel.name)
     planes = O.planes(loaded, n, {"seed": _plane(n, 11), "counter": _plane(n, 0)})
     y = np.asarray(O.run_kernel(loaded, n, **planes), dtype=np.float64)
@@ -688,7 +685,7 @@ def test_multivariate_normal_mean_and_covariance(tmp_path, cache_dir):
     mean = np.array([1.0, -2.0, 0.5])
     chol = np.array([[2.0, 0.0, 0.0], [0.6, 1.5, 0.0], [-0.4, 0.3, 1.0]])
     cov = chol @ chol.T
-    build(draw_mvn, tmp_path / "mvn", targets=("host",), cache_dir=cache_dir)
+    build_one(draw_mvn, tmp_path / "mvn", targets=("host",), cache_dir=cache_dir)
     loaded = O.load(tmp_path / "mvn", "draw_mvn")
     planes = O.planes(loaded, n, {"seed": _plane(n, 11), "counter": _plane(n, 0),
                                   "chol": np.repeat(chol.reshape(9, 1), n, axis=1)})
@@ -710,8 +707,8 @@ _AETHER_ROOT = os.environ.get("HAWK_AETHER_SOURCE", "")
 def test_matches_the_aether_golden_oracle(tmp_path, cache_dir):
     import _oracle as O
 
-    build(draw_uniform, tmp_path / "r4u", targets=("host",), cache_dir=cache_dir)
-    build(draw_normal, tmp_path / "r4n", targets=("host",), cache_dir=cache_dir)
+    build_one(draw_uniform, tmp_path / "r4u", targets=("host",), cache_dir=cache_dir)
+    build_one(draw_normal, tmp_path / "r4n", targets=("host",), cache_dir=cache_dir)
     u_loaded = O.load(tmp_path / "r4u", "draw_uniform")
     n_loaded = O.load(tmp_path / "r4n", "draw_normal")
 

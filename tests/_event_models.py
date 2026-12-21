@@ -99,7 +99,7 @@ def two_rules(dt: Param, big_t: Param, terminated: Terminated,
     v = vn
     tn = t + dt
     t = tn
-    terminated = hm.lor(xn <= 0.0, tn >= big_t)
+    terminated = hm.logical_or(xn <= 0.0, tn >= big_t)
 
 
 @hawk.kernel(steps=1)

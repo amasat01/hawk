@@ -180,7 +180,7 @@ def _array_power(shape):
         B: hawk.Tensor[shape],
         out: hawk.Mutable[hawk.Tensor[shape]],
     ):
-        out = m.power(A, B)
+        out = m.pow(A, B)
 
     return power_of_arrays
 
@@ -266,7 +266,7 @@ def test_a_select_by_a_vector_of_comparisons_is_exported_as_c_and_matches_numpy(
     import _embedded as E
     from hawk.embedded import export
 
-    art = export(tensor_select, tmp_path, mode="float64", cache_dir=cache_dir)
+    art = export(tensor_select, tmp_path, precision="float64", cache_dir=cache_dir)
     assert [run["diagnostics"] for run in art.report["checks"]["cc"]] == [0, 0]
     a = np.array(
         [

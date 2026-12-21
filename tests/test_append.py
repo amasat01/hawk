@@ -16,7 +16,7 @@ from conftest import _launch
 
 import hawk
 from hawk import HawkError, Int32, Mutable, Scalar, Vector, kernel
-from hawk.artifact import build_bundle, emit_source
+from hawk.artifact import emit_source
 from hawk.diff import jvp, vjp
 from hawk.trace.kernel import Kernel
 
@@ -73,7 +73,7 @@ def keep_squares(x: Scalar, out: Mutable[Scalar, "item":CAPACITY]):  # noqa: F82
 
 @pytest.fixture(scope="module")
 def bundle(tmp_path_factory, cache_dir):
-    return build_bundle(
+    return hawk.build(
         [
             keep_positive,
             keep_positive_few,
@@ -84,7 +84,7 @@ def bundle(tmp_path_factory, cache_dir):
             keep_in_tail,
         ],
         tmp_path_factory.mktemp("append"),
-        mode="float64",
+        precision="float64",
         targets=("cuda", "host"),
         cache_dir=cache_dir,
     )
@@ -283,10 +283,10 @@ def test_the_tangent_of_an_appended_value_sits_at_the_place_of_the_value(
     tangent_kernel = Kernel(
         "keep_squares_jvp", jvp(keep_squares, wrt=("x",), primal_unit="0" * 64)
     )
-    built = build_bundle(
+    built = hawk.build(
         [tangent_kernel],
         tmp_path,
-        mode="float64",
+        precision="float64",
         targets=("host",),
         cache_dir=cache_dir,
     )
@@ -353,10 +353,10 @@ def _reverse(primal, tmp_path, cache_dir):
     """The bundles of ``primal`` and of its reverse derivative (a bundle holds one execution axis), and the derivative's name."""
     derived = Kernel(f"{primal.name}_vjp", vjp(primal, primal_unit="0" * 64))
     both = (
-        build_bundle(
+        hawk.build(
             [k],
             tmp_path / k.name,
-            mode="float64",
+            precision="float64",
             targets=("host",),
             cache_dir=cache_dir,
         )
@@ -517,10 +517,10 @@ def test_the_device_gradient_of_an_appended_value_is_its_derivative_times_the_se
     derived = Kernel("place_squares_vjp", vjp(place_squares, primal_unit="0" * 64))
     # the primal and its reverse run over different execution axes, so each is a bundle of its own
     built, built_reverse = (
-        build_bundle(
+        hawk.build(
             [member],
             tmp_path / member.name,
-            mode="float64",
+            precision="float64",
             targets=("cuda", "host"),
             cache_dir=cache_dir,
         )

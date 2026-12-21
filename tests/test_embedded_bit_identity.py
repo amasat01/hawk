@@ -154,9 +154,9 @@ def test_cross_quaternion_rsqrt_component_and_sign_are_bit_identical_to_the_host
 def test_the_float32_mode_is_bit_identical_to_the_float32_host_build_and_nothing_is_promoted(tmp_path, cache_dir):
     rng = np.random.default_rng(37)
     x, v, a = np.abs(rng.normal(size=N)), rng.normal(size=(3, N)), 0.3
-    art = export(mixed, tmp_path / "c", mode="float32", cache_dir=cache_dir)
+    art = export(mixed, tmp_path / "c", precision="float32", cache_dir=cache_dir)
     status, held = E.run_c(art, tmp_path, N, psc_x=x, vin_v=v, uniforms={"uni_a": a})
-    hawk.build([mixed], tmp_path / "h", targets=("host",), mode="float32", options={"host.profile": "native"}, cache_dir=cache_dir)
+    hawk.build([mixed], tmp_path / "h", targets=("host",), precision="float32", options={"host.profile": "native"}, cache_dir=cache_dir)
     w, y = O.run(tmp_path / "h", "mixed", N, x=x, v=v, a=a)
     assert status == 0 and held["mut_y"].dtype == np.float32
     assert held["mut_y"].tobytes() == np.asarray(y).tobytes() and held["mut_w"].tobytes() == np.asarray(w).tobytes()
@@ -203,7 +203,7 @@ def test_loops_with_static_trips_are_bit_identical_to_the_host_build_and_counted
 
 @hawk.kernel
 def counted(x: Scalar, k: hawk.Int32, y: Mutable[Scalar], b: Mutable[Scalar]):
-    y = x * hawk.math.real(k) + 0.5
+    y = x * hawk.math.floating(k) + 0.5
     b = where(k > 3, x, -x)
 
 

@@ -1,14 +1,13 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-"""Kernels a build refuses before anything is compiled, asked through ``build_bundle`` on the host: each is refused by name."""
+"""Kernels a build refuses before anything is compiled, asked through ``hawk.build`` on the host: each is refused by name."""
 
 import hawk
 import hawk.math as M
 import pytest
 from hawk import Index, Mutable, Scalar, Terminated
 from hawk.errors import HawkError
-from hawk.artifact import build_bundle
 from hawk.ext import Guard, IndexSet, Kind
 
 SET = Kind("lane_set", samples=IndexSet())
@@ -50,4 +49,4 @@ def _a_lane_set_reading_the_launch_slot_in_a_segmented_unit(k: Index, slot: Muta
 def test_the_build_refuses_the_kernel(body, kind, tmp_path, cache_dir):
     kernel = hawk.kernel(body, kind=kind) if kind is not None else hawk.kernel(body)
     with pytest.raises(HawkError):
-        build_bundle([kernel], tmp_path, targets=("host",), cache_dir=cache_dir)
+        hawk.build([kernel], tmp_path, targets=("host",), cache_dir=cache_dir)

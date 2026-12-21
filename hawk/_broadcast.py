@@ -228,7 +228,7 @@ def twin(kernel, patterns: dict):
 
 def _derived_twin(kernel, patterns: dict):
     """The derivative ``kernel`` over the twin of its primal, stating the pattern of every plane of the primal it still binds, so
-    its request and sidecar say the compact planes it reads as the primal's do."""
+    its request and description say the compact planes it reads as the primal's do."""
     derived = kernel.sinks
     primal = twin(derived.source, patterns)
     out = type(kernel)(kernel.name, derived.rebuild(primal))
@@ -293,7 +293,7 @@ def _build(kernel, patterns: dict):
         step.jump,
         step.group,
     )
-    # the request and the sidecar state the lane axes each input varies along; a number has none
+    # the request and the description state the lane axes each input varies along; a number has none
     out.broadcast = {
         name: patterns[name] for name in leaves if patterns[name] is not BY_VALUE
     }

@@ -509,3 +509,92 @@ def test_second_order_through_a_loop_is_refused_rather_than_guessed():
         vjp(derived)
     with pytest.raises(HawkError, match="second-order"):
         jvp(derived)
+
+
+# --------------------------------------------------------------------------- #
+# The choice of two values that keeps a missing value: its derivatives, alone and folded in a loop.
+# --------------------------------------------------------------------------- #
+@hawk.kernel
+def larger(a: hawk.Scalar, b: hawk.Scalar, y: hawk.Mutable[hawk.Scalar]):
+    y = m.maximum(a, b)
+
+
+@hawk.kernel
+def smaller(a: hawk.Scalar, b: hawk.Scalar, y: hawk.Mutable[hawk.Scalar]):
+    y = m.minimum(a, b)
+
+
+@hawk.kernel
+def min_fold(t: hawk.Table["row":ROWS], y: hawk.Mutable[hawk.Scalar]):
+    best = t.at(row=0)
+    for r in range(ROWS):
+        best = m.min(best, t.at(row=r))
+    y = best
+
+
+CHOICES = [(larger, np.maximum), (smaller, np.minimum)]
+
+
+def _differences(op, a: float, b: float) -> tuple:
+    """The central differences of ``op`` in ``a`` and in ``b``."""
+    return (op(a + H, b) - op(a - H, b)) / (2 * H), (op(a, b + H) - op(a, b - H)) / (
+        2 * H
+    )
+
+
+@pytest.mark.parametrize(("subject", "op"), CHOICES)
+@pytest.mark.parametrize(("a", "b"), [(1.0, 3.0), (3.0, 1.0), (-2.0, 0.5), (0.5, -2.0)])
+def test_a_choice_of_two_values_has_the_value_numpy_gives_and_the_central_differences_as_derivatives(
+    subject, op, a, b
+):
+    by_a, by_b = _differences(op, a, b)
+    assert evaluate(subject.sinks, {"a": a, "b": b})["y"] == op(a, b)
+    reverse = evaluate(vjp(subject), {"a": a, "b": b, "bar_y": 1.0})
+    np.testing.assert_allclose(
+        [reverse["bar_a"], reverse["bar_b"]], [by_a, by_b], rtol=1e-9, atol=1e-9
+    )
+    for tangent, want in (
+        ({"dot_a": 1.0, "dot_b": 0.0}, by_a),
+        ({"dot_a": 0.0, "dot_b": 1.0}, by_b),
+    ):
+        forward = evaluate(jvp(subject), {"a": a, "b": b, **tangent})["dot_y"]
+        np.testing.assert_allclose(forward, want, rtol=1e-9, atol=1e-9)
+
+
+@pytest.mark.parametrize(("subject", "op"), CHOICES)
+@pytest.mark.parametrize(("a", "b"), [(np.nan, 1.0), (1.0, np.nan), (np.nan, np.nan)])
+def test_a_choice_with_a_missing_operand_is_missing_and_its_derivatives_are_the_sums(
+    subject, op, a, b
+):
+    """NumPy's value is the oracle; finite differences have no derivative of a missing result, so the derivatives are the
+    stated ones: the missing result is the sum of the operands, whose derivative is 1 in each."""
+    assert np.isnan(op(a, b)) and np.isnan(
+        evaluate(subject.sinks, {"a": a, "b": b})["y"]
+    )
+    reverse = evaluate(vjp(subject), {"a": a, "b": b, "bar_y": 1.0})
+    assert (reverse["bar_a"], reverse["bar_b"]) == (1.0, 1.0)
+    assert (
+        evaluate(jvp(subject), {"a": a, "b": b, "dot_a": 2.0, "dot_b": 3.0})["dot_y"]
+        == 5.0
+    )
+
+
+def test_the_reverse_of_a_min_fold_is_the_branch_the_fold_took():
+    got = evaluate(
+        vjp(min_fold), {"t": np.array([4.0, 7.0, -3.0, 2.0]), "bar_y": 1.0}, lanes=ROWS
+    )["bar_t"]
+    want = np.zeros(ROWS)
+    want[2] = 1.0
+    np.testing.assert_allclose(got, want, rtol=1e-14, atol=1e-14)
+
+
+def test_the_forward_derivative_of_a_max_fold_is_the_tangent_of_the_row_the_fold_took():
+    table, tangent = np.array([1.0, 7.0, 3.0, 2.0]), np.array([0.1, 0.2, 0.3, 0.4])
+    got = evaluate(jvp(max_fold), {"t": table, "dot_t": tangent}, lanes=ROWS)["dot_y"]
+    np.testing.assert_allclose(got, tangent[1], rtol=1e-14, atol=1e-14)
+
+
+def test_a_max_fold_over_a_missing_row_is_missing():
+    table = np.array([1.0, np.nan, 3.0, 2.0])
+    assert np.isnan(np.maximum.reduce(table))
+    assert np.isnan(evaluate(max_fold.sinks, {"t": table}, lanes=ROWS)["y"])

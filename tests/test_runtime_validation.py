@@ -28,7 +28,7 @@ import numpy as np
 import pytest
 from conftest import sidecar_of
 
-from hawk import runtime as rt
+import hawk
 from hawk.errors import HawkError
 
 N = 8
@@ -66,7 +66,7 @@ def test_table_at_index_bound_as_float_is_refused(built):
     where = ((np.arange(N) * 7 + 3) % N).astype(np.float32)
     y = np.zeros(N)
     with pytest.raises(HawkError, match=r"'where'.*int32.*float32"):
-        rt.run(kernel, table=table, where=where, y=y, n_samples=N)
+        hawk.run(kernel, table=table, where=where, y=y, n_samples=N)
 
 
 def test_table_at_index_bound_as_int32_matches_the_reference(built):
@@ -75,7 +75,7 @@ def test_table_at_index_bound_as_int32_matches_the_reference(built):
     table = np.arange(N, dtype=float) * 3.0
     where = ((np.arange(N) * 7 + 3) % N).astype(np.int32)
     y = np.zeros(N)
-    rt.run(kernel, table=table, where=where, y=y, n_samples=N)
+    hawk.run(kernel, table=table, where=where, y=y, n_samples=N)
     np.testing.assert_allclose(y, D.ref_gather(table, where))
 
 
@@ -84,11 +84,11 @@ def test_table_at_index_bound_as_int64_is_converted_when_it_fits(built):
     table = np.arange(N, dtype=float) * 3.0
     where = ((np.arange(N) * 7 + 3) % N).astype(np.int64)
     y = np.zeros(N)
-    rt.run(kernel, table=table, where=where, y=y, n_samples=N)
+    hawk.run(kernel, table=table, where=where, y=y, n_samples=N)
     np.testing.assert_allclose(y, D.ref_gather(table, where))
     where[2] = -(2**31) - 1
     with pytest.raises(HawkError, match=r"'where': values exceed int32"):
-        rt.run(kernel, table=table, where=where, y=y, n_samples=N)
+        hawk.run(kernel, table=table, where=where, y=y, n_samples=N)
 
 
 def test_scatter_lane_bound_as_int32_matches_the_reference(built):
@@ -98,7 +98,7 @@ def test_scatter_lane_bound_as_int32_matches_the_reference(built):
     x = np.arange(N, dtype=float) + 1.0
     lane = ((np.arange(N) * 7 + 3) % N).astype(np.int32)
     acc = np.zeros(N)
-    rt.run(kernel, x=x, lane=lane, acc=acc, n_samples=N)
+    hawk.run(kernel, x=x, lane=lane, acc=acc, n_samples=N)
     np.testing.assert_allclose(acc, D.ref_scatter(x, lane, N))
 
 
@@ -107,7 +107,7 @@ def test_scatter_lane_bound_as_int64_is_converted_when_it_fits(built):
     x = np.arange(N, dtype=float) + 1.0
     lane = ((np.arange(N) * 7 + 3) % N).astype(np.int64)
     acc = np.zeros(N)
-    rt.run(kernel, x=x, lane=lane, acc=acc, n_samples=N)
+    hawk.run(kernel, x=x, lane=lane, acc=acc, n_samples=N)
     np.testing.assert_allclose(acc, D.ref_scatter(x, lane, N))
 
 
@@ -122,7 +122,7 @@ def test_terminated_mask_bound_as_int32_is_refused(built):
     terminated = np.zeros(N, dtype=np.int32)
     y = np.zeros(N)
     with pytest.raises(HawkError, match=r"'terminated'.*bool.*int32"):
-        rt.run(kernel, x=x, terminated=terminated, y=y, n_samples=N)
+        hawk.run(kernel, x=x, terminated=terminated, y=y, n_samples=N)
 
 
 def test_terminated_mask_bound_as_bool_passes(built):
@@ -132,7 +132,7 @@ def test_terminated_mask_bound_as_bool_passes(built):
     x = np.arange(N, dtype=float)
     terminated = np.zeros(N, dtype=bool)
     y = np.zeros(N)
-    rt.run(kernel, x=x, terminated=terminated, y=y, n_samples=N)
+    hawk.run(kernel, x=x, terminated=terminated, y=y, n_samples=N)
     np.testing.assert_allclose(y, x + 1.0)
 
 
@@ -146,7 +146,7 @@ def test_a_sum_over_samples_binds_one_row_per_32_samples(built):
     v = np.arange(3 * N, dtype=float).reshape(3, N) * 0.25 + 1.0
     rows = -(-N // 32)
     total = np.zeros(rows)
-    rt.run(kernel, v=v, total=total, n_samples=N)
+    hawk.run(kernel, v=v, total=total, n_samples=N)
     np.testing.assert_allclose(total.sum(), D.ref_energy(v).sum())
 
 
@@ -156,7 +156,7 @@ def test_a_compensation_plane_the_caller_binds_is_refused_by_the_library(built):
     v = np.arange(3 * N, dtype=float).reshape(3, N) * 0.25 + 1.0
     rows = -(-N // 32)
     with pytest.raises(HawkError, match=r"'total_comp'.*companion or compensation plane"):
-        rt.run(kernel, v=v, total=np.zeros(rows), total_comp=np.zeros(rows), n_samples=N)
+        hawk.run(kernel, v=v, total=np.zeros(rows), total_comp=np.zeros(rows), n_samples=N)
 
 
 def test_a_scattered_zeroed_plane_is_not_shape_checked(built):
@@ -168,7 +168,7 @@ def test_a_scattered_zeroed_plane_is_not_shape_checked(built):
     x = np.arange(N, dtype=float) + 1.0
     lane = (np.arange(N) % (N // 2)).astype(np.int32)
     acc = np.zeros(N // 2)
-    rt.run(kernel, x=x, lane=lane, acc=acc, n_samples=N)
+    hawk.run(kernel, x=x, lane=lane, acc=acc, n_samples=N)
     np.testing.assert_allclose(acc, D.ref_scatter(x, lane, N // 2))
 
 
@@ -183,7 +183,7 @@ def test_a_non_contiguous_array_is_refused(built):
     terminated = np.zeros(N, dtype=bool)
     y = np.zeros(N)
     with pytest.raises(HawkError, match=r"'x'.*[Cc]ontiguous"):
-        rt.run(kernel, x=x, terminated=terminated, y=y, n_samples=N)
+        hawk.run(kernel, x=x, terminated=terminated, y=y, n_samples=N)
 
 
 def test_a_read_only_array_for_a_writable_role_is_refused(built):
@@ -195,7 +195,7 @@ def test_a_read_only_array_for_a_writable_role_is_refused(built):
     y = np.zeros(N)
     y.flags.writeable = False
     with pytest.raises(HawkError, match=r"'y'.*writable"):
-        rt.run(kernel, x=x, terminated=terminated, y=y, n_samples=N)
+        hawk.run(kernel, x=x, terminated=terminated, y=y, n_samples=N)
 
 
 def test_a_read_only_array_for_an_input_role_is_accepted(built):
@@ -206,7 +206,7 @@ def test_a_read_only_array_for_an_input_role_is_accepted(built):
     x.flags.writeable = False
     terminated = np.zeros(N, dtype=bool)
     y = np.zeros(N)
-    rt.run(kernel, x=x, terminated=terminated, y=y, n_samples=N)
+    hawk.run(kernel, x=x, terminated=terminated, y=y, n_samples=N)
     np.testing.assert_allclose(y, x + 1.0)
     assert not x.flags.writeable
 
@@ -220,7 +220,7 @@ def test_multiple_bad_arguments_are_reported_together(built):
     y = np.zeros(N)
     y.flags.writeable = False  # defect 2: read-only mutable
     with pytest.raises(HawkError, match=r"(?s)(?=.*'terminated')(?=.*'y')"):
-        rt.run(kernel, x=x, terminated=terminated, y=y, n_samples=N)
+        hawk.run(kernel, x=x, terminated=terminated, y=y, n_samples=N)
 
 
 def test_an_explicitly_shorter_n_samples_over_slices_of_longer_planes_passes(built):
@@ -230,7 +230,7 @@ def test_an_explicitly_shorter_n_samples_over_slices_of_longer_planes_passes(bui
     x = np.arange(2 * N, dtype=float)
     terminated = np.zeros(2 * N, dtype=bool)
     y = np.zeros(2 * N)
-    rt.run(kernel, x=x[:N], terminated=terminated[:N], y=y[:N], base=0, count=N, n_samples=N)
+    hawk.run(kernel, x=x[:N], terminated=terminated[:N], y=y[:N], base=0, count=N, n_samples=N)
     np.testing.assert_allclose(y[:N], x[:N] + 1.0)
     assert not y[N:].any()
 
@@ -244,7 +244,7 @@ def test_a_longer_plane_than_n_samples_is_refused_with_the_slice_to_pass(built):
     y = np.zeros(2 * N)
     with pytest.raises(HawkError, match=rf"plane 'x' is declared 1 component\(s\) wide, so at n={N} its plane is "
                                         rf"\({N},\); got \({2 * N},\); pass a slice of {N} samples"):
-        rt.run(kernel, x=x, terminated=terminated, y=y, n_samples=N)
+        hawk.run(kernel, x=x, terminated=terminated, y=y, n_samples=N)
     assert not y.any()
 
 
@@ -255,7 +255,7 @@ def test_a_shorter_plane_than_n_samples_is_refused_with_the_slice_to_pass(built)
     terminated = np.zeros(N, dtype=bool)
     y = np.zeros(N)
     with pytest.raises(HawkError, match=rf"plane 'x'.*got \({N - 1},\); pass a slice of {N} samples"):
-        rt.run(kernel, x=x, terminated=terminated, y=y, n_samples=N)
+        hawk.run(kernel, x=x, terminated=terminated, y=y, n_samples=N)
 
 
 class _DlpackOnly:
@@ -278,12 +278,12 @@ def test_an_array_that_exports_dlpack_without_the_buffer_protocol_runs_a_kernel(
     x = np.arange(N, dtype=float)
     x.flags.writeable = False
     y = np.zeros(N)
-    rt.run(kernel, x=_DlpackOnly(x), terminated=_DlpackOnly(np.zeros(N, dtype=bool)), y=_DlpackOnly(y), n_samples=N)
+    hawk.run(kernel, x=_DlpackOnly(x), terminated=_DlpackOnly(np.zeros(N, dtype=bool)), y=_DlpackOnly(y), n_samples=N)
     np.testing.assert_array_equal(y, x + 1.0)
     frozen = np.zeros(N)
     frozen.flags.writeable = False
     with pytest.raises(HawkError, match=r"'y'.*writable"):
-        rt.run(kernel, x=_DlpackOnly(x), terminated=_DlpackOnly(np.zeros(N, dtype=bool)), y=_DlpackOnly(frozen),
+        hawk.run(kernel, x=_DlpackOnly(x), terminated=_DlpackOnly(np.zeros(N, dtype=bool)), y=_DlpackOnly(frozen),
                n_samples=N)
 
 
@@ -295,7 +295,7 @@ def test_an_exporter_whose_dlpack_is_not_a_capsule_is_refused_naming_the_argumen
 
     kernel = _diagnostic(built)
     with pytest.raises(HawkError, match=rf"argument 'x': NotACapsule.__dlpack__ returned a {type(returned).__name__}, not a DLPack capsule"):
-        rt.run(kernel, x=NotACapsule(np.arange(N, dtype=float)), terminated=np.zeros(N, dtype=bool), y=np.zeros(N), n_samples=N)
+        hawk.run(kernel, x=NotACapsule(np.arange(N, dtype=float)), terminated=np.zeros(N, dtype=bool), y=np.zeros(N), n_samples=N)
 
 
 def test_an_array_that_exports_dlpack_without_a_buffer_and_needs_a_view_is_refused_by_name(built):
@@ -306,8 +306,8 @@ def test_an_array_that_exports_dlpack_without_a_buffer_and_needs_a_view_is_refus
     x = np.arange(3 * N, dtype=float).reshape(3, N)
     y = np.zeros((3, N))
     with pytest.raises(HawkError, match=r"'x' exports DLPack and is not a NumPy array.*pass it as \(3, 'N'\).*numpy.asarray\(x\)"):
-        rt.run(kernel, x=_DlpackOnly(np.asfortranarray(x.T)), a=2.0, y=y)
-    rt.run(kernel, x=_DlpackOnly(x), a=2.0, y=_DlpackOnly(y))
+        hawk.run(kernel, x=_DlpackOnly(np.asfortranarray(x.T)), a=2.0, y=y)
+    hawk.run(kernel, x=_DlpackOnly(x), a=2.0, y=_DlpackOnly(y))
     np.testing.assert_array_equal(y, 2.0 * x)
 
 

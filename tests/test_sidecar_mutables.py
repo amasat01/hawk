@@ -112,7 +112,6 @@ def test_a_512_wide_vector_assign_compiles_and_runs_under_each_host_compiler(
     import shutil
 
     from hawk import Mutable, Param, Vector, kernel
-    from hawk.artifact import build_bundle
 
     if shutil.which(cxx) is None:
         pytest.fail(f"no {cxx} on PATH; a skipped compile row is not a pass")
@@ -122,7 +121,7 @@ def test_a_512_wide_vector_assign_compiles_and_runs_under_each_host_compiler(
     def scale512(x: Vector[512], a: Param, y: Mutable[Vector[512]]):
         y = a * x
 
-    bundle = build_bundle([scale512], tmp_path / cxx, targets=("host",),
+    bundle = hawk.build([scale512], tmp_path / cxx, targets=("host",),
                           cache_dir=str(tmp_path / ("cache_" + cxx)), options={"host.profile": "native"})
     x = np.arange(512 * 8, dtype=float).reshape(512, 8)
     y = np.zeros_like(x)

@@ -13,7 +13,6 @@ import logging
 
 import hawk
 from hawk import Scalar
-from hawk.artifact import build_bundle
 
 
 @hawk.kernel
@@ -23,7 +22,7 @@ def scaled(x: Scalar) -> Scalar:
 
 def build_into(tmp_path, name):
     """Build ``scaled`` for the host into ``tmp_path / name`` over one store shared by every call of the test."""
-    return build_bundle(
+    return hawk.build(
         [scaled], tmp_path / name, targets=("host",), cache_dir=str(tmp_path / "store")
     )
 

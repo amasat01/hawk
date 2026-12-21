@@ -40,7 +40,6 @@ from conftest import _launch, _xp
 import hawk
 import hawk.math as M
 from hawk import Index, Mutable, Scalar, Terminated, Vector
-from hawk.artifact import build_bundle
 from hawk import _ir
 from _oracle import sidecar_at
 
@@ -82,16 +81,16 @@ def plain_switch(k: Index, bs: Vector[K], y: Mutable[Scalar]):
 def built(tmp_path_factory, cache_dir):
     root = pathlib.Path(tmp_path_factory.mktemp("mix"))
     return {
-        "local": build_bundle(
+        "local": hawk.build(
             [mix_auto, mix_switch, plain_switch],
             root / "local",
             targets=("cuda", "host"),
             cache_dir=cache_dir,
         ),
-        "seg": build_bundle(
+        "seg": hawk.build(
             [mix_seg], root / "seg", targets=("cuda", "host"), cache_dir=cache_dir
         ),
-        "static": build_bundle(
+        "static": hawk.build(
             [mix_static], root / "static", targets=("cuda", "host"), cache_dir=cache_dir
         ),
     }
@@ -197,7 +196,7 @@ def walker(k: Index, bs: Vector[K], terminated: Terminated, x: Mutable[Scalar]):
 @pytest.fixture(scope="module")
 def fused(tmp_path_factory, cache_dir):
     root = pathlib.Path(tmp_path_factory.mktemp("fused_mix"))
-    return build_bundle([walker], root, targets=("cuda", "host"), cache_dir=cache_dir)
+    return hawk.build([walker], root, targets=("cuda", "host"), cache_dir=cache_dir)
 
 
 def _fused_run(bundle, target, words):
@@ -247,7 +246,7 @@ def test_a_carried_selector_inside_the_fused_loop_is_not_static():
         bs: Vector[K], terminated: Terminated, x: Mutable[Scalar], c: Mutable[Index]
     ):
         x = x + M.dispatch(c, _branches(bs), strategy="auto")
-        c = M.select(x > 1.0, c, c + 1)
+        c = M.where(x > 1.0, c, c + 1)
         terminated = x > 1e9
 
     (_group,) = _ir.dispatch_groups(drifter.walk)
@@ -264,14 +263,14 @@ def test_auto_segmented_runs_unfused(tmp_path, cache_dir):
     ref = hawk.resolve_dispatch(walker, {"dispatch0": "switch"}).step
     # exact profile: the unit and the switch step contract no multiply-add
     # differently, so they agree bit for bit
-    bundle = build_bundle(
+    bundle = hawk.build(
         [split],
         tmp_path / "split",
         targets=("host",),
         cache_dir=cache_dir,
         options={"host.profile": "native"},
     )
-    ref_bundle = build_bundle(
+    ref_bundle = hawk.build(
         [ref.__class__("walker_ref", ref.sinks, ref.planes, kind=ref.kind)],
         tmp_path / "ref",
         targets=("host",),

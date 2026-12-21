@@ -62,7 +62,7 @@ def test_a_device_this_machine_does_not_run_is_refused_by_name():
     # No machine has this ordinal: without a card the library does not run here, with one it has no door for the ordinal.
     with pytest.raises(
         HawkError,
-        match=r"cuda library does not run here|cuda backend at .* has no runtime door for device 4096",
+        match=r"cuda library does not run here|cuda backend at .* has no runtime for device 4096",
     ):
         hawk.Stream(device="cuda:4096")
 
@@ -152,7 +152,7 @@ def _count_stream_use(monkeypatch):
     def record(function, *arguments):
         calls.append((threading.get_ident(), function, arguments[0]))
 
-    monkeypatch.setattr(streams, "through_door", record)
+    monkeypatch.setattr(streams, "_through_door", record)
     return calls
 
 

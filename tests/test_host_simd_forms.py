@@ -28,7 +28,6 @@ from test_host_simd import ACTIVE, osc_step
 
 import hawk
 from hawk import Mutable, Scalar, Terminated
-from hawk.artifact import build_bundle
 
 ENTRY = "osc_step_host"
 #: Mach-O spells every C symbol with a leading underscore, ELF does not.
@@ -86,7 +85,7 @@ def native_cache(tmp_path_factory):
 
 @pytest.fixture(scope="module")
 def native(tmp_path_factory, native_cache):
-    return build_bundle([osc_step], tmp_path_factory.mktemp("simd_forms"), targets=("host",), cache_dir=str(native_cache),
+    return hawk.build([osc_step], tmp_path_factory.mktemp("simd_forms"), targets=("host",), cache_dir=str(native_cache),
                         options={"host.profile": "native"})
 
 
@@ -97,7 +96,7 @@ def mapped_cache(tmp_path_factory):
 
 @pytest.fixture(scope="module")
 def mapped(tmp_path_factory, mapped_cache):
-    return build_bundle([osc_step], tmp_path_factory.mktemp("simd_forms_map"), targets=("host",), cache_dir=str(mapped_cache),
+    return hawk.build([osc_step], tmp_path_factory.mktemp("simd_forms_map"), targets=("host",), cache_dir=str(mapped_cache),
                         options={"host.profile": "native"}, kind=ACTIVE)
 
 
@@ -138,7 +137,7 @@ def short_loop(x: Mutable[Scalar], t: Mutable[Scalar], terminated: Terminated):
 def test_a_float32_host_loop_vectorises_with_packed_arithmetic(tmp_path):
     """A guarded, finishing float32 kernel: the lane guards are as wide as the state, so the sample loop is not left scalar."""
     # the cache is a folder of its own: a build publishes into a folder that holds nothing else
-    bundle = build_bundle([short_loop], tmp_path / "built", mode="float32", targets=("host",), cache_dir=str(tmp_path / "c"),
+    bundle = hawk.build([short_loop], tmp_path / "built", precision="float32", targets=("host",), cache_dir=str(tmp_path / "c"),
                           options={"host.profile": "native"}, defines=("HAWK_HOST_INTERCHANGE=0",))
     if _lane_guards_taken(tmp_path / "c", bundle.place / "short_loop.cpp"):
         assert _packed_single_ops(bundle.library, "short_loop_host") > 0

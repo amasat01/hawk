@@ -31,7 +31,6 @@ from __future__ import annotations
 import pytest
 
 import hawk
-from hawk.artifact import build_bundle
 from hawk import Mutable, Param, Scalar, Terminated
 from hawk.ext import Guard, Kind
 from hawk.errors import HawkError
@@ -80,7 +79,7 @@ def test_refuses_a_segmented_unit(tmp_path):
 
     kern = hawk.kernel(seg, kind=MAP)
     with pytest.raises(HawkError, match="index map in a segmented"):
-        build_bundle([kern], tmp_path, targets=("host",), kind=MAP)
+        hawk.build([kern], tmp_path, targets=("host",), kind=MAP)
 
 
 def test_a_plain_member_of_an_active_bundle_reads_no_map(tmp_path):
@@ -92,7 +91,7 @@ def test_a_plain_member_of_an_active_bundle_reads_no_map(tmp_path):
         y = omega * 2.0
 
     active, other = hawk.kernel(_step, kind=MAP), hawk.kernel(plain)
-    bundle = build_bundle([active, other], tmp_path, targets=("host",))
+    bundle = hawk.build([active, other], tmp_path, targets=("host",))
     lookups = {a.name: {n for role, n in a.description["arg_spec"] if role == "lookup"}
                for a in bundle.artifacts}
     assert lookups[active.name] == {"active_map", "active_count"}

@@ -242,7 +242,7 @@ def build_artifact(directory, targets) -> object:
     import hawk
 
     return hawk.build([step_kernel()], pathlib.Path(directory),
-                        mode="float32", targets=tuple(targets))
+                        precision="float32", targets=tuple(targets))
 
 
 def built_targets(bundle) -> list:

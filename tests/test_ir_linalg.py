@@ -67,7 +67,7 @@ from __future__ import annotations
 # --- the sidecar descriptor reads declared shapes ----------------------------------
 
 def _sidecar(**kw):
-    base = {"scalar_type": "float64", "mutables": [], "params": [], "arg_dtypes": {}}
+    base = {"precision": "float64", "mutables": [], "params": [], "arg_dtypes": {}}
     base.update(kw)
     # the slots these rows describe are the mirror-shaped ones: outputs, vectors and matrices
     base["arg_mirrors"] = {name: "GRefMirror" for _role, name in base.get("arg_spec", ())}

@@ -45,7 +45,6 @@ import pytest
 
 import hawk
 from hawk import Index, Kernel, Mutable, Scalar, Table, Terminated, kernel
-from hawk.artifact import build_bundle
 from hawk.diff import jvp, vjp
 from hawk import _ir
 
@@ -115,7 +114,7 @@ def bundles(tmp_path_factory, cache_dir):
              "derived": [_smooth, _derived(_smooth, vjp, ("x",), "smooth_vjp"),
                          _derived(_smooth, jvp, ("x",), "smooth_jvp")]}
     root = tmp_path_factory.mktemp("h36")
-    return {(unit, tag): build_bundle(kernels, root / f"{unit}_{tag}",
+    return {(unit, tag): hawk.build(kernels, root / f"{unit}_{tag}",
                                       targets=("cuda", "host"),
                                       cache_dir=cache_dir, **kw)
             for unit, kernels in units.items()

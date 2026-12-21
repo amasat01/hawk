@@ -10,7 +10,7 @@ import pytest
 
 import hawk
 from hawk import HawkError, Mutable, Param, Scalar
-from hawk.artifact import build, build_bundle, emit_source
+from hawk.artifact import build_one, emit_source
 
 
 @hawk.kernel
@@ -39,14 +39,14 @@ def test_a_bad_option_is_refused_by_name_on_every_entry_and_nothing_is_written(
     """An unknown target, an unknown key, a name without its target and a value that is not plain data are each refused."""
     cache = tmp_path / "cache"
     entries = (
-        lambda: build_bundle(
+        lambda: hawk.build(
             [op_affine],
             tmp_path / "bundle",
             targets=("host",),
             options=options,
             cache_dir=cache,
         ),
-        lambda: build(
+        lambda: build_one(
             op_affine,
             tmp_path / "single",
             targets=("host",),
@@ -69,7 +69,7 @@ def test_a_bad_option_is_refused_by_name_on_every_entry_and_nothing_is_written(
 
 
 @pytest.mark.parametrize("keyword", ["device_arch", "literal_table", "host_profile", "embedded_profile"])
-@pytest.mark.parametrize("entry", [emit_source, build, build_bundle])
+@pytest.mark.parametrize("entry", [emit_source, build_one, hawk.build])
 def test_a_removed_keyword_is_refused_as_an_unknown_one(entry, keyword, tmp_path):
     """The old spellings of the target options are gone: each is the ordinary unknown-keyword refusal, naming the keyword."""
     args = (op_affine,) if entry is emit_source else (op_affine, tmp_path)

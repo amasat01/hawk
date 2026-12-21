@@ -19,7 +19,7 @@ Conventions, off the kernel's declaration:
 * the float MODE (``"float32"`` / ``"float64"``) is the dtype of the call's floating
   planes, selects the build, and every floating plane must agree.
 
-What the door makes (the rows and companions of a reduction, the finished counter,
+What the runtime makes (the rows and companions of a reduction, the finished counter,
 the step-count word) is not a bridge's concern and is absent from the names here.
 """
 
@@ -31,14 +31,13 @@ from types import MappingProxyType
 import numpy as np
 
 from hawk import _integers
-from hawk.errors import HawkError
+from hawk.errors import FloatModeError
 from hawk.runtime import ACTIVE_SET_PLANES
 
 __all__ = [
     "FLOAT_MODES",
     "INPUT_ROLES",
     "OUTPUT_ROLES",
-    "FloatModeError",
     "Signature",
     "call_mode",
     "describe_kernel",
@@ -252,10 +251,6 @@ class Signature:
     def differentiable(self, name) -> bool:
         """Whether ``name`` carries a derivative (a float plane or cell)."""
         return self.is_float(name) and self.role[name] != "terminated"
-
-
-class FloatModeError(HawkError, TypeError, ValueError):
-    """A call's floating planes name no single float32/float64 build."""
 
 
 def call_mode(who, dtypes, *, promote=False) -> str:

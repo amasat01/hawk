@@ -32,12 +32,11 @@ from test_group_body import (
 )
 
 import hawk
-from hawk.artifact import build_bundle
 
 
 def _bundle(kernels, tmp_path_factory, cache_dir, name):
     """``kernels`` built for the card and the host, once."""
-    return build_bundle(
+    return hawk.build(
         kernels,
         tmp_path_factory.mktemp(name),
         targets=("cuda", "host"),

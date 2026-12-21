@@ -177,7 +177,7 @@ def _divisions() -> str:
 def test_a_quotient_by_a_constant_equals_numpy_bit_for_bit(cache_dir, dtype):
     scope = flow.exec_source(_divisions(), {"Scalar": Scalar, "Mutable": Mutable}, name="divisions.py")
     plan = hawk.deploy(kernel(scope["divides"]), targets=("host",), cache_dir=cache_dir,
-                       scalar_type=np.dtype(dtype).name)
+                       precision=np.dtype(dtype).name)
     x = np.random.default_rng(0).uniform(-1e3, 1e3, 4096).astype(dtype)
     got = [np.zeros_like(x) for _ in CONSTANTS]
     plan(x, *got)

@@ -79,7 +79,7 @@ def test_a_guard_mask_outside_a_non_empty_vocabulary_refuses_at_construction():
 
 
 def test_build_with_no_kind_uses_the_kernels_own_kind(tmp_path, cache_dir):
-    from hawk.artifact import build
+    from hawk.artifact import build_one
     from hawk.ext import compensated
 
     OWN_KIND = Kind("own_kind_comp", sink=compensated(into="c"))
@@ -88,14 +88,14 @@ def test_build_with_no_kind_uses_the_kernels_own_kind(tmp_path, cache_dir):
     def own_kind_solo(x: Scalar, y: Mutable[Scalar]):
         y = x
 
-    art = build(own_kind_solo, tmp_path / "own_kind_a", targets=("host",),
+    art = build_one(own_kind_solo, tmp_path / "own_kind_a", targets=("host",),
                cache_dir=cache_dir)
     text = (art.place / "own_kind_solo.cpp").read_text()
     assert "hawk_abi::store_compensated(" in text
 
     other = Kind("other_kind")
     with pytest.raises(HawkError, match="differing from the kernel's own"):
-        build(own_kind_solo, tmp_path / "own_kind_b", targets=("host",), kind=other,
+        build_one(own_kind_solo, tmp_path / "own_kind_b", targets=("host",), kind=other,
              cache_dir=cache_dir)
 
 

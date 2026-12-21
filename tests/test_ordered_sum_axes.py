@@ -85,9 +85,8 @@ def test_the_description_states_the_kept_axis_of_a_sum_as_the_axes_of_its_declar
 ):
     """A sum over ``a`` of a ``(a=3, b=4)`` Grid keeps ``b``: the published description names the output plane with no payload and the
     one axis, label and extent, the shape a caller binds it at. Oracle: the kept axis of the NumPy sum, ``b`` of 4."""
-    from hawk.artifact import build_bundle
 
-    built = build_bundle(
+    built = hawk.build(
         [two_axes("a")], tmp_path, targets=("host",), cache_dir=cache_dir
     )
     assert built.artifacts[0].description["plane_axes"] == {

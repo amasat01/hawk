@@ -15,9 +15,7 @@ import pytest
 
 import hawk
 import hawk.math as m
-from hawk import runtime as rt
 from conftest import sidecar_of
-from hawk.artifact import build_bundle
 
 WIDTH, LANES = 4, 64
 EPS = np.finfo(np.float64).eps
@@ -50,10 +48,10 @@ def one_component(x: hawk.Vector[WIDTH], out: hawk.Mutable[hawk.Scalar]):
 
 
 def _run(kernel, x, tmp_path, cache_dir):
-    bundle = build_bundle([kernel], tmp_path, targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"})
+    bundle = hawk.build([kernel], tmp_path, targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"})
     out = np.zeros(LANES)
     plane = np.ascontiguousarray(x.T)       # (WIDTH, LANES): one row per component
-    rt.run(rt.load(bundle.directory, kernel.name, sidecar_of(bundle, kernel.name)), x=plane, out=out)
+    hawk.run(hawk.load(bundle.directory, kernel.name, sidecar_of(bundle, kernel.name)), x=plane, out=out)
     return out
 
 

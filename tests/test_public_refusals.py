@@ -11,7 +11,6 @@ import pytest
 
 import hawk
 from hawk import HawkError, Scalar, _ir, errors, backends
-from hawk.artifact import build_bundle
 
 
 def test_a_kernel_named_after_a_c_library_function_is_refused_naming_it_and_asking_for_another_name(
@@ -40,7 +39,7 @@ def test_a_kernel_named_after_a_c_library_function_is_refused_naming_it_and_aski
         with pytest.raises(
             HawkError, match=rf"'{kernel.name}'.*reserved.*name the kernel otherwise"
         ):
-            build_bundle([kernel], tmp_path / kernel.name, targets=("host",))
+            hawk.build([kernel], tmp_path / kernel.name, targets=("host",))
 
 
 def test_an_ordinary_kernel_name_traces():
@@ -83,7 +82,7 @@ def test_a_build_for_no_target_is_refused_naming_the_served_targets_and_publishe
         HawkError,
         match=rf"'scaled': no target to build; the served targets are {served}",
     ):
-        build_bundle(
+        hawk.build(
             [scaled], tmp_path / "bundle", targets=(), cache_dir=tmp_path / "cache"
         )
     assert not (tmp_path / "bundle").exists()
@@ -102,7 +101,7 @@ def test_a_target_no_backend_serves_is_refused_naming_it_and_where_the_search_lo
     with pytest.raises(
         HawkError, match=r"target 'nosuch' is served by no backend found"
     ) as refused:
-        build_bundle(
+        hawk.build(
             [scaled],
             tmp_path / "bundle",
             targets=("nosuch",),

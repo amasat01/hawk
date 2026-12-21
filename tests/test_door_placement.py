@@ -18,8 +18,8 @@ def test_hawk_holds_no_door_table_and_two_asks_for_host_memory_give_one_door():
     held = [value for value in vars(backend).values() if isinstance(value, (dict, list, tuple, set))]
     assert not [value for value in held if any(isinstance(item, _aerie.Door) for item in _items(value))]
     assert _place.door_of(_place.HOST) is door
-    assert backend.runtime_door() is door
-    assert door in backend.open_doors()
+    assert backend._runtime_door() is door
+    assert door in backend._open_doors()
 
 
 def _items(collection):

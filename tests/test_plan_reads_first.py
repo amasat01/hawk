@@ -108,12 +108,12 @@ def test_forget_empties_the_memos_of_the_serving_backend_and_of_the_target_id():
     plan = hawk.deploy(hawk.kernel(_axpb))
     plan.bind(x=np.arange(N, dtype=np.float64), y=np.zeros(N)).close()
     assert (
-        backends.serving.cache_info().currsize
+        backends._served.cache_info().currsize
         and backends._target_id.cache_info().currsize
     )
     backends.forget()
     assert (
-        backends.serving.cache_info().currsize == 0
+        backends._served.cache_info().currsize == 0
         and backends._target_id.cache_info().currsize == 0
     )
 

@@ -14,9 +14,10 @@ import platform
 
 import pytest
 
+import hawk
 from hawk import HawkError, Mutable, Scalar, kernel
 from _unit_sidecar import build_key
-from hawk.artifact import build_bundle, emit_source
+from hawk.artifact import emit_source
 
 _build = importlib.import_module("hawk.artifact.build")
 HOST = ("host",)
@@ -94,7 +95,7 @@ def test_the_emitted_text_is_the_same_under_every_profile_on_arm64():
 
 @pytest.mark.parametrize("level", ["O0", "O1", "O2", "O3"])
 def test_a_host_build_compiles_at_every_level_of_the_ladder(tmp_path, level):
-    built = build_bundle(
+    built = hawk.build(
         [axpb],
         tmp_path / level,
         targets=HOST,

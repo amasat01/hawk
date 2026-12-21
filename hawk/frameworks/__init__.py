@@ -16,9 +16,9 @@ test files that are the evidence of a certified one.
 from types import MappingProxyType
 from typing import NamedTuple
 
-from ._layout import LayoutWarning
+from ._layout import LayoutWarning  # noqa: F401 the class keeps its earlier path
 
-__all__ = ["BRIDGES", "Bridge", "LayoutWarning"]
+__all__ = ["BRIDGES", "Bridge"]
 
 
 class Bridge(NamedTuple):

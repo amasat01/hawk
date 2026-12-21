@@ -54,7 +54,7 @@ from .value import (
     literal_int,
     node_of,
     own_column_rewrite_advice,
-    select,
+    where as _where,
 )
 
 #: The reserved prefix of every name this pass synthesises.
@@ -553,7 +553,7 @@ class _LoopBuilder:
         if ttype.shape != () or ttype.dtype != "bool":
             raise HawkError(
                 f"{self.where}: a `break` condition must be a rank-0 bool "
-                f"(a comparison, land / lor / lnot), got {ttype!r}"
+                f"(a comparison, logical_and / logical_or / logical_not), got {ttype!r}"
             )
         self._exit = (node, values)
 
@@ -855,7 +855,7 @@ def _merged(cond: Any, on_true: Any, on_false: Any, shared: bool) -> Any:
         return (
             stored
             if stored is not None
-            else _as_switch(select(cond, on_true, on_false), shared)
+            else _as_switch(_where(cond, on_true, on_false), shared)
         )
     if isinstance(on_true, layouts[:3]) or isinstance(on_false, layouts[:3]):
         if type(on_true) is not type(on_false) or len(on_true) != len(on_false):
@@ -876,7 +876,7 @@ def _merged(cond: Any, on_true: Any, on_false: Any, shared: bool) -> Any:
         and not isinstance(on_true, bool)
         and not isinstance(on_false, bool)
     ):
-        return select(cond, on_true, on_false)
+        return _where(cond, on_true, on_false)
     raise _Mismatch
 
 
@@ -981,7 +981,7 @@ def _store_under(cond: Any, on_true: Any, on_false: Any) -> Any:
             index, value = node.operands[1], Value(node.operands[2])
             current = Value(_ir.make("component_at", (base, index)))
             merged = (
-                select(cond, value, current) if taken else select(cond, current, value)
+                _where(cond, value, current) if taken else _where(cond, current, value)
             )
             return Value(_ir.make("set_component_at", (base, index, node_of(merged))))
     return None
@@ -1642,7 +1642,7 @@ def _validate(
                 filename,
                 "`while` is not a body form: a loop needs a compile-time "
                 "trip count. Write `for _ in range(CAP):` with "
-                "`if lnot(cond): break` as its first statement",
+                "`if logical_not(cond): break` as its first statement",
             )
         if not isinstance(st, _ALLOWED_STMTS):
             raise _not_a_form(st, filename)
@@ -1709,7 +1709,7 @@ def _validate(
                     exits[1],
                     filename,
                     "a `for` may hold ONE `if cond: break`; combine the "
-                    "conditions with lor(...)",
+                    "conditions with logical_or(...)",
                 )
             for x in exits:
                 _check_expr(x.test, filename)
@@ -3018,7 +3018,7 @@ def _finish_store(
             filename,
             f"kernel {kernel!r}: the mask {name!r} is finished twice; a "
             f"mask takes exactly ONE `{name} = cond` statement — "
-            "combine the conditions with lor(...)",
+            "combine the conditions with logical_or(...)",
         )
     if loops:
         raise _err(

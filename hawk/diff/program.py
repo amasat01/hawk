@@ -6,7 +6,7 @@
 A builder (:meth:`hawk.Graph.builder`) makes a graph of launches, whole-plane nodes, conditionals and forks. The forward
 derivative re-records that graph with tangent planes: a launch becomes the launch of the kernel that computes its outputs
 and their tangents together, a whole-plane node gains its tangent node, and conditionals and forks keep their structure and
-their tests. The reverse derivative is the door's reverse of the recorded run, the mechanism of :func:`hawk.reverse`.
+their tests. The reverse derivative is the runtime's reverse of the recorded run, the mechanism of :func:`hawk.reverse`.
 
 Tangent arrays: the caller gives the tangent of a builder's array parameter by the parameter's name in ``tangents=``; every
 other float array of the program gets a zero tangent made beside it. :meth:`~hawk.Graph.tangent_of` answers the tangent of
@@ -199,7 +199,7 @@ def _gathered(
     scalar = str(plane.dtype)
     if ("gather", scalar) not in cache:
         # built as the program's own kernels were, when it has any, for the plane's type
-        settings = {**cache["settings"], "scalar_type": scalar, "reverse": False}
+        settings = {**cache["settings"], "precision": scalar, "reverse": False}
         cache[("gather", scalar)] = deploy(_gather_kernel(), **settings)
     made, capture.nodes = capture.nodes, []
     launch = _Launch(

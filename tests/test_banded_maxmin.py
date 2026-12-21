@@ -40,22 +40,21 @@ def _data(n):
 
 
 def _run(kernel, name, x, target, tmp_path):
-    from hawk.artifact import build_bundle
 
-    bundle = build_bundle([kernel], tmp_path / target, mode="banded", targets=(target,), options={"host.profile": "native"})
+    bundle = hawk.build([kernel], tmp_path / target, precision="emulated", targets=(target,), options={"host.profile": "native"})
     planes = {"x": x, name: np.zeros(1)}
-    planes = {k: hawk.banded_pack(hawk.asarray(v)) for k, v in planes.items()}
+    planes = {k: hawk.emulated_pack(hawk.asarray(v)) for k, v in planes.items()}
     if target == "cuda":
         planes = {k: hawk.asarray(v, device="cuda:0") for k, v in planes.items()}
     hawk.plan(hawk.load(bundle.directory, kernel.name), hawk.DeviceKernel).bind(**planes).launch()
     if target == "cuda":
         hawk.synchronize()
     out = hawk.to_numpy(planes[name])
-    return np.asarray(hawk.banded_unpack(out)).copy(), np.asarray(out).view(np.uint64).copy()
+    return np.asarray(hawk.emulated_unpack(out)).copy(), np.asarray(out).view(np.uint64).copy()
 
 
 def _decoded(x):
-    return np.asarray(hawk.banded_unpack(hawk.banded_pack(hawk.asarray(x)))).copy()
+    return np.asarray(hawk.emulated_unpack(hawk.emulated_pack(hawk.asarray(x)))).copy()
 
 
 CASES = ((peak, "hi", np.max), (trough, "lo", np.min))

@@ -21,7 +21,6 @@ import pytest
 
 import hawk
 from hawk import HawkError, Mutable, Param, Scalar, Terminated, backends
-from hawk.graph import GraphPipeline
 from hawk.runtime import PlaneStore
 
 N = 13
@@ -84,7 +83,7 @@ class _StandInDevice:
             m for m in backends._roster()[1]["aeries"] if m["shown"] == host.name
         )
         self._backend = backends.Backend(Path(manifest["folder"]), manifest)
-        self._door = self._backend.runtime_door()
+        self._door = self._backend._runtime_door()
 
     def __getattr__(self, name):
         return getattr(self._door, name)
@@ -109,14 +108,14 @@ def device():
 
 
 def test_a_graph_moves_to_the_device_door_when_device_work_comes_after_host_work():
-    graph = GraphPipeline()
+    graph = hawk.GraphPipeline()
     graph._store_over(HOST_DOOR)
     graph._store_over(DEVICE_DOOR)
     assert graph._door is DEVICE_DOOR
 
 
 def test_host_work_joins_a_device_graph_and_the_graph_keeps_its_door():
-    graph = GraphPipeline()
+    graph = hawk.GraphPipeline()
     store = graph._store_over(DEVICE_DOOR)
     assert graph._store_over(HOST_DOOR) is store and graph._door is DEVICE_DOOR
 
@@ -126,17 +125,18 @@ def test_a_graph_of_host_and_device_memory_takes_the_device_door_whichever_comes
     first,
 ):
     other = DEVICE_DOOR if first is HOST_DOOR else HOST_DOOR
-    graph = GraphPipeline()
+    graph = hawk.GraphPipeline()
     graph._store_over(first)
     store = graph._store_over(other)
     assert graph._door is DEVICE_DOOR and graph._store_over(DEVICE_DOOR) is store
 
 
 def test_planes_in_two_devices_are_refused_by_name():
-    graph = GraphPipeline()
+    graph = hawk.GraphPipeline()
     graph._store_over(DEVICE_DOOR)
     with pytest.raises(
-        HawkError, match=r"a graph runs on one door.*second device's memory.*hawk.copy"
+        HawkError,
+        match=r"a graph runs on one runtime.*second device's memory.*hawk.copy",
     ):
         graph._store_over(OTHER_DEVICE_DOOR)
 
@@ -185,9 +185,9 @@ def test_a_kernel_over_host_arrays_is_made_again_through_the_door_it_joins(devic
     """Oracle: NumPy. The plan runs through the stand-in's own context after the join, and not before it."""
     x, y = X.copy(), np.zeros(N)
     bound = TWICE.bind(x=x, y=y)
-    first = bound.door
+    first = bound._door
     bound.join(PlaneStore(device))
-    assert first is not device.real and bound.door is device
+    assert first is not device.real and bound._door is device
     bound.launch()
     bound.wait()
     np.testing.assert_array_equal(y, 2.0 * X)
@@ -248,10 +248,10 @@ def test_a_hand_made_graph_of_host_kernels_takes_the_device_door_and_runs_there(
     """Oracle: NumPy. The graph is moved to the stand-in between its two kernels, so the first is made again at the build."""
     x, h, z = X.copy(), np.zeros(N), np.zeros(N)
     first, second = TWICE.bind(x=x, y=h), PLUS3.bind(x=h, y=z)
-    graph = GraphPipeline().add(first)
+    graph = hawk.GraphPipeline().add(first)
     graph._store_over(device)
     graph.add(second).build()
-    assert first.door is device and second.door is device
+    assert first._door is device and second._door is device
     for _ in range(2):
         graph.launch()
         graph.synchronize()
@@ -309,7 +309,7 @@ def test_a_runner_over_host_arrays_is_refused_by_name_in_a_graph_of_a_device(dev
     graph._store_over(device)
     graph.add(runner)
     with pytest.raises(
-        HawkError, match="a runner runs through the door of its own memory"
+        HawkError, match="a runner runs through the runtime of its own memory"
     ):
         graph.build()
 
@@ -468,4 +468,4 @@ def test_a_plan_over_device_arrays_states_the_device_backend_and_one_over_host_a
         on_device.backend in backends.found()
         and on_host.backend == backends.host().name
     )
-    assert on_device.door in backends.found()[on_device.backend].open_doors()
+    assert on_device._door in backends.found()[on_device.backend]._open_doors()

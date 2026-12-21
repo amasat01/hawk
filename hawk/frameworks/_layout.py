@@ -48,7 +48,7 @@ def warn_promoted(name, have, want, *, stacklevel=1) -> None:
     ``want`` (dtype names), a copy on every call."""
     warnings.warn(
         f"plane {name!r} is {have}; promoted to {want} (a copy each call): pass "
-        f"{want}, or deploy in {have} with hawk.deploy(kernel, scalar_type={have!r})",
+        f"{want}, or deploy in {have} with hawk.deploy(kernel, precision={have!r})",
         LayoutWarning,
         stacklevel=stacklevel + 1,
     )

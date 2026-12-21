@@ -166,6 +166,7 @@ content/howto_threading
 content/howto_several_devices
 content/howto_build_cache
 content/howto_host_compiler
+content/howto_read_a_kernel_ir
 content/determinism
 ```
 

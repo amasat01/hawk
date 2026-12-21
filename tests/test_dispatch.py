@@ -25,7 +25,6 @@ from conftest import sidecar_of
 
 import hawk
 import hawk.math as M
-from hawk.artifact import build_bundle
 from hawk.diff import jvp, vjp
 from hawk import HawkError, _ir
 from hawk.trace.value import dispatch_node as _dispatch
@@ -268,18 +267,18 @@ N = 40
 @pytest.fixture(scope="module")
 def dispatch_bundle(tmp_path_factory, cache_dir):
     root = tmp_path_factory.mktemp("hawk_dispatch")
-    return build_bundle(_KERNELS, root, targets=("cuda", "host"), cache_dir=cache_dir)
+    return hawk.build(_KERNELS, root, targets=("cuda", "host"), cache_dir=cache_dir)
 
 
 @pytest.fixture(scope="module")
 def segmented_bundle(tmp_path_factory, cache_dir):
-    """`build_bundle([kern])` expands EVERY segmented member into its K units
+    """`hawk.build([kern])` expands EVERY segmented member into its K units
     (`hawk/passes/segment.py`) before publishing — this bundle's own artifacts are
     `disp_r0_k2_seg__k0/__k1`, `disp_r0_k5_seg__k0..__k4`,
     `disp_r0_k16_seg__k0..__k15`: 2 + 5 + 16 = 23 units, no
     `disp_r0_k*_seg` artifact of its own."""
     root = tmp_path_factory.mktemp("hawk_dispatch_seg")
-    return build_bundle(_SEG_KERNELS, root, targets=("cuda", "host"),
+    return hawk.build(_SEG_KERNELS, root, targets=("cuda", "host"),
                         cache_dir=cache_dir)
 
 
@@ -601,7 +600,7 @@ def test_training_switch_rewrites_the_kind_plane_without_rebuild_or_retrace(
         _build.build_bundle = real_build_bundle
 
     assert calls["n"] == 0, (
-        f"no rebuild/re-trace between the two launches — build_bundle "
+        f"no rebuild/re-trace between the two launches — hawk.build "
         f"was called {calls['n']} time(s)"
     )
     assert dispatch_bundle.key == digest_before, (
@@ -685,7 +684,7 @@ def test_segmented_training_switch_rewrites_the_kind_plane_without_rebuild_or_re
         _build.build_bundle = real_build_bundle
 
     assert calls["n"] == 0, (
-        f"no rebuild/re-trace between the two launches — build_bundle "
+        f"no rebuild/re-trace between the two launches — hawk.build "
         f"was called {calls['n']} time(s)"
     )
     assert segmented_bundle.key == digest_before, (
@@ -721,7 +720,7 @@ def _argmax_consumer_branches(x):
 # a plane a kernel WROTE (``Mutable[Index]``, the stated 32-bit width) is read back as ``Index[np.int32]``
 @hawk.kernel
 def argmax_consumer(x: hawk.Scalar, kind: hawk.Index[np.int32], y: hawk.Mutable[hawk.Scalar]):
-    y = M.dispatch(M.index(M.real(kind), 4), _argmax_consumer_branches(x), strategy="switch")
+    y = M.dispatch(M.index(M.floating(kind), 4), _argmax_consumer_branches(x), strategy="switch")
 
 
 @pytest.mark.gpu
@@ -732,7 +731,7 @@ def test_a_kernel_written_kind_plane_is_consumed_in_the_same_captured_graph(
     in the SAME captured graph, so a switch involves no host at all. Launch
     once; rewrite ONLY the evidence (the logits plane, a cupy write) and
     launch the same graph object again: the kind plane and the dispatch both
-    follow, ``build_bundle`` is never called, and the host never touches the
+    follow, ``hawk.build`` is never called, and the host never touches the
     kind plane between the two launches. The host oracle runs the same
     router first (the Index plane comes back INTEGER-valued).
 
@@ -741,9 +740,8 @@ def test_a_kernel_written_kind_plane_is_consumed_in_the_same_captured_graph(
     import sys
 
     import cupy as cp
-    import hawk.runtime as RT
 
-    bundle = build_bundle([argmax_router, argmax_consumer],
+    bundle = hawk.build([argmax_router, argmax_consumer],
                           tmp_path / "h100_writer", targets=("cuda", "host"))
     n = 256
     rng = np.random.default_rng(20260909)
@@ -753,7 +751,7 @@ def test_a_kernel_written_kind_plane_is_consumed_in_the_same_captured_graph(
     sc_r = sidecar_of(bundle, "argmax_router")
     sc_c = sidecar_of(bundle, "argmax_consumer")
     kind_host = np.zeros(n, dtype=np.int32)
-    RT.run(RT.load(bundle.directory, "argmax_router", sc_r), base=0, count=n,
+    hawk.run(hawk.load(bundle.directory, "argmax_router", sc_r), base=0, count=n,
            n_samples=n, logits=logits, kind=kind_host)
     assert np.array_equal(kind_host, want)
     assert np.issubdtype(kind_host.dtype, np.integer)

@@ -23,8 +23,6 @@ from conftest import sidecar_of
 
 import hawk
 from hawk import Grid, Kernel, Scalar, Table, kernel
-from hawk import runtime as rt
-from hawk.artifact import build_bundle
 from hawk.diff import vjp
 from hawk._place import as_target
 
@@ -72,9 +70,9 @@ def looped(lane: Grid["net", "sample":SAMPLES], W: Table["net", "p":PARAMS], x: 
 def _build(dtype, root, source):
     """``(dtype, bundle of the gradient kernel, the gradient kernel)`` of the loss ``source``, built for the host."""
     loss = Kernel(f"{source.name}_{dtype}", source.sinks, source.planes)
-    home = build_bundle([loss], root / "loss", targets=("host",), mode=dtype, options={"host.profile": "native"})
+    home = hawk.build([loss], root / "loss", targets=("host",), precision=dtype, options={"host.profile": "native"})
     grad = Kernel(f"{source.name}_g_{dtype}", vjp(loss, wrt=("W",), primal_unit=home.key))
-    return dtype, build_bundle([grad], root / "grad", targets=("host",), mode=dtype, options={"host.profile": "native"}), grad
+    return dtype, hawk.build([grad], root / "grad", targets=("host",), precision=dtype, options={"host.profile": "native"}), grad
 
 
 @pytest.fixture(scope="module", params=["float32", "float64"])
@@ -93,7 +91,7 @@ def _launch(built):
     planes = {"W": W.ravel().copy(), "x": x.ravel().copy(), "y": y.ravel().copy(),
               "bar_out": np.ones(KEYS, dtype), "bar_W": np.zeros(KEYS * PARAMS, dtype)}
     names = {n for _, n in grad.arg_spec}
-    rt.run(rt.load(bundle.directory, grad.name, sidecar_of(bundle, grad.name)), **{k: v for k, v in planes.items() if k in names})
+    hawk.run(hawk.load(bundle.directory, grad.name, sidecar_of(bundle, grad.name)), **{k: v for k, v in planes.items() if k in names})
     return planes["bar_W"].reshape(KEYS, PARAMS).copy()
 
 

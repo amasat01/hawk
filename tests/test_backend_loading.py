@@ -21,6 +21,7 @@ from types import SimpleNamespace
 
 import pytest
 
+import hawk
 from hawk import backends
 from _unit_sidecar import build_key
 from hawk.errors import HawkError
@@ -274,14 +275,12 @@ def test_a_host_only_search_list_builds_and_refuses_the_device_target_by_name(
 ):
     import _deployable as D
 
-    from hawk.artifact import build_bundle
-
     searched(real_folders()["cpu"])
     assert list(backends.targets()) == ["host"]
-    bundle = build_bundle([D.axpb], tmp_path / "out", options=None)
+    bundle = hawk.build([D.axpb], tmp_path / "out", options=None)
     assert [a.name for a in bundle.artifacts] == ["axpb"]
     with pytest.raises(HawkError, match="target 'cuda' is served by no backend found"):
-        build_bundle([D.axpb], tmp_path / "device", targets=("cuda",))
+        hawk.build([D.axpb], tmp_path / "device", targets=("cuda",))
 
 
 def test_a_broken_folder_in_the_search_list_never_breaks_a_call_for_a_library_that_is_fine(

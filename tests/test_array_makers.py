@@ -1,7 +1,7 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-"""The array makers ``hawk.zeros``, ``hawk.empty`` and ``hawk.pinned`` and the dtype words ``"float64"``, ``"int64"`` and
+"""The array makers ``hawk.zeros`` and ``hawk.pinned`` and the dtype words ``"float64"``, ``"int64"`` and
 ``"bool"``. Shapes, dtypes and cells are held against NumPy's own arrays; a device row needs a card."""
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ import hawk
 from hawk import HawkError
 
 
-@pytest.mark.parametrize("make", [hawk.zeros, hawk.empty])
+@pytest.mark.parametrize("make", [hawk.zeros])
 @pytest.mark.parametrize("shape", [5, (5,), (3, 4), (2, 3, 4), (0,), (3, 0)])
 @pytest.mark.parametrize(
     "dtype", ["float64", "float32", "int64", "int32", "uint32", "bool"]
@@ -28,27 +28,18 @@ def test_a_host_maker_returns_a_numpy_array_of_the_stated_shape_and_dtype_with_z
     assert np.array_equal(made, reference)
 
 
-@pytest.mark.parametrize("make", [hawk.zeros, hawk.empty])
+@pytest.mark.parametrize("make", [hawk.zeros])
 def test_the_dtype_defaults_to_float(make):
     assert make(4).dtype == np.float64
 
 
-@pytest.mark.parametrize("make", [hawk.zeros, hawk.empty])
+@pytest.mark.parametrize("make", [hawk.zeros])
 def test_a_made_array_is_writable_and_independent_of_the_next_one(make):
     first, second = make((3,), "int64"), make((3,), "int64")
     first[:] = [1, 2, 3]
     assert np.array_equal(first, [1, 2, 3]) and np.array_equal(
         second, np.zeros(3, dtype=np.int64)
     )
-
-
-def test_empty_equals_zeros_in_shape_and_dtype():
-    a, b = hawk.empty((2, 5), "bool"), hawk.zeros((2, 5), "bool")
-    assert a.shape == b.shape and a.dtype == b.dtype
-
-
-def test_empty_holds_zeros():
-    assert np.array_equal(hawk.empty((2, 5), "float32"), np.zeros((2, 5), dtype=np.float32))
 
 
 def test_an_unknown_dtype_is_refused_by_name():
@@ -65,7 +56,7 @@ def test_a_device_that_is_no_target_is_refused_by_name():
 
 
 @pytest.mark.gpu
-@pytest.mark.parametrize("make", [hawk.zeros, hawk.empty])
+@pytest.mark.parametrize("make", [hawk.zeros])
 def test_a_device_maker_returns_a_zeroed_array_in_device_memory(make):
     made = make((3, 4), "float64", device="cuda:0")
     kind, _ = made.__dlpack_device__()
@@ -74,7 +65,7 @@ def test_a_device_maker_returns_a_zeroed_array_in_device_memory(make):
 
 
 @pytest.mark.gpu
-@pytest.mark.parametrize("make", [hawk.zeros, hawk.empty])
+@pytest.mark.parametrize("make", [hawk.zeros])
 @pytest.mark.parametrize("shape", [5, (5,), (3, 4), (2, 3, 4), (0,), (3, 0)])
 @pytest.mark.parametrize("dtype", ["float64", "float32", "int64", "int32", "uint32", "bool"])
 def test_a_device_maker_returns_an_array_of_the_stated_shape_and_dtype_with_zero_cells(make, shape, dtype):
@@ -116,10 +107,10 @@ def test_a_pinned_array_without_a_device_is_a_plain_numpy_array_of_zeros(shape):
 
 def test_a_host_only_context_refuses_pinned_memory_by_the_librarys_reason():
     from hawk import _place
-    from hawk.runtime import through_door
+    from hawk.runtime import _through_door
 
     with pytest.raises(HawkError, match=r"PINNED memory on a host-only context"):
-        through_door(_place.Maker.at(_place.HOST).pinned, (3,), "float64")
+        _through_door(_place.Maker.at(_place.HOST).pinned, (3,), "float64")
 
 
 def test_a_pinned_array_of_a_device_that_is_no_target_is_refused_by_name():
@@ -149,7 +140,7 @@ def test_a_numpy_dtype_is_taken_as_its_word(dtype):
     assert got.dtype == want.dtype and np.array_equal(got, want)
 
 
-@pytest.mark.parametrize("make", [hawk.zeros, hawk.empty])
+@pytest.mark.parametrize("make", [hawk.zeros])
 @pytest.mark.parametrize(
     "dtype", ["bool", bool, np.bool_, np.dtype(bool), "float64", float, np.float64, np.dtype("float64")]
 )

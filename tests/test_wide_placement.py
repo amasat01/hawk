@@ -29,7 +29,6 @@ from conftest import cuda_target, refuse_device_row, sidecar_of
 import hawk
 from hawk import HawkError, Mutable, Scalar, Table, Vector, _ir
 from hawk._place import as_target
-from hawk.artifact import build_bundle
 from hawk.build_settings import BuildSettings
 from hawk.ext import IndexSet, Kind
 
@@ -54,7 +53,7 @@ def _build(entry, tmp_path, cache_dir, **options):
     targets = options.pop("targets", ("cuda",))
     kernel = W.CORPUS[entry].kernel
     kind = {} if W.CORPUS[entry].kind is None else {"kind": W.CORPUS[entry].kind}
-    return kernel, build_bundle(
+    return kernel, hawk.build(
         [kernel], tmp_path, targets=targets, cache_dir=cache_dir, **kind, **options
     )
 
@@ -64,13 +63,12 @@ def _build(entry, tmp_path, cache_dir, **options):
 
 def test_launch_bounds_are_refused_on_a_warp_per_lane_kernel(tmp_path, cache_dir):
     with pytest.raises(HawkError, match=r"launch_bounds.*fill_mask.*warp per lane"):
-        build_bundle(
+        hawk.build(
             [W.fill_mask],
             tmp_path,
             targets=("cuda",),
             cache_dir=cache_dir,
-            wide_form="team",
-            launch_bounds=(128, 4),
+            settings=BuildSettings(wide_form="team", launch_bounds=(128, 4)),
         )
 
 
@@ -80,12 +78,12 @@ TEAM_REFUSED_BY_THE_HOST = r'wide_form "team" is not one the target "host" build
 
 def test_a_host_build_refuses_the_team_form_from_the_host_card(tmp_path, cache_dir):
     with pytest.raises(HawkError, match=TEAM_REFUSED_BY_THE_HOST):
-        build_bundle(
+        hawk.build(
             [W.fill_mask],
             tmp_path,
             targets=("host",),
             cache_dir=cache_dir,
-            wide_form="team",
+            settings=BuildSettings(wide_form="team"),
         )
 
 
@@ -109,7 +107,7 @@ def test_a_segmented_kernel_whose_device_unit_is_a_warp_per_lane_is_refused_by_e
 
     seg, _ = W.segmented_units(W.fill_mask_seg)
     with pytest.raises(
-        HawkError, match=r"worked by a team per sample.*call build_bundle"
+        HawkError, match=r"worked by a team per sample.*call hawk.build"
     ):
         emit_source(
             seg,
@@ -164,13 +162,13 @@ def test_the_warp_form_is_exact_and_replays_bit_for_bit_on_the_device(
     }
     out = hawk.asarray(np.zeros(entry.shape(n), real), device="cuda:0")
     # the warp (team) form, asked for through the build's own wide_form; the plan runs the kernel that build wrote
-    bundle = build_bundle(
+    bundle = hawk.build(
         [entry.kernel],
         tmp_path / name,
         targets=("cuda",),
-        mode=mode,
+        precision=mode,
         cache_dir=cache_dir,
-        wide_form="team",
+        settings=BuildSettings(wide_form="team"),
     )
     bound = hawk.plan(
         hawk.load(bundle.directory, entry.kernel.name), hawk.DeviceKernel
@@ -198,10 +196,10 @@ def test_the_host_arm_of_the_warp_form_corpus_is_exact(name, mode, tmp_path, cac
     planes = entry.planes(np.random.default_rng(7), real, n, True)
     run = {k: v.copy() for k, v in planes.items()}
     run[entry.out] = np.zeros(entry.shape(n), real)
-    bundle = build_bundle(
+    bundle = hawk.build(
         [entry.kernel],
         tmp_path / name,
-        mode=mode,
+        precision=mode,
         targets=("host",),
         cache_dir=cache_dir,
         options={"host.profile": "native"},
@@ -303,7 +301,7 @@ def _device_text_beside_a_host(entry, mode):
             corpus.kernel,
             targets=TARGETS_BOTH,
             options=W.arch_options(_a1_arch()),
-            mode=mode,
+            precision=mode,
             **kind,
         )
         .sources["cuda"]
@@ -339,7 +337,7 @@ def test_the_device_text_of_a_wide_row_of_a_two_axis_table_beside_a_host_is_a_wa
 
 def test_the_host_text_renders_a_placement_as_its_value(tmp_path, cache_dir):
     kernel = W.fill_mask
-    bundle = build_bundle(
+    bundle = hawk.build(
         [kernel],
         tmp_path,
         targets=TARGETS_BOTH,
@@ -423,12 +421,12 @@ def test_the_branch_units_of_a_segmented_kernel_are_placed_for_a_device(
     seg, units = W.segmented_units(W.CORPUS[entry].kernel)
     kind = {} if W.CORPUS[entry].kind is None else {"kind": W.CORPUS[entry].kind}
     try:
-        bundle = build_bundle(
+        bundle = hawk.build(
             [seg],
             tmp_path,
             targets=("cuda",),
             cache_dir=cache_dir,
-            wide_form=form,
+            settings=BuildSettings(wide_form=form),
             **kind,
         )
     except ToolchainAbsentError:
@@ -561,7 +559,7 @@ def _set_text(tmp_path, cache_dir, kind, name):
 
     kernel = hawk.kernel(body, kind=kind)
     return _unit(
-        build_bundle(
+        hawk.build(
             [kernel], tmp_path / name, targets=("cuda",), cache_dir=cache_dir, kind=kind
         ),
         "body",
@@ -733,10 +731,10 @@ def _gate(root: pathlib.Path) -> int:
         for bits in (32, 64):
             kind = Kind(f"gate_set{bits}", samples=IndexSet(width=bits))
             kernel = W.lane_set_kernel(kind)
-            bundle = build_bundle(
+            bundle = hawk.build(
                 [kernel],
                 root / f"c8_{bits}_{arch}",
-                mode="float32",
+                precision="float32",
                 targets=("cuda",),
                 options=W.arch_options(arch),
                 cache_dir=CACHE / "tree",
@@ -918,7 +916,7 @@ def test_the_gate_build_states_the_architecture_only_when_one_is_given(
     """The device gate's build leaves ``cuda.arch`` out when no architecture is given, so the backend picks its own."""
     asked = {}
     monkeypatch.setattr(
-        hawk.artifact, "build_bundle", lambda *args, **kwargs: asked.update(kwargs)
+        hawk, "build", lambda *args, **kwargs: asked.update(kwargs)
     )
     W.build(next(iter(W.CORPUS)), "float64", arch, tmp_path, tmp_path / "cache")
     assert asked["options"] == stated

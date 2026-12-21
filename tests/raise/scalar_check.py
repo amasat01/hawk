@@ -12,6 +12,7 @@ import numpy as np
 import hawk
 from hawk import Mutable, Param, Scalar, _ir
 from hawk.trace.kernel import Kernel
+from hawk.trace.value import _elementwise
 import hawk.math as m
 
 import ops_common as common
@@ -34,15 +35,17 @@ def mathUnary(x: Scalar, y: Mutable[Scalar]):
 
 @hawk.kernel
 def mathRounding(x: Scalar, y: Mutable[Scalar]):
-    y = (m.floor(x) + 2.0 * m.ceil(x) + 3.0 * m.trunc(x) + 4.0 * m.round(x) + 5.0 * m.rint(x)
+    # the written call rounds halves away from zero, as C's round; hawk.round is NumPy's, halves to even, and hawk
+    # names no call of C's meaning, so the twin states that node by its kind, as the integer twin states its nodes
+    y = (m.floor(x) + 2.0 * m.ceil(x) + 3.0 * m.trunc(x) + 4.0 * _elementwise("round", x) + 5.0 * m.rint(x)
          + 6.0 * m.abs(x))
 
 
 @hawk.kernel
 def mathBinary(x: Scalar, k: Param, y: Mutable[Scalar]):
     y = (m.pow(x, k) + 2.0 * m.atan2(x, k) + 3.0 * m.hypot(x, k) + 4.0 * m.copysign(k - x, x - 1.0)
-         + 5.0 * m.fmod(x, k) + 6.0 * m.remainder(x, k) + 7.0 * m.fdim(x, k) + 8.0 * m.minimum(x, k)
-         + 9.0 * m.maximum(x, k) + 10.0 * m.fma(x, k, 1.0) + 11.0 * m.clip(x, -0.5, 0.5))
+         + 5.0 * m.fmod(x, k) + 6.0 * m.remainder(x, k) + 7.0 * m.fdim(x, k) + 8.0 * m.fmin(x, k)
+         + 9.0 * m.fmax(x, k) + 10.0 * m.fma(x, k, 1.0) + 11.0 * m.clip(x, -0.5, 0.5))
 
 
 @hawk.kernel

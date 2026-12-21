@@ -28,7 +28,6 @@ from _eval import evaluate
 
 import hawk
 from hawk import Mutable, Scalar, Terminated, Vector
-from hawk.artifact import build_bundle as _build_bundle
 from hawk.diff import jvp, vjp
 from hawk.ext import DATA_ONLY, DEFAULT_GUARD, Guard, Kind, KernelKind
 from hawk.errors import HawkError
@@ -267,7 +266,7 @@ def _e2e_inputs():
 
 @pytest.fixture(scope="module")
 def _e2e_bundle(tmp_path_factory, cache_dir):
-    return _build_bundle([inherited_kernel],
+    return hawk.build([inherited_kernel],
                          tmp_path_factory.mktemp("inherit_e2e"),
                          targets=("host", "cuda"), cache_dir=cache_dir)
 

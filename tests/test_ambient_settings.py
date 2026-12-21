@@ -1,7 +1,7 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-"""``build_bundle`` takes its build settings as ONE explicit value (``settings=``, :class:`hawk.build_settings.BuildSettings`), never from
+"""``hawk.build`` takes its build settings as ONE explicit value (``settings=``, :class:`hawk.build_settings.BuildSettings`), never from
 an ambient block: an explicit keyword wins over the settings, an unset one is the settings's value, and the build's spec carries every
 setting forward as plain values. A key no target declares in its manifest is refused by name."""
 
@@ -11,7 +11,6 @@ import pytest
 
 import hawk
 from hawk import Mutable, Scalar
-from hawk.artifact import build_bundle
 from hawk.build_settings import BuildSettings
 from hawk import HawkError
 
@@ -23,7 +22,7 @@ def _kernel():
 
 
 def _cu(tmp_path, cache_dir, **kw):
-    b = build_bundle([k := _kernel()], tmp_path, targets=("cuda",), cache_dir=cache_dir, **kw)
+    b = hawk.build([k := _kernel()], tmp_path, targets=("cuda",), cache_dir=cache_dir, **kw)
     return (b.place / f"{k.name}.cu").read_text(), b
 
 
@@ -38,13 +37,13 @@ def test_settings_launch_bounds_reach_the_build(tmp_path_factory, cache_dir):
 
 def test_a_key_no_target_declares_is_refused_by_name(tmp_path, cache_dir):
     with pytest.raises(HawkError, match="fold_rows"):
-        build_bundle([_kernel()], tmp_path, targets=("host",), cache_dir=cache_dir, settings=BuildSettings(fold_rows=2))
+        hawk.build([_kernel()], tmp_path, targets=("host",), cache_dir=cache_dir, settings=BuildSettings(fold_rows=2))
 
 
 def test_the_fast_entries_setting_reaches_the_library_which_the_host_card_refuses_by_name(tmp_path, cache_dir):
     """A setting only the device card declares is stated to the library, not dropped on the way: a host-only build is told so."""
     with pytest.raises(HawkError, match="fast_entries"):
-        build_bundle([_kernel()], tmp_path, targets=("host",), cache_dir=cache_dir, settings=BuildSettings(fast_entries=True))
+        hawk.build([_kernel()], tmp_path, targets=("host",), cache_dir=cache_dir, settings=BuildSettings(fast_entries=True))
 
 
 def test_the_settings_validates_its_values():

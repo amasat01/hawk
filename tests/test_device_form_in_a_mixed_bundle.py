@@ -16,8 +16,8 @@ from _linalg_kernels import eigh_values_kernel
 from _oracle import sidecar_at
 from conftest import cuda_target
 
+import hawk
 from hawk import _ir
-from hawk.artifact import build_bundle
 
 pytestmark = pytest.mark.gpu
 
@@ -34,8 +34,8 @@ CASES = {
 
 def _device_figures(kernel, mode, targets, directory, cache_dir) -> dict:
     """``{entry: {regs, stack_B, spill_store_B, spill_load_B}}`` of the device unit of ``kernel`` built for ``targets``."""
-    bundle = build_bundle(
-        [kernel], directory, mode=mode, targets=targets, cache_dir=cache_dir
+    bundle = hawk.build(
+        [kernel], directory, precision=mode, targets=targets, cache_dir=cache_dir
     )
     return cuda_target(sidecar_at(bundle.directory, kernel.name))["figures"]
 

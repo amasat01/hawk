@@ -1,0 +1,7 @@
+kernel keyed, shapes per sample, types as traced (before a build's precision=)
+    cell: Index int32
+    x: array float64
+    %1: index32 = astype(cell, index32)
+    with hawk.group(key=%1, keys=4, max_size=16) as g:
+        %3: float64 = g.sum(x)
+        y = %3                                           # Mutable

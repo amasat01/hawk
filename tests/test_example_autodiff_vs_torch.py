@@ -164,9 +164,9 @@ def test_the_traced_derivative_kernels_declare_the_expected_planes(example):
 
     with tempfile.TemporaryDirectory() as tmp:
         bundle = example.build_artifact(tmp, ("host",))
-        primal_spec = example._sidecar(bundle, example.KERNEL_NAME)["arg_spec"]
-        vjp_spec = example._sidecar(bundle, example.VJP_NAME)["arg_spec"]
-        jvp_spec = example._sidecar(bundle, example.JVP_NAME)["arg_spec"]
+        primal_spec = example._description(bundle, example.KERNEL_NAME)["arg_spec"]
+        vjp_spec = example._description(bundle, example.VJP_NAME)["arg_spec"]
+        jvp_spec = example._description(bundle, example.JVP_NAME)["arg_spec"]
 
     primal_roles = {name: role for role, name in primal_spec}
     vjp_roles = {name: role for role, name in vjp_spec}
@@ -186,8 +186,8 @@ def test_the_traced_derivative_kernels_declare_the_expected_planes(example):
     assert jvp_roles[names.dot_out] == "mutable"
 
     # each derivative's sidecar names its OWN primal and direction.
-    vjp_sidecar = example._sidecar(bundle, example.VJP_NAME)
-    jvp_sidecar = example._sidecar(bundle, example.JVP_NAME)
+    vjp_sidecar = example._description(bundle, example.VJP_NAME)
+    jvp_sidecar = example._description(bundle, example.JVP_NAME)
     assert vjp_sidecar["derivative"] == {"kind": "Vjp", "wrt": list(example.WRT),
                                          "primal": example.KERNEL_NAME}
     assert jvp_sidecar["derivative"] == {"kind": "Jvp", "wrt": list(example.WRT),

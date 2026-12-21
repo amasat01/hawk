@@ -123,11 +123,11 @@ def step_kernel():
         zero = alive * 0
         one = zero + 1
         live = alive != 0
-        still = hm.select(
-            live, hm.select(r2 < r_esc2, hm.select(r2 > r_col2, one, zero), zero), zero
+        still = hm.where(
+            live, hm.where(r2 < r_esc2, hm.where(r2 > r_col2, one, zero), zero), zero
         )
 
-        x_next = hm.select(live, xn, x)
+        x_next = hm.where(live, xn, x)
         alive_next = still
         age_next = age + alive
         hawk.scatter(n_active)[0] += still - alive
@@ -138,7 +138,7 @@ def step_kernel():
 
 def build_artifact(directory, targets) -> object:
     """Emit, compile and publish the step kernel into ``directory``."""
-    return hawk.build([step_kernel()], pathlib.Path(directory), mode="float32", targets=tuple(targets))
+    return hawk.build([step_kernel()], pathlib.Path(directory), precision="float32", targets=tuple(targets))
 
 
 def built_targets(bundle) -> list:
@@ -191,7 +191,7 @@ def run_host(state: np.ndarray, dt: float, r_esc: float, r_col: float, steps: in
         raise ValueError(f"a pair-launch replay advances two steps, so steps must be even; got {steps}")
     batch = state.shape[1]
     replays = steps // 2
-    plan = hawk.deploy(step_kernel(), scalar_type="float32", targets=("host",))
+    plan = hawk.deploy(step_kernel(), precision="float32", targets=("host",))
     planes = _fresh_planes(state, batch)
     x, alive, age, count = planes
     pair = _bind_pair(plan, planes, dt, float(r_esc) ** 2, float(r_col) ** 2)

@@ -11,7 +11,7 @@ module (:mod:`hawk._broadcast`): ``k(...)`` runs the twin; a loaded artifact is
 one kernel's and refuses a broadcast shape in the same words.
 
 * **Values** against NumPy's broadcast, through ``k(...)`` (the plan ``hawk.deploy`` makes) and
-  through ``hawk.runtime.run`` on the twin's own artifact.
+  through ``hawk.run`` on the twin's own artifact.
 * **Refusals** name the given shape and the ``(head, *sample shape)`` it was checked
   against; written, masked and matrix planes take the exact shape.
 * **No copy**: the twin binds the caller's memory, asserted by address.
@@ -32,8 +32,6 @@ import hawk
 import hawk.math as hm
 from hawk import Grid, HawkError, Scalar, Terminated, Vector
 from hawk import _broadcast as B
-from hawk import runtime as rt
-from hawk.artifact import build_bundle
 from hawk.diff import jvp, vjp
 from hawk.diff.transform import _masked_sink
 from hawk import _ir
@@ -89,14 +87,14 @@ def rng():
 
 
 def _artifact(kernel, root, cache_dir):
-    bundle = build_bundle(
+    bundle = hawk.build(
         [kernel],
         pathlib.Path(root) / kernel.name,
         targets=("host",),
         cache_dir=cache_dir,
         options={"host.profile": "native"},
     )
-    return rt.load(
+    return hawk.load(
         bundle.directory, kernel.name, sidecar_of(bundle, kernel.name)
     ), bundle
 
@@ -231,11 +229,11 @@ def test_incompatible_shape_names_both_shapes(
         affine(rng.random((5, 1, NC)), a=A)
     art, _bundle = _artifact(affine, tmp_path_factory.mktemp("bc_refuse"), cache_dir)
     with pytest.raises(HawkError, match=r"shape \(3, 2, 6\).*against \(a, 4, 6\)"):
-        rt.run(art, x=rng.random((A, 2, NC)), out=np.zeros(LANE), a=A)
+        hawk.run(art, x=rng.random((A, 2, NC)), out=np.zeros(LANE), a=A)
     with pytest.raises(
         HawkError, match=r"broadcasts against \(a, 4, 6\) along \[a, c\]"
     ):
-        rt.run(art, x=rng.random((A, 1, NC)), out=np.zeros(LANE), a=A)
+        hawk.run(art, x=rng.random((A, 1, NC)), out=np.zeros(LANE), a=A)
 
 
 # 8. written planes take the exact shape
@@ -253,7 +251,7 @@ def test_mutable_and_output_refuse_broadcast(
     with pytest.raises(
         HawkError, match=r"'out' has shape \(3, 1, 6\).*exact shape \(a, 4, 6\)"
     ):
-        rt.run(art, x=x, out=np.zeros((A, 1, NC)), a=A)
+        hawk.run(art, x=x, out=np.zeros((A, 1, NC)), a=A)
 
 
 # 9. the twin binds the caller's memory
@@ -315,7 +313,7 @@ def test_vjp_broadcast_input_sums_broadcast_axes(tmp_path_factory, cache_dir, rn
     x = rng.random((A, 1, NC)) * 1e8
     g = rng.random(LANE) * 1e-8 - 0.5e-8
     got = np.zeros((A, 1, NC))
-    rt.run(art, x=x.reshape(-1), bar_out=g.reshape(-1), bar_x=got.reshape(-1), a=A)
+    hawk.run(art, x=x.reshape(-1), bar_out=g.reshape(-1), bar_x=got.reshape(-1), a=A)
     np.testing.assert_allclose(
         got, np.sum(2.0 * x * g, axis=1, keepdims=True), rtol=1e-12
     )
@@ -347,14 +345,14 @@ def _derived(primal, make, wrt, root, cache_dir):
     kw = dict(
         targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"}
     )
-    home = build_bundle([primal], pathlib.Path(root) / "primal", **kw)
-    bundle = build_bundle(
+    home = hawk.build([primal], pathlib.Path(root) / "primal", **kw)
+    bundle = hawk.build(
         [d],
         pathlib.Path(root) / d.name,
         derivative={d.name: (primal.name, home.key)},
         **kw,
     )
-    return rt.load(bundle.directory, d.name, sidecar_of(bundle, d.name))
+    return hawk.load(bundle.directory, d.name, sidecar_of(bundle, d.name))
 
 
 def _bound(kernel, name, value, head=()):
@@ -383,7 +381,7 @@ def test_jvp_broadcast_input_equals_dense_jvp_of_broadcast_tangent(
     art = _derived(var, jvp, "x", tmp_path_factory.mktemp("bc_jvp"), cache_dir)
     tb = B.compact("dot_x", t, kept, (), "test")
     out = np.zeros(A * NB * NC)
-    rt.run(art, x=xb, dot_x=tb, dot_out=out, a=A)
+    hawk.run(art, x=xb, dot_x=tb, dot_out=out, a=A)
     np.testing.assert_allclose(out.reshape(LANE), 2.0 * _full(x) * _full(t), rtol=1e-14)
 
 
@@ -395,7 +393,7 @@ def test_vjp_broadcast_input_sums_broadcast_axes_for_every_pattern(
     var, kept, xb = _bound(square, "x", x)
     art = _derived(var, vjp, "x", tmp_path_factory.mktemp("bc_vjp_all"), cache_dir)
     bar = np.zeros(1 if not any(kept) else np.size(x))
-    rt.run(art, x=xb, bar_out=g.reshape(-1), bar_x=bar, a=A)
+    hawk.run(art, x=xb, bar_out=g.reshape(-1), bar_x=bar, a=A)
     want = _summed(2.0 * _full(x) * g, np.shape(x))
     np.testing.assert_allclose(bar.reshape(np.shape(x)), want, rtol=1e-12, atol=1e-13)
 
@@ -408,7 +406,7 @@ def test_vjp_broadcast_vector_input_sums_broadcast_axes(
     var, kept, vb = _bound(vmix, "v", v, head=(3,))
     art = _derived(var, vjp, "v", tmp_path_factory.mktemp("bc_vjp_vec"), cache_dir)
     bar = np.zeros(v.size)
-    rt.run(art, v=vb, bar_out=g.reshape(-1), bar_v=bar, a=A)
+    hawk.run(art, v=vb, bar_out=g.reshape(-1), bar_v=bar, a=A)
     lane = np.broadcast_to(
         v.reshape(3, *(1,) * (3 - (v.ndim - 1)), *v.shape[1:]), (3, *LANE)
     )
@@ -447,7 +445,7 @@ def test_switch_reads_a_broadcast_input_vjp_and_jvp_match_finite_differences(
     var, kept, xb = _bound(switched, "x", x)
     root = tmp_path_factory.mktemp("bc_switch")
     bar = np.zeros(x.size)
-    rt.run(
+    hawk.run(
         _derived(var, vjp, "x", root, cache_dir),
         x=xb,
         bar_out=g.reshape(-1),
@@ -457,7 +455,7 @@ def test_switch_reads_a_broadcast_input_vjp_and_jvp_match_finite_differences(
     want = _central(lambda z: np.sum(g * _switched_ref(z)), x)
     np.testing.assert_allclose(bar.reshape(x.shape), want, rtol=FD_RTOL, atol=1e-9)
     dot = np.zeros(g.size)
-    rt.run(
+    hawk.run(
         _derived(var, jvp, "x", root, cache_dir),
         x=xb,
         dot_x=B.compact("dot_x", t, kept, (), "test"),
@@ -483,7 +481,7 @@ def test_per_lane_stop_reads_a_broadcast_input_vjp_and_jvp_match_finite_differen
         return np.where(stop, 0.0, _full(z) ** 3)
 
     bar = np.zeros(x.size)
-    rt.run(
+    hawk.run(
         _derived(var, vjp, "x", root, cache_dir),
         x=xb,
         terminated=stop.reshape(-1),
@@ -494,7 +492,7 @@ def test_per_lane_stop_reads_a_broadcast_input_vjp_and_jvp_match_finite_differen
     want = _central(lambda z: np.sum(g * ref(z)), x)
     np.testing.assert_allclose(bar.reshape(x.shape), want, rtol=FD_RTOL, atol=1e-9)
     dot = np.zeros(g.size)
-    rt.run(
+    hawk.run(
         _derived(var, jvp, "x", root, cache_dir),
         x=xb,
         terminated=stop.reshape(-1),
@@ -628,7 +626,7 @@ def test_a_loaded_twin_binds_its_compact_plane_as_the_exact_shape_it_is(
     for it, as for any table."""
     a, b, c = A, NB, NC
     twin = B.twin(affine, {"x": B.kept_axes((a, 1, c), (), affine.sample_space, a)})
-    bundle = build_bundle([twin], tmp_path, targets=("host",), cache_dir=cache_dir)
+    bundle = hawk.build([twin], tmp_path, targets=("host",), cache_dir=cache_dir)
     plan = hawk.plan(hawk.load(bundle.directory, twin.name), hawk.HostSerial)
     rng = np.random.default_rng(3)
     out = np.zeros(a * b * c)

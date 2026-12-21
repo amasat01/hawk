@@ -388,14 +388,14 @@ def _time(step: Any) -> tuple | None:
 
 def time_plane_names(kernel: Any) -> dict | None:
     """The time plane and the step plane of ``kernel``, ``{"plane": <time plane>, "step": <step size>}``, or ``None`` for a kernel
-    that declares no ``time_step=``. The sidecar states them, so a consumer reads the time of a run without spelling a suffix."""
+    that declares no ``time_step=``. The description states them, so a consumer reads the time of a run without spelling a suffix."""
     got = _time(kernel)
     return None if got is None else {"plane": got[0], "step": got[1]}
 
 
 def refine_plane_names(kernel: Any) -> dict | None:
     """The extra per-sample planes the refine entry of ``kernel`` reads, ``{"t0": <time plane at launch start>, "tau":
-    <partial step>}``, or ``None`` for a kernel that declares no ``time_step=``. The sidecar states them, so a consumer
+    <partial step>}``, or ``None`` for a kernel that declares no ``time_step=``. The description states them, so a consumer
     never spells the suffixes."""
     got = _time(kernel)
     if got is None:
@@ -631,7 +631,7 @@ def step_vjp(
     instead gives the reverse of ALL ``K`` steps in ONE launch: the same planes
     (``bar_<plane>_next`` in, ``bar_<plane>`` out, the state before the block
     read under its own name), tagged as the derivative of the fused kernel and
-    recording ``steps_reverse`` in the sidecar. It re-runs the forward from the
+    recording ``steps_reverse`` in the description. It re-runs the forward from the
     block's start, so it needs no tape row. State adjoints equal ``K`` calls of
     the per-step form bit for bit; a ``Param`` gradient sums the ``K`` terms in
     another order (ULP-level). ``"per_step"`` is the default.

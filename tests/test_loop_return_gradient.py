@@ -159,7 +159,7 @@ def done_flag(x: Scalar, n: Index) -> Scalar:
     done = x < -1.0e30
     for _k in range(n, max=CAP):
         y_new = m.sin(y) + 0.5 * y * x
-        hit = m.lnot(done) & (y_new > 1.8)
+        hit = m.logical_not(done) & (y_new > 1.8)
         r = m.where(hit, y_new * x, r)
         done = done | hit
         y = m.where(done, y, y_new)

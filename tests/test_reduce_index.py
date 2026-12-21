@@ -17,7 +17,6 @@ from conftest import _launch, sidecar_of
 
 import hawk
 from hawk import HawkError, Kernel, Mutable, Scalar, kernel
-from hawk.artifact import build_bundle
 from hawk.diff import jvp, vjp
 
 PAIRS = {"min": (np.min, np.argmin), "max": (np.max, np.argmax)}
@@ -55,7 +54,7 @@ def lowest_and_highest(
 @pytest.fixture(scope="module")
 def built(tmp_path_factory, cache_dir):
     root = tmp_path_factory.mktemp("reduce_index")
-    return build_bundle(
+    return hawk.build(
         [
             Kernel("lowest", lowest.sinks),
             Kernel("highest", highest.sinks),
@@ -184,7 +183,7 @@ def term_min(op):
 def test_the_tangent_is_the_tangent_of_the_winning_lane(built, tmp_path, cache_dir, op):
     """Oracle: ``w * dx`` at ``np.argmin`` / ``np.argmax`` of ``x * w``, the lowest sample at a tie."""
     cell = term_min(op)
-    bundle = build_bundle(
+    bundle = hawk.build(
         [Kernel("cell", cell.sinks), Kernel("d", jvp(cell, wrt=("x",)))],
         tmp_path,
         targets=("host",),
@@ -207,7 +206,7 @@ def test_the_tangent_is_the_tangent_of_the_winning_lane(built, tmp_path, cache_d
 def test_the_adjoint_is_one_hot_at_the_winning_lane(built, tmp_path, cache_dir, op):
     """Oracle: ``bar_t * w`` at ``np.argmin`` / ``np.argmax`` of ``x * w`` and zero elsewhere."""
     cell = term_min(op)
-    bundle = build_bundle(
+    bundle = hawk.build(
         [Kernel("cell", cell.sinks), Kernel("d", vjp(cell, wrt=("x",)))],
         tmp_path,
         targets=("host",),
@@ -303,7 +302,7 @@ def test_the_position_and_the_derivatives_follow_the_terms_the_kernel_itself_wri
             f"{key}_jvp": Kernel(f"{key}_jvp", jvp(kernels["cell"], wrt=("a",))),
             f"{key}_vjp": Kernel(f"{key}_vjp", vjp(kernels["cell"], wrt=("a",))),
         }
-        bundle = build_bundle(
+        bundle = hawk.build(
             [*names.values(), *derived.values()],
             tmp_path / f"{profile}_{opt_level}_{key}",
             targets=("host",),

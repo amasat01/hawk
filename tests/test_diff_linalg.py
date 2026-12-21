@@ -21,8 +21,7 @@ from _eval import evaluate
 from _linalg_kernels import chol_from_kernel, chol_kernel, eigh_kernel, lu_kernel
 from conftest import sidecar_of
 
-from hawk import runtime as rt
-from hawk.artifact import build_bundle
+import hawk
 from hawk.diff import jvp, vjp
 from hawk.trace.kernel import Kernel
 from hawk import _ir
@@ -395,13 +394,13 @@ def host(tmp_path_factory, cache_dir):
     root = tmp_path_factory.mktemp("la_diff_artifacts")
 
     def build(primal, derived, tag):
-        home = build_bundle([primal], pathlib.Path(root) / f"{primal.name}_primal",
+        home = hawk.build([primal], pathlib.Path(root) / f"{primal.name}_primal",
                             targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"})
         kernel = Kernel(f"{primal.name}_{tag}", derived)
-        bundle = build_bundle([kernel], pathlib.Path(root) / kernel.name,
+        bundle = hawk.build([kernel], pathlib.Path(root) / kernel.name,
                               targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"},
                               derivative={kernel.name: (primal.name, home.key)})
-        return kernel, rt.load(bundle.directory, kernel.name, sidecar_of(bundle, kernel.name))
+        return kernel, hawk.load(bundle.directory, kernel.name, sidecar_of(bundle, kernel.name))
     return build
 
 
@@ -426,7 +425,7 @@ def _plane(a):
 def _run(compiled, planes, outs):
     sink = {name: np.zeros(LANES if width == 1 else (width, LANES)) for name, width in outs.items()}
     declared = {name for _, name in compiled.arg_spec}
-    rt.run(compiled, **{k: _plane(v) for k, v in planes.items() if k in declared}, **sink)
+    hawk.run(compiled, **{k: _plane(v) for k, v in planes.items() if k in declared}, **sink)
     return {name: plane.reshape(outs[name], LANES).T for name, plane in sink.items()}
 
 

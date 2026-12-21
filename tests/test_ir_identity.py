@@ -18,9 +18,7 @@ from conftest import sidecar_of
 
 import hawk
 from hawk import Index, Mutable, Scalar, Sorted, _ir
-from hawk import runtime as rt
 from _unit_sidecar import build_key
-from hawk.artifact import build_bundle
 
 SEGMENTS = 5
 
@@ -48,10 +46,10 @@ def by_unsorted(x: Scalar, seg: Index, acc: Mutable["segment":SEGMENTS]):  # noq
 
 def _run(kernel, root: pathlib.Path, cache_dir, **planes):
     """One launch of ``kernel`` on the host over ``planes``; the plane ``acc`` as it is afterwards."""
-    bundle = build_bundle([kernel], root / kernel.name, targets=("host",), cache_dir=cache_dir,
+    bundle = hawk.build([kernel], root / kernel.name, targets=("host",), cache_dir=cache_dir,
                           options={"host.profile": "native"})
-    loaded = rt.load(bundle.directory, kernel.name, sidecar_of(bundle, kernel.name))
-    rt.run(loaded, **planes)
+    loaded = hawk.load(bundle.directory, kernel.name, sidecar_of(bundle, kernel.name))
+    hawk.run(loaded, **planes)
     return planes["acc"]
 
 

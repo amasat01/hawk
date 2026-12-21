@@ -141,9 +141,9 @@ def _clamped(u: Scalar, e: Scalar, o: Mutable[Vector[15]]):
     acc = _zeros()
     for t in range(6):
         p = m.index(u + t, 16)
-        acc[2 + m.index(m.real(p - 3), 13)] = acc[2 + m.index(m.real(p - 3), 13)] + e
-        acc[2 + m.index(m.real(p - 2), 13)] = acc[2 + m.index(m.real(p - 2), 13)] + e * 2.0
-        acc[2 + m.index(m.real(p - 1), 13)] = acc[2 + m.index(m.real(p - 1), 13)] + e * 3.0
+        acc[2 + m.index(m.floating(p - 3), 13)] = acc[2 + m.index(m.floating(p - 3), 13)] + e
+        acc[2 + m.index(m.floating(p - 2), 13)] = acc[2 + m.index(m.floating(p - 2), 13)] + e * 2.0
+        acc[2 + m.index(m.floating(p - 1), 13)] = acc[2 + m.index(m.floating(p - 1), 13)] + e * 3.0
     o = acc
 
 
@@ -184,7 +184,7 @@ def _on_device(kernel, cache_dir, **planes):
     """The kernel on the GPU: the arrays go over as given, the output comes back."""
     import cupy as cp
 
-    plan = hawk.deploy([kernel], targets=("host", "cuda"), cache_dir=cache_dir, scalar_type="float64")[0]
+    plan = hawk.deploy([kernel], targets=("host", "cuda"), cache_dir=cache_dir, precision="float64")[0]
     arrays = {k: cp.asarray(v) for k, v in planes.items()}
     graph = hawk.Graph()
     graph.add(plan.bind(**arrays), name="n")

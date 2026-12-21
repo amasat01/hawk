@@ -10,8 +10,7 @@ import pytest
 
 import hawk
 import hawk.ext
-from hawk import Mutable, Quat, Scalar, Table, kernel, runtime
-from hawk.artifact import build_bundle
+from hawk import Mutable, Quat, Scalar, Table, kernel
 from hawk.errors import HawkError
 from hawk.ext import Kind, Output, PlaneType, operands, operation
 
@@ -22,9 +21,9 @@ COUNT = Kind("view_count", output=Output.returned(PlaneType((), "i32"), slot="ou
 
 def _run(k, tmp_path, cache_dir, **planes):
     """Build ``k`` for the host and run it over the bound planes."""
-    bundle = build_bundle([k], tmp_path, mode="float64", targets=("host",), cache_dir=cache_dir,
+    bundle = hawk.build([k], tmp_path, precision="float64", targets=("host",), cache_dir=cache_dir,
                           options={"host.profile": "native"})
-    runtime.run(runtime.load(bundle.directory, k.name), **planes)
+    hawk.run(hawk.load(bundle.directory, k.name), **planes)
 
 
 # -- PlaneType ---------------------------------------------------------------------------------------------------------

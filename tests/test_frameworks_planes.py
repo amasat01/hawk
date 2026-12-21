@@ -10,7 +10,8 @@ import numpy as np
 import pytest
 
 import hawk
-from hawk.frameworks._kernel_planes import FloatModeError, Signature, call_mode, promote
+from hawk.errors import FloatModeError
+from hawk.frameworks._kernel_planes import Signature, call_mode, promote
 
 import _deployable as dep
 
@@ -167,7 +168,7 @@ def test_a_promoted_param_runs_from_its_cell_to_the_value_of_the_formula(mode):
     dtype = np.dtype(mode)
     x = np.linspace(-2.0, 3.0, 16).astype(dtype)
     a, b = np.array([1.5], dtype), np.array([-0.25], dtype)
-    got = hawk.deploy(promote(dep.axpb), scalar_type=mode)(x=x, a=a, b=b)
+    got = hawk.deploy(promote(dep.axpb), precision=mode)(x=x, a=a, b=b)
     bound = 2 * np.finfo(dtype).eps * (np.abs(a * x) + np.abs(b))
     assert np.all(np.abs(got - (a * x + b)) <= bound)
 

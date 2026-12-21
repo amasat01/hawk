@@ -37,7 +37,7 @@ def step_kernel():
 
 def build_artifact(directory, targets) -> object:
     """Emit, compile and publish the step kernel into ``directory``."""
-    return hawk.build([step_kernel()], pathlib.Path(directory), mode="float32", targets=tuple(targets))
+    return hawk.build([step_kernel()], pathlib.Path(directory), precision="float32", targets=tuple(targets))
 
 
 def built_targets(bundle) -> list:
@@ -60,7 +60,7 @@ def run_host(positions: np.ndarray, k: float) -> dict:
     """Launch the kernel over the caller's own NumPy arrays: nothing is allocated, coerced or copied by the bind."""
     x = np.ascontiguousarray(positions, dtype=np.float32)
     y = np.zeros_like(x)
-    plan = hawk.deploy(step_kernel(), scalar_type="float32", targets=("host",))
+    plan = hawk.deploy(step_kernel(), precision="float32", targets=("host",))
     bound = plan.bind(x=x, k=k, y=y)
     ptr_before = x.ctypes.data
     bound.launch()

@@ -31,7 +31,6 @@ from hawk import Scalar as _Scalar
 from hawk import Terminated as _Terminated
 from hawk import Vector as _Vector
 from hawk import kernel as _hkernel
-from hawk.artifact import build_bundle as _build_bundle
 from hawk.errors import HawkError
 from hawk.math import cross as _cross
 from hawk.math import maximum as _maximum
@@ -58,7 +57,7 @@ def spin_prior(w: _Vector[3], terminated: _Terminated, v: _Mutable[_Vector[3]]):
 
 @pytest.fixture(scope="module")
 def prior_bundle(tmp_path_factory, cache_dir):
-    return _build_bundle([running_apogee, spin_prior],
+    return hawk.build([running_apogee, spin_prior],
                          tmp_path_factory.mktemp("prior_bundle"),
                          targets=("cuda", "host"), cache_dir=cache_dir)
 

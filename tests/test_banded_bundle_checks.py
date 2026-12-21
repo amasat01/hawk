@@ -13,7 +13,6 @@ from conftest import device_spill_stores
 
 import hawk
 import hawk.math as m
-from hawk.artifact import build_bundle
 
 
 @hawk.kernel
@@ -36,6 +35,6 @@ def stepping(x: hawk.Scalar, out: hawk.Mutable[hawk.Scalar]):
 @pytest.mark.parametrize("kernel", (kq, stepping), ids=lambda k: k.name)
 def test_a_banded_device_build_has_no_fp64_and_no_spills(kernel, tmp_path):
     """The build itself refuses an FP64 instruction; the sidecar's figures of the device library say the frame does not spill."""
-    bundle = build_bundle([kernel], tmp_path / kernel.name, mode="banded", targets=("cuda",), options={"host.profile": "native"})
+    bundle = hawk.build([kernel], tmp_path / kernel.name, precision="emulated", targets=("cuda",), options={"host.profile": "native"})
     stores = device_spill_stores(bundle, kernel.name, tmp_path / kernel.name)
     assert stores and set(stores) == {0}, stores

@@ -1050,6 +1050,20 @@ def dump_text(roots: Sequence[Any]) -> str:
 
 
 @_as_hawk_error
+def reading_text(roots: Sequence[Any], words: str) -> str:
+    """Return the reading form of the graph the roots reach, for a person, in the context of the first root.
+
+    ``words`` is a JSON object of word tables by category (role, tag, dtype, call, keyword), or ``""`` for the IR's
+    own words. A table the library refuses (an unknown key, one word for two dtypes or two tags) is a ``HawkError``
+    naming the key, with the library's ``code``. The form is not stable across releases: :func:`dump_text` is the
+    record.
+    """
+    roots = list(roots)
+    context = _context_of(roots, "reading_text")
+    return context.reading(list(adopt(context, roots)), words)
+
+
+@_as_hawk_error
 def arg_spec(walk: Walk) -> tuple:
     """Return the walk's argument list as ``((role, name), ...)`` in argument order."""
     flat = walk.context.walk_args(walk.number)

@@ -5,7 +5,7 @@
 
 ``hawk.runtime`` allocates nothing and returns nothing — a plane's memory
 belongs to whoever owns the run. This module is the CONSUMER half: it allocates
-the planes, calls ``hawk.runtime.run`` once over the whole range, and hands back
+the planes, calls ``hawk.run`` once over the whole range, and hands back
 the outputs in ``arg_spec`` order.
 
 WHY THE ALLOCATION RULE IS COPIED FROM EAGLE, LINE FOR LINE. Rows
@@ -28,7 +28,8 @@ from __future__ import annotations
 
 import numpy as np
 
-from hawk import _integers, runtime
+import hawk
+from hawk import _integers
 from hawk.artifact import read_published
 
 #: The roles eagle ALLOCATES an output plane for and returns, in ``arg_spec``
@@ -51,13 +52,13 @@ def sidecar_at(directory, kernel: str) -> dict:
 
 
 def load(directory, kernel: str, sidecar: dict | None = None):
-    """The dlopen'ed, self-checked host kernel (``hawk.runtime.load``)."""
-    return runtime.load(directory, kernel, sidecar)
+    """The dlopen'ed, self-checked host kernel (``hawk.load``)."""
+    return hawk.load(directory, kernel, sidecar)
 
 
 def planes(kernel, n: int, kw: dict) -> dict:
     """Every plane one run binds, allocated eagle's way (see the module note)."""
-    dtype = np.dtype(_NP_DTYPE[kernel.scalar_type])
+    dtype = np.dtype(_NP_DTYPE[kernel.precision])
     # `arg_widths` covers input roles too (plane_in/plane_in/
     # plane_in/terminated, alongside the output roles this already had), but
     # it stays INT-ONLY: a runtime-length role (lookup/wide_in/plane_out) is simply ABSENT here, never `None` (hawk/artifact/
@@ -113,7 +114,7 @@ def run(directory, kernel_name: str, n: int, sidecar: dict | None = None, **kw):
 def run_kernel(kernel, n: int, *, base: int = 0, count: int | None = None, **kw):
     """The same, on an already-loaded :class:`hawk.runtime.LoadedKernel`."""
     bound = planes(kernel, n, kw)
-    runtime.run(
+    hawk.run(
         kernel, base=base, count=n if count is None else count, n_samples=n, **bound
     )
     return returned(kernel, bound)

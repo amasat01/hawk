@@ -20,8 +20,6 @@ from conftest import sidecar_of
 import hawk
 import hawk.math as m
 from hawk import Grid, Mutable, Param, Scalar, Terminated, Vector
-from hawk import runtime as rt
-from hawk.artifact import build_bundle
 
 PLAIN = ("HAWK_HOST_INTERCHANGE=0",)
 INTERCHANGED = ("HAWK_HOST_INTERCHANGE=1",)
@@ -173,14 +171,14 @@ def twins(tmp_path_factory):
     for mode in ("float64", "float32"):
         kernels = list(KERNELS.values()) if mode == "float64" else [arith, sin_chain]
         for shape, defines in (("interchanged", INTERCHANGED), ("plain", PLAIN)):
-            out[(mode, shape)] = build_bundle(
+            out[(mode, shape)] = hawk.build(
                 kernels,
                 tmp_path_factory.mktemp(f"{mode}_{shape}"),
                 targets=("host",),
                 cache_dir=cache,
                 defines=defines,
                 options={"host.profile": EXACT},
-                mode=mode,
+                precision=mode,
             )
     return out
 
@@ -188,8 +186,8 @@ def twins(tmp_path_factory):
 def _run(bundle, name, n, dtype) -> dict:
     inputs = _inputs(name, n, dtype)
     planes = _outputs(name, n, dtype)
-    art = rt.load(bundle.directory, name, sidecar_of(bundle, name))
-    rt.run(art, **inputs, **planes)
+    art = hawk.load(bundle.directory, name, sidecar_of(bundle, name))
+    hawk.run(art, **inputs, **planes)
     return planes
 
 
@@ -217,7 +215,7 @@ def controller(x: Scalar, g: Scalar, y: Mutable[Scalar]):
 @hawk.kernel
 def guarded_stencil(lane: Grid["row", "col":6], u: Scalar, h2inv: Param) -> Scalar:  # noqa: F821  Grid axis labels, which ruff reads as names
     i, j = lane.row, lane.col
-    if m.land(m.land(i > 0, i < 5), m.land(j > 0, j < 5)):
+    if m.logical_and(m.logical_and(i > 0, i < 5), m.logical_and(j > 0, j < 5)):
         out = (u.at(row=i - 1, col=j) + u.at(row=i + 1, col=j)
                + u.at(row=i, col=j - 1) + u.at(row=i, col=j + 1) - 4.0 * u) * h2inv
     else:
@@ -244,12 +242,12 @@ def test_contraction_off_makes_the_vector_and_the_per_sample_loop_bitwise_equal(
     cache = str(tmp_path / "cache")
     got = {}
     for shape, defines in (("interchanged", INTERCHANGED), ("plain", PLAIN)):
-        b = build_bundle([controller], tmp_path / shape, targets=("host",), cache_dir=cache,
+        b = hawk.build([controller], tmp_path / shape, targets=("host",), cache_dir=cache,
                          defines=defines, options={"host.profile": "native-vector-math-nofma"})
         planes = {"y": np.zeros(1003)}
-        art = rt.load(b.directory, "controller", sidecar_of(b, "controller"))
+        art = hawk.load(b.directory, "controller", sidecar_of(b, "controller"))
         rng = np.random.default_rng(5)
-        rt.run(art, x=rng.uniform(0.5, 1.5, 1003), g=rng.uniform(0.5, 1.5, 1003), **planes)
+        hawk.run(art, x=rng.uniform(0.5, 1.5, 1003), g=rng.uniform(0.5, 1.5, 1003), **planes)
         got[shape] = planes["y"]
     assert got["interchanged"].tobytes() == got["plain"].tobytes()
     assert np.isfinite(got["plain"]).all()

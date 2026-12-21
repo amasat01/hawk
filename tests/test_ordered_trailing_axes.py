@@ -11,7 +11,6 @@ import pytest
 
 import hawk
 from hawk import Grid, Mutable, Scalar, kernel
-from hawk.artifact import build_bundle
 
 A, B = 4, 8
 TARGETS = ["host", pytest.param("cuda", marks=pytest.mark.gpu)]
@@ -75,10 +74,10 @@ def test_the_ordered_sum_over_the_trailing_axis_and_the_other_policies_over_a_le
     target, tmp_path, cache_dir
 ):
     def bundle(k):
-        return build_bundle(
+        return hawk.build(
             [k],
             tmp_path / k.name,
-            mode="float64",
+            precision="float64",
             targets=(target,),
             cache_dir=cache_dir,
             options={"host.profile": "native"},
@@ -108,10 +107,10 @@ def test_an_ordered_reduction_over_a_leading_axis_equals_numpy(
     op, target, tmp_path, cache_dir
 ):
     k = {"sum": ordered_sum_leading, "mean": ordered_mean_leading}[op]
-    bundle = build_bundle(
+    bundle = hawk.build(
         [k],
         tmp_path / k.name,
-        mode="float64",
+        precision="float64",
         targets=(target,),
         cache_dir=cache_dir,
         options={"host.profile": "native"},

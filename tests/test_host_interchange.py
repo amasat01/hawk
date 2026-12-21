@@ -56,7 +56,6 @@ from conftest import sidecar_of
 import hawk
 from hawk import Index, Mutable, Param, Scalar, Table, Terminated, Vector
 from hawk import math as m
-from hawk.artifact import build_bundle
 from hawk.ext import Guard, Kind
 
 #: The macro-off build: the plain per-sample fused loop of the SAME TU.
@@ -189,10 +188,10 @@ def shapes(tmp_path_factory):
     cache = str(tmp_path_factory.mktemp("interchange_cache"))
     kernels = list(KERNELS.values())
     return {
-        "interchanged": build_bundle(kernels, tmp_path_factory.mktemp("ic_on"),
+        "interchanged": hawk.build(kernels, tmp_path_factory.mktemp("ic_on"),
                                      targets=("host",), cache_dir=cache,
                                      defines=INTERCHANGED, options={"host.profile": EXACT}),
-        "plain": build_bundle(kernels, tmp_path_factory.mktemp("ic_off"),
+        "plain": hawk.build(kernels, tmp_path_factory.mktemp("ic_off"),
                               targets=("host",), cache_dir=cache, defines=PLAIN,
                               options={"host.profile": EXACT}),
     }
@@ -377,7 +376,7 @@ def test_a_loop_beside_the_fused_loop_interchanges_both_byte_identically(
     word) and the 4-trip loop before it, both interchanged, against the
     macro-off build, after every launch of the words."""
     cache = str(tmp_path_factory.mktemp("head_loop_cache"))
-    built = {shape: build_bundle([head_loop], tmp_path_factory.mktemp(shape),
+    built = {shape: hawk.build([head_loop], tmp_path_factory.mktemp(shape),
                                  targets=("host",), cache_dir=cache, defines=defines,
                                  options={"host.profile": EXACT})
              for shape, defines in (("interchanged", INTERCHANGED), ("plain", PLAIN))}

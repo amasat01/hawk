@@ -33,8 +33,6 @@ from conftest import sidecar_of
 import hawk
 import hawk.math as m
 from hawk import Mutable, Scalar, Vector
-from hawk import runtime as rt
-from hawk.artifact import build_bundle
 from hawk.diff import jvp, vjp
 from hawk.errors import HawkError
 
@@ -228,12 +226,12 @@ KERNELS = [ignite, ignite_hand, trips, trips_hand, vec_exit, vec_exit_hand,
 @pytest.fixture(scope="module")
 def bundle(tmp_path_factory, cache_dir):
     root = tmp_path_factory.mktemp("break_statements")
-    return build_bundle(KERNELS, root, targets=("cuda", "host"), options={"host.profile": "native"},
+    return hawk.build(KERNELS, root, targets=("cuda", "host"), options={"host.profile": "native"},
                         cache_dir=cache_dir)
 
 
 def _host(bundle, name, **kw):
-    rt.run(rt.load(bundle.directory, name, sidecar_of(bundle, name)), **kw)
+    hawk.run(hawk.load(bundle.directory, name, sidecar_of(bundle, name)), **kw)
 
 
 def _run_ignite(bundle, name):

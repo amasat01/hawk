@@ -32,17 +32,14 @@ from .retired import RETIRED
 from .collectives import Collective
 from .runner import GradientReport, Gradients, RunRecord, Runner, check_reverse_options
 from .host_steps import BoundHostStep
-from .runtime import BoundPlan, PlaneStore, through_door
+from .runtime import BoundPlan, PlaneStore, _through_door
 
 __all__ = [
     "ArrayInfo",
     "DriverGraph",
     "Edge",
-    "Graph",
-    "GraphPipeline",
     "GraphRecord",
     "HostTable",
-    "reverse",
 ]
 
 #: The conditional kinds of the library's door.
@@ -222,7 +219,7 @@ class HostTable:
     def stale(self) -> bool:
         """Whether the graph now gives another table than this one."""
         return (
-            through_door(self._graph._door.graph_host_table, self._graph._graph)
+            _through_door(self._graph._door.graph_host_table, self._graph._graph)
             != self.handle
         )
 
@@ -299,16 +296,16 @@ class GraphPipeline:
         self._door, self._store = other._door, other._store
 
     def _store_over(self, door) -> PlaneStore:
-        """The plane store of this graph over ``door``. A graph runs on one door: the door of its device when any item is
-        device work, else the host's. Host memory and pinned memory are planes of a device door too, so an item over them joins a
-        graph whose door is a device's (a kernel over them is made again through that door when the graph is recorded), and the
-        graph moves to the device door when device work comes after host work. Planes in two devices are refused by name."""
+        """The plane store of this graph over ``door``. A graph runs on one runtime: the runtime of its device when any item is
+        device work, else the host's. Host memory and pinned memory are planes of a device runtime too, so an item over them joins a
+        graph whose runtime is a device's (a kernel over them is made again through that runtime when the graph is recorded), and the
+        graph moves to the device runtime when device work comes after host work. Planes in two devices are refused by name."""
         if self._door is None:
             self._door, self._store = door, PlaneStore(door)
         elif door is not self._door:
             if not (_is_host_door(self._door) or _is_host_door(door)):
                 raise HawkError(
-                    f"{type(self).__name__}: a graph runs on one door, and this item's planes are in a second "
+                    f"{type(self).__name__}: a graph runs on one runtime, and this item's planes are in a second "
                     "device's memory; a graph holds one device's memory and the host's, and moves data "
                     "between them with hawk.copy"
                 )
@@ -340,14 +337,14 @@ class GraphPipeline:
                 f"{type(self).__name__}.add takes a bound plan (hawk.plan(...).bind(...)), got "
                 f"{type(step).__name__}: a graph records launches and never Python; write the step as a kernel"
             )
-        step.join(self._store_over(step.door))
+        step.join(self._store_over(step._door))
         self._append(_Launch(step))
         return self
 
     def _make_planes(self, items: list) -> None:
         """Make the plane of every array ``items`` name before the recording opens: an array of device memory hands itself over
         with a wait on a stream, which an open capture refuses. A kernel bound over host arrays before the graph moved to a
-        device's door is made again through that door first."""
+        device's runtime is made again through that runtime first."""
         for item in items:
             if isinstance(item, _Launch):
                 item.bound.join(
@@ -394,10 +391,10 @@ class GraphPipeline:
             elif isinstance(item, _Run):
                 if item.runner._door is not door:
                     raise HawkError(
-                        f"{type(self).__name__}: a runner runs through the door of its own memory, which is not the "
-                        "door of this graph; keep the runner's arrays and the graph's in one memory"
+                        f"{type(self).__name__}: a runner runs through the runtime of its own memory, which is not the "
+                        "runtime of this graph; keep the runner's arrays and the graph's in one memory"
                     )
-                through_door(door.run, item.runner._handle)
+                _through_door(door.run, item.runner._handle)
                 self._recorded += item.phases()
             elif isinstance(item, Collective):
                 item.record(door, self._store)
@@ -405,14 +402,14 @@ class GraphPipeline:
             elif isinstance(item, _Cond):
                 self._emit_cond(item)
             elif isinstance(item, _Fork):
-                through_door(door.record_fork_begin)
+                _through_door(door.record_fork_begin)
                 for position, branch in enumerate(item.branches):
                     if position:
-                        through_door(door.record_fork_branch)
+                        _through_door(door.record_fork_branch)
                     self._emit(branch, under_condition)
-                through_door(door.record_fork_end)
+                _through_door(door.record_fork_end)
             else:
-                through_door(
+                _through_door(
                     door.record_wait, [self._plane_of(array) for array in item.arrays]
                 )
 
@@ -429,7 +426,7 @@ class GraphPipeline:
                 ("brk", item.brk),
             )
         }
-        through_door(
+        _through_door(
             door.record_cond_begin,
             item.kind,
             plane["cell"],
@@ -445,9 +442,9 @@ class GraphPipeline:
         )
         for position, arm in enumerate(item.arms):
             if position:
-                through_door(door.record_cond_arm)
+                _through_door(door.record_cond_arm)
             self._emit(arm, True)
-        through_door(door.record_cond_end)
+        _through_door(door.record_cond_end)
 
     def _plane_of(self, array):
         """The plane the graph holds over the caller's ``array``: the one a launch bound it with, else one made for it."""
@@ -480,7 +477,7 @@ class GraphPipeline:
                 f"{type(self).__name__}: the graph is closed, and with it the library's record of it"
             )
         else:
-            description = through_door(
+            description = _through_door(
                 self._door.graph_describe,
                 self._graph,
                 [plane for plane, _view in self._store.entries()],
@@ -505,7 +502,7 @@ class GraphPipeline:
         """Open a recording in the library and emit every added item into it, which a refusal discards."""
         self._make_planes(self._items)
         self._forget_emission()
-        through_door(self._door.record_begin)
+        _through_door(self._door.record_begin)
         try:
             self._emit(self._items)
         except BaseException:
@@ -521,13 +518,13 @@ class GraphPipeline:
             )
         self._emit_recording()
         try:
-            return through_door(
+            return _through_door(
                 self._door.graph_describe,
                 None,
                 [plane for plane, _view in self._store.entries()],
             )
         finally:
-            through_door(self._door.record_abort)
+            _through_door(self._door.record_abort)
 
     def _check_built(self, verb: str) -> None:
         """Refuse ``verb`` on a graph that is not built, or is closed."""
@@ -630,7 +627,7 @@ class GraphPipeline:
         """Whether every node of ``member`` can be switched between replays by :meth:`set_member_enabled`; the library decides."""
         self._check_built("is_member_toggleable")
         return all(
-            through_door(self._door.graph_node_toggleable, self._graph, node)
+            _through_door(self._door.graph_node_toggleable, self._graph, node)
             for node in self.member_nodes(member)
         )
 
@@ -639,7 +636,7 @@ class GraphPipeline:
         the setting on the graph. A node the library cannot switch is refused by name."""
         self._check_built("set_member_enabled")
         for node in self.member_nodes(member):
-            through_door(self._door.graph_node_enable, self._graph, node, bool(on))
+            _through_door(self._door.graph_node_enable, self._graph, node, bool(on))
         return self
 
     def host_table(self) -> HostTable:
@@ -648,7 +645,7 @@ class GraphPipeline:
         this graph, and so its bound arrays, alive. It is a snapshot: a new :meth:`bind` makes it ``stale``. The library refuses
         a graph that has no such table (a serial launch, a graph over a device), with its reason."""
         self._check_built("host_table")
-        table = HostTable(self, through_door(self._door.graph_host_table, self._graph))
+        table = HostTable(self, _through_door(self._door.graph_host_table, self._graph))
         self._handed_out.add(table)
         return table
 
@@ -658,7 +655,7 @@ class GraphPipeline:
         library with its reason."""
         self._check_built("driver_graph")
         driver = DriverGraph(
-            self, through_door(self._door.graph_driver_graph, self._graph)
+            self, _through_door(self._door.graph_driver_graph, self._graph)
         )
         self._handed_out.add(driver)
         return driver
@@ -752,7 +749,7 @@ class GraphPipeline:
 
     def _end_recording(self):
         """The graph the recording ends in."""
-        return through_door(self._door.record_end)
+        return _through_door(self._door.record_end)
 
     def _labels(self) -> list:
         """The label of each launch in recording order: the name it was given, else its kernel's, numbered from the second use."""
@@ -768,7 +765,7 @@ class GraphPipeline:
         """Discard the recording a refusal interrupted, whatever was left open in it, so the next graph of the process can
         record: a refused recording call changes nothing, so the library keeps the recording until it is told to drop it."""
         self._forget_emission()
-        through_door(self._door.record_abort)
+        _through_door(self._door.record_abort)
 
     def _forget_emission(self) -> None:
         """Forget what the last emission into a recording noted of the items: the launches and nodes it made, and the plans whose
@@ -808,7 +805,7 @@ class GraphPipeline:
         for _ in range(n):
             streams.apply(self._door)
             _place.order_behind(self._door, self._producers)
-            through_door(self._door.graph_launch, self._graph)
+            _through_door(self._door.graph_launch, self._graph)
             for bound in self._counting:
                 bound.settle_counters()
         return self
@@ -816,14 +813,14 @@ class GraphPipeline:
     def synchronize(self) -> None:
         """Return when every replay so far has finished: a host replay has, when it returns."""
         if self._door is not None:
-            through_door(self._door.sync)
+            _through_door(self._door.sync)
 
     def close(self) -> None:
         """Free the recorded graph at once; the bound plans stay the caller's. Closing twice is harmless. A host table or a
         driver graph taken from this graph runs in its memory, so while one is alive the close is refused by name."""
         if self._graph is not None and self._graph.live:
             self._refuse_while_handed_out()
-            through_door(self._door.graph_free, self._graph)
+            _through_door(self._door.graph_free, self._graph)
 
     def _refuse_while_handed_out(self) -> None:
         """Refuse to free the graph while a host table or driver graph taken from it is alive, naming how many of each."""
@@ -1073,10 +1070,10 @@ class Graph(GraphPipeline):
                 "the choice each of its launches was added with"
             )
         if isinstance(step, BoundPlan):
-            step.join(self._store_over(step.door))
+            step.join(self._store_over(step._door))
             return [_Launch(step, name, grad)]
         if isinstance(step, BoundHostStep):
-            self._store_over(step.door)
+            self._store_over(step._door)
             return [_HostCall(step, name)]
         if isinstance(step, Runner):
             if name is not None:
@@ -1140,7 +1137,7 @@ class Graph(GraphPipeline):
         constants = [
             ordinal for ordinal, launch in enumerate(self._launches) if not launch.grad
         ]
-        return through_door(self._door.record_end, vjps, constants)
+        return _through_door(self._door.record_end, vjps, constants)
 
     @classmethod
     def from_handle(cls, door, handle) -> Graph:
@@ -1316,7 +1313,7 @@ class Graph(GraphPipeline):
         become conditionals of the graph, decided at every replay; any other condition is a Python
         value, decided once at build.
         """
-        return graph_builder.make_builder(function)
+        return graph_builder._make_builder(function)
 
 
 def _is_host_door(door) -> bool:
@@ -1453,7 +1450,7 @@ def _parameter_named(key: str, values: list) -> list:
 
 def _contiguous(array, like, maker: _place.Maker, key: str):
     """``array`` as a C-contiguous array of the dtype of ``like`` in the memory of ``maker``, the only order the library reads a seed
-    in. A host one is copied there; a device one that is not so already is copied by its own ``astype``, the door copying
+    in. A host one is copied there; a device one that is not so already is copied by its own ``astype``, the runtime copying
     contiguous planes only."""
     import numpy
 
@@ -1698,7 +1695,7 @@ def _reverse_graph(
         triples += [
             (v.ordinal, v.launch.bound.kernel.slot(v.name), handle) for v in entries
         ]
-    bitwise, passes = through_door(
+    bitwise, passes = _through_door(
         door.graph_reverse,
         graph._graph,
         seeds,
@@ -1731,7 +1728,7 @@ def reverse(
     cotangents: dict,
     wrt=None,
     strict: bool = False,
-    policy: str = "compensated",
+    contract: str = "compensated",
     **moved,
 ) -> Gradients:
     """Reverse a recorded run: the gradients of ``cotangents`` (by plane name) through ``record``.
@@ -1752,14 +1749,16 @@ def reverse(
     The result is a :class:`~hawk.runner.Gradients` (a read-only mapping by plane name) whose ``report`` says, for each gradient,
     whether it is bit-reproducible (``report.bitwise``: ``False`` for one fed by a cross-sample scatter-add, whose summing order
     varies from run to run) and in how many passes over the memory the library made it (``report.chunks``). ``strict=True``
-    refuses such a gradient, with the library's reason, and returns nothing, instead of reporting it. ``policy`` names how the
-    sums over samples are made: the library makes them in one deterministic compensated order, which ``"compensated"`` (the
-    default) and ``"auto"`` ask for; ``"ordered"`` (a plain sum in sample order) and any other word are refused by name.
+    refuses such a gradient, with the library's reason, and returns nothing, instead of reporting it. ``contract`` names how the
+    sums over samples are added: the library adds them in one deterministic compensated order, ``"compensated"`` (the
+    default); ``"fixed"`` (a plain sum in a fixed order) and any other word are refused by name.
     """
     refuse_moved_keywords(
-        "hawk.reverse", moved, {"returns": RETIRED["reverse returns="]}
+        "hawk.reverse",
+        moved,
+        {"returns": RETIRED["reverse returns="], "policy": RETIRED["reverse policy="]},
     )
-    strict = check_reverse_options(strict, policy, "hawk.reverse")
+    strict = check_reverse_options(strict, contract, "hawk.reverse")
     if isinstance(record, RunRecord):
         if wrt is not None:
             raise HawkError(

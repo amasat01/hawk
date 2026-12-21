@@ -22,7 +22,7 @@ LANES = 6
 
 @hawk.kernel
 def power_of_vectors(a: Tensor[SHAPE], b: Tensor[SHAPE], out: Mutable[Tensor[SHAPE]]):
-    out = m.power(a, b)
+    out = m.pow(a, b)
 
 
 def raised_again(text: str, name: str, folder: pathlib.Path) -> hawk.Kernel:

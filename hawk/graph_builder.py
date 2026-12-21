@@ -27,7 +27,7 @@ from typing import NamedTuple
 
 from .errors import HawkError
 
-__all__ = ["Recorder", "attach", "current", "make_builder"]
+__all__ = ["Recorder", "attach", "current"]
 
 _ACTIVE: contextvars.ContextVar = contextvars.ContextVar("hawk_graph_recorder", default=None)
 _COUNT = itertools.count()
@@ -74,7 +74,7 @@ class Recorder:
         count = self._labels[kernel] = self._labels.get(kernel, 0) + 1
         from .graph import _Launch  # graph imports this module first
 
-        bound.join(graph._store_over(bound.door))
+        bound.join(graph._store_over(bound._door))
         graph._append(_Launch(bound, kernel if count == 1 else f"{kernel}#{count}"))
 
     def record_step(self, bound) -> None:
@@ -82,13 +82,13 @@ class Recorder:
         graph = self._graph()
         from .graph import _HostCall  # graph imports this module first
 
-        graph._store_over(bound.door)
+        graph._store_over(bound._door)
         graph._append(_HostCall(bound))
 
     def store(self, door):
         """The plane store of the graph being written, which the plans of its launches are bound through, over ``door``: the
-        door of the memory the launch's planes live in when the graph has none yet, else the graph's own: a kernel over host
-        arrays is made through the door of a graph of a device."""
+        runtime of the memory the launch's planes live in when the graph has none yet, else the graph's own: a kernel over host
+        arrays is made through the runtime of a graph of a device."""
         return self._graph()._store_over(door)
 
     def _graph(self):
@@ -828,7 +828,16 @@ def _is_graph_annotation(annotation) -> bool:
     return isinstance(annotation, type) and issubclass(annotation, Graph)
 
 
-def make_builder(function):
+def __getattr__(name: str):
+    """Refuse, by name, an earlier spelling of a name of this module; any other missing name is an ``AttributeError``."""
+    if name == "make_builder":
+        from .retired import refuse_retired
+
+        refuse_retired("graph_builder.make_builder")
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def _make_builder(function):
     """The builder or block ``function`` stands for (:meth:`hawk.Graph.builder`)."""
     signature = inspect.signature(function)
     parameters = list(signature.parameters.values())

@@ -14,7 +14,7 @@ from conftest import sidecar_of
 import hawk
 import hawk.math as m
 from hawk import Int32, Matrix, Mutable, Vector
-from hawk.artifact import build_bundle, describe
+from hawk.artifact import describe
 from hawk._place import as_target
 
 N, LANES = 40, 5
@@ -36,16 +36,15 @@ def _case():
 
 @pytest.fixture(scope="module")
 def bundle(tmp_path_factory, cache_dir):
-    return build_bundle([solve], tmp_path_factory.mktemp("copy"), targets=("cuda", "host"), cache_dir=cache_dir,
+    return hawk.build([solve], tmp_path_factory.mktemp("copy"), targets=("cuda", "host"), cache_dir=cache_dir,
                         options={"host.profile": "native"})
 
 
 def test_host_solves_through_the_copy_stage(bundle):
-    from hawk import runtime as rt
 
     a, b = _case()
     x, info = np.zeros((N, LANES)), np.zeros(LANES, np.int32)
-    rt.run(rt.load(bundle.directory, "solve", sidecar_of(bundle, "solve")),
+    hawk.run(hawk.load(bundle.directory, "solve", sidecar_of(bundle, "solve")),
            A=a.reshape(LANES, N * N).T.copy(), b=b.T.copy(), x=x, info=info)
     assert not info.any()
     np.testing.assert_allclose(x.T, np.linalg.solve(a, b[:, :, None])[:, :, 0], rtol=1e-9, atol=1e-9)

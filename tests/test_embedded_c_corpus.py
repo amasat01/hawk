@@ -34,7 +34,7 @@ N = 13
 
 @pytest.mark.parametrize("name, mode", CORPUS)
 def test_a_corpus_unit_compiles_strictly_under_c99_and_c11_and_passes_the_audit(tmp_path, cache_dir, name, mode):
-    report = export(K.CORPUS[name], tmp_path, mode=mode, cache_dir=cache_dir).report
+    report = export(K.CORPUS[name], tmp_path, precision=mode, cache_dir=cache_dir).report
     assert [run["std"] for run in report["checks"]["cc"]] == ["c99", "c11"]
     assert [run["diagnostics"] for run in report["checks"]["cc"]] == [0, 0]
     assert report["audit"] == {"hits": []}
@@ -43,7 +43,7 @@ def test_a_corpus_unit_compiles_strictly_under_c99_and_c11_and_passes_the_audit(
 
 @pytest.mark.parametrize("name, mode", CORPUS)
 def test_a_corpus_unit_is_freestanding_heapless_and_has_only_bounded_loops(tmp_path, cache_dir, name, mode):
-    art = export(K.CORPUS[name], tmp_path, mode=mode, cache_dir=cache_dir)
+    art = export(K.CORPUS[name], tmp_path, precision=mode, cache_dir=cache_dir)
     for path in (art.c_path, art.h_path):
         assert "//" not in path.read_text(), "the text has block comments only"
     text = re.sub(r"/\*.*?\*/", "", art.c_path.read_text(), flags=re.S)
@@ -65,7 +65,7 @@ def test_a_corpus_unit_is_freestanding_heapless_and_has_only_bounded_loops(tmp_p
 
 @pytest.mark.parametrize("mode", MODES)
 def test_the_header_holds_the_args_struct_the_interface_states(tmp_path, cache_dir, mode):
-    art = export(K.drag, tmp_path, mode=mode, cache_dir=cache_dir)
+    art = export(K.drag, tmp_path, precision=mode, cache_dir=cache_dir)
     real = "float" if mode == "float32" else "double"
     header = art.h_path.read_text()
     assert f"typedef {real} hawk_real_t;" in header
@@ -93,7 +93,7 @@ def _literal_values(text):
 
 @pytest.mark.parametrize("mode", MODES)
 def test_every_real_literal_is_a_cast_double_literal_that_round_trips(tmp_path, cache_dir, mode):
-    art = export(constants, tmp_path, mode=mode, cache_dir=cache_dir)
+    art = export(constants, tmp_path, precision=mode, cache_dir=cache_dir)
     assert set(EXPECTED_CONSTANTS) <= _literal_values(art.c_path.read_text())
 
 

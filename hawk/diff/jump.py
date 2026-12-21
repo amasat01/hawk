@@ -40,7 +40,7 @@ from .loops import _select
 #: (:mod:`hawk.diff.altpath`).
 SEED = "jump_seed"
 
-#: The kernel and the rule names the sidecar records.
+#: The kernel and the rule names the description records.
 KERNEL = "epanechnikov"
 #: ``jump="auto"``'s width per comparison: ``h = SPREAD * sd(d)``.
 SPREAD = 0.02 * math.sqrt(12.0)
@@ -136,7 +136,7 @@ class JumpPlan:
     names a node's table slot: the kernel's plan keys by the walk's position, so
     structurally equal nodes share one entry; the plan of a loop body
     (:meth:`body`) is keyed on node identity and records its sites into the
-    kernel's plan, so one sidecar lists them all."""
+    kernel's plan, so one description lists them all."""
 
     def __init__(
         self,
@@ -722,7 +722,7 @@ class JumpSwitch(NamedTuple):
 
 
 def switch_report(record: dict | None, value: Callable[[str], float]) -> tuple:
-    """The :class:`JumpSwitch` rows of a derivative's sidecar ``jump`` record, in the order of the record's sites; ``value(name)``
+    """The :class:`JumpSwitch` rows of a derivative's description ``jump`` record, in the order of the record's sites; ``value(name)``
     reads a stored cell or the width Param by name. Empty for a kernel without a switch."""
     if record is None:
         return ()
@@ -794,7 +794,7 @@ def _reach_of(node: Any, get, leaf) -> int:
 
 
 def spell(node: Any) -> str:
-    """A comparison's spelling in a refusal or the sidecar."""
+    """A comparison's spelling in a refusal or the description."""
     from .event import spell as spelled
 
     return spelled(node)

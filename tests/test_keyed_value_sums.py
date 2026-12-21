@@ -18,8 +18,8 @@ from conftest import _launch
 
 import hawk
 import hawk.diff
-from hawk import Index, Kernel, Matrix, Mutable, Vector, kernel, runtime
-from hawk.artifact import build_bundle, emit_source
+from hawk import Index, Kernel, Matrix, Mutable, Vector, kernel
+from hawk.artifact import emit_source
 from hawk.trace import _ir
 
 N, CELLS = 3000, 9
@@ -57,7 +57,7 @@ KERNELS = (
 
 @pytest.fixture(scope="module")
 def bundle(tmp_path_factory, cache_dir):
-    return build_bundle(KERNELS, tmp_path_factory.mktemp("keyed_value_sums"), mode="float64", targets=("cuda", "host"),
+    return hawk.build(KERNELS, tmp_path_factory.mktemp("keyed_value_sums"), precision="float64", targets=("cuda", "host"),
                         cache_dir=cache_dir)
 
 
@@ -196,7 +196,7 @@ def test_the_text_of_a_compensated_vector_sum_adds_each_component_with_its_compa
 
 
 def _derivative_bundle(kernels, tmp_path, cache_dir):
-    return build_bundle(kernels, tmp_path, mode="float64", targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"})
+    return hawk.build(kernels, tmp_path, precision="float64", targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"})
 
 
 def test_the_forward_derivative_of_a_vector_sum_adds_the_tangents_at_the_same_keys(tmp_path, cache_dir):
@@ -207,7 +207,7 @@ def test_the_forward_derivative_of_a_vector_sum_adds_the_tangents_at_the_same_ke
     rng = np.random.default_rng(10)
     key, dot_v = _crowded(rng, CELLS), rng.normal(size=(3, N))
     dot_acc = np.zeros((3, CELLS))
-    runtime.run(runtime.load(bundle.directory, "vector_jvp"), key=key, dot_v=dot_v, dot_acc=dot_acc)
+    hawk.run(hawk.load(bundle.directory, "vector_jvp"), key=key, dot_v=dot_v, dot_acc=dot_acc)
     np.testing.assert_allclose(dot_acc, _add_at(key, dot_v), rtol=1e-12, atol=1e-12 * np.abs(dot_v).sum())
 
 
@@ -219,7 +219,7 @@ def test_the_reverse_derivative_of_a_vector_sum_gathers_the_adjoint_at_the_key(t
     rng = np.random.default_rng(11)
     key, bar_acc = _crowded(rng, CELLS), rng.normal(size=(3, CELLS))
     bar_v = np.zeros((3, N))
-    runtime.run(runtime.load(bundle.directory, "vector_vjp"), key=key, bar_acc=bar_acc, bar_v=bar_v)
+    hawk.run(hawk.load(bundle.directory, "vector_vjp"), key=key, bar_acc=bar_acc, bar_v=bar_v)
     np.testing.assert_allclose(bar_v, bar_acc[:, key], rtol=1e-13)
 
 
@@ -252,7 +252,7 @@ NET_KERNELS = [_net_sum_kernel("compensated", _fixed_column), _net_sum_kernel("c
 
 @pytest.fixture(scope="module")
 def net_bundle(tmp_path_factory, cache_dir):
-    return build_bundle(NET_KERNELS[:1], tmp_path_factory.mktemp("net_sum"), mode="float64", targets=("cuda", "host"),
+    return hawk.build(NET_KERNELS[:1], tmp_path_factory.mktemp("net_sum"), precision="float64", targets=("cuda", "host"),
                         cache_dir=cache_dir)
 
 

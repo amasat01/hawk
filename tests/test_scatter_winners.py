@@ -17,7 +17,6 @@ from conftest import _launch
 
 import hawk
 from hawk import HawkError, Index, Int32, Mutable, Scalar, Vector, kernel
-from hawk.artifact import build_bundle
 
 N = 3000
 CELLS = 5
@@ -69,10 +68,10 @@ def mode(request):
 
 @pytest.fixture(scope="module")
 def bundle(mode, tmp_path_factory, cache_dir):
-    return build_bundle(
+    return hawk.build(
         [ranked, unranked, ranked_ints, ranked_two_axes, ranked_by_an_odd_name],
         tmp_path_factory.mktemp("winners"),
-        mode=mode,
+        precision=mode,
         targets=("host",),
         cache_dir=cache_dir,
     )
@@ -81,10 +80,10 @@ def bundle(mode, tmp_path_factory, cache_dir):
 @pytest.fixture(scope="module")
 def wide_bundle(mode, tmp_path_factory, cache_dir):
     """The kernel stating a 64-bit index width, in a bundle of its own."""
-    return build_bundle(
+    return hawk.build(
         [ranked_wide],
         tmp_path_factory.mktemp("wide_winners"),
-        mode=mode,
+        precision=mode,
         targets=("host",),
         cache_dir=cache_dir,
     )
@@ -341,8 +340,12 @@ def test_the_device_winners_equal_the_scan(mode, tmp_path, cache_dir):
     import cupy as cp
 
     # the module's bundle holds host images only: the device row builds the device image of its kernel
-    bundle = build_bundle(
-        [ranked], tmp_path, mode=mode, targets=("cuda", "host"), cache_dir=cache_dir
+    bundle = hawk.build(
+        [ranked],
+        tmp_path,
+        precision=mode,
+        targets=("cuda", "host"),
+        cache_dir=cache_dir,
     )
     key, x = _tied(np.random.default_rng(8), _real(mode))
     lo, hi = cp.full(CELLS, np.inf, x.dtype), cp.full(CELLS, -np.inf, x.dtype)

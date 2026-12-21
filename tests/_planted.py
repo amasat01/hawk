@@ -16,8 +16,8 @@ from collections.abc import Callable
 
 import pytest
 
+import hawk
 from hawk import backends
-from hawk.artifact import build_bundle
 
 #: What the unit's body reads for the true number of samples, and the width of the partition it is handed instead, each as
 #: the 32-bit index of a kernel that states no width.
@@ -32,7 +32,7 @@ def build_planted(
     edit: Callable[[str], str],
     **settings,
 ):
-    """The host build of ``kernels`` (``build_bundle`` with ``settings``) whose unit texts are passed through ``edit``
+    """The host build of ``kernels`` (``hawk.build`` with ``settings``) whose unit texts are passed through ``edit``
     before the library compiles them; the bundle it returns is an ordinary one."""
     door = backends.Backend.build
 
@@ -41,7 +41,7 @@ def build_planted(
 
     with monkeypatch.context() as patch:
         patch.setattr(backends.Backend, "build", planted)
-        return build_bundle(kernels, directory, targets=("host",), **settings)
+        return hawk.build(kernels, directory, targets=("host",), **settings)
 
 
 def count_reading(text: str) -> str:

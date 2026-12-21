@@ -24,7 +24,7 @@ from _eval import evaluate
 from hawk import Index, Mutable, Param, Scalar, Value, Vector, kernel
 from hawk import _ir
 from hawk import HawkError
-from hawk.math import norm, select
+from hawk.math import norm, where
 
 
 def _traced(source: str, name: str = "k", **extra):
@@ -37,7 +37,7 @@ def _traced(source: str, name: str = "k", **extra):
     linecache.cache[filename] = (len(source), None, source.splitlines(True), filename)
     scope: dict = {"kernel": kernel, "Scalar": Scalar, "Param": Param,
                    "Mutable": Mutable, "Vector": Vector, "norm": norm,
-                   "select": select, **extra}
+                   "where": where, **extra}
     exec(compile(source, filename, "exec"), scope)
     return scope[name]
 

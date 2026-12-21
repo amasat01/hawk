@@ -15,8 +15,6 @@ from conftest import sidecar_of
 
 import hawk
 from hawk import Grid, HawkError, Index, Mutable, Scalar, Table
-from hawk import runtime as rt
-from hawk.artifact import build_bundle
 
 
 @hawk.kernel
@@ -47,9 +45,9 @@ def _want(n):
 @pytest.fixture
 def host(tmp_path, cache_dir):
     def load(kernel):
-        bundle = build_bundle([kernel], pathlib.Path(tmp_path) / kernel.name, targets=("host",),
+        bundle = hawk.build([kernel], pathlib.Path(tmp_path) / kernel.name, targets=("host",),
                               cache_dir=cache_dir, options={"host.profile": "native"})
-        return rt.load(bundle.directory, kernel.name, sidecar_of(bundle, kernel.name))
+        return hawk.load(bundle.directory, kernel.name, sidecar_of(bundle, kernel.name))
     return load
 
 
@@ -73,10 +71,10 @@ def test_one_unit_serves_every_size(tmp_path, cache_dir):
             hawk.scatter(b)[conn.at(lane.flat)] += 1.0
         return counted
 
-    digests = {build_bundle([kernel(n)], tmp_path / f"b{n}", targets=("host",),
+    digests = {hawk.build([kernel(n)], tmp_path / f"b{n}", targets=("host",),
                             cache_dir=cache_dir).key for n in (4, 9, 4)}
     assert len(digests) == 1
-    assert build_bundle([count], tmp_path / "c", targets=("host",),
+    assert hawk.build([count], tmp_path / "c", targets=("host",),
                         cache_dir=cache_dir).artifacts[0].description["plane_axes"]["b"]["axes"] \
         == [{"label": "node", "extent": None}]
 
@@ -94,9 +92,9 @@ def test_the_label_sizes_the_sink_and_the_plane_passed_agrees(n):
 def test_a_label_that_contradicts_the_plane_passed_is_refused(host):
     k = host(count)
     with pytest.raises(HawkError, match=r"declared with the axes \(node\).*got \(5,\)"):
-        rt.run(k, conn=_conn(4), b=np.zeros(5), e=2, node=4)
+        hawk.run(k, conn=_conn(4), b=np.zeros(5), e=2, node=4)
     with pytest.raises(HawkError, match=r"node= is the extent.*positive int"):
-        rt.run(k, conn=_conn(4), b=np.zeros(4), e=2, node=0)
+        hawk.run(k, conn=_conn(4), b=np.zeros(4), e=2, node=0)
     with pytest.raises(HawkError, match=r"pass node=<extent of 'node'>"):
         hawk.deploy(count).run(conn=_conn(4), e=2)
 

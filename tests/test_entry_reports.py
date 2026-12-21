@@ -11,7 +11,6 @@ import pytest
 
 import hawk
 from hawk import HawkError, Mutable, Scalar
-from hawk.artifact import build_bundle
 
 FIGURES = {
     "flags",
@@ -31,7 +30,7 @@ def _scale(x: Scalar, y: Mutable[Scalar]):
 
 def _plan(tmp_path, cache_dir, target):
     kernel = hawk.kernel(_scale)
-    bundle = build_bundle(
+    bundle = hawk.build(
         [kernel],
         tmp_path,
         targets=(target,),

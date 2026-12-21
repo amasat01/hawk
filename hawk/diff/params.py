@@ -11,7 +11,7 @@ valid. This is the same promotion the time step gets in
 :func:`hawk.diff.tape`: one traced body, no second compile of the same text.
 
 The plane keeps the uniform's own name (``k`` stays ``k``), so ``rebind(k=...)``
-reads naturally. The sidecar lists the promoted planes under ``param_planes``;
+reads naturally. The description lists the promoted planes under ``param_planes``;
 a launching runtime binds each to a one-element array.
 
 :func:`hawk.diff.vjp` of the promoted kernel gives the gradient with respect

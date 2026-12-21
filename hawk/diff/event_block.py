@@ -37,7 +37,7 @@ from .event import _FLOAT, as_plain_reads, event_guard
 from .tape import EVENT_ULPS
 from .transform import ADJOINT_PREFIX, TANGENT_PREFIX, _single_step, jvp, vjp
 
-__all__ = ["event_jvp", "event_vjp"]
+__all__: list[str] = []  # spelled hawk.diff.event_jvp and hawk.diff.event_vjp
 
 #: The planes the block names beside the tangents and cotangents of the state.
 EVENT_TIME = "t_event"

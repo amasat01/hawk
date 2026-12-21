@@ -260,7 +260,7 @@ def test_a_write_leaves_the_value_it_was_given_alone():
         held = v * 1.0
         for c in range(W):
             held[c] = v[c] * 10.0
-        out = m.vsum(held) + m.vsum(v)
+        out = m.sum(held) + m.sum(v)
 
     value = np.array([1.0, 2.0, 4.0])
     got = float(evaluate(both.sinks, {"v": value})["out"])

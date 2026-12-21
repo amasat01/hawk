@@ -5,7 +5,7 @@
 
 A value is ONE lane's, so ``x.sum(axis=...)`` folds the value's own axes:
 the components of a vector, the rows or columns of a matrix. Across samples there
-are two doors: ``hawk.sum/max/min/mean(x, over=, where=, contract=)`` reduces over
+are two runtimes: ``hawk.sum/max/min/mean(x, over=, where=, contract=)`` reduces over
 sample axes, and ``hawk.scatter(sink)[key] += v`` adds into a sink by key (another
 lane's input is read with ``u.at(i)``). The labelled views ``.components``,
 ``.rows`` and ``.columns`` read a component, a row or a column by name.
@@ -22,12 +22,13 @@ from .value import (
     _TracedTruth,
     Value,
     _op,
-    _operands,
     index_node,
+    maximum,
+    minimum,
     n_samples,
     node_of,
-    real,
-    select,
+    floating,
+    where as _where,
     vec,
 )
 
@@ -199,7 +200,7 @@ _MASK_STORE = (
 
 def _identity(op: str) -> Value:
     """The identity of ``op``."""
-    return real({"sum": 0.0, "max": float("-inf"), "min": float("inf")}[op])
+    return floating({"sum": 0.0, "max": float("-inf"), "min": float("inf")}[op])
 
 
 def _own_view(value: Value, axis: str, k: Any) -> Value:
@@ -217,7 +218,7 @@ def _own_view(value: Value, axis: str, k: Any) -> Value:
     for line in pick:
         item = line[-1]
         for j in range(len(line) - 2, -1, -1):
-            item = select(k == j, line[j], item)
+            item = _where(k == j, line[j], item)
         out.append(item)
     return vec(*out)
 
@@ -241,7 +242,7 @@ def _term(value: Any, where: str) -> Value:
     if not isinstance(value, Value):
         value = Value(node_of(value))
     if value.ttype.dtype == "bool":
-        value = select(value, real(1.0), real(0.0))
+        value = _where(value, floating(1.0), floating(0.0))
     if value.ttype.dtype not in ("f64", "f32"):
         raise HawkError(
             f"{where}: a float or bool value is reduced, got {value.ttype!r}"
@@ -316,7 +317,7 @@ def _winner(op: str, x: Any, where_mask: Any, contract: Any) -> tuple:
     call = f"hawk.{op}(x, with_index=True)"
     term = _term(x, call)
     if where_mask is not None:
-        term = select(_mask(where_mask, call), term, real(float("nan")))
+        term = _where(_mask(where_mask, call), term, floating(float("nan")))
     value = Value(_ir.reduce_samples(op, node_of(term), contract=contract))
     return value, Value(
         _ir.reduce_samples("arg" + op, node_of(term), contract=contract)
@@ -345,9 +346,9 @@ def _reduce(op: str, x: Any, over: Any, where_mask: Any, contract: Any) -> Any:
                 f"{call}: the mean of the masked samples needs their count, a second "
                 "reduction: hawk.sum(x, where=mask) / hawk.sum(mask)"
             )
-        value = select(_mask(where_mask, call), value, _identity(base))
+        value = _where(_mask(where_mask, call), value, _identity(base))
     if not kept:
-        term = value / real(n_samples()) if op == "mean" else value
+        term = value / floating(n_samples()) if op == "mean" else value
         if base == "sum" and _ir.block_shaped(
             node_of(term), "auto"
         ):  # one key, every lane
@@ -356,7 +357,7 @@ def _reduce(op: str, x: Any, over: Any, where_mask: Any, contract: Any) -> Any:
             )
         return Value(_ir.reduce_samples(base, node_of(term), contract=contract))
     if op == "mean":
-        value = value / real(_product([_extent(axes, i) for i in gone]))
+        value = value / floating(_product([_extent(axes, i) for i in gone]))
     lane = LaneAxes(axes)
     key, stride = None, 1
     for i in reversed(kept):
@@ -772,14 +773,14 @@ def append_store(refs: dict, name: str, value: Any, when: Any = True) -> Any:
     ticket = by_key(
         count,
         [index_node(0)],
-        one if always else select(when, one, zero),
+        one if always else _where(when, one, zero),
         "add",
         "plain",
         returns_old=True,
         several=True,
         edge="unchecked",
     )  # the counter has one element and the key is the literal 0
-    slot = ticket if always else select(when, ticket, none)
+    slot = ticket if always else _where(when, ticket, none)
     by_key(
         ref,
         [_ir.make("cast", (node_of(slot),), "i32")],
@@ -793,7 +794,7 @@ def append_store(refs: dict, name: str, value: Any, when: Any = True) -> Any:
 
 def logic(which: str, *args: Any) -> Any:
     """``a and b`` / ``a or b`` / ``not a`` as the ast pass reaches them: with a traced operand, the logical
-    ``land`` / ``lor`` / ``lnot`` of conditions (every operand is evaluated: a kernel body is pure, it has no short
+    ``logical_and`` / ``logical_or`` / ``logical_not`` of conditions (every operand is evaluated: a kernel body is pure, it has no short
     circuit); with none, Python's own result."""
     if not any(isinstance(a, Value) for a in args):
         if which == "not":
@@ -819,8 +820,8 @@ def logic(which: str, *args: Any) -> Any:
 
 def maxmin(which: str, *args: Any, **kwargs: Any) -> Any:
     """The builtin ``max``/``min`` as the ast pass reaches it: two or more
-    traced operands are ``hawk.math.max/min`` (a tie keeps the first
-    operand); anything untraced is the Python builtin."""
+    traced operands are ``hawk.math.max/min`` (a missing value in either gives a missing value, in any argument
+    order, as ``np.maximum``); anything untraced is the Python builtin."""
     import builtins
 
     traced = [a for a in args if isinstance(a, Value)]
@@ -831,15 +832,15 @@ def maxmin(which: str, *args: Any, **kwargs: Any) -> Any:
         ):
             raise HawkError(
                 f"{which}(x) of one traced value or an iterable of them is not a "
-                f"HAWK form; compare values two at a time: {which}(a, b) is "
+                f"hawk form; compare values two at a time: {which}(a, b) is "
                 f"hawk.math.{which}(a, b), and the {which} over the samples is "
                 f"hawk.{which}(x)"
             )
     if not traced:
         return getattr(builtins, which)(*args, **kwargs)
     if kwargs:
-        raise HawkError(f"{which}({', '.join(kwargs)}=...) is not a HAWK form")
+        raise HawkError(f"{which}({', '.join(kwargs)}=...) is not a hawk form")
     out = args[0]
     for a in args[1:]:
-        out = Value(_ir.make(which, _operands((out, a))))
+        out = maximum(out, a) if which == "max" else minimum(out, a)
     return out

@@ -32,9 +32,10 @@ from .. import _integers, _ir
 from ..errors import HawkError
 from ..retired import refuse_retired
 from . import astpass, helpers, reduce
+from .ir_view import KernelIR
 from .decl import (
     Plane,
-    Record,
+    Fields,
     RecordView,
     Rows,
     correction_name,
@@ -125,11 +126,11 @@ class Kernel:
         returns: Any = None,
         index_width: int | None = None,
     ) -> None:
-        from ..ext import DEFAULT_KIND, check_lane_set
+        from ..ext import DEFAULT_KIND, _check_index_set
 
         stated = getattr(sinks, "_kernel_kind", None)
         if kind is not None and stated is not None and stated.samples is not None:
-            check_lane_set(name, stated.samples, kind)
+            _check_index_set(name, stated.samples, kind)
         self.name = name
         self.kind = kind if kind is not None else stated or DEFAULT_KIND
         sinks = _scattered_companion(self.kind, sinks)
@@ -164,7 +165,7 @@ class Kernel:
             raise named from refusal
         #: The launch shape, ``((label|None, extent|None), ...)`` row-major with the
         #: fastest axis last: the ``Grid[...]`` declared, else one unlabelled
-        #: runtime axis. Read by the sidecar and the bind doors.
+        #: runtime axis. Read by the description and the bind doors.
         #: A derivative (:func:`hawk.diff.vjp`) declares no planes and launches over its primal's.
         self.sample_space = sample_space(self.planes)
         if self.sample_space[0][0] is None:
@@ -205,7 +206,7 @@ class Kernel:
         #: fused loop); ``None`` otherwise. Emission only.
         self.one_step = one_step
         #: The steps one launch takes, an int or ``"auto"``: ``1`` unless :func:`hawk.steps` fused the kernel. Read by the
-        #: sidecar of a kernel that finishes its sample.
+        #: description of a kernel that finishes its sample.
         self.steps = steps
         #: The time plane and step-size parameter the author named
         #: (``@hawk.kernel(time="t", time_step="dt")``), else ``None``: read
@@ -238,8 +239,16 @@ class Kernel:
     def body_digest(self) -> str:
         """The identity of the traced body alone, 64 hex digits: the same operations in the same order give the same digest
         whatever the kernel is called or its kind, and a changed operation changes it. What a kind adds when the unit is lowered
-        is not in it; the ``digest`` that ``hawk.artifact.describe`` and the sidecar state identifies the lowered unit."""
+        is not in it; the ``digest`` that ``hawk.artifact.describe`` and the description state identifies the lowered unit."""
         return _ir.digest(self.walk)
+
+    @property
+    def ir(self) -> KernelIR:
+        """The traced body as text: ``print(kernel.ir)`` shows it in the words the kernel is written with, with the
+        types as traced (a build's ``precision=`` is applied after); ``kernel.ir.as_text()`` is the exact text a build
+        hands the backend. A chain shows its composed body and names its stages, each with its own ``ir``. The reading
+        form may change in any release: never parse it."""
+        return KernelIR(self)
 
     @property
     def reduces_over_samples(self) -> bool:
@@ -1014,7 +1023,7 @@ def _own_declarations(
     own: dict[str, Any] = {}
     params: list[str] = []
     for name in inspect.signature(fn).parameters:
-        if isinstance(declared.get(name), (Record, Rows)):
+        if isinstance(declared.get(name), (Fields, Rows)):
             expanded = declared[name].planes(name)
             clash = sorted(
                 set(expanded) & (set(inspect.signature(fn).parameters) | set(own))
@@ -1283,7 +1292,7 @@ def _finished(
     """The kernel's ``Finish`` sinks, refusing a mask its
     kind's guard does not gate on (a finished sample the guard never skips
     would run again on the next launch and count twice) and a second finished
-    mask (the counter and the sidecar's ``finish`` name ONE)."""
+    mask (the counter and the description's ``finish`` name ONE)."""
     out: list[Any] = []
     for p in params:
         if p not in finishes:
@@ -1425,7 +1434,7 @@ def _scope(fn: Callable[..., None], defining: dict[str, Any]) -> dict[str, Any]:
 
 
 def _group_views(planes: dict[str, Any], args: dict[str, Any]) -> dict[str, Any]:
-    """The body's view of each ``Record`` and ``Rows`` parameter: the traced planes it expanded to."""
+    """The body's view of each ``Fields`` and ``Rows`` parameter: the traced planes it expanded to."""
     fields: dict[str, dict[str, Any]] = {}
     forms: dict[str, str] = {}
     for name, plane in planes.items():

@@ -16,7 +16,6 @@ import pytest
 
 import hawk
 import hawk.diff
-from hawk import runtime
 from hawk import Int32, Matrix, Mutable, Vector
 from hawk import math as hm
 from hawk.embedded import export
@@ -27,7 +26,7 @@ EPS = np.finfo(np.float64).eps
 
 @hawk.kernel
 def general(a: Matrix[3, 3], b: Vector[3], x: Mutable[Vector[3]], status: Mutable[Int32], inverse: Mutable[Matrix[3, 3]]):
-    factor, info = hm.lu(a)
+    factor, info = hm.lu_factor(a)
     x = hm.lu_solve(factor, b)
     status = info
     inverse, _ = hm.inv(a)
@@ -58,7 +57,7 @@ def host_planes(directory, name, a, b):
     kernel = O.load(directory, name)
     given = {"a": a.reshape(N, 9).T, "b": b.T, "status": np.zeros(N, dtype=np.int32)}
     bound = O.planes(kernel, N, given)
-    runtime.run(kernel, base=0, count=N, n_samples=N, **bound)
+    hawk.run(kernel, base=0, count=N, n_samples=N, **bound)
     return bound
 
 
@@ -112,7 +111,7 @@ def test_a_determinant_is_the_host_builds_bytes_and_numpys_value(tmp_path, cache
     hawk.build([determinant], tmp_path / "h", targets=("host",), options={"host.profile": "native"}, cache_dir=cache_dir)
     kernel = O.load(tmp_path / "h", "determinant")
     host = O.planes(kernel, N, {"a": a.reshape(N, 9).T})
-    runtime.run(kernel, base=0, count=N, n_samples=N, **host)
+    hawk.run(kernel, base=0, count=N, n_samples=N, **host)
     assert status == 0 and held["mut_d"].tobytes() == np.asarray(host["d"]).tobytes()
     assert np.allclose(held["mut_d"], np.linalg.det(a), rtol=1e-12, atol=1e-14) and held["mut_d"][N - 1] == 0.0
 
@@ -141,7 +140,7 @@ def test_a_cholesky_factor_is_the_host_builds_bytes_and_zero_where_it_failed(tmp
     hawk.build([factoring], tmp_path / "h", targets=("host",), options={"host.profile": "native"}, cache_dir=cache_dir)
     kernel = O.load(tmp_path / "h", "factoring")
     host = O.planes(kernel, N, {"a": a.reshape(N, 9).T, "status": np.zeros(N, dtype=np.int32)})
-    runtime.run(kernel, base=0, count=N, n_samples=N, **host)
+    hawk.run(kernel, base=0, count=N, n_samples=N, **host)
     assert status == 0
     for name in ("lower", "status"):
         assert held[f"mut_{name}"].tobytes() == np.asarray(host[name]).tobytes()
@@ -156,7 +155,7 @@ def _host_run(directory, kernel, primal, given, cache_dir):
     hawk.build([primal, kernel] if primal is not kernel else [kernel], directory, targets=("host",), options={"host.profile": "native"}, cache_dir=cache_dir)
     loaded = O.load(directory, kernel.name)
     bound = O.planes(loaded, N, given)
-    runtime.run(loaded, base=0, count=N, n_samples=N, **bound)
+    hawk.run(loaded, base=0, count=N, n_samples=N, **bound)
     return bound
 
 

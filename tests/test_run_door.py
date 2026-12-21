@@ -26,7 +26,7 @@ def axpb(x: Scalar, a: Param, b: Param, y: Mutable[Scalar]):
 
 @hawk.kernel
 def shift(x: Scalar, s: Param[Int32], y: Mutable[Scalar]):
-    y = x + hawk.math.real(s)
+    y = x + hawk.math.floating(s)
 
 
 class _Counting:
@@ -50,7 +50,7 @@ class _Counting:
 
 def _counted(bound) -> _Counting:
     """Put a counting door in front of the binding's door of ``bound`` and return it."""
-    counting = _Counting(bound.door)
+    counting = _Counting(bound._door)
     bound._door = counting
     return counting
 
@@ -118,7 +118,7 @@ _WIRE_DECISIONS = {
     r"\bwiden_index\b": "an integer plane copied wider to fit its slot",
     r"\b_uniform_number\b": "a uniform converted by its slot's dtype",
     r"_UNIFORM_FORMAT|_uniform_bytes|struct\.pack": "a uniform packed into its slot's bytes",
-    r"scalar_type\b[^\n]*\belse\b": "a made plane's element type chosen from the kernel's float type",
+    r"\.(scalar_type|precision)\b[^\n]*\belse\b": "a made plane's element type chosen from the kernel's float type",
     r"arg_dtypes[^\n]*[!=]=\s*[\"']": "a crossing chosen by comparing a slot's dtype word",
 }
 
@@ -153,7 +153,7 @@ def test_a_build_finds_its_backends_by_the_word_the_answers_state_whatever_the_m
     text, roster = backends._roster()
     rows = [{**row, "name": f"{row['name']}-machine"} for row in roster["aeries"]]
     monkeypatch.setattr(backends, "_roster", lambda: (text, {**roster, "aeries": rows}))
-    built = hawk.artifact.build(
+    built = hawk.artifact.build_one(
         axpb, tmp_path, targets=("host",), cache_dir=str(tmp_path / "store")
     )
     x, y = np.arange(N, dtype=np.float64), np.zeros(N)
@@ -172,7 +172,7 @@ def test_a_bound_plan_names_its_backend_by_the_word_its_door_states_whatever_the
     text, roster = backends._roster()
     rows = [{**row, "name": f"{row['name']}-machine"} for row in roster["aeries"]]
     monkeypatch.setattr(backends, "_roster", lambda: (text, {**roster, "aeries": rows}))
-    assert bound.backend == bound.door.backend == roster["host_backend"]
+    assert bound.backend == bound._door.backend == roster["host_backend"]
     assert bound.backend in backends.found()
 
 
@@ -188,7 +188,7 @@ def test_the_door_of_a_place_and_its_backend_are_asked_of_the_libraries_and_read
     monkeypatch.setattr(backends, "host", lambda: host)
     for backend in backends.found().values():
         monkeypatch.setattr(backend, "targets", _NoRows())
-    assert _place.door_of(_place.HOST) is bound.door
+    assert _place.door_of(_place.HOST) is bound._door
     assert bound.backend == backends.host().name
     assert bound.backend in backends.found()
     # DLPack device type 7 is one no library serves: each library states its own reason, led by its name or position

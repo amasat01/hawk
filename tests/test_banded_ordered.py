@@ -12,7 +12,8 @@ import pytest
 from conftest import sidecar_of
 
 import hawk
-from hawk.artifact import build_bundle, describe
+from hawk.build_settings import BuildSettings
+from hawk.artifact import describe
 from hawk._place import as_target
 
 TARGETS = [pytest.param("cuda", marks=pytest.mark.gpu)]
@@ -69,18 +70,18 @@ def _partial_dtypes(bundle, name):
 def test_an_ordered_or_default_contract_reduction_builds_banded_on_the_ordered_stages_with_16_byte_partials(
     kernel, target, tmp_path
 ):
-    banded = build_bundle(
+    banded = hawk.build(
         [kernel],
         tmp_path / "banded",
-        mode="banded",
+        precision="emulated",
         targets=(target,),
         options={"host.profile": "native"},
     )
     assert "band_partial" in _partial_dtypes(banded, kernel.name)
-    f64 = build_bundle(
+    f64 = hawk.build(
         [kernel],
         tmp_path / "f64",
-        mode="float64",
+        precision="float64",
         targets=(target,),
         options={"host.profile": "native"},
     )
@@ -91,10 +92,10 @@ def test_an_ordered_or_default_contract_reduction_builds_banded_on_the_ordered_s
 def test_an_ordered_sum_over_a_leading_axis_builds_banded_on_the_ordered_stages_with_16_byte_partials(
     target, tmp_path
 ):
-    banded = build_bundle(
+    banded = hawk.build(
         [leading],
         tmp_path,
-        mode="banded",
+        precision="emulated",
         targets=(target,),
         options={"host.profile": "native"},
     )
@@ -116,7 +117,7 @@ def colsum_squares(
 
 
 @pytest.mark.parametrize("target", ["cuda"])
-@pytest.mark.parametrize("mode", ("float64", "float32", "banded"))
+@pytest.mark.parametrize("mode", ("float64", "float32", "emulated"))
 def test_a_column_sum_of_a_plane_read_has_no_copy_in_team_scratch_and_a_computed_input_keeps_it(
     mode, target, tmp_path
 ):
@@ -124,10 +125,10 @@ def test_a_column_sum_of_a_plane_read_has_no_copy_in_team_scratch_and_a_computed
     copy stage. A computed input is stored to its scratch plane first."""
     planes = {}
     for kernel in (colsum_plane, colsum_squares):
-        bundle = build_bundle(
+        bundle = hawk.build(
             [kernel],
             tmp_path / f"{mode}_{kernel.name}",
-            mode=mode,
+            precision=mode,
             targets=(target,),
             options={"host.profile": "native"},
         )
@@ -188,7 +189,7 @@ def test_a_banded_device_kernel_that_compensates_asks_the_caller_for_no_correcti
     The stages hold the compensation in the partials they fold, so the correction plane the kernel declares is no slot of theirs: a
     bind that names the kernel's own planes leaves nothing unbound."""
     document = as_target(
-        describe([kernel], targets=("cuda",), mode="banded")[kernel.name], "cuda"
+        describe([kernel], targets=("cuda",), precision="emulated")[kernel.name], "cuda"
     )
     callers = {name for name, plane in kernel.planes.items() if not plane.companion_of}
     stages = [document, *(stage["description"] for stage in document["stages"])]
@@ -207,10 +208,10 @@ def _launch_cells(kernel, target, tmp_path, planes, out, runs=3):
     """The cells of plane ``out`` after ``runs`` fresh launches of ``kernel`` through its plan, stages included."""
     import numpy as np
 
-    bundle = build_bundle(
+    bundle = hawk.build(
         [kernel],
         tmp_path / target,
-        mode="banded",
+        precision="emulated",
         targets=(target,),
         options={"host.profile": "native"},
     )
@@ -221,7 +222,7 @@ def _launch_cells(kernel, target, tmp_path, planes, out, runs=3):
     cells = []
     for _ in range(runs):
         bound = {
-            k: hawk.banded_pack(hawk.asarray(v))
+            k: hawk.emulated_pack(hawk.asarray(v))
             if v.dtype.kind == "f"
             else hawk.asarray(v)
             for k, v in {**planes, out: np.zeros_like(planes[out])}.items()
@@ -253,7 +254,7 @@ def test_a_banded_column_sum_is_the_same_cell_every_run_and_within_half_an_ulp_o
         _total(contract, n), target, tmp_path, {"x": x, "out": np.zeros(1)}, "out"
     )
     assert cells[0].tobytes() == cells[1].tobytes() == cells[2].tobytes()
-    got = float(hawk.banded_unpack(last)[0])
+    got = float(hawk.emulated_unpack(last)[0])
     want = _exact(x)
     ulp = abs(Fraction(got) - want) / Fraction(float(np.spacing(abs(float(want)))))
     assert ulp <= 0.5, float(ulp)
@@ -278,19 +279,19 @@ def test_a_banded_warp_sum_is_the_same_cells_every_run_and_close_to_the_exact_do
         f32(rng.uniform(0.5, 2.0, (W.ROWS, W.W))),
     )
     # the warp (team) form on a banded build, asked for through the build's own wide_form; the plan runs the plugin it wrote
-    bundle = build_bundle(
+    bundle = hawk.build(
         [W.matvec_in],
         tmp_path / "banded",
         targets=("cuda",),
-        mode="banded",
+        precision="emulated",
         cache_dir=cache_dir,
-        wide_form="team",
+        settings=BuildSettings(wide_form="team"),
     )
     plan = hawk.plan(hawk.load(bundle.directory, W.matvec_in.name), hawk.DeviceKernel)
     runs = []
     for _ in range(3):
         planes = {
-            k: hawk.asarray(hawk.banded_pack(hawk.asarray(v)), device="cuda:0")
+            k: hawk.asarray(hawk.emulated_pack(hawk.asarray(v)), device="cuda:0")
             for k, v in {"x": x, "w": w, "y": np.zeros((W.ROWS, n))}.items()
         }
         plan.bind(**planes).launch()
@@ -298,7 +299,7 @@ def test_a_banded_warp_sum_is_the_same_cells_every_run_and_close_to_the_exact_do
         held = hawk.to_numpy(planes["y"])
         runs.append(np.asarray(held).view(np.uint64).copy())
     assert runs[0].tobytes() == runs[1].tobytes() == runs[2].tobytes()
-    got = hawk.banded_unpack(held)
+    got = hawk.emulated_unpack(held)
     worst = 0.0
     for r in range(W.ROWS):
         for lane in range(0, n, 9):
@@ -336,7 +337,7 @@ def test_a_banded_scatter_is_the_same_cells_every_run_and_within_half_an_ulp_per
         kernel, target, tmp_path, {"key": key, "x": x, "acc": np.zeros(cells)}, "acc"
     )
     assert got_cells[0].tobytes() == got_cells[1].tobytes() == got_cells[2].tobytes()
-    got = hawk.banded_unpack(last)
+    got = hawk.emulated_unpack(last)
     worst = 0.0
     for c in range(cells):
         want = _exact(x[key == c])
@@ -362,10 +363,10 @@ def test_a_banded_default_column_sum_builds_the_block_stages_and_not_the_scatter
         st["team"]["grid"]
         for st in as_target(  # noqa: E731
             sidecar_of(
-                build_bundle(
+                hawk.build(
                     [k],
                     tmp_path / f"{k.name}",
-                    mode="banded",
+                    precision="emulated",
                     targets=("cuda",),
                     options={"host.profile": "native"},
                 ),

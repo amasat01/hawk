@@ -40,7 +40,7 @@ from test_group_reduce_host import (
 )
 
 import hawk
-from hawk.artifact import build_bundle, emit_source
+from hawk.artifact import emit_source
 
 pytestmark = pytest.mark.gpu
 
@@ -58,7 +58,7 @@ KERNELS = (
 @pytest.fixture(scope="module")
 def bundle(tmp_path_factory, cache_dir):
     """Every kernel above built for the card and the host in 64-bit floats, once."""
-    return build_bundle(
+    return hawk.build(
         KERNELS,
         tmp_path_factory.mktemp("group_reduce_device"),
         targets=("cuda", "host"),
@@ -70,10 +70,10 @@ def bundle(tmp_path_factory, cache_dir):
 @pytest.fixture(scope="module")
 def bundle32(tmp_path_factory, cache_dir):
     """The sums built for the card and the host in 32-bit floats."""
-    return build_bundle(
+    return hawk.build(
         [_sum_kernel(n, order) for n in SIZES for order in ("tree", "lane")],
         tmp_path_factory.mktemp("group_reduce_device32"),
-        mode="float32",
+        precision="float32",
         targets=("cuda", "host"),
         cache_dir=cache_dir,
         options={"host.profile": "native"},
