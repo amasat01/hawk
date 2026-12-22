@@ -52,7 +52,7 @@ def test_a_mask_declaration_binds_as_a_readable_plane():
 @pytest.mark.parametrize("bindings, match", [
     ({"x": Scalar}, "missing \\['v'\\]"),
     ({"x": Scalar, "v": Scalar, "w": Scalar}, "not a parameter \\['w'\\]"),
-    ({"x": Scalar, "v": Mutable[Scalar]}, "declare an output plane"),
+    ({"x": Scalar, "v": Mutable[Scalar]}, "declare an output; a traced value commits nothing"),
 ])
 def test_malformed_bindings_are_refused_by_name(bindings, match):
     with pytest.raises(HawkError, match=match):

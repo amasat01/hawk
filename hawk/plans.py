@@ -112,7 +112,7 @@ class _Deployed:
 class Plan:
     """A loaded kernel under a structure and a partitioning: what :func:`plan` and :func:`deploy` return.
 
-    The sample count belongs to the planes, so the library's plan is made at :meth:`bind`, once the count is known.
+    The sample count belongs to the arrays, so the library's plan is made at :meth:`bind`, once the count is known.
     """
 
     def __init__(self, kernel: LoadedKernel, structure: Structure, npartitions: int | None,
@@ -148,7 +148,7 @@ class Plan:
             wrong = {p.n_samples for p in self.partitions if p.n_samples != n_samples}
             if wrong:
                 raise HawkError(f"{self.kernel.path.name}: the partitions are over n_samples={sorted(wrong)[0]}, "
-                                f"the planes hold {n_samples}")
+                                f"the arrays hold {n_samples}")
             return {"part_base": [p.base for p in self.partitions], "part_count": [p.count for p in self.partitions]}
         return {} if self.npartitions is None else {"split_evenly": self.npartitions}
 
@@ -204,7 +204,7 @@ class Plan:
         return held
 
     def reads_first(self) -> frozenset[str]:
-        """The names of the planes the user's step reads before it writes: a deployed plan's traced kernel states them, a loaded
+        """The names of the arrays the user's step reads before it writes: a deployed plan's traced kernel states them, a loaded
         plan's record does (the mutables it marks as updated from their previous value)."""
         if self._deployed is not None:
             return self._deployed.kernel.reads_first
@@ -213,11 +213,11 @@ class Plan:
     def bound(self, planes: dict, *, n_samples: int | None = None, layout: str | None = None, keep: bool,
               outputs: bool = False, running: bool = False, span: tuple | None = None,
               asked: _place.Asked | None = None) -> BoundPlan:
-        """Check ``planes`` and bind them: the one path every run form takes (:meth:`bind`, :meth:`run`, a call of the plan,
+        """Check the arrays given and bind them: the one path every run form takes (:meth:`bind`, :meth:`run`, a call of the plan,
         :func:`hawk.run`, a runner's bind).
 
         A plan from :func:`deploy` first classifies the read-only per-sample inputs by shape: when one is given broadcast the
-        planes bind to that pattern's twin, compact. The checks are those of :meth:`~hawk.runtime.LoadedKernel.arguments`
+        arrays bind to that pattern's twin, compact. The checks are those of :meth:`~hawk.runtime.LoadedKernel.arguments`
         (``keep``, ``outputs`` and ``running`` as there); ``span=(base, count)`` launches over part of the range.
         ``asked`` is the table of what the caller's arrays answered (:class:`~hawk._place.Asked`), when the caller asked
         already: each array is asked its device and described once for the whole bind.
@@ -396,19 +396,19 @@ class Plan:
 
     def bind(self, /, *, n_samples: int | None = None, layout: str | None = None, capacity: int | None = None,
              **planes) -> BoundPlan:
-        """Bind the caller's own planes by name and return the :class:`~hawk.runtime.BoundPlan` to launch.
+        """Bind the caller's own arrays by name and return the :class:`~hawk.runtime.BoundPlan` to launch.
 
-        The checks are those of :func:`hawk.run`, which every argument failing at once is named in one refusal; the planes are
-        the caller's memory, written in place, and an ``Index`` plane of another width than the kernel declares is refused
+        The checks are those of :func:`hawk.run`, which every argument failing at once is named in one refusal; the arrays are
+        the caller's memory, written in place, and an ``Index`` array of another width than the kernel declares is refused
         because a copy would go stale. A plan from :func:`deploy` takes a read-only per-lane input of a ``Grid`` kernel
         broadcast (a scalar, axes of size 1, fewer axes) as the caller's own buffer, never copied; a plan made from a loaded
-        artifact refuses the shape by name. ``n_samples`` (default: the count every per-sample plane agrees on) and
-        ``layout`` are as in :func:`hawk.run`. ``self`` is positional-only so a plane may be named ``self``.
+        artifact refuses the shape by name. ``n_samples`` (default: the count every per-sample array agrees on) and
+        ``layout`` are as in :func:`hawk.run`. ``self`` is positional-only so an array may be named ``self``.
 
-        ``capacity=n`` is for a kernel built with ``IndexSet(prefix=True)``: the planes hold ``n`` samples, the plan is made at
-        ``n``, and the library makes the one-element count plane, set to ``n``, instead of you binding it.
+        ``capacity=n`` is for a kernel built with ``IndexSet(prefix=True)``: the arrays hold ``n`` samples, the plan is made at
+        ``n``, and the library makes the one-element count array, set to ``n``, instead of you binding it.
         :meth:`~hawk.runtime.BoundPlan.set_count` then runs any count up to ``n`` with this one bind. A kernel without a prefix
-        index set refuses it, and so does a bind that also names the count plane or a different ``n_samples``.
+        index set refuses it, and so does a bind that also names the count array or a different ``n_samples``.
         """
         if capacity is not None:
             planes = self._with_count_plane(planes, capacity, n_samples)
@@ -427,7 +427,7 @@ class Plan:
         if isinstance(capacity, bool) or not isinstance(capacity, int) or capacity < 0:
             raise HawkError(f"{name}: capacity= takes a whole number of samples, got {capacity!r}")
         if spec["count"] in planes:
-            raise HawkError(f"{name}: capacity= makes the count plane {spec['count']!r}; do not bind it as well")
+            raise HawkError(f"{name}: capacity= makes the count array {spec['count']!r}; do not bind it as well")
         if n_samples is not None and n_samples != capacity:
             raise HawkError(f"{name}: capacity={capacity} is the plan's sample count, but n_samples={n_samples}")
         return {**planes, spec["count"]: self._place(planes).copy_of(np.array([capacity], dtype=np.uint32))}
@@ -440,12 +440,12 @@ class Plan:
         recorder = graph_builder.current()
         if recorder is not None:                  # inside a builder a call is recorded, and the graph keeps the plan
             recorder.record(bound, self.kernel.sidecar["kernel"])
-            planes = bound.planes
+            planes = bound.arrays
             return {name: planes[name] for name in self.kernel.program.outputs if name in planes}
         try:
             bound.launch()
             bound.wait()
-            planes = bound.planes
+            planes = bound.arrays
             return {name: planes[name] for name in self.kernel.program.outputs if name in planes}
         finally:
             bound.close()
@@ -472,7 +472,7 @@ class Plan:
         deployed = self._deployed
         if deployed is None and args:
             raise HawkError(f"{self.kernel.path.name}: this plan was made from a loaded artifact, which carries no call "
-                            "signature; pass its planes by name, plan(x=..., y=...)")
+                            "signature; pass its arrays by name, plan(x=..., y=...)")
         if deployed is not None:
             planes = self._named(deployed.kernel, args, planes)
         outputs = self._outputs(planes, n_samples, layout)
@@ -483,10 +483,10 @@ class Plan:
 
     def _named(self, kernel: Kernel, args: tuple, kwargs: dict) -> dict:
         """``{plane: value}`` of a call ``kernel(*args, **kwargs)``: ``args`` in the order the kernel declares its planes."""
-        order = [name for name, declared in kernel.planes.items() if not getattr(declared, "grid", None)]
+        order = [name for name, declared in kernel.arrays.items() if not getattr(declared, "grid", None)]
         if len(args) > len(order):
             raise HawkError(f"{kernel.name}(): {len(args)} positional arguments, but the kernel declares "
-                            f"{len(order)} planes{'; pass them by name' if not order else ''}")
+                            f"{len(order)} arrays{'; pass them by name' if not order else ''}")
         given = dict(zip(order, args))
         twice = sorted(given.keys() & kwargs.keys())
         if twice:

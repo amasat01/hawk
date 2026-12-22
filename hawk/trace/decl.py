@@ -4,14 +4,14 @@
 """The declaration vocabulary a kernel author annotates parameters with.
 
 A parameter's annotation IS its vocabulary declaration: a payload type
-declares a per-sample input plane whose ROLE follows its rank; a wrapper
+declares a per-sample input array whose ROLE follows its rank; a wrapper
 (``Mutable[...]``, ``Table[...]``, ``Param``) declares the
 output/lookup/uniform forms; a :class:`~hawk._ir.Quantity` declares a compound access,
 namespaced and all-or-nothing. Nothing here builds IR; it resolves an
 annotation to the ``(form, ttype)`` pair :mod:`hawk.trace.kernel` binds.
 
 NAMED AXES: ``Table["row":rows, "col":cols]`` and
-``Staged[Vector[W], count]`` declare a plane's ordered axis list as a fact of the plane: a read or a
+``Staged[Vector[W], count]`` declare an array's ordered axis list as a fact of the array: a read or a
 store takes one index per axis, and no stride is ever written down. Storage is row-major, last axis
 innermost.
 """
@@ -20,9 +20,11 @@ from __future__ import annotations
 
 import keyword
 from dataclasses import dataclass, replace
+from typing import NoReturn
 
 from .. import _ir
-from ..errors import HawkError
+from ..errors import HawkError, refuse_moved_keywords
+from ..retired import RETIRED, refuse_retired
 
 
 #: Payload types. ``Vector``/``Matrix`` are subscripted with static extents —
@@ -116,7 +118,7 @@ class Matrix:
 
 
 class RecordView:
-    """What a kernel body sees for a ``Fields`` parameter: ``rec.pos`` is the plane ``<parameter>_pos``."""
+    """What a kernel body sees for a ``Fields`` parameter: ``rec.pos`` is the array ``<parameter>_pos``."""
 
     __slots__ = ("_name", "_fields")
 
@@ -142,11 +144,11 @@ class RecordView:
 
 
 class Fields:
-    """``Fields(pos=Vector[3], mass=Scalar)`` — a NAME for a group of per-sample planes of one extent.
+    """``Fields(pos=Vector[3], mass=Scalar)`` — a NAME for a group of per-sample arrays of one extent.
 
-    A kernel parameter annotated with a record expands to one plane per field, named
+    A kernel parameter annotated with a record expands to one array per field, named
     ``<parameter>_<field>``, and the body reads ``rec.pos``. The record has no storage and no node of
-    its own: the kernel equals the same kernel written with the separate planes. A call binds one array
+    its own: the kernel equals the same kernel written with the separate arrays. A call binds one array
     per expanded name, or the parameter's own name given a mapping or an object with exactly the fields
     the kernel reads.
     The description lists the grouping under ``records`` for a tool that shows it.
@@ -175,8 +177,13 @@ class Fields:
         """Refuse a call: a declaration is only annotated (``typing.Annotated`` wants a callable before Python 3.11)."""
         raise HawkError("a Fields DECLARATION is annotated, not called")
 
-    def planes(self, parameter: str) -> dict:
-        """The planes the parameter ``parameter`` expands to: ``{<parameter>_<field>: Plane}``, in field order."""
+    @property
+    def planes(self) -> NoReturn:
+        """Refused by name: the arrays are :meth:`arrays`."""
+        refuse_retired("planes attribute", owner="Fields")
+
+    def arrays(self, parameter: str) -> dict:
+        """The arrays the parameter ``parameter`` expands to: ``{<parameter>_<field>: Plane}``, in field order."""
         return {
             f"{parameter}_{field}": Plane(
                 "in", ttype, group=(parameter, field, "record")
@@ -186,14 +193,14 @@ class Fields:
 
 
 class Rows:
-    """``Rows(Index, Scalar)`` — ragged rows: an offsets plane related to a values plane.
+    """``Rows(Index, Scalar)`` — ragged rows: an offsets array related to a values array.
 
-    A kernel parameter annotated with it expands to two planes of runtime length, ``<parameter>_offsets`` and
+    A kernel parameter annotated with it expands to two arrays of runtime length, ``<parameter>_offsets`` and
     ``<parameter>_values``. ``offsets`` holds one start per row plus the end (CSR style), so row ``i`` is
     ``values[offsets[i]:offsets[i + 1]]``. In the body ``row = rows[i]`` gives ``row.length`` and the loop
     ``for x in row.bounded(64):``, which visits at most 64 entries of the row: a longer row is TRUNCATED at the
     bound, an empty row visits none. The relation is listed in the description under ``rows``. A call binds the
-    two planes by their names, or the parameter's own name given a mapping or an object with ``offsets`` and
+    two arrays by their names, or the parameter's own name given a mapping or an object with ``offsets`` and
     ``values``.
     """
 
@@ -215,8 +222,13 @@ class Rows:
         """Refuse a call: a declaration is only annotated (``typing.Annotated`` wants a callable before Python 3.11)."""
         raise HawkError("a Rows DECLARATION is annotated, not called")
 
-    def planes(self, parameter: str) -> dict:
-        """The planes the parameter ``parameter`` expands to: ``{<parameter>_offsets: Plane, <parameter>_values: Plane}``."""
+    @property
+    def planes(self) -> NoReturn:
+        """Refused by name: the arrays are :meth:`arrays`."""
+        refuse_retired("planes attribute", owner="Rows")
+
+    def arrays(self, parameter: str) -> dict:
+        """The arrays the parameter ``parameter`` expands to: ``{<parameter>_offsets: Plane, <parameter>_values: Plane}``."""
         return {
             f"{parameter}_{field}": Plane(
                 "table", ttype, group=(parameter, field, "rows")
@@ -230,7 +242,7 @@ class Tensor:
 
     Rank 1 and 2 are ``Vector[W]`` and ``Matrix[R, C]``. A value of rank 3 or more is built and
     computed in the body (elementwise operations, ``t[a, b, c]``, ``t[a, b, c] = e``) or shared by all
-    samples as ``Param[Tensor[...]]``; as a per-sample plane it is declared as a ``Table`` with named axes.
+    samples as ``Param[Tensor[...]]``; as a per-sample array it is declared as a ``Table`` with named axes.
     """
 
     def __class_getitem__(cls, extents: object) -> PayloadType:
@@ -249,7 +261,7 @@ class Plane:
     """A resolved declaration: its ``form`` plus the payload type it
     carries. ``axes`` is the declared axis list ``((label, extent), ...)``, an extent of ``None``
     being known at run time (empty for a positional
-    plane); ``staged`` marks the one role whose adjoint FAN-IN is a
+    array); ``staged`` marks the one role whose adjoint FAN-IN is a
     derivable number."""
 
     form: str
@@ -289,7 +301,7 @@ class Plane:
             from .value import _FinishRefusal
 
             raise _FinishRefusal(
-                "a `Terminated` plane the kernel did not declare is finished: "
+                "a `Terminated` mask the kernel did not declare is finished: "
                 "declare the mask as a parameter (`terminated: Terminated`) and "
                 "write `terminated = cond` on it"
             )
@@ -299,21 +311,28 @@ class Plane:
         )
 
 
-def correction_name(plane: str) -> str:
-    """The name a kernel gives the correction plane of a compensated add into ``plane``. The name carries no meaning: the plane
-    states what it corrects (:attr:`Plane.companion_of`) and no reader takes it from the name."""
-    return f"{plane}_c"
+def correction_name(array: str | None = None, **moved: object) -> str:
+    """The name a kernel gives the correction array of a compensated add into ``array``. The name carries no meaning: the
+    array states what it corrects (:attr:`Plane.companion_of`) and no reader takes it from the name."""
+    refuse_moved_keywords(
+        "correction_name", moved, {"plane": RETIRED["correction_name plane="]}
+    )
+    if array is None:
+        raise TypeError(
+            "correction_name() takes the array it corrects: correction_name(array)"
+        )
+    return f"{array}_c"
 
 
 class Mutable:
-    """``Mutable[...]`` — the output plane a body assigns (the ``assign``).
+    """``Mutable[...]`` — the output array a body assigns (the ``assign``).
 
     ``Mutable["bin":256]`` and ``Mutable[Vector[3], "channel":64, "input":64]``
-    name the sink's own axes: a plane the body writes by key, bound
+    name the sink's own axes: an array the body writes by key, bound
     ``(*payload, *axes)`` (the payload is ``Scalar`` unless given first). A sink
     you pass keeps its contents; one you omit starts at zero. A bare label
     (``Mutable["node"]``) is a runtime extent and may only be first, as in
-    ``Grid``: the caller gives it as ``node=N`` or by the plane it passes."""
+    ``Grid``: the caller gives it as ``node=N`` or by the array it passes."""
 
     def __class_getitem__(cls, key: object) -> Plane:
         items = _items(key)
@@ -324,10 +343,10 @@ class Mutable:
 
 
 class Table:
-    """``Table[...]`` — a lookup plane read with ``at()``.
+    """``Table[...]`` — a lookup array read with ``at()``.
 
-    ``Table[Scalar]`` is the POSITIONAL plane, read at a flat index;
-    ``Table["row":rows, "col":cols]`` is the NAMED-AXIS plane, read
+    ``Table[Scalar]`` is the POSITIONAL array, read at a flat index;
+    ``Table["row":rows, "col":cols]`` is the NAMED-AXIS array, read
     ``t.at(row=…, col=…)``, one index per axis; ``Table[Vector[3], "row":rows]``
     holds a value of that type at each position, bound ``(*payload, *axes)``. A bare first
     label (``Table["elem", "c":3]``) is a runtime extent, as in ``Grid``."""
@@ -387,7 +406,7 @@ class Grid:
 
 
 class Sorted:
-    """``Sorted[Index]`` — a per-sample Index plane whose values never decrease
+    """``Sorted[Index]`` — a per-sample Index array whose values never decrease
     along the flat sample (segment ids): a promise the compiler may build on.
     Set ``HAWK_CHECK_SORTED`` to have each bind check it."""
 
@@ -404,8 +423,8 @@ class Staged:
     next CONSUMES, declared as the producer wrote it.
 
     ``Vector[W]`` is the producing ``Mutable``'s element type, ``count`` its
-    sample count — a ``(W, count)`` plane-major rectangle read as
-    ``feat.at(plane=p, sample=s)``, binding the SAME ``lookup`` role a table
+    sample count — a ``(W, count)`` component-major rectangle read as
+    ``feat.at(array=p, sample=s)``, binding the SAME ``lookup`` role a table
     does, with a DECLARED offset and a derivable reverse-pass fan-in.
 
     ``count`` is an int, or ``m.n_samples`` for a buffer of exactly the launch's samples: the kernel is then
@@ -433,24 +452,24 @@ class Staged:
                 "table",
                 Scalar,
                 staged=True,
-                axes=(("plane", elem.shape[0]), ("sample", None)),
+                axes=(("array", elem.shape[0]), ("sample", None)),
             )
         return Plane(
             "table",
             Scalar,
             staged=True,
             axes=_axes(
-                "Staged", (slice("plane", elem.shape[0]), slice("sample", count))
+                "Staged", (slice("array", elem.shape[0]), slice("sample", count))
             ),
         )
 
 
 class Wide:
-    """``Wide[W]`` — a per-sample WIDE plane of RUNTIME extent and ``W`` components.
+    """``Wide[W]`` — a per-sample WIDE array of RUNTIME extent and ``W`` components.
 
     The edge axis has a run-time extent (the caller binds it); a read is
     ``buf.at(edge=e, component=c)``. Binds the ``wide_in`` role, same 32-byte
-    ``ScalarHandle`` a ``lookup`` plane rides."""
+    ``ScalarHandle`` a ``lookup`` array rides."""
 
     def __class_getitem__(cls, w: int) -> Plane:
         width = _extent("Wide", w)
@@ -458,7 +477,7 @@ class Wide:
 
 
 class WideOut:
-    """``WideOut[...]`` — the wide OUTPUT plane a body commits to, assigned
+    """``WideOut[...]`` — the wide OUTPUT array a body commits to, assigned
     ``buf = v`` for the own column or stored by key with
     ``hawk.scatter(buf)[k] = v``, for the same reason :class:`Wide` is here: a
     role an author cannot write is a hole in the language."""
@@ -533,7 +552,7 @@ def _shared_table(plane: Plane) -> Plane:
     ):
         raise HawkError(
             "Param[Table[...]] takes named axes with static extents, "
-            'Param[Table["row":R, "col":C]]; a plain Table is already one plane '
+            'Param[Table["row":R, "col":C]]; a plain Table is already one array '
             "shared by all samples, with a runtime length"
         )
     return replace(plane, shared=tuple(extent for _label, extent in plane.axes))
@@ -643,9 +662,9 @@ def spell(t: _ir.TensorType) -> str:
 
 
 class Meta:
-    """``Annotated[Vector[3], Meta(unit="km")]`` — opaque notes on a plane.
+    """``Annotated[Vector[3], Meta(unit="km")]`` — opaque notes on an array.
 
-    hawk never reads them: they are written under ``plane_meta`` in the description, by plane
+    hawk never reads them: they are written under ``plane_meta`` in the description, by array
     name, and the loaded kernel hands them back. Values must be JSON."""
 
     def __init__(self, **notes: object) -> None:
@@ -669,7 +688,7 @@ def resolve(param: str, annotation: object) -> Plane | _ir.Quantity:
             return declared
         if not isinstance(declared, Plane):
             raise HawkError(
-                f"parameter {param!r}: Meta(...) annotates a plane, not a Quantity"
+                f"parameter {param!r}: Meta(...) annotates an array, not a Quantity"
             )
         return replace(declared, meta=notes)
     if isinstance(annotation, (Plane, _ir.Quantity)):

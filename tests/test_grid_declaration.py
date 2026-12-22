@@ -185,6 +185,6 @@ def test_a_value_computed_in_the_launch_cannot_be_read_at_another_lane():
         "def k(lane: Grid['i'], x: Scalar) -> Scalar:\n"
         "    y = x * 2.0\n"
         "    return y.at(lane.i - 1)\n")
-    with pytest.raises(HawkError, match=r"only a plane that existed before the launch can be "
+    with pytest.raises(HawkError, match=r"only an array that existed before the launch can be "
                                         r"read at another sample"):
         _exec(src)

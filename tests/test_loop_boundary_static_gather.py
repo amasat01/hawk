@@ -74,5 +74,5 @@ def test_the_jvp_of_a_fused_matvec_reads_its_table_before_the_step_loop(tmp_path
 
     pytest.importorskip("cuda.bindings.nvrtc")
     kernel = _fused_jvp()
-    hawk.build([kernel], str(tmp_path), targets=("cuda",), options={"cuda.arch": "sm_89"})
-    assert _loads_before_the_loop((tmp_path / f"{kernel.name}.cu").read_text())
+    bundle = hawk.build([kernel], str(tmp_path), targets=("cuda",), options={"cuda.arch": "sm_89"})
+    assert _loads_before_the_loop((bundle.place / f"{kernel.name}.cu").read_text())

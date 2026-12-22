@@ -108,7 +108,7 @@ def test_a_table_first_axis_is_the_plane_passed():
 
 
 def test_a_label_a_lane_axis_shares_is_the_lane_extent(host):
-    assert lane_sink.planes["b"].axes == (("e", None),)
+    assert lane_sink.arrays["b"].axes == (("e", None),)
     got = hawk.deploy(lane_sink)(x=np.ones(5), e=5)
     np.testing.assert_array_equal(got, np.ones(5))
 
@@ -123,7 +123,7 @@ def test_a_label_that_is_also_a_parameter_name_is_refused():
 def test_a_bound_plan_and_its_rebind_take_the_plane_as_its_extent():
     plan = hawk.deploy(count).bind(conn=_conn(9), e=2, b=np.zeros(9))
     plan.launch()
-    np.testing.assert_array_equal(plan.planes["b"], _want(9))
+    np.testing.assert_array_equal(plan.arrays["b"], _want(9))
     plan.rebind(b=np.zeros(9))
 
 
@@ -133,7 +133,7 @@ def test_a_rebind_of_another_plane_keeps_the_stated_extent():
     plan.launch()
     want = np.zeros(9)
     np.add.at(want, (_conn(9) + 1) % 9, 1.0)
-    np.testing.assert_array_equal(plan.planes["b"], want)
+    np.testing.assert_array_equal(plan.arrays["b"], want)
 
 
 def test_a_rebind_stating_a_contradicting_extent_is_refused_by_name():

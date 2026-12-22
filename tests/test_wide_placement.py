@@ -222,7 +222,7 @@ def test_a_placed_corpus_kernel_holds_no_local_memory(entry, mode, tmp_path, cac
         entry,
         tmp_path,
         cache_dir,
-        mode=mode,
+        precision=mode,
         targets=TARGETS_BOTH,
         options={"host.profile": "native"},
     )
@@ -382,7 +382,7 @@ def test_a_derivative_corpus_kernel_holds_only_the_local_memory_the_register_for
             warnings.filterwarnings(
                 "ignore", "hawk: kernel .* local frame", UserWarning
             )
-        _, bundle = _build(entry, tmp_path, cache_dir, mode=mode)
+        _, bundle = _build(entry, tmp_path, cache_dir, precision=mode)
     assert cuda_target(sidecar_of(bundle, W.CORPUS[entry].kernel.name))["measured"][
         "local_bytes"
     ] == W.LOCAL_OK.get((entry, mode), 0)
@@ -397,7 +397,7 @@ def test_an_automatic_kernel_places_the_wide_values_of_its_fused_and_its_single_
         entry,
         tmp_path,
         cache_dir,
-        mode="float64",
+        precision="float64",
         targets=TARGETS_BOTH,
         options={"host.profile": "native"},
     )  # a host target keeps the placed form
@@ -437,11 +437,11 @@ def test_the_branch_units_of_a_segmented_kernel_are_placed_for_a_device(
 def test_a_wide_output_is_staged_through_a_block_that_serves_several_lanes(
     tmp_path, cache_dir
 ):
-    kernel, bundle = _build("fill_mask_jvp", tmp_path, cache_dir, mode="float32")
+    kernel, bundle = _build("fill_mask_jvp", tmp_path, cache_dir, precision="float32")
     team = cuda_target(sidecar_of(bundle, kernel.name))["team"]
     assert team["lanes"] > 1 and team["threads"] == 32 * team["lanes"]
     kernel, bundle = _build(
-        "matvec_in", tmp_path / "narrow", cache_dir, mode="float32"
+        "matvec_in", tmp_path / "narrow", cache_dir, precision="float32"
     )  # 24 elements: a warp is its own block
     assert cuda_target(sidecar_of(bundle, kernel.name))["team"] == {
         "threads": 32,
@@ -456,7 +456,7 @@ def test_a_wide_output_is_staged_through_a_block_that_serves_several_lanes(
 def test_a_stepped_or_automatic_kernel_is_a_warp_per_lane_on_a_device_bundle(
     entry, tmp_path, cache_dir
 ):
-    kernel, bundle = _build(entry, tmp_path, cache_dir, mode="float32")
+    kernel, bundle = _build(entry, tmp_path, cache_dir, precision="float32")
     side = sidecar_of(bundle, kernel.name)
     team = cuda_target(side)["team"]
     assert (
@@ -512,7 +512,7 @@ def _step_loops(sinks):
 def test_a_stepping_or_narrow_corpus_kernel_holds_no_local_memory(
     entry, mode, tmp_path, cache_dir
 ):
-    _, bundle = _build(entry, tmp_path, cache_dir, mode=mode)
+    _, bundle = _build(entry, tmp_path, cache_dir, precision=mode)
     assert cuda_target(sidecar_of(bundle, W.CORPUS[entry].kernel.name))["measured"][
         "local_bytes"
     ] == W.LOCAL_OK.get((entry, mode), 0)

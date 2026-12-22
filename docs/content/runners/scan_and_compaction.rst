@@ -46,8 +46,8 @@ A runner compacts every few steps when it is given
 ``active=hawk.ActiveSet(every=)``; see :doc:`run_until_done`. For a plain
 launch, :class:`hawk.ActiveSet` states the set: ``hawk.ActiveSet(mask=done)``
 (set = finished) or ``hawk.ActiveSet(positions=...)`` (the entries of the map,
-in the order the launch runs them), and ``active.planes(plan)`` returns the map
-and count planes to bind with ``plan.bind(**active.planes(plan))``. A kernel
+in the order the launch runs them), and ``active.arrays(plan)`` returns the map
+and count planes to bind with ``plan.bind(**active.arrays(plan))``. A kernel
 emitted for groups of lanes reads group indices: a mask is compacted by group,
 so a group with one live lane runs in full, and ``positions`` are group
 indices. A set that compacts at another group than the kernel declares is

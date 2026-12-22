@@ -186,7 +186,7 @@ def test_unsupported_shared_types_are_refused_with_the_fix():
         Param[_ir.TensorType((3,), "int32")]                       # an integer vector
     with pytest.raises(HawkError, match=r"float Vector.*Tensor"):
         Param[hawk.Quat]
-    with pytest.raises(HawkError, match=r"static extents.*already one plane shared"):
+    with pytest.raises(HawkError, match=r"static extents.*already one array shared"):
         Param[Table[Scalar]]
     with pytest.raises(HawkError, match=r"static extents"):
         Param[Table["row", "col":3]]                           # a runtime first extent

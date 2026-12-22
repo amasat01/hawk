@@ -524,26 +524,26 @@ def scatter(
     target size, ULP of ``np.add.at`` otherwise). A scalar or vector payload; any number of such
     statements, and in a ``for`` of static trip; a sample that skips it (a masked or index-set sample)
     adds nothing (under ``contract="ordered"`` only -1 is the skip key: any other key outside the target is
-    reported by name). ``edge`` is the rule for a key outside the plane, a key below zero or past the last row:
+    reported by name). ``edge`` is the rule for a key outside the array, a key below zero or past the last row:
     ``"zero"`` (the default) writes nothing, ``"clamp"`` writes at the nearest row, ``"unchecked"`` makes no test and is
-    for keys the caller knows to be inside (a key outside then writes outside the plane). ``"auto"`` and ``"compensated"`` add with a
-    correction kept in a companion plane ``<sink>_c`` that the runtime owns
+    for keys the caller knows to be inside (a key outside then writes outside the array). ``"auto"`` and ``"compensated"`` add with a
+    correction kept in a companion array ``<sink>_c`` that the runtime owns
     (the caller never passes it); ``"plain"`` is the atomic add alone. ``key``
     is an index, one coordinate per axis of a sink declared with named axes, an
-    ``Index`` plane or a ``Sorted[Index]`` one.
+    ``Index`` array or a ``Sorted[Index]`` one.
     ``hawk.scatter(mask)[word] |= bits`` sets bits of an ``Int32``
-    or ``UInt32`` plane (a bit mask: the word index is the key): the commit is
+    or ``UInt32`` array (a bit mask: the word index is the key): the commit is
     the target's atomic OR, so any number of samples may hit one word and the
     result is the exact ``np.bitwise_or.at``; the C target ORs serially. A bit
     mask is discrete: ``vjp`` and ``jvp`` of a kernel that writes one refuse by name.
 
     The same object has one method per other operation, each a statement of the kernel body. The folds combine
-    every lane's value with the plane's initial value, in any order (the result is that of ``np.minimum.at``,
+    every lane's value with the array's initial value, in any order (the result is that of ``np.minimum.at``,
     ``np.maximum.at``, ``np.bitwise_and.at``, ``np.bitwise_xor.at``): ``hawk.scatter(y)[k].min(v)``, ``.max(v)``,
-    ``.and_(b)`` and ``.xor(b)`` (the integer planes take ``and_`` and ``xor``, the ordered types ``min`` and
-    ``max``; a NaN absorbs). The plane keeps the value the caller gave it as the fold's start. ``contract="ordered"`` on
-    ``.min`` and ``.max`` of a scalar plane also records the winner of each element, the lowest sample whose value equals the
-    finished element (``+0.0`` and ``-0.0`` tie; a NaN element has none), in a plane the run makes beside it and
+    ``.and_(b)`` and ``.xor(b)`` (the integer arrays take ``and_`` and ``xor``, the ordered types ``min`` and
+    ``max``; a NaN absorbs). The array keeps the value the caller gave it as the fold's start. ``contract="ordered"`` on
+    ``.min`` and ``.max`` of a scalar array also records the winner of each element, the lowest sample whose value equals the
+    finished element (``+0.0`` and ``-0.0`` tie; a NaN element has none), in an array the run makes beside it and
     :meth:`hawk.runtime.BoundPlan.winner` reads; ``jvp`` and ``vjp`` of such a kernel differentiate through those winners. Two
     methods return the value the element held before this lane's update, which depends on the order the samples arrive
     in: ``old = hawk.scatter(y)[k].exchange(v)`` and
@@ -578,7 +578,7 @@ def _key_indices(ref: Any, key: Any, where: str) -> list:
         return [index_node(k) for k in key]
     if isinstance(key, slice) or key is Ellipsis:
         raise HawkError(
-            f"{where}: key is an index, an Index plane or a tuple of coordinates"
+            f"{where}: key is an index, an Index array or a tuple of coordinates"
         )
     if len(axes) != 1:
         raise HawkError(
@@ -612,7 +612,7 @@ def scatter_store(
     """``hawk.scatter(name, contract=...)[key] (op)= value``, as the ast pass
     reaches it: ``+=`` accumulates (an ``Update`` that adds), ``=`` stores
     (an ``Update`` that stores). A method (``op`` an operation name, not an augmented assignment) returns the pair of the
-    marker the plane's name takes and the old value its element held (``None`` when the method returns none)."""
+    marker the array's name takes and the old value its element held (``None`` when the method returns none)."""
     from .value import MutableRef, _SinkRef, by_key
 
     if op == "append":
@@ -621,9 +621,7 @@ def scatter_store(
     where = f"hawk.scatter({name})[key] {op}{'' if method else ' v'}"
     ref = refs.get(name)
     if not isinstance(ref, _SinkRef):
-        raise HawkError(
-            f"{where}: {name!r} is not an output plane (declare it Mutable[...])"
-        )
+        raise HawkError(f"{where}: {name!r} is not an output (declare it Mutable[...])")
     if contract == "or":
         refuse_retired("contract='or'", where=where, name=name)
     contract = _contract(contract, where, _ir.SCATTER_CONTRACTS)
@@ -646,7 +644,7 @@ def scatter_store(
         )
     if ordered_fold and ref.ttype.shape:
         raise HawkError(
-            f"{where}: contract='ordered' records the winning sample of each element of a scalar plane; "
+            f"{where}: contract='ordered' records the winning sample of each element of a scalar array; "
             f"{name!r} is declared {ref.ttype!r}"
         )
     if op == "|=":
@@ -665,7 +663,7 @@ def scatter_store(
     ):
         raise HawkError(
             f"{name!r} is written per sample (locked) and by key "
-            f"(hawk.scatter({name})[key]): one plane has one extent"
+            f"(hawk.scatter({name})[key]): one array has one extent"
         )
     operation = {"=": "store", "+=": "add", "|=": "or"}.get(op, op)
     returns_old = operation in _RETURNING or old
@@ -673,7 +671,7 @@ def scatter_store(
         raise HawkError(f"{where}: edge is one of {_KEY_EDGES}")
     if returns_old and edge == "zero":
         raise HawkError(
-            f"{where}: a key outside the plane is dropped and has no old value to return; state "
+            f"{where}: a key outside the array is dropped and has no old value to return; state "
             f"hawk.scatter({name}, edge='unchecked') (the keys are known to be inside) or edge='clamp'"
         )
     returned = by_key(
@@ -704,7 +702,7 @@ def _winner_ref(refs: dict, ranked: Any, where: str) -> None:
     held = refs.get(name)
     if held is not None and getattr(held, "winner_of", "") != ranked.name:
         raise HawkError(
-            f"{where}: {name!r} is a parameter, the name of the winner plane of {ranked.name!r}; rename the parameter"
+            f"{where}: {name!r} is a parameter, the name of the winner array of {ranked.name!r}; rename the parameter"
         )
     if held is None:
         dtype = _integers.winner_dtype(_integers.BITS[index_dtype()])
@@ -715,18 +713,18 @@ def _winner_ref(refs: dict, ranked: Any, where: str) -> None:
 
 def append(out: Any, value: Any = None, when: Any = True) -> Any:
     """``slot = hawk.append(out, value=v, when=cond)`` adds ``v`` to the list ``out`` in the order the samples arrive and gives
-    this lane's place in it as an integer value (the ticket). ``out`` is a plane declared with ONE axis, the list
+    this lane's place in it as an integer value (the ticket). ``out`` is an array declared with ONE axis, the list
     (``Mutable[Scalar, "item":64]``, or a vector value ``Mutable[Vector[2], "item":64]`` stored whole at its place); the extent of
     that axis is its capacity. A sample whose ``when`` is false takes no place and gets ``slot == -1``.
 
-    The run counts every sample that asked in a one-element integer plane that belongs to ``out`` and is made zeroed, like any output
+    The run counts every sample that asked in a one-element integer array that belongs to ``out`` and is made zeroed, like any output
     the caller leaves out: :meth:`hawk.runtime.BoundPlan.count` reads it after the launch. When more samples ask than ``out``
     holds, the values past its capacity are dropped, the count keeps counting and nothing is raised: the caller compares the
     count with the capacity. A count made with the run starts at zero; a bound count keeps what it holds, so a second launch
     continues the list where the first stopped. The places are a permutation of ``0 .. count - 1`` in an order no launch promises. Two appends to one
     ``out`` in one kernel share its count. A vector value is stored whole. ``slot`` and the count have no derivative; the
     tangent of ``v`` is stored at the place its value takes, and the reverse derivative reads the adjoint at the place a sample took, which
-    the kernel states by storing ``slot`` into an integer ``Mutable`` plane that the reverse kernel takes as an input. Written only as a statement of the kernel body."""
+    the kernel states by storing ``slot`` into an integer ``Mutable`` array that the reverse kernel takes as an input. Written only as a statement of the kernel body."""
     raise HawkError(
         "hawk.append(out, value=v, when=cond) is a statement of the kernel body: write "
         "slot = hawk.append(out, value=v) inside the kernel"
@@ -734,7 +732,7 @@ def append(out: Any, value: Any = None, when: Any = True) -> Any:
 
 
 def append_store(refs: dict, name: str, value: Any, when: Any = True) -> Any:
-    """``slot = hawk.append(out, value=v, when=cond)``, as the ast pass reaches it: a ticket ``Update`` of the count plane that adds
+    """``slot = hawk.append(out, value=v, when=cond)``, as the ast pass reaches it: a ticket ``Update`` of the count array that adds
     one for a sample that asks, and a store of ``v`` at the ticket under the ``zero`` edge rule, which drops a place outside the
     list (a ticket past the capacity, or -1). Returns the pair of the marker ``out`` takes and the slot value."""
     from .value import INT32, _context, _SinkRef, by_key
@@ -742,12 +740,10 @@ def append_store(refs: dict, name: str, value: Any, when: Any = True) -> Any:
     where = f"hawk.append({name})"
     ref = refs.get(name)
     if not isinstance(ref, _SinkRef) or ref.counts:
-        raise HawkError(
-            f"{where}: {name!r} is not an output plane (declare it Mutable[...])"
-        )
+        raise HawkError(f"{where}: {name!r} is not an output (declare it Mutable[...])")
     if len(ref.axes) != 1:
         raise HawkError(
-            f"{where}: {name!r} is a list, a plane declared with one axis "
+            f"{where}: {name!r} is a list, a Mutable declared with one axis "
             f'(Mutable[Scalar, "item":64]), whose extent is the capacity; it is declared with {len(ref.axes)}'
         )
     if not isinstance(value, Value):

@@ -816,7 +816,7 @@ def test_a_gradient_plane_smaller_than_its_lookup_plane_is_refused_before_launch
         bar_x=np.zeros(6),
         e=6,
     )
-    with pytest.raises(HawkError, match="gradient of the lookup plane 'w'"):
+    with pytest.raises(HawkError, match="gradient of the lookup array 'w'"):
         hawk.run(run, bar_w=np.zeros(6), **args)
     hawk.run(run, bar_w=np.zeros((6, 3)), **args)
 

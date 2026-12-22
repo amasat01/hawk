@@ -76,17 +76,17 @@ def test_a_launch_after_a_clear_gives_the_exact_sums_though_the_launch_before_it
 
 def test_clear_refuses_a_name_that_is_not_an_output_plane_and_names_the_planes(plan):
     bound = plan.bind(**_planes(np.ones(N)))
-    with pytest.raises(HawkError, match=r"clear: \['x'\] are not output planes of the kernel; they are \['acc', 'other'\]"):
+    with pytest.raises(HawkError, match=r"clear: \['x'\] are not output arrays of the kernel; they are \['acc', 'other'\]"):
         bound.clear("x")
-    with pytest.raises(HawkError, match=r"clear: \['nowhere'\] are not output planes"):
+    with pytest.raises(HawkError, match=r"clear: \['nowhere'\] are not output arrays"):
         bound.clear("acc", "nowhere")
 
 
 def test_clear_refuses_no_name_and_a_name_given_twice(plan):
     bound = plan.bind(**_planes(np.ones(N)))
-    with pytest.raises(HawkError, match="clear takes the names of the output planes to zero, got none"):
+    with pytest.raises(HawkError, match="clear takes the names of the output arrays to zero, got none"):
         bound.clear()
-    with pytest.raises(HawkError, match=r"clear names a plane twice: \['acc', 'acc'\]"):
+    with pytest.raises(HawkError, match=r"clear names an array twice: \['acc', 'acc'\]"):
         bound.clear("acc", "acc")
 
 

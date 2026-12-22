@@ -95,7 +95,7 @@ script written against the old package can be moved line by line.
 | `eagle.ActiveSet(every=, reorder=)` | `hawk.ActiveSet(every=, reorder=)` | |
 | `ActiveSet.compact`, `class_sort`, `epochs`, `permuted`, `in_sample_order`, `restore` | none | after a run every plane is in the order it was bound; compact or sort by hand with `hawk.compact`, `hawk.sort`, `hawk.reorder` |
 | `compaction_body(body, active, every=, finished=)` | `until_done(..., active=hawk.ActiveSet(every=))` | the cadence is the runner's; a graph built by hand records `hawk.compact(keep, out=)` as a plain node |
-| `eagle.ActiveSet(mask=).planes()` | `hawk.ActiveSet(mask=).planes(plan)` | |
+| `eagle.ActiveSet(mask=).planes()` | `hawk.ActiveSet(mask=).arrays(plan)` | |
 | `eagle.simulate(..., history=True)` | `hawk.simulate(..., history=True)` | `res.history["x"]`; an integer keeps every k-th step |
 | `eagle.simulate(..., record=True)`, `eagle.diff.reverse(record, ...)` | `hawk.simulate(..., record=True)`, `hawk.reverse(record, ...)` | |
 | `events="refine"`, `on_no_event=`, `t_stop`, `event_status` | the same options of `hawk.simulate` and `hawk.until_done`; `runner.t_stop`, `runner.event_status` | refined events need `hawk.deploy(..., refine=...)` units |

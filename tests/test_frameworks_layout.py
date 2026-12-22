@@ -150,13 +150,13 @@ def test_a_filter_on_the_sample_major_warning_refuses_every_call():
 
 
 def test_the_noncontiguous_warning_names_the_plane():
-    with pytest.warns(LayoutWarning, match=r"plane 'v' is not contiguous; copied"):
+    with pytest.warns(LayoutWarning, match=r"array 'v' is not contiguous; copied"):
         warn_noncontiguous("v")
 
 
 def test_the_promotion_warning_names_the_plane_and_both_dtypes():
     with pytest.warns(
-        LayoutWarning, match=r"plane 'x' is float32; promoted to float64"
+        LayoutWarning, match=r"array 'x' is float32; promoted to float64"
     ):
         warn_promoted("x", "float32", "float64")
 

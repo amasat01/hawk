@@ -123,7 +123,7 @@ def test_a_mixed_call_is_refused_naming_the_plane_and_both_dtypes():
     planes = [("x", np.dtype(np.float32)), ("a", np.dtype(np.float64))]
     with pytest.raises(
         FloatModeError,
-        match=r"k: mixed floating dtypes .*plane 'a' is float64.*float32",
+        match=r"k: mixed floating dtypes .*array 'a' is float64.*float32",
     ):
         call_mode("k", planes)
 
@@ -135,10 +135,10 @@ def test_a_mixed_call_runs_the_wider_build_when_promotion_is_asked():
 
 def test_a_plane_that_is_no_float_and_a_call_without_one_are_refused():
     with pytest.raises(
-        FloatModeError, match="plane 'n' is int32, which is not supported"
+        FloatModeError, match="array 'n' is int32, which is not supported"
     ):
         call_mode("k", [("n", np.dtype(np.int32))])
-    with pytest.raises(FloatModeError, match="no floating plane bound"):
+    with pytest.raises(FloatModeError, match="no floating array bound"):
         call_mode("k", [])
 
 

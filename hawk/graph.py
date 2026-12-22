@@ -5,12 +5,12 @@
 
 A graph is a tree of plan launches, conditionals and forks recorded once by the host library and replayed as one. What the
 library records is what it can replay: launches of plans bound with :meth:`hawk.plans.Plan.bind`, a conditional that tests one
-element of an integer cell, and a fork whose branches it orders by the planes they touch. Python is recorded only as a
-:func:`hawk.host_step`, which the library calls where a launch would run; any other function is refused by name. The planes are the
+element of an integer cell, and a fork whose branches it orders by the arrays they touch. Python is recorded only as a
+:func:`hawk.host_step`, which the library calls where a launch would run; any other function is refused by name. The arrays are the
 caller's memory and a replay sees what they hold at that time.
 
 A graph is written two ways. By hand, ``g.add(bound)`` and ``with g.parallel() as p`` (the exit of the ``with`` is the join; no
-edge is ever declared, and two branches that touch one plane with a writer among them are refused by the library, ``wait`` being
+edge is ever declared, and two branches that touch one array with a writer among them are refused by the library, ``wait`` being
 the way out). Or by :meth:`Graph.builder`, which runs a function once and records the kernel calls it makes
 (:mod:`hawk.graph_builder`).
 """
@@ -21,14 +21,14 @@ import weakref
 from dataclasses import dataclass, field
 from math import prod
 from types import MappingProxyType
-from typing import NamedTuple
+from typing import NamedTuple, NoReturn
 
 import _aerie
 
 from . import _place, graph_builder, streams
 from ._plane_layout import describe
 from .errors import HawkError, refuse_moved_keywords
-from .retired import RETIRED
+from .retired import RETIRED, refuse_retired
 from .collectives import Collective
 from .runner import GradientReport, Gradients, RunRecord, Runner, check_reverse_options
 from .host_steps import BoundHostStep
@@ -87,7 +87,7 @@ class _Run:
     runner: Runner
 
     def phases(self) -> list:
-        """One :class:`_RunPhase` per plan of the runner, so the graph's reverse sees the planes the run reads and writes. The
+        """One :class:`_RunPhase` per plan of the runner, so the graph's reverse sees the arrays the run reads and writes. The
         library holds the run's reverse, the event rule of a refined run included, as :meth:`Runner.reverse` uses it."""
         runner = self.runner
         events = "refine" if runner._refined else "step"
@@ -110,7 +110,7 @@ class _RunPhase:
 
     @property
     def name(self) -> str:
-        """The plan's kernel name, which labels its planes in a refusal."""
+        """The plan's kernel name, which labels its arrays in a refusal."""
         return self.bound.kernel.sidecar["kernel"]
 
 
@@ -237,8 +237,8 @@ class DriverGraph:
 
 
 class ArrayInfo(NamedTuple):
-    """One array a built graph carries: its ``name`` (a plane's name, or ``<launch label>.<name>`` where two launches bind
-    different arrays under one name), its ``dtype`` word, and ``shape``, the shape of one sample (``()`` for a scalar plane, the
+    """One array a built graph carries: its ``name`` (an array's name, or ``<launch label>.<name>`` where two launches bind
+    different arrays under one name), its ``dtype`` word, and ``shape``, the shape of one sample (``()`` for a scalar array, the
     component count for a vector one). The array of a host step has no per-sample layout, so its ``shape`` is the array's own."""
 
     name: str
@@ -248,14 +248,19 @@ class ArrayInfo(NamedTuple):
 
 class Edge(NamedTuple):
     """One edge of a described graph: ``src`` must finish before ``dst`` starts, both indices into
-    :meth:`GraphPipeline.node_labels`. ``kind`` is ``"RAW"``, ``"WAR"`` or ``"WAW"`` (a hazard through ``plane``, by name),
+    :meth:`GraphPipeline.node_labels`. ``kind`` is ``"RAW"``, ``"WAR"`` or ``"WAW"`` (a hazard through ``array``, by name),
     ``"WAIT"`` (a writer to a ``wait``), ``"JOIN"`` (a branch to its join) or ``"ORDER"`` (recording order the replay keeps);
-    ``plane`` is ``None`` for the last two."""
+    ``array`` is ``None`` for the last two."""
 
     src: int
     dst: int
-    plane: str | None
+    array: str | None
     kind: str
+
+    @property
+    def plane(self) -> NoReturn:
+        """Refused by name: the array is :attr:`array`."""
+        refuse_retired("Edge.plane")
 
 
 # -- graphs ---------------------------------------------------------------------------------------------------------------- #
@@ -305,7 +310,7 @@ class GraphPipeline:
         elif door is not self._door:
             if not (_is_host_door(self._door) or _is_host_door(door)):
                 raise HawkError(
-                    f"{type(self).__name__}: a graph runs on one runtime, and this item's planes are in a second "
+                    f"{type(self).__name__}: a graph runs on one runtime, and this item's arrays are in a second "
                     "device's memory; a graph holds one device's memory and the host's, and moves data "
                     "between them with hawk.copy"
                 )
@@ -352,7 +357,7 @@ class GraphPipeline:
                 )  # a kernel over host arrays is made through the door of a device graph here
             elif isinstance(item, _HostCall):
                 for argument in item.bound.step.arguments:
-                    self._store.plane(item.bound.planes[argument.name])
+                    self._store.plane(item.bound.arrays[argument.name])
             elif isinstance(item, Collective):
                 for array in item.arrays:
                     self._store.plane(array)
@@ -449,7 +454,7 @@ class GraphPipeline:
     def _plane_of(self, array):
         """The plane the graph holds over the caller's ``array``: the one a launch bound it with, else one made for it."""
         for launch in self._leaves_everywhere():
-            for name, given in launch.bound.planes.items():
+            for name, given in launch.bound.arrays.items():
                 if given is array and name in launch.bound.views:
                     return self._store.plane(launch.bound.views[name])
         return self._store.plane(array)
@@ -561,7 +566,7 @@ class GraphPipeline:
 
     def arrays(self) -> tuple:
         """The :class:`ArrayInfo` of every array the launches and host steps of the built graph bind, in the order they first
-        appear: what a caller needs to map a step of its own onto the planes the graph carries."""
+        appear: what a caller needs to map a step of its own onto the arrays the graph carries."""
         self._check_built("arrays")
         planes, _values = _planes_of(self)
         owners: dict = {}
@@ -584,7 +589,7 @@ class GraphPipeline:
 
     def edges(self) -> tuple:
         """The :class:`Edge` of the graph, built or not yet, in the library's order: every hazard, wait, join and ordering it
-        derived from the planes the nodes touch. hawk derives none of them, and the edges before :meth:`build` are the ones
+        derived from the arrays the nodes touch. hawk derives none of them, and the edges before :meth:`build` are the ones
         after it."""
         return _edges_of(*self._described())
 
@@ -670,7 +675,7 @@ class GraphPipeline:
             note = " ".join(
                 word
                 for word in (
-                    edge.plane,
+                    edge.array,
                     edge.kind if edge.kind not in ("RAW", "JOIN", "ORDER") else None,
                 )
                 if word
@@ -691,7 +696,7 @@ class GraphPipeline:
             }.get(kind, "ellipse")
             lines.append(f'    n{i} [label="{i} {_quoted(label)}", shape={shape}];')
         for edge in self.edges():
-            note = f', label="{edge.plane or ""}"' if edge.plane else ""
+            note = f', label="{edge.array or ""}"' if edge.array else ""
             lines.append(
                 f"    n{edge.src} -> n{edge.dst} [style={_DOT_STYLES[edge.kind]}{note}];"
             )
@@ -730,7 +735,7 @@ class GraphPipeline:
             )
         lines.append("edges")
         lines += [
-            f"{edge.src:>4} -> {edge.dst:<4} {edge.kind}{f' {edge.plane}' if edge.plane else ''}"
+            f"{edge.src:>4} -> {edge.dst:<4} {edge.kind}{f' {edge.array}' if edge.array else ''}"
             for edge in _edges_of(description, names)
         ]
         return "\n".join(lines) + "\n"
@@ -1113,7 +1118,7 @@ class Graph(GraphPipeline):
     def parallel(self) -> _Region:
         """Open a fork: ``with g.parallel() as p``, ``with p.branch() as b`` for each branch (``b.add(bound)`` by hand, or kernel
         calls inside a builder); leaving the outer ``with`` joins. No edge is declared: the library orders the branches by the
-        planes they touch and refuses two that race, ``b.wait(array)`` being the way out."""
+        arrays they touch and refuses two that race, ``b.wait(array)`` being the way out."""
         self._check_handle(self, "parallel")
         return _Region(self)
 
@@ -1144,7 +1149,7 @@ class Graph(GraphPipeline):
         """A built graph over ``handle``, a library graph made on ``door`` by a call that records (a runner's captured loop).
 
         The graph owns the handle from here: :meth:`close` or the graph's collection frees it. It replays and is described
-        like a recorded one; it has no launches of its own, so its planes are named ``cell<i>`` and it cannot be reversed.
+        like a recorded one; it has no launches of its own, so its arrays are named ``cell<i>`` and it cannot be reversed.
         """
         graph = cls()
         graph._door, graph._store = door, PlaneStore(door)
@@ -1226,7 +1231,7 @@ class Graph(GraphPipeline):
                 )
             if any(
                 isinstance(leaf, _HostCall)
-                and any(old is array for array in leaf.bound.planes.values())
+                and any(old is array for array in leaf.bound.arrays.values())
                 for leaf in self._leaves_everywhere()
             ):
                 raise HawkError(
@@ -1236,7 +1241,7 @@ class Graph(GraphPipeline):
             for launch in self._leaves_everywhere():
                 held = {
                     key: new
-                    for key, value in launch.bound.planes.items()
+                    for key, value in launch.bound.arrays.items()
                     if value is old
                 }
                 if held:
@@ -1248,7 +1253,7 @@ class Graph(GraphPipeline):
     def update(self, values: dict | None = None, /, **named) -> Graph:
         """Change values of a built graph's launches between replays: ``g.update(a=0.3)`` sets ``a`` in every launch that binds
         it by value, ``g.update({"scale#2.a": 0.3})`` in one launch (its label, as :meth:`node_labels` shows it, then the name). Nothing is
-        recorded again: the library reads the values at the next replay. An array plane is the caller's own memory (write it, or
+        recorded again: the library reads the values at the next replay. An array argument is the caller's own memory (write it, or
         :meth:`bind` a new one), a name no launch binds by value is refused, and so is a graph made with ``record=True``: the
         library refuses to replay a recorded graph whose plans were rebound, so build it again with the new value."""
         self._check_built("update")
@@ -1262,7 +1267,7 @@ class Graph(GraphPipeline):
         found: dict = {}
         by_value = set()
         for label, launch in zip(self._labels(), self._launches):
-            for name in launch.bound.planes:
+            for name in launch.bound.arrays:
                 if name in launch.bound.views:
                     continue
                 by_value.add(name)
@@ -1276,7 +1281,7 @@ class Graph(GraphPipeline):
             if not any(key == hit_key for hit_key, _ in found):
                 raise HawkError(
                     f"Graph.update: {key!r} is not a value any launch binds by value; they are "
-                    f"{sorted(by_value)}, or <launch label>.<name>; an array plane is written by the caller"
+                    f"{sorted(by_value)}, or <launch label>.<name>; an array argument is written by the caller"
                 )
         for (key, _), (bound, name) in found.items():
             if key in given:
@@ -1383,7 +1388,7 @@ def _planes_of(graph: Graph) -> tuple:
         label = next(launch_labels) if on_door else launch.name
         at = next(kernel_launches) if on_door else None
         bound = launch.bound
-        for name, given in bound.planes.items():
+        for name, given in bound.arrays.items():
             if name in bound.views:
                 planes.append(_Plane(ordinal, label, name, bound.views[name], given))
             else:
@@ -1410,8 +1415,8 @@ def _resolve(key: str, planes: list, values: list, what: str) -> _Plane:
             )
         shown = sorted({p.name for p in planes})
         raise HawkError(
-            f"hawk.reverse: {what} {key!r} is not a plane of the graph and is bound by no launch as a value; its "
-            f"planes are {shown}"
+            f"hawk.reverse: {what} {key!r} is not an array of the graph and is bound by no launch as a value; its "
+            f"arrays are {shown}"
         )
     if len({PlaneStore.region(p.view) for p in found}) > 1:
         options = list(dict.fromkeys(f"{p.label}.{p.name}" for p in found))
@@ -1465,7 +1470,7 @@ def _contiguous(array, like, maker: _place.Maker, key: str):
     own = getattr(array, "astype", None)
     if own is None:
         raise HawkError(
-            f"hawk.reverse: the cotangent of {key!r} is not a C-contiguous array of the plane's dtype, and it has no "
+            f"hawk.reverse: the cotangent of {key!r} is not a C-contiguous array of the array's dtype, and it has no "
             "astype to copy it with; pass a contiguous one of that dtype"
         )
     return own(like.dtype, order="C")
@@ -1484,7 +1489,7 @@ def _in_shape(array, plane: _Plane, key: str, maker: _place.Maker):
             seed = seed.reshape(shape)
         else:
             raise HawkError(
-                f"hawk.reverse: the cotangent of {key!r} has shape {tuple(seed.shape)}; the plane is "
+                f"hawk.reverse: the cotangent of {key!r} has shape {tuple(seed.shape)}; the array is "
                 f"{tuple(plane.given.shape)}"
             )
     return _contiguous(seed, plane.view, maker, key)
@@ -1731,22 +1736,22 @@ def reverse(
     contract: str = "compensated",
     **moved,
 ) -> Gradients:
-    """Reverse a recorded run: the gradients of ``cotangents`` (by plane name) through ``record``.
+    """Reverse a recorded run: the gradients of ``cotangents`` (by array name) through ``record``.
 
     ``record`` is the ``record`` of a runner made by :func:`hawk.until_done` or of a result of :func:`hawk.simulate`, with
     ``record=True``: see :meth:`hawk.runner.Runner.reverse`.
 
     ``record`` may be the ``record`` of a built :class:`Graph` made with ``record=True`` and replayed: ``cotangents`` are the
-    arrays ``dJ/d(plane)`` of the planes the graph writes, by name, and the result holds the gradient of every float input (a plane
+    arrays ``dJ/d(array)`` of the arrays the graph writes, by name, and the result holds the gradient of every float input (an array
     the graph reads before it writes it) in the shape the caller bound it, and of every float value a launch takes by number (a
-    ``Param``) as a 0-d array (see :class:`~hawk.runner.Gradients`). A name is a plane's name, or
-    ``<launch label>.<plane>`` where two launches bind different arrays under one name, which an ambiguous bare name is refused
+    ``Param``) as a 0-d array (see :class:`~hawk.runner.Gradients`). A name is an array's name, or
+    ``<launch label>.<name>`` where two launches bind different arrays under one name, which an ambiguous bare name is refused
     with; a value is named alike, and two launches that bind one name to different numbers are told apart by label. The gradient
     goes through forks, conditionals and loops as they ran at that replay. ``wrt`` (a name or a sequence of names) asks for
-    those inputs and values, and for any float plane the graph writes before anything reads it, whose gradient is the cotangent
-    of the value the launches after its last write read: an unknown name is refused and an integer plane or value is left out.
+    those inputs and values, and for any float array the graph writes before anything reads it, whose gradient is the cotangent
+    of the value the launches after its last write read: an unknown name is refused and an integer array or value is left out.
 
-    The result is a :class:`~hawk.runner.Gradients` (a read-only mapping by plane name) whose ``report`` says, for each gradient,
+    The result is a :class:`~hawk.runner.Gradients` (a read-only mapping by array name) whose ``report`` says, for each gradient,
     whether it is bit-reproducible (``report.bitwise``: ``False`` for one fed by a cross-sample scatter-add, whose summing order
     varies from run to run) and in how many passes over the memory the library made it (``report.chunks``). ``strict=True``
     refuses such a gradient, with the library's reason, and returns nothing, instead of reporting it. ``contract`` names how the
@@ -1762,7 +1767,7 @@ def reverse(
     if isinstance(record, RunRecord):
         if wrt is not None:
             raise HawkError(
-                "hawk.reverse: wrt= selects among a graph's inputs; a runner's reverse differentiates the planes of "
+                "hawk.reverse: wrt= selects among a graph's inputs; a runner's reverse differentiates the arrays of "
                 "its step's vjp"
             )
         return record.runner.reverse(cotangents, strict=strict)

@@ -526,7 +526,7 @@ def test_a_minimum_over_a_plane_of_two_axes_is_refused_by_name():
 
     with pytest.raises(
         HawkError,
-        match=r"hawk.diff.jvp: reduce min: .* a plane of one axis, this one has shape \(2, 8\)",
+        match=r"hawk.diff.jvp: reduce min: .* an array of one axis, this one has shape \(2, 8\)",
     ):
         hawk.diff.jvp(columns)(X.copy(), np.zeros(N), np.ones((2, 8)), np.zeros(2))
 

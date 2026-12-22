@@ -25,12 +25,12 @@ BOUND_SINK_ROLES = ("mutable", "out")
 
 @dataclass(frozen=True)
 class ChainIR:
-    """The composed sink set of a chain. ``planes`` holds the members' declarations of every input and output;
+    """The composed sink set of a chain. ``arrays`` holds the members' declarations of every input and output;
     ``crossing[b]`` the elements per sample of the values produced before boundary ``b`` (between members ``b`` and
     ``b + 1``) and read after it."""
 
     sinks: tuple
-    planes: dict
+    arrays: dict
     outputs: tuple
     crossing: tuple
 
@@ -97,7 +97,7 @@ def bind(members: Sequence, keep: Sequence[str] = ()) -> ChainIR:
                     or sink.field_text("role") not in BOUND_SINK_ROLES:
                 raise HawkError(f"chain: {k.name!r} reads {name!r}, which {writer!r} commits, at another sample "
                                 f"(or {writer!r} commits it off its own sample); an intermediate is the lane's own "
-                                "value: end the chain at that name and read the plane in a second chain")
+                                "value: end the chain at that name and read the array in a second chain")
             mapping[lf] = sink.operands[0]
         for s in sinks:
             name = s.field_text("name")
@@ -117,11 +117,11 @@ def bind(members: Sequence, keep: Sequence[str] = ()) -> ChainIR:
     outputs = tuple(n for n, j in writer_at.items()
                     if n in keep or not any(n in r for r in reads[j + 1:]))
     consumed = set(writer_at) - set(outputs) - set(inputs)
-    planes: dict = {}
+    arrays: dict = {}
     for j, k in enumerate(members):                   # an output's declaration is its last writer's
-        for n, decl in k.planes.items():
-            if n not in consumed and (n not in planes or writer_at.get(n) == j):
-                planes[n] = decl
+        for n, decl in k.arrays.items():
+            if n not in consumed and (n not in arrays or writer_at.get(n) == j):
+                arrays[n] = decl
     produced: dict = {}
     crossing = []
     for b in range(1, len(members)):
@@ -129,7 +129,7 @@ def bind(members: Sequence, keep: Sequence[str] = ()) -> ChainIR:
             produced[s.field_text("name")] = _ir.type_of(s)
         later = set().union(*reads[b:])
         crossing.append(sum(_ir.element_count(t) for n, t in produced.items() if n in later))
-    return ChainIR(tuple(latest[n][1] for n in outputs), planes, outputs, tuple(crossing))
+    return ChainIR(tuple(latest[n][1] for n in outputs), arrays, outputs, tuple(crossing))
 
 
 #: The prefix of the plane a cut chain passes a value through from one segment to the next.
@@ -139,9 +139,9 @@ CROSS_PREFIX = "hwc_"
 
 
 def segments(members: Sequence, cuts: Sequence[int]) -> list:
-    """``[(sinks, planes)]``, one per segment of ``members`` cut before each member index in ``cuts``. A value one
-    segment computes and a later one reads crosses in a plane the runtime makes per sample, shaped as a caller's plane of
-    its width (``planes``: ``(name, dtype, elements)`` of those a segment writes): the writer commits the value there and
+    """``[(sinks, arrays)]``, one per segment of ``members`` cut before each member index in ``cuts``. A value one
+    segment computes and a later one reads crosses in an array the runtime makes per sample, shaped as a caller's array of
+    its width (``arrays``: ``(name, dtype, elements)`` of those a segment writes): the writer commits the value there and
     the reader reads its own lane's, as any per-sample input."""
     bounds = [0, *cuts, len(members)]
     crossed: dict = {}                      # name -> ttype of a value an earlier segment stored
@@ -157,7 +157,7 @@ def segments(members: Sequence, cuts: Sequence[int]) -> list:
                                        CROSS_PREFIX + name, ttype)
         if mapping:
             sinks = _rebuilt(sinks, mapping)
-        kept, planes = [], []
+        kept, arrays = [], []
         for s in sinks:
             name, ttype = s.field_text("name"), _ir.type_of(s)
             if name not in later:
@@ -167,7 +167,7 @@ def segments(members: Sequence, cuts: Sequence[int]) -> list:
                 raise HawkError(f"chain: {name!r} would cross a cut as {ttype!r}; only scalars and vectors of "
                                 "reals or Index cross")
             kept.append(_ir.make_node("Assign", ttype, (s.operands[0],), name=CROSS_PREFIX + name))
-            planes.append((CROSS_PREFIX + name, "int32" if ttype.dtype == "i32" else "real", _ir.element_count(ttype)))
+            arrays.append((CROSS_PREFIX + name, "int32" if ttype.dtype == "i32" else "real", _ir.element_count(ttype)))
             crossed[name] = ttype
-        out.append((tuple(kept), tuple(planes)))
+        out.append((tuple(kept), tuple(arrays)))
     return out

@@ -319,6 +319,6 @@ def test_kernel_without_a_planes_argument_matches_one_given_an_empty_dict():
     no_planes = {}
     explicit = Kernel("diagnostic_vjp", sinks, no_planes)
     defaulted = Kernel("diagnostic_vjp", sinks)
-    assert defaulted.planes == {}
+    assert defaulted.arrays == {}
     assert _ir.digest(defaulted.walk) == _ir.digest(explicit.walk)
     assert defaulted.arg_spec == explicit.arg_spec

@@ -48,7 +48,7 @@ def spline_contract(w_fold: hawk.Table["row":ROWS, "neuron":N_OUT],
     sample, unit = m.split_index(N_OUT)
     total = 0.0
     for r in range(ROWS):
-        total = total + w_fold.at(row=r, neuron=unit) * feat.at(plane=r,
+        total = total + w_fold.at(row=r, neuron=unit) * feat.at(array=r,
                                                                 sample=sample)
     y = total
 
@@ -62,7 +62,7 @@ def moe_contract(w: hawk.Table["hidden":ROWS, "model":N_OUT],
     sample, unit = m.split_index(N_OUT)
     total = 0.0
     for h in range(ROWS):
-        total = total + w.at(hidden=h, model=unit) * act.at(plane=h, sample=sample)
+        total = total + w.at(hidden=h, model=unit) * act.at(array=h, sample=sample)
     y = total
 
 
@@ -160,7 +160,7 @@ def _dot_staged(count):
         s = m.sample_index()
         total = 0.0
         for r in range(ROWS):
-            total = total + w.at(r) * feat.at(plane=r, sample=s)
+            total = total + w.at(r) * feat.at(array=r, sample=s)
         y = total
     return dot_staged
 
@@ -172,7 +172,7 @@ def spline_contract_n(w_fold: hawk.Table["row":ROWS, "neuron":N_OUT],
     sample, unit = m.split_index(N_OUT)
     total = 0.0
     for r in range(ROWS):
-        total = total + w_fold.at(row=r, neuron=unit) * feat.at(plane=r, sample=sample)
+        total = total + w_fold.at(row=r, neuron=unit) * feat.at(array=r, sample=sample)
     y = total
 
 
@@ -224,9 +224,9 @@ def vec_committed_twice(t: hawk.Table["row":ROWS], y: hawk.Mutable[hawk.Vector[2
 
 
 def test_the_launch_counted_kernel_is_one_build_for_every_size():
-    assert repr(_dot_staged(7).planes["feat"]) != repr(_dot_staged(64).planes["feat"])
-    assert repr(_dot_staged(m.n_samples).planes["feat"]) == repr(_dot_staged(m.n_samples).planes["feat"])
-    assert "7" not in repr(_dot_staged(m.n_samples).planes["feat"])
+    assert repr(_dot_staged(7).arrays["feat"]) != repr(_dot_staged(64).arrays["feat"])
+    assert repr(_dot_staged(m.n_samples).arrays["feat"]) == repr(_dot_staged(m.n_samples).arrays["feat"])
+    assert "7" not in repr(_dot_staged(m.n_samples).arrays["feat"])
 
 
 # --------------------------------------------------------------------------- #

@@ -4,10 +4,10 @@
 """Running a model until every sample is done: :func:`until_done` builds the loop, :func:`simulate` runs it and returns
 the state.
 
-hawk binds the planes by the rules of :meth:`hawk.plans.Plan.bind` and states how a runner compacts the live samples
+hawk binds the arrays by the rules of :meth:`hawk.plans.Plan.bind` and states how a runner compacts the live samples
 (:class:`ActiveSet`); the run itself is the host library's: its picks, its compaction, its counting of steps and finished
 samples. The model is a :class:`~hawk.plans.Plan`, a kernel (deployed first) or a list of them run as one step, in order,
-over one namespace of planes: a name is one plane in every plan that declares it.
+over one namespace of arrays: a name is one array in every plan that declares it.
 
 A run can be recorded (``record=True``) and reversed (:func:`hawk.reverse`): the library keeps the states the reverse
 needs and runs the vjp of the step backwards over them. The taping twin and the vjp of the step are units of the kernel's own
@@ -21,7 +21,7 @@ import time
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from types import MappingProxyType
-from typing import Any, NamedTuple
+from typing import Any, NamedTuple, NoReturn
 
 import _aerie
 
@@ -67,10 +67,10 @@ class ActiveSet:
     a plain launch runs.
 
     For a runner, ``every`` is the compaction cadence in steps (``None``: the library's choice) and ``reorder`` the locality
-    threshold ``theta`` at which it also reorders the bound planes (``None``: never); the library makes and compacts the
+    threshold ``theta`` at which it also reorders the bound arrays (``None``: never); the library makes and compacts the
     set itself, so ``mask`` and ``positions`` are not given. For a plain launch, ``mask`` (a one-dimensional bool or
-    ``uint8`` array, set = finished, read where it is every time :meth:`planes` is called) or ``positions`` (the entries of
-    the map, in the order the launch runs them, each at most once) state the set, and :meth:`planes` returns the planes to
+    ``uint8`` array, set = finished, read where it is every time :meth:`arrays` is called) or ``positions`` (the entries of
+    the map, in the order the launch runs them, each at most once) state the set, and :meth:`arrays` returns the arrays to
     bind. A kernel emitted for groups of ``G`` samples reads group indices: a mask is compacted by group, and ``positions``
     are group indices.
     """
@@ -113,8 +113,13 @@ class ActiveSet:
         )
         self._planes: dict | None = None
 
-    def planes(self, kernel) -> dict:
-        """The planes ``{map name: array, count name: array}`` of this set for ``kernel`` (a :class:`~hawk.plans.Plan` or a
+    @property
+    def planes(self) -> NoReturn:
+        """Refused by name: the arrays are :meth:`arrays`."""
+        refuse_retired("planes attribute", owner="ActiveSet")
+
+    def arrays(self, kernel) -> dict:
+        """The arrays ``{map name: array, count name: array}`` of this set for ``kernel`` (a :class:`~hawk.plans.Plan` or a
         loaded kernel), to bind with :meth:`hawk.plans.Plan.bind`. The names and the map's dtype are the kernel's.
 
         The arrays are made on the first call; a later call writes the set again into the same arrays from the mask as it
@@ -131,11 +136,11 @@ class ActiveSet:
         )
         if not names:
             raise HawkError(
-                "ActiveSet.planes: the kernel reads no active set (build it under Guard(active_set=True))"
+                "ActiveSet.arrays: the kernel reads no active set (build it under Guard(active_set=True))"
             )
         if self.mask is None and self.positions is None:
             raise HawkError(
-                "ActiveSet.planes: this set states a runner's compaction; give mask= or positions= to make planes"
+                "ActiveSet.arrays: this set states a runner's compaction; give mask= or positions= to make arrays"
             )
         map_name, count_name = names
         group = int(loaded.declared["launch"]["lane_space"]["group"])
@@ -149,13 +154,13 @@ class ActiveSet:
             }
         elif set(self._planes) != {map_name, count_name}:
             raise HawkError(
-                f"ActiveSet.planes: the planes were made for a kernel reading {sorted(self._planes)}, "
+                f"ActiveSet.arrays: the arrays were made for a kernel reading {sorted(self._planes)}, "
                 f"this one reads {[map_name, count_name]}"
             )
         made_map, made_count = self._planes[map_name], self._planes[count_name]
         if entries.size > made_map.size:
             raise HawkError(
-                f"ActiveSet.planes: {entries.size} entries do not fit the {made_map.size} the map was made for"
+                f"ActiveSet.arrays: {entries.size} entries do not fit the {made_map.size} the map was made for"
             )
         made_map[: entries.size] = entries
         made_count[0] = entries.size * group
@@ -236,8 +241,8 @@ class RunReport:
 
 
 class GradientReport(NamedTuple):
-    """How a :class:`Gradients` was made: ``bitwise`` says, for each plane returned, whether its sums over samples are reproducible
-    bit for bit (``False`` for a plane fed by a cross-sample scatter-add, whose summing order varies from run to run), and
+    """How a :class:`Gradients` was made: ``bitwise`` says, for each array returned, whether its sums over samples are reproducible
+    bit for bit (``False`` for an array fed by a cross-sample scatter-add, whose summing order varies from run to run), and
     ``chunks`` the passes over the memory the library made."""
 
     bitwise: dict
@@ -245,7 +250,7 @@ class GradientReport(NamedTuple):
 
 
 class Gradients(Mapping):
-    """The gradients of one reverse pass, read-only, by plane name: one row per sample for a per-sample plane, in sample order,
+    """The gradients of one reverse pass, read-only, by array name: one row per sample for a per-sample array, in sample order,
     and, for a by-value parameter ``p``, a 0-d array of its dtype under the key ``p``.
 
     That number is the sum, over every sample of every launch that reads ``p``, of the per-sample derivative, made in one
@@ -310,7 +315,7 @@ def _difference(latest: dict, earlier: dict) -> dict:
 class Runner:
     """A loop that runs bound plans until every sample is done or ``max_steps`` is reached: what :func:`until_done` returns.
 
-    The library owns the loop; the planes stay the caller's memory, written in place. A counter array the caller bound
+    The library owns the loop; the arrays stay the caller's memory, written in place. A counter array the caller bound
     (``finished_count``) receives what each :meth:`run` finished. A runner made with ``record=True`` keeps what the last run
     needs for :meth:`reverse`.
     """
@@ -344,7 +349,7 @@ class Runner:
         self._door = bounds[0]._door
         if any(bound._door is not self._door for bound in bounds):
             raise HawkError(
-                "Runner: the plans of one model run on one runtime, and their planes are in more than one memory; "
+                "Runner: the plans of one model run on one runtime, and their arrays are in more than one memory; "
                 "bind them all in the same place"
             )
         self._counted = [{"finished": 0, "steps": None, "mix": ()} for _ in bounds]
@@ -409,7 +414,7 @@ class Runner:
 
     @property
     def outputs(self) -> tuple:
-        """The names of the output planes of the model, in order: what :func:`simulate` returns as its state."""
+        """The names of the output arrays of the model, in order: what :func:`simulate` returns as its state."""
         return tuple(
             dict.fromkeys(
                 name for plan in self._plans for name in plan.kernel.output_names()
@@ -417,12 +422,17 @@ class Runner:
         )
 
     @property
-    def planes(self) -> dict:
-        """The arrays bound, by name, as the caller gave them (a plane made for an omitted one included)."""
+    def planes(self) -> NoReturn:
+        """Refused by name: the arrays are :attr:`arrays`."""
+        refuse_retired("planes attribute", owner="Runner")
+
+    @property
+    def arrays(self) -> dict:
+        """The arrays bound, by name, as the caller gave them (an array made for an omitted one included)."""
         return {
             name: value
             for bound in reversed(self._bounds)
-            for name, value in bound.planes.items()
+            for name, value in bound.arrays.items()
         }
 
     def run(self) -> RunReport:
@@ -492,7 +502,7 @@ class Runner:
 
     def reset(self) -> None:
         """Put the loop back as the library made it: the done mask and the counters cleared, every sample live. The caller rewrites
-        the state planes it wants run again."""
+        the state arrays it wants run again."""
         self._check_open("reset")
         streams.apply(self._door)
         _place.order_behind(self._door, self._producers)
@@ -509,7 +519,7 @@ class Runner:
         return _through_door(self._door.runner_figures, self._handle)
 
     def t_stop(self):
-        """The time each sample stopped at, located inside its stop step, as an array of the time plane's type in the runner's
+        """The time each sample stopped at, located inside its stop step, as an array of the time array's type in the runner's
         memory: the last run's, of a runner made with ``events="refine"``."""
         return self._event_results(("t_stop",))[0]
 
@@ -526,7 +536,7 @@ class Runner:
             raise HawkError(
                 "Runner.t_stop and Runner.event_status read a refined run; make the runner with events='refine'"
             )
-        template = self.planes[self._plans[0].kernel.sidecar["time_planes"]["plane"]]
+        template = self.arrays[self._plans[0].kernel.sidecar["time_planes"]["plane"]]
         place = _place.Maker(self._door, _place.device_of(template), template)
         made = {
             "t_stop": place.like(template),
@@ -565,10 +575,10 @@ class Runner:
         return RunRecord(self) if self._recorded else None
 
     def reverse(self, cotangents: dict, *, strict: bool = False) -> Gradients:
-        """The gradients of the last run, given the cotangents ``{state plane name: array}`` of the final state, as :class:`Gradients`.
+        """The gradients of the last run, given the cotangents ``{state name: array}`` of the final state, as :class:`Gradients`.
 
-        A cotangent has the layout of the state plane it belongs to. The result maps each plane the step's vjp differentiates
-        with respect to (its ``wrt``) to its gradient: an array like the plane for a per-sample plane, in sample order, and a
+        A cotangent has the layout of the state array it belongs to. The result maps each array the step's vjp differentiates
+        with respect to (its ``wrt``) to its gradient: an array like the array for a per-sample array, in sample order, and a
         0-d array for a by-value parameter (see :class:`Gradients`). A runner that was not made with ``record=True``, or that has
         not run, is refused by the library by name. The report states, for each gradient, the library's one answer for the run:
         its sums over samples are the canonical compensated pair, so bitwise, in the passes it states; ``strict=True`` refuses
@@ -584,11 +594,11 @@ class Runner:
         events = "refine" if self._refined else "step"
         names = kernel.gradient_names(events)
         roles = {name: role for role, name in kernel.bind_spec}
-        given = self.planes
+        given = self.arrays
         unknown = sorted((set(cotangents) | set(names)) - set(roles))
         if unknown:
             raise HawkError(
-                f"Runner.reverse: {unknown} are not planes of the kernel {kernel.sidecar['kernel']!r}"
+                f"Runner.reverse: {unknown} are not arrays of the kernel {kernel.sidecar['kernel']!r}"
             )
         seeds = {
             name: kernel.plane_view(name, value, self._layout)
@@ -830,7 +840,7 @@ def _bind_model(plans: list[Plan], planes: dict, n_samples, layout) -> list[Boun
         set(planes) - set().union(*(plan.kernel.program.names for plan in plans))
     )
     if unknown:
-        raise HawkError(f"{unknown} are not planes any plan of the model declares")
+        raise HawkError(f"{unknown} are not arrays any plan of the model declares")
     namespace, bounds = dict(planes), []
     try:
         for plan in plans:
@@ -845,8 +855,8 @@ def _bind_model(plans: list[Plan], planes: dict, n_samples, layout) -> list[Boun
             )
             bounds.append(bound)
             namespace |= (
-                bound.planes
-            )  # a plane made for an omitted one is the same array in the next plan
+                bound.arrays
+            )  # an array made for an omitted one is the same array in the next plan
     except BaseException:
         for bound in bounds:
             bound.close()
@@ -905,7 +915,7 @@ def until_done(
 
     ``model`` is a plan, a kernel, a bound :func:`hawk.host_step` or a built :class:`hawk.Graph`, alone or in any iterable of them
     (a list, a tuple, a generator), run as one step in the order written (see the module): a host step or graph runs once per
-    step at its place among the plans; a recorded run takes them ahead of the plans only. ``planes`` are bound by
+    step at its place among the plans; a recorded run takes them ahead of the plans only. the arrays given by name are bound by
     the rules of :meth:`hawk.plans.Plan.bind`, except the finished counter and the active set, which the library makes; an
     omitted ``terminated`` mask starts all-false and an omitted output is made, zeroed. ``max_steps`` caps the steps a
     sample may take. ``active`` states the compaction of a kernel built under ``Guard(active_set=True)``.
@@ -919,8 +929,7 @@ def until_done(
 
     ``events="refine"`` locates each stop inside its stop step instead of at the step (for a kernel that declares
     ``time_step=`` and stops on a smooth crossing, built with ``hawk.deploy(..., record=True, refine=True)``; a kernel passed
-    here is deployed so): the time
-    plane of a finished sample holds the located stop time, :meth:`Runner.t_stop` and :meth:`Runner.event_status` read it, and a
+    here is deployed so): the time array of a finished sample holds the located stop time, :meth:`Runner.t_stop` and :meth:`Runner.event_status` read it, and a
     recorded run reverses through it. ``on_no_event`` says what a sample with no crossing in its stop step does: ``"raise"`` refuses
     the run by name, ``"zero"`` keeps the stepped stop with no event sensitivity. The step must be one kernel, built with
     ``steps=1``.
@@ -944,7 +953,7 @@ def until_done(
     if active is not None and (active.mask is not None or active.positions is not None):
         raise HawkError(
             "until_done: a runner makes its own active set; pass ActiveSet(every=, reorder=), or bind "
-            "ActiveSet(mask=...).planes(kernel) to a plain plan"
+            "ActiveSet(mask=...).arrays(kernel) to a plain plan"
         )
     groups, kernels = _split_model(model)
     plans = _plans_of(
@@ -1003,12 +1012,12 @@ _RESULT_FIELDS = (
 
 @dataclass(frozen=True)
 class SimResult:
-    """What :func:`simulate` returns: the state planes and the report of the run.
+    """What :func:`simulate` returns: the state arrays and the report of the run.
 
-    A state plane is an attribute of the result by its name (``result.x``) and an item of ``state``. ``finished`` samples
+    A state array is an attribute of the result by its name (``result.x``) and an item of ``state``. ``finished`` samples
     of ``n``, ``terminated`` the per-sample mask of them (the ``terminated`` array you bound, or the one the run made), ``steps`` the loop ran, ``wall_s`` seconds; ``status`` is ``"done"``, or ``"max_steps"`` when the cap is
     reached first (a result, not an error). ``record`` is the :class:`RunRecord` of a run made with ``record=True``, else
-    ``None``. ``history`` is, for a run made with ``history=``, the state planes as ``(rows, ...)`` arrays by name: row 0 is
+    ``None``. ``history`` is, for a run made with ``history=``, the state arrays as ``(rows, ...)`` arrays by name: row 0 is
     the start and row ``i`` the state after ``i * stride`` steps; else ``None``. ``t_stop`` and ``event_status`` are, for a run
     made with ``events="refine"``, what :meth:`Runner.t_stop` and :meth:`Runner.event_status` read; else ``None``.
     """
@@ -1087,7 +1096,7 @@ def _run_history(runner: Runner, max_steps: int, stride: int) -> tuple[RunReport
     run is over the rows left repeat the final state. The report is the last run's, with the steps and seconds summed."""
     import numpy as np
 
-    bound = runner.planes
+    bound = runner.arrays
     names = [name for name in runner.outputs if name in bound]
     rows = max_steps // stride + 1
     history = {}
@@ -1133,8 +1142,8 @@ def simulate(
 ) -> SimResult:
     """Run ``model`` until every sample is done or ``max_steps`` is reached and return the state.
 
-    The model, the planes, ``active`` and the recording options are those of :func:`until_done`. The state is every output
-    plane of the model, the caller's own array where it bound one and a zeroed one where it left one out. With
+    The model, the arrays, ``active`` and the recording options are those of :func:`until_done`. The state is every output
+    array of the model, the caller's own array where it bound one and a zeroed one where it left one out. With
     ``record=True`` the result's ``record`` goes to :func:`hawk.reverse` and keeps the library's runner alive until the
     result is collected.
 
@@ -1163,7 +1172,7 @@ def simulate(
         report, kept = (
             _run_history(runner, max_steps, stride) if stride else (runner.run(), None)
         )
-        bound = runner.planes
+        bound = runner.arrays
         state = {name: bound[name] for name in runner.outputs if name in bound}
         located = (
             (runner.t_stop(), runner.event_status())
@@ -1178,7 +1187,7 @@ def simulate(
         runner.close()
     if clash:
         raise HawkError(
-            f"hawk.simulate: the planes {clash} are names of the result; read them from the arrays you bound"
+            f"hawk.simulate: the arrays {clash} are names of the result; read them from the arrays you bound"
         )
     return SimResult(
         state=state,

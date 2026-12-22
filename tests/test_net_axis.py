@@ -214,7 +214,7 @@ def test_an_add_whose_second_index_moves_with_the_sample_keeps_the_per_lane_comm
         r = W.at(net=lane.net, p=lane.sample) * x - y
         return hawk.sum(r * r, over="sample")
 
-    lanes, runs = _commits_to(_device_grad_text(Kernel("moving", moving.sinks, moving.planes)), "aout_bar_W")
+    lanes, runs = _commits_to(_device_grad_text(Kernel("moving", moving.sinks, moving.arrays)), "aout_bar_W")
     assert lanes and not runs
 
 

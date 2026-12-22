@@ -19,7 +19,7 @@ three spellings have no free function elsewhere in hawk yet:
   flattened two-dimensional launch domain;
 * :func:`pair_index` — the ``(i, j)``, ``i < j``, of a launch over the
   pairs of ``N`` items, one lane per pair;
-* :func:`take` — the free-function spelling of a plane's ``at()`` read.
+* :func:`take` — the free-function spelling of an array's ``at()`` read.
 
 The names match the previous code generator's ``vmath`` where it has
 one, so a re-authored body moves across with its diffs readable;
@@ -40,7 +40,7 @@ Element-wise math, on host and device alike, with numpy's names:
   ``isnan`` ``isinf`` ``isfinite``
 * special: ``erf`` ``erfc``
 * constants: ``nan`` ``inf``
-* conversions: ``int32`` ``uint32`` (to a 32-bit integer plane value) and
+* conversions: ``int32`` ``uint32`` (to a 32-bit integer array value) and
   ``floating`` (to the kernel's floating type) — the only way an integer and a
   float meet (see :data:`hawk.Int32`); ``index(x, n)`` (a float to an index
   into an extent of ``n``: truncated, then clamped to ``[0, n)``)
@@ -524,7 +524,7 @@ def split_index(minor: int) -> tuple:
     together, so a body reads ``row, entry = split_index(64)`` instead
     of writing the division and remainder by hand. The minor component
     varies between neighbouring samples; declare it as the last axis of
-    any plane read through it, so consecutive lanes touch consecutive
+    any array read through it, so consecutive lanes touch consecutive
     addresses.
 
     ``minor`` must be a compile-time positive ``int``: it is the divisor
@@ -559,7 +559,7 @@ def pair_index() -> tuple:
     ``1 .. N - 1`` and ``i`` ``0 .. j - 1``, the last the fastest, so neighbouring
     lanes read neighbouring ``i``. The map needs no ``N``: declare ``Grid["pair"]``
     and pass ``pair=N * (N - 1) // 2``. ``i`` and ``j`` are indices of the kernel's
-    sample index dtype, read items with ``plane.at(i)`` / ``plane.at(j)``.
+    sample index dtype, read items with ``table.at(i)`` / ``table.at(j)``.
 
     ``j`` is the floor of ``(1 + sqrt(8k + 1)) / 2``, taken in floating point and
     then put right with one step each way, so it is exact for every ``k`` the
@@ -582,17 +582,17 @@ def pair_index() -> tuple:
 
 def take(buf: Any, /, *positional: Any, **named: Any) -> Value:
     """Read ``buf`` at an absolute index — the free-function spelling of
-    ``at``. ``take(t, i)`` for a flat plane and ``take(t, row=r, col=c)``
-    for a named-axis one; both delegate to the plane's own
+    ``at``. ``take(t, i)`` for a flat array and ``take(t, row=r, col=c)``
+    for a named-axis one; both delegate to the array's own
     :meth:`hawk.trace.value.TableRef.at`.
 
-    The plane is positional-only on purpose: an axis may legitimately be
-    labelled ``plane`` (``Staged`` declares exactly that one), and a
+    The array is positional-only on purpose: an axis may legitimately be
+    labelled ``array`` (``Staged`` declares exactly that one), and a
     keyword parameter here would collide with it silently."""
     reader = getattr(buf, "at", None)
     if reader is None:
         raise HawkError(
-            f"take(): {buf!r} is not a readable plane — take() reads a "
+            f"take(): {buf!r} is not a readable array — take() reads a "
             "Table[...] / Staged[...] / Wide[W] parameter, which is the only "
             "declaration the at(expr) form applies to"
         )

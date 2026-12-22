@@ -117,12 +117,12 @@ def test_wrt_selects_inputs_refuses_the_unknown_and_leaves_an_integer_plane_out(
     record = graph.record
     assert sorted(hawk.reverse(record, {"z": np.ones(N)}, wrt="x")) == ["x"]
     assert sorted(hawk.reverse(record, {"z": np.ones(N)}, wrt=["w", "x"])) == ["w", "x"]
-    with pytest.raises(HawkError, match=r"wrt 'nope' is not a plane of the graph and is bound by no launch as a value; its planes are \['w', 'x', 'y', 'z'\]"):
+    with pytest.raises(HawkError, match=r"wrt 'nope' is not an array of the graph and is bound by no launch as a value; its arrays are \['w', 'x', 'y', 'z'\]"):
         hawk.reverse(record, {"z": np.ones(N)}, wrt="nope")
     at_y = hawk.reverse(record, {"z": np.ones(N)}, wrt="y")    # written before anything reads it: the cotangent at its write
     assert sorted(at_y) == ["y"]
     np.testing.assert_allclose(at_y["y"], 2.0 * W * X, rtol=RTOL)
-    with pytest.raises(HawkError, match="cotangent 'nope' is not a plane"):
+    with pytest.raises(HawkError, match="cotangent 'nope' is not an array"):
         hawk.reverse(record, {"nope": np.ones(N)})
     with pytest.raises(HawkError, match="has shape"):
         hawk.reverse(record, {"z": np.ones(N + 1)})

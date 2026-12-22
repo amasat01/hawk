@@ -492,7 +492,7 @@ def test_compiled_trajectory_under_an_active_set_map(bundles):
     dt = 0.05
     loaded = hawk.load(bundles["map"].directory, "trajectory")
     x, v, k = x0.copy(), v0.copy(), np.zeros(N)
-    live = hawk.ActiveSet(terminated).planes(loaded)
+    live = hawk.ActiveSet(terminated).arrays(loaded)
     assert int(live["active_count"][0]) == N - int(terminated.sum())
     hawk.plan(loaded).bind(
         omega=omega, nstop=nstop, dt=dt, terminated=terminated, x=x, v=v, k=k, **live).launch()

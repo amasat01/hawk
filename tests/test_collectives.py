@@ -578,7 +578,7 @@ def test_a_copy_over_device_memory_equals_the_source():
 
 @pytest.mark.parametrize(
     ("word", "way"),
-    [("policy", r'contract=.*"fixed" for the old "ordered"'), ("comp", r"no companion plane.*contract=")],
+    [("policy", r'contract=.*"fixed" for the old "ordered"'), ("comp", r"no companion array.*contract=")],
 )
 def test_a_reduce_keyword_of_an_earlier_release_is_refused_by_name_with_its_replacement(word, way):
     plane = hawk.asarray(np.arange(6.0))

@@ -106,7 +106,7 @@ def _run(bundle, target, live_groups):
         memory, structure = cupy.asarray, hawk.DeviceKernel
     loaded = hawk.load(bundle.directory, "_step")
     x = memory(np.linspace(0.0, 3.0, N))
-    live = {name: memory(plane) for name, plane in hawk.ActiveSet(dead).planes(loaded).items()}
+    live = {name: memory(plane) for name, plane in hawk.ActiveSet(dead).arrays(loaded).items()}
     hawk.plan(loaded, structure).bind(omega=memory(omega), dt=DT, terminated=memory(dead), x=x, **live).launch()
     hawk.synchronize()
     return hawk.to_numpy(x).copy()

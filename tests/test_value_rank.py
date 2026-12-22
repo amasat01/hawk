@@ -230,7 +230,7 @@ def test_an_array_of_the_wrong_value_shape_is_refused_naming_the_plane(
 ):
     wrong = np.ones((30, 4))
     with pytest.raises(
-        HawkError, match=r"plane 'a' is declared 24 component\(s\) wide"
+        HawkError, match=r"array 'a' is declared 24 component\(s\) wide"
     ):
         _a_plane_run(tmp_path, cache_dir, wrong, np.zeros((24, 4)))
 

@@ -28,7 +28,7 @@ def test_a_subclass_of_the_kernel_class_deploys_and_runs_as_a_kernel(private_cac
     class Labelled(type(read_at)):
         """A kernel class of another package: nothing but its type differs."""
 
-    mine = Labelled("read_labelled", read_at.sinks, read_at.planes, kind=read_at.kind)
+    mine = Labelled("read_labelled", read_at.sinks, read_at.arrays, kind=read_at.kind)
     table = np.random.default_rng(13).random(LENGTH)
     where = np.arange(LENGTH, dtype=np.int32)[::-1].copy()
     y = np.zeros(LENGTH)

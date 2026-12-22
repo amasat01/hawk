@@ -263,7 +263,7 @@ def _build(kernel, patterns: dict):
                     "needs the exact sample shape"
                 )
             leaves.setdefault(name, []).append(n)
-    planes, mapping = dict(step.planes), {}
+    planes, mapping = dict(step.arrays), {}
     # the lane indices and table reads below are made from nothing, in the kernel's own context
     with trace_context(context):
         for name, found in leaves.items():
@@ -402,7 +402,7 @@ def classify(kernel, given: dict, where: str, extent=None) -> tuple:
         for n, r in roles.items()
         if r in READ_ROLES + EXACT_ROLES
     }
-    named = {n for n in given if getattr(source.planes.get(n), "axes", ())}
+    named = {n for n in given if getattr(source.arrays.get(n), "axes", ())}
     if extent is None:
         shaped = [
             (shape_of(given[n]), heads[n])

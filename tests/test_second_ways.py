@@ -110,13 +110,29 @@ def test_an_approved_pair_of_paths_is_one_object(thing):
         (lambda: importlib.import_module("hawk.backends").reset_store, "hawk.artifact.reset"),
         (lambda: importlib.import_module("hawk.graph_builder").make_builder, "@hawk.Graph.builder"),
         (lambda: importlib.import_module("hawk.plans").Plan(None, hawk.HostTeam, None, None).run, "plan(...)"),
+        (lambda: object.__new__(importlib.import_module("hawk.runtime").BoundPlan).planes, "BoundPlan.arrays"),
+        (lambda: hawk.reorder(planes=[], order=[]), "hawk.reorder(arrays, order)"),
+        (lambda: object.__new__(hawk.Kernel).planes, "Kernel.arrays"),
+        (lambda: hawk.Kernel("k", (), planes={}), "Kernel(name, sinks, arrays)"),
+        (lambda: importlib.import_module("hawk.geometry").PLANES, "hawk.geometry.ARRAYS"),
+        (lambda: importlib.import_module("hawk.graph").Edge(0, 1, None, "ORDER").plane, "Edge.array"),
+        (lambda: importlib.import_module("hawk.trace.decl").correction_name(plane="x"), "correction_name(array)"),
     ],
     ids=["hawk.empty", "hawk.BufferRequirementError", "hawk.artifact.build_bundle", "hawk.artifact.build", "hawk.artifact.build_one", "hawk.backends.reset_store",
-         "hawk.graph_builder.make_builder", "plan.run"],
+         "hawk.graph_builder.make_builder", "plan.run", "BoundPlan.planes", "hawk.reorder planes=",
+         "Kernel.planes", "Kernel planes=", "hawk.geometry.PLANES", "Edge.plane", "correction_name plane="],
 )
 def test_a_removed_second_way_is_refused_naming_the_one_remaining_spelling(spelling, remaining):
     with pytest.raises(HawkError, match=re.escape(remaining)):
         spelling()
+
+
+def test_a_staged_read_by_the_old_axis_label_is_refused_naming_the_array_label():
+    with pytest.raises(HawkError, match=re.escape("feat.at(array=p, sample=s)")):
+
+        @hawk.kernel
+        def staged(feat: hawk.Staged[hawk.Vector[4], 8], s: hawk.Index, y: hawk.Mutable[hawk.Scalar]):
+            y = feat.at(plane=1, sample=s)
 
 
 def test_a_recorded_build_takes_record_true_and_its_window_and_refuses_a_window_given_as_record():

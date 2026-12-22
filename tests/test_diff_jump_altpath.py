@@ -374,7 +374,7 @@ def test_a_switch_that_only_reaches_the_outputs_affinely_keeps_its_source(tmp_pa
 
     got = {}
     for k in [getattr(t, n) for n in sorted({n.split("/")[0] for n in PINNED}) if n != "step"] + [step]:
-        wrt = ("t",) if "t" in k.planes else None
+        wrt = ("t",) if "t" in k.arrays else None
         for tag, derive in (("jvp", jvp), ("vjp", vjp)):
             # the unit text as a consumer compiles it alone: with its self-check block (a build's unit text has none: the set carries it)
             text = emit_source(Kernel("g", derive(k, wrt=wrt)), targets=("host",)).sources["host"].text
@@ -388,7 +388,7 @@ def test_a_switch_that_only_reaches_the_outputs_affinely_keeps_its_rule():
     for k in (t.k_lt, t.k_le, t.k_gt, t.k_ge, t.k_and, t.k_or, t.k_nested, t.k_vec,
               t.k_three, t.k_param, t.k_loop_carried, t.k_loop_sum, t.k_loop_param):
         for derive in (jvp, vjp):
-            wrt = ("t",) if "t" in k.planes else None
+            wrt = ("t",) if "t" in k.arrays else None
             side = derive(k, wrt=wrt).jump
             assert side["rule"] != "altpath_v1" and "engaged" not in side, k.name
     assert jvp(t.k_spline, wrt=("g",)).jump["rule"] == "altpath_v1"

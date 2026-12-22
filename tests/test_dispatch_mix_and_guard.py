@@ -271,7 +271,7 @@ def test_auto_segmented_runs_unfused(tmp_path, cache_dir):
         options={"host.profile": "native"},
     )
     ref_bundle = hawk.build(
-        [ref.__class__("walker_ref", ref.sinks, ref.planes, kind=ref.kind)],
+        [ref.__class__("walker_ref", ref.sinks, ref.arrays, kind=ref.kind)],
         tmp_path / "ref",
         targets=("host",),
         cache_dir=cache_dir,

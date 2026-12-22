@@ -206,7 +206,7 @@ def test_an_entry_outside_the_extent_is_refused_with_the_count_and_moves_nothing
 
 
 def test_no_planes_are_refused_by_name():
-    with pytest.raises(HawkError, match="planes is empty"):
+    with pytest.raises(HawkError, match="arrays is empty"):
         hawk.reorder([], np.arange(4, dtype=np.int32))
 
 

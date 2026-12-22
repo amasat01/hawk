@@ -12,12 +12,12 @@ post-hoc edit of generated text. This module lands two seams:
 
 * **Sink contract** — how an accumulate sink commits. Built: ``plain``,
   ``atomic`` and ``compensated`` (Neumaier, correction committed to a
-  companion plane the declaration names). A scattered accumulate commits
+  companion array the declaration names). A scattered accumulate commits
   through the target's atomic add under ``plain``/``atomic`` alike — a
   scattered read-modify-write has no correct
   use under any parallel launch; ``atomic`` just names that commit
   explicitly. An own-column write is a store under ``plain``/``atomic``,
-  but an accumulate into the plane's prior value under ``compensated``
+  but an accumulate into the array's prior value under ``compensated``
   (see :func:`compensated` for the host-side zeroing contract). ``emulated``
   is a named, unbuilt slot that refuses with its own message.
 * **Guard policy** — which mask gates the sample, and whether one is
@@ -130,9 +130,9 @@ def compensated(into: str) -> SinkContract:
     """A Neumaier-compensated accumulate whose correction lands in ``into``.
     The total is always ``target + into``, but what's committed depends
     on the kernel's output: a scattered write commits through the
-    target's atomic add, with ``into`` a zeroed ``plane_out`` plane the kernel
+    target's atomic add, with ``into`` a zeroed ``plane_out`` array the kernel
     declares beside it. An own-column write stops being a store and
-    becomes an accumulate into the plane's prior value — each launch adds
+    becomes an accumulate into the array's prior value — each launch adds
     one more term on top of whatever it already held. The host must zero
     both the target and ``into`` before the first launch, or a leftover
     value silently adds onto this run's answer. ``into`` is a ``Mutable``
@@ -140,7 +140,7 @@ def compensated(into: str) -> SinkContract:
     if not into:
         raise HawkError(
             "compensated(): a compensated commit needs the NAME of the companion "
-            "accum plane its correction term is committed to; declare it beside "
+            "accum array its correction term is committed to; declare it beside "
             "the target"
         )
     return SinkContract("compensated", into)
@@ -237,7 +237,7 @@ class IndexSet:
     ``map[t]`` of the kernel's own space (a flat grid, a ``Grid`` or a pair
     grid), and ``hawk.sample_position()`` reads ``t``.
 
-    The build binds two ``lookup`` planes, ``active_map`` (ascending or not,
+    The build binds two ``lookup`` arrays, ``active_map`` (ascending or not,
     in range, each sample at most once) and ``active_count`` (``uint32``), the
     names :class:`hawk.ActiveSet` already fills. Unlike
     ``Guard(active_set=True)`` it needs no mask, and a kernel may commit keyed
@@ -250,8 +250,8 @@ class IndexSet:
     ``32`` and ``64`` force it. Only the 64-bit unit's key differs.
 
     ``IndexSet(prefix=True)`` is the run-time sample count: launch lane ``t < count`` runs sample
-    ``t``, no map is read, and the build binds the one-element ``uint32`` plane ``active_count``
-    alone, so a captured graph stays valid when only that plane changes. One build bound at ``n``
+    ``t``, no map is read, and the build binds the one-element ``uint32`` array ``active_count``
+    alone, so a captured graph stays valid when only that array changes. One build bound at ``n``
     samples runs any count ``m <= n``; a count above ``n`` is refused at bind. Samples ``>= count`` are
     not touched: their outputs keep the values they held. A ``sample_sum`` (and ``hawk.sum`` of a
     value) and a keyed sum add the live samples only.
@@ -338,7 +338,7 @@ class Output:
     ``broadcast`` names the outputs the kind keeps per sample: a kernel that
     writes a whole reduction over the samples into one (``value = hawk.sum(x)``,
     or ``return hawk.sum(x)`` into the returned slot) gets the total in every
-    sample, as a plane the caller binds, where a standalone kernel stores it as
+    sample, as an array the caller binds, where a standalone kernel stores it as
     a cell. A name that is no ``Mutable`` parameter of the kernel is refused
     at trace by name, and so is a reduction kept per key (``over=``)::
 

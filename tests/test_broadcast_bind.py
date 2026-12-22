@@ -112,7 +112,7 @@ def _routed(kernel, **given):
 def test_scalar_binds_as_uniform(run_cache):
     for given in (0.5, np.float64(0.5)):
         run, planes = _routed(affine, x=given, a=A)
-        assert run.planes["x"].form == "uniform"
+        assert run.arrays["x"].form == "uniform"
         assert isinstance(planes["x"], float) and planes["x"] == 0.5
     np.testing.assert_array_equal(affine(0.5, a=A), np.full(LANE, 2.0))
 
@@ -122,7 +122,7 @@ def test_a_zero_dimensional_array_binds_as_a_one_cell_table_in_its_own_memory(
 ):
     cell = np.array(0.5)
     run, planes = _routed(affine, x=cell, a=A)
-    assert run.planes["x"].form == "table" and run.planes["x"].axes == ()
+    assert run.arrays["x"].form == "table" and run.arrays["x"].axes == ()
     assert planes["x"].shape == (1,) and np.shares_memory(planes["x"], cell)
     np.testing.assert_array_equal(affine(cell, a=A), np.full(LANE, 2.0))
 
@@ -161,10 +161,10 @@ def test_size1_middle_axis_broadcasts(run_cache, rng):
     np.testing.assert_array_equal(affine(x, a=A), 2.0 * _full(x) + 1.0)
     run, _planes = _routed(affine, x=x, a=A)
     assert (
-        run.planes["x"].form == "table" and run.planes["x"].axes == ()
+        run.arrays["x"].form == "table" and run.arrays["x"].axes == ()
     )  # the runtime axis is kept
     named, _planes = _routed(affine, x=rng.random((1, NB, NC)), a=A)
-    assert [d[0] for d in named.planes["x"].axes] == ["b", "c"]
+    assert [d[0] for d in named.arrays["x"].axes] == ["b", "c"]
 
 
 # 3. fewer axes align to the right
@@ -184,7 +184,7 @@ def test_column_view_keeps_runtime_axis(run_cache, rng):
     x = col[:, None, None]
     np.testing.assert_array_equal(affine(x, a=A), 2.0 * _full(x) + 1.0)
     run, _planes = _routed(affine, x=x, a=A)
-    assert run.planes["x"].form == "table" and run.planes["x"].axes == ()
+    assert run.arrays["x"].form == "table" and run.arrays["x"].axes == ()
 
 
 # 5. every axis of size 1 is a one-cell table, a number a uniform
@@ -194,7 +194,7 @@ def test_all_size1_is_a_one_cell_table(run_cache):
     x = np.array([[[0.25]]])
     run, planes = _routed(affine, x=x, a=A)
     assert (
-        run.planes["x"].form == "table"
+        run.arrays["x"].form == "table"
         and planes["x"].shape == (1,)
         and np.shares_memory(planes["x"], x)
     )
@@ -614,7 +614,7 @@ def test_the_exact_shapes_come_back_unchanged(run_cache, rng):
 def test_a_broadcast_input_returns_its_twin_and_the_compacted_planes(run_cache, rng):
     x = rng.random((A, 1, NC))
     run, planes = _routed(affine, x=x, a=A)
-    assert run is not affine and run.planes["x"].form == "table"
+    assert run is not affine and run.arrays["x"].form == "table"
     assert planes["a"] == A
     assert np.shares_memory(planes["x"], x)
 

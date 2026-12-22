@@ -5,7 +5,7 @@
 libraries stated.
 
 Every member is read from the objects the build holds; nothing is guessed from a record and nothing is retried. The members the
-library defaults (a group of one, no planes, settings at their defaults) are left out, as the library's own writer leaves them
+library defaults (a group of one, no arrays, settings at their defaults) are left out, as the library's own writer leaves them
 out. The machine answers travel as given. :func:`sinks_of` lists the nodes a request names; their
 positions in the dump come from :func:`hawk._ir.dump_numbers`."""
 
@@ -96,7 +96,7 @@ def _stated(body, declared: list) -> list:
     for name, (role, ttype) in bound.items():
         if ttype.tag == "index":
             held.setdefault(name, _slot(_ir.Slot(role, name, ttype)))
-    planes = getattr(body, "planes", None) or {}
+    planes = getattr(body, "arrays", None) or {}
     for name, plane in planes.items():
         if isinstance(plane, Plane) and (facts := _plane_facts(plane)):
             held.setdefault(name, _slot(_ir.Slot(role_of(plane), name, plane.ttype)))
@@ -151,7 +151,7 @@ def _own_planes(walk, claims: dict) -> list:
 def _corrections(body) -> list:
     """The slots of the correction planes a body declares, each stating the plane it corrects."""
     found = correction_slots(
-        getattr(body, "planes", None) or {},
+        getattr(body, "arrays", None) or {},
         getattr(body, "companions", None) or {},
         body.sinks,
     )
@@ -162,7 +162,7 @@ def _whole_sinks(body) -> list:
     """The slots of the sink planes a body binds with fewer dimensions than the kernel declares: the walk binds the payload and
     the named axes apart, and the slot states the plane's whole type (the payload shape, then the extent of every axis, in
     order) with no ``axes`` member, so the description splits payload from axes by the declared rank."""
-    planes = getattr(body, "planes", None) or {}
+    planes = getattr(body, "arrays", None) or {}
     found = []
     for role, name in _ir.arg_spec(body.walk):
         plane = planes.get(name)
@@ -191,7 +191,7 @@ def _member(body, name: str, position: dict) -> dict:
     """A body of the request: the nodes it writes and how its walk is taken. A kernel declares its terminated planes and the
     branch-mix plane of each ``auto`` dispatch and the correction plane of each compensated add (the library derives the
     companion plane of a compensated sum over samples from the walk); a body with no planes of its own declares the slots its walk binds."""
-    planes = getattr(body, "planes", None)
+    planes = getattr(body, "arrays", None)
     if planes is not None:
         declared = [_slot(slot) for slot in _declared(planes)]
         declared += _whole_sinks(body)
@@ -361,7 +361,7 @@ def _part(kernel, *, settings, position: dict) -> dict:
         out["one_step"] = _member(one, one.name, position)
     if getattr(kernel, "group", 1) != 1:
         out["group"] = kernel.group
-    planes = getattr(kernel, "planes", None) or {}
+    planes = getattr(kernel, "arrays", None) or {}
     if planes:
         out["planes"] = list(planes)
     out |= _refine(kernel)
@@ -400,8 +400,8 @@ def _part(kernel, *, settings, position: dict) -> dict:
 
 
 def relations(kernel, names: set) -> list:
-    """The rows of the request's ``relations``: every plane of ``names`` that is derived from another plane, with that plane's name
-    (``of``: the primal of a cotangent is not bound by its reverse kernel) and how it is derived. A gradient accumulated at a lookup plane's indices is read as an adjoint of it."""
+    """The rows of the request's ``relations``: every array of ``names`` that is derived from another array, with that array's name
+    (``of``: the primal of a cotangent is not bound by its reverse kernel) and how it is derived. A gradient accumulated at a lookup array's indices is read as an adjoint of it."""
     walk = kernel.walk
     reads = {name for role, name in _ir.arg_spec(walk) if role in ("lookup", "wide_in")}
     writes = {name for role, name in _ir.arg_spec(walk) if role == "plane_out"}
@@ -473,7 +473,7 @@ def request(
     }
     out |= _part(kernel, settings=settings, position=position)
     bound = {plane for _role, plane in _ir.arg_spec(kernel.walk)} | set(
-        getattr(kernel, "planes", None) or ()
+        getattr(kernel, "arrays", None) or ()
     )
     if rows := relations(kernel, bound):
         out["relations"] = rows

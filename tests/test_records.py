@@ -62,9 +62,9 @@ def _oracle(d):
 
 def test_a_record_parameter_expands_to_one_plane_per_field_named_after_the_parameter():
     kernel = _over_a_record()
-    assert list(kernel.planes) == ["p_pos", "p_mass", "v", "y"]
+    assert list(kernel.arrays) == ["p_pos", "p_mass", "v", "y"]
     assert {
-        name: plane.group for name, plane in kernel.planes.items() if plane.group
+        name: plane.group for name, plane in kernel.arrays.items() if plane.group
     } == {
         "p_pos": ("p", "pos", "record"),
         "p_mass": ("p", "mass", "record"),

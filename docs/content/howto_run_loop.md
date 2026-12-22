@@ -44,11 +44,11 @@ A runner with `ActiveSet(every=..., reorder=...)` moves the samples while it run
 
 ## A map you made yourself
 
-To run chosen samples for a fixed number of launches, with no finish, bind the two planes of an active-set kernel yourself: `active_map` (the ids, each listed once) and `active_count` (a one-element `uint32`), or let `ActiveSet(mask=...).planes(plan)` make them from a mask. Both bind through `plan.bind`:
+To run chosen samples for a fixed number of launches, with no finish, bind the two planes of an active-set kernel yourself: `active_map` (the ids, each listed once) and `active_count` (a one-element `uint32`), or let `ActiveSet(mask=...).arrays(plan)` make them from a mask. Both bind through `plan.bind`:
 
 ```python
 plan = hawk.deploy(step)
-bound = plan.bind(x=x, **hawk.ActiveSet(mask=done).planes(plan))
+bound = plan.bind(x=x, **hawk.ActiveSet(mask=done).arrays(plan))
 for _ in range(n):
     bound.launch()
 ```

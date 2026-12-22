@@ -47,7 +47,7 @@ def warn_promoted(name, have, want, *, stacklevel=1) -> None:
     """Warn that float plane ``name`` of dtype ``have`` is cast up to the call's
     ``want`` (dtype names), a copy on every call."""
     warnings.warn(
-        f"plane {name!r} is {have}; promoted to {want} (a copy each call): pass "
+        f"array {name!r} is {have}; promoted to {want} (a copy each call): pass "
         f"{want}, or deploy in {have} with hawk.deploy(kernel, precision={have!r})",
         LayoutWarning,
         stacklevel=stacklevel + 1,
@@ -57,7 +57,7 @@ def warn_promoted(name, have, want, *, stacklevel=1) -> None:
 def warn_noncontiguous(name, *, stacklevel=1) -> None:
     """Warn that input ``name`` is not contiguous and is copied, on every call."""
     warnings.warn(
-        f"plane {name!r} is not contiguous; copied (a copy each call): pass a "
+        f"array {name!r} is not contiguous; copied (a copy each call): pass a "
         "contiguous array",
         LayoutWarning,
         stacklevel=stacklevel + 1,
@@ -147,7 +147,7 @@ class CallLayout:
             name, shape = witness
             warnings.warn(
                 f"{self.who}: {kernel!r}: {name!r} has shape {shape}, sample-major: "
-                "planes are copied into the component-major layout and results copied "
+                "arrays are copied into the component-major layout and results copied "
                 'back; pass component-major arrays (layout="component") to bind them '
                 "without a copy (warned once for this function)",
                 LayoutWarning,

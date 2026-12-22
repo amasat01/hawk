@@ -42,7 +42,7 @@ def _element(plane: str, dtype: str, dims: str) -> decl.PayloadType:
     """The payload type of a plane line: the element type and its shape (``-``, ``3`` or ``3x3``)."""
     if dtype not in _ELEMENTS:
         raise HawkError(
-            f"raise_kernel: the plane {plane!r} has the type {dtype!r}; the types hawk takes are {sorted(_ELEMENTS)}"
+            f"raise_kernel: the array {plane!r} has the type {dtype!r}; the types hawk takes are {sorted(_ELEMENTS)}"
         )
     shape = () if dims == "-" else tuple(int(extent) for extent in dims.split("x"))
     return decl.PayloadType(shape, _ELEMENTS[dtype])
@@ -64,14 +64,14 @@ def _declaration(line: str):
         return fields[1], decl.Terminated
     if len(fields) not in (3, 5) or fields[0] not in _ROLES:
         raise HawkError(
-            f"raise_kernel: the plane report line {line!r} is not one hawk reads; "
-            f"the roles hawk takes are {', '.join(_ROLES)}, as `role plane type` or `role plane type shape extent`"
+            f"raise_kernel: the report line {line!r} is not one hawk reads; "
+            f"the roles hawk takes are {', '.join(_ROLES)}, as `role name type` or `role name type shape extent`"
         )
     role, plane, dtype, *view = fields
     dims, extent = view or ("-", "-")
     if extent != ("dyn" if role == "lookup" else "-"):
         raise HawkError(
-            f"raise_kernel: the plane {plane!r} states the extent {extent!r}, wrong for the role {role!r}"
+            f"raise_kernel: the array {plane!r} states the extent {extent!r}, wrong for the role {role!r}"
         )
     payload = _element(plane, dtype, dims)
     if role == "uniform" and payload.shape:
@@ -84,7 +84,7 @@ def _declaration(line: str):
         return plane, decl.Mutable[payload]
     if corrects and role != "plane_out":
         raise HawkError(
-            f"raise_kernel: the plane {plane!r} is a {role}, which holds no correction of {corrects!r}"
+            f"raise_kernel: the array {plane!r} is a {role}, which holds no correction of {corrects!r}"
         )
     if role == "plane_out":
         return plane, replace(decl.WideOut[payload], companion_of=corrects)
@@ -96,7 +96,7 @@ def _axis(line: str) -> str | slice:
     fields = line.split()
     if len(fields) != 3 or not (fields[2] == "dyn" or fields[2].isdigit()):
         raise HawkError(
-            f"raise_kernel: the plane report line {line!r} is not an axis line, `axis label extent` with the extent "
+            f"raise_kernel: the report line {line!r} is not an axis line, `axis label extent` with the extent "
             "`dyn` or a number"
         )
     return fields[1] if fields[2] == "dyn" else slice(fields[1], int(fields[2]))
@@ -115,7 +115,7 @@ def _planes(report: str) -> dict:
         return planes
     if "lane" in planes:
         raise HawkError(
-            "raise_kernel: a kernel with launch axes cannot also have a plane named 'lane'"
+            "raise_kernel: a kernel with launch axes cannot also have an array named 'lane'"
         )
     return {"lane": decl.Grid[axes], **planes}
 
@@ -195,7 +195,7 @@ def write_kernel(
         raise HawkError(f"write_kernel: {named!r} is not a C++ identifier; pass name=")
     backend = backends.host() if target is None else backends.serving(target)
     found = correction_slots(
-        getattr(kernel, "planes", None) or {}, kernel.companions, sinks
+        getattr(kernel, "arrays", None) or {}, kernel.companions, sinks
     )
     corrections = [(slot.name, slot.companion_of) for slot, _ in found]
     return backend.author(sinks, named, corrections)

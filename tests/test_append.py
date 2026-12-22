@@ -205,7 +205,7 @@ def test_the_count_is_found_by_the_relation_the_unit_states_not_by_the_name_of_a
     assert loaded.sidecar["counts"] == {count_plane: "tail"}
     run = hawk.plan(loaded).bind(x=_inputs(), tail=np.full(CAPACITY, np.nan))
     run.launch()
-    assert run.count("tail") == int(run.planes[count_plane][0]) > 0
+    assert run.count("tail") == int(run.arrays[count_plane][0]) > 0
     with pytest.raises(HawkError, match=r"'x' is not a list that hawk.append fills"):
         run.count("x")
 
@@ -246,7 +246,7 @@ def test_the_device_stores_the_true_set_and_counts_it(bundle):
 
 def test_a_list_declared_without_an_axis_is_refused_by_name():
     with pytest.raises(
-        HawkError, match=r"'out' is a list, a plane declared with one axis"
+        HawkError, match=r"'out' is a list, a Mutable declared with one axis"
     ):
 
         @kernel

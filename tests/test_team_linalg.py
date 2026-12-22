@@ -901,7 +901,7 @@ def test_the_host_runtime_refuses_a_plane_name_the_kernel_does_not_declare(cache
     j, _ = _rows(p)
     loaded = hawk.load(bundle.directory, kernel.name, sidecar_of(bundle, kernel.name))
     outs = {name: np.zeros((p, p, KEYS)), **({"x": np.zeros(KEYS * ROWS)} if split else {})}
-    with pytest.raises(HawkError, match=r"\['grams'\] are not planes it declares"):
+    with pytest.raises(HawkError, match=r"\['grams'\] are not arrays it declares"):
         hawk.run(loaded, j=np.ascontiguousarray(j.T), grams=np.zeros((p, p, KEYS)), **outs)
     hawk.run(loaded, j=np.ascontiguousarray(j.T), **outs)                     # the declared names run
 

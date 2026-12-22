@@ -1270,7 +1270,7 @@ def test_a_jax_input_is_bound_in_place_and_not_copied(tmp_path):
         seen = _place.read(bound._door, plane, _place.HOST)
         assert seen.__array_interface__["data"][0] == v.unsafe_buffer_pointer()
         bound.launch()
-        np.testing.assert_array_equal(bound.planes["a"], np.asarray(v) * 3.0)
+        np.testing.assert_array_equal(bound.arrays["a"], np.asarray(v) * 3.0)
         bound.close()
 
 

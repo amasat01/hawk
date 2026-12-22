@@ -437,14 +437,14 @@ def test_the_plane_report_is_read_in_every_form_the_library_states_it():
 @pytest.mark.parametrize(
     ("line", "sentence"),
     [
-        ("axis row", "the plane report line 'axis row' is not an axis line"),
+        ("axis row", "the report line 'axis row' is not an axis line"),
         (
             "terminated t i32",
-            "the plane report line 'terminated t i32' is not one hawk reads",
+            "the report line 'terminated t i32' is not one hawk reads",
         ),
         (
             "wide_in bins f64 - -",
-            "the plane report line 'wide_in bins f64 - -' is not one hawk reads",
+            "the report line 'wide_in bins f64 - -' is not one hawk reads",
         ),
         ("lookup t f64 - -", "states the extent '-', wrong for the role 'lookup'"),
         ("plane_in a f32 - -", "has the type 'f32'"),

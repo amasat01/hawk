@@ -5,7 +5,7 @@
 
 ``e.record()`` marks the stream in scope, ``e.wait()`` makes the stream in scope wait for the mark, and
 ``stop.elapsed_ms(since=start)`` is the time between two recorded marks. An event is a mark of the eager level: inside a graph
-builder or block order is ``wait(planes)`` and time is taken around the replay. The library makes and answers every event; hawk
+builder or block order is ``wait(arrays)`` and time is taken around the replay. The library makes and answers every event; hawk
 holds the opaque handle and the runtime it was made on.
 """
 
@@ -24,7 +24,7 @@ def _refuse_in_recording(what: str) -> None:
     """Refuse ``what`` by name while a graph builder or block is recording."""
     if graph_builder.current() is not None:
         raise HawkError(
-            f"hawk.Event.{what}: an event cannot be used inside a recording; there the order is wait(planes) and the time is "
+            f"hawk.Event.{what}: an event cannot be used inside a recording; there the order is wait(arrays) and the time is "
             "taken around the replay"
         )
 

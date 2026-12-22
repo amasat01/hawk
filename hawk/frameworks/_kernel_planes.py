@@ -201,8 +201,8 @@ class Signature:
         if bad:
             raise ValueError(
                 f"{who}: kernel {self.name!r} declares {', '.join(bad)}; a framework "
-                "bridge serves per-sample kernels (Scalar/Vector/Matrix planes, Param "
-                "promoted to a plane, Terminated, Mutable outputs, reductions over "
+                "bridge serves per-sample kernels (Scalar/Vector/Matrix arrays, Param "
+                "promoted to an array, Terminated, Mutable outputs, reductions over "
                 "samples); promote a Param with hawk.frameworks._kernel_planes.promote, "
                 "and a scatter the bridge cannot finish is refused"
             )
@@ -265,20 +265,20 @@ def call_mode(who, dtypes, *, promote=False) -> str:
         found = str(dt).rsplit(".", 1)[-1]
         if found not in FLOAT_MODES:
             raise FloatModeError(
-                f"{who}: plane {name!r} is {found}, which is not supported; a kernel "
-                "runs float32 or float64 planes"
+                f"{who}: array {name!r} is {found}, which is not supported; a kernel "
+                "runs float32 or float64 arrays"
             )
         if mode is None:
             mode = found
         elif found != mode:
             if not promote:
                 raise FloatModeError(
-                    f"{who}: mixed floating dtypes in one call (plane {name!r} is "
-                    f"{found}, the first plane is {mode}); pass every plane in one "
+                    f"{who}: mixed floating dtypes in one call (array {name!r} is "
+                    f"{found}, the first array is {mode}); pass every array in one "
                     "float dtype (a call runs the float32 build or the float64 one, "
                     "never a mix)"
                 )
             mode = "float64"
     if mode is None:
-        raise FloatModeError(f"{who}: no floating plane bound")
+        raise FloatModeError(f"{who}: no floating array bound")
     return mode

@@ -51,9 +51,9 @@ def _env(i, w, values=VALUES):
 
 
 def test_the_planes_the_rows_expand_to_carry_their_relation():
-    assert list(row_sum.planes)[:2] == ["r_offsets", "r_values"]
+    assert list(row_sum.arrays)[:2] == ["r_offsets", "r_values"]
     assert {
-        name: plane.group for name, plane in row_sum.planes.items() if plane.group
+        name: plane.group for name, plane in row_sum.arrays.items() if plane.group
     } == {
         "r_offsets": ("r", "offsets", "rows"),
         "r_values": ("r", "values", "rows"),

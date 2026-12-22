@@ -73,6 +73,14 @@ def test_the_kernel_door_of_hawk_is_still_the_decorator_and_the_trace_submodule_
     )
 
 
+def _a_staged_read_by_plane():
+    @kernel
+    def staged(feat: hawk.Staged[Vector[4], 8], s: Index, y: Mutable[Scalar]):
+        y = feat.at(plane=1, sample=s)
+
+    return staged
+
+
 def _a_kernel():
     @kernel
     def k(x: Scalar, y: Mutable[Scalar]):
@@ -134,6 +142,17 @@ TRIGGERS = {
     ),
     "Kernel.lane_space": (lambda: _a_kernel().lane_space, {}),
     "Plan.run": (lambda: importlib.import_module("hawk.plans").Plan(None, hawk.HostTeam, None, None).run, {}),
+    "planes attribute": (
+        lambda: object.__new__(importlib.import_module("hawk.runtime").BoundPlan).planes,
+        {"owner": "BoundPlan"},
+    ),
+    "reorder planes=": (lambda: hawk.reorder(planes=[], order=[]), {}),
+    "Kernel.planes": (lambda: _a_kernel().planes, {}),
+    "Kernel planes=": (lambda: hawk.Kernel("again", _a_kernel().sinks, planes={}), {}),
+    "geometry.PLANES": (lambda: importlib.import_module("hawk.geometry").PLANES, {}),
+    "Edge.plane": (lambda: importlib.import_module("hawk.graph").Edge(0, 1, None, "ORDER").plane, {}),
+    "Staged plane axis": (lambda: _a_staged_read_by_plane(), {}),
+    "correction_name plane=": (lambda: importlib.import_module("hawk.trace.decl").correction_name(plane="acc"), {}),
     "Artifact.entries": (
         lambda: (
             importlib.import_module("hawk.artifact")
@@ -258,7 +277,7 @@ PINNED_MOVED = {
     "mode 'enabled'": "switch a launch between replays with Graph.set_member_enabled, or route with mode='conditional'",
     "mode 'rebuild'": "route with mode='conditional'; a changed routing never needs a new recording",
     "reduce policy=": 'choose how a sum is added with contract=: "compensated" for the old "compensated" and "auto", "fixed" for the old "ordered"',
-    "reduce comp=": 'there is no companion plane; contract="compensated" (the default) keeps the partial error inside the reduction',
+    "reduce comp=": 'there is no companion array; contract="compensated" (the default) keeps the partial error inside the reduction',
     "reverse returns=": "gradients are NumPy arrays on the host: convert one with hawk.to_numpy(gradient)",
     "reverse policy=": 'choose how the sums over samples of a gradient are added with contract=: "compensated" for the old '
     '"compensated" and "auto"; the library adds them in one compensated order, so the old "ordered" has none',

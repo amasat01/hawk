@@ -19,16 +19,16 @@ of a table; a kernel that reduces over samples itself, or has a ``jump=`` plan, 
 launch per entry with ``lax.map``).
 
 Conventions, off the kernel's own declaration (as for every bridge): inputs are its
-planes, ``Param`` cells and ``Terminated`` mask in declared order; outputs are its
-``Mutable`` planes, its sums over samples (the finished cell, one value per column) and
+arrays, ``Param`` cells and ``Terminated`` mask in declared order; outputs are its
+``Mutable`` arrays, its sums over samples (the finished cell, one value per column) and
 the updated mask last when the kernel's body finishes it (pass it with
-``donate_argnums`` to update it in place). A per-sample plane is ``(n,)``, or for a
+``donate_argnums`` to update it in place). A per-sample array is ``(n,)``, or for a
 vector or matrix ``(width, n)`` (component-major) or ``(n, width)`` (sample-major):
 ``layout=`` of :func:`function` reads or states which of the two a call is in, and the
 results are in it (a sample-major call transposes in and out, with a
 ``LayoutWarning``; a non-contiguous NumPy input is copied with one). A ``Param`` is a
 number or a one-cell array. A result
-is zero where the kernel does not write (a terminated sample). A ``Mutable`` plane the
+is zero where the kernel does not write (a terminated sample). A ``Mutable`` array the
 kernel also reads (carried state, the shape ``until_done`` steps) is an input too and
 comes back aliased to it: a sample the kernel does not write keeps its input value, so a
 loop body carries it with no ``jnp.where``. Its derivatives are those of ONE step at
@@ -39,8 +39,8 @@ adjoint through, so ``jax.grad`` or ``jacfwd`` of a ``lax.scan`` over it needs n
 derivative; a terminated sample's derivatives are zero.
 
 dtype: a call runs the float32 build or the float64 one, chosen by the dtype of its
-floating planes (the wider wins, with a ``LayoutWarning``
-naming each plane copied up); a plane of another dtype is refused by name. Without
+floating arrays (the wider wins, with a ``LayoutWarning``
+naming each array copied up); an array of another dtype is refused by name. Without
 ``jax_enable_x64`` every JAX array is float32, so the float32 build is what runs.
 
 Placement: hawk chooses no device. A lowering names a recipe, and the recipe has one
@@ -135,14 +135,14 @@ def function(kernel, *, wrt=None, cache_dir=None, options=None, layout="auto"):
     """Wrap ``kernel`` as a JAX-differentiable, jit-able, vmap-able callable.
 
     :param kernel: a per-sample hawk kernel (``@hawk.kernel``). Its inputs may be
-        ``Scalar`` / ``Vector`` / ``Matrix`` planes, ``Param`` cells and a ``Terminated``
-        mask; its outputs are ``Mutable`` planes and sums over samples.
+        ``Scalar`` / ``Vector`` / ``Matrix`` arrays, ``Param`` cells and a ``Terminated``
+        mask; its outputs are ``Mutable`` arrays and sums over samples.
     :param wrt: names to differentiate (default: every float input it reads).
     :param cache_dir: where builds are kept (default: hawk's own build folder). Give one
         folder to every process that should share builds.
     :param options: the target options of the build (``{"<target id>.<key>": value}``, as
         :func:`hawk.deploy` takes them), one value for the kernel and every derivative.
-    :param layout: how vector and matrix planes lie: ``"auto"`` (read from each call's
+    :param layout: how vector and matrix arrays lie: ``"auto"`` (read from each call's
         shapes), ``"component"`` ``(width, n)`` or ``"sample"`` ``(n, width)``.
     :returns: a :class:`KernelFunction`.
     """
@@ -186,7 +186,7 @@ class KernelFunction:
         self.name = kernel.name
         # positional order: the kernel's declared planes
         self.inputs = tuple(
-            n for n in kernel.planes if n in sig.role and n in sig.inputs
+            n for n in kernel.arrays if n in sig.role and n in sig.inputs
         )
         self._params = frozenset(n for n in self.inputs if role.get(n) == "uniform")
         self.outputs = sig.outputs
@@ -399,7 +399,7 @@ def _bind_placeholders(plan, device: tuple, spec: dict):
         planes[spec["cell_plane"]] = maker.copy_of(index)
     if plan.kernel.active_set or plan.kernel.index_set:
         # every sample live, in order: the map and count the plan owns for this shape
-        every = ActiveSet(mask=np.zeros(spec["n"], dtype=bool)).planes(plan)
+        every = ActiveSet(mask=np.zeros(spec["n"], dtype=bool)).arrays(plan)
         planes |= {name: maker.copy_of(array) for name, array in every.items()}
     return plan.bind(layout="samples_last", **planes)
 
@@ -643,7 +643,7 @@ class _Prim:
         )
         if counted is None:
             raise ShapeError(
-                f"{_WHO}: {self.level.label!r} needs a per-sample input plane"
+                f"{_WHO}: {self.level.label!r} needs a per-sample input array"
             )
         cells = self._cells(avals)
         for name, a in zip(sig.inputs, avals):
@@ -942,7 +942,7 @@ def node(
         ``.step.reverse(function)`` gives it a gradient.
 
     The arrays are NumPy's on the host and CuPy's on a device, all in one place. The
-    node runs in its place in the graph, on the planes' device whatever device is
+    node runs in its place in the graph, on the arrays' device whatever device is
     current, and the host waits there until the results are copied. A 64-bit array
     needs ``jax_enable_x64``.
     """

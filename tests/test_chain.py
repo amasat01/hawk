@@ -204,7 +204,7 @@ def test_chain_structure():
 
 
 def _with(kernel, **attrs):
-    twin = hawk.Kernel(kernel.name, kernel.sinks, kernel.planes, kind=kernel.kind)
+    twin = hawk.Kernel(kernel.name, kernel.sinks, kernel.arrays, kind=kernel.kind)
     for key, value in attrs.items():
         setattr(twin, key, value)
     return twin
@@ -330,10 +330,10 @@ def _guarded_run(kernel, target, dead, group_live=None):
         # a host whose rule cuts the chain (avx2, sse2) runs it as stages, which ``hawk.load`` loads as one split kernel
         bundle = hawk.build([kernel], pathlib.Path(group_live) / kernel.name, targets=(target,))
         loaded = hawk.load(bundle.directory, kernel.name)
-        hawk.plan(loaded).bind(**planes, **hawk.ActiveSet(dead).planes(loaded)).launch()
+        hawk.plan(loaded).bind(**planes, **hawk.ActiveSet(dead).arrays(loaded)).launch()
     elif group_live is not None:
         plan = hawk.deploy(kernel, precision="float64", targets=("host", target))
-        made = hawk.ActiveSet(dead).planes(plan)        # the map and count of the live groups, made on the host, copied over
+        made = hawk.ActiveSet(dead).arrays(plan)        # the map and count of the live groups, made on the host, copied over
         plan(**planes, **{name: device_array(value, xp) for name, value in made.items()})
         hawk.synchronize()
     else:

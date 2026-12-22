@@ -244,7 +244,7 @@ def test_the_recorded_run_reverse_through_a_loop_with_a_break_and_a_return_equal
     plan = hawk.deploy(hawk.kernel(_step, steps=1), record=True, window=4, cache_dir=str(tmp_path))
     runner = hawk.until_done(plan, max_steps=10, record=True, x=XS.copy(), t=np.zeros(n), t_final=horizon)
     runner.run()
-    np.testing.assert_allclose(np.asarray(runner.planes["x"]), model(XS), rtol=1e-12)
+    np.testing.assert_allclose(np.asarray(runner.arrays["x"]), model(XS), rtol=1e-12)
     grads = np.asarray(runner.reverse({"x": weight})["x"])
     central = weight * (model(XS + H) - model(XS - H)) / (2 * H)
     steady = np.array([paths(a + H, s) == paths(a - H, s) for a, s in zip(XS, horizon)])

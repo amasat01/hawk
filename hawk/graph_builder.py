@@ -86,8 +86,8 @@ class Recorder:
         graph._append(_HostCall(bound))
 
     def store(self, door):
-        """The plane store of the graph being written, which the plans of its launches are bound through, over ``door``: the
-        runtime of the memory the launch's planes live in when the graph has none yet, else the graph's own: a kernel over host
+        """The array store of the graph being written, which the plans of its launches are bound through, over ``door``: the
+        runtime of the memory the launch's arrays live in when the graph has none yet, else the graph's own: a kernel over host
         arrays is made through the runtime of a graph of a device."""
         return self._graph()._store_over(door)
 
@@ -304,7 +304,7 @@ class _MatchControl(_Control):
 
     def end(self) -> None:
         """Close the match: a recorded one is one SWITCH of the graph, or, with a default arm or other labels, a chain of
-        conditionals each testing the cell for equality with a one-element plane that holds a label."""
+        conditionals each testing the cell for equality with a one-element array that holds a label."""
         if not self.device:
             return
         from .graph import _SWITCH, _Cond

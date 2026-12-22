@@ -6,13 +6,15 @@ slots named by the sidecar in the order the door binds by."""
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import _oracle as O
 import numpy as np
 import pytest
 from conftest import sidecar_of
 
 import hawk
-from hawk import HawkError, Mutable, Scalar, backends, kernel, runtime
+from hawk import HawkError, Mutable, Scalar, _place, backends, kernel, runtime
 
 
 def test_one_door_is_made_for_a_library_and_every_kernel_runs_through_it(built):
@@ -86,6 +88,53 @@ def test_the_steps_reverse_rows_are_the_ones_the_description_states_for_a_target
     }
     assert runtime.steps_reverse_table(described, "host") == rows
     assert runtime.steps_reverse_table(described, "cuda") == {}
+
+
+def _derived(digest: str) -> list:
+    return [
+        {"role": "tape", "kernel": "k_tape", "digest": digest},
+        {"role": "step_vjp", "kernel": "k_step_vjp", "digest": digest},
+    ]
+
+
+class _Door:
+    """A runtime door of the backend serving ``target``, held by the loader as a key."""
+
+    def __init__(self, target: str) -> None:
+        self.backend = backends.serving(target).name
+
+
+def test_the_derived_units_are_asked_of_a_door_by_the_digests_its_target_states(
+    monkeypatch,
+):
+    """A kernel loaded on one target and recorded on the other loads each derived unit by the digest the description's plan
+    states for the target of the door it is asked through, for either door."""
+    asked = []
+
+    def load_unit(door, path, sidecar, deps=()):
+        asked.append((door.backend, sidecar["digest"]))
+
+    monkeypatch.setattr(runtime, "_load_unit", load_unit)
+    described = {
+        "kernel": "k",
+        "digest": "aa",
+        "finish": {"steps": 1},
+        "targets": {
+            "host": {"plan": {"derived": _derived("01")}},
+            "cuda": {"plan": {"derived": _derived("02")}},
+        },
+    }
+    loaded = object.__new__(
+        runtime.LoadedKernel
+    )  # the loader's own state, with no built artifact behind it
+    loaded.path = Path("k.so")
+    loaded._views = {t: _place.as_target(described, t) for t in ("host", "cuda")}
+    loaded.sidecar, loaded._door = loaded._views["host"], _Door("host")
+    for target, digest in (("host", "01"), ("cuda", "02")):
+        asked.clear()
+        door = _Door(target)
+        loaded.derived_units(loaded.derived_roles(), door)
+        assert asked == [(door.backend, digest)] * 2, target
 
 
 def test_a_run_writes_the_callers_array_in_place_and_leaves_no_state_behind(built):

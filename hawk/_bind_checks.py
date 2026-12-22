@@ -39,7 +39,7 @@ assert set(_PER_SAMPLE_ROLES) | set(_NEVER_VOTES) | {"uniform", "nsamples"} == s
     _ir.ROLE_ORDER
 ), (
     "hawk.runtime's n_samples-inference vocabulary must classify EVERY "
-    "role exactly once (vote, never-vote, or by-value/no-plane): "
+    "role exactly once (vote, never-vote, or by-value/no-array): "
     f"{sorted(_ir.ROLE_ORDER)}"
 )
 
@@ -100,16 +100,16 @@ def _n_from(
         raise HawkError(f"hawk.run: {mixed_refusal(single, batch)}")
     if not votes:
         raise HawkError(
-            "hawk.run: no bound PER-SAMPLE plane to read the sample "
+            "hawk.run: no bound PER-SAMPLE array to read the sample "
             f"count from (arg_spec carries none of {_PER_SAMPLE_ROLES} bound "
-            "in arrays) — a lookup/wide_in/plane_out plane's own "
+            "in arrays) — a lookup/wide_in/plane_out array's own "
             "length is a runtime quantity unrelated to n_samples and never "
             "votes; pass n_samples= explicitly"
         )
     lengths = set(votes.values())
     if len(lengths) != 1:
         raise HawkError(
-            "hawk.run: the bound per-sample planes disagree on the "
+            "hawk.run: the bound per-sample arrays disagree on the "
             f"sample count: {sorted(votes.items())} — pass n_samples= "
             "explicitly to say which is right"
         )
@@ -255,7 +255,7 @@ def _check_plane_arg(
 
     if not mv.c_contiguous and layout != "view":
         errors.append(
-            f"argument {name!r}: hawk.runtime binds a plane at computed "
+            f"argument {name!r}: hawk.runtime binds an array at computed "
             f"sample offsets, so it must be C-contiguous, got a strided "
             f"buffer — pass np.ascontiguousarray({name})"
         )
@@ -281,7 +281,7 @@ def _check_plane_arg(
         want = (n_samples,) if width <= 1 else (width, n_samples)
         if shape != want:
             errors.append(
-                f"plane {name!r} is declared {width} component(s) wide, so at n={n_samples} its plane is "
+                f"array {name!r} is declared {width} component(s) wide, so at n={n_samples} its array is "
                 f"{want}; got {shape}; pass a slice of {n_samples} samples"
             )
 
@@ -454,7 +454,7 @@ def _check_adjoint_arg(
         return
     if math.prod(got) < math.prod(want):
         errors.append(
-            f"argument {name!r}: the gradient of the lookup plane {like!r} (shape "
+            f"argument {name!r}: the gradient of the lookup array {like!r} (shape "
             f"{tuple(want)}) needs that many elements, got shape {tuple(got)}"
         )
 

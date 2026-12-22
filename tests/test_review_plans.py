@@ -71,9 +71,9 @@ def test_planes_follow_a_rebind(cache_dir):
     plan = _plan(doubles, cache_dir)
     first, second = np.zeros(4), np.zeros(4)
     bound = plan.bind(x=X, y=first)
-    assert bound.planes["y"] is first          # read once, so the name is held
+    assert bound.arrays["y"] is first          # read once, so the name is held
     bound.rebind(y=second)
-    assert bound.planes["y"] is second
+    assert bound.arrays["y"] is second
     bound.launch()
     bound.wait()
     np.testing.assert_array_equal(second, 2.0 * X)
@@ -85,7 +85,7 @@ def test_planes_that_were_not_rebound_stay_the_same_objects(cache_dir):
     plan = _plan(doubles, cache_dir)
     x, first, second = X.copy(), np.zeros(4), np.zeros(4)
     bound = plan.bind(x=x, y=first)
-    assert bound.planes["x"] is x
+    assert bound.arrays["x"] is x
     bound.rebind(y=second)
-    assert bound.planes["x"] is x
+    assert bound.arrays["x"] is x
     bound.close()

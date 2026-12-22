@@ -43,7 +43,7 @@ def with_strategies(
 ) -> tuple:
     """``sinks`` with each Dispatch node in ``chosen`` lowered under
     the strategy ``chosen`` maps it to (same selector, branches and type). ``declared`` are the slots that state the correction
-    planes of the sinks' compensated accumulates, ``index_width`` the width their kernel states (``None``: none stated)."""
+    arrays of the sinks' compensated accumulates, ``index_width`` the width their kernel states (``None``: none stated)."""
     order, _ = _ir.canonical_nodes(tuple(sinks), declared, index_width)
 
     def swap(node, rebuilt):

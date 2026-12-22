@@ -1203,7 +1203,7 @@ def run_device(
         if (
             entry.kernel.group > 1
         ):  # the group map comes from the ActiveSet, which reads the group the kernel was built for
-            made = hawk.ActiveSet(planes["terminated"]).planes(plan)
+            made = hawk.ActiveSet(planes["terminated"]).arrays(plan)
             kw.update({k: up(v) for k, v in made.items()})
         return kw, plan.bind(**kw)
 

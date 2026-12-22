@@ -247,6 +247,6 @@ def test_a_plane_longer_than_n_samples_is_refused_with_the_slice_to_pass(built):
     L = 2 * N
     x = np.arange(3 * L, dtype=float).reshape(3, L) + 1.0
     y = np.zeros((3, L))
-    with pytest.raises(HawkError, match=rf"plane 'x' is declared 3 component\(s\) wide, so at n={N} its plane is "
+    with pytest.raises(HawkError, match=rf"array 'x' is declared 3 component\(s\) wide, so at n={N} its array is "
                                         rf"\(3, {N}\); got \(3, {L}\); pass a slice of {N} samples"):
         hawk.run(_vec3(built), x=x, a=2.0, y=y, n_samples=N)

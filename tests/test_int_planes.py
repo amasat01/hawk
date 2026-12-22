@@ -325,7 +325,7 @@ def test_an_integer_plane_takes_no_adjoint_and_no_tangent():
 
 
 def test_an_integer_plane_in_wrt_is_refused_by_name():
-    with pytest.raises(hawk.HawkError, match=r"wrt names \['n'\]: an integer plane"):
+    with pytest.raises(hawk.HawkError, match=r"wrt names \['n'\]: an integer array"):
         vjp(scaled, wrt=["x", "n"])
     with pytest.raises(hawk.HawkError, match=r"wrt names \['n'\]"):
         jvp(scaled, wrt=["n"])

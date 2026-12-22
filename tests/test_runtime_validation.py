@@ -242,7 +242,7 @@ def test_a_longer_plane_than_n_samples_is_refused_with_the_slice_to_pass(built):
     x = np.arange(2 * N, dtype=float)
     terminated = np.zeros(2 * N, dtype=bool)
     y = np.zeros(2 * N)
-    with pytest.raises(HawkError, match=rf"plane 'x' is declared 1 component\(s\) wide, so at n={N} its plane is "
+    with pytest.raises(HawkError, match=rf"array 'x' is declared 1 component\(s\) wide, so at n={N} its array is "
                                         rf"\({N},\); got \({2 * N},\); pass a slice of {N} samples"):
         hawk.run(kernel, x=x, terminated=terminated, y=y, n_samples=N)
     assert not y.any()
@@ -254,7 +254,7 @@ def test_a_shorter_plane_than_n_samples_is_refused_with_the_slice_to_pass(built)
     x = np.arange(N - 1, dtype=float)
     terminated = np.zeros(N, dtype=bool)
     y = np.zeros(N)
-    with pytest.raises(HawkError, match=rf"plane 'x'.*got \({N - 1},\); pass a slice of {N} samples"):
+    with pytest.raises(HawkError, match=rf"array 'x'.*got \({N - 1},\); pass a slice of {N} samples"):
         hawk.run(kernel, x=x, terminated=terminated, y=y, n_samples=N)
 
 

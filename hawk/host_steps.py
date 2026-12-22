@@ -165,7 +165,7 @@ class HostStep:
             return bound
         recorder.record_step(bound)
         written = [
-            bound.planes[argument.name]
+            bound.arrays[argument.name]
             for argument in self.arguments
             if argument.writes
         ]
@@ -173,7 +173,7 @@ class HostStep:
 
 
 class BoundHostStep:
-    """A :class:`HostStep` bound to arrays: what :meth:`hawk.Graph.add` takes. ``planes`` holds the arrays by argument name."""
+    """A :class:`HostStep` bound to arrays: what :meth:`hawk.Graph.add` takes. ``arrays`` holds them by argument name."""
 
     def __init__(self, step: HostStep, arrays: dict) -> None:
         """Check that every argument is an array of one place, and keep them."""
@@ -190,7 +190,7 @@ class BoundHostStep:
             )
         device, like = found
         self.step = step
-        self.planes = arrays
+        self.arrays = arrays
         self._door = _place.door_of(device)
         # the array library the caller's arrays come from reads the library's views
         self._from_dlpack = _place.reader(like)
@@ -200,10 +200,10 @@ class BoundHostStep:
     @property
     def views(self) -> dict:
         """The arrays the library reads, by argument name: the bound arrays themselves."""
-        return self.planes
+        return self.arrays
 
     def record(self, door, store, name: str) -> None:
-        """Record the step, as the node ``name``, into the recording ``door`` has open, over the planes of ``store``. The
+        """Record the step, as the node ``name``, into the recording ``door`` has open, over the arrays of ``store``. The
         recording keeps the node alive, so the handle made here frees itself on return."""
         step = self.step
         node = _through_door(
@@ -216,7 +216,7 @@ class BoundHostStep:
         _through_door(
             door.host_call,
             node,
-            [store.plane(self.planes[a.name]) for a in step.arguments],
+            [store.plane(self.arrays[a.name]) for a in step.arguments],
             [_READ_WRITE if a.writes else _READ for a in step.arguments],
         )
 

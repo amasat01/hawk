@@ -248,7 +248,7 @@ def test_a_float_parameter_that_no_launch_reads_is_refused_by_name_and_an_intege
     assert hawk.reverse(graph.record, seed, wrt="n") == {}
     with pytest.raises(
         HawkError,
-        match="wrt 'nope' is not a plane of the graph and is bound by no launch as a value",
+        match="wrt 'nope' is not an array of the graph and is bound by no launch as a value",
     ):
         hawk.reverse(graph.record, seed, wrt="nope")
 

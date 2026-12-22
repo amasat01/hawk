@@ -6,7 +6,7 @@
 A group is a set of lanes. The scope states WHAT the group is (which lanes belong to it, the scratch it declares, where its
 barriers are); the library computes everything else, the phases between barriers included. The scope collects the sinks the
 body makes, in the order the author wrote them, and closing it builds ONE ``Group`` node over them: a body statement that
-commits an output plane or stores into a scratch plane becomes a sink of the group, a statement outside the scope stays an
+commits an output array or stores into a scratch array becomes a sink of the group, a statement outside the scope stays an
 ordinary sink beside it. Typing and every refusal about the group itself are the library's; a refusal reaches the author
 unchanged, with the kernel's name in front.
 """
@@ -25,7 +25,7 @@ _REDUCE_ORDERS = ("tree", "lane", "any")
 
 
 def open_scope() -> GroupScope | None:
-    """The group scope the traced body is inside of, or ``None`` (read by the output planes, which commit into it)."""
+    """The group scope the traced body is inside of, or ``None`` (read by the output arrays, which commit into it)."""
     return getattr(_trace, "group", None)
 
 
@@ -67,7 +67,7 @@ def group(
     scope closes.
 
     Inside the scope: ``g.rank`` (this lane's place in its group) and ``g.size`` (the lanes of its group) are values;
-    ``g.scratch(name, type)`` declares a scratch plane; ``g.barrier()`` separates two phases; ``g.sum / scan / min / max / any /
+    ``g.scratch(name, type)`` declares a scratch array; ``g.barrier()`` separates two phases; ``g.sum / scan / min / max / any /
     all`` combine one value per lane over the group. Outputs assigned in the scope are sinks of the group. A kernel holds
     one group; a group sits at the top level of the body (not inside an ``if`` or a ``for``) and holds no branch or loop."""
     given = {"lanes": lanes, "over": over, "key": key}
@@ -216,19 +216,19 @@ class GroupScope:
         return sink
 
     def adopt(self, ref: Any, sink: Any) -> None:
-        """Take ``sink``, an update of the plane ``ref`` the body just wrote by key, as the next sink of the body: it
+        """Take ``sink``, an update of the array ``ref`` the body just wrote by key, as the next sink of the body: it
         runs in the group, in the author's order."""
         self._record(sink)
         if ref not in self._written:
             self._written.append(ref)
 
     def commit(self, ref: Any, value: Any) -> Any:
-        """The commit of ``value`` to the lane's own element of the output plane ``ref``, as the next sink of the body: the sink an
+        """The commit of ``value`` to the lane's own element of the output array ``ref``, as the next sink of the body: the sink an
         output has outside a scope."""
         if ref.axes:
             raise _named(
                 HawkError(
-                    f"{ref.name!r}: a group commits the lane's own element of an output plane, so the plane declares no named axes"
+                    f"{ref.name!r}: a group commits the lane's own element of an output, so the output declares no named axes"
                 )
             )
         sink = self._record(self._ordinary_sink(ref, value))
@@ -264,7 +264,7 @@ class GroupScope:
         return Value(_ir.group_element(self._context, "GroupSize"))
 
     def scratch(self, name: str, ttype: Any) -> ScratchPlane:
-        """Declare the scratch plane ``name`` of this group: one element of type ``ttype`` (``Scalar``, ``Vector[3]``, ...)
+        """Declare the scratch array ``name`` of this group: one element of type ``ttype`` (``Scalar``, ``Vector[3]``, ...)
         for each place of the group, read and written by place (``t[g.rank] = v``, ``t[g.rank]``, ``t.at(...)``). The group
         holds it only while it runs; the number of places is the group's lane count (``lanes=``, the extent of the ``over=``
         axes, or ``max_size=``)."""
@@ -354,9 +354,9 @@ def _product(items: list) -> int:
 
 
 class ScratchPlane:
-    """A scratch plane of a group, made by ``g.scratch``: one element per place of the group, indexed by place.
+    """A scratch array of a group, made by ``g.scratch``: one element per place of the group, indexed by place.
 
-    ``t[g.rank] = v`` stores, ``t[place]`` reads (an index outside the plane is clamped to it), ``t.at(place, edge=...)``
+    ``t[g.rank] = v`` stores, ``t[place]`` reads (an index outside the array is clamped to it), ``t.at(place, edge=...)``
     reads under an edge rule. Another lane's element is read only after a ``g.barrier()`` that follows the store."""
 
     __slots__ = ("_scope", "name", "ttype", "axes", "leaf")
@@ -375,7 +375,7 @@ class ScratchPlane:
         if self._scope._state != "open":
             raise _named(
                 HawkError(
-                    f"scratch {self.name!r} {what}: its group's scope has ended; a scratch plane is used inside its own "
+                    f"scratch {self.name!r} {what}: its group's scope has ended; a scratch array is used inside its own "
                     "`with hawk.group(...)` block"
                 )
             )
@@ -400,7 +400,7 @@ class ScratchPlane:
         return self.at(place)
 
     def at(self, place: Any, edge: str = "clamp") -> Value:
-        """The element at ``place`` under the edge rule ``edge`` for a place outside the plane: ``"clamp"`` (the nearest
+        """The element at ``place`` under the edge rule ``edge`` for a place outside the array: ``"clamp"`` (the nearest
         element), ``"wrap"`` (around) or ``"zero"`` (zero)."""
         self._live("is read")
         if edge not in EDGES:

@@ -3,17 +3,17 @@
 
 """The forward derivative of a kernel's group of lanes.
 
-The tangent kernel holds the same group (membership, body order, barriers). Beside each floating scratch plane it declares a
-tangent scratch plane of the same extent, stored and read wherever the primal is; the primal scratch stays, because a
+The tangent kernel holds the same group (membership, body order, barriers). Beside each floating scratch array it declares a
+tangent scratch array of the same extent, stored and read wherever the primal is; the primal scratch stays, because a
 tangent reads the primal values it multiplies. A group-wide sum and a scan are linear, so their tangent is the sum or scan
 of the tangents. A minimum or maximum takes the tangent of its winner, the first lane in rank order among equals; a lane
 holding NaN never wins, so a group of NaN has a zero tangent. ``any`` and ``all`` are decisions and carry none.
 
 The reverse derivative is one kernel with the same group. Its body first recomputes the primal scratch stores (primal scratch
 is local to the group, so the forward sweep is redone inside it), then runs the adjoint of each phase in reverse order. An
-adjoint scratch plane ``bar_<name>`` sits beside each floating scratch plane. A scratch slot is read by many lanes, and
+adjoint scratch array ``bar_<name>`` sits beside each floating scratch array. A scratch slot is read by many lanes, and
 lanes of a group cannot add into one slot together, so a read's adjoint is gathered: the reading lane stores its
-contribution into a plane of its own, a barrier follows, and the slot's own lane sums what the lanes that read it sent,
+contribution into an array of its own, a barrier follows, and the slot's own lane sums what the lanes that read it sent,
 found from the inverse of the read's edge rule (:func:`gather_contributions`).
 """
 
@@ -36,7 +36,7 @@ def groups_in(sinks: Iterable[Any]) -> tuple[Any, ...]:
 
 
 def flat_sinks(sinks: Iterable[Any]) -> tuple[Any, ...]:
-    """The ``sinks`` with each group replaced by the scratch planes it declares and the sinks of its body."""
+    """The ``sinks`` with each group replaced by the scratch arrays it declares and the sinks of its body."""
     flat: list = []
     for sink in sinks:
         if _ir.is_a(sink, "group"):
@@ -48,12 +48,12 @@ def flat_sinks(sinks: Iterable[Any]) -> tuple[Any, ...]:
 
 
 def has_tangent(node: Any) -> bool:
-    """Whether the plane or value ``node`` is a floating one (an integer or a bool carries no tangent)."""
+    """Whether the array or value ``node`` is a floating one (an integer or a bool carries no tangent)."""
     return _ir.type_of(node).dtype in ("f64", "f32")
 
 
 def tangent_scratch(scratch: Any, derived: str) -> Any:
-    """The scratch plane named ``derived`` beside ``scratch``, of its type and extent (a tangent or an adjoint plane)."""
+    """The scratch array named ``derived`` beside ``scratch``, of its type and extent (a tangent or an adjoint array)."""
     return _ir.scratch(
         scratch.ctx, derived, _ir.type_of(scratch), _ir.field_pairs(scratch, "axes")
     )
@@ -110,7 +110,7 @@ def tangent_group(
 ) -> Any:
     """The group of the tangent kernel built from the primal ``group``.
 
-    ``tangent_scratches`` maps each floating primal scratch plane to its tangent plane. ``derive(sink)`` gives the tangent
+    ``tangent_scratches`` maps each floating primal scratch array to its tangent array. ``derive(sink)`` gives the tangent
     sink of one body sink (``None`` for a sink with none). The body keeps its order: a scratch store stays, its tangent
     store follows it, and a barrier is the same barrier.
     """
@@ -234,7 +234,7 @@ def _read(plane: Any, index: Any, edge: str) -> Any:
 
 
 def gather_contributions(sent: Any, offset: int, edge: str) -> Any:
-    """What each slot receives, as the slot's own lane reads it, from the per-lane contributions ``sent`` (a scratch plane
+    """What each slot receives, as the slot's own lane reads it, from the per-lane contributions ``sent`` (a scratch array
     holding the contribution of the lane at its own rank) of the reads at ``rank + offset`` under the edge rule ``edge``.
 
     The slot ``r`` is read by the lanes ``s`` with ``edge(s + offset) = r``, the inverse of the read:
@@ -292,19 +292,19 @@ def _refuse_unsupported(group: Any, scratches: dict, phases: list[list[Any]]) ->
         name = sink.field_text("name")
         if name in scratches and name in stored:
             raise HawkError(
-                f"the scratch plane {name!r} is stored in more than one place; the reverse derivative keeps one version of "
-                "each scratch plane, so store it once"
+                f"the scratch array {name!r} is stored in more than one place; the reverse derivative keeps one version of "
+                "each scratch array, so store it once"
             )
         stored.add(name)
         if name in scratches and _rank_offset(sink.operands[1]) != 0:
             raise HawkError(
-                f"the scratch plane {name!r} is stored away from the lane's own rank; the reverse derivative needs "
+                f"the scratch array {name!r} is stored away from the lane's own rank; the reverse derivative needs "
                 "`t[g.rank] = ...`"
             )
     for read in _scratch_reads((s for phase in phases for s in phase), scratches):
         if _rank_offset(read.operands[1]) is None:
             raise HawkError(
-                f"the scratch plane {read.operands[0].field_text('name')!r} is read at an index that is not the lane's rank "
+                f"the scratch array {read.operands[0].field_text('name')!r} is read at an index that is not the lane's rank "
                 "plus a constant; the reverse derivative needs `t[g.rank]` or `t.at(g.rank + k, edge=...)`"
             )
 
@@ -324,8 +324,8 @@ def reverse_group(
     the value of each output sink with ``seed(sink)`` and of each floating scratch store with the slot's adjoint, and
     ``run_pass(seeds)`` runs the reverse over the phase's expressions and returns the adjoint of any node, or ``None``. The
     adjoint of every ``leaves`` entry is summed over the phases and handed to ``finish``, whose sinks (the gradient
-    commits) close the body: they are evaluated after the last barrier, when every adjoint scratch plane is complete, which
-    is also what each phase's own read of its seeds finds. ``derived(name)`` names the adjoint plane of a scratch plane and
+    commits) close the body: they are evaluated after the last barrier, when every adjoint scratch array is complete, which
+    is also what each phase's own read of its seeds finds. ``derived(name)`` names the adjoint array of a scratch array and
     ``taken`` holds the names in use.
     """
     context = group.ctx
@@ -340,17 +340,17 @@ def reverse_group(
         """A barrier node of its own: the library reads a barrier repeated as one node as a single barrier."""
         return _ir.group_element(context, "Barrier")
 
-    def store(plane: Any, value: Any) -> Any:
-        """The store of ``value`` into the lane's own slot of ``plane``."""
+    def store(array: Any, value: Any) -> Any:
+        """The store of ``value`` into the lane's own slot of ``array``."""
         return _ir.make_node(
             "Update",
             _ir.type_of(value),
             [value, rank],
-            name=plane.field_text("name"),
+            name=array.field_text("name"),
             op="store",
             role="scratch",
             edge="unchecked",
-            axes=_ir.field_pairs(plane, "axes"),
+            axes=_ir.field_pairs(array, "axes"),
         )
 
     body: list = [

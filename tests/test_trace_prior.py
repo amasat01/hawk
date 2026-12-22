@@ -217,5 +217,5 @@ def test_a_loop_that_fills_every_index_does_not_need_the_start_value():
     assert not [r for r, n in full.arg_spec if n == "curve" and r == "plane_in"]
     for derive in (vjp, jvp):
         derive(full, wrt=("a",))
-        with pytest.raises(HawkError, match="start the plane from zeros"):
+        with pytest.raises(HawkError, match="start the array from zeros"):
             derive(partial, wrt=("a",))

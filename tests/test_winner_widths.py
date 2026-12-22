@@ -73,7 +73,7 @@ def _dtypes_named(nodes, names):
 def test_the_winner_plane_of_an_ordered_minimum_and_maximum_has_the_winner_dtype_of_the_index_width(
     width,
 ):
-    planes = _ranked(width).planes
+    planes = _ranked(width).arrays
     assert {planes[p].ttype.dtype for p in ("lo_winner", "hi_winner")} == {
         WINNERS[width]
     }

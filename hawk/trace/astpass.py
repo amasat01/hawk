@@ -1154,7 +1154,7 @@ def transform(
 
     ``mutables`` names every Mutable AND WideOut own-column parameter — both
     forms get the SAME plain-variable treatment
-    (:func:`_rewrite_mutable_stores`): a read before the plane's first store
+    (:func:`_rewrite_mutable_stores`): a read before the array's first store
     is its launch-start value, lazily; the final value commits once at the
     end. ``finishes`` are the ``Terminated`` parameters the body may finish
     with ONE ``mask = cond`` statement each
@@ -1781,7 +1781,7 @@ def _check_phase_free(st: ast.stmt, names: tuple, filename: str) -> None:
                 n,
                 filename,
                 f"{group}.{n.func.attr}(...) inside an `if` or a `for`: a barrier ends a phase for every lane of the "
-                "group, a reduction combines every lane and a scratch plane is declared once, so none may depend on "
+                "group, a reduction combines every lane and a scratch array is declared once, so none may depend on "
                 "a branch or a loop; write it at the top level of the scope",
             )
         stores = (
@@ -1800,7 +1800,7 @@ def _check_phase_free(st: ast.stmt, names: tuple, filename: str) -> None:
                 raise _err(
                     n,
                     filename,
-                    f"a store into the scratch plane {t.value.id!r} inside an `if` or a `for` would run for every lane "
+                    f"a store into the scratch array {t.value.id!r} inside an `if` or a `for` would run for every lane "
                     "whatever the condition; choose the value with m.where(cond, a, b) and store it at the top level "
                     "of the scope",
                 )
@@ -1882,7 +1882,7 @@ def _group_commits(stmts: list[ast.stmt], filename: str) -> list[str]:
             raise _err(
                 st,
                 filename,
-                f"the output {both[0]!r} is stored inside a group's scope and outside it; a plane is stored in one "
+                f"the output {both[0]!r} is stored inside a group's scope and outside it; an array is stored in one "
                 "place, so store it in the scope or after it",
             )
     return inside
@@ -1966,7 +1966,7 @@ def _check_view_store(
             st,
             filename,
             "a store target is hawk.scatter(name)[...] (or "
-            "hawk.scatter(name, contract=..., conflict=..., edge=...)[...]) with the name of an output plane",
+            "hawk.scatter(name, contract=..., conflict=..., edge=...)[...]) with the name of an output parameter",
         )
     if isinstance(st, ast.AugAssign) and not isinstance(st.op, (ast.Add, ast.BitOr)):
         raise _err(
@@ -2110,7 +2110,7 @@ def _rewrite_append_site(
         raise _err(
             st,
             filename,
-            "hawk.append(out, value=v, when=cond): `out` is the name of a list plane, `value` is required "
+            "hawk.append(out, value=v, when=cond): `out` is the name of a list array, `value` is required "
             "and `when` is optional",
         )
     name = call.args[0].id
@@ -2588,7 +2588,7 @@ def _rewrite_mutable_stores(
                     node,
                     filename,
                     f"kernel {kernel!r}: `{name}[...] = …` commits "
-                    "a plane the kernel did not declare — a plane is "
+                    "an array the kernel did not declare — an array is "
                     "written through its own parameter (a Mutable, or a "
                     "declared `Terminated` mask finished with "
                     f"`{name} = cond`)",
@@ -3422,11 +3422,11 @@ class _Rewriter:
                 raise _err(
                     st,
                     self.filename,
-                    f"the mutable plane {name[len(MUT_PREFIX) :]!r} is "
+                    f"the mutable array {name[len(MUT_PREFIX) :]!r} is "
                     "committed only inside this `for`. The body is traced "
                     "ONCE against a symbolic index, so the commit would "
                     "carry one iteration's expression; commit it once after "
-                    "the loop, or seed the plane before the loop so the write "
+                    "the loop, or seed the array before the loop so the write "
                     "is loop-carried",
                 )
         k, self.loops = self.loops, self.loops + 1
@@ -3633,7 +3633,7 @@ class _Rewriter:
                     raise _err(
                         st,
                         self.filename,
-                        f"the mutable plane {name[len(MUT_PREFIX) :]!r} is "
+                        f"the mutable array {name[len(MUT_PREFIX) :]!r} is "
                         "committed on only one side of this `if` — commit it on "
                         "both paths, or commit once after the branch",
                     )

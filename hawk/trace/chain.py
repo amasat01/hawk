@@ -40,7 +40,7 @@ def chain(*kernels: Kernel, name: str) -> Chain:
         if not isinstance(k, Kernel):
             raise HawkError(f"chain: {k!r} is not a traced kernel")
     composed = bind(members)
-    out = Chain(name, composed.sinks, composed.planes, kind=members[0].kind)
+    out = Chain(name, composed.sinks, composed.arrays, kind=members[0].kind)
     first, last = members[0], members[-1]
     out.sample_space, out.group, out.jump = first.sample_space, first.group, first.jump
     out.time, out.time_step = first.time, first.time_step

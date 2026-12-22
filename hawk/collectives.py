@@ -1,7 +1,7 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-"""Whole-plane operations called like a kernel: ``hawk.reduce``, ``hawk.scan``, ``hawk.compact``, ``hawk.sort``,
+"""Whole-array operations called like a kernel: ``hawk.reduce``, ``hawk.scan``, ``hawk.compact``, ``hawk.sort``,
 ``hawk.reorder``, ``hawk.copy``, ``hawk.matmul`` and ``hawk.fft``.
 
 One call path serves them all. Called inside a graph builder or block, the call records one node of the graph; called
@@ -62,14 +62,14 @@ _KIND_WORDS = MappingProxyType({0: "int", 1: "uint", 2: "float"})
 
 
 class Collective:
-    """One whole-plane node: what it is called, the runtime of the memory it runs in, the arrays it touches and the runtime call that
-    runs it over their planes.
+    """One whole-array node: what it is called, the runtime of the memory it runs in, the arrays it touches and the runtime call that
+    runs it over their arrays.
 
-    ``arrays`` are the operands in the order ``run`` takes their planes. ``plan`` is the runtime's plan handle for a transform or
+    ``arrays`` are the operands in the order ``run`` takes their arrays. ``plan`` is the runtime's plan handle for a transform or
     a matrix product (``None`` for the others), freed with the node. ``kind`` is the operation (``"reduce"``, ``"scan"``,
     ``"reorder"``, ``"copy"``, ``"matmul"``, ``"fft"``, ``"compact"``, ``"sort"``) and ``op`` its fold where it has one;
     ``redo(arrays)`` calls the same operation over other ``arrays`` of the same roles (the derivative of a program calls it
-    over tangent planes), and is ``None`` where that has no meaning. ``exclusive`` is the form of a scan.
+    over tangent arrays), and is ``None`` where that has no meaning. ``exclusive`` is the form of a scan.
     """
 
     def __init__(
@@ -92,7 +92,7 @@ class Collective:
         self._door = door
 
     def record(self, door: Any, store: Any) -> None:
-        """Record the node into the open recording of ``door`` over the planes the graph's ``store`` holds for its arrays."""
+        """Record the node into the open recording of ``door`` over the arrays the graph's ``store`` holds for its arrays."""
         _through_door(self.run, door, [store.plane(array) for array in self.arrays])
 
 
@@ -150,15 +150,15 @@ def reduce(
     with_index: bool = False,
     **moved: Any,
 ) -> Any:
-    """Reduce the plane ``p`` over its samples (its last axis) with ``op``: ``"sum"``, ``"min"``, ``"max"``, ``"all"`` or ``"any"``.
+    """Reduce the array ``p`` over its samples (its last axis) with ``op``: ``"sum"``, ``"min"``, ``"max"``, ``"all"`` or ``"any"``.
 
-    ``p`` of shape ``(columns, n)`` gives one value per column, a plane of shape ``(columns,)``; a plane of shape ``(n,)`` has
-    one column and gives a plane of shape ``(1,)``. The result has the dtype of ``p``; ``"all"`` and ``"any"`` take a bool
-    plane and give a bool plane, or a uint32 plane when ``out=`` is one (a cell that a branch of a graph can test).
-    ``contract`` is how a sum is added: ``"compensated"`` (the default) or ``"fixed"``. Returns the result plane, which
+    ``p`` of shape ``(columns, n)`` gives one value per column, an array of shape ``(columns,)``; an array of shape ``(n,)`` has
+    one column and gives an array of shape ``(1,)``. The result has the dtype of ``p``; ``"all"`` and ``"any"`` take a bool
+    array and give a bool array, or a uint32 array when ``out=`` is one (a cell that a branch of a graph can test).
+    ``contract`` is how a sum is added: ``"compensated"`` (the default) or ``"fixed"``. Returns the result array, which
     ``out=`` replaces by the caller's.
 
-    ``with_index=True`` (``"min"`` and ``"max"`` only) returns ``(value, where)``: ``where`` is an int32 plane with the sample of
+    ``with_index=True`` (``"min"`` and ``"max"`` only) returns ``(value, where)``: ``where`` is an int32 array with the sample of
     each column's winner. A tie goes to the lowest sample, a NaN never wins, and a column of nothing but NaN has the value NaN and
     the sample ``n`` (no sample). Typing is the runtime's, and its reason for a refusal is shown as given.
 
@@ -200,10 +200,10 @@ def reduce(
 
 
 def scan(p: Any, op: str, exclusive: bool = False, out: Any = None) -> Any:
-    """The running fold of the one-axis plane ``p`` with ``op`` (``"sum"``, ``"min"`` or ``"max"``): ``out[i]`` folds
+    """The running fold of the one-axis array ``p`` with ``op`` (``"sum"``, ``"min"`` or ``"max"``): ``out[i]`` folds
     ``p[0..i]``, or with ``exclusive=True`` ``p[0..i-1]`` with the identity of ``op`` (0, the largest value, the smallest) first.
 
-    The result has the shape and dtype of ``p``; ``out=`` passes the caller's plane instead. An integer sum is exact (it wraps),
+    The result has the shape and dtype of ``p``; ``out=`` passes the caller's array instead. An integer sum is exact (it wraps),
     a minimum and a maximum are exact, and a real sum has the same bits on every run but is not the bits of a left-to-right loop.
     Typing (one axis, a scalar value, the six numeric types) is the runtime's, and its reason for a refusal is shown as given."""
     return _scan(p, op, exclusive, out, with_winners=False)
@@ -251,11 +251,11 @@ def _scan(p: Any, op: str, exclusive: bool, out: Any, with_winners: bool) -> Any
 
 
 def compact(keep: Any, out: tuple | None = None) -> tuple:
-    """The samples of the bool plane ``keep`` that are set: returns ``(kept, count)``, where ``kept[:count]`` holds their indices in
-    sample order and ``count`` is a one-element uint32 plane with their number.
+    """The samples of the bool array ``keep`` that are set: returns ``(kept, count)``, where ``kept[:count]`` holds their indices in
+    sample order and ``count`` is a one-element uint32 array with their number.
 
     ``kept`` has the shape of ``keep`` (int32) and its entries from ``count`` on are not written; ``count`` can be the condition
-    of an ``if`` in a graph builder, or a loop limit. ``out=(kept, count)`` passes the caller's planes instead. The same result on
+    of an ``if`` in a graph builder, or a loop limit. ``out=(kept, count)`` passes the caller's arrays instead. The same result on
     every run. Typing (one axis, a bool ``keep``) is the runtime's, and its reason for a refusal is shown as given."""
     door = _door_of(keep, "compact")
     layout = _layout(door, keep)
@@ -273,13 +273,13 @@ def compact(keep: Any, out: tuple | None = None) -> tuple:
 
 
 def sort(keys: Any, bound: int, out: tuple | None = None) -> tuple:
-    """The stable sort of the samples of the integer plane ``keys`` (one axis, every key in ``[0, bound)``): returns
+    """The stable sort of the samples of the integer array ``keys`` (one axis, every key in ``[0, bound)``): returns
     ``(order, starts)``, where ``order[j]`` is the sample that lands at sorted place ``j`` and ``starts[k]`` is the first sorted
     place of key ``k``, with ``starts[bound]`` the sample count.
 
-    Samples of equal key keep their sample order. ``order`` is an int32 plane the shape of ``keys`` and ``starts`` an int32 plane of
-    ``bound + 1`` entries; ``out=(order, starts)`` passes the caller's planes instead. The same result on every run. A key outside
-    ``[0, bound)`` fails the call, or the replay in a graph builder, with the number of such keys. Typing (an integer plane, one
+    Samples of equal key keep their sample order. ``order`` is an int32 array the shape of ``keys`` and ``starts`` an int32 array of
+    ``bound + 1`` entries; ``out=(order, starts)`` passes the caller's arrays instead. The same result on every run. A key outside
+    ``[0, bound)`` fails the call, or the replay in a graph builder, with the number of such keys. Typing (an integer array, one
     axis, a bound of 1 or more) is the runtime's, and its reason for a refusal is shown as given."""
     try:
         bound = operator.index(bound)
@@ -300,19 +300,22 @@ def sort(keys: Any, bound: int, out: tuple | None = None) -> tuple:
     return order, starts
 
 
-def reorder(planes: Any, order: Any) -> None:
-    """Permute the planes in place by ``order``: afterwards ``p[j]`` holds what ``p[order[j]]`` held, for every plane ``p``.
+def reorder(arrays: Any = None, order: Any = None, **moved: Any) -> None:
+    """Permute the arrays in place by ``order``: afterwards ``a[j]`` holds what ``a[order[j]]`` held, for every array ``a``.
 
-    ``planes`` is a list of arrays of one sample extent (their last axis; a plane of a vector value moves every row by the same
-    order) and ``order`` an int32 or uint32 plane of that extent, such as the one ``hawk.sort`` returns, so
+    ``arrays`` is a list of arrays of one sample extent (their last axis; an array of a vector value moves every row by the
+    same order) and ``order`` an int32 or uint32 array of that extent, such as the one ``hawk.sort`` returns, so
     ``order, starts = hawk.sort(keys, bound=K)`` then ``hawk.reorder([pos, vel], order)`` sorts both by key. Every entry of
     ``order`` must lie in ``[0, n)``: the call, or in a graph builder the replay, fails naming how many do not and moves
     nothing. A repeated entry is not detected and leaves a sample twice. The same bytes on every run and at any thread count.
     Typing is the runtime's, and its reason for a refusal is shown as given."""
-    members = tuple(planes)
+    refuse_moved_keywords("hawk.reorder", moved, {"planes": RETIRED["reorder planes="]})
+    if arrays is None or order is None:
+        raise TypeError("hawk.reorder() takes the arrays and the order: hawk.reorder(arrays, order)")
+    members = tuple(arrays)
     if not members:
         raise HawkError(
-            "hawk.reorder: planes is empty; pass the list of arrays to move"
+            "hawk.reorder: arrays is empty; pass the list of arrays to move"
         )
 
     def run(door: Any, handles: list) -> None:
@@ -331,7 +334,7 @@ def reorder(planes: Any, order: Any) -> None:
 
 
 def copy(src: Any, dst: Any) -> Any:
-    """Copy the plane ``src`` into the plane ``dst`` (the same shape and dtype, in any memory); returns ``dst``.
+    """Copy the array ``src`` into the array ``dst`` (the same shape and dtype, in any memory); returns ``dst``.
 
     Between host and device memory the copy runs on the device's runtime. Inside a graph it is one copy node, and the host side
     must be pinned memory (:func:`hawk.pinned`): a pageable host array is refused by name.
@@ -374,9 +377,9 @@ def matmul(
     transpose_b: bool = False,
     accumulate: bool = False,
 ) -> Any:
-    """The matrix product ``op(a) @ op(b)`` of two row-major planes, where ``op`` is the transpose under ``transpose_a`` /
-    ``transpose_b`` (the planes are stored as given). Returns the product plane, which ``out=`` replaces by the caller's;
-    with ``accumulate=True`` it is added to ``out`` instead of replacing it. The planes' shapes and dtype are checked by the
+    """The matrix product ``op(a) @ op(b)`` of two row-major arrays, where ``op`` is the transpose under ``transpose_a`` /
+    ``transpose_b`` (the arrays are stored as given). Returns the product array, which ``out=`` replaces by the caller's;
+    with ``accumulate=True`` it is added to ``out`` instead of replacing it. The arrays' shapes and dtype are checked by the
     runtime, and its reason for a refusal is shown as given."""
     door = _door_of(a, "matmul")
     la, lb = _layout(door, a), _layout(_door_of(b, "matmul"), b)

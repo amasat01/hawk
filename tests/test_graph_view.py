@@ -74,7 +74,7 @@ def test_a_sequence_of_launches_has_the_hazard_edges_the_library_derives_from_it
     pipeline = (hawk.GraphPipeline().add(plan.bind(x=X, a=1.0, b=0.0, y=y)).add(twice_plan.bind(y=y, w=w))
                 .add(plan.bind(x=X, a=2.0, b=0.0, y=y)).build())
     # axpb binds y as a Mutable, which the unit reads and writes: its second launch is after the first in all three ways
-    assert {(e.src, e.dst, e.plane, e.kind) for e in pipeline.edges()} == {
+    assert {(e.src, e.dst, e.array, e.kind) for e in pipeline.edges()} == {
         (0, 1, "y", "RAW"), (1, 2, "y", "WAR"), (0, 2, "y", "RAW"), (0, 2, "y", "WAR"), (0, 2, "y", "WAW")}
     assert pipeline.schedule() == ((0,), (1,), (2,))
     assert pipeline.to_mermaid().count("-.->|y WAW|") == 1 and "n1 -.->|y WAR| n2" in pipeline.to_mermaid()

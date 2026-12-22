@@ -72,5 +72,5 @@ def test_the_jvp_of_a_step_function_equals_the_forward_twin_of_the_in_place_kern
 
 
 def test_a_kernel_with_no_carried_plane_is_refused_by_name():
-    with pytest.raises(HawkError, match=r"'stateless'.*no floating-point state plane"):
+    with pytest.raises(HawkError, match=r"'stateless'.*no floating-point state array"):
         step_function(stateless)

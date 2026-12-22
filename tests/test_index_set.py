@@ -72,16 +72,17 @@ def test_emit_source_is_the_text_build_publishes_with_the_exports_block_and_the_
     # they are given the same ones
     asked = {"host.profile": "native"}
     emitted = hawk.artifact.emit_source(k, options=asked)
-    built = hawk.build(
+    bundle = hawk.build(
         k, tmp_path, targets=("cuda", "host"), cache_dir=cache_dir, options=asked
-    ).artifacts[0]
-    assert emitted.sources["cuda"].text == (tmp_path / f"{k.name}.cu").read_text()
+    )
+    built = bundle.artifacts[0]
+    assert emitted.sources["cuda"].text == (bundle.place / f"{k.name}.cu").read_text()
     # a build's published text states no exports block (the linked library carries it); emit_source's host text states it itself,
     # followed by one blank line, so taking the block out of it leaves the text the build publishes
     before, after = emitted.sources["host"].text.split(
         _exports_block(emitted.sources["host"].text) + "\n"
     )
-    assert before + after == (tmp_path / f"{k.name}.cpp").read_text()
+    assert before + after == (bundle.place / f"{k.name}.cpp").read_text()
     sidecar = {key: v for key, v in built.description.items() if key != "format"}
     sidecar["launch"] = {k_: v for k_, v in sidecar["launch"].items() if k_ != "wide"}
     sidecar["targets"] = {
@@ -238,8 +239,8 @@ def test_launch_bounds_bound_the_kernel_and_name_the_block(bounded):
     ) and "__launch_bounds__(128, 4)" in text(tight, "cu")
     assert text(plain, "cpp") == text(tight, "cpp")
     assert (
-        "block" not in sidecar_of(plain, k.name)["launch"]
-        and sidecar_of(tight, k.name)["launch"]["block"] == 128
+        "block" not in sidecar_of(plain, k.name)["targets"]["cuda"]
+        and sidecar_of(tight, k.name)["targets"]["cuda"]["block"] == 128
     )
     assert plain.key != tight.key
 

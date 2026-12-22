@@ -1,12 +1,12 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-"""What a body sees of the launch shape: ``Grid[...]`` and the per-lane planes
+"""What a body sees of the launch shape: ``Grid[...]`` and the per-lane arrays
 read at another lane.
 
 ``lane.<label>``, ``lane[k]`` and ``lane.flat`` are Index values built from the
 nodes :func:`hawk.math.split_index` builds (``lane / k``, ``lane - major * k``),
-each divisor a ``RoleConst("lane_<label>_stride")`` that names the declared
+each divisor a ``RoleConst("sample_<label>_stride")`` that names the declared
 stride. Same literals, same emitted text."""
 
 from __future__ import annotations
@@ -27,12 +27,12 @@ def _stride_constant(stride: int, label: str) -> Any:
         INDEX,
         context=current_context(),
         literal=stride,
-        label=f"lane_{label}_stride",
+        label=f"sample_{label}_stride",
     )
 
 
 def sample_space(planes: dict) -> tuple:
-    """``((label|None, extent|None), ...)``: the launch shape ``planes`` declare,
+    """``((label|None, extent|None), ...)``: the launch shape the declarations state,
     one unlabelled runtime axis for a kernel that declares none."""
     return next(
         (p.grid for p in planes.values() if getattr(p, "grid", None)), ((None, None),)
@@ -181,7 +181,7 @@ def tracing(axes: tuple, name: str | None = None, index: str = "i32"):
     """While a body is traced, ``axes`` is the Grid ``u.at(...)`` names its axes by, ``name`` the kernel and ``index``
     the dtype of its sample index and index literals (:func:`index_dtype`).
 
-    Yields ``{plane name: its leaf stating the Grid's axes}`` for the per-sample inputs read at another sample by axis, for
+    Yields ``{name: its leaf stating the Grid's axes}`` for the per-sample inputs read at another sample by axis, for
     :func:`placed_on_axes`."""
     before = (
         getattr(_trace, "axes", ((None, None),)),
@@ -224,8 +224,8 @@ def _plane_leaf(value: Value) -> tuple:
         and node.field_text("kind") != "prior_read"
     ):
         raise HawkError(
-            "at() reads an input plane at another sample; a value computed in this "
-            "launch has no other sample's value here — only a plane that existed before "
+            "at() reads an input array at another sample; a value computed in this "
+            "launch has no other sample's value here — only an array that existed before "
             "the launch can be read at another sample (stage it, or pass it as an input)"
         )
     return node, narrow
@@ -250,7 +250,7 @@ def _on_axes(leaf: Any) -> Any:
 
 def read_at(value: Value, positional: tuple, named: dict, edge: str = "clamp") -> Value:
     """``u.at(...)``: the per-lane input ``value`` read at another lane, by flat lane index or by every Grid axis, under
-    the ``edge`` rule for a coordinate outside its axis (or a flat index outside the launch). Only a plane that existed
+    the ``edge`` rule for a coordinate outside its axis (or a flat index outside the launch). Only an array that existed
     before the launch can be read at another lane."""
     leaf, narrow = _plane_leaf(value)
     if edge not in EDGES:
@@ -340,8 +340,8 @@ def _unfolded(flat: Value, edge: str, axes: tuple) -> list:
 
 
 def placed_on_axes(sinks: tuple, by_axes: dict, axes: tuple) -> tuple:
-    """``sinks`` with every other read of the planes ``by_axes`` (read at another sample by Grid axis; see :func:`tracing`)
-    made over the plane that states the Grid's ``axes``: one slot is one plane, so all its reads state the same axes.
+    """``sinks`` with every other read of the arrays ``by_axes`` (read at another sample by Grid axis; see :func:`tracing`)
+    made over the array that states the Grid's ``axes``: one slot is one array, so all its reads state the same axes.
     Its flat reads become reads at the coordinates of the flat index, and this lane's own cell the read at this lane's
     coordinates."""
     if not by_axes:

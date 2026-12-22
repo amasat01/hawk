@@ -70,8 +70,8 @@ def check_layout(layout) -> None:
     ``"samples_last"``."""
     if layout is not None and layout not in LAYOUTS:
         raise HawkError(
-            f"layout={layout!r} is not one of 'samples_first' (planes are "
-            f"(N, w)), 'samples_last' (planes are (w, N)), or None")
+            f"layout={layout!r} is not one of 'samples_first' (arrays are "
+            f"(N, w)), 'samples_last' (arrays are (w, N)), or None")
 
 
 def split_marks(arrays: dict, layout=None):
@@ -248,8 +248,8 @@ def sample_major_refusal(name: str, shape: tuple, width: int) -> str:
     """The refusal for a sample-major plane only a copy could bind."""
     return (
         f"argument {name!r}: given sample-major, shape {shape}, but this "
-        f"kernel's plane is component-major ({width}, L). hawk.runtime binds "
-        f"by address and never copies, so it accepts a sample-major plane only "
+        f"kernel's array is component-major ({width}, L). hawk.runtime binds "
+        f"by address and never copies, so it accepts a sample-major array only "
         f"as a zero-copy transposed view (the .T of a contiguous ({width}, L) "
         f"array). Pass np.ascontiguousarray({name}.T), mark a free view with "
         f"hawk.samples_first({name}), allocate it as "
@@ -265,7 +265,7 @@ def ambiguous_refusal(name: str, shape: tuple, width: int) -> str:
         f"as sample-major (L, {width}) with L = {shape[-1]} (samples first); "
         f"hawk will not guess. Say which axis holds the samples, zero-copy: "
         f"pass layout=\"samples_first\" or layout=\"samples_last\" to the "
-        f"call (resolves every ambiguous plane), or mark this array: "
+        f"call (resolves every ambiguous array), or mark this array: "
         f"hawk.samples_first({name}) / hawk.samples_last({name})"
     )
 
@@ -314,5 +314,5 @@ def number_as_cell(name: str, value, dtype: str):
     else:
         fits = kind in "iuf" and (not numpy.isfinite(value) or bool(numpy.isfinite(numpy.array(value, dtype=target))))
     if not fits:
-        raise HawkError(f"argument {name!r}: the Python {type(value).__name__} {value!r} does not fit the plane's dtype {dtype}")
+        raise HawkError(f"argument {name!r}: the Python {type(value).__name__} {value!r} does not fit the array's dtype {dtype}")
     return numpy.array(value, dtype=target)

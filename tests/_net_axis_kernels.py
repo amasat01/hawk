@@ -23,7 +23,7 @@ def net_loss_for(S, contract="compensated"):
             c = W.at(net=lane.net, p=3 * h + 2)
             pred = pred + mask.at(net=lane.net, h=h) * c * m.tanh(a * x + b)
         return hawk.sum((pred - y) * (pred - y), over="sample", contract=contract)
-    return Kernel(f"net_loss_{S}_{contract}", net_loss.sinks, net_loss.planes)
+    return Kernel(f"net_loss_{S}_{contract}", net_loss.sinks, net_loss.arrays)
 
 
 if __name__ == "__main__":

@@ -132,7 +132,7 @@ def test_capacity_is_refused_by_name_where_it_has_no_meaning(
         square.bind(capacity=-1, x=np.zeros(4), y=np.zeros(4))
     with pytest.raises(
         HawkError,
-        match=r"capacity= makes the count plane 'active_count'; do not bind it as well",
+        match=r"capacity= makes the count array 'active_count'; do not bind it as well",
     ):
         square.bind(
             capacity=4,

@@ -194,7 +194,7 @@ def test_a_refined_run_over_an_active_set_equals_the_refined_run_over_every_samp
     assert report.compactions > 0
     assert (report.reorders > 0) == (active.reorder is not None)
     rtol = np.finfo(float).eps * (64 + 4 * report.steps)
-    np.testing.assert_allclose(got.planes["t"], want.planes["t"], rtol=rtol)
-    np.testing.assert_allclose(got.planes["v"], want.planes["v"], rtol=rtol)
+    np.testing.assert_allclose(got.arrays["t"], want.arrays["t"], rtol=rtol)
+    np.testing.assert_allclose(got.arrays["v"], want.arrays["v"], rtol=rtol)
     seeds = {"t": np.ones(n)}
     np.testing.assert_allclose(got.reverse(seeds)["y"], want.reverse(seeds)["y"], rtol=rtol * 16)

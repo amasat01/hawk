@@ -491,7 +491,7 @@ def _bind_grid(
         if total is not None and total != want:
             raise HawkError(
                 f"{where}: {first}={extent} gives {want} samples, but the "
-                f"sample-shaped planes bound hold {total}"
+                f"sample-shaped arrays bound hold {total}"
             )
         total = want
     elif total is None and not runtime:
@@ -501,7 +501,7 @@ def _bind_grid(
     ):
         raise HawkError(
             f"{where} has a runtime first axis {first!r} and this launch binds no "
-            f"per-sample plane to read it from; pass {first}=<extent of {first!r}> "
+            f"per-sample array to read it from; pass {first}=<extent of {first!r}> "
             "(a Table's or buffer's length is never the sample count)"
         )
     return out, total

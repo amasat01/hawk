@@ -29,8 +29,8 @@ from collections.abc import Callable
 from typing import Any, NoReturn
 
 from .. import _integers, _ir
-from ..errors import HawkError
-from ..retired import refuse_retired
+from ..errors import HawkError, refuse_moved_keywords
+from ..retired import RETIRED, refuse_retired
 from . import astpass, helpers, reduce
 from .ir_view import KernelIR
 from .decl import (
@@ -84,7 +84,7 @@ class Kernel:
         "name",
         "sinks",
         "walk",
-        "planes",
+        "arrays",
         "kind",
         "step",
         "one_step",
@@ -116,7 +116,7 @@ class Kernel:
         self,
         name: str,
         sinks: tuple[Any, ...],
-        planes: dict[str, Any] | None = None,
+        arrays: dict[str, Any] | None = None,
         *,
         kind: Any = None,
         step: Kernel | None = None,
@@ -125,8 +125,11 @@ class Kernel:
         source_digest: str | None = None,
         returns: Any = None,
         index_width: int | None = None,
+        **moved: Any,
     ) -> None:
         from ..ext import DEFAULT_KIND, _check_index_set
+
+        refuse_moved_keywords("Kernel", moved, {"planes": RETIRED["Kernel planes="]})
 
         stated = getattr(sinks, "_kernel_kind", None)
         if kind is not None and stated is not None and stated.samples is not None:
@@ -135,7 +138,7 @@ class Kernel:
         self.kind = kind if kind is not None else stated or DEFAULT_KIND
         sinks = _scattered_companion(self.kind, sinks)
         self.sinks = sinks
-        self.planes = {} if planes is None else planes
+        self.arrays = {} if arrays is None else arrays
         #: ``@hawk.kernel(index_width=...)``: 32 or 64, the width the kernel states for its sample index and addresses; ``None``
         #: when the extents decide. A kernel made from another (a derivative, a twin, a step) is given its parent's; a
         #: derivative's sinks state it too (:func:`hawk.diff.vjp`), so a kernel built from them alone keeps it.
@@ -145,16 +148,16 @@ class Kernel:
             else getattr(sinks, "index_width", None)
         )
         for count, appended in getattr(sinks, "counts", {}).items():
-            self.planes[count] = Plane(
+            self.arrays[count] = Plane(
                 "accum", INT32, axes=(("count", 1),), counts=appended
             )
         try:
             corrections = correction_slots(
-                self.planes, getattr(sinks, "companions", {}), sinks
+                self.arrays, getattr(sinks, "companions", {}), sinks
             )
             self.walk: _ir.Walk = _ir.cells_walk(
                 sinks,
-                (*_declared(self.planes), *(slot for slot, _ in corrections)),
+                (*_declared(self.arrays), *(slot for slot, _ in corrections)),
                 index_width=self.index_width,
             )
         except HawkError as refusal:
@@ -166,8 +169,8 @@ class Kernel:
         #: The launch shape, ``((label|None, extent|None), ...)`` row-major with the
         #: fastest axis last: the ``Grid[...]`` declared, else one unlabelled
         #: runtime axis. Read by the description and the bind doors.
-        #: A derivative (:func:`hawk.diff.vjp`) declares no planes and launches over its primal's.
-        self.sample_space = sample_space(self.planes)
+        #: A derivative (:func:`hawk.diff.vjp`) declares no arrays and launches over its primal's.
+        self.sample_space = sample_space(self.arrays)
         if self.sample_space[0][0] is None:
             self.sample_space = getattr(sinks, "sample_space", self.sample_space)
         #: The compaction group, a lane count (``@hawk.kernel(group=...)``): 1.
@@ -264,13 +267,18 @@ class Kernel:
 
     @property
     def reads_first(self) -> frozenset[str]:
-        """The planes the user's single step reads before it writes: a run must be given them, none is made as zeros."""
+        """The arrays the user's single step reads before it writes: a run must be given them, none is made as zeros."""
         return frozenset(_ir.prior_reads((self.step or self).walk))
 
     @property
     def lane_space(self) -> NoReturn:
         """The spelling of :attr:`sample_space` before 0.8, refused by name."""
         refuse_retired("Kernel.lane_space")
+
+    @property
+    def planes(self) -> NoReturn:
+        """Refused by name: the declarations of the kernel's arrays are :attr:`arrays`."""
+        refuse_retired("Kernel.planes")
 
     def __call__(self, *args: Any, **kwargs: Any) -> Any:
         """Run one launch where the arrays live: ``hawk.deploy(self)(*args, **kwargs)``, the plan built on the first call
@@ -333,10 +341,10 @@ def kernel(
     ``steps=1`` is the explicit opt-out: the plain kernel, always.
 
     ``time_step`` names the step-size parameter (a declared scalar input)
-    and ``time`` the time plane (default ``"t"`` once ``time_step`` is
+    and ``time`` the time array (default ``"t"`` once ``time_step`` is
     given). The plain kernel is unchanged; :func:`hawk.diff.tape` reads
-    them to promote the step size to a per-sample plane and to write the
-    time plane in index form. A time plane the body updates must update as
+    them to promote the step size to a per-sample array and to write the
+    time array in index form. A time array the body updates must update as
     ``t = t + dt`` (checked here, at decoration); one the body does not
     declare is minted by the twin.
 
@@ -381,17 +389,17 @@ def kernel(
     if time is not None and time_step is None:
         raise HawkError(
             f"kernel {fn.__name__!r}: time={time!r} needs time_step=, the "
-            "parameter the time plane advances by"
+            "parameter the time array advances by"
         )
     built = _kernel(fn, kind, steps, index_width)
-    count = check_group(fn.__name__, group, built.planes)
+    count = check_group(fn.__name__, group, built.arrays)
     for k in (built, built.step, built.one_step):
         if k is not None:
             k.group = count
     if jump is not None:
         from ..diff.jump import check_jump
 
-        planes = (built.step or built).planes
+        planes = (built.step or built).arrays
         checked = check_jump(fn.__name__, jump, planes)
         for k in (built, built.step, built.one_step):
             if k is not None:
@@ -452,7 +460,7 @@ def resolve_dispatch(kernel: Kernel, strategies: dict[str, str]) -> Kernel:
         with_strategies(
             step.sinks, chosen, correction_declarations(step), step.index_width
         ),
-        step.planes,
+        step.arrays,
         kind=step.kind,
         source_digest=step.source_digest,
         returns=step.returns,
@@ -1024,7 +1032,7 @@ def _own_declarations(
     params: list[str] = []
     for name in inspect.signature(fn).parameters:
         if isinstance(declared.get(name), (Fields, Rows)):
-            expanded = declared[name].planes(name)
+            expanded = declared[name].arrays(name)
             clash = sorted(
                 set(expanded) & (set(inspect.signature(fn).parameters) | set(own))
             )
@@ -1224,7 +1232,7 @@ def trace_value(fn: Callable[..., Any], bindings: dict[str, Any]) -> Value:
         sinks = [n for n in params if _is_sink(planes[n])]
         if sinks:
             raise HawkError(
-                f"trace_value({fn.__name__!r}): {sinks} declare an output plane; a traced "
+                f"trace_value({fn.__name__!r}): {sinks} declare an output; a traced "
                 "value commits nothing — return the value and commit it in the kernel "
                 "that uses it"
             )
@@ -1253,7 +1261,7 @@ def _call(
         if p.kind in (p.VAR_POSITIONAL, p.VAR_KEYWORD):
             raise HawkError(
                 f"{fn.__name__!r}: *{name} / **{name} cannot be traced — every "
-                "parameter is one declared plane"
+                "parameter is one declared array"
             )
         if p.kind is p.KEYWORD_ONLY:
             keyword[name] = args[name]
@@ -1332,7 +1340,7 @@ def _declared(planes: dict[str, Any]) -> tuple:
 def correction_slots(
     planes: dict[str, Any], companions: dict[str, str], sinks: tuple[Any, ...]
 ) -> list:
-    """``[(slot, axes)]`` of the correction planes a kernel declares, each slot stating the plane it corrects: those its planes
+    """``[(slot, axes)]`` of the correction arrays a kernel declares, each slot stating the array it corrects: those its arrays
     state (a traced kernel's), and those of the gradients a derivative compensates (``companions``), whose type and axes are
     those of their zero commit among ``sinks``."""
     out = [
@@ -1363,11 +1371,11 @@ def correction_slots(
 
 
 def correction_declarations(owner: Any) -> tuple:
-    """The slots that state the correction planes of ``owner`` (a kernel, a chain or a derivative), for a walk over its sinks to
-    check: a compensated accumulate whose correction plane is not among them is refused."""
+    """The slots that state the correction arrays of ``owner`` (a kernel, a chain or a derivative), for a walk over its sinks to
+    check: a compensated accumulate whose correction array is not among them is refused."""
     sinks = tuple(getattr(owner, "sinks", owner))
     found = correction_slots(
-        getattr(owner, "planes", None) or {},
+        getattr(owner, "arrays", None) or {},
         getattr(owner, "companions", None) or {},
         sinks,
     )
@@ -1599,7 +1607,7 @@ def _collect(
         if not committed:
             raise HawkError(
                 f"kernel {name!r}: the output {p!r} is declared but never committed "
-                "— every declared sink must be written (a plane this kernel only "
+                "— every declared sink must be written (an array this kernel only "
                 "reads is an input — declare it Scalar/Vector[W])"
             )
         sinks.extend(
@@ -1607,7 +1615,7 @@ def _collect(
         )  # a group is the sink of every output its scope commits
     if not sinks and not finishing:
         raise HawkError(
-            f"kernel {name!r}: declares no output plane; a kernel commits through a "
+            f"kernel {name!r}: declares no output; a kernel commits through a "
             "Mutable / WideOut parameter"
         )
     return tuple(sinks)

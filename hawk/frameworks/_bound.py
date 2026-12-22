@@ -60,7 +60,7 @@ def sample_count(name, sig, values, layout) -> int:
         if not sig.is_cell(n) and len(a.shape)
     ]
     if not counts:
-        raise ShapeError(f"{name}: needs a per-sample input plane to count the samples")
+        raise ShapeError(f"{name}: needs a per-sample input array to count the samples")
     stated = scalar_plane(sig, {key: a.shape for key, a in values.items()})
     source, n = stated if stated is not None else (None, counts[0])
     for key, array in values.items():
@@ -140,7 +140,7 @@ def bind(level, mode, planes, stream) -> BoundSet:
     if plan.kernel.active_set or plan.kernel.index_set:
         # every sample live, in order: the map and count this bound set owns
         n = max(a.shape[-1] for a in given.values())
-        every = ActiveSet(mask=np.zeros(n, dtype=bool)).planes(plan)
+        every = ActiveSet(mask=np.zeros(n, dtype=bool)).arrays(plan)
         maker = _place.Maker.at(device)
         given |= {name: maker.copy_of(array) for name, array in every.items()}
     with _scope(stream):

@@ -50,7 +50,7 @@ is the same on every run and at any thread count. `order` is an int32 plane the 
 naming how many there are; a real `keys` plane, a `K` below 1 and a `keys` of several axes are refused by name. A recording that holds a
 sort reverses, and no cotangent flows through `order` or `starts`.
 
-`hawk.reorder(planes, order)` permutes a list of planes in place so that `p[j]` holds what `p[order[j]]` held. `order` is an int32
+`hawk.reorder(arrays, order)` permutes a list of planes in place so that `p[j]` holds what `p[order[j]]` held. `order` is an int32
 or uint32 plane of `n` entries and every plane has `n` lanes as its last axis; a plane of a vector value, shape `(rows, n)`,
 moves each row by the same order. Reordering by the output of a sort puts every plane in key order:
 

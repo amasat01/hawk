@@ -322,7 +322,7 @@ def test_the_output_of_a_branch_is_a_select_sink_of_the_group_body():
         ),
         (
             "t[g.rank] = x",
-            r"a store into the scratch plane 't' inside an `if` or a `for` would run for every lane",
+            r"a store into the scratch array 't' inside an `if` or a `for` would run for every lane",
         ),
     ],
     ids=["barrier", "reduction", "scratch declaration", "scratch store"],
@@ -424,7 +424,7 @@ def test_a_loop_whose_trips_are_run_time_reads_back_after_the_loop_in_the_same_p
         ("g.barrier()", r"g\.barrier\(\.\.\.\) inside an `if` or a `for`"),
         (
             "t[g.rank] = x",
-            r"a store into the scratch plane 't' inside an `if` or a `for`",
+            r"a store into the scratch array 't' inside an `if` or a `for`",
         ),
     ],
     ids=["barrier", "scratch store"],

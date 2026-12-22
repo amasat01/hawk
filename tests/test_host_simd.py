@@ -289,7 +289,7 @@ def _run_mapped(bundle, positions, live):
     stated = hawk.ActiveSet(positions=positions[:live])
     step = hawk.plan(loaded).bind(
         omega=inp["omega"], zeta=inp["zeta"], dt=DT, terminated=terminated,
-        x=x, v=v, k=k, **stated.planes(loaded))
+        x=x, v=v, k=k, **stated.arrays(loaded))
     for _ in range(STEPS):
         step.launch()
     return x, v, k

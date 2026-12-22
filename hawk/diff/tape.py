@@ -5,12 +5,12 @@
 
 A windowed checkpoint–recompute reverse needs, for every step ``j`` of a
 window, the state the step READ: the one-step derivative's primal inputs.
-The twin is the step kernel itself plus three reserved planes:
+The twin is the step kernel itself plus three reserved arrays:
 
 * ``applied_steps`` (``Mutable`` i32, per sample): the steps this sample has
   applied; +1 per applied step, the finishing step included (the tail-break
   convention of a loop's per-sample count);
-* ``tape`` (an ``out`` plane of ``(W*w,)`` per sample, sample-last, i.e.
+* ``tape`` (an ``out`` array of ``(W*w,)`` per sample, sample-last, i.e.
   ``[W, w, N]`` in memory): row ``applied_steps mod W`` holds the PRE-step
   state, written before any commit and before ``applied_steps`` moves;
 * ``tape_on`` (an i32 uniform): the stores happen only when it is non-zero,
@@ -18,10 +18,10 @@ The twin is the step kernel itself plus three reserved planes:
   compiled entry as the recompute that does — their state results are
   bitwise equal by construction, in every compiler profile.
 
-The tape WIDTH is derived, not chosen: every state plane the step's
+The tape WIDTH is derived, not chosen: every state array the step's
 one-step ``vjp`` takes as a primal input (a floating-point ``Mutable`` read
 before its store) AND the step overwrites, in ``arg_spec`` order, flattened
-component by component. A plane written without being read is not taped.
+component by component. An array written without being read is not taped.
 
 The twin is named ``<name>_tape`` and takes the kernel's own form: an
 automatic kernel (``@hawk.kernel`` without ``steps=``, or ``steps="auto"``)
@@ -116,7 +116,7 @@ def tape(kernel: Any, window: int, *, events: str = "step") -> Any:
     if not planes:
         raise HawkError(
             f"hawk.diff.tape({name!r}): the step reads and overwrites no "
-            "floating-point state plane, so there is nothing to tape"
+            "floating-point state array, so there is nothing to tape"
         )
     suffix = SUFFIX if events == "step" else REFINE_SUFFIX
     single = _single_twin(step, planes, window, suffix)
@@ -126,8 +126,8 @@ def tape(kernel: Any, window: int, *, events: str = "step") -> Any:
 
 
 def taped_planes(step: Any) -> tuple:
-    """``((name, ttype), ...)``: the planes the twin tapes, in ``arg_spec``
-    order — floating-point ``Mutable`` planes read before their store and
+    """``((name, ttype), ...)``: the arrays the twin tapes, in ``arg_spec``
+    order — floating-point ``Mutable`` arrays read before their store and
     overwritten by the step."""
     walk = step.walk
     committed = {s.field_text("name") for s in step.sinks if _ir.is_a(s, "assign")}
@@ -155,7 +155,7 @@ def _tape_ttype(name: str, planes: tuple, window: int) -> Any:
     dtypes = {t.dtype for _, t in planes}
     if len(dtypes) != 1:
         raise HawkError(
-            f"hawk.diff.tape({name!r}): the taped planes mix {sorted(dtypes)}; "
+            f"hawk.diff.tape({name!r}): the taped arrays mix {sorted(dtypes)}; "
             "one tape holds one floating-point type"
         )
     width = sum(_ir.element_count(t) for _, t in planes)
@@ -217,7 +217,7 @@ def _single_twin(step: Any, planes: tuple, window: int, suffix: str) -> Any:
     return Kernel(
         step.name + suffix,
         sinks,
-        step.planes,
+        step.arrays,
         kind=step.kind,
         index_width=step.index_width,
     )
@@ -303,7 +303,7 @@ def _fused_twin(step: Any, single: Any, planes: tuple, window: int, suffix: str)
     return Kernel(
         step.name + suffix,
         tuple(out),
-        step.planes,
+        step.arrays,
         kind=step.kind,
         step=single,
         one_step=single,
@@ -325,9 +325,9 @@ REFINED_SUFFIX = "_refined"
 
 def check_time(kernel: Any, time: str, time_step: str) -> None:
     """Refuse a time declaration the body contradicts: ``time_step`` must be
-    a floating-point rank-0 input the body reads, and a time plane the body
+    a floating-point rank-0 input the body reads, and a time array the body
     commits must be updated exactly as ``time = time + time_step`` (either
-    operand order), its launch-start value plus the step. A time plane the
+    operand order), its launch-start value plus the step. A time array the
     body does not declare is legal (the twin mints it)."""
     step = getattr(kernel, "step", None) or getattr(kernel, "one_step", None) or kernel
     name = step.name
@@ -357,7 +357,7 @@ def check_time(kernel: Any, time: str, time_step: str) -> None:
         if any(_ir.is_a(n, "leaf") and n.field_text("name") == time for n in nodes):
             raise HawkError(
                 f"kernel {name!r}: time={time!r} is read but never updated; a "
-                "time plane is a Mutable the step advances by time_step"
+                "time array is a Mutable the step advances by time_step"
             )
         return
     value = sink.operands[0]
@@ -374,7 +374,7 @@ def check_time(kernel: Any, time: str, time_step: str) -> None:
     )
     if not ok:
         raise HawkError(
-            f"kernel {name!r}: the time plane {time!r} must advance as "
+            f"kernel {name!r}: the time array {time!r} must advance as "
             f"`{time} = {time} + {time_step}` (its launch-start value plus the "
             "step), so the twin can write it in index form; got a different "
             "update"
@@ -387,14 +387,14 @@ def _time(step: Any) -> tuple | None:
 
 
 def time_plane_names(kernel: Any) -> dict | None:
-    """The time plane and the step plane of ``kernel``, ``{"plane": <time plane>, "step": <step size>}``, or ``None`` for a kernel
+    """The time array and the step array of ``kernel``, ``{"plane": <time array>, "step": <step size>}``, or ``None`` for a kernel
     that declares no ``time_step=``. The description states them, so a consumer reads the time of a run without spelling a suffix."""
     got = _time(kernel)
     return None if got is None else {"plane": got[0], "step": got[1]}
 
 
 def refine_plane_names(kernel: Any) -> dict | None:
-    """The extra per-sample planes the refine entry of ``kernel`` reads, ``{"t0": <time plane at launch start>, "tau":
+    """The extra per-sample arrays the refine entry of ``kernel`` reads, ``{"t0": <time array at launch start>, "tau":
     <partial step>}``, or ``None`` for a kernel that declares no ``time_step=``. The description states them, so a consumer
     never spells the suffixes."""
     got = _time(kernel)
@@ -427,7 +427,7 @@ def _promoted(step: Any, *, tau: bool = False) -> Any:
     nodes = _ir.post_order(step.sinks)
     if any(_ir.is_a(n, "loop") for n in nodes):
         raise HawkError(
-            f"hawk.diff.tape({step.name!r}): promoting the time plane through a "
+            f"hawk.diff.tape({step.name!r}): promoting the time array through a "
             "loop in the step body is not built"
         )
     dt_leaves = [n for n in nodes if _ir.is_a(n, "leaf") and n.field_text("name") == dt]
@@ -453,7 +453,7 @@ def _promoted(step: Any, *, tau: bool = False) -> Any:
         others = tuple(s for s in sinks if not _ir.is_a(s, "finish"))
         sinks = (*others, _assign(t, t_value, ttype), *finishes)
     out = Kernel(
-        step.name, sinks, step.planes, kind=step.kind, index_width=step.index_width
+        step.name, sinks, step.arrays, kind=step.kind, index_width=step.index_width
     )
     out.time, out.time_step = t, dt
     out.jump = step.jump
@@ -491,7 +491,7 @@ def _closed_stop(step: Any, t_value: Any) -> Any:
         for s in step.sinks
     )
     out = Kernel(
-        step.name, sinks, step.planes, kind=step.kind, index_width=step.index_width
+        step.name, sinks, step.arrays, kind=step.kind, index_width=step.index_width
     )
     out.time, out.time_step = step.time, step.time_step
     out.jump = step.jump
@@ -540,12 +540,12 @@ def _d_dt(g: Any, t_value: Any) -> Any:
 def refine_entry(kernel: Any) -> Any:
     """The REFINE entry ``<name>_refine`` of a kernel declaring
     ``time_step=``: one step from the state a sample held before its stop
-    step, of size ``<dt>_tau`` (a per-sample plane), with the time plane in
+    step, of size ``<dt>_tau`` (a per-sample array), with the time array in
     the split index form ``(t_0 + k*dt) + tau`` — so ``d t / d tau == 1``.
 
-    Reads every state plane (and ``applied_steps`` = ``k``, ``<t>_0``, the
-    grid step ``dt``) as plain inputs and commits ``<plane>_refined`` per
-    committed state plane plus ``event_g<i>`` per stop guard
+    Reads every state array (and ``applied_steps`` = ``k``, ``<t>_0``, the
+    grid step ``dt``) as plain inputs and commits ``<name>_refined`` per
+    committed state array plus ``event_g<i>`` per stop guard
     (:func:`hawk.diff.event.event_guard`'s convention, ``g <= 0`` stops): a
     pure function of its inputs, so :func:`~hawk.diff.jvp` w.r.t.
     ``<dt>_tau`` gives the step's and the guard's derivative in the partial
@@ -602,25 +602,25 @@ def step_vjp(
     steps_reverse: str = "per_step",
 ) -> Any:
     """The vjp of ONE step of an in-place step kernel (one that updates
-    ``Mutable`` planes and finishes its samples), for a reverse through a
-    rollout. :func:`~hawk.diff.vjp` refuses such a kernel, because a plane
+    ``Mutable`` arrays and finishes its samples), for a reverse through a
+    rollout. :func:`~hawk.diff.vjp` refuses such a kernel, because an array
     read before it is assigned holds the previous step's value; here the
-    step is read as a pure function of the values its planes hold BEFORE it.
+    step is read as a pure function of the values its arrays hold BEFORE it.
 
-    Naming contract (the planes of the result):
+    Naming contract (the arrays of the result):
 
-    * a plane the derivative needs is read under its own name and holds its
+    * an array the derivative needs is read under its own name and holds its
       value before the step (for a taped run, a row of :func:`tape`'s tape);
-    * ``bar_<plane>_next`` (adjoint in) is ∂J/∂(``<plane>`` after the step),
-      one per plane the step commits;
-    * ``bar_<plane>`` (gradient out) is ∂J/∂(``<plane>`` before the step),
+    * ``bar_<name>_next`` (adjoint in) is ∂J/∂(``<name>`` after the step),
+      one per array the step commits;
+    * ``bar_<name>`` (gradient out) is ∂J/∂(``<name>`` before the step),
       one per differentiable input (``wrt`` narrows them, as for ``vjp``).
 
     The stop rule and the step count are not differentiated (a sample's stop
     step is fixed by the recorded run). A kernel declaring ``time_step=`` is
     read in the taping twin's index form, so the result also reads
     ``applied_steps`` (the step's index), ``<t>_0`` and the step size as a
-    per-sample plane — the same planes the twin binds. A default automatic or
+    per-sample array — the same arrays the twin binds. A default automatic or
     ``steps=K`` kernel is differentiated through its single step.
 
     The result is tagged as the derivative of that single step (its name).
@@ -630,8 +630,8 @@ def step_vjp(
     one; it is never looked up elsewhere in a folder or the cache.
 
     ``steps_reverse="fused"`` on ``hawk.steps(k, K)`` (a fixed integer ``K``)
-    instead gives the reverse of ALL ``K`` steps in ONE launch: the same planes
-    (``bar_<plane>_next`` in, ``bar_<plane>`` out, the state before the block
+    instead gives the reverse of ALL ``K`` steps in ONE launch: the same arrays
+    (``bar_<name>_next`` in, ``bar_<name>`` out, the state before the block
     read under its own name), tagged as the derivative of the fused kernel and
     recording ``steps_reverse`` in the description. It re-runs the forward from the
     block's start, so it needs no tape row. State adjoints equal ``K`` calls of
@@ -675,12 +675,12 @@ def step_vjp(
 
 
 def step_function(kernel: Any) -> Any:
-    """ONE step of an in-place step kernel as a pure map: a kernel that reads every carried (``Mutable``) plane as it was
-    before the step, writes each new value to the separate plane ``<plane>_next`` and leaves its inputs untouched. The
+    """ONE step of an in-place step kernel as a pure map: a kernel that reads every carried (``Mutable``) array as it was
+    before the step, writes each new value to the separate array ``<name>_next`` and leaves its inputs untouched. The
     kernel is named ``<kernel>_step`` and keeps the jump of the step. It is an ordinary kernel, so :func:`~hawk.diff.jvp`
     and :func:`~hawk.diff.vjp` differentiate it, and :func:`step_vjp` is the vjp of it.
 
-    A kernel that carries no floating-point state plane is refused by name (the taping of its single step refuses it).
+    A kernel that carries no floating-point state array is refused by name (the taping of its single step refuses it).
 
     Example::
 
@@ -761,16 +761,16 @@ def _step_vjp(kernel: Any, *, wrt, primal_unit, steps_reverse) -> Any:
 
 def step_jvp(kernel: Any, *, wrt=None) -> Any:
     """The forward-mode twin of ONE step of an in-place step kernel, for a
-    tangent carried across launches: a kernel that commits each state plane
-    ``<plane>`` AND ``dot_<plane>`` (its tangent), both advanced by the same
+    tangent carried across launches: a kernel that commits each state array
+    ``<name>`` AND ``dot_<name>`` (its tangent), both advanced by the same
     step. Where :func:`step_vjp` runs backwards over a taped rollout, this
     runs forward beside the primal and needs no tape, so it launches like
     any step kernel: ``hawk.steps(result, K)``, or paced by ``hawk.until_done``.
 
-    The tangent of a state plane is carried like the plane (``dot_<plane>``
+    The tangent of a state array is carried like the array (``dot_<name>``
     is read at the launch start and written at its end); ``wrt`` names the
     other inputs differentiated (a ``Param`` by name, ``None`` for all), and
-    every state plane is always differentiated. Seed ``dot_<input>`` before
+    every state array is always differentiated. Seed ``dot_<input>`` before
     the first launch. A sample that terminates keeps its tangent, as it keeps
     its state. A kernel declaring ``jump=`` or reading parameter cells is
     refused: their tangent is not carried here.
@@ -812,7 +812,7 @@ def step_jvp(kernel: Any, *, wrt=None) -> Any:
                 step.sinks, as_plain_reads(tuple(s.operands[0] for s in step.sinks))
             )
         ),
-        step.planes,
+        step.arrays,
         kind=step.kind,
         index_width=step.index_width,
     )
@@ -837,7 +837,7 @@ def step_jvp(kernel: Any, *, wrt=None) -> Any:
         f"{step.name}_jvp",
         tuple(step.sinks)
         + tuple(_ir.with_value(s, v) for s, v in zip(tangent, values)),
-        step.planes,
+        step.arrays,
         kind=step.kind,
         index_width=step.index_width,
     )

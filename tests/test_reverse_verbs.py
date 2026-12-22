@@ -126,8 +126,8 @@ def plan_four(cache_dir):
 def test_the_reverse_of_a_recorded_run_equals_the_closed_form(plan):
     runner, grads = _recorded_run(plan)
     x_t, d_x0, d_a, d_b = _closed_form()
-    assert np.array_equal(runner.planes["x"], x_t) or np.allclose(
-        runner.planes["x"], x_t, rtol=4 * EPS, atol=0.0
+    assert np.array_equal(runner.arrays["x"], x_t) or np.allclose(
+        runner.arrays["x"], x_t, rtol=4 * EPS, atol=0.0
     )
     np.testing.assert_allclose(grads["x"], d_x0, rtol=8 * EPS, atol=0.0)
     np.testing.assert_allclose(grads["a"], d_a, rtol=64 * EPS, atol=0.0)
@@ -286,7 +286,7 @@ def test_a_kernel_passed_to_a_recorded_run_is_deployed_recordable(
     result = hawk.simulate(one, max_steps=40, record=True, window=5, **_planes())
     grads = hawk.reverse(result.record, {"x": G})
     np.testing.assert_allclose(grads["x"], _closed_form()[1], rtol=8 * EPS)
-    assert result.record.runner.planes["x"] is result.x
+    assert result.record.runner.arrays["x"] is result.x
 
 
 def test_the_library_refuses_a_reverse_without_a_recorded_run_by_name(plan):
@@ -385,7 +385,7 @@ def test_a_kernel_with_a_time_step_records_and_reverses_with_the_start_copy_of_i
     )
     runner.run()
     grads = runner.reverse({"x": G})
-    np.testing.assert_allclose(runner.planes["x"], X0 + steps * dt, rtol=8 * EPS)
+    np.testing.assert_allclose(runner.arrays["x"], X0 + steps * dt, rtol=8 * EPS)
     np.testing.assert_allclose(grads["x"], G, rtol=8 * EPS)
     np.testing.assert_allclose(grads["dt"], np.sum(G * steps), rtol=64 * EPS)
     assert "t_0" not in grads

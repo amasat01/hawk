@@ -69,7 +69,7 @@ def looped(lane: Grid["net", "sample":SAMPLES], W: Table["net", "p":PARAMS], x: 
 
 def _build(dtype, root, source):
     """``(dtype, bundle of the gradient kernel, the gradient kernel)`` of the loss ``source``, built for the host."""
-    loss = Kernel(f"{source.name}_{dtype}", source.sinks, source.planes)
+    loss = Kernel(f"{source.name}_{dtype}", source.sinks, source.arrays)
     home = hawk.build([loss], root / "loss", targets=("host",), precision=dtype, options={"host.profile": "native"})
     grad = Kernel(f"{source.name}_g_{dtype}", vjp(loss, wrt=("W",), primal_unit=home.key))
     return dtype, hawk.build([grad], root / "grad", targets=("host",), precision=dtype, options={"host.profile": "native"}), grad

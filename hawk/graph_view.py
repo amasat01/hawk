@@ -34,7 +34,7 @@ def plot(pipeline, ax=None, *, edge_labels: bool = True, show_schedule: bool = T
     """Draw the built graph ``pipeline`` into ``ax`` and return the figure that holds it.
 
     Each node is a labelled box (gid ``node``) placed at its level, each edge an arrow (a patch) styled by its kind, and, with
-    ``edge_labels``, the plane an edge carries is written on it (gid ``edge-label``). With ``show_schedule`` the columns are
+    ``edge_labels``, the array an edge carries is written on it (gid ``edge-label``). With ``show_schedule`` the columns are
     named by level. Without ``ax`` a new figure is made, outside pyplot's state.
     """
     try:
@@ -87,11 +87,11 @@ def plot(pipeline, ax=None, *, edge_labels: bool = True, show_schedule: bool = T
                 mutation_scale=10,
             )
         )
-        if edge_labels and edge.plane:
+        if edge_labels and edge.array:
             ax.text(
                 (x0 + x1) / 2,
                 (y0 + y1) / 2,
-                edge.plane,
+                edge.array,
                 ha="center",
                 va="bottom",
                 fontsize=8,

@@ -151,7 +151,7 @@ def test_a_fused_write_first_kernel_runs_without_its_plane_under_run_a_call_and_
     assert plan(x=x, terminated=np.zeros(N, dtype=bool)).tobytes() == want.tobytes()
     stopped = hawk.until_done(plan, max_steps=8, x=x)
     stopped.run()
-    assert stopped.planes["y"].tobytes() == want.tobytes()
+    assert stopped.arrays["y"].tobytes() == want.tobytes()
 
 
 def _make_z(

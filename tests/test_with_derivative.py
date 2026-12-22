@@ -22,7 +22,7 @@ def _g(x: Scalar, p: Param, y: Mutable[Scalar]):
 def test_with_derivative_is_one_plain_kernel_with_declared_tangent_planes():
     k = with_derivative(_g, wrt=("x",))
     assert isinstance(k, hawk.Kernel) and k.name == "_g_with_derivative"
-    assert list(k.planes) == ["x", "p", "y", "dot_x", "dot_y"]
+    assert list(k.arrays) == ["x", "p", "y", "dot_x", "dot_y"]
     assert with_derivative(_g, wrt=("x",), name="g_and_dg").name == "g_and_dg"
 
 

@@ -211,8 +211,8 @@ def place_of(arrays: dict, where: str, asked: Asked | None = None) -> tuple | No
     if len(found) > 1:
         (first, (a, _)), (second, (b, _)) = list(found.items())[:2]
         raise HawkError(
-            f"{where}: the planes of one launch live in one place; {a!r} is on the DLPack device {first} and "
-            f"{b!r} is on {second}; put a hawk.copy before the launch, so that its planes are in one memory"
+            f"{where}: the arrays of one launch live in one place; {a!r} is on the DLPack device {first} and "
+            f"{b!r} is on {second}; put a hawk.copy before the launch, so that its arrays are in one memory"
         )
     for device, (_, array) in found.items():
         return device, array

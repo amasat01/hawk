@@ -200,8 +200,8 @@ def _sum_over(contract):
 
 
 AUTO, COMP = _sum_over("auto"), _sum_over("compensated")
-AUTO_KERNEL = Kernel("ksum_a", AUTO.sinks, AUTO.planes)
-COMP_KERNEL = Kernel("ksum_c", COMP.sinks, COMP.planes)
+AUTO_KERNEL = Kernel("ksum_a", AUTO.sinks, AUTO.arrays)
+COMP_KERNEL = Kernel("ksum_c", COMP.sinks, COMP.arrays)
 
 GROUPS = ((gather, vgather),
           (hist, store),
@@ -610,7 +610,7 @@ def test_over_by_label_position_and_tuple_agree(over):
         return hawk.sum(x, over="sample")
 
     assert _ir.digest(by.walk) == _ir.digest(ref.walk)
-    assert list(by.planes["out"].axes) == [("channel", 4), ("input", 8)]
+    assert list(by.arrays["out"].axes) == [("channel", 4), ("input", 8)]
 
 
 def test_over_two_axes_keeps_one_and_over_every_axis_is_the_cell():
@@ -622,7 +622,7 @@ def test_over_two_axes_keeps_one_and_over_every_axis_is_the_cell():
     def every(lane: Grid["channel":4, "input":8, "sample":32], x: Scalar) -> Scalar:
         return hawk.sum(x, over=(0, 1, 2))
 
-    assert list(two.planes["out"].axes) == [("channel", 4)]
+    assert list(two.arrays["out"].axes) == [("channel", 4)]
     assert [s.cls for s in every.sinks] == ["SampleSum"]
 
 
@@ -734,23 +734,23 @@ def test_refuses_a_sink_whose_axes_are_not_the_kept_ones():
 
 
 def test_refuses_an_at_of_an_output_or_a_computed_value():
-    with pytest.raises(HawkError, match="only a plane that existed before the launch"):
+    with pytest.raises(HawkError, match="only an array that existed before the launch"):
         @kernel
         def k(x: Scalar, i: Index, y: Mutable[Scalar]):
             y = y.at(i) + x
-    with pytest.raises(HawkError, match="only a plane that existed before the launch"):
+    with pytest.raises(HawkError, match="only an array that existed before the launch"):
         @kernel
         def k2(x: Scalar, i: Index, d: Mutable[Scalar]):
             d = (x * x).at(i)
 
 
 def test_refuses_a_plane_at_two_extents():
-    with pytest.raises(HawkError, match="one plane has one extent"):
+    with pytest.raises(HawkError, match="one array has one extent"):
         @kernel
         def k(x: Scalar, lane: Index, y: Mutable[Scalar]):
             y = x
             hawk.scatter(y)[lane] += 1.0
-    with pytest.raises(HawkError, match="one plane has one extent"):
+    with pytest.raises(HawkError, match="one array has one extent"):
         @kernel
         def k2(x: Scalar, lane: Index, y: Mutable[Scalar]):
             hawk.scatter(y)[lane] += 1.0

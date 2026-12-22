@@ -9,9 +9,9 @@ same ``canonical()`` walk, emitter and cache as any primal, so a partially-read
 compound quantity must still bind every wire (a gradient w.r.t. position never
 reads ``vel``).
 
-Reverse mode seeds one adjoint plane per primal sink and accumulates
+Reverse mode seeds one adjoint array per primal sink and accumulates
 contributions from the rule table, un-broadcasting a rank-0 operand's adjoint
-with a ``sum``. Forward mode seeds one tangent plane per ``wrt`` input and
+with a ``sum``. Forward mode seeds one tangent array per ``wrt`` input and
 pushes tangents along the same traversal. A ``lookup`` gather ``at(e)`` and a
 scatter-add ``Update`` are each other's reverse-mode transpose.
 """
@@ -240,13 +240,13 @@ def _refuse_prior_read(seq: Sequence[Any]) -> None:
     for node in seq:
         if _ir.is_a(node, "leaf") and node.field_text("kind") == "prior_read":
             raise HawkError(
-                f"{node.field_text('name')!r} is read before it is assigned: a plane's "
+                f"{node.field_text('name')!r} is read before it is assigned: an array's "
                 "launch-start value is a recurrence across launches; its "
                 "derivative needs the value the primal launch overwrites, "
                 "and hawk keeps no tape inside a launch. Across launches, "
                 "step_jvp (forward) or step_vjp with tape / hawk.deploy(record=True) "
                 "(reverse) carry it; to differentiate this kernel as it stands, "
-                "start the plane from zeros (`curve = hawk.math.vec(0.0, ...)`) "
+                "start the array from zeros (`curve = hawk.math.vec(0.0, ...)`) "
                 "or write it element by element over every index, and "
                 "differentiate the per-launch term"
             )
@@ -359,8 +359,8 @@ def vjp(
     primal_unit: str | None = None,
     strategy: Mapping[str, str] | None = None,
 ) -> Derived:
-    """The reverse-mode derivative IR of ``primal``: one adjoint plane per
-    primal sink in, one gradient plane per ``wrt`` input out. Returned as
+    """The reverse-mode derivative IR of ``primal``: one adjoint array per
+    primal sink in, one gradient array per ``wrt`` input out. Returned as
     :class:`Derived`, tagging ``primal``'s name and the resolved ``wrt``.
 
     ``primal_unit=`` names the digest of the unit ``primal`` was already
@@ -385,8 +385,8 @@ def vjp(
 @_rederivable
 def graph_vjp(primal: Any, *, wrt: Sequence[str] | None = None) -> Derived:
     """:func:`vjp` of a kernel launched in a graph that is reversed. For each store of the primal that may leave elements of its
-    plane as they were (a keyed store, or any store of a kernel with a termination mask) it also writes, into a plane of
-    :attr:`Derived.priors`, the same store of zero: over a copy of the plane's cotangent, what is left is the cotangent of the
+    array as they were (a keyed store, or any store of a kernel with a termination mask) it also writes, into an array of
+    :attr:`Derived.priors`, the same store of zero: over a copy of the array's cotangent, what is left is the cotangent of the
     value before the launch."""
     return _reverse_of(primal, wrt, None, None, graph=True)
 
@@ -896,7 +896,7 @@ class _Demoted:
 
     def __init__(self, primal: Any, sinks: tuple) -> None:
         self.name, self.sinks, self.walk = primal.name, sinks, primal.walk
-        self.planes = getattr(primal, "planes", {})
+        self.arrays = getattr(primal, "arrays", {})
         self.kind = getattr(primal, "kind", None)
         self.jump = getattr(primal, "jump", None)
 
@@ -904,7 +904,7 @@ class _Demoted:
 def jvp(
     primal: Any, *, wrt: Sequence[str] | None = None, primal_unit: str | None = None
 ) -> Derived:
-    """The forward-mode derivative IR of ``primal``: one tangent plane
+    """The forward-mode derivative IR of ``primal``: one tangent array
     per ``wrt`` input in, one directional-derivative sink per primal sink out.
     Returned as :class:`Derived`, tagging ``primal``'s name and the resolved
     ``wrt`` (see that class). ``primal_unit=`` is :func:`vjp`'s (see there).
@@ -929,8 +929,8 @@ def with_derivative(
 ) -> Any:
     """ONE kernel that computes ``primal``'s outputs and their forward-mode tangents along ``wrt``: the sinks of
     ``primal`` followed by the sinks of :func:`jvp`. The result is a plain :class:`hawk.Kernel` (not a derivative
-    kernel), so it runs anywhere a kernel runs, as a step of a ``hawk.Graph`` builder included. Its planes are
-    ``primal``'s, plus one tangent plane per ``wrt`` input and one per output, named with :data:`TANGENT_PREFIX`.
+    kernel), so it runs anywhere a kernel runs, as a step of a ``hawk.Graph`` builder included. Its arrays are
+    ``primal``'s, plus one tangent array per ``wrt`` input and one per output, named with :data:`TANGENT_PREFIX`.
     Named ``<primal>_with_derivative`` unless ``name`` is given. A ``hawk.steps(k, K)`` kernel is refused: its tangent
     is carried across the steps by :func:`jvp`."""
     from ..trace.kernel import Kernel
@@ -945,7 +945,7 @@ def with_derivative(
     tangent = _jvp(primal, wrt=wrt, stored=True)
     sinks = (*_sinks_of(one), *tangent)
     label = name or f"{_primal_name(one) or 'kernel'}_with_derivative"
-    declared = dict(getattr(one, "planes", None) or {})
+    declared = dict(getattr(one, "arrays", None) or {})
     if declared:  # a tangent plane is declared like the plane it is the tangent of, so calls bind and size it
         names = [
             nm
@@ -1277,7 +1277,7 @@ def _reverse_pass(
             if derived.accumulated:
                 if accumulated is None:
                     raise HawkError(
-                        "a loop that accumulates a gradient plane per iteration "
+                        "a loop that accumulates a gradient array per iteration "
                         "reached a reverse pass that cannot own it (a dispatch "
                         "branch): not built"
                     )
@@ -1612,7 +1612,7 @@ def _is_ordered_fold(node: Any) -> bool:
 
 def _ranked(primal: Any) -> dict:
     """``{plane: the plane of its winner samples}`` of the ordered minimums and maximums of ``primal``, as its planes state them."""
-    planes = getattr(primal, "planes", None) or {}
+    planes = getattr(primal, "arrays", None) or {}
     return {
         plane.winner_of: name
         for name, plane in planes.items()
@@ -1628,7 +1628,7 @@ def _winner_mask(sink: Any, name: Any) -> tuple[Any, tuple]:
     ranked = sink.field_text("name")
     if ranked not in name.winners:
         raise HawkError(
-            f"{ranked!r} is an ordered fold of a kernel that states no winner plane for it"
+            f"{ranked!r} is an ordered fold of a kernel that states no winner array for it"
         )
     winners = name.winners[ranked]
     context, indices = sink.ctx, _indices_of(sink)
@@ -1820,7 +1820,7 @@ def _claims(
 
 def _appended(primal: Any) -> dict:
     """``{count plane: the list it counts}`` of the lists ``hawk.append`` fills in ``primal``, as its planes state them."""
-    planes = getattr(primal, "planes", None) or {}
+    planes = getattr(primal, "arrays", None) or {}
     return {
         name: plane.counts
         for name, plane in planes.items()
@@ -1853,7 +1853,7 @@ def _recorded_places(primal: Any, kept: tuple, appended: dict) -> tuple:
         if holder is None:
             raise HawkError(
                 f"{primal!r} appends to {store.field_text('name')!r} without storing the slot the sample took: the reverse "
-                "derivative reads the adjoint at the primal run's places, so store the slot in an integer plane: "
+                "derivative reads the adjoint at the primal run's places, so store the slot in an integer parameter: "
                 "`slot = hawk.append(...)` then `place = slot` with `place: Mutable[Int32]`"
             )
         holders.append(holder)
@@ -1905,7 +1905,7 @@ def _sinks_of(
         kept = _recorded_places(primal, kept, appended)
     if not kept:
         raise HawkError(
-            f"{primal!r} only finishes its sample — it commits no plane to differentiate"
+            f"{primal!r} only finishes its sample — it commits no array to differentiate"
         )
     return kept
 
@@ -1948,7 +1948,7 @@ def _wrt(seq: Iterable[Any], wrt: Sequence[str] | None) -> tuple[Any, ...]:
     )
     if integers:
         raise HawkError(
-            f"wrt names {integers}: an integer plane (int32/uint32) carries no "
+            f"wrt names {integers}: an integer array (int32/uint32) carries no "
             "derivative; drop it from wrt= (a float computed from it through "
             "hawk.math.floating is differentiated with respect to its float inputs)"
         )
@@ -2035,7 +2035,7 @@ class _Namer:
             raise HawkError(
                 f"the derived name {derived!r} for {name!r} collides with "
                 f"{held!r} — flattening the compound-wire namespace made two "
-                "planes one"
+                "arrays one"
             )
         return derived
 

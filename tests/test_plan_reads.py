@@ -303,7 +303,7 @@ def test_a_second_thread_on_a_busy_plan_waits_and_both_results_are_right(loaded)
         try:
             for _ in range(20):
                 bound.launch()
-                results.append(bound.planes["y"].copy())
+                results.append(bound.arrays["y"].copy())
         except Exception as error:  # noqa: BLE001 - any refusal is the failure under test
             errors.append(error)
 
@@ -403,7 +403,7 @@ def test_a_launch_that_enters_while_another_thread_is_inside_the_plan_waits_and_
                 entered = time.perf_counter()
                 bound.launch()
                 spans[name].append((entered, time.perf_counter()))
-                seen.append(bound.planes["y"].copy())
+                seen.append(bound.arrays["y"].copy())
                 begun.set()
                 if stop():
                     return

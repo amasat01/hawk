@@ -42,13 +42,13 @@ Only samples 6, 2 and 4 stepped, five times each; the others kept their values.
 
 ## Make the planes from a mask
 
-`hawk.ActiveSet(mask).planes(plan)` returns the two planes for a mask (set means finished), named and typed as the kernel reads them. `ActiveSet(positions=...)` states the map directly. Calling `planes` again writes the mask as it is then into the same arrays, so a bound plan sees the change.
+`hawk.ActiveSet(mask).arrays(plan)` returns the two planes for a mask (set means finished), named and typed as the kernel reads them. `ActiveSet(positions=...)` states the map directly. Calling `planes` again writes the mask as it is then into the same arrays, so a bound plan sees the change.
 
 ```python
 done = np.zeros(n, dtype=bool)
 done[::3] = True
 fresh = {**planes, "x": np.zeros(n)}
-bound = plan.bind(**fresh, **hawk.ActiveSet(done).planes(plan))
+bound = plan.bind(**fresh, **hawk.ActiveSet(done).arrays(plan))
 bound.launch()
 print(fresh["x"])       # [0. 2. 3. 0. 5. 6. 0. 8.]
 ```

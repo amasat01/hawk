@@ -336,7 +336,7 @@ def test_the_recorded_run_reverse_through_a_loop_return_equals_central_differenc
     plan = hawk.deploy(hawk.kernel(_step, steps=1), record=True, window=4, cache_dir=str(tmp_path))
     runner = hawk.until_done(plan, max_steps=10, record=True, x=x.copy(), t=np.zeros(n), t_final=horizon)
     runner.run()
-    np.testing.assert_allclose(np.asarray(runner.planes["x"]), model(x), rtol=1e-12)
+    np.testing.assert_allclose(np.asarray(runner.arrays["x"]), model(x), rtol=1e-12)
     grads = np.asarray(runner.reverse({"x": weight})["x"])
     central = weight * (model(x + h) - model(x - h)) / (2 * h)
     steady = np.array([all(_gradient_reference(q + h)[1] == _gradient_reference(q - h)[1] for q in

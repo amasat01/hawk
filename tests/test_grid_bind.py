@@ -222,7 +222,7 @@ def test_a_static_kernel_with_the_wrong_shape_is_refused(loaded):
 def test_a_tables_only_grid_kernel_without_an_extent_is_refused(loaded):
     k = loaded["tables_only"]
     th = np.arange(4.0)
-    with pytest.raises(HawkError, match=r"binds no per-sample plane to read it from; pass "
+    with pytest.raises(HawkError, match=r"binds no per-sample array to read it from; pass "
                                         r"channel=<extent of 'channel'>.*never the sample count"):
         hawk.run(k, th=th, acc=np.zeros(4))
     acc = np.zeros(4)
@@ -234,7 +234,7 @@ def test_a_tables_only_grid_kernel_without_an_extent_is_refused(loaded):
 
 
 def test_a_tables_only_flat_kernel_without_an_extent_is_refused(loaded):
-    with pytest.raises(HawkError, match=r"no bound PER-SAMPLE plane.*pass n_samples"):
+    with pytest.raises(HawkError, match=r"no bound PER-SAMPLE array.*pass n_samples"):
         hawk.run(loaded["tables_flat"], th=np.arange(4.0), acc=np.zeros(4))
     acc = np.zeros(4)
     hawk.run(loaded["tables_flat"], th=np.arange(4.0), acc=acc, n_samples=4)

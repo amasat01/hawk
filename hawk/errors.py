@@ -42,7 +42,7 @@ class ShapeError(HawkError, ValueError):
 
 
 class FloatModeError(HawkError, TypeError, ValueError):
-    """A call's floating planes name no single float32/float64 build."""
+    """A call's floating arrays name no single float32/float64 build."""
 
 
 class BufferRequirementError(HawkError):
@@ -51,8 +51,8 @@ class BufferRequirementError(HawkError):
 
 
 class LayoutWarning(UserWarning):
-    """A bridge copied a caller's array to fit the kernel: a sample-major plane made
-    component-major, a non-contiguous plane made contiguous, or a float plane cast up
+    """A bridge copied a caller's array to fit the kernel: a sample-major array made
+    component-major, a non-contiguous array made contiguous, or a float array cast up
     to the call's mode. Filterable like any warning;
     ``warnings.filterwarnings("error", category=LayoutWarning)`` makes every such copy
     an error."""

@@ -276,7 +276,7 @@ def test_the_winner_of_a_plane_is_found_by_the_relation_the_unit_states_not_by_a
         plan.winner("best_winner").tolist()
         == _winners_by_scan(key, x, CELLS, np.min).tolist()
     )
-    with pytest.raises(HawkError, match="not a plane with winners"):
+    with pytest.raises(HawkError, match="not an array with winners"):
         plan.winner("best_winner_winner")
 
 
@@ -299,7 +299,7 @@ def test_equal_values_of_either_zero_tie_and_a_nan_element_has_no_winner(bundle,
 def test_ordered_is_refused_by_name_where_it_has_no_winner():
     with pytest.raises(
         HawkError,
-        match="contract='ordered' records the winning sample of each element of a scalar plane",
+        match="contract='ordered' records the winning sample of each element of a scalar array",
     ):
 
         @kernel
@@ -331,7 +331,7 @@ def test_a_plane_without_winners_is_refused_by_name_when_asked_for_them(bundle, 
         "hi": np.full(1, -np.inf, real),
     }
     plan = _plan(bundle, "unranked", planes, hawk.HostSerial)
-    with pytest.raises(HawkError, match="is not a plane with winners"):
+    with pytest.raises(HawkError, match="is not an array with winners"):
         plan.winner("lo")
 
 

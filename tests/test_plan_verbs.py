@@ -158,7 +158,7 @@ def test_a_partition_outside_the_range_is_refused_by_name(loaded):
 
 def test_partitions_over_another_sample_count_than_the_planes_hold_are_refused(loaded):
     with pytest.raises(
-        HawkError, match=r"partitions are over n_samples=10, the planes hold 37"
+        HawkError, match=r"partitions are over n_samples=10, the arrays hold 37"
     ):
         hawk.plan(loaded["axpb"], partitions=[hawk.Partition.whole(10)]).bind(
             **_axpb_planes()
@@ -195,7 +195,7 @@ def test_rebind_moves_one_plane_and_keeps_the_others(loaded):
     bound.launch()
     np.testing.assert_array_equal(other, 3.0 * np.arange(N) - 2.0)
     np.testing.assert_array_equal(planes["y"], np.zeros(N))
-    assert bound.planes["y"] is other and bound.planes["x"] is planes["x"]
+    assert bound.arrays["y"] is other and bound.arrays["x"] is planes["x"]
 
 
 def test_rebind_changes_a_uniform_and_checks_what_it_is_given(loaded):
@@ -212,7 +212,7 @@ def test_a_rebind_refuses_a_name_the_kernel_does_not_declare(loaded):
     with pytest.raises(
         HawkError,
         match=re.escape(
-            "['zzz'] are not planes it declares (declared: ['a', 'b', 'x', 'y'])"
+            "['zzz'] are not arrays it declares (declared: ['a', 'b', 'x', 'y'])"
         ),
     ):
         bound.rebind(zzz=np.zeros(N))
@@ -269,7 +269,7 @@ def test_a_rebind_cannot_change_the_sample_count(loaded):
 def test_the_planes_of_a_bound_plan_are_read_only(loaded):
     bound = hawk.plan(loaded["axpb"]).bind(**_axpb_planes())
     with pytest.raises(TypeError):
-        bound.planes["x"] = np.zeros(N)
+        bound.arrays["x"] = np.zeros(N)
 
 
 def test_a_closed_plan_refuses_to_launch_and_closing_twice_is_harmless(loaded):

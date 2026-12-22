@@ -271,7 +271,7 @@ def test_an_unknown_edge_rule_is_refused_naming_the_rules():
 
 
 def test_a_value_computed_in_the_launch_cannot_be_read_at_another_lane():
-    with pytest.raises(HawkError, match="only a plane that existed before the launch"):
+    with pytest.raises(HawkError, match="only an array that existed before the launch"):
         @hawk.kernel
         def computed(lane: Grid["row":3, "col":4], u: Scalar, y: Mutable[Scalar]):
             y = (u * 2.0).near(col=1)

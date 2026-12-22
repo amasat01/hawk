@@ -40,7 +40,7 @@ RETIRED: Mapping[str, str] = MappingProxyType({
     "mode 'rebuild'": "route with mode='conditional'; a changed routing never needs a new recording",
     "reduce policy=": 'choose how a sum is added with contract=: "compensated" for the old "compensated" and "auto", '
                       '"fixed" for the old "ordered"',
-    "reduce comp=": "there is no companion plane; contract=\"compensated\" (the default) keeps the partial error inside "
+    "reduce comp=": "there is no companion array; contract=\"compensated\" (the default) keeps the partial error inside "
                     "the reduction",
     "reverse policy=": 'choose how the sums over samples of a gradient are added with contract=: "compensated" for the '
                        'old "compensated" and "auto"; the library adds them in one compensated order, so the old "ordered" '
@@ -57,6 +57,14 @@ RETIRED: Mapping[str, str] = MappingProxyType({
     "Kind lanes=": "Kind({slug!r}): lanes= is now samples=: Kind(..., samples=IndexSet()) runs the samples the set lists",
     "Kernel.lane_space": "Kernel.lane_space is now Kernel.sample_space",
     "Plan.run": "plan.run(...) is gone: a plan runs as a call, plan(...), with the same arguments",
+    "planes attribute": "{owner}.planes is gone: the same arrays, by name, are {owner}.arrays",
+    "reorder planes=": "the arrays to permute are arrays=, as in hawk.reorder(arrays, order)",
+    "Kernel.planes": "Kernel.planes is gone: the declarations of the kernel's arrays, by name, are Kernel.arrays",
+    "Kernel planes=": "the declarations of the kernel's arrays are arrays=, as in Kernel(name, sinks, arrays)",
+    "geometry.PLANES": "hawk.geometry.PLANES is now hawk.geometry.ARRAYS: the names of the arrays a BVH binds, in order",
+    "Edge.plane": "Edge.plane is now Edge.array: the array a hazard runs through, by name",
+    "Staged plane axis": "the axis of a Staged buffer's components is array=, as in feat.at(array=p, sample=s)",
+    "correction_name plane=": "the array corrected is array=, as in correction_name(array)",
     "Artifact.entries": "Artifact.entries is gone: whether the store answered the build is Artifact.hit (and Bundle.hit), its "
                         "compile time per target is Artifact.seconds, the compiler's warnings Artifact.complaint, and "
                         "what the build made of the unit for each target is Artifact.description['targets'][target]",
@@ -99,7 +107,7 @@ RETIRED: Mapping[str, str] = MappingProxyType({
     "math.lu": "hawk.math.lu is gone: the LU factorisation is hawk.math.lu_factor (read by hawk.math.lu_solve)",
     "math.absolute": "hawk.math.absolute is gone: it is hawk.math.abs",
     "math.power": "hawk.math.power is gone: it is hawk.math.pow",
-    "Record": "hawk.Record is now hawk.Fields: Fields(pos=Vector[3], mass=Scalar) names a group of per-sample planes",
+    "Record": "hawk.Record is now hawk.Fields: Fields(pos=Vector[3], mass=Scalar) names a group of per-sample arrays",
     "empty": "hawk.empty is gone: a new array is hawk.zeros(shape, dtype, device=)",
     "BufferRequirementError": "hawk.BufferRequirementError is spelled hawk.errors.BufferRequirementError, beside every "
                                    "other exception class of hawk",

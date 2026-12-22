@@ -1,10 +1,10 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-"""The ordered team stages in the ``banded`` scalar mode. Their partial sums live in a scratch plane of 16-byte
-``band_partial`` elements (aether's ``BandPartial``), each stage folds with ``BandAccum`` in the same fixed order the
-float64 stages add in, and a stored cell is encoded once: the bits do not depend on the run, and the fold is the
-compensated one the banded sum promises. A float build keeps its ``real`` partials plane."""
+"""The ordered team stages at ``precision="emulated"``. Their partial sums live in a scratch array of 16-byte
+``emulated_partial`` elements, each stage folds them in the same fixed order the float64 stages add in, and a stored cell
+is encoded once: the bits do not depend on the run, and the fold is the compensated one the emulated sum promises. A
+float build keeps its ``real`` partials array."""
 
 from __future__ import annotations
 
@@ -67,7 +67,7 @@ def _partial_dtypes(bundle, name):
     (ordered, add, scattered, colsum, colsum_compensated),
     ids=lambda k: k.name,
 )
-def test_an_ordered_or_default_contract_reduction_builds_banded_on_the_ordered_stages_with_16_byte_partials(
+def test_an_ordered_or_default_contract_reduction_builds_emulated_on_the_ordered_stages_with_16_byte_partials(
     kernel, target, tmp_path
 ):
     banded = hawk.build(
@@ -77,7 +77,7 @@ def test_an_ordered_or_default_contract_reduction_builds_banded_on_the_ordered_s
         targets=(target,),
         options={"host.profile": "native"},
     )
-    assert "band_partial" in _partial_dtypes(banded, kernel.name)
+    assert "emulated_partial" in _partial_dtypes(banded, kernel.name)
     f64 = hawk.build(
         [kernel],
         tmp_path / "f64",
@@ -85,11 +85,11 @@ def test_an_ordered_or_default_contract_reduction_builds_banded_on_the_ordered_s
         targets=(target,),
         options={"host.profile": "native"},
     )
-    assert "band_partial" not in _partial_dtypes(f64, kernel.name)
+    assert "emulated_partial" not in _partial_dtypes(f64, kernel.name)
 
 
 @pytest.mark.parametrize("target", ["cuda"])
-def test_an_ordered_sum_over_a_leading_axis_builds_banded_on_the_ordered_stages_with_16_byte_partials(
+def test_an_ordered_sum_over_a_leading_axis_builds_emulated_on_the_ordered_stages_with_16_byte_partials(
     target, tmp_path
 ):
     banded = hawk.build(
@@ -99,7 +99,7 @@ def test_an_ordered_sum_over_a_leading_axis_builds_banded_on_the_ordered_stages_
         targets=(target,),
         options={"host.profile": "native"},
     )
-    assert "band_partial" in _partial_dtypes(banded, leading.name)
+    assert "emulated_partial" in _partial_dtypes(banded, leading.name)
 
 
 @hawk.kernel
@@ -191,7 +191,7 @@ def test_a_banded_device_kernel_that_compensates_asks_the_caller_for_no_correcti
     document = as_target(
         describe([kernel], targets=("cuda",), precision="emulated")[kernel.name], "cuda"
     )
-    callers = {name for name, plane in kernel.planes.items() if not plane.companion_of}
+    callers = {name for name, plane in kernel.arrays.items() if not plane.companion_of}
     stages = [document, *(stage["description"] for stage in document["stages"])]
     taken = {
         name
@@ -201,7 +201,7 @@ def test_a_banded_device_kernel_that_compensates_asks_the_caller_for_no_correcti
     }
     scratch = set(document["team_planes"])
     assert taken - callers - scratch == set()
-    assert any(plane.companion_of for plane in kernel.planes.values())
+    assert any(plane.companion_of for plane in kernel.arrays.values())
 
 
 def _launch_cells(kernel, target, tmp_path, planes, out, runs=3):

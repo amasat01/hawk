@@ -3,9 +3,9 @@
 
 """Derivatives of a recorded program: ``hawk.diff.jvp(builder)`` and ``hawk.diff.vjp(builder)``.
 
-A builder (:meth:`hawk.Graph.builder`) makes a graph of launches, whole-plane nodes, conditionals and forks. The forward
-derivative re-records that graph with tangent planes: a launch becomes the launch of the kernel that computes its outputs
-and their tangents together, a whole-plane node gains its tangent node, and conditionals and forks keep their structure and
+A builder (:meth:`hawk.Graph.builder`) makes a graph of launches, whole-array nodes, conditionals and forks. The forward
+derivative re-records that graph with tangent arrays: a launch becomes the launch of the kernel that computes its outputs
+and their tangents together, a whole-array node gains its tangent node, and conditionals and forks keep their structure and
 their tests. The reverse derivative is the runtime's reverse of the recorded run, the mechanism of :func:`hawk.reverse`.
 
 Tangent arrays: the caller gives the tangent of a builder's array parameter by the parameter's name in ``tangents=``; every
@@ -121,7 +121,7 @@ def _tangent_launch(launch: Any, tangents: _Tangents, cache: dict) -> Any:
             "which carries no kernel to differentiate; deploy the kernel itself"
         )
     written = [
-        bound.planes[n] for n in bound.kernel.output_names() if n in bound.planes
+        bound.arrays[n] for n in bound.kernel.output_names() if n in bound.arrays
     ]
     if not any(tangents.of(a) is not None for a in written):
         return launch  # it writes no float plane (a counter, an index): nothing to differentiate
@@ -133,9 +133,9 @@ def _tangent_launch(launch: Any, tangents: _Tangents, cache: dict) -> Any:
         derived = with_derivative(traced)
         cache[key] = (derived, deploy(derived, **settings))
     derived, plan = cache[key]
-    planes = dict(bound.planes)
+    planes = dict(bound.arrays)
     for dot, primal in derived.tangents.items():
-        given = bound.planes.get(primal)
+        given = bound.arrays.get(primal)
         planes[dot] = (
             0.0 if given is None or not hasattr(given, "dtype") else tangents.of(given)
         )
@@ -154,7 +154,7 @@ def _winner_tangent(
     plane, result = node.arrays[:2]
     if plane.ndim != 1:
         raise HawkError(
-            f"hawk.diff.jvp: {node.label}: the tangent of a minimum or maximum is built for a plane of one axis, "
+            f"hawk.diff.jvp: {node.label}: the tangent of a minimum or maximum is built for an array of one axis, "
             f"this one has shape {tuple(plane.shape)}"
         )
     dots = tangents.of(plane), tangents.of(result)
@@ -349,7 +349,7 @@ def vjp_builder(step: Callable, wrt: Any) -> Callable:
     """The step of the reverse derivative of the builder ``step``: called as ``step`` is, plus ``cotangents={parameter: array}``,
     it replays the program once and returns the gradients :func:`hawk.reverse` gives for the recorded run.
 
-    ``cotangents`` and ``wrt`` name the builder's array parameters; the gradients come back by plane name, as from
+    ``cotangents`` and ``wrt`` name the builder's array parameters; the gradients come back by array name, as from
     :func:`hawk.reverse`."""
     _refuse_unless_builder("vjp", step)
 

@@ -109,7 +109,7 @@ def test_an_event_used_inside_a_recording_is_refused_by_name_with_wait_planes_as
         g.y = double_v(x)
         return g
 
-    with pytest.raises(HawkError, match=r"inside a recording.*wait\(planes\)"):
+    with pytest.raises(HawkError, match=r"inside a recording.*wait\(arrays\)"):
         hawk.Graph.builder(build)(RNG.normal(size=(3, 6)))
 
 

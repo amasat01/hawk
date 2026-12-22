@@ -86,7 +86,7 @@ def no_winner(dtype) -> int:
     name = getattr(dtype, "name", dtype)
     if name in SIGNED:
         raise HawkError(
-            f"a winner plane is unsigned; {name!r} is a signed integer dtype"
+            f"a winner array is unsigned; {name!r} is a signed integer dtype"
         )
     return 2 ** _bits(name) - 1
 

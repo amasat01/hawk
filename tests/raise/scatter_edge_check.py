@@ -55,7 +55,7 @@ def twin(base: Kernel, summation: str, edge: str) -> Kernel:
             "Update", _ir.type_of(sink), list(sink.operands), name="bins", op="add",
             summation=summation, order="any", conflict="unique", returns_old=False, reduced=None,
             edge=edge, axes=()))
-    return Kernel("twin", tuple(restated), base.planes)
+    return Kernel("twin", tuple(restated), base.arrays)
 
 
 TWINS = {"scatterAuto": twin(plain, "auto", "unchecked"), "scatterClamp": twin(plain, "auto", "clamp"),

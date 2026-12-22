@@ -468,12 +468,12 @@ def test_a_condition_with_two_guards_is_refused_by_name():
 
 
 def test_a_rate_kernel_must_commit_exactly_the_rate_planes_state_names():
-    with pytest.raises(HawkError, match=r"slope_rate.*exactly the rate planes"):
+    with pytest.raises(HawkError, match=r"slope_rate.*exactly the rate arrays"):
         event_jvp(floor_reached, state={"h": "dh", "v": "dv"}, reset=restitution, rate_before=slope_rate)
 
 
 def test_a_state_plane_no_body_declares_is_refused_by_name():
-    with pytest.raises(HawkError, match=r"state plane 'ghost' is declared by no body"):
+    with pytest.raises(HawkError, match=r"state array 'ghost' is declared by no body"):
         event_jvp(floor_reached, state={"h": "dh", "ghost": "dg"})
 
 

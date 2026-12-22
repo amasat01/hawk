@@ -20,8 +20,8 @@ unchanged rate leave only the term of the moving event time; an event that ends 
 derivative of the state at the event. The block never checks that ``g`` is zero at the state it is given: the event is
 the caller's statement.
 
-The block is stateless and per launch (nothing is carried); its tangent planes are named ``dot_<name>`` and its
-cotangent planes ``bar_<name>``, the names the step derivatives of :mod:`hawk.diff.tape` carry across launches. The
+The block is stateless and per launch (nothing is carried); its tangent arrays are named ``dot_<name>`` and its
+cotangent arrays ``bar_<name>``, the names the step derivatives of :mod:`hawk.diff.tape` carry across launches. The
 condition and the reset are read through :func:`~hawk.diff.jvp` and :func:`~hawk.diff.vjp`, so every rule of the
 derivative of a kernel applies unchanged.
 """
@@ -95,7 +95,7 @@ def _assigned(kernel: Any, role: str, ctx: Any) -> dict:
     if others or not sinks:
         raise _refuse(
             step.name,
-            f"the {role} must only commit planes (it commits none, or also finishes or stores); "
+            f"the {role} must only commit arrays (it commits none, or also finishes or stores); "
             "give a kernel of plain assignments",
         )
     values = _ir.adopt(ctx, as_plain_reads(tuple(s.operands[0] for s in sinks)))
@@ -146,7 +146,7 @@ def _rates(
     if set(committed) != set(state.values()):
         raise _refuse(
             name,
-            f"the rate kernel {getattr(kernel, 'name', '?')!r} must commit exactly the rate planes named by "
+            f"the rate kernel {getattr(kernel, 'name', '?')!r} must commit exactly the rate arrays named by "
             f"state= ({sorted(state.values())}), it commits {sorted(committed)}",
         )
     return {s: committed[r] for s, r in state.items()}
@@ -169,7 +169,7 @@ def _plan(
     if not state:
         raise _refuse(
             label,
-            "state= names no plane; map each state plane to the plane holding its rate",
+            "state= names no array; map each state array to the array holding its rate",
         )
     guard = event_guard(condition)
     if len(guard.guards) != 1:
@@ -199,7 +199,7 @@ def _plan(
         if found is None:
             raise _refuse(
                 label,
-                f"state plane {s!r} is declared by no body (condition, reset, rate kernels)",
+                f"state array {s!r} is declared by no body (condition, reset, rate kernels)",
             )
         types[s] = _ir.type_of(found)
     r_values = tuple(resets.get(s, _plane_leaf(ctx, s, types[s])) for s in state)
@@ -317,18 +317,18 @@ def event_jvp(
 
     ``condition`` is a kernel stating the event, ``terminated = <one comparison>``, read as
     :func:`~hawk.diff.event.event_guard` reads a stop rule; a condition with several guards is refused (one block
-    per event). ``state`` maps each state plane to the plane holding its rate; ``time`` is the time plane (its rate
+    per event). ``state`` maps each state array to the array holding its rate; ``time`` is the time array (its rate
     is 1; ``None`` when neither the condition nor the reset reads it); ``reset`` is an optional kernel committing
-    the state after the event (a state plane it does not commit is unchanged).
+    the state after the event (a state array it does not commit is unchanged).
 
-    The rates are read from the planes ``state`` names, or from ``<rate>_before`` and ``<rate>_after`` when
+    The rates are read from the arrays ``state`` names, or from ``<rate>_before`` and ``<rate>_after`` when
     ``rate_switches`` is true. ``rate_before=`` / ``rate_after=`` are kernels committing exactly those rate
-    planes; given, the block evaluates them itself (their inputs join the block's) and reads no rate plane on that
+    arrays; given, the block evaluates them itself (their inputs join the block's) and reads no rate array on that
     side; ``rate_after`` implies the rates switch. ``wrt`` names the differentiated inputs (default: every real
     input the condition and the reset read).
 
-    The block reads ``dot_<name>`` for each ``wrt`` name and commits ``dot_<plane>`` after the event for every state
-    plane (and the time plane when it is in ``wrt``: ``dot_<time>`` plus the event time's tangent),
+    The block reads ``dot_<name>`` for each ``wrt`` name and commits ``dot_<name>`` after the event for every state
+    array (and the time array when it is in ``wrt``: ``dot_<time>`` plus the event time's tangent),
     ``dot_t_event`` and ``event_grazing``. Where the condition's rate along the incoming flow is zero to within a few
     units in the last place the correction is singular: the block flags the sample in ``event_grazing`` and commits
     zero corrections there, so a caller must read the flag.
@@ -397,9 +397,9 @@ def event_vjp(
 ) -> Any:
     """The transpose of :func:`event_jvp` (same arguments), as one kernel.
 
-    The block reads ``bar_<plane>`` (the cotangent of each state plane after the event, and of the time plane when it
+    The block reads ``bar_<name>`` (the cotangent of each state array after the event, and of the time array when it
     is in ``wrt``) and ``bar_t_event`` (the cotangent of the event time), and commits ``bar_<name>`` for every
-    ``wrt`` name: the cotangent of that input before the event, in place for a state plane or the time plane, summed
+    ``wrt`` name: the cotangent of that input before the event, in place for a state array or the time array, summed
     over the samples for a ``Param`` as any reverse derivative does. ``event_grazing`` is committed as in the forward
     block, with zero event-time contributions where it is set.
     """

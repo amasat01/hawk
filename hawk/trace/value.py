@@ -7,7 +7,7 @@ A :class:`Value` wraps one IR node; every operator mints an
 :func:`hawk._ir.make` call, building the DAG as the body runs once. Free
 functions below cover what operators can't spell (``norm``, ``dot``,
 ``cross``, ``where``); three REF objects cover the write side (a mutable
-plane, a wide plane) plus a :class:`TableRef` read
+array, a wide array) plus a :class:`TableRef` read
 with ``t.at(i)``. A :class:`Value` has no truth value — control flow reaches
 the IR only through the ``ast`` pass's ``where`` rewrite.
 """
@@ -131,7 +131,7 @@ def element_indices(k: Any) -> tuple:
                 "the second form (`v[k]` inside the loop body); a rank-0 "
                 "floating value is neither — an index is an address, and rounding "
                 "one silently reads the wrong component (a cross-sample read of a "
-                "whole plane is a Table's at())"
+                "whole array is a Table's at())"
             )
     return tuple(nodes)
 
@@ -909,16 +909,16 @@ def random_normal(seed: Any, counter: Any) -> Value:
 
 
 def widened(node: Any) -> Any:
-    """``node``, an ``int32`` read of an ``Index`` plane, as the 64-bit index the body computes in."""
+    """``node``, an ``int32`` read of an ``Index`` array, as the 64-bit index the body computes in."""
     return _ir.make("cast", (node,), "i32")
 
 
 class TableRef:
     """A ``Table``/``Staged``/``Wide`` parameter: read with ``at()``.
 
-    Two read spellings, one element. ``t.at(expr)`` is the read of a plane with
+    Two read spellings, one element. ``t.at(expr)`` is the read of an array with
     one axis; ``t.at(row=…, col=…)`` names every declared axis. Either way the
-    read is ONE ``At`` over the plane's leaf with one index per declared axis
+    read is ONE ``At`` over the array's leaf with one index per declared axis
     and the ``clamp`` edge rule, so a read outside an axis reads that axis's
     edge element."""
 
@@ -942,8 +942,8 @@ class TableRef:
         self.name = name
 
     def at(self, *positional: Any, **named: Any) -> Value:
-        """The read of this plane: ``at(expr)`` on a plane with one axis or, as a position in storage order, on a plane
-        with several; ``at(<axis>=…, …)`` naming every axis of a plane declared with several. A real-valued index
+        """The read of this array: ``at(expr)`` on an array with one axis or, as a position in storage order, on an array
+        with several; ``at(<axis>=…, …)`` naming every axis of an array declared with several. A real-valued index
         truncates to an integer first."""
         if len(positional) == 1 and not named and len(self.axes) > 1:
             indices, in_range = self._unflattened(positional[0]), True
@@ -1001,32 +1001,32 @@ class TableRef:
         if len(i) != len(labels):
             raise HawkError(
                 f"{self.name!r}: t[...] takes one index per declared axis "
-                f"{labels or '(none: this plane has one axis, read t[i])'}, got {len(i)}"
+                f"{labels or '(none: this array has one axis, read t[i])'}, got {len(i)}"
             )
         return self.at(**dict(zip(labels, i)))
 
     def extent(self, axis: str | None = None) -> Value:
-        """The number of positions along one axis of this plane, as a traced integer value.
+        """The number of positions along one axis of this array, as a traced integer value.
 
         A constant when the axis is declared with a size, the extent the caller binds at run time otherwise
         (a ``Table`` of one run-time axis, the ``sample`` axis of ``Staged[..., n_samples]``, the ``edge`` axis of
-        ``Wide``). ``extent()`` names no axis and so serves a plane with one axis; a plane with several is asked
-        ``extent("row")`` by the label it declares. Refused by name: a label the plane does not declare, and no
-        label on a plane with several axes. Python's ``len`` cannot serve: it must return a Python integer."""
+        ``Wide``). ``extent()`` names no axis and so serves an array with one axis; an array with several is asked
+        ``extent("row")`` by the label it declares. Refused by name: a label the array does not declare, and no
+        label on an array with several axes. Python's ``len`` cannot serve: it must return a Python integer."""
         declared = self._declared_axes()
         labels = [label for label, _extent in declared]
         if axis is None:
             if len(declared) > 1:
                 raise HawkError(
-                    f"{self.name!r}: extent() needs the axis label on a plane with several axes {labels}"
+                    f"{self.name!r}: extent() needs the axis label on an array with several axes {labels}"
                 )
             position = 0
         elif axis in labels:
             position = labels.index(axis)
         else:
             raise HawkError(
-                f"{self.name!r}: extent({axis!r}) names an axis the plane does not declare "
-                f"(declared {labels or '(none: a plane of one unnamed axis takes extent())'})"
+                f"{self.name!r}: extent({axis!r}) names an axis the parameter does not declare "
+                f"(declared {labels or '(none: an array of one unnamed axis takes extent())'})"
             )
         size = declared[position][1]
         scalar = _ir.TensorType((), "i32")
@@ -1087,7 +1087,7 @@ class TableRef:
                         f"the axes {[label for label, _ in self.axes]} are read "
                         "at(<axis>=…, …)"
                         if self.axes
-                        else "this plane has one axis"
+                        else "this array has one axis"
                     )
                 )
             return [_integer_index(index_node(index)) for index in positional]
@@ -1098,6 +1098,11 @@ class TableRef:
                 'Table["row":rows, "col":cols]'
             )
         declared = [label for label, _extent in self.axes]
+        if "array" in declared and "plane" not in declared:
+            refuse_moved_keywords(
+                f"{self.name!r}.at", {k: v for k, v in named.items() if k == "plane"},
+                {"plane": RETIRED["Staged plane axis"]},
+            )
         missing = [d for d in declared if d not in named]
         unknown = sorted(k for k in named if k not in set(declared))
         if missing or unknown:
@@ -1129,7 +1134,7 @@ def _inside(index: Any, extent: int) -> bool:
 class SharedValue(Value):
     """A ``Param[Vector[W]]`` / ``Param[Matrix[R,C]]``: ONE value every sample reads.
 
-    The value lives in a ``lookup`` plane of its cells, row-major. ``p[j]`` and
+    The value lives in a ``lookup`` array of its cells, row-major. ``p[j]`` and
     ``p[i, j]`` (a static or traced integer) are reads of ONE cell from memory,
     so a wide parameter indexed in a loop is never built as a register value. Any
     other use (``p @ x``, ``p + q``, ``m.dot(p, x)``) builds the whole value from its
@@ -1187,7 +1192,7 @@ class SharedValue(Value):
 
 
 class Row:
-    """One row of a ``Rows`` parameter: ``row.length`` entries of the values plane from offset ``row.start``."""
+    """One row of a ``Rows`` parameter: ``row.length`` entries of the values array from offset ``row.start``."""
 
     __slots__ = ("start", "length", "_values")
 
@@ -1196,7 +1201,7 @@ class Row:
         self._values, self.start, self.length = values, start, length
 
     def entry(self, k: Any) -> Value:
-        """The ``k``-th entry of the row, read at ``start + k`` from the values plane."""
+        """The ``k``-th entry of the row, read at ``start + k`` from the values array."""
         return self._values.at(self.start + k)
 
     def bounded(self, bound: int) -> Any:
@@ -1226,7 +1231,7 @@ class RowsView:
 def own_column_rewrite_advice(name: str) -> str:
     """The rewrite advice given for every refused ``.prior`` read /
     ``name[...] = e`` write on a Mutable/Terminated/WideOut own-column name:
-    the plane's bare name is an ordinary local."""
+    the array's bare name is an ordinary local."""
     return (
         f"write `{name} = …` / read `{name}` before assigning it; to keep "
         f"the start value after writing, bind `{name}0 = {name}` first"
@@ -1322,16 +1327,16 @@ def by_key(
     """One update by key into ``ref`` at ``indices``, one per axis of the sink: an ``Update`` of the operation ``op``
     (``store``, ``add``, ``min``, ``max``, ``and``, ``or``, ``xor``, ``exchange`` or ``compare_exchange``, which also takes the
     ``expected`` value). Returns the old value the element held, as a value, when ``returns_old``. A vector or matrix payload
-    into a sink declared with named axes is summed per key, payload first. ``edge`` is the rule for a key outside the plane
-    (``zero``, the default, drops the update: a key below zero or past the last row writes nothing); ``several`` states that this is one of many updates of one operation into the plane, which
-    the plane then holds together (an append is one of them)."""
+    into a sink declared with named axes is summed per key, payload first. ``edge`` is the rule for a key outside the array
+    (``zero``, the default, drops the update: a key below zero or past the last row writes nothing); ``several`` states that this is one of many updates of one operation into the array, which
+    the array then holds together (an append is one of them)."""
     from .group import open_scope
 
     where = f"hawk.scatter({ref.name})[key]"
     if any(not _ir.is_a(k, "update") for k in ref.sinks):
         raise HawkError(
             f"{ref.name!r} is written per sample (locked) and by key ({where}): one "
-            "plane has one extent"
+            "array has one extent"
         )
     for index in indices:
         key_type = _ir.type_of(index)
@@ -1341,7 +1346,7 @@ def by_key(
             )
     if op == "or" and (ref.ttype.shape or ref.ttype.dtype not in _ir.INT_PLANE_DTYPES):
         raise HawkError(
-            f"{where}: |= sets bits of an Int32 or UInt32 plane (a word per key), "
+            f"{where}: |= sets bits of an Int32 or UInt32 array (a word per key), "
             f"{ref.name!r} is declared {ref.ttype!r}"
         )
     kind = "wide_out" if op == "store" else "accum"
@@ -1349,7 +1354,7 @@ def by_key(
         raise HawkError(
             f"{where}: a vector payload is written by key into a sink declared with "
             f'named axes (Mutable[Vector[w], "bin":n]); a flat sink takes one '
-            f"Mutable[Scalar] plane per component ({ref.name}0, ...) and "
+            f"Mutable[Scalar] array per component ({ref.name}0, ...) and "
             f"hawk.scatter({ref.name}0)[key] += u[0]"
         )
     repeated = several and (ref.by_key_kind, ref.by_key_op) == (kind, op)
@@ -1360,7 +1365,7 @@ def by_key(
     ):
         raise HawkError(
             f"{ref.name!r} is written by key twice with different operations, or twice by an operation that is not a "
-            "fold: one plane takes one by-key statement, or several of one of += , .min, .max, .and_, .xor, |="
+            "fold: one array takes one by-key statement, or several of one of += , .min, .max, .and_, .xor, |="
         )
     typed = ref._typed(value)
     fields = {"op": op, "conflict": conflict, "returns_old": returns_old}
@@ -1508,9 +1513,9 @@ class _SinkRef:
 
     @property
     def prior(self) -> Value:
-        """``.prior`` reads the plane's value as THIS launch began it — a
+        """``.prior`` reads the array's value as THIS launch began it — a
         Mutable's own seam (:class:`MutableRef` overrides this). A scattered
-        or reduced plane (a by-key or WideOut one) has no single prior value one
+        or reduced array (a by-key or WideOut one) has no single prior value one
         sample owns, so the base form refuses by name.
 
         A HOST-FACING API: this property is unaffected by the refusal of the
@@ -1518,10 +1523,10 @@ class _SinkRef:
         (:mod:`hawk.trace.astpass` refuses those, syntactically, before this
         ever runs); it stays how a host builds a ref's sinks directly (as
         :func:`hawk.trace.kernel.trace_value`'s caller does) and how the ast
-        front end itself seeds a bare read before a plane's first store."""
+        front end itself seeds a bare read before an array's first store."""
         raise HawkError(
             f"{self.name!r} is used before it is assigned, but a "
-            f"{type(self).__name__[:-3]} plane is scattered or reduced across "
+            f"{type(self).__name__[:-3]} array is scattered or reduced across "
             "samples, so it has no start-of-step value a sample owns: assign it "
             "before any read, and assign it after a loop rather than only "
             "inside one"
@@ -1547,15 +1552,15 @@ class MutableRef(_SinkRef):
 
     @property
     def prior(self) -> Value:
-        """The value this plane held when THIS launch began, readable
+        """The value this array held when THIS launch began, readable
         anywhere an input may be — the recurrence seam a running statistic is
         written through: ``out[...] = maximum(out.prior, term)`` keeps a
         running max across launches. The host must initialise and preserve
-        the plane between launches; reading it without ever committing
+        the array between launches; reading it without ever committing
         refuses.
 
         A HOST-FACING API (see :attr:`_SinkRef.prior`): in a traced kernel
-        body, a bare read before the plane's first store reaches this
+        body, a bare read before the array's first store reaches this
         internally, never the `.prior` spelling itself, which the ast front
         end refuses syntactically before this property is ever reached from
         author source."""
@@ -1566,7 +1571,7 @@ class MutableRef(_SinkRef):
     def zero_cover(self, spec: Any) -> Value:
         """The start value of a body that stores elements before it reads them: zeros
         when :func:`hawk.trace.cover.cover_of` proves the body stores EVERY element
-        of this plane before reading any (nothing of the launch-start value
+        of this array before reading any (nothing of the launch-start value
         survives, so the kernel differentiates), else the launch-start value (a
         partial cover, a read of an element not yet stored, or a body the analysis
         cannot decide keep it). Reached by the ast front end only."""
@@ -1580,13 +1585,13 @@ class MutableRef(_SinkRef):
     def __setitem__(self, key: Any, value: Any) -> None:
         if key is not Ellipsis:
             raise HawkError(
-                f"{self.name!r}: a mutable plane is committed whole — write "
+                f"{self.name!r}: a mutable array is committed whole — write "
                 "`out[...] = value` (a component-wise store is not a hawk form)"
             )
         self.write(value)
 
     def write(self, value: Any) -> None:
-        """Commit ``value`` to this plane (the ``assign``); a reduction over
+        """Commit ``value`` to this array (the ``assign``); a reduction over
         every sample (``hawk.sum(x)``) commits a cell, or, into a broadcast
         output, is read back in every sample; one over some sample axes
         (``hawk.sum(x, over=...)``) adds into the sink by the kept coordinates
@@ -1599,7 +1604,7 @@ class MutableRef(_SinkRef):
         if any(_ir.is_a(k, "update") for k in self.sinks):
             raise HawkError(
                 f"{self.name!r} is written per sample (locked) and by key "
-                f"(hawk.scatter({self.name})[key]): one plane has one extent"
+                f"(hawk.scatter({self.name})[key]): one array has one extent"
             )
         scope = open_scope()
         if scope is not None:
@@ -1609,7 +1614,7 @@ class MutableRef(_SinkRef):
             if self.broadcast:
                 raise HawkError(
                     f"{self.name!r} is an output the kind keeps per sample, and hawk.sum(x, over=...) keeps the sample "
-                    f"axes: write the whole reduction, `{self.name} = hawk.sum(x)`, or declare a plane with the kept axes"
+                    f"axes: write the whole reduction, `{self.name} = hawk.sum(x)`, or declare an array with the kept axes"
                 )
             self._reduced(value)
             return
@@ -1652,7 +1657,7 @@ class MutableRef(_SinkRef):
         if self.ttype.shape:
             raise HawkError(
                 f"{self.name!r}: a value of rank above zero that is one per key is not stored; write each component "
-                "into a plane of its own, or the whole sum, "
+                "into an array of its own, or the whole sum, "
                 f"`{self.name} = hawk.sum(x, over=...)`"
             )
         grid = getattr(_trace, "axes", ((None, None),))
@@ -1745,7 +1750,7 @@ class WideOutRef(_SinkRef):
     def __setitem__(self, key: Any, value: Any) -> None:
         if key is not Ellipsis:
             raise HawkError(
-                f"{self.name!r}: a wide plane is committed whole — write "
+                f"{self.name!r}: a wide array is committed whole — write "
                 "`buf = value`, or store by key with "
                 "`hawk.scatter(buf)[key] = value`"
             )

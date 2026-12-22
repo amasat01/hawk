@@ -360,8 +360,8 @@ def recording(kernel: Any, window: int, refine: bool = False) -> tuple:
     twin that keeps ``window`` steps, the vjp of one step, and, for a kernel that takes a fixed ``K`` steps per launch, the vjp of
     ``K`` steps in one launch. With ``refine`` the units of a refined run follow (:func:`refine_recording`).
 
-    A kernel declaring ``time_step=`` has the start copy of its time plane in the twin (a ``Time0`` value link) and its gradient
-    in the vjp (a ``Time0`` gradient link, which the library adds to the gradient of the time plane). The refusals are
+    A kernel declaring ``time_step=`` has the start copy of its time array in the twin (a ``Time0`` value link) and its gradient
+    in the vjp (a ``Time0`` gradient link, which the library adds to the gradient of the time array). The refusals are
     :func:`~hawk.diff.tape.tape`'s and :func:`~hawk.diff.tape.step_vjp`'s."""
     from ..trace.kernel import Kernel
     from ..trace.steps import _fused_steps_of
@@ -399,12 +399,12 @@ def recording(kernel: Any, window: int, refine: bool = False) -> tuple:
 
 def graph_reverse_unit(kernel: Any) -> DerivedUnit | None:
     """The vjp of ``kernel`` and what is stated of it, for a launch of the kernel in a graph that is reversed; ``None`` for a kernel
-    that writes no float plane (a counter, a flag) or reads none through a plane, through which no gradient flows.
+    that writes no float array (a counter, a flag) or reads none through an array, through which no gradient flows.
 
-    The unit takes the kernel's own planes as values, the cotangent of each plane the kernel writes, and writes the gradient of
-    each float plane it reads. A value passed by number (a ``Param``) has no plane to write its gradient to: the unit writes one
+    The unit takes the kernel's own arrays as values, the cotangent of each array the kernel writes, and writes the gradient of
+    each float array it reads. A value passed by number (a ``Param``) has no array to write its gradient to: the unit writes one
     row per sample for it, linked ``reduced``, and the library sums the rows into the parameter's gradient when the reverse asks
-    for it. A kernel that reads a plane and writes it back, or a time step, is a step of a recorded run and is refused by
+    for it. A kernel that reads an array and writes it back, or a time step, is a step of a recorded run and is refused by
     :func:`~hawk.diff.transform.vjp`'s own reasons.
     """
     from ..trace.kernel import Kernel

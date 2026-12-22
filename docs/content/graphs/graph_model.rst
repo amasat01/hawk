@@ -403,12 +403,12 @@ Run some of the lanes
 ^^^^^^^^^^^^^^^^^^^^^
 
 A hawk kernel declared with ``lanes=IndexSet()`` runs only the lanes in a map you bind, as the planes
-``active_map`` and ``active_count``. Build them on the host with ``hawk.ActiveSet(positions=ids).planes(plan)``
-(or ``hawk.ActiveSet(mask=mask).planes(plan)`` for a mask) and pass them to ``plan.run`` or ``bind``:
+``active_map`` and ``active_count``. Build them on the host with ``hawk.ActiveSet(positions=ids).arrays(plan)``
+(or ``hawk.ActiveSet(mask=mask).arrays(plan)`` for a mask) and pass them to ``plan.run`` or ``bind``:
 
 .. code-block:: python
 
-   planes = hawk.ActiveSet(positions=close_pairs).planes(plan)   # the lane ids
+   planes = hawk.ActiveSet(positions=close_pairs).arrays(plan)   # the lane ids
    plan(pos=pos, d=d, **planes)
 
 ``plan.run`` and ``bind`` check the map when they bind it (every id inside ``[0, extent)``, none twice) and name the
@@ -515,7 +515,7 @@ a work cap and conservative past it: when in doubt hawk says *overlap*,
 which can only add an edge or refuse a graph, never miss a conflict.
 Scalars passed by value carry no edges.
 
-``g.edges()`` returns them as ``Edge(src, dst, plane, kind)``, indices into
+``g.edges()`` returns them as ``Edge(src, dst, array, kind)``, indices into
 ``g.node_labels()``; ``edge.meaning`` gives the plain-words reading above. It
 works before ``build()`` too.
 

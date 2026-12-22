@@ -349,7 +349,7 @@ def gradient_names(who, name, wrt, derived) -> dict:
     missing = [p for p in wrt if p not in gradient]
     if missing:
         raise ValueError(
-            f"{who}: the vjp of {name!r} declares no gradient plane for {missing[0]!r} "
+            f"{who}: the vjp of {name!r} declares no gradient array for {missing[0]!r} "
             f"(its gradients: {sorted(gradient)})"
         )
     return {p: gradient[p] for p in wrt}
@@ -387,7 +387,7 @@ def plane_names(who, name, wrt, outputs, derived) -> dict:
     missing = [p for p in wrt if p not in tangent]
     if missing:
         raise ValueError(
-            f"{who}: the jvp of {name!r} declares no tangent plane for {missing[0]!r} "
+            f"{who}: the jvp of {name!r} declares no tangent array for {missing[0]!r} "
             f"(its tangents: {sorted(tangent)})"
         )
     return {p: tangent[p] for p in list(wrt) + list(outputs) if p in tangent}

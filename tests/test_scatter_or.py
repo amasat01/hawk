@@ -109,7 +109,7 @@ def test_refuses_what_is_not_a_bit_mask_store():
         @kernel
         def k2(w: Index, b: UInt32, m: Mutable[UInt32]):
             hawk.scatter(m, contract="ordered")[w] |= b
-    with pytest.raises(HawkError, match=r"sets bits of an Int32 or UInt32 plane"):
+    with pytest.raises(HawkError, match=r"sets bits of an Int32 or UInt32 array"):
         @kernel
         def k3(w: Index, x: Scalar, m: Mutable[Scalar]):
             hawk.scatter(m)[w] |= x

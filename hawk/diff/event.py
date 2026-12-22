@@ -22,8 +22,8 @@ inputs — the same body the step evaluates — so evaluating it at a step size
 ``tau`` is the guard at the end of a partial step.
 
 :func:`guard_kernel` packages the guards as a kernel committing one
-``event_g<i>`` plane each, with every launch-start read of a Mutable turned
-into a plain read of the same plane: a pure function of the state, so the
+``event_g<i>`` array each, with every launch-start read of a Mutable turned
+into a plain read of the same array: a pure function of the state, so the
 ordinary :func:`~hawk.diff.jvp`/:func:`~hawk.diff.vjp` differentiate it with
 respect to the state AND the parameters.
 """
@@ -207,7 +207,7 @@ def _read(name: str, cond: Any) -> tuple:
 def guard_kernel(kernel: Any) -> Any:
     """A kernel committing each guard of ``kernel`` into ``event_g<i>``
     (rank 0), every launch-start Mutable read turned into a plain read of
-    the same plane, named ``<name>_guard``; same kind as ``kernel``."""
+    the same array, named ``<name>_guard``; same kind as ``kernel``."""
     from ..trace.kernel import Kernel
 
     eg = event_guard(kernel)
@@ -216,7 +216,7 @@ def guard_kernel(kernel: Any) -> Any:
     sinks = tuple(_guard_sink(i, g) for i, g in enumerate(rebuilt))
     planes = {
         k: v
-        for k, v in kernel.planes.items()
+        for k, v in kernel.arrays.items()
         if getattr(v, "form", None) == "terminated"
     }
     return Kernel(
@@ -231,10 +231,10 @@ def guard_kernel(kernel: Any) -> Any:
 def state_guard(kernel: Any) -> Any:
     """A kernel committing each guard of ``kernel`` into ``event_g<i>`` as a
     function of the state AFTER the step, named ``<name>_state_guard``: every
-    value the step commits is read back from its own plane (the time plane
+    value the step commits is read back from its own array (the time array
     included), so its :func:`~hawk.diff.vjp` is ``g_x`` over the extended
     state — what a graze test measures at a located event. A guard that also
-    reads a value the step does not commit reads it as a plain plane.
+    reads a value the step does not commit reads it as a plain array.
 
     Example::
 
@@ -247,7 +247,7 @@ def state_guard(kernel: Any) -> Any:
             t = t + dt
             terminated = x <= a * t
 
-        state_guard(osc)   # event_g0 = a*t - x... read from the planes x, t
+        state_guard(osc)   # event_g0 = a*t - x... read from the arrays x, t
     """
     from ..trace.kernel import Kernel
 
@@ -283,7 +283,7 @@ def _plane_read(node: Any) -> Any:
 
 def as_plain_reads(roots: tuple) -> tuple:
     """``roots`` with every launch-start read of a Mutable turned into a
-    plain read of the same plane: a pure function of its inputs, which is
+    plain read of the same array: a pure function of its inputs, which is
     what ``jvp``/``vjp`` differentiate (they refuse a launch-start read)."""
     mapping: dict = {}
     for node in _ir.post_order(roots):

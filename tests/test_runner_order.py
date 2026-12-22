@@ -33,7 +33,7 @@ def test_a_reordering_runner_leaves_its_planes_in_the_order_they_were_bound():
     plain.run()
     moved, _ = _runner(0.5)
     moved.run()
-    np.testing.assert_array_equal(moved.planes["x"], plain.planes["x"])
+    np.testing.assert_array_equal(moved.arrays["x"], plain.arrays["x"])
     plain.close()
     moved.close()
 
@@ -54,8 +54,8 @@ def test_a_launch_of_the_captured_loop_repeats_the_steps_the_run_took():
     steps = runner.run().steps
     graph = runner.pipeline
     assert steps > 0
-    np.testing.assert_allclose(runner.planes["x"], rate * steps, rtol=1e-14)
+    np.testing.assert_allclose(runner.arrays["x"], rate * steps, rtol=1e-14)
     for launches in (1, 2):
         graph.launch().synchronize()
-        np.testing.assert_allclose(runner.planes["x"], rate * steps * (1 + launches), rtol=1e-14)
+        np.testing.assert_allclose(runner.arrays["x"], rate * steps * (1 + launches), rtol=1e-14)
     runner.close()

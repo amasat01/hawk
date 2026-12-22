@@ -87,7 +87,7 @@ def test_buffer_label_is_refused_and_the_sentence_names_the_array_passed_as_the_
         scale(x, w, buffer="y")
         return g
 
-    with pytest.raises(HawkError, match=r"\['buffer'\] are not planes it declares.*make the array and pass it as the plane"):
+    with pytest.raises(HawkError, match=r"\['buffer'\] are not arrays it declares.*make the array and pass it as the array"):
         labelled(X, W)
 
 
@@ -129,7 +129,7 @@ def test_a_kernel_parameter_named_buffer_is_refused_without_calling_buffer_a_cal
 
 def test_a_cotangent_for_an_integer_output_is_refused_by_a_sentence_that_says_to_omit_it():
     gradient = Kernel("square_with_flag_vjp", vjp(square_with_flag, wrt=("x",)))
-    with pytest.raises(HawkError, match=r"\['bar_flag'\] are not planes it declares.*omit \['bar_flag'\] for an integer output"):
+    with pytest.raises(HawkError, match=r"\['bar_flag'\] are not arrays it declares.*omit \['bar_flag'\] for an integer output"):
         gradient(x=X, bar_y=np.ones(N), bar_flag=np.zeros(N, np.int32))
 
 
@@ -170,7 +170,7 @@ def test_the_mask_of_a_result_converted_by_to_numpy_is_a_numpy_array():
 def test_a_runner_made_by_until_done_holds_the_mask_it_made_among_its_planes():
     runner = hawk.until_done(ramp, max_steps=MAX_STEPS, rate=RATE, goal=GOAL, x=np.zeros(8))
     report = runner.run()
-    np.testing.assert_array_equal(runner.planes["terminated"], RAMP_MASK)
+    np.testing.assert_array_equal(runner.arrays["terminated"], RAMP_MASK)
     assert report.finished == RAMP_MASK.sum()
     runner.close()
 

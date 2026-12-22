@@ -45,9 +45,9 @@ def test_a_declared_unused_plane_is_ignored_and_an_undeclared_name_is_refused(tm
     hawk.run(kernel, x=x, y=y_without)
     np.testing.assert_array_equal(y, y_without)
     np.testing.assert_array_equal(y, x + 1.0)
-    with pytest.raises(HawkError, match=r"\['grams'\] are not planes it declares"):
+    with pytest.raises(HawkError, match=r"\['grams'\] are not arrays it declares"):
         hawk.run(kernel, x=x, grams=np.zeros(N), y=y)
-    with pytest.raises(HawkError, match=r"\['grams'\] are not planes it declares"):
+    with pytest.raises(HawkError, match=r"\['grams'\] are not arrays it declares"):
         hawk.run(kernel, x=x, spare=np.zeros(N), grams=np.zeros(N), y=y)
 
 
@@ -68,7 +68,7 @@ def test_a_declared_unused_plane_is_ignored_by_a_plan_a_bound_plan_and_a_graph_m
     graph.launch()
     graph.synchronize()
     np.testing.assert_array_equal(y, wanted)
-    with pytest.raises(HawkError, match=r"\['grams'\] are not planes it declares"):
+    with pytest.raises(HawkError, match=r"\['grams'\] are not arrays it declares"):
         deployed.bind(x=x, grams=np.zeros(N), y=np.zeros(N))
 
 

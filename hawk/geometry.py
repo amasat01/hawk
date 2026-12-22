@@ -10,7 +10,7 @@ a kernel helper: a stack of node indices in a vector, the box test
 (:func:`hawk.math.ray_tri`) on each leaf, so it runs on the host and the device
 alike and nothing in it is a library call. The value is correct, not tuned.
 
-A kernel declares the tables as planes and gets the tree's static facts from the
+A kernel declares the tables as arrays and gets the tree's static facts from the
 host object::
 
     bvh = build_bvh(triangles)                    # (n, 3, 3) vertices
@@ -22,25 +22,26 @@ host object::
                tri: Table[Scalar]):
         y = closest_hit(bvh.tables(lo, hi, left, right, first, size, tri), o, d, tmax)
 
-``bvh.planes()`` gives the arrays to bind, under the same names. The result is
+``bvh.arrays()`` gives the arrays to bind, under the same names. The result is
 ``[hit, t, u, v, leaf_position]``; ``bvh.order[leaf_position]`` is the triangle's
 index in the input."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, NoReturn
 
 import numpy as np
 
 from . import math as m
 from .errors import HawkError
+from .retired import refuse_retired
 from .trace.helpers import call, traced
 
-__all__ = ["BVH", "BVHTables", "PLANES", "build_bvh", "closest_hit"]
+__all__ = ["ARRAYS", "BVH", "BVHTables", "build_bvh", "closest_hit"]
 
 #: The planes of a tree, in the order :meth:`BVH.tables` takes them.
-PLANES = ("lo", "hi", "left", "right", "first", "size", "tri")
+ARRAYS = ("lo", "hi", "left", "right", "first", "size", "tri")
 
 
 @dataclass(frozen=True)
@@ -66,24 +67,29 @@ class BVH:
     def n_nodes(self) -> int:
         return int(self.left.shape[0])
 
-    def planes(self, dtype=np.float64) -> dict:
-        """The arrays a launch binds, by plane name (the vectors flattened)."""
+    @property
+    def planes(self) -> NoReturn:
+        """Refused by name: the arrays are :meth:`arrays`."""
+        refuse_retired("planes attribute", owner="BVH")
+
+    def arrays(self, dtype=np.float64) -> dict:
+        """The arrays a launch binds, by name (the vectors flattened)."""
         return {"lo": self.lo.astype(dtype).ravel(), "hi": self.hi.astype(dtype).ravel(),
                 "left": self.left, "right": self.right, "first": self.first,
                 "size": self.size, "tri": self.tri.astype(dtype).ravel()}
 
     def tables(self, *refs: Any) -> BVHTables:
         """This tree's static facts with the kernel's table parameters, in
-        :data:`PLANES` order."""
-        if len(refs) != len(PLANES):
-            raise HawkError(f"BVH.tables: the {len(PLANES)} planes {PLANES} are wanted, "
+        :data:`ARRAYS` order."""
+        if len(refs) != len(ARRAYS):
+            raise HawkError(f"BVH.tables: the {len(ARRAYS)} arrays {ARRAYS} are wanted, "
                             f"got {len(refs)}")
-        return BVHTables(self, dict(zip(PLANES, refs)))
+        return BVHTables(self, dict(zip(ARRAYS, refs)))
 
 
 @dataclass(frozen=True)
 class BVHTables:
-    """A tree's static facts and the kernel's tables that hold its planes."""
+    """A tree's static facts and the kernel's tables that hold its arrays."""
 
     bvh: BVH
     ref: dict
@@ -184,3 +190,10 @@ def _traverse(o, d, best, stack, top, zero, n, slots, leaf, lo, hi, left, right,
         stack[m.index(top + 1.0, slots)] = m.floating(left.at(node))
         top = top + m.where(push, 2.0, 0.0)
     return m.vec(best, bu, bv, where)
+
+
+def __getattr__(name: str) -> NoReturn:
+    """Refuse the retired name ``PLANES`` by name; any other unknown name is an ``AttributeError``."""
+    if name == "PLANES":
+        refuse_retired("geometry.PLANES")
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

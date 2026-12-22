@@ -3,7 +3,7 @@
 
 """A hawk per-sample kernel inside a torch program: :func:`function`.
 
-``fn = function(kernel)`` is a callable over ``torch.Tensor`` planes. A call binds the
+``fn = function(kernel)`` is a callable over ``torch.Tensor`` arrays. A call binds the
 tensors into a plan of the deployed kernel and launches it on the runtime of their place:
 on torch's current stream of the tensors' device, stated through :class:`hawk.Stream`
 (no host sync, so it orders after earlier torch work and before later work), or on the
@@ -14,7 +14,7 @@ Autograd: a call whose inputs require a gradient is one ``torch.autograd.Functio
 node, and its backward runs the reverse-mode kernel hawk derives
 (:func:`hawk.diff.vjp`). A ``Param`` is a Python number or a one-element tensor; a
 number carries no gradient, and a tensor's gradient is the cell the library sums over
-the samples. A ``Param`` tensor on another device than the planes is moved to theirs by
+the samples. A ``Param`` tensor on another device than the arrays is moved to theirs by
 torch. A gradient taken with ``create_graph=True`` is differentiable again, to any
 depth: its backward calls the reverse kernel as a function of its own, whose backward
 runs the kernel hawk derives from that one. Forward-mode AD
@@ -25,7 +25,7 @@ tangent on an input outside ``wrt`` is refused. The transforms of ``torch.func``
 (``grad``, ``vjp``, ``jvp``, ``jacrev``, ``jacfwd``, ``hessian``, ``vmap``) run through
 the same kernels. Under ``vmap`` the batch folds into the sample axis, one call over
 ``n * batch`` samples; a kernel that sums over samples, or a batched ``Param``, runs
-once for each batch entry. ``out=`` is refused under a transform. Under ``torch.compile`` a call whose planes can be
+once for each batch entry. ``out=`` is refused under a transform. Under ``torch.compile`` a call whose arrays can be
 launched as they are (component-major, contiguous, one float dtype, one device, no
 ``out=``; a ``Param`` a number or a one-element tensor of shape ``(1,)``) is one
 operator, ``hawk::launch``, with its own gradient, so ``fullgraph=True`` traces
@@ -33,7 +33,7 @@ through it. Every other call breaks the graph there and runs as eager code, whic
 ``fullgraph=True`` refuses. A compiled region takes first-order reverse gradients
 only, as torch compiles no other.
 
-Carried state: a ``Mutable`` plane the kernel reads before it writes is an input too
+Carried state: a ``Mutable`` array the kernel reads before it writes is an input too
 and comes back as a new tensor that starts as a copy of it, so a sample the kernel
 does not step (a terminated one) keeps its value and the input still holds the value
 before the step. Its gradient follows hawk's one-step reverse
@@ -41,14 +41,14 @@ before the step. Its gradient follows hawk's one-step reverse
 through unchanged. Passing the input tensor itself as ``out=`` steps in place, which
 is refused when a gradient is recorded.
 
-Planes are ``(n,)`` for a scalar, ``(width, n)`` (component-major) or ``(n, width)``
+Arrays are ``(n,)`` for a scalar, ``(width, n)`` (component-major) or ``(n, width)``
 (sample-major) for a vector or matrix, one value per column for a sum over samples.
 ``layout=`` of :func:`function` reads or states which of the two a call is in; results,
 gradients and ``out=`` are in it. A sample-major or non-contiguous input is copied with
 a :class:`~hawk.errors.LayoutWarning` where no contiguous view of it exists (a
 gradient comes back through the copy), ``out=`` is contiguous, and a capture takes no
 call that copies. The build follows the call's
-dtype, float32 or float64; a narrower float plane is cast up on the device with a
+dtype, float32 or float64; a narrower float array is cast up on the device with a
 :class:`~hawk.errors.LayoutWarning`, and the gradient comes back through the cast.
 Outputs are zeroed before the launch (a terminated sample stays zero); a ``Terminated``
 mask the kernel finishes comes back as the last output, a copy of the input mask. A
@@ -57,7 +57,7 @@ counter moves); like any in-place write it keeps the autograd history the tensor
 so a buffer reused across recorded calls is passed as ``buffer.detach()``.
 
 Bound plans: a call that passes every output in ``out=`` keeps its plans, one for each
-set of tensors (address, shape and dtype of every plane, and the stream), the sixteen
+set of tensors (address, shape and dtype of every array, and the stream), the sixteen
 most recently used; each holds its tensors. A call that leaves an output to be made,
 or for which the bridge makes an input (a ``Param`` given as a number, a cast, a move),
 binds, launches and drops its plan, so no tensor outlives the caller's references. A
@@ -116,15 +116,15 @@ def function(kernel, *, wrt=None, cache_dir=None, options=None, layout="auto"):
     """Wrap ``kernel`` as a callable over torch tensors, differentiable by autograd.
 
     :param kernel: a per-sample hawk kernel (``@hawk.kernel``). Its inputs may be
-        ``Scalar`` / ``Vector`` / ``Matrix`` planes, ``Param`` cells and a ``Terminated``
-        mask; its outputs are ``Mutable`` planes and sums over samples.
+        ``Scalar`` / ``Vector`` / ``Matrix`` arrays, ``Param`` cells and a ``Terminated``
+        mask; its outputs are ``Mutable`` arrays and sums over samples.
     :param wrt: names to differentiate (default: every float input it reads); ``()``
         wraps the kernel forward-only.
     :param cache_dir: where builds are kept (default: hawk's own build folder). Give one
         folder to every process that should share builds.
     :param options: the target options of the build (``{"<target id>.<key>": value}``, as
         :func:`hawk.deploy` takes them), one value for the kernel and its derivative.
-    :param layout: how vector and matrix planes lie: ``"auto"`` (read from each call's
+    :param layout: how vector and matrix arrays lie: ``"auto"`` (read from each call's
         shapes), ``"component"`` ``(width, n)`` or ``"sample"`` ``(n, width)``.
     :returns: a :class:`TorchFunction`.
     """
@@ -405,7 +405,7 @@ class TorchFunction:
                 options=options,
                 cache_dir=cache_dir,
             )
-        declared = [n for n in kernel.planes if n in root.sig.role]
+        declared = [n for n in kernel.arrays if n in root.sig.role]
         self._adopt(root, CallLayout(_WHO, layout), declared)
 
     def _adopt(self, root, layout, order, key=None) -> None:
@@ -604,7 +604,7 @@ class TorchFunction:
         devices = {str(a.device): name for name, a in planes.items()}
         if len(devices) > 1:
             raise ValueError(
-                f"{self.name}: the planes of one call live on one device, got "
+                f"{self.name}: the arrays of one call live on one device, got "
                 f"{ {name: device for device, name in devices.items()} }"
             )
         layout = self._layout.read(

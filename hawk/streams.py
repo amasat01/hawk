@@ -5,7 +5,7 @@
 
 A stream is either made by the library (``hawk.Stream(device="cuda:0")``: the library owns the queue, and its handle frees
 itself) or adopted (``hawk.Stream(theirs)``: the caller's raw stream, which stays the caller's). ``with s:`` puts
-every launch made inside it on ``s``: a kernel call, a whole-plane operation, a graph replay. Which device a stream belongs to
+every launch made inside it on ``s``: a kernel call, a whole-array operation, a graph replay. Which device a stream belongs to
 is the runtime's to find; hawk carries the handle and the scope and decides nothing about a target.
 """
 
@@ -109,7 +109,7 @@ class Stream:
     object is collected, and refused by name once closed; ``Stream(theirs)`` adopts a raw handle or an object with ``__cuda_stream__``, which the caller keeps
     alive and frees. ``with stream:`` puts every launch made inside on it; scopes nest per thread and the outer one is back on
     exit, an exception included. A scope cannot be opened inside a graph builder or block: there, order is ``parallel()`` and
-    ``wait(planes)``.
+    ``wait(arrays)``.
 
     Reading a result (:func:`hawk.to_numpy`, or an import by another array library) waits for the library's own streams and,
     inside its scope, for an adopted one. Once the scope of an adopted stream has ended, work queued on it is the caller's to
@@ -154,7 +154,7 @@ class Stream:
         if graph_builder.current() is not None:
             raise HawkError(
                 "hawk.Stream: a stream scope cannot be opened inside a recording; there the queues are derived from "
-                "parallel() branches and wait(planes)"
+                "parallel() branches and wait(arrays)"
             )
         opened = threading.Event()
         opened.set()

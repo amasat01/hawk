@@ -5,17 +5,17 @@
 
 An IR transform, no build option and no new user code: the step body
 becomes ONE lowered loop of ``K`` trips
-(:func:`hawk._ir.loop`) whose carries are the kernel's Mutable planes — every
-read of a plane's launch-start value becomes the carry, every commit the
+(:func:`hawk._ir.loop`) whose carries are the kernel's Mutable arrays — every
+read of an array's launch-start value becomes the carry, every commit the
 carry's next value — and whose ``break`` is the finish condition, evaluated
 AFTER the step's
 values (a TAIL break: a sample finishing at trip ``j`` leaves holding step
-``j``'s values). After the loop the carries commit to their planes and the
+``j``'s values). After the loop the carries commit to their arrays and the
 finish epilogue fires with the loop's exit flag, carried as one more
 ``Real`` slot.
 
 Bit identity with ``K = 1`` holds by construction: each trip evaluates the
-SAME DAG, with register carries in place of plane loads/stores (device
+SAME DAG, with register carries in place of array loads/stores (device
 results may differ by an ULP where the compiler contracts a multiply-add
 differently). A terminated-on-entry sample skips the whole loop; a sample
 may overshoot a run's step cap by fewer than ``K`` steps, so exact caps
@@ -132,7 +132,7 @@ def _fused_steps_of(kernel: Any) -> tuple | None:
 def admits_auto(kernel: Any) -> bool:
     """Whether :func:`steps` admits ``kernel`` for ``"auto"``: a single
     step finishing its own sample, committing at least one ``Mutable``
-    plane and nothing else, with no plane named ``fused_steps``."""
+    array and nothing else, with no array named ``fused_steps``."""
     sinks = tuple(kernel.sinks)
     finishes = [s for s in sinks if _ir.is_a(s, "finish")]
     if len(finishes) != 1 or kernel.steps != 1:
@@ -183,13 +183,13 @@ def _derive(kernel: Any, K: int | str, out_name: str, *, step: Any = None) -> An
             )
             raise HawkError(
                 f"hawk.steps({name!r}): {what} is not a step kernel's commit; a "
-                "step kernel commits Mutable planes and finishes — an "
+                "step kernel commits Mutable parameters and finishes — an "
                 "out/plane_out sink has no per-sample state to "
                 "carry from one step to the next"
             )
     if not commits:
         raise HawkError(
-            f"hawk.steps({name!r}): the kernel commits no Mutable plane, so "
+            f"hawk.steps({name!r}): the kernel commits no Mutable, so "
             "there is no state to step"
         )
 
@@ -253,7 +253,7 @@ def _derive(kernel: Any, K: int | str, out_name: str, *, step: Any = None) -> An
     fused = Kernel(
         out_name,
         tuple(out),
-        kernel.planes,
+        kernel.arrays,
         kind=kernel.kind,
         step=step,
         steps=K,

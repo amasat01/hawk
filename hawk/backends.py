@@ -221,7 +221,7 @@ class Backend:
     ) -> str:
         """Return the C++ text of the kernel whose statements are the nodes ``roots``, as a function called ``name``.
 
-        ``corrections`` are the correction planes the kernel declares, each as (correction plane, plane it corrects). The
+        ``corrections`` are the correction arrays the kernel declares, each as (correction array, array it corrects). The
         library writes the kernel as an author would; a construct it has no spelling for is refused by name.
         """
         module, _context, library = self._opened()
@@ -382,7 +382,7 @@ def device(text: str) -> tuple:
 
 
 def host() -> Backend:
-    """The backend whose library a runtime enters by symbol, as the roster names it: its runtime makes the planes and runs the units
+    """The backend whose library a runtime enters by symbol, as the roster names it: its runtime makes the arrays and runs the units
     of host memory, and a build links its units into its library. A search that holds none is refused by name."""
     name = _roster()[1]["host_backend"]
     if name is None:

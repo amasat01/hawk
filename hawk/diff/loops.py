@@ -30,7 +30,7 @@ A loop that leaves early (``if cond: break``) is differentiated by the same
 code. Its exit condition is part of the loop, so the forward twin leaves where
 the primal does and its tangents are carried along exactly the turns the
 sample ran. In reverse the sample's own trip count is read, not recorded in
-a plane: ``LoopCount`` of the loop, or the ``count`` of the derived loop, and
+an array: ``LoopCount`` of the loop, or the ``count`` of the derived loop, and
 the derived loop runs that many turns backwards over the tape of the carried
 values.
 
@@ -84,8 +84,8 @@ class LoopReverse:
     ``contributions`` are ``(primal operand, adjoint)`` pairs the caller
     accumulates into its own store. ``roots`` is the derived loop when it
     commits scatters (a scatter inside a scope has nowhere else to live),
-    and ``scattered`` the plane names it scattered into, so the caller
-    does not also emit a dense gradient plane for them."""
+    and ``scattered`` the array names it scattered into, so the caller
+    does not also emit a dense gradient array for them."""
 
     contributions: tuple = ()
     roots: tuple = ()
@@ -361,10 +361,10 @@ def _nested_pullback(inner: Any, seeds: dict, store: dict, inputs, name, jump) -
     derived = reverse_loop(inner, seeds, inputs, name)
     if derived.roots or derived.accumulated:
         raise HawkError(
-            f"the nested loop over {_index_name(inner)!r} gathers a plane being "
+            f"the nested loop over {_index_name(inner)!r} gathers an array being "
             "differentiated (`at()` of a `wrt` input) inside a loop inside a loop, "
             "differentiated in REVERSE: its scatter would be committed inside two "
-            "scopes, which is not built. Read the plane in the OUTER loop (or "
+            "scopes, which is not built. Read the array in the OUTER loop (or "
             "before both) and let the inner loop use the value, or flatten the "
             "two loops into one"
         )
@@ -431,10 +431,10 @@ def _dispatch_pullback(
         if _ir.is_a(target, "at"):
             if local_pass:
                 raise HawkError(
-                    "a plane gathered with at() inside a `dispatch` inside a "
+                    "an array gathered with at() inside a `dispatch` inside a "
                     "`dispatch` branch of a loop body differentiated in REVERSE: "
                     "the scatter's row is only valid under both selectors, which "
-                    "is not built. Read the plane before the outer `dispatch`"
+                    "is not built. Read the array before the outer `dispatch`"
                 )
             plane = target.operands[0]
             if plane in inputs:
@@ -489,7 +489,7 @@ def _subtree_has(node: Any, found: Any, memo: dict | None = None) -> bool:
 
 
 def has_gather(node: Any, memo: dict | None = None) -> bool:
-    """Whether ``node``'s subtree reads a plane at a runtime row (an ``At`` node)."""
+    """Whether ``node``'s subtree reads an array at a runtime row (an ``At`` node)."""
     return _subtree_has(node, lambda n: _ir.is_a(n, "at"), memo)
 
 

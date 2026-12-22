@@ -8,7 +8,7 @@ a NEW IR from a primal one, driven by the per-node-KIND rule table
 the same canonical walk, emitter and cache as any primal.
 
 :func:`~hawk.diff.params.param_planes` reads a kernel's uniforms from one-cell
-planes, so a recorded launch can change them without re-capture;
+arrays, so a recorded launch can change them without re-capture;
 :func:`~hawk.diff.tape.tape`, :func:`~hawk.diff.tape.step_vjp`, :func:`~hawk.diff.tape.step_jvp`, :func:`~hawk.diff.tape.step_function` and
 :func:`~hawk.diff.tape.refine_entry` build
 the kernels a launching runtime needs to reverse a whole rollout of a step

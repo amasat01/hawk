@@ -60,7 +60,7 @@ def test_a_map_made_from_a_mask_and_the_same_map_by_hand_run_alike():
     live = np.flatnonzero(~done)
     by_mask, by_hand = _planes(), _planes()
     plan = hawk.deploy(ramp)
-    from_mask = plan.bind(**by_mask, **hawk.ActiveSet(done).planes(plan))
+    from_mask = plan.bind(**by_mask, **hawk.ActiveSet(done).arrays(plan))
     from_hand = plan.bind(**by_hand, active_map=live.astype(np.int32), active_count=np.array([live.size], dtype=np.uint32))
     for _ in range(STEPS):
         from_mask.launch()

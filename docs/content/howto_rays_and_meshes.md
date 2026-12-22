@@ -26,7 +26,7 @@ def ball(o: Vector[3], d: Vector[3], y: Mutable[Vector[4]]):
 
 ## Many triangles
 
-`build_bvh` builds the tree on the host from an `(n, 3, 3)` array of vertices. `closest_hit` walks it inside a kernel. The tree is bound as seven tables, named in `hawk.geometry.PLANES`.
+`build_bvh` builds the tree on the host from an `(n, 3, 3)` array of vertices. `closest_hit` walks it inside a kernel. The tree is bound as seven tables, named in `hawk.geometry.ARRAYS`.
 
 ```python
 import numpy as np
@@ -44,10 +44,10 @@ def nearest(o: Vector[3], d: Vector[3], tmax: Scalar, y: Mutable[Vector[5]],
     y = closest_hit(bvh.tables(lo, hi, left, right, first, size, tri), o, d, tmax)
 ```
 
-Bind `**bvh.planes()` next to your own planes (`bvh.planes(np.float32)` for a single-precision kernel):
+Bind `**bvh.arrays()` next to your own planes (`bvh.arrays(np.float32)` for a single-precision kernel):
 
 ```python
-hawk.run(kernel, o=o, d=d, tmax=tmax, y=y, **bvh.planes())
+hawk.run(kernel, o=o, d=d, tmax=tmax, y=y, **bvh.arrays())
 ```
 
 The result `y` is `[hit, t, u, v, leaf_position]`, with zeros when nothing is hit within `tmax`. `bvh.order[leaf_position]` is the triangle's index in your input array.

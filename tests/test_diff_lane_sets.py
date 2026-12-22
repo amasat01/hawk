@@ -149,7 +149,7 @@ def test_a_shared_parameters_gradient_adds_the_listed_lanes_only(form, target, c
 
 @pytest.mark.gpu
 def test_a_shared_parameters_gradient_over_a_map_is_refused_by_name_on_the_device(cache_dir):
-    with pytest.raises(HawkError, match=r"lower: shared_vjp: a sum over samples with a mapped lane set is not written"):
+    with pytest.raises(HawkError, match=r"lower: shared_vjp: a sum over samples with a mapped index set is not written"):
         hawk.deploy(_shared_vjp("map"), targets=("cuda",), cache_dir=cache_dir)
 
 

@@ -3,7 +3,7 @@
 
 """A hawk per-sample kernel inside a Warp program: :func:`function`.
 
-``fn = function(kernel)`` is a callable over ``wp.array`` planes. A call binds the
+``fn = function(kernel)`` is a callable over ``wp.array`` arrays. A call binds the
 arrays into a plan of the deployed kernel and launches it on the runtime of their place:
 on Warp's current stream of the arrays' device, stated through :class:`hawk.Stream` (no
 host sync, so it orders after earlier Warp launches and before later ones, and a
@@ -11,13 +11,13 @@ host sync, so it orders after earlier Warp launches and before later ones, and a
 
 ``wp.Tape``: inside ``with wp.Tape()`` (or with ``tape=``) a call whose inputs ask for a
 gradient records a backward, and ``tape.backward()`` runs the reverse-mode kernel hawk
-derives (:func:`hawk.diff.vjp`), adding each plane's gradient to its ``.grad``. A
+derives (:func:`hawk.diff.vjp`), adding each array's gradient to its ``.grad``. A
 ``Param`` is read from a one-cell array and its gradient is the cell the library sums
 over the samples. Reverse mode only: ``Tape.record_func`` has no forward mode and no
 second derivative. The gradients are those of the primal arrays as they are when
 ``backward`` runs, as for any Warp launch.
 
-Carried state: a ``Mutable`` plane the kernel reads before it writes is an input too
+Carried state: a ``Mutable`` array the kernel reads before it writes is an input too
 and comes back as a new array that starts as a copy of it, so a sample the kernel does
 not step (a terminated one) keeps its value and the input still holds the value before
 the step. Under a tape its gradient follows hawk's one-step reverse
@@ -25,20 +25,20 @@ the step. Under a tape its gradient follows hawk's one-step reverse
 through unchanged, so a multi-step loop needs no ``where``. Passing the input array
 itself as ``out=`` steps in place, which is refused under a tape.
 
-Planes are ``(n,)`` for a scalar, ``(width, n)`` (component-major) or ``(n, width)``
+Arrays are ``(n,)`` for a scalar, ``(width, n)`` (component-major) or ``(n, width)``
 (sample-major) for a vector or matrix, ``(1,)`` for a ``Param``, one value per column
 for a sum over samples. ``layout=`` of :func:`function` reads or states which of the two
 a call is in; results, gradients and ``out=`` are in it. A sample-major or
 non-contiguous input is copied with a :class:`~hawk.errors.LayoutWarning` (a tape
 records the copy), ``out=`` is contiguous, and a capture takes no call that copies.
 The build follows
-the call's dtype, float32 or float64; a narrower float plane is cast up on the device
+the call's dtype, float32 or float64; a narrower float array is cast up on the device
 with a :class:`~hawk.errors.LayoutWarning` and the cast is on the tape. Outputs are
 zeroed before the launch (a terminated sample stays zero); a ``Terminated`` mask the
 kernel finishes comes back as the last output, a copy of the input mask.
 
 Bound plans are kept, one for each set of arrays (address, shape and dtype of every
-plane, and the stream), and each holds its arrays, so an address is not reused while
+array, and the stream), and each holds its arrays, so an address is not reused while
 its plan lives. Outside captures the sixteen most recently used sets are kept; a loop
 that makes new arrays on every call would otherwise grow without bound. A set made by
 :meth:`WarpFunction.prepare` or launched inside a capture is kept as long as the
@@ -99,15 +99,15 @@ def function(kernel, *, wrt=None, cache_dir=None, options=None, layout="auto"):
     """Wrap ``kernel`` as a callable over Warp arrays, with gradients on a ``wp.Tape``.
 
     :param kernel: a per-sample hawk kernel (``@hawk.kernel``). Its inputs may be
-        ``Scalar`` / ``Vector`` / ``Matrix`` planes, ``Param`` cells and a ``Terminated``
-        mask; its outputs are ``Mutable`` planes and sums over samples.
+        ``Scalar`` / ``Vector`` / ``Matrix`` arrays, ``Param`` cells and a ``Terminated``
+        mask; its outputs are ``Mutable`` arrays and sums over samples.
     :param wrt: names to differentiate (default: every float input it reads); ``()``
         wraps the kernel forward-only.
     :param cache_dir: where builds are kept (default: hawk's own build folder). Give one
         folder to every process that should share builds.
     :param options: the target options of the build (``{"<target id>.<key>": value}``, as
         :func:`hawk.deploy` takes them), one value for the kernel and its derivative.
-    :param layout: how vector and matrix planes lie: ``"auto"`` (read from each call's
+    :param layout: how vector and matrix arrays lie: ``"auto"`` (read from each call's
         shapes), ``"component"`` ``(width, n)`` or ``"sample"`` ``(n, width)``.
     :returns: a :class:`WarpFunction`.
     """
@@ -236,7 +236,7 @@ class WarpFunction:
         sig = self._root.sig
         self.name = kernel.name
         self.inputs = tuple(
-            n for n in kernel.planes if n in sig.role and n in sig.inputs
+            n for n in kernel.arrays if n in sig.role and n in sig.inputs
         )
         self.outputs = sig.outputs
         self.finishes_terminated = sig.finishes
@@ -357,7 +357,7 @@ class WarpFunction:
         devices = {str(a.device): name for name, a in values.items()}
         if len(devices) > 1:
             raise ValueError(
-                f"{self.name}: the planes of one call live on one device, got "
+                f"{self.name}: the arrays of one call live on one device, got "
                 f"{ {name: device for device, name in devices.items()} }"
             )
         layout = self._layout.read(
@@ -384,7 +384,7 @@ class WarpFunction:
             )
         if wp.types.type_is_composite(array.dtype):
             raise TypeError(
-                f"{self.name}: {name!r} has the dtype {array.dtype.__name__}; hawk planes "
+                f"{self.name}: {name!r} has the dtype {array.dtype.__name__}; hawk arrays "
                 "are arrays of a scalar dtype, component-major (width, n) or sample-major"
                 " (n, width)"
             )
@@ -430,7 +430,7 @@ class WarpFunction:
             want = sig.dtype(name, mode)
             if not may_copy:
                 self._refuse_copy(
-                    f"plane {name!r} is {_np_dtype(array).name} in a {mode} call",
+                    f"array {name!r} is {_np_dtype(array).name} in a {mode} call",
                     f"as {want.name}",
                     "a cast",
                 )

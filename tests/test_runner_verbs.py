@@ -175,7 +175,7 @@ def test_a_counter_array_receives_what_each_run_finished_and_a_reset_starts_over
     runner.reset()
     finished[:], x[:] = 0, 0.0
     assert runner.run().finished == first.finished and finished[0] == first.finished
-    assert runner.planes["x"] is x and runner.outputs == ("x",)
+    assert runner.arrays["x"] is x and runner.outputs == ("x",)
     runner.close()
 
 
@@ -255,7 +255,7 @@ def test_a_plain_launch_runs_the_samples_of_a_set_made_from_a_mask(loaded, name,
     live = rng.random(N) < 0.4
     planes = _plain_planes(live)
     stated = hawk.ActiveSet(planes["terminated"])
-    hawk.plan(kernel, structure).bind(**planes, **stated.planes(kernel)).launch()
+    hawk.plan(kernel, structure).bind(**planes, **stated.arrays(kernel)).launch()
     # a live lane is in a live group, and a dead lane of a live group is skipped by the mask: the live lanes step
     np.testing.assert_array_equal(planes["x"], _one_step(np.flatnonzero(live)))
 
@@ -270,7 +270,7 @@ def test_a_set_from_positions_runs_them_in_any_order_and_team_equals_serial(load
         results = []
         for structure in (hawk.HostTeam, hawk.HostSerial):
             planes = _plain_planes()
-            hawk.plan(kernel, structure).bind(**planes, **hawk.ActiveSet(positions=entries).planes(kernel)).launch()
+            hawk.plan(kernel, structure).bind(**planes, **hawk.ActiveSet(positions=entries).arrays(kernel)).launch()
             results.append(planes["x"])
         np.testing.assert_array_equal(results[0], _one_step(np.unique(entries)), err_msg=label)
         assert results[0].tobytes() == results[1].tobytes(), label
@@ -279,7 +279,7 @@ def test_a_set_from_positions_runs_them_in_any_order_and_team_equals_serial(load
 def test_a_set_from_group_positions_runs_whole_groups(loaded):
     kernel = loaded[grouped.name]
     planes = _plain_planes()
-    hawk.plan(kernel).bind(**planes, **hawk.ActiveSet(positions=[3, 1]).planes(kernel)).launch()
+    hawk.plan(kernel).bind(**planes, **hawk.ActiveSet(positions=[3, 1]).arrays(kernel)).launch()
     np.testing.assert_array_equal(planes["x"], _one_step(np.r_[GROUP:2 * GROUP, 3 * GROUP:N]))
 
 
@@ -287,13 +287,13 @@ def test_planes_called_again_rewrite_the_same_arrays_from_the_mask_as_it_is_then
     kernel = loaded[mapped.name]
     planes = _plain_planes()
     stated = hawk.ActiveSet(planes["terminated"])
-    made = stated.planes(kernel)
+    made = stated.arrays(kernel)
     bound = hawk.plan(kernel).bind(**planes, **made)
     bound.launch()
     np.testing.assert_array_equal(planes["x"], RATE)
     planes["terminated"][::2] = True
     planes["x"][:] = 0.0
-    again = stated.planes(kernel)
+    again = stated.arrays(kernel)
     assert all(again[name] is made[name] for name in made)
     bound.launch()
     np.testing.assert_array_equal(planes["x"], _one_step(np.arange(1, N, 2)))
@@ -311,7 +311,7 @@ def test_a_plain_plan_over_an_active_set_needs_the_planes_and_a_runner_refuses_a
     kernel = loaded[mapped.name]
     with pytest.raises(HawkError, match="active_map"):
         hawk.plan(kernel).bind(**_plain_planes())
-    held = hawk.ActiveSet(positions=[0, 1]).planes(kernel)
+    held = hawk.ActiveSet(positions=[0, 1]).arrays(kernel)
     with pytest.raises(HawkError, match="caller"):
         hawk.until_done(hawk.plan(kernel), max_steps=3, **_plain_planes(), **held)
 
@@ -322,9 +322,9 @@ def test_an_active_set_states_one_thing_and_its_planes_need_a_kernel_with_a_set(
     with pytest.raises(HawkError, match="one or the other"):
         hawk.ActiveSet(np.zeros(N, dtype=bool), every=8)
     with pytest.raises(HawkError, match="reads no active set"):
-        hawk.ActiveSet(positions=[0]).planes(loaded["ramp"])
+        hawk.ActiveSet(positions=[0]).arrays(loaded["ramp"])
     with pytest.raises(HawkError, match="runner's compaction"):
-        hawk.ActiveSet(every=8).planes(loaded[mapped.name])
+        hawk.ActiveSet(every=8).arrays(loaded[mapped.name])
     with pytest.raises(HawkError, match="makes its own active set"):
         hawk.until_done(hawk.plan(loaded[mapped.name]), max_steps=3, active=hawk.ActiveSet(positions=[0]),
                         **_plain_planes())
@@ -335,7 +335,7 @@ def test_a_wrong_model_or_plane_is_refused_by_name(loaded):
         hawk.until_done([], max_steps=3)
     with pytest.raises(HawkError, match="plan it first"):
         hawk.until_done(loaded["ramp"], max_steps=3)
-    with pytest.raises(HawkError, match=r"\['velocity'\] are not planes"):
+    with pytest.raises(HawkError, match=r"\['velocity'\] are not arrays"):
         hawk.until_done(hawk.plan(loaded["ramp"]), max_steps=3, rate=RATE, goal=GOAL, velocity=np.zeros(N))
     with pytest.raises(HawkError, match="max_steps|steps"):
         hawk.until_done(hawk.plan(loaded["ramp"]), max_steps=0, rate=RATE, goal=GOAL, x=np.zeros(N))

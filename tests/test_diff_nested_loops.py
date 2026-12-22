@@ -207,7 +207,7 @@ def test_an_inner_gather_of_an_undifferentiated_plane_is_exact_both_ways():
 
 
 def test_an_inner_gather_of_a_differentiated_plane_is_refused_in_reverse_by_name():
-    with pytest.raises(HawkError, match="gathers a plane being differentiated"):
+    with pytest.raises(HawkError, match="gathers an array being differentiated"):
         vjp(inner_gather, wrt=("x", "w"))
 
 

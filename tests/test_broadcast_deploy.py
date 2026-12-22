@@ -183,7 +183,7 @@ def test_bind_then_rebind_the_compact_buffer_only(plans, rng):
     x3 = rng.random((A, 1, NC))                  # any shape of the bound pattern is taken, as the caller's own buffer
     bound.rebind(x=x3).launch()
     np.testing.assert_array_equal(out, 2.0 * _full(x3) + 1.0)
-    assert bound.planes["x"] is x3
+    assert bound.arrays["x"] is x3
 
 
 def test_rebind_of_a_number_and_of_a_one_cell_array_keep_their_kinds(plans, rng):

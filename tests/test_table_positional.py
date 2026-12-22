@@ -21,7 +21,7 @@ def _named():
     @hawk.kernel
     def k(lane: Grid["e", "a":4], t: Table["e":8, "a":4], s: Staged[hawk.Vector[3], 16],
           w: Wide[2]) -> Scalar:
-        return (t.at(e=lane.e, a=lane.a) + s.at(plane=1, sample=lane.e)
+        return (t.at(e=lane.e, a=lane.a) + s.at(array=1, sample=lane.e)
                 + w.at(edge=lane.e, component=1))
 
     return k
@@ -60,7 +60,7 @@ def test_a_flat_table_refuses_a_bracket_of_two():
         "@hawk.kernel\n"
         "def k(lane: Grid['i'], t: Table[Scalar]) -> Scalar:\n"
         "    return t[lane.i, 1]\n")
-    with pytest.raises(HawkError, match=r"one index per declared axis \(none: this plane "
+    with pytest.raises(HawkError, match=r"one index per declared axis \(none: this array "
                                         r"has one axis, read t\[i\]\), got 2"):
         _exec(src)
 

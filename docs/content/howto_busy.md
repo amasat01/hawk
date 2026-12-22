@@ -31,7 +31,7 @@ seen = []
 def launch_many():
     for _ in range(20):
         bound.launch()
-        seen.append(bound.planes["y"].copy())
+        seen.append(bound.arrays["y"].copy())
 
 
 threads = [threading.Thread(target=launch_many) for _ in range(8)]

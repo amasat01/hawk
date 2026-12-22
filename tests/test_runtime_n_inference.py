@@ -237,7 +237,7 @@ def test_the_reverse_gather_kernel_declares_only_the_planes_it_reads(gather_vjp_
     kernel = hawk.load(gather_vjp_unit.directory, "gather_vjp", sidecar)
     bar_y = np.arange(1.0, 4.0)
     where = np.arange(3, dtype=np.int32)
-    with pytest.raises(HawkError, match=r"\['table'\] are not planes it declares"):
+    with pytest.raises(HawkError, match=r"\['table'\] are not arrays it declares"):
         hawk.run(
             kernel, bar_y=bar_y, where=where, bar_table=np.zeros(3), table=np.zeros(3)
         )

@@ -67,7 +67,7 @@ def test_kernel_call_positional_and_keyword(private_cache):
         k(x, 2.0)
     with pytest.raises(HawkError, match=r"scale\(\): argument 'a' is given both by position and by name"):
         k(x, 2.0, 1.0, a=2.0)
-    with pytest.raises(HawkError, match=r"scale\(\): 5 positional arguments, but the kernel declares 4 planes"):
+    with pytest.raises(HawkError, match=r"scale\(\): 5 positional arguments, but the kernel declares 4 arrays"):
         k(x, 2.0, 1.0, np.zeros(4), 5.0)
 
 

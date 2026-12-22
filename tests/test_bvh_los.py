@@ -26,7 +26,7 @@ from test_ir_rays import _device
 
 import hawk
 from hawk import HawkError, Index, Mutable, Scalar, Table, Vector
-from hawk.geometry import PLANES, build_bvh, closest_hit
+from hawk.geometry import ARRAYS, build_bvh, closest_hit
 
 RNG = np.random.default_rng(29)
 N_TRI, N_RAY, RANGE = 10_000, 512, 40.0
@@ -72,7 +72,7 @@ def test_the_tables_cover_every_triangle_once_and_are_deterministic():
     tris = _scene(300)
     a, b = build_bvh(tris, leaf=4), build_bvh(tris, leaf=4)
     assert sorted(a.order.tolist()) == list(range(300))
-    for name in PLANES:
+    for name in ARRAYS:
         assert np.array_equal(getattr(a, name), getattr(b, name))
     leaves = a.size > 0
     assert a.size[leaves].sum() == 300 and a.size.max() <= 4
@@ -135,7 +135,7 @@ def _host(world, dtype):
     tris, o, d, bvh, units = world
     bundle, _k = units[dtype]
     return O.run(bundle.directory, "nearest", len(o), sidecar_of(bundle, "nearest"),
-                 o=o.T.copy(), d=d.T.copy(), tmax=np.full(len(o), RANGE), **bvh.planes(dtype))
+                 o=o.T.copy(), d=d.T.copy(), tmax=np.full(len(o), RANGE), **bvh.arrays(dtype))
 
 
 def test_host_nearest_hit_equals_numpy_brute_force_in_f64(world):
@@ -162,7 +162,7 @@ def test_host_nearest_hit_equals_numpy_brute_force_in_f32(world):
 def test_device_traversal_equals_host_and_brute_force(world, cache_dir, tmp_path):
     tris, o, d, bvh, _ = world
     n = len(o)
-    arrays = dict(o=o.T.copy(), d=d.T.copy(), tmax=np.full(n, RANGE), y=np.zeros((5, n)), **bvh.planes())
+    arrays = dict(o=o.T.copy(), d=d.T.copy(), tmax=np.full(n, RANGE), y=np.zeros((5, n)), **bvh.arrays())
     _bundle, got = _device(_kernel(bvh), "nearest", arrays, n, cache_dir, tmp_path / "dev")
     hit, t, where = _brute(tris, o, d, RANGE)
     host = _host(world, np.float64)
