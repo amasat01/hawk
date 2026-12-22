@@ -1061,8 +1061,9 @@ class LoadedKernel:
                 if found is None:
                     return None
                 view, extent = found
-            if device is None:
-                device, like = where, value
+            if like is None:  # the first array: its library reads a made array, also when the caller asked the place
+                like = value
+                device = where if device is None else device
             if extent is not None:  # a count a view settled: hawk states it
                 if n is None:
                     n = extent

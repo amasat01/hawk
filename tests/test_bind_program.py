@@ -1691,3 +1691,16 @@ def test_a_plan_sorts_its_keys_after_the_caller_drops_the_wrappers_of_its_arrays
     )
     expected = np.array([x[cell == key].sum() for key in cell])
     np.testing.assert_allclose(y, expected, rtol=16 * np.finfo(np.float64).eps, atol=0)
+
+
+def test_a_call_whose_place_the_caller_asked_still_names_its_first_array_as_the_library_of_a_made_array(plans):
+    """Reference: the object given, by identity. A made array is read by the library of the call's first array, whether
+    the walk asked that array's place or the caller stated it."""
+    kernel = plans["keyed"].kernel
+    arrays = {"cell": np.arange(N, dtype=np.int32) % 4, "x": _ramp(0), "y": np.zeros(N)}
+    lent = {name: _Lent(array) for name, array in arrays.items()}
+    first = lent[kernel.program.planes[0].name]
+    asked_here = kernel.program_call(dict(lent), None, None)
+    stated = kernel.program_call(dict(lent), None, None, asked_here.device)
+    assert asked_here.like is first
+    assert stated.like is first
