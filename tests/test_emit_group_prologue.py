@@ -13,7 +13,7 @@ before the body. What is pinned:
   32 renders the derived read and the exit on both backends, with the host loop
   in its plain (non-SIMD) form. The body is the same at every group.
 * **Key and sidecar.** The group is part of the unit key (only above 1), and
-  the sidecar records it in ``launch.lane_space.group``.
+  the sidecar records it in ``launch.sample_space.group``.
 * **Run.** On a batch that is not a multiple of 32, a group-32 run over a
   group map equals the group-1 run over the matching per-lane map, bit for
   bit (host; the GPU arm runs the device entry).
@@ -88,7 +88,7 @@ def bundles(tmp_path_factory, cache_dir):
 
 def test_the_sidecar_records_the_group(bundles):
     for g, bundle in bundles.items():
-        assert sidecar_of(bundle, "_step")["launch"]["lane_space"]["group"] == g
+        assert sidecar_of(bundle, "_step")["launch"]["sample_space"]["group"] == g
 
 
 def _run(bundle, target, live_groups):

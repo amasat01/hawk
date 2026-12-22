@@ -89,14 +89,13 @@ class Partition:
 class PlaceProgram:
     """What a plan's bind needs of one place, resolved at the first bind through it: the runtime that serves the memory, the
     structure code a launch there runs under, the maker of the host's memory (a device's maker holds the call's array,
-    so it is made per call), the unit a launch there runs (a kernel in stages: its source unit, with the units of its
-    stages) and whether that unit reads a value reduced over every sample, so that a launch covers every sample."""
+    so it is made per call) and the kernel on that runtime (:meth:`~hawk.runtime.LoadedKernel.on`): every slot, unit and
+    stage a bind there reads is that kernel's, as the target the runtime serves describes the unit."""
 
     door: object
     structure: int
     maker: _place.Maker
-    unit: object
-    whole: bool
+    kernel: LoadedKernel
 
 
 @dataclass(frozen=True)
@@ -257,7 +256,8 @@ class Plan:
                         for name, value in planes.items()
                         if name in taken or name not in patterns
                     }
-            arguments = plan.kernel.arguments(
+            kernel = plan.kernel.on(place.door)  # every slot the bind reads is the target's of that runtime
+            arguments = kernel.arguments(
                 planes,
                 n_samples,
                 layout,
@@ -269,10 +269,10 @@ class Plan:
                 asked=asked,
             )
             n = arguments.n_samples
-            plan.kernel.refuse_partial_stages(plan._is_partial(n, span), place.door)
+            kernel.refuse_partial_stages(plan._is_partial(n, span))
             route = None if deployed is None else (deployed.kernel, patterns)
             return BoundPlan(
-                plan.kernel,
+                kernel,
                 arguments,
                 plan._structure_code(place.device),
                 plan._ranges(n, span),
@@ -312,15 +312,17 @@ class Plan:
 
     def _program_bound(self, planes: dict, given: dict, n_samples: int | None, keep: bool, outputs: bool,
                        span: tuple | None, asked: _place.Asked | None, broadcast: tuple | None,
-                       settings: dict | None = None) -> BoundPlan | None:
+                       settings: dict | None = None, kernel: LoadedKernel | None = None) -> BoundPlan | None:
         """Bind ``planes`` by this plan's kernel's program: its records expanded, its lanes settled (the records and lanes
         steps), one walk over the kernel's slots views each array (:meth:`~hawk.runtime.LoadedKernel.program_call`), the
         steps of the kernel's features run when it has any or a plane is left out, and the plan is made with the arrays bound
         in one runtime call, which checks them and reads the sample count they state. ``given`` is what the plan reports as the
         caller's arrays, ``broadcast`` the ``(kernel, patterns)`` the call was routed by (:class:`~hawk.runtime.BoundPlan`),
-        ``settings`` those of the deployment it came from, when not this plan's own. ``None`` when the call leaves the
-        program or the runtime refuses it."""
-        kernel = self.kernel
+        ``settings`` those of the deployment it came from, when not this plan's own. ``kernel`` is this plan's kernel on the
+        runtime of the arrays' place, once the place is known. ``None`` when the call leaves the program or the runtime
+        refuses it."""
+        stated_call = (planes, given, n_samples, keep, outputs, span, asked, broadcast, settings)
+        kernel = self.kernel if kernel is None else kernel
         program = kernel.program
         if program.sorted_inputs and sorted_check_asked():
             return None  # the order check is hawk's alone: the general path makes it
@@ -346,18 +348,20 @@ class Plan:
             if call is None:
                 return None
             place = self._place_at(call.device)
+            if place.kernel is not kernel:  # the arrays live on another runtime: its kernel's program walks the call
+                return self._program_bound(*stated_call, kernel=place.kernel)
             whole = span is None and self.partitions is None and self.npartitions is None
             if call.n is None and not (whole and call.complete):  # a step or a range needs the count before the door call
                 n = kernel.program_count(call)
                 if n is None:
                     return None
                 call = call._replace(n=n, votes=[])
-            if place.whole and not whole and self._is_partial(call.n, span):
+            if place.kernel.in_stages and not whole and self._is_partial(call.n, span):
                 return None  # a launch over part of the range of a kernel in stages: the general path refuses it by name
             ranges = {} if whole else self._ranges(call.n, span)
             kept = (stated, extents, broadcast, settings)
             if call.like is None and call.complete:  # host memory, nothing to make: no device to make current
-                return BoundPlan.of_program(kernel, call, given, place.maker, place.unit, place.structure,
+                return BoundPlan.of_program(kernel, call, given, place.maker, place.structure,
                                             ranges, kept)
             make = place.maker if call.like is None else _place.Maker(place.door, call.device, call.like)
             with make.card_current():
@@ -366,7 +370,7 @@ class Plan:
                     if stepped is None:
                         return None
                     call, given = stepped
-                return BoundPlan.of_program(kernel, call, given, make, place.unit, place.structure,
+                return BoundPlan.of_program(kernel, call, given, make, place.structure,
                                             ranges, kept)
         except HawkError:
             return None
@@ -378,7 +382,7 @@ class Plan:
         if place is None:
             door = _through_door(_place.door_of, device)
             place = self._places[device] = PlaceProgram(door, self._structure_code(device), _place.Maker(door, device, None),
-                                                        self.kernel.unit_on(door), self.kernel.in_stages_on(door))
+                                                        self.kernel.on(door))
         return place
 
     def _place(self, planes: dict, asked: _place.Asked | None = None) -> _place.Maker:

@@ -326,12 +326,12 @@ def test_the_hawk_consumer_check_accepts_correctly_declared_planes(built):
     "bundle_name,kernel,kw,want", _cases(), ids=[c[0] for c in _cases()]
 )
 def test_every_kernel_declares_its_launch_shape(built, bundle_name, kernel, kw, want):
-    """``launch.lane_space`` is written for EVERY kernel: a kernel that declares no
+    """``launch.sample_space`` is written for EVERY kernel: a kernel that declares no
     ``Grid`` is one unlabelled runtime axis with group 1, and the block passes the
     lane-space shape. No ``sorted_inputs`` or
     ``plane_axes`` key appears unless a declaration asks for it."""
     sc = sidecar_of(built[bundle_name], kernel)
     assert {k: v for k, v in sc["launch"].items() if not k.startswith("local_")} == {
-        "lane_space": {"axes": [{"label": None, "extent": None}], "group": 1}
+        "sample_space": {"axes": [{"label": None, "extent": None}], "group": 1}
     }
     assert "sorted_inputs" not in sc and "plane_axes" not in sc

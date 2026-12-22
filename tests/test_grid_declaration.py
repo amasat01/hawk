@@ -29,7 +29,7 @@ def _by_label():
     return k
 
 
-def test_a_grid_kernel_has_the_lane_space_and_group_it_declared():
+def test_a_grid_kernel_has_the_sample_space_and_group_it_declared():
     k = _by_label()
     assert (k.sample_space, k.group) == ((("channel", None), ("sample", 8)), 1)
 

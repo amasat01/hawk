@@ -187,7 +187,7 @@ The lane count of a ``Grid`` kernel
 
 A hawk kernel can declare the shape of its lanes, ``lane: Grid["channel", "sample":50]``
 (see hawk's *Across lanes*). The plan reads that declaration from the kernel's sidecar
-(``launch.lane_space``) when it binds, so the caller gives the lane count in the kernel's own
+(``launch.sample_space``) when it binds, so the caller gives the lane count in the kernel's own
 terms:
 
 .. code-block:: python

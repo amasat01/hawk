@@ -143,7 +143,7 @@ class ActiveSet:
                 "ActiveSet.arrays: this set states a runner's compaction; give mask= or positions= to make arrays"
             )
         map_name, count_name = names
-        group = int(loaded.declared["launch"]["lane_space"]["group"])
+        group = int(loaded.declared["launch"]["sample_space"]["group"])
         entries = self._entries(group)
         capacity = max(entries.size * group, self._capacity(group))
         if self._planes is None:
@@ -344,7 +344,9 @@ class Runner:
         self._plans = plans
         self._bounds = bounds
         # the framework arrays bound: the door's stream waits for their pending writes before each run and reset
-        self._producers = _place.foreign(array for bound in bounds for array in bound.views.values())
+        self._producers = _place.foreign(
+            array for bound in bounds for array in bound.views.values()
+        )
         self._layout = layout
         self._door = bounds[0]._door
         if any(bound._door is not self._door for bound in bounds):
@@ -357,7 +359,7 @@ class Runner:
         self._group = next(
             (
                 (entry["name"], int(entry["K"]))
-                for entry in plans[0].kernel.declared.get("dispatch", ())
+                for entry in bounds[0].kernel.declared.get("dispatch", ())
                 if entry.get("strategy") == "auto"
             ),
             None,
@@ -382,9 +384,11 @@ class Runner:
         #: the derived units a recording takes, held for as long as the runner lives
         self._derived = []
         if record or refine:
-            kernel = plans[0].kernel
+            kernel = bounds[
+                0
+            ].kernel  # the kernel on the runner's runtime: its target states the derived units' digests
             roles = kernel.derived_roles(steps_reverse, events, record)
-            self._derived = kernel.derived_units(roles, self._door, events)
+            self._derived = kernel.derived_units(roles, events)
             if record:  # the twin keeps the window it was built with
                 options["window"] = window or kernel.recorded_window(events)
             options["derived_roles"] = [role for role, _ in self._derived]
@@ -417,7 +421,7 @@ class Runner:
         """The names of the output arrays of the model, in order: what :func:`simulate` returns as its state."""
         return tuple(
             dict.fromkeys(
-                name for plan in self._plans for name in plan.kernel.output_names()
+                name for bound in self._bounds for name in bound.kernel.output_names()
             )
         )
 
@@ -536,7 +540,7 @@ class Runner:
             raise HawkError(
                 "Runner.t_stop and Runner.event_status read a refined run; make the runner with events='refine'"
             )
-        template = self.arrays[self._plans[0].kernel.sidecar["time_planes"]["plane"]]
+        template = self.arrays[self._bounds[0].kernel.sidecar["time_planes"]["plane"]]
         place = _place.Maker(self._door, _place.device_of(template), template)
         made = {
             "t_stop": place.like(template),
@@ -590,7 +594,7 @@ class Runner:
             raise HawkError(
                 "Runner.reverse: this runner records nothing; make it with record=True"
             )
-        kernel = self._plans[0].kernel
+        kernel = self._bounds[0].kernel
         events = "refine" if self._refined else "step"
         names = kernel.gradient_names(events)
         roles = {name: role for role, name in kernel.bind_spec}

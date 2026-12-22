@@ -118,7 +118,7 @@ EXPECTED = {
         "host_entry": "masked_host",
         "kernel": "masked",
         "launch": {
-            "lane_space": {"axes": [{"extent": None, "label": None}], "group": 1}
+            "sample_space": {"axes": [{"extent": None, "label": None}], "group": 1}
         },
         "mutables": [{"default": None, "dtype": "scalar", "name": "y", "width": 1}],
         "params": [],
@@ -190,7 +190,7 @@ EXPECTED = {
         "host_entry": "stepping_one_host",
         "kernel": "stepping_one",
         "launch": {
-            "lane_space": {"axes": [{"extent": None, "label": None}], "group": 1}
+            "sample_space": {"axes": [{"extent": None, "label": None}], "group": 1}
         },
         "mutables": [
             {
@@ -244,7 +244,7 @@ EXPECTED = {
         "host_entry": "axpb_host",
         "kernel": "axpb",
         "launch": {
-            "lane_space": {"axes": [{"extent": None, "label": None}], "group": 1}
+            "sample_space": {"axes": [{"extent": None, "label": None}], "group": 1}
         },
         "mutables": [{"default": None, "dtype": "scalar", "name": "y", "width": 1}],
         "params": [],
@@ -338,7 +338,7 @@ EXPECTED = {
         "host_entry": "walker__k0_host",
         "kernel": "walker__k0",
         "launch": {
-            "lane_space": {"axes": [{"extent": None, "label": None}], "group": 1}
+            "sample_space": {"axes": [{"extent": None, "label": None}], "group": 1}
         },
         "mutables": [
             {"default": None, "dtype": "scalar", "name": "x", "prior": True, "width": 1}
@@ -373,7 +373,7 @@ EXPECTED = {
         "index_planes": ["k"],
         "kernel": "walker__cls",
         "launch": {
-            "lane_space": {"axes": [{"extent": None, "label": None}], "group": 1}
+            "sample_space": {"axes": [{"extent": None, "label": None}], "group": 1}
         },
         "mutables": [
             {"default": None, "dtype": "int32", "name": "dispatch0_class", "width": 1}
@@ -433,7 +433,7 @@ EXPECTED = {
         "host_entry": "standard_host",
         "kernel": "standard",
         "launch": {
-            "lane_space": {"axes": [{"extent": None, "label": None}], "group": 1}
+            "sample_space": {"axes": [{"extent": None, "label": None}], "group": 1}
         },
         "mutables": [],
         "params": [],
@@ -471,7 +471,7 @@ EXPECTED = {
         "host_entry": "ordered_sum_2_host",
         "kernel": "ordered_sum_2",
         "launch": {
-            "lane_space": {"axes": [{"extent": None, "label": None}], "group": 1}
+            "sample_space": {"axes": [{"extent": None, "label": None}], "group": 1}
         },
         "mutables": [],
         "params": [],

@@ -130,8 +130,8 @@ def test_the_sidecar_names_every_plane_and_the_runtime_makes_the_scratch_ones(
         cache_dir,
         targets=TARGETS_BOTH,
         options={"host.profile": "native"},
-    )  # a host target keeps the placed form
-    side = sidecar_of(bundle, "fill_mask")
+    )  # a host target keeps the placed form, stated in its plan
+    side = as_target(sidecar_of(bundle, "fill_mask"), "host")
     assert side["launch"]["wide"] == {
         "hwd0": {"layout": "warp_tiled"}
     }  # the one fact a run reads: which scratch plane is tiled by warp
@@ -400,8 +400,8 @@ def test_an_automatic_kernel_places_the_wide_values_of_its_fused_and_its_single_
         precision="float64",
         targets=TARGETS_BOTH,
         options={"host.profile": "native"},
-    )  # a host target keeps the placed form
-    side = sidecar_of(bundle, kernel.name)
+    )  # a host target keeps the placed form, stated in its plan
+    side = as_target(sidecar_of(bundle, kernel.name), "host")
     assert cuda_target(side)["measured"]["local_bytes"] == 0
     planes = {p for p in side["launch"]["wide"] if p != "class"}
     assert {p for p in side["team_planes"]} <= planes and len(

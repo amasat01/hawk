@@ -3,7 +3,7 @@
 
 """The launch shape a kernel declares (``hawk.Grid[...]``), read at the host bind runtime.
 
-The description's ``launch.lane_space`` is ``{"axes": [{"label", "extent"}, ...],
+The description's ``launch.sample_space`` is ``{"axes": [{"label", "extent"}, ...],
 "group"}``: the FIRST extent may be ``None`` (runtime-sized), the later ones are
 static, and the LAST axis varies fastest. A kernel that declares no ``Grid`` has
 one unlabelled runtime axis, and none of this applies to it.
@@ -29,7 +29,7 @@ from .errors import HawkError
 
 def lane_axes(sidecar: dict) -> list | None:
     """``[(label, extent|None), ...]`` of a kernel that declares a ``Grid``, else ``None``."""
-    space = (sidecar.get("launch") or {}).get("lane_space")
+    space = (sidecar.get("launch") or {}).get("sample_space")
     if not space or space["axes"][0]["label"] is None:
         return None
     return [(ax["label"], ax["extent"]) for ax in space["axes"]]

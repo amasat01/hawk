@@ -107,8 +107,8 @@ class _Door:
 def test_the_derived_units_are_asked_of_a_door_by_the_digests_its_target_states(
     monkeypatch,
 ):
-    """A kernel loaded on one target and recorded on the other loads each derived unit by the digest the description's plan
-    states for the target of the door it is asked through, for either door."""
+    """A kernel on either door of a two-target build loads each derived unit through that door by the digest the description's
+    plan states for that door's target."""
     asked = []
 
     def load_unit(door, path, sidecar, deps=()):
@@ -124,17 +124,110 @@ def test_the_derived_units_are_asked_of_a_door_by_the_digests_its_target_states(
             "cuda": {"plan": {"derived": _derived("02")}},
         },
     }
-    loaded = object.__new__(
-        runtime.LoadedKernel
-    )  # the loader's own state, with no built artifact behind it
-    loaded.path = Path("k.so")
-    loaded._views = {t: _place.as_target(described, t) for t in ("host", "cuda")}
-    loaded.sidecar, loaded._door = loaded._views["host"], _Door("host")
     for target, digest in (("host", "01"), ("cuda", "02")):
         asked.clear()
-        door = _Door(target)
-        loaded.derived_units(loaded.derived_roles(), door)
-        assert asked == [(door.backend, digest)] * 2, target
+        loaded = object.__new__(
+            runtime.LoadedKernel
+        )  # the kernel on that door, with no built artifact behind it
+        loaded.path, loaded._door = Path("k.so"), _Door(target)
+        loaded.sidecar = _place.as_target(described, target)
+        loaded.derived_units(loaded.derived_roles())
+        assert asked == [(loaded._door.backend, digest)] * 2, target
+
+
+class _Handed(Exception):
+    """What a bind handed a door: raised by the door, so that nothing runs."""
+
+
+class _Library:
+    """A runtime door of the backend serving ``target``, answering as that target's library registers each unit of
+    ``described``: by the digest the target's plan states, with that plan's slot table, the wide scratch of its placement
+    made by the library."""
+
+    def __init__(self, target: str, described: dict) -> None:
+        self.backend, self.target = backends.serving(target).name, target
+        self._described = described
+
+    def _view(self, unit) -> dict:
+        return _place.as_target(self._described[unit[0]], self.target)
+
+    def unit_load(self, path, name, digest, deps=()):
+        if self._view((name,))["digest"] != digest.hex():
+            raise HawkError(
+                f"{self.target}: the library holds no unit {name!r} of digest {digest.hex()[:12]}"
+            )
+        return (name, digest.hex())
+
+    def unit_slot_names(self, unit):
+        return list(self._view(unit)["slots"])
+
+    def unit_made_slots(self, unit):
+        slots, wide = (
+            self._view(unit)["slots"],
+            self._view(unit)["launch"].get("wide") or {},
+        )
+        return [slots.index(name) for name in wide]
+
+    def plan_bind(self, unit, structure, policy, n, indices, arrays, *rest):
+        slots = self.unit_slot_names(unit)
+        named = [slots[i] if i < len(slots) else f"unknown slot {i}" for i in indices]
+        raise _Handed(unit, named, arrays)
+
+
+def _two_target_rows():
+    import _wide_kernels as W
+
+    return [
+        (name, mode)
+        for name, entry in W.CORPUS.items()
+        if entry.kind is None and not entry.segmented
+        for mode in entry.modes
+    ]
+
+
+@pytest.mark.parametrize(("name", "mode"), _two_target_rows())
+def test_each_door_of_a_two_target_build_is_handed_the_slots_and_unit_its_own_target_states(
+    name, mode, monkeypatch
+):
+    """A kernel built for the host and a device and loaded on the host is bound through either door by the slot table, the
+    made scratch and the unit digest the description's plan states for THAT door's target (a target's view is the top level
+    overlaid by its plan), each array in the slot its name has there."""
+    import _wide_kernels as W
+    from hawk.artifact import emit_source
+
+    entry = W.CORPUS[name]
+    top = emit_source(
+        entry.kernel,
+        precision=mode,
+        targets=("host", "cuda"),
+        options={"cuda.arch": "sm_61"},
+    ).description
+    described = {top["kernel"]: top}
+    for target in top["targets"]:
+        for stage in _place.as_target(top, target).get("stages") or ():
+            described.setdefault(stage["kernel"], stage["description"])
+    doors = {target: _Library(target, described) for target in ("host", "cuda")}
+    monkeypatch.setattr(
+        runtime, "_load_door", lambda path, sidecar: (doors["host"], "host")
+    )
+    monkeypatch.setattr(
+        runtime, "_offered", lambda door, views, device: (list(views), None)
+    )
+    loaded = runtime.LoadedKernel(Path(f"{name}.so"), top, described)
+    planes = entry.planes(np.random.default_rng(0), np.dtype(mode), 64, True)
+    planes.setdefault(entry.out, np.zeros(entry.shape(64), np.dtype(mode)))
+    for target, door in doors.items():
+        monkeypatch.setattr(_place, "door_of", lambda device, door=door: door)
+        with pytest.raises(_Handed) as handed:
+            hawk.plan(loaded).bind(**planes)
+        unit, slots, arrays = handed.value.args
+        view = _place.as_target(top, target)
+        assert unit == (view["kernel"], view["digest"]), target
+        given = [
+            next(n for n, a in planes.items() if np.shares_memory(a, array))
+            for array in arrays
+        ]
+        assert slots == given, target
 
 
 def test_a_run_writes_the_callers_array_in_place_and_leaves_no_state_behind(built):

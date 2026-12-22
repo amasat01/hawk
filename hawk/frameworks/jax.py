@@ -482,11 +482,13 @@ class _Recipes:
             },
         }
         members = [(place, _bind_placeholders(plan, place, spec)) for place in places]
-        convention = _Convention(level, known, members[0][1].kernel.slot)
+        # the kernel on the runtime of the bound place: its target states the unit's digest and slots
+        placed = members[0][1].kernel
+        convention = _Convention(level, known, placed.slot)
         build = plan.kernel.path
         spec |= {
             "key": _recipe_key(
-                plan.kernel.sidecar["digest"],
+                placed.sidecar["digest"],
                 spec["device_type"],
                 mode,
                 n,

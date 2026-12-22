@@ -62,9 +62,9 @@ class _Launch:
     grad: bool = True
 
     def vjp(self, door):
-        """The library's reverse of the launch on ``door``, or ``None`` when the launch is held constant or its kernel was
-        deployed with no reverse."""
-        return self.bound.kernel.graph_vjp(door) if self.grad else None
+        """The library's reverse of the launch on ``door``, as the target that runtime serves states it, or ``None`` when the
+        launch is held constant or its kernel was deployed with no reverse."""
+        return self.bound.kernel.on(door).graph_vjp() if self.grad else None
 
 
 @dataclass
@@ -92,7 +92,7 @@ class _Run:
         runner = self.runner
         events = "refine" if runner._refined else "step"
         reads = (
-            runner._plans[0].kernel.gradient_names(events) if runner._recorded else ()
+            runner._bounds[0].kernel.gradient_names(events) if runner._recorded else ()
         )
         return [
             _RunPhase(bound, reads if not position else ())

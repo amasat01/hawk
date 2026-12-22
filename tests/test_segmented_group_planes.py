@@ -26,13 +26,13 @@ def test_the_source_unit_of_a_staged_group_branch_names_the_other_branches_in_it
     monkeypatch.setattr(runtime, "_load_unit", load_unit)
     branch = object.__new__(runtime.LoadedKernel)     # the loader's own state, with no built artifact behind it
     seen = {"kernel": "branch", "targets": {"host": {}}, "source": {"name": "source", "digest": ""}}
-    branch.path, branch.sidecar, branch._units = Path("branch.so"), seen, {}
-    branch._views, branch._stages_by_target = {"host": seen}, {"host": []}
+    branch.path, branch.sidecar, branch._stages = Path("branch.so"), seen, []
     branch._members = [{"kernel": "other", "targets": {"host": {}}}]
     class HostDoor:  # a door of the host backend, held by the loader as a key
         backend = backends.serving("host").name
 
-    branch.unit_on(HostDoor())
+    branch._door = HostDoor()
+    branch._loaded_unit()
     assert loads[-1] == ("source", ["branch", "other"])
 
 

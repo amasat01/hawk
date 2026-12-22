@@ -57,6 +57,7 @@ inside the runtime waits for it and then runs, so threads may share one plan and
 
 from __future__ import annotations
 
+import functools
 import json
 import math
 import sys
@@ -639,38 +640,47 @@ class LoadedKernel:
 
     _FINISHED = _ir.FINISHED_PLANE
 
-    def __init__(self, so_path, sidecar: dict, described: dict) -> None:
-        """Load the unit the description ``sidecar`` names from the library at ``so_path``, with the units of its stages.
-        ``described`` is ``{unit name: description}`` of every unit of the build, from which the stages, the other units of a
-        dispatch group and the derived units are read."""
+    def __init__(self, so_path, sidecar: dict, described: dict, door=None) -> None:
+        """Load the unit the description ``sidecar`` names from the library at ``so_path`` through ``door``, with the units of
+        its stages; ``door`` defaults to the runtime of the backend the description says loads it. ``described`` is ``{unit
+        name: description}`` of every unit of the build, from which the stages, the other units of a dispatch group and the
+        derived units are read. Every fact the kernel holds is the unit as the target ``door`` serves describes it; the
+        kernel on another runtime is :meth:`on` that runtime."""
         self.path = Path(so_path)
-        #: the door the kernel was loaded through and the target of the build it serves; a plan over memory of another place
-        #: loads the unit through that place's door, as that place's target sees it
-        self._door, target = _load_door(self.path, sidecar)
-        #: ``{target: the unit as that target sees it}`` (:func:`hawk._place.as_target`), made once per target of the build
-        self._views = {t: _place.as_target(sidecar, t) for t in sidecar["targets"]}
-        #: the unit as the target of the load sees it: its stages, source unit and slots are the ones its library runs
-        self.sidecar = sidecar = self._views[target]
+        if door is None:
+            door, target = _load_door(self.path, sidecar)
+        else:
+            target = _place.target_of(door.backend, sidecar["targets"])
+        #: the one runtime this kernel talks to
+        self._door = door
+        #: the description as the build states it: its top level is the caller surface every target shares
+        self._stated = sidecar
+        #: ``{door: this kernel on that door}``, shared by the kernels :meth:`on` makes of one load
+        self._on = {door: self}
+        #: the unit as the target of ``door`` sees it (:func:`hawk._place.as_target`): its slots, stages, scratch and digest
+        #: are the ones that target's library runs. A build with no target of that backend leaves the top level, whose unit
+        #: the runtime refuses by name when a plan is made of it there.
+        self.sidecar = sidecar = (
+            sidecar if target is None else _place.as_target(sidecar, target)
+        )
         self._described = described
         self.arg_spec = tuple(tuple(pair) for pair in sidecar["arg_spec"])
         self.precision = sidecar["precision"]
-        self._units: dict = {}
         self._source = source = sidecar.get("source")
-        #: the other units of the segmented dispatch group this unit is a branch of; none for any other kernel
-        members = self._members = self._group_members(sidecar)
-        #: ``{target: the later stages of a split kernel as that target runs it}``, filled as a door of the target loads the
-        #: unit; empty for a kernel no target splits
-        self._stages_by_target: dict = {
-            target: _later_stages(self.path, sidecar, described)
-        }
-        #: the later stages of the split kernel on the target of the load, which runs as the unit that lists its stages
-        later = self._stages = self._stages_by_target[target]
+        #: the other units of the segmented dispatch group this unit is a branch of, as the target sees each; none for any
+        #: other kernel
+        members = self._members = [
+            member if target is None else _place.as_target(member, target)
+            for member in self._group_members(sidecar)
+        ]
+        #: the later stages of a split kernel, each on this kernel's door, which runs as the unit that lists its stages
+        later = self._stages = _later_stages(self.path, sidecar, described, door)
         sidecars = [sidecar, *members, *(stage.sidecar for stage in later)]
         self.declared = (
             sidecar if source is None and not members else declared_over(sidecars)
         )
-        #: the unit on the door of the load, which checks it
-        self.unit = self.unit_on(self._door)
+        #: the unit loaded through the door, which checks it
+        self.unit = self._loaded_unit()
         #: the slot table of the loaded unit, in the library's own order: the one place that says which planes a unit has
         #: (a group's table holds the planes its members share, not the scratch each member makes for itself)
         self._slots = list(_through_door(self._door.unit_slot_names, self.unit))
@@ -699,7 +709,6 @@ class LoadedKernel:
             else ()
         )
         self._one_step_words: dict = {}
-        self._vjps: dict = {}
         #: the names of the slots the loaded unit says its library makes; the caller need not bind them
         self._made = {
             self._slots[slot]
@@ -736,49 +745,39 @@ class LoadedKernel:
             for entry in self.sidecar.get("dispatch", ())
         )
 
-    def _view_on(self, door) -> tuple:
-        """``(target, view)``: the target of the build that ``door``'s backend serves and the unit as that target sees it. A build
-        with no target of that backend gives ``(None, the unit as its load sees it)``: the unit the library built for the other
-        kind of memory, which the runtime refuses by name when a plan is made of it there."""
-        target = _place.target_of(door.backend, self._views)
-        return (None, self.sidecar) if target is None else (target, self._views[target])
-
-    def unit_on(self, door):
-        """The unit loaded through ``door``, once for each runtime: a plan runs on the runtime of the place its arrays live in. A unit
-        the library built for the other kind of memory is refused by the runtime, by name."""
-        held = self._units.get(door)
+    def on(self, door) -> LoadedKernel:
+        """This kernel on ``door``: the same unit loaded through that runtime, every fact read as the target it serves
+        describes the unit. Made once per runtime; ``self`` on its own."""
+        held = self._on.get(door)
         if held is None:
-            target, seen = self._view_on(door)
-            later = self._stages_by_target.get(target)
-            if later is None:
-                later = self._stages_by_target[target] = _later_stages(
-                    self.path, seen, self._described
-                )
-            members = (
-                self._members if seen is self.sidecar else self._group_members(seen)
+            held = LoadedKernel(self.path, self._stated, self._described, door)
+            held._on = self._on
+            self._on[door] = held
+        return held
+
+    def _loaded_unit(self):
+        """The unit loaded through the runtime: the group's other units and a split kernel's stages first, as its deps. A unit
+        the library built for the other kind of memory is refused by the runtime, by name."""
+        door = self._door
+        # each member is loaded by the digest the target's own library states for it
+        deps = [_load_unit(door, self.path, member) for member in self._members]
+        if self._with_segmented_set():
+            # the first branch plans the group over the other units, which the fused unit then names beside it
+            deps = [
+                _load_unit(door, self.path, self._members[0], deps=deps[1:]),
+                *deps[1:],
+            ]
+        held = _load_unit(door, self.path, self.sidecar, deps=deps)
+        source = self.sidecar.get("source")
+        if source is not None:
+            # a split kernel runs as the unit that lists its stages: the stage units are loaded first and named as its deps
+            stages = [held, *(stage.unit for stage in self._stages)]
+            held = _load_unit(
+                door,
+                self.path,
+                {"kernel": source["name"], "digest": source["digest"]},
+                deps=[*stages, *deps],
             )
-            # each member is loaded by the digest the target's own library states for it
-            if target is not None:
-                members = [_place.as_target(member, target) for member in members]
-            deps = [_load_unit(door, self.path, member) for member in members]
-            if self._with_segmented_set():
-                # the first branch plans the group over the other units, which the fused unit then names beside it
-                deps = [
-                    _load_unit(door, self.path, members[0], deps=deps[1:]),
-                    *deps[1:],
-                ]
-            held = _load_unit(door, self.path, seen, deps=deps)
-            source = seen.get("source")
-            if source is not None:
-                # a split kernel runs as the unit that lists its stages: the stage units are loaded first and named as its deps
-                stages = [held, *(stage.unit_on(door) for stage in later)]
-                held = _load_unit(
-                    door,
-                    self.path,
-                    {"kernel": source["name"], "digest": source["digest"]},
-                    deps=[*stages, *deps],
-                )
-            self._units[door] = held
         return held
 
     def derived_roles(
@@ -805,16 +804,13 @@ class LoadedKernel:
         )
         return [twin, "step_vjp", *(["fused_vjp"] if many else [])]
 
-    def _derived_records(
-        self, roles, events: str = "step", seen: dict | None = None
-    ) -> list:
-        """The description's ``derived`` records of ``roles``, in order, as ``seen`` states them (the unit as one target sees it,
-        whose plan states the digests of that target's library; the target of the load by default): the refined run's own units
-        for ``events="refine"``, which share the step vjp with a plain recorded run. A role the build did not record is refused
-        by name."""
+    def _derived_records(self, roles, events: str = "step") -> list:
+        """The description's ``derived`` records of ``roles``, in order, as the runtime's target states them (its plan states the
+        digests of that target's library): the refined run's own units for ``events="refine"``, which share the step vjp with
+        a plain recorded run. A role the build did not record is refused by name."""
         recorded = {
             (record["role"], record.get("events", "step")): record
-            for record in (self.sidecar if seen is None else seen).get("derived") or ()
+            for record in self.sidecar.get("derived") or ()
         }
         wanted = [
             (role, events if events == "refine" and role != "step_vjp" else "step")
@@ -840,41 +836,39 @@ class LoadedKernel:
         (twin,) = self._derived_records(self.derived_roles(events=events)[:1], events)
         return int(twin["window"])
 
-    def derived_units(self, roles, door=None, events: str = "step") -> list:
-        """The units of ``roles`` (words of :meth:`derived_roles`) as ``(door role code, unit loaded through door)`` pairs, in order;
-        ``door`` defaults to the runtime of the load.
+    def derived_units(self, roles, events: str = "step") -> list:
+        """The units of ``roles`` (words of :meth:`derived_roles`) as ``(role code, unit)`` pairs, in order, each unit loaded
+        through the runtime.
 
         The units are the ones the description's ``derived`` list names, ``{"role", "kernel", "digest"}`` each, loaded from this
         kernel's own library: the runtime takes a derived unit only from the library of its primal. Each is asked by the digest
-        the description states for the target of ``door``.
+        the description states for the runtime's target.
         """
-        door = self._door if door is None else door
-        records = self._derived_records(roles, events, self._view_on(door)[1])
+        records = self._derived_records(roles, events)
         return [
-            (_DERIVED_ROLE_CODES[role], _load_unit(door, self.path, record))
+            (_DERIVED_ROLE_CODES[role], _load_unit(self._door, self.path, record))
             for role, record in zip(roles, records)
         ]
 
-    def graph_vjp(self, door=None):
-        """The unit, loaded through ``door``, that reverses one launch of this kernel in a recorded graph, from this kernel's own
+    def graph_vjp(self):
+        """The unit, loaded through the runtime, that reverses one launch of this kernel in a recorded graph, from this kernel's own
         library, or ``None`` when the build holds none (:func:`hawk.deploy` with ``reverse=True`` makes it). The library takes a
-        vjp only from the library of its launch. ``door`` defaults to the runtime of the load."""
-        door = self._door if door is None else door
-        if door not in self._vjps:
-            records = [
-                record
-                for record in self.sidecar.get("derived") or ()
-                if record["role"] == "step_vjp"
-            ]
-            if not records:
-                self._vjps[door] = None
-            else:
-                # a vjp of several units (cut into stages, or one per branch of a dispatch group) is loaded with the units it names
-                vjp = self._described[records[0]["kernel"]]
-                self._vjps[door] = LoadedKernel(
-                    self.path, vjp, self._described
-                ).unit_on(door)
-        return self._vjps[door]
+        vjp only from the library of its launch."""
+        return self._graph_vjp_unit
+
+    @functools.cached_property
+    def _graph_vjp_unit(self):
+        """:meth:`graph_vjp`, loaded at the first ask."""
+        records = [
+            record
+            for record in self.sidecar.get("derived") or ()
+            if record["role"] == "step_vjp"
+        ]
+        if not records:
+            return None
+        # a vjp of several units (cut into stages, or one per branch of a dispatch group) is loaded with the units it names
+        vjp = self._described[records[0]["kernel"]]
+        return LoadedKernel(self.path, vjp, self._described, self._door).unit
 
     def gradient_names(self, events: str = "step") -> tuple:
         """The arrays a recorded run's reverse differentiates with respect to: the ``wrt`` of the step vjp's own description that are
@@ -1610,14 +1604,15 @@ class LoadedKernel:
             role, name, value, LayoutChoice(layout, {}), _place.Asked()
         )
 
-    def in_stages_on(self, door) -> bool:
-        """Whether the unit on ``door`` runs in stages, as the target the runtime serves lowers it: a later stage reads a value
-        reduced over every sample."""
-        return bool(self._view_on(door)[1].get("stages"))
+    @property
+    def in_stages(self) -> bool:
+        """Whether the unit runs in stages, as the target the runtime serves lowers it: a later stage reads a value reduced over
+        every sample."""
+        return bool(self.sidecar.get("stages"))
 
-    def refuse_partial_stages(self, partial: bool, door) -> None:
-        """Refuse a launch over part of the range of a kernel that reads a value reduced over every sample on ``door``."""
-        if partial and self.in_stages_on(door):
+    def refuse_partial_stages(self, partial: bool) -> None:
+        """Refuse a launch over part of the range of a kernel that reads a value reduced over every sample."""
+        if partial and self.in_stages:
             raise HawkError(
                 f"{self.path.name}: this kernel reads a value reduced over "
                 "every sample, so it runs over every sample (no base= or count=)"
@@ -1750,7 +1745,7 @@ class BoundPlan:
         self._stated = (n_samples, layout)
         self._n = arguments.n_samples
         self._ranges = ranges
-        self._open(place.door if store is None else store._door, arguments)
+        self._open(kernel if store is None else kernel.on(store._door), arguments)
 
     @classmethod
     def of_program(
@@ -1759,13 +1754,12 @@ class BoundPlan:
         call: ProgramCall,
         given: dict,
         place: Maker,
-        unit,
         structure: int,
         ranges: dict,
         kept: tuple,
     ) -> BoundPlan | None:
         """The plan of a call the kernel's program binds (:meth:`LoadedKernel.program_call`): made through the runtime of
-        ``place`` (``unit``, the kernel's unit on it) with every view bound, in one runtime call, which checks them and reads the
+        ``place`` (whose runtime is the kernel's) with every view bound, in one runtime call, which checks them and reads the
         sample count the arrays at ``call.votes`` state when hawk states none. ``given`` is what :attr:`arrays` reports;
         ``kept`` is what the plan holds of the call for a rebind: ``(stated, extents, broadcast, settings)``, the
         ``(n_samples, layout)`` the caller stated, the extents it stated by label, the ``(kernel, patterns)`` a deployed plan
@@ -1779,7 +1773,7 @@ class BoundPlan:
         try:
             if ranges:  # the door's one call makes a plan of the whole range: a partitioned plan binds after it is made
                 handle, n = (
-                    door.plan_new(unit, structure, policy, call.n, **ranges),
+                    door.plan_new(kernel.unit, structure, policy, call.n, **ranges),
                     call.n,
                 )
                 door.bind_arrays(
@@ -1787,7 +1781,7 @@ class BoundPlan:
                 )
             else:
                 handle, n, _, _ = door.plan_bind(
-                    unit,
+                    kernel.unit,
                     structure,
                     policy,
                     -1 if call.n is None else call.n,
@@ -1849,13 +1843,13 @@ class BoundPlan:
         )
         return getattr(self, name)
 
-    def _open(self, door, arguments: _Arguments) -> None:
-        """Make the library's plan through ``door`` and bind ``arguments``' planes; the plan handle a refusal leaves frees
-        itself."""
-        self._door = door
+    def _open(self, kernel: LoadedKernel, arguments: _Arguments) -> None:
+        """Make the library's plan of ``kernel`` through its runtime and bind ``arguments``' planes, by name through that kernel's
+        slots; the plan handle a refusal leaves frees itself."""
+        self._kernel, self._door = kernel, kernel._door
         self._plan = _through_door(
-            door.plan_new,
-            self._kernel.unit_on(door),
+            kernel._door.plan_new,
+            kernel.unit,
             self._structure,
             _aerie.EG_REDUCE_COMPENSATED,
             self._n,
@@ -1911,7 +1905,7 @@ class BoundPlan:
         if store._door is self._door:
             self._wire(self._arguments)
             return
-        self._open(store._door, self._arguments)
+        self._open(self._kernel.on(store._door), self._arguments)
 
     @property
     def in_host_memory(self) -> bool:
@@ -2327,13 +2321,13 @@ def _load_door(path: Path, sidecar: dict) -> tuple:
         ) from refusal
 
 
-def _later_stages(path: Path, seen: dict, described: dict) -> list:
-    """The stages after the first of the split kernel whose unit a target sees as ``seen``, each loaded as a kernel of its own
-    from ``described``; none when that target runs the kernel as one unit."""
+def _later_stages(path: Path, seen: dict, described: dict, door) -> list:
+    """The stages after the first of the split kernel whose unit a target sees as ``seen``, each loaded through ``door`` as a
+    kernel of its own from ``described``; none when that target runs the kernel as one unit."""
     if seen.get("source") is None:
         return []
     return [
-        LoadedKernel(path, described[record["kernel"]], described)
+        LoadedKernel(path, described[record["kernel"]], described, door)
         for record in seen["stages"][1:]
     ]
 

@@ -253,7 +253,7 @@ def test_a_per_lane_plane_is_read_at_another_lane_by_axis_or_flat_index(loaded):
 
 def test_the_sidecar_carries_the_declared_shape(loaded):
     sc = loaded["scale"].sidecar
-    assert sc["launch"]["lane_space"] == {
+    assert sc["launch"]["sample_space"] == {
         "axes": [{"label": "channel", "extent": None}, {"label": "sample", "extent": SAMPLE}],
         "group": 1}
 
