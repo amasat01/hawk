@@ -6,6 +6,7 @@ slots named by the sidecar in the order the door binds by."""
 
 from __future__ import annotations
 
+import functools
 from pathlib import Path
 
 import _oracle as O
@@ -14,7 +15,17 @@ import pytest
 from conftest import sidecar_of
 
 import hawk
-from hawk import HawkError, Mutable, Scalar, _place, backends, kernel, runtime
+from hawk import (
+    HawkError,
+    Mutable,
+    Scalar,
+    _place,
+    backends,
+    graph_builder,
+    kernel,
+    runtime,
+)
+from hawk.frameworks import _bound
 
 
 def test_one_door_is_made_for_a_library_and_every_kernel_runs_through_it(built):
@@ -136,62 +147,72 @@ def test_the_derived_units_are_asked_of_a_door_by_the_digests_its_target_states(
 
 
 class _Handed(Exception):
-    """What a bind handed a door: raised by the door, so that nothing runs."""
+    """What a bind handed a runtime: raised by the runtime, so that nothing runs."""
+
+
+def _view(description: dict, target: str) -> dict:
+    """The unit as ``target`` sees it, by the specification's sentence: a member the target's plan states is the plan's,
+    every other member the top level's."""
+    return {**description, **(description["targets"][target].get("plan") or {})}
 
 
 class _Library:
-    """A runtime door of the backend serving ``target``, answering as that target's library registers each unit of
-    ``described``: by the digest the target's plan states, with that plan's slot table, the wide scratch of its placement
-    made by the library."""
+    """A runtime of the backend serving ``target``, answering as that target's library registers each unit of ``described``:
+    by the digest its view states, with its view's slot table and the slots it makes itself."""
 
-    def __init__(self, target: str, described: dict) -> None:
+    def __init__(self, target: str, described: dict, hands: bool = True) -> None:
         self.backend, self.target = backends.serving(target).name, target
         self._described = described
+        #: whether a bind raises what it was handed; otherwise it is taken and the plan made
+        self._hands = hands
 
-    def _view(self, unit) -> dict:
-        return _place.as_target(self._described[unit[0]], self.target)
+    def _seen(self, unit) -> dict:
+        return _view(self._described[unit[0]], self.target)
 
     def unit_load(self, path, name, digest, deps=()):
-        if self._view((name,))["digest"] != digest.hex():
+        if self._seen((name,))["digest"] != digest.hex():
             raise HawkError(
                 f"{self.target}: the library holds no unit {name!r} of digest {digest.hex()[:12]}"
             )
         return (name, digest.hex())
 
     def unit_slot_names(self, unit):
-        return list(self._view(unit)["slots"])
+        return list(self._seen(unit)["slots"])
 
     def unit_made_slots(self, unit):
-        slots, wide = (
-            self._view(unit)["slots"],
-            self._view(unit)["launch"].get("wide") or {},
-        )
-        return [slots.index(name) for name in wide]
+        """The library's own slots: the wide scratch of its placement, the finished counter of a unit that finishes, the sample count and the extents of runtime axes."""
+        seen = self._seen(unit)
+        made = set(seen["launch"].get("wide") or {})
+        made |= {
+            name for role, name in seen["arg_spec"] if role in ("nsamples", "extent")
+        }
+        if seen.get("finish"):
+            made.add(runtime.LoadedKernel._FINISHED)
+        return [i for i, name in enumerate(seen["slots"]) if name in made]
+
+    def _named(self, unit, indices) -> list:
+        slots = self.unit_slot_names(unit)
+        return [slots[i] if i < len(slots) else f"unknown slot {i}" for i in indices]
 
     def plan_bind(self, unit, structure, policy, n, indices, arrays, *rest):
-        slots = self.unit_slot_names(unit)
-        named = [slots[i] if i < len(slots) else f"unknown slot {i}" for i in indices]
-        raise _Handed(unit, named, arrays)
+        if not self._hands:
+            return unit, n, None, None
+        raise _Handed(unit, self._named(unit, indices), arrays)
+
+    def plan_free(self, handle):
+        pass
+
+    def plan_new(self, unit, *rest, **ranges):
+        return unit
+
+    def bind(self, unit, indices, arrays, *rest):
+        if self._hands:
+            raise _Handed(unit, self._named(unit, indices), arrays)
 
 
-def _two_target_rows():
-    import _wide_kernels as W
-
-    return [
-        (name, mode)
-        for name, entry in W.CORPUS.items()
-        if entry.kind is None and not entry.segmented
-        for mode in entry.modes
-    ]
-
-
-@pytest.mark.parametrize(("name", "mode"), _two_target_rows())
-def test_each_door_of_a_two_target_build_is_handed_the_slots_and_unit_its_own_target_states(
-    name, mode, monkeypatch
-):
-    """A kernel built for the host and a device and loaded on the host is bound through either door by the slot table, the
-    made scratch and the unit digest the description's plan states for THAT door's target (a target's view is the top level
-    overlaid by its plan), each array in the slot its name has there."""
+@functools.cache
+def _described(name: str, mode: str) -> dict:
+    """``{unit name: description}`` of corpus kernel ``name`` built for the host and a device, its stages included."""
     import _wide_kernels as W
     from hawk.artifact import emit_source
 
@@ -204,8 +225,65 @@ def test_each_door_of_a_two_target_build_is_handed_the_slots_and_unit_its_own_ta
     ).description
     described = {top["kernel"]: top}
     for target in top["targets"]:
-        for stage in _place.as_target(top, target).get("stages") or ():
+        for stage in _view(top, target).get("stages") or ():
             described.setdefault(stage["kernel"], stage["description"])
+    return described
+
+
+def _two_target_rows() -> list:
+    import _wide_kernels as W
+
+    return [
+        (name, mode)
+        for name, entry in W.CORPUS.items()
+        if entry.kind is None and not entry.segmented
+        for mode in entry.modes
+    ]
+
+
+class _Recorder:
+    """A graph builder being written: what a bind inside one records through."""
+
+    reverse = False
+
+    def store(self, door):
+        return runtime.PlaneStore(door)
+
+
+class _Level:
+    """A bridge's level over ``plan``."""
+
+    def __init__(self, plan) -> None:
+        self._plan = plan
+
+    def plan(self, mode):
+        return self._plan
+
+
+#: every way a call reaches a runtime: a call of the plan, a runner's bind, a bind that states its layout, a bind inside a
+#: graph builder, a framework bridge's bind
+_ENTRIES = {
+    "call": lambda plan, planes, monkeypatch: plan.bind(**planes),
+    "runner": lambda plan, planes, monkeypatch: plan.bound(
+        planes, keep=True, running=True
+    ),
+    "layout": lambda plan, planes, monkeypatch: plan.bind(
+        layout="samples_last", **planes
+    ),
+    "graph builder": lambda plan, planes, monkeypatch: (
+        monkeypatch.setattr(graph_builder, "current", _Recorder),
+        plan.bound(planes, keep=False, outputs=True),
+    ),
+    "bridge": lambda plan, planes, monkeypatch: _bound.bind(
+        _Level(plan), None, planes, None
+    ),
+}
+
+
+def _loaded(name: str, mode: str, monkeypatch) -> tuple:
+    """The kernel of corpus row ``(name, mode)`` loaded on the host, the two runtimes it may run on, and the description."""
+    described = _described(name, mode)
+    top = next(iter(described.values()))
     doors = {target: _Library(target, described) for target in ("host", "cuda")}
     monkeypatch.setattr(
         runtime, "_load_door", lambda path, sidecar: (doors["host"], "host")
@@ -213,21 +291,105 @@ def test_each_door_of_a_two_target_build_is_handed_the_slots_and_unit_its_own_ta
     monkeypatch.setattr(
         runtime, "_offered", lambda door, views, device: (list(views), None)
     )
-    loaded = runtime.LoadedKernel(Path(f"{name}.so"), top, described)
-    planes = entry.planes(np.random.default_rng(0), np.dtype(mode), 64, True)
-    planes.setdefault(entry.out, np.zeros(entry.shape(64), np.dtype(mode)))
+    monkeypatch.setattr(_place, "wrap", lambda door, view, device=None: view)
+    return runtime.LoadedKernel(Path(f"{name}.so"), top, described), doors, top
+
+
+@pytest.mark.parametrize("entry", sorted(_ENTRIES))
+@pytest.mark.parametrize(("name", "mode"), _two_target_rows())
+def test_each_runtime_of_a_two_target_build_is_handed_its_own_targets_slots_and_unit(
+    name, mode, entry, monkeypatch
+):
+    """A kernel built for the host and a device and loaded on the host is bound through either runtime, by every way a call
+    reaches one, by the slot table, the made scratch and the unit digest the description states for THAT runtime's target,
+    each array in the slot its name has there."""
+    import _wide_kernels as W
+
+    loaded, doors, top = _loaded(name, mode, monkeypatch)
+    corpus = W.CORPUS[name]
+    planes = corpus.planes(np.random.default_rng(0), np.dtype(mode), 64, True)
+    planes.setdefault(corpus.out, np.zeros(corpus.shape(64), np.dtype(mode)))
     for target, door in doors.items():
         monkeypatch.setattr(_place, "door_of", lambda device, door=door: door)
         with pytest.raises(_Handed) as handed:
-            hawk.plan(loaded).bind(**planes)
+            _ENTRIES[entry](hawk.plan(loaded), planes, monkeypatch)
         unit, slots, arrays = handed.value.args
-        view = _place.as_target(top, target)
-        assert unit == (view["kernel"], view["digest"]), target
+        seen = _view(top, target)
+        assert unit == (seen["kernel"], seen["digest"]), target
         given = [
             next(n for n, a in planes.items() if np.shares_memory(a, array))
             for array in arrays
         ]
         assert slots == given, target
+
+
+def test_the_two_target_rows_hold_views_that_differ_by_slots_and_by_digest():
+    """The row above sees a wrong runtime only where the two targets' views differ: the corpus keeps such rows."""
+    views = [
+        (_view(top, "host"), _view(top, "cuda"))
+        for top in (next(iter(_described(*row).values())) for row in _two_target_rows())
+    ]
+    assert sum(host["slots"] != cuda["slots"] for host, cuda in views) >= 18
+    assert sum(host["digest"] != cuda["digest"] for host, cuda in views) >= 26
+
+
+@pytest.mark.parametrize(("name", "mode"), _two_target_rows())
+def test_a_plan_bound_on_the_host_that_joins_a_device_store_is_checked_and_bound_by_the_devices_slots(
+    name, mode, monkeypatch
+):
+    """A plan over host arrays that joins the store of a device graph is made again through the device's runtime: its arrays
+    are checked again by the device kernel and bound by name in the slots the device's target states."""
+    import _wide_kernels as W
+
+    described = _described(name, mode)
+    top = next(iter(described.values()))
+    host, cuda = _Library("host", described, hands=False), _Library("cuda", described)
+    monkeypatch.setattr(runtime, "_load_door", lambda path, sidecar: (host, "host"))
+    monkeypatch.setattr(
+        runtime, "_offered", lambda door, views, device: (list(views), None)
+    )
+    monkeypatch.setattr(_place, "wrap", lambda door, view, device=None: view)
+    monkeypatch.setattr(_place, "door_of", lambda device: host)
+    loaded = runtime.LoadedKernel(Path(f"{name}.so"), top, described)
+    corpus = W.CORPUS[name]
+    planes = corpus.planes(np.random.default_rng(0), np.dtype(mode), 64, True)
+    planes.setdefault(corpus.out, np.zeros(corpus.shape(64), np.dtype(mode)))
+    bound = hawk.plan(loaded).bind(
+        layout="samples_last", **planes
+    )  # the arguments a bind checks, cells included
+    with pytest.raises(_Handed) as handed:
+        bound.join(runtime.PlaneStore(cuda))
+    unit, slots, arrays = handed.value.args
+    seen = _view(top, "cuda")
+    assert unit == (seen["kernel"], seen["digest"])
+    assert slots == [
+        next(n for n, a in planes.items() if np.shares_memory(a, array))
+        for array in arrays
+    ]
+
+
+def test_a_device_call_that_leaves_out_an_array_the_device_reads_first_is_refused_naming_it(
+    monkeypatch,
+):
+    """The arrays a step reads before it writes are those the description states for the runtime of the call: the device's
+    view of the eight-step fill reads ``bf`` first where the host's does not, so a device call without it is refused."""
+    import _wide_kernels as W
+
+    loaded, doors, top = _loaded("steps_fill_k8", "float32", monkeypatch)
+    assert {m["name"] for m in _view(top, "cuda")["mutables"] if m.get("prior")} - {
+        m["name"] for m in _view(top, "host")["mutables"] if m.get("prior")
+    } == {"bf"}
+    corpus = W.CORPUS["steps_fill_k8"]
+    planes = corpus.planes(np.random.default_rng(0), np.float32, 64, True)
+    planes.pop("bf", None)
+    monkeypatch.setattr(_place, "door_of", lambda device: doors["cuda"])
+    with pytest.raises(
+        HawkError,
+        match=r"'bf' is updated from its previous value, so it needs an initial value",
+    ):
+        hawk.plan(loaded)(
+            **planes
+        )  # a call makes the outputs it is not given: never one the device reads first
 
 
 def test_a_run_writes_the_callers_array_in_place_and_leaves_no_state_behind(built):

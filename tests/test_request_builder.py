@@ -159,7 +159,7 @@ def plain(name, sinks, declared=()):
 def test_a_plain_kernel_states_one_body_its_planes_and_one_step():
     assert built(axpb) == {
         "name": "axpb", "precision": "Float64", "kind": KIND,
-        "body": plain("axpb", [5]), "planes": ["x", "y"], "steps": 1, "lane_space": [{}],
+        "body": plain("axpb", [5]), "planes": ["x", "y"], "steps": 1, "sample_space": [{}],
     }  # fmt: skip
 
 
@@ -172,7 +172,7 @@ def test_a_chain_names_each_member_as_a_body():
             {"name": "first", "sinks": sinks_at(chained, members[0]), "declared": [], **BODY},
             {"name": "second", "sinks": sinks_at(chained, members[1]), "declared": [], **BODY},
         ]},
-        "planes": ["x", "b"], "steps": 1, "lane_space": [{}],
+        "planes": ["x", "b"], "steps": 1, "sample_space": [{}],
     }  # fmt: skip
 
 
@@ -229,7 +229,7 @@ def test_a_finishing_kernel_leaves_the_finished_count_plane_to_the_library():
     assert got["body"] == plain(
         "stepping_one", sinks_at(stepping_one, stepping_one), [TERMINATED]
     )
-    assert got["steps"] == 1 and "one_step" not in got and got["lane_space"] == [{}]
+    assert got["steps"] == 1 and "one_step" not in got and got["sample_space"] == [{}]
 
 
 MACHINES = {

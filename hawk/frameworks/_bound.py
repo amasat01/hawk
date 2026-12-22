@@ -134,10 +134,14 @@ class BoundSet:
 def bind(level, mode, planes, stream) -> BoundSet:
     """Deploy ``level`` and bind ``planes`` into a plan of its own."""
     plan = level.plan(mode)
-    known = plan.kernel.program.names
-    given = {name: array for name, array in planes.items() if name in known}
+    kernel = plan._kernel_for(
+        planes
+    )  # the plan's kernel on the runtime of the framework's arrays
+    given = {
+        name: array for name, array in planes.items() if name in kernel.program.names
+    }
     device = _place.device_of(next(iter(given.values())))
-    if plan.kernel.active_set or plan.kernel.index_set:
+    if kernel.active_set or kernel.index_set:
         # every sample live, in order: the map and count this bound set owns
         n = max(a.shape[-1] for a in given.values())
         every = ActiveSet(mask=np.zeros(n, dtype=bool)).arrays(plan)

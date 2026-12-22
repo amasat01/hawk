@@ -36,7 +36,7 @@ from ._bind_checks import expand_records, sorted_check_asked
 from ._plane_layout import is_ndarray
 from .errors import BufferRequirementError, HawkError, refuse_moved_keywords
 from .retired import RETIRED, refuse_retired
-from .runtime import BoundPlan, LoadedKernel, load, _through_door
+from .runtime import BoundPlan, LoadedKernel, load, _place_of_value, _through_door
 from .targets import DEFAULT_TARGETS, runs_here
 from .trace.kernel import Kernel, resolve_dispatch
 
@@ -89,7 +89,7 @@ class Partition:
 class PlaceProgram:
     """What a plan's bind needs of one place, resolved at the first bind through it: the runtime that serves the memory, the
     structure code a launch there runs under, the maker of the host's memory (a device's maker holds the call's array,
-    so it is made per call) and the kernel on that runtime (:meth:`~hawk.runtime.LoadedKernel.on`): every slot, unit and
+    so it is made per call) and the kernel that talks to that runtime: every slot, unit and
     stage a bind there reads is that kernel's, as the target the runtime serves describes the unit."""
 
     door: object
@@ -132,7 +132,6 @@ class Plan:
         self._lock = threading.Lock()
         #: ``{device: PlaceProgram}`` of each place a bind has gone through
         self._places: dict = {}
-        self._reads_first: frozenset | None = None
 
     def _ranges(self, n_samples: int, span: tuple | None = None) -> dict:
         """The partitioning in the host library's words for a plan over ``n_samples``: its ``part_base`` and
@@ -202,12 +201,32 @@ class Plan:
                     deploy(deployed.kernel, **{**deployed.settings, "reverse": True}))
         return held
 
-    def reads_first(self) -> frozenset[str]:
+    def _reads_first(self, kernel: LoadedKernel) -> frozenset[str]:
         """The names of the arrays the user's step reads before it writes: a deployed plan's traced kernel states them, a loaded
-        plan's record does (the mutables it marks as updated from their previous value)."""
+        plan's record does, as ``kernel`` (this plan's kernel on the runtime of the call) reads it: the mutables it marks as
+        updated from their previous value."""
         if self._deployed is not None:
             return self._deployed.kernel.reads_first
-        return frozenset(m["name"] for m in self.kernel.declared.get("mutables") or () if m.get("prior"))
+        return frozenset(m["name"] for m in kernel.declared.get("mutables") or () if m.get("prior"))
+
+    def _device_of(self, planes: dict, asked: _place.Asked) -> tuple | None:
+        """The place that decides the call's runtime for the program, and with it the kernel every read of the call goes
+        through (:meth:`_place_at`): the first array that is no NumPy array, asked once, else the host. A NumPy array is host
+        memory by NumPy's own statement, so it never stands for an array not asked. ``None`` when a NumPy array is beside
+        another place: the general path asks every array and refuses the call by name (:meth:`_place`)."""
+        first, numpy = None, False
+        for value in planes.values():
+            if type(value) is np.ndarray:
+                numpy = True
+            elif first is None:
+                first = _place_of_value(value, np.ndarray, asked)
+        if first is None:
+            return _place.HOST
+        return None if numpy and first != _place.HOST else first
+
+    def _kernel_for(self, planes: dict) -> LoadedKernel:
+        """This plan's kernel on the runtime of the memory ``planes`` live in."""
+        return self._place_at(self._place(planes).device).kernel
 
     def bound(self, planes: dict, *, n_samples: int | None = None, layout: str | None = None, keep: bool,
               outputs: bool = False, running: bool = False, span: tuple | None = None,
@@ -221,14 +240,18 @@ class Plan:
         ``asked`` is the table of what the caller's arrays answered (:class:`~hawk._place.Asked`), when the caller asked
         already: each array is asked its device and described once for the whole bind.
         """
-        if (self.kernel.program.general is None and layout is None and not running
-                and graph_builder.current() is None):
-            bound = self._by_program(planes, n_samples, keep, outputs, span, asked)
+        asked = _place.Asked() if asked is None else asked
+        device = self._device_of(planes, asked)
+        if (device is not None and layout is None and not running and graph_builder.current() is None
+                and self._place_at(device).kernel.program.general is None):
+            bound = self._by_program(planes, n_samples, keep, outputs, span, asked, device)
             if bound is not None:
                 return bound
-        name = self.kernel.sidecar.get("kernel", "?")
-        planes = expand_records(self.kernel.declared, planes, name)
-        for read_first in sorted(self.reads_first()):     # a plane made here starts at zero: not one the kernel reads first
+        name = self.kernel.surface["kernel"]
+        planes = expand_records(self.kernel.surface, planes, name)  # records are of the caller surface
+        place = self._place(planes, asked)
+        kernel = self._place_at(place.device).kernel  # every read of the call is the target's of that runtime
+        for read_first in sorted(self._reads_first(kernel)):     # a plane made here starts at zero: not one the kernel reads first
             if read_first not in planes:
                 written = name if self._deployed is None else (self._deployed.kernel.step or self._deployed.kernel).name
                 raise HawkError(f"{written}(): {read_first!r} is updated from its previous value, so it needs an initial "
@@ -238,8 +261,6 @@ class Plan:
             return self._reversible().bound(planes, n_samples=n_samples, layout=layout, keep=keep, outputs=outputs,
                                             running=running, span=span)
         deployed = self._deployed
-        asked = _place.Asked() if asked is None else asked
-        place = self._place(planes, asked)
         # the checks and the wrap export the caller's arrays: their device made current once, each export finds it current
         with place.card_current():
             plan, patterns, shown = self, {}, None
@@ -249,14 +270,14 @@ class Plan:
                 )
                 if patterns:
                     plan = self._twin(patterns)
+                    kernel = plan._place_at(place.device).kernel
                     # a derivative linear in an input does not take it
-                    taken = {name for _role, name in plan.kernel.arg_spec}
+                    taken = {name for _role, name in kernel.arg_spec}
                     planes = {
                         name: value
                         for name, value in planes.items()
                         if name in taken or name not in patterns
                     }
-            kernel = plan.kernel.on(place.door)  # every slot the bind reads is the target's of that runtime
             arguments = kernel.arguments(
                 planes,
                 n_samples,
@@ -285,50 +306,48 @@ class Plan:
             )
 
     def _by_program(self, planes: dict, n_samples: int | None, keep: bool, outputs: bool, span: tuple | None,
-                    asked: _place.Asked | None) -> BoundPlan | None:
+                    asked: _place.Asked, device: tuple) -> BoundPlan | None:
         """Bind ``planes`` by the kernel's program (:class:`~hawk.runtime.KernelProgram`), or, for a plan :func:`deploy` made of
         a kernel with a ``Grid`` given an input broadcast, by the program of the twin plan of its pattern
         (:func:`~hawk._broadcast.routed`) over the compact planes. ``None`` when the call leaves the program or the runtime
         refuses it: the general path then checks the call and words the refusal, the runtime's own sentence when hawk's checks
-        accept what the runtime refuses."""
+        accept what the runtime refuses. ``device`` is the place of the call's arrays."""
         deployed = self._deployed
-        lanes = self.kernel.program.lanes
+        lanes = self._place_at(device).kernel.program.lanes
         if deployed is None or lanes is None or lanes.axes is None:
             route = None if deployed is None else (deployed.kernel, {})
-            return self._program_bound(planes, planes, n_samples, keep, outputs, span, asked, route)
+            return self._program_bound(planes, planes, n_samples, keep, outputs, span, asked, route, device)
         try:
             patterns, shown, planes = _broadcast.routed(deployed.kernel, planes, deployed.kernel.name, self._routes)
         except HawkError:
             return None
         if not patterns:
-            return self._program_bound(planes, planes, n_samples, keep, outputs, span, asked, (deployed.kernel, {}))
+            return self._program_bound(planes, planes, n_samples, keep, outputs, span, asked, (deployed.kernel, {}), device)
         twin = self._twin(patterns)
-        if twin.kernel.program.general is not None:
+        twin_kernel = twin._place_at(device).kernel
+        if twin_kernel.program.general is not None:
             return None
-        taken = {name for _role, name in twin.kernel.arg_spec}  # a derivative linear in an input does not take it
+        taken = {name for _role, name in twin_kernel.arg_spec}  # a derivative linear in an input does not take it
         planes = {name: value for name, value in planes.items() if name in taken or name not in patterns}
         return twin._program_bound(planes, shown, n_samples, keep, outputs, span, asked, (deployed.kernel, patterns),
-                                   deployed.settings)
+                                   device, deployed.settings)
 
     def _program_bound(self, planes: dict, given: dict, n_samples: int | None, keep: bool, outputs: bool,
-                       span: tuple | None, asked: _place.Asked | None, broadcast: tuple | None,
-                       settings: dict | None = None, kernel: LoadedKernel | None = None) -> BoundPlan | None:
+                       span: tuple | None, asked: _place.Asked, broadcast: tuple | None, device: tuple,
+                       settings: dict | None = None) -> BoundPlan | None:
         """Bind ``planes`` by this plan's kernel's program: its records expanded, its lanes settled (the records and lanes
         steps), one walk over the kernel's slots views each array (:meth:`~hawk.runtime.LoadedKernel.program_call`), the
         steps of the kernel's features run when it has any or a plane is left out, and the plan is made with the arrays bound
         in one runtime call, which checks them and reads the sample count they state. ``given`` is what the plan reports as the
         caller's arrays, ``broadcast`` the ``(kernel, patterns)`` the call was routed by (:class:`~hawk.runtime.BoundPlan`),
-        ``settings`` those of the deployment it came from, when not this plan's own. ``kernel`` is this plan's kernel on the
-        runtime of the arrays' place, once the place is known. ``None`` when the call leaves the program or the runtime
+        ``settings`` those of the deployment it came from, when not this plan's own. Every read is of this plan's kernel on the
+        runtime of ``device``, the place of the call's arrays. ``None`` when the call leaves the program or the runtime
         refuses it."""
-        stated_call = (planes, given, n_samples, keep, outputs, span, asked, broadcast, settings)
-        kernel = self.kernel if kernel is None else kernel
+        kernel = self._place_at(device).kernel
         program = kernel.program
         if program.sorted_inputs and sorted_check_asked():
             return None  # the order check is hawk's alone: the general path makes it
-        if self._reads_first is None:
-            self._reads_first = self.reads_first()
-        if not self._reads_first <= planes.keys():
+        if not self._reads_first(kernel) <= planes.keys():
             return None
         if settings is None and self._deployed is not None:
             settings = self._deployed.settings
@@ -344,12 +363,12 @@ class Plan:
                     return None
                 planes, n_samples, extents = lane
                 given = {name: value for name, value in given.items() if name not in extents}
-            call = kernel.program_call(planes, n_samples, asked)
+            call = kernel.program_call(planes, n_samples, asked, device)
             if call is None:
                 return None
             place = self._place_at(call.device)
-            if place.kernel is not kernel:  # the arrays live on another runtime: its kernel's program walks the call
-                return self._program_bound(*stated_call, kernel=place.kernel)
+            if place.kernel is not kernel:  # the walk found the arrays elsewhere: the general path words the call
+                return None
             whole = span is None and self.partitions is None and self.npartitions is None
             if call.n is None and not (whole and call.complete):  # a step or a range needs the count before the door call
                 n = kernel.program_count(call)
@@ -377,12 +396,12 @@ class Plan:
 
     def _place_at(self, device: tuple) -> PlaceProgram:
         """What a bind through the place ``device`` needs, resolved at its first bind: its runtime, the structure code, the
-        host's maker, the unit the runtime runs and whether it runs in stages."""
+        host's maker and this plan's kernel on that runtime. The one place a plan's kernel for a call is decided."""
         place = self._places.get(device)
         if place is None:
             door = _through_door(_place.door_of, device)
             place = self._places[device] = PlaceProgram(door, self._structure_code(device), _place.Maker(door, device, None),
-                                                        self.kernel.on(door))
+                                                        self.kernel._on_runtime(door))
         return place
 
     def _place(self, planes: dict, asked: _place.Asked | None = None) -> _place.Maker:
@@ -425,7 +444,7 @@ class Plan:
         import numpy as np
 
         name = self.kernel.path.name
-        spec = (self.kernel.sidecar.get("launch") or {}).get("index_set")
+        spec = (self._kernel_for(planes).declared.get("launch") or {}).get("index_set")
         if not spec or not spec.get("prefix"):
             raise HawkError(f"{name}: capacity= is for a kernel built with IndexSet(prefix=True)")
         if isinstance(capacity, bool) or not isinstance(capacity, int) or capacity < 0:
@@ -443,14 +462,14 @@ class Plan:
         bound = self.bound(planes, n_samples=n_samples, layout=layout, keep=False, outputs=True)
         recorder = graph_builder.current()
         if recorder is not None:                  # inside a builder a call is recorded, and the graph keeps the plan
-            recorder.record(bound, self.kernel.sidecar["kernel"])
+            recorder.record(bound, self.kernel.surface["kernel"])
             planes = bound.arrays
-            return {name: planes[name] for name in self.kernel.program.outputs if name in planes}
+            return {name: planes[name] for name in bound.kernel.program.outputs if name in planes}
         try:
             bound.launch()
             bound.wait()
             planes = bound.arrays
-            return {name: planes[name] for name in self.kernel.program.outputs if name in planes}
+            return {name: planes[name] for name in bound.kernel.program.outputs if name in planes}
         finally:
             bound.close()
 

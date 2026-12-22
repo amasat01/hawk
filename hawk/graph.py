@@ -64,7 +64,7 @@ class _Launch:
     def vjp(self, door):
         """The library's reverse of the launch on ``door``, as the target that runtime serves states it, or ``None`` when the
         launch is held constant or its kernel was deployed with no reverse."""
-        return self.bound.kernel.on(door).graph_vjp() if self.grad else None
+        return self.bound.kernel._on_runtime(door).graph_vjp() if self.grad else None
 
 
 @dataclass

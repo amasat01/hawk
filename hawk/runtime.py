@@ -645,7 +645,7 @@ class LoadedKernel:
         its stages; ``door`` defaults to the runtime of the backend the description says loads it. ``described`` is ``{unit
         name: description}`` of every unit of the build, from which the stages, the other units of a dispatch group and the
         derived units are read. Every fact the kernel holds is the unit as the target ``door`` serves describes it; the
-        kernel on another runtime is :meth:`on` that runtime."""
+        kernel on another runtime is :meth:`_on_runtime` that runtime."""
         self.path = Path(so_path)
         if door is None:
             door, target = _load_door(self.path, sidecar)
@@ -655,8 +655,8 @@ class LoadedKernel:
         self._door = door
         #: the description as the build states it: its top level is the caller surface every target shares
         self._stated = sidecar
-        #: ``{door: this kernel on that door}``, shared by the kernels :meth:`on` makes of one load
-        self._on = {door: self}
+        #: ``{door: this kernel on that runtime}``, shared by the kernels :meth:`_on_runtime` makes of one load
+        self._by_runtime = {door: self}
         #: the unit as the target of ``door`` sees it (:func:`hawk._place.as_target`): its slots, stages, scratch and digest
         #: are the ones that target's library runs. A build with no target of that backend leaves the top level, whose unit
         #: the runtime refuses by name when a plan is made of it there.
@@ -745,14 +745,20 @@ class LoadedKernel:
             for entry in self.sidecar.get("dispatch", ())
         )
 
-    def on(self, door) -> LoadedKernel:
+    @property
+    def surface(self) -> MappingProxyType:
+        """The description's top level, read-only: the caller surface every target of the build shares. What a target's plan
+        may state is read from the kernel on the runtime a call lands on, never from here."""
+        return MappingProxyType(self._stated)
+
+    def _on_runtime(self, door) -> LoadedKernel:
         """This kernel on ``door``: the same unit loaded through that runtime, every fact read as the target it serves
         describes the unit. Made once per runtime; ``self`` on its own."""
-        held = self._on.get(door)
+        held = self._by_runtime.get(door)
         if held is None:
             held = LoadedKernel(self.path, self._stated, self._described, door)
-            held._on = self._on
-            self._on[door] = held
+            held._by_runtime = self._by_runtime
+            self._by_runtime[door] = held
         return held
 
     def _loaded_unit(self):
@@ -1020,17 +1026,22 @@ class LoadedKernel:
         return planes, n_samples if n is None else n, extents
 
     def program_call(
-        self, planes: dict, n_samples: int | None, asked: _place.Asked | None
+        self,
+        planes: dict,
+        n_samples: int | None,
+        asked: _place.Asked | None,
+        device: tuple | None = None,
     ) -> ProgramCall | None:
         """The arrays given, as the kernel's program binds them, in one walk over its slots: the place of the first array, asked
         once, and each array's view, then each cell's columns and each counter; ``None`` when the call leaves the program for
         the general path (:meth:`arguments`), which words every refusal: a value that is no array, a name the program does
         not bind. A cell or counter hawk refuses raises its refusal. The runtime call that binds the views checks what no step
         here asks: one place, the sample count the arrays state alike, dtype, shape, contiguity and write access. A call
-        that is not :attr:`ProgramCall.complete` is completed by :meth:`program_steps`."""
+        that is not :attr:`ProgramCall.complete` is completed by :meth:`program_steps`. ``device`` is the place of the call's
+        first array when the caller asked it already: no array is asked again."""
         program = self.program
         ndarray = getattr(sys.modules.get("numpy"), "ndarray", None)
-        device = like = n = None
+        like = n = None
         views, votes = [], []
         for slot in program.planes:
             value = planes.get(slot.name)
@@ -1076,9 +1087,10 @@ class LoadedKernel:
                     where = _place_of_first(value, ndarray, asked, device)
                 if where is None:
                     return None
-                if device is None:
-                    device, like = where, value
-                elif where != device:
+                if like is None:
+                    like = value
+                    device = where if device is None else device
+                if where != device:
                     return None
         counters = {name: extra[name] for name in program.counters if name in extra}
         if counters:
@@ -1745,7 +1757,11 @@ class BoundPlan:
         self._stated = (n_samples, layout)
         self._n = arguments.n_samples
         self._ranges = ranges
-        self._open(kernel if store is None else kernel.on(store._door), arguments)
+        self._kernel, self._arguments = kernel, arguments
+        if store is None or store._door is kernel._door:
+            self._open(kernel, arguments)
+        else:
+            self._open_on(store._door)
 
     @classmethod
     def of_program(
@@ -1905,7 +1921,13 @@ class BoundPlan:
         if store._door is self._door:
             self._wire(self._arguments)
             return
-        self._open(self._kernel.on(store._door), self._arguments)
+        self._open_on(store._door)
+
+    def _open_on(self, door) -> None:
+        """Make this plan again through ``door``: the kernel on that runtime checks the arrays again by name, through its own
+        slots, and binds them in its target's slot order."""
+        kernel = self._kernel._on_runtime(door)
+        self._open(kernel, self._checked_by(kernel, {}))
 
     @property
     def in_host_memory(self) -> bool:
@@ -2191,18 +2213,25 @@ class BoundPlan:
         """
         if self._programmed and self._store is None and self._rebound(planes):
             return self
+        self._wire(self._checked_by(self._kernel, planes))
+        return self
+
+    def _checked_by(self, kernel: LoadedKernel, planes: dict) -> _Arguments:
+        """The bound arrays with ``planes`` replacing theirs, checked by ``kernel``'s rules as a bind checks them: the plan's
+        own kernel for a rebind, the kernel on another runtime for a plan that joins a store there. The sample count cannot
+        change."""
         n_samples, layout = self._stated
         held = self._arguments
         asked = _place.Asked()
         shown = merged = {**held.given, **planes}
-        # the arrays given live where the bound ones do: a launch runs on one door
-        _place.place_of(merged, self._kernel.path.name, asked)
+        # the arrays given live where the bound ones do: a launch runs on one runtime
+        _place.place_of(merged, kernel.path.name, asked)
         if self._broadcast is not None:
             traced, patterns = self._broadcast
             shown, merged = _broadcast.rebound(
                 traced, patterns, held.given, planes, self._n, traced.name
             )
-        arguments = self._kernel.arguments(
+        arguments = kernel.arguments(
             {**held.extents, **merged},
             n_samples,
             layout,
@@ -2213,11 +2242,10 @@ class BoundPlan:
         )
         if arguments.n_samples != self._n:
             raise HawkError(
-                f"{self._kernel.path.name}: rebind cannot change the sample count, bound for {self._n}, "
+                f"{kernel.path.name}: rebind cannot change the sample count, bound for {self._n}, "
                 f"got {arguments.n_samples}; bind a new plan"
             )
-        self._wire(arguments)
-        return self
+        return arguments
 
     def _rebound(self, planes: dict) -> bool:
         """Rebind ``planes`` by the kernel's program: each given array viewed and the given slots bound in one runtime call, which

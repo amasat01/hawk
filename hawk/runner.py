@@ -31,7 +31,7 @@ from .host_steps import BoundHostStep
 from ._plane_layout import describe
 from .plans import Plan, deploy, to_numpy
 from .retired import refuse_retired
-from .runtime import BoundPlan, LoadedKernel, _through_door
+from .runtime import ACTIVE_SET_PLANES, BoundPlan, LoadedKernel, _through_door
 from . import _ir
 from .trace import Kernel
 
@@ -129,11 +129,10 @@ class ActiveSet:
         import numpy as np
 
         loaded = kernel.kernel if isinstance(kernel, Plan) else kernel
-        names = (
-            loaded.active_set or loaded.index_set
-            if isinstance(loaded, LoadedKernel)
-            else ()
-        )
+        # no array is bound yet, so no runtime is known: the set reads the caller surface only
+        surface = loaded.surface if isinstance(loaded, LoadedKernel) else {}
+        declared = {name for _role, name in surface.get("arg_spec") or ()}
+        names = tuple(name for name in ACTIVE_SET_PLANES if name in declared)
         if not names:
             raise HawkError(
                 "ActiveSet.arrays: the kernel reads no active set (build it under Guard(active_set=True))"
@@ -143,11 +142,11 @@ class ActiveSet:
                 "ActiveSet.arrays: this set states a runner's compaction; give mask= or positions= to make arrays"
             )
         map_name, count_name = names
-        group = int(loaded.declared["launch"]["sample_space"]["group"])
+        group = int(surface["launch"]["sample_space"]["group"])
         entries = self._entries(group)
         capacity = max(entries.size * group, self._capacity(group))
         if self._planes is None:
-            dtype = loaded.declared["arg_dtypes"][map_name]
+            dtype = surface["arg_dtypes"][map_name]
             self._planes = {
                 map_name: np.zeros(max(capacity, 1), dtype=dtype),
                 count_name: np.zeros(1, dtype=np.uint32),
@@ -801,7 +800,7 @@ def run_once(model, arrays: dict, n_samples: int | None, layout: str | None) -> 
         for item in items:
             if isinstance(item, (Plan, Kernel)):
                 plan = item if isinstance(item, Plan) else deployed[id(item)]
-                names = plan.kernel.program.names
+                names = plan._kernel_for(arrays).program.names
                 item = plan.bound(
                     {k: v for k, v in arrays.items() if k in names},
                     n_samples=n_samples,
@@ -841,14 +840,15 @@ def _bind_model(plans: list[Plan], planes: dict, n_samples, layout) -> list[Boun
     """Bind every plan over the one namespace ``planes``: each takes the names it declares, and what an earlier plan made
     (an omitted mask or output) is the same array in the next."""
     unknown = sorted(
-        set(planes) - set().union(*(plan.kernel.program.names for plan in plans))
+        set(planes)
+        - set().union(*(plan._kernel_for(planes).program.names for plan in plans))
     )
     if unknown:
         raise HawkError(f"{unknown} are not arrays any plan of the model declares")
     namespace, bounds = dict(planes), []
     try:
         for plan in plans:
-            names = plan.kernel.program.names
+            names = plan._kernel_for(namespace).program.names
             bound = plan.bound(
                 {name: value for name, value in namespace.items() if name in names},
                 n_samples=n_samples,

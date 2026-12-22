@@ -139,7 +139,7 @@ def _tangent_launch(launch: Any, tangents: _Tangents, cache: dict) -> Any:
         planes[dot] = (
             0.0 if given is None or not hasattr(given, "dtype") else tangents.of(given)
         )
-    names = {name for _role, name in plan.kernel.arg_spec}
+    names = {name for _role, name in plan._kernel_for(planes).arg_spec}
     planes = {name: value for name, value in planes.items() if name in names}
     return _Launch(plan.bind(n_samples=bound.n, **planes), launch.name)
 

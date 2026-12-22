@@ -85,17 +85,15 @@ def test_emit_source_is_the_text_build_publishes_with_the_exports_block_and_the_
     assert before + after == (bundle.place / f"{k.name}.cpp").read_text()
     sidecar = {key: v for key, v in built.description.items() if key != "format"}
     sidecar["launch"] = {k_: v for k_, v in sidecar["launch"].items() if k_ != "wide"}
+    stated = {key: v for key, v in emitted.description.items() if key != "format"}
+    # a target's record is what its backend states of the unit, entry and facts included, and then what the build adds of
+    # itself (its seconds, its compiler's words): the build's record holds every member emit_source states, equal
+    assert {"entry", "facts"} <= stated["targets"]["cuda"].keys()
     sidecar["targets"] = {
-        t: {
-            key: v
-            for key, v in rec.items()
-            if key not in ("format", "figures", "measured", "stated")
-        }
+        t: {key: v for key, v in rec.items() if key in stated["targets"][t]}
         for t, rec in sidecar["targets"].items()
     }
-    assert {
-        key: v for key, v in emitted.description.items() if key != "format"
-    } == sidecar  # format: the row's, not the object's
+    assert stated == sidecar  # format: the row's, not the object's
     assert "launch_bounds" not in emitted.sources["cuda"].text
     # the retired spelling of the embedded C target is refused by name, with the one to write
     with pytest.raises(HawkError, match='the target "c" is spelled "embedded-c"'):

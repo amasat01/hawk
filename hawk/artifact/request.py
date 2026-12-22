@@ -375,11 +375,11 @@ def _part(kernel, *, settings, position: dict) -> dict:
         out["steps"] = steps
     elif steps == "auto":
         out["steps"], out["steps_max"] = "auto", _steps.AUTO_K_MAX
-    lanes = _axes(
+    space = _axes(
         getattr(kernel, "sample_space", ((None, None),))
     )  # the default the description writer takes
-    if lanes:
-        out["lane_space"] = lanes
+    if space:
+        out["sample_space"] = space
     shared = [n for n, p in planes.items() if isinstance(p, Plane) and p.shared]
     if shared:
         out["shared"] = shared

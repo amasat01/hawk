@@ -397,7 +397,8 @@ def _bind_placeholders(plan, device: tuple, spec: dict):
             spec["n"] // spec["cells"],
         )
         planes[spec["cell_plane"]] = maker.copy_of(index)
-    if plan.kernel.active_set or plan.kernel.index_set:
+    kernel = plan._place_at(device).kernel
+    if kernel.active_set or kernel.index_set:
         # every sample live, in order: the map and count the plan owns for this shape
         every = ActiveSet(mask=np.zeros(spec["n"], dtype=bool)).arrays(plan)
         planes |= {name: maker.copy_of(array) for name, array in every.items()}
@@ -465,8 +466,9 @@ class _Recipes:
         as a member of one recipe and leave the manifest :func:`preload` reads."""
         sig = level.sig
         plan = level.plan(mode)
-        known = plan.kernel.program.names
         places = _places(platform=platform)
+        # the devices of one platform share a target: the plan's kernel on the first one's runtime states the names
+        known = plan._place_at(places[0]).kernel.program.names
         spec = {
             "device_type": places[0][0],
             "n": n,
@@ -495,7 +497,7 @@ class _Recipes:
                 cells,
                 convention,
             ),
-            "kernel": plan.kernel.sidecar["kernel"],
+            "kernel": plan.kernel.surface["kernel"],
             "operands": convention.operands,
             "results": convention.results,
             "zero": convention.zero,

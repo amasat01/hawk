@@ -53,10 +53,13 @@ def colsum_compensated(
     y = hawk.sum(x, over="col", contract="compensated")
 
 
-def _partial_dtypes(bundle, name):
+def _partial_dtypes(bundle, name, target):
+    """The dtypes of the team planes the build of ``name`` states for ``target``, read from that target's view: a target's plan
+    may state its own team planes over the top level."""
+    side = as_target(sidecar_of(bundle, name), target)
     return {
         p["dtype"]
-        for p in (sidecar_of(bundle, name).get("team_planes") or {}).values()
+        for p in (side.get("team_planes") or {}).values()
         if p["dtype"] != "int32"
     }
 
@@ -77,7 +80,7 @@ def test_an_ordered_or_default_contract_reduction_builds_emulated_on_the_ordered
         targets=(target,),
         options={"host.profile": "native"},
     )
-    assert "emulated_partial" in _partial_dtypes(banded, kernel.name)
+    assert "emulated_partial" in _partial_dtypes(banded, kernel.name, target)
     f64 = hawk.build(
         [kernel],
         tmp_path / "f64",
@@ -85,7 +88,7 @@ def test_an_ordered_or_default_contract_reduction_builds_emulated_on_the_ordered
         targets=(target,),
         options={"host.profile": "native"},
     )
-    assert "emulated_partial" not in _partial_dtypes(f64, kernel.name)
+    assert "emulated_partial" not in _partial_dtypes(f64, kernel.name, target)
 
 
 @pytest.mark.parametrize("target", ["cuda"])
@@ -99,7 +102,7 @@ def test_an_ordered_sum_over_a_leading_axis_builds_emulated_on_the_ordered_stage
         targets=(target,),
         options={"host.profile": "native"},
     )
-    assert "emulated_partial" in _partial_dtypes(banded, leading.name)
+    assert "emulated_partial" in _partial_dtypes(banded, leading.name, target)
 
 
 @hawk.kernel
