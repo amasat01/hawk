@@ -179,6 +179,7 @@ class _Stepped(host_steps.BoundHostStep):
 
     def __init__(self, door):
         self._door, self._device = door, (2, 0)
+        self._stream = place.stream_of(door)
 
 
 @pytest.mark.parametrize("state", _STATES)
@@ -216,7 +217,7 @@ def test_host_memory_is_asked_no_stream_by_a_look_a_wrap_or_a_bind(state):
     assert runtime._offered(door, [host], place.HOST)[1] is None
 
 
-#: What an ordering before a launch, or after a host step, asks a device producer for in each state; no stream: it is not asked.
+#: What an ordering before a launch asks a device producer for in each state; no stream: it is not asked.
 _ORDERED = {
     "free": [7],
     "blocked": [],
@@ -234,11 +235,36 @@ def test_a_launch_orders_behind_its_producers_only_while_no_capture_is_near(stat
     assert producer.streams == _ORDERED[state]
 
 
+class _InCallback(_StreamDoor):
+    """A door inside the callback of a host node, as the runtime is there: after ``enter`` every call of it is refused."""
+
+    inside = False
+
+    def enter(self):
+        self.inside = True
+
+    def _refuse(self):
+        if self.inside:
+            raise AssertionError("the door was called from inside a host node's callback")
+
+    def ctx_info(self):
+        self._refuse()
+        return super().ctx_info()
+
+    def stream_blocked(self):
+        self._refuse()
+        return super().stream_blocked()
+
+
 @pytest.mark.parametrize("state", _ORDERED)
-def test_a_host_steps_hand_back_orders_as_a_launch_does(state):
+def test_a_host_steps_hand_back_orders_on_the_stream_read_at_its_bind_and_calls_no_door(state):
+    # the runtime takes no call from inside a host node's callback, and it accepted the launch before the step began
     producer = _Asked(np.zeros(3))
-    _Stepped(_StreamDoor(blocked=_STATES[state]))._hand_back({"x": producer})
-    assert producer.streams == _ORDERED[state]
+    door = _InCallback(blocked=_STATES[state])
+    step = _Stepped(door)
+    door.enter()
+    step._hand_back({"x": producer})
+    assert producer.streams == [7]
 
 
 def test_beside_a_capture_a_launch_with_another_librarys_producers_is_refused_before_any_export():
@@ -251,11 +277,6 @@ def test_beside_a_capture_a_launch_with_another_librarys_producers_is_refused_be
         "captured stream in scope (hawk.Stream), or end the capture first"
         in str(refusal.value)
     )
-    assert producer.streams == []
-    with pytest.raises(HawkError, match=re.escape(_BESIDE_REFUSAL)):
-        _Stepped(_StreamDoor(blocked=place.STREAM_BESIDE_CAPTURE))._hand_back(
-            {"x": producer}
-        )
     assert producer.streams == []
 
 

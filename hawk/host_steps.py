@@ -202,6 +202,8 @@ class BoundHostStep:
         # the array library the caller's arrays come from reads the library's views
         self._from_dlpack = _place.reader(like)
         self._device = device
+        # read at the bind: the function runs inside the runtime's callback, where the runtime takes no call
+        self._stream = None if device == _place.HOST else _place.stream_of(self._door)
 
     @property
     def views(self) -> dict:
@@ -266,11 +268,13 @@ class BoundHostStep:
 
     def _hand_back(self, arrays: dict) -> None:
         """Order the library's stream behind what the function queued on its array library's current stream, so that
-        what comes after the step reads what it wrote. The host does not wait."""
-        if self._device == _place.HOST or not arrays:
+        what comes after the step reads what it wrote. The host does not wait. The stream is the one read at the bind and
+        the runtime is not asked about a capture here: this runs inside the runtime's callback, where it takes no call, and
+        the launch that runs the step was accepted by the runtime before the step began."""
+        if self._stream is None or not arrays:
             return
         # every array the function was given is of one library, whose current stream it queued on: one export orders behind it
-        _place.order_behind(self._door, (next(iter(arrays.values())),))
+        _place.export_for((next(iter(arrays.values())),), self._stream)
 
 
 def copy_returned(where: str, returned, targets: list, arrays: dict) -> None:

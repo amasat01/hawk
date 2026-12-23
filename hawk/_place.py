@@ -373,9 +373,16 @@ def order_behind(door, producers: tuple) -> None:
         return
     stream = asked_stream(door, device_of(producers[0]), Export.ORDER)
     if stream is not None:
-        with card_current(producers[0]):
-            for array in producers:
-                offered(array).__dlpack__(stream=stream)
+        export_for(producers, stream)
+
+
+def export_for(producers: tuple, stream: int) -> None:
+    """Ask each of ``producers``, arrays of one device, to export itself for ``stream``, and drop the capsule: the export makes
+    ``stream`` wait for the producer's pending work. Their device is current for the exports (:func:`card_current`). No call
+    of the runtime is made, so this is the form a host step uses from inside its callback, where the runtime takes none."""
+    with card_current(producers[0]):
+        for array in producers:
+            offered(array).__dlpack__(stream=stream)
 
 
 def _library(like):
