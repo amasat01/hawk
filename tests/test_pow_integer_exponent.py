@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-from _written import raised_from_text, run_lanes
+from _written import raised_from_text, run_samples
 from test_diff_nested_early_exit import (
     CASES,
     TRIANGLE_SAMPLES,
@@ -64,8 +64,8 @@ def power_sum(x: S, out: OUT):
     out = total
 
 
-def _lanes(bases):
-    """One lane for every base and every exponent: ``(x, n, count)`` columns, with ``count = n + 1``."""
+def _samples(bases):
+    """One sample for every base and every exponent: ``(x, n, count)`` columns, with ``count = n + 1``."""
     x = np.repeat(bases, EXPONENTS)
     n = np.tile(np.arange(EXPONENTS), len(bases))
     return x, n, n + 1.0
@@ -84,8 +84,8 @@ def _written(derived, name, folder):
 
 def test_a_power_of_an_integer_exponent_is_built_and_matches_numpy(tmp_path):
     text = _written(power_at, "power_at", tmp_path)
-    x, n, count = _lanes(BASES)
-    native = run_lanes(text, "power_at", {"x": x, "count": count}, len(x), tmp_path)[
+    x, n, count = _samples(BASES)
+    native = run_samples(text, "power_at", {"x": x, "count": count}, len(x), tmp_path)[
         "out"
     ]
     want = x**n
@@ -97,9 +97,9 @@ def test_the_forward_derivative_of_the_power_is_built_and_matches_the_closed_for
 ):
     derived = jvp(power_at, wrt=("x",))
     text = _written(derived, "power_at_forward", tmp_path)
-    x, n, count = _lanes(BASES)
+    x, n, count = _samples(BASES)
     inputs = {"x": x, "count": count, "dot_x": np.ones(len(x))}
-    native = run_lanes(text, "power_at_forward", inputs, len(x), tmp_path)["dot_out"]
+    native = run_samples(text, "power_at_forward", inputs, len(x), tmp_path)["dot_out"]
     want = np.where(
         n == 0, 0.0, n * x ** np.maximum(n - 1, 0)
     )  # the derivative of the constant 1 is 0
@@ -113,7 +113,7 @@ def test_the_reverse_derivative_of_a_sum_of_powers_is_built_and_matches_the_clos
     text = _written(derived, "power_sum_reverse", tmp_path)
     x = np.array(BASES)
     bar = np.linspace(0.5, 2.0, len(x))
-    native = run_lanes(
+    native = run_samples(
         text, "power_sum_reverse", {"x": x, "bar_out": bar}, len(x), tmp_path
     )["bar_x"]
     n = np.arange(1, EXPONENTS)
@@ -136,12 +136,12 @@ def test_the_triangle_sum_is_built_and_matches_its_numpy_reference(
     if derivative:
         columns["dot_x"] = np.ones(len(TRIANGLE_SAMPLES))
     plane = "dot_out" if derivative else "out"
-    native = run_lanes(
+    native = run_samples(
         text, "triangle_written", columns, len(TRIANGLE_SAMPLES), tmp_path
     )[plane]
-    for lane, point in enumerate(TRIANGLE_SAMPLES):
+    for sample, point in enumerate(TRIANGLE_SAMPLES):
         value, dx, _dy, scale = triangle_reference(*point)
-        assert abs(native[lane] - (dx if derivative else value)) <= _rounding(scale), (
+        assert abs(native[sample] - (dx if derivative else value)) <= _rounding(scale), (
             point
         )
 
@@ -160,12 +160,12 @@ def test_the_derivatives_of_a_power_of_a_real_exponent_are_built_and_match_the_c
     with np.errstate(divide="ignore"):
         want = 0.0 * x if exponent == 0.0 else exponent * x ** (exponent - 1.0)
     forward = _written(jvp(real_power, wrt=("x",)), "real_forward", tmp_path)
-    native = run_lanes(
+    native = run_samples(
         forward, "real_forward", {"x": x, "dot_x": np.ones(len(x))}, len(x), tmp_path
     )["dot_out"]
     np.testing.assert_allclose(native, want, rtol=8 * EPS, atol=0)
     reverse = _written(vjp(real_power, wrt=("x",)), "real_reverse", tmp_path)
-    native = run_lanes(
+    native = run_samples(
         reverse, "real_reverse", {"x": x, "bar_out": np.ones(len(x))}, len(x), tmp_path
     )["bar_x"]
     np.testing.assert_allclose(native, want, rtol=8 * EPS, atol=0)
@@ -192,10 +192,10 @@ def test_the_derivatives_of_an_array_power_with_zeros_are_built_and_match_the_cl
     from conftest import deploy_for
 
     kernel = _array_power(shape)
-    lanes = 4
+    samples = 4
     rng = np.random.default_rng(31)
-    base = rng.uniform(0.5, 2.0, (*shape, lanes))
-    exponent = rng.choice([0.0, 1.0, 2.0, 2.5], (*shape, lanes))
+    base = rng.uniform(0.5, 2.0, (*shape, samples))
+    exponent = rng.choice([0.0, 1.0, 2.0, 2.5], (*shape, samples))
     base[..., 0], base[..., 1] = 0.0, -0.0
     exponent[..., 0] = np.array([0.0, 1.0, 2.0, 2.5])[
         np.arange(np.prod(shape)).reshape(shape) % 4
@@ -215,15 +215,15 @@ def test_the_derivatives_of_an_array_power_with_zeros_are_built_and_match_the_cl
         want = np.where(exponent == 0.0, 0.0, exponent * base ** (exponent - 1.0))
     # a plane holds the components of a sample in one axis, in row-major order
     planes = {"A": base, "B": exponent}
-    flat = {name: value.reshape(-1, lanes) for name, value in planes.items()}
+    flat = {name: value.reshape(-1, samples) for name, value in planes.items()}
     tangent = np.ones_like(flat["A"])
     got = forward(**flat, dot_A=tangent)
     np.testing.assert_allclose(
-        np.asarray(got), want.reshape(-1, lanes), rtol=8 * EPS, atol=0
+        np.asarray(got), want.reshape(-1, samples), rtol=8 * EPS, atol=0
     )
     got = reverse(**flat, bar_out=tangent)
     np.testing.assert_allclose(
-        np.asarray(got), want.reshape(-1, lanes), rtol=8 * EPS, atol=0
+        np.asarray(got), want.reshape(-1, samples), rtol=8 * EPS, atol=0
     )
 
 

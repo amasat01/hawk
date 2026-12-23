@@ -32,7 +32,7 @@ from conftest import deploy_for
 import hawk
 import hawk.math as m
 from hawk import _ir
-from hawk.trace.lane_axes import trace_context
+from hawk.trace.sample_axes import trace_context
 from hawk import Index, Int32, Kernel, Mutable, Param, Scalar, Terminated, UInt32
 from hawk.diff import jvp, vjp
 

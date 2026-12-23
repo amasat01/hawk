@@ -1,7 +1,7 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-"""``contract="ordered"`` over some lane axes sums over any of them: the trailing ones, a leading one or one in the middle.
+"""``contract="ordered"`` over some sample axes sums over any of them: the trailing ones, a leading one or one in the middle.
 The sums keep their values (NumPy is the reference), on the host and on a card."""
 
 from __future__ import annotations
@@ -17,12 +17,12 @@ TARGETS = ["host", pytest.param("cuda", marks=pytest.mark.gpu)]
 
 
 @kernel
-def ordered_sum_leading(lane: Grid["a":A, "b":B], x: Scalar, y: Mutable["b":B]):
+def ordered_sum_leading(sample: Grid["a":A, "b":B], x: Scalar, y: Mutable["b":B]):
     y = hawk.sum(x, over="a", contract="ordered")
 
 
 @kernel
-def ordered_mean_leading(lane: Grid["a":A, "b":B], x: Scalar, y: Mutable["b":B]):
+def ordered_mean_leading(sample: Grid["a":A, "b":B], x: Scalar, y: Mutable["b":B]):
     y = hawk.mean(x, over="a", contract="ordered")
 
 
@@ -30,28 +30,28 @@ def test_an_ordered_sum_over_a_middle_axis_and_over_the_last_two_axes_are_both_t
     """Their values are pinned in test_ordered_sum_axes.py; here both forms with a run-time leading axis trace to a sink."""
 
     @kernel
-    def middle(lane: Grid["a", "b":A, "c":B], x: Scalar, y: Mutable["a", "c":B]):
+    def middle(sample: Grid["a", "b":A, "c":B], x: Scalar, y: Mutable["a", "c":B]):
         y = hawk.sum(x, over="b", contract="ordered")
 
     @kernel
-    def last_two(lane: Grid["a", "b":A, "c":B], x: Scalar, y: Mutable["a"]):
+    def last_two(sample: Grid["a", "b":A, "c":B], x: Scalar, y: Mutable["a"]):
         y = hawk.sum(x, over=("b", "c"), contract="ordered")
 
     assert middle.sinks and last_two.sinks
 
 
 @kernel
-def ordered_trailing(lane: Grid["a", "b":B], x: Scalar, y: Mutable["a"]):
+def ordered_trailing(sample: Grid["a", "b":B], x: Scalar, y: Mutable["a"]):
     y = hawk.sum(x, over="b", contract="ordered")
 
 
 @kernel
-def compensated_leading(lane: Grid["a":A, "b":B], x: Scalar, y: Mutable["b":B]):
+def compensated_leading(sample: Grid["a":A, "b":B], x: Scalar, y: Mutable["b":B]):
     y = hawk.sum(x, over="a", contract="compensated")
 
 
 @kernel
-def auto_leading(lane: Grid["a":A, "b":B], x: Scalar, y: Mutable["b":B]):
+def auto_leading(sample: Grid["a":A, "b":B], x: Scalar, y: Mutable["b":B]):
     y = hawk.sum(x, over="a")
 
 

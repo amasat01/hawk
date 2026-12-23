@@ -1,8 +1,8 @@
 """The atomic-update kernels (the library's `minAt`, `maxAt`, `exchangeAt`, `compareExchangeAt` and
 `fetchAddAt` on the slot of a plane), raised by the driver, against hawk. For each kernel: a hawk-authored
 twin and the digest of both, and the built unit on random inputs against a NumPy reference stated here
-(the oracle: `np.minimum.at` and `np.maximum.at` for the folds, which do not depend on the order lanes
-arrive in; for the updates that return the old value, one lane per slot, where the old value is the
+(the oracle: `np.minimum.at` and `np.maximum.at` for the folds, which do not depend on the order samples
+arrive in; for the updates that return the old value, one sample per slot, where the old value is the
 value the slot started with and every result is determined)."""
 import os
 import pathlib
@@ -61,7 +61,7 @@ def values_checks() -> list[str]:
     slot = RNG.permutation(SIZE).astype(np.int32)
     value, other = RNG.normal(size=SIZE), RNG.normal(size=SIZE)
     swapped, claimed, ticket = (RNG.normal(size=SIZE) for _ in range(3))
-    claimed[::2] = value[np.argsort(slot)][::2]          # half of the slots hold the value the lane expects
+    claimed[::2] = value[np.argsort(slot)][::2]          # half of the slots hold the value the sample expects
     start = (swapped.copy(), claimed.copy(), ticket.copy())
     seen = np.zeros(SIZE)
     hawk.deploy(common.raised(out, "atomicOld"), targets=("host",))(slot, value, other, swapped, claimed, ticket, seen)

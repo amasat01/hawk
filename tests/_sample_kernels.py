@@ -1,7 +1,7 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-"""The contraction forward kernel of a spline-shaped edge sum, shared by the lane-facts and thread-box rows."""
+"""The contraction forward kernel of a spline-shaped edge sum, shared by the sample-facts and thread-box rows."""
 
 from __future__ import annotations
 
@@ -31,9 +31,9 @@ def _edge(feat, th, l, b):
 
 
 @hawk.kernel
-def kg_fwd(lane: Index, feat: Table[Scalar], th: Table[Scalar], y: Mutable[Scalar]):
+def kg_fwd(sample: Index, feat: Table[Scalar], th: Table[Scalar], y: Mutable[Scalar]):
     j, s = m.split_index(BATCH)
-    acc = 0.0 * m.floating(lane)
+    acc = 0.0 * m.floating(sample)
     for e in range(N_IN):
         l = e * BATCH + s
         b = (j * N_IN + e) * S_ROW

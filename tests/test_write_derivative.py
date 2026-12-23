@@ -15,7 +15,7 @@ import pathlib
 
 import numpy as np
 import pytest
-from _written import raised_from_text, rounding_bound, run_lanes
+from _written import raised_from_text, rounding_bound, run_samples
 
 import hawk
 from hawk import _ir
@@ -80,7 +80,7 @@ def test_the_forward_derivative_of_scalar_math_with_a_select_is_written_and_runs
     derived, text = _written(magnitude, jvp, ("x", "y"), "magnitude_forward", tmp_path)
     tangent = {"dot_x": RNG.uniform(-1.0, 1.0, N), "dot_y": RNG.uniform(-1.0, 1.0, N)}
     inputs = {**SCALAR_PRIMAL, **tangent}
-    native = run_lanes(text, "magnitude_forward", inputs, N, tmp_path)["dot_out"]
+    native = run_samples(text, "magnitude_forward", inputs, N, tmp_path)["dot_out"]
     # The text has 17 operations; every term is under 5 (a sum of four products of at most 2 or 3, 10 in all, times
     # 0.5 / sqrt(x*x + y*y) <= 0.23, plus a difference of tangents of at most 2).
     _agree(native, derived(**inputs), rounding_bound(17, 5.0), "native against hawk")
@@ -100,7 +100,7 @@ def test_the_reverse_derivative_of_scalar_math_with_a_select_is_written_and_runs
     magnitude = _raised("entry.cpp", "magnitude")
     derived, text = _written(magnitude, vjp, ("x", "y"), "magnitude_reverse", tmp_path)
     inputs = {**SCALAR_PRIMAL, "bar_out": RNG.uniform(-1.0, 1.0, N)}
-    native = run_lanes(text, "magnitude_reverse", inputs, N, tmp_path)
+    native = run_samples(text, "magnitude_reverse", inputs, N, tmp_path)
     run = derived(**inputs)
     # The text has at most 12 operations on terms under 3 (the cotangent is under 1, so are the sign and
     # 0.5 / sqrt(x*x + y*y) <= 0.23, and x or y is at most 3).
@@ -136,7 +136,7 @@ def test_the_forward_derivative_of_a_group_kernel_is_written_and_runs_through_th
     share = _raised("derivative_entry.cpp", "shareOfSquares")
     derived, text = _written(share, jvp, ("x",), "share_forward", tmp_path)
     inputs = {**GROUP_PRIMAL, "dot_x": RNG.uniform(-1.0, 1.0, N)}
-    native = run_lanes(text, "share_forward", inputs, N, tmp_path, group_lanes=GROUP)[
+    native = run_samples(text, "share_forward", inputs, N, tmp_path, group_lanes=GROUP)[
         "dot_y"
     ]
     # 24 operations (two sums of seven additions among them) on terms under 3: 2 * x * dot_x / sum <= 0.5 and
@@ -157,14 +157,14 @@ def test_the_reverse_derivative_of_a_group_kernel_is_written_and_runs_through_th
     share = _raised("derivative_entry.cpp", "shareOfSquares")
     derived, text = _written(share, vjp, ("x",), "share_reverse", tmp_path)
     inputs = {**GROUP_PRIMAL, "bar_y": RNG.uniform(-1.0, 1.0, N)}
-    native = run_lanes(text, "share_reverse", inputs, N, tmp_path, group_lanes=GROUP)[
+    native = run_samples(text, "share_reverse", inputs, N, tmp_path, group_lanes=GROUP)[
         "bar_x"
     ]
-    # 24 operations on terms under 3: the cotangent per lane is under 1 / 8 + 8 * 0.5 / 8 = 0.63, so the result is
+    # 24 operations on terms under 3: the cotangent per sample is under 1 / 8 + 8 * 0.5 / 8 = 0.63, so the result is
     # under 2.5 and the partial sums of the group under 0.5.
     _agree(native, derived(**inputs), rounding_bound(24, 3.0), "native against hawk")
     # The lanes of a group interact: the adjoint of a direction d is the sum over lanes of bar_x * d, which the
-    # central difference gives as the sum over lanes of the cotangent times the change of the output along d.
+    # central difference gives as the sum over samples of the cotangent times the change of the output along d.
     direction = RNG.uniform(-1.0, 1.0, N)
     adjoint = (native * direction).reshape(-1, GROUP).sum(axis=1)
     difference = (
@@ -185,7 +185,7 @@ TABLE = RNG.uniform(-1.0, 1.0, TABLE_LENGTH)
 TABLE_PRIMAL = {"row": TABLE_ROWS, "table": TABLE, "x": X}
 
 
-def _forward_raised(entry, name, wrt, primal, tangent, folder, *, lanes=N):
+def _forward_raised(entry, name, wrt, primal, tangent, folder, *, samples=N):
     """Raise ``name`` from C++, write its forward derivative, and run the written text.
 
     Returns hawk's run of the derivative, the values of the written text built natively, and the central differences
@@ -194,7 +194,7 @@ def _forward_raised(entry, name, wrt, primal, tangent, folder, *, lanes=N):
     kernel = _raised(entry, name)
     derived, text = _written(kernel, jvp, wrt, f"{name}_forward", folder)
     inputs = {**primal, **tangent}
-    native = run_lanes(text, f"{name}_forward", inputs, lanes, folder)["dot_y"]
+    native = run_samples(text, f"{name}_forward", inputs, samples, folder)["dot_y"]
     shift = {plane: tangent[f"dot_{plane}"] for plane in wrt}
     return derived(**inputs), native, _central(kernel, primal, shift)
 
@@ -230,7 +230,7 @@ def test_the_written_table_read_keeps_the_edge_rule_of_the_read_it_came_from(
     }
     tangent = {"dot_x": np.ones(5), "dot_table": np.zeros(TABLE_LENGTH)}
     run, native, _ = _forward_raised(
-        "derivative_entry.cpp", name, ("x", "table"), primal, tangent, tmp_path, lanes=5
+        "derivative_entry.cpp", name, ("x", "table"), primal, tangent, tmp_path, samples=5
     )
     _agree(native, run, rounding_bound(4, 3.0), "native against hawk")
 
@@ -280,16 +280,16 @@ def test_the_reverse_derivative_of_a_table_read_is_written_and_raises_to_its_own
 
 
 @hawk.kernel
-def anyLaneStores(key: hawk.Index, value: hawk.Scalar, bins: hawk.WideOut[hawk.Scalar]):
+def anySampleStores(key: hawk.Index, value: hawk.Scalar, bins: hawk.WideOut[hawk.Scalar]):
     hawk.scatter(bins, conflict="any")[key] = value
 
 
 def test_a_store_under_a_conflict_rule_is_refused_naming_the_kernel_and_the_construct():
     with pytest.raises(
         hawk.HawkError,
-        match="kernel any_lane: the update of bins with a conflict, edge or reduction rule has no author spelling",
+        match="kernel any_sample: the update of bins with a conflict, edge or reduction rule has no author spelling",
     ):
-        hawk.write_kernel(anyLaneStores, name="any_lane")
+        hawk.write_kernel(anySampleStores, name="any_sample")
 
 
 A_VECTORS = RNG.uniform(1.0, 2.0, (3, N))
@@ -369,7 +369,7 @@ def test_the_reverse_derivative_of_a_vector_kernel_is_written_and_runs(tmp_path)
     derived, text = _written(kernel, vjp, ("a", "b"), "vector_reverse", tmp_path)
     inputs = {**VECTOR_PRIMAL, "bar_y": RNG.uniform(-1.0, 1.0, N)}
     zeros = {f"bar_{name}": np.zeros((3, N)) for name in ("a", "b")}
-    native = run_lanes(text, "vector_reverse", {**inputs, **zeros}, N, tmp_path)
+    native = run_samples(text, "vector_reverse", {**inputs, **zeros}, N, tmp_path)
     native = {plane: values.reshape(3, N) for plane, values in native.items()}
     run = derived(**inputs)
     # The text has at most 12 operations on terms under 3: the cotangent is under 1 and a partial derivative is a
@@ -483,7 +483,7 @@ def test_the_forward_derivative_of_a_sampled_read_is_written_and_runs(tmp_path):
     assert "aether::Int(aether::math::floor(position))" in text
     ones = np.ones(len(SAMPLE_POSITION))
     run = derived(**SAMPLE_PRIMAL, dot_position=ones)
-    native = run_lanes(
+    native = run_samples(
         text,
         "sample_forward",
         {**SAMPLE_PRIMAL, "dot_position": ones},
@@ -524,7 +524,7 @@ def test_the_forward_derivative_of_a_sampled_read_along_the_table_is_written_and
     # The read is linear in the table, so its derivative along the table does not take the table itself.
     inputs = {"position": SAMPLE_POSITION, "dot_table": direction}
     run = derived(**inputs)
-    native = run_lanes(text, "sample_along_table", inputs, len(SAMPLE_POSITION), tmp_path)
+    native = run_samples(text, "sample_along_table", inputs, len(SAMPLE_POSITION), tmp_path)
     for plane, name, _ in SAMPLE_OUTPUTS:
         _agree(native[plane], run[plane], rounding_bound(4, 2.0), f"{plane}: native against hawk")
         # Every read is linear in the table, so the central difference along the direction has no truncation

@@ -36,7 +36,7 @@ def _groups(field, lanes):
 
 def _tree_sum(terms, dtype):
     """The sum of ``terms`` as the runtime's in-leaf tree adds them, written from its definition: lane ``l`` above the slot count
-    folds into slot ``l % 256`` in lane order, then for the width ``128, 64, ..., 1`` every slot ``t < width`` whose partner
+    folds into slot ``l % 256`` in sample order, then for the width ``128, 64, ..., 1`` every slot ``t < width`` whose partner
     ``t + width`` is present takes it."""
     slots = [dtype(x) for x in terms]
     for lane in range(SLOTS, len(slots)):
@@ -50,7 +50,7 @@ def _tree_sum(terms, dtype):
     return slots[0]
 
 
-def _lane_sum(terms, dtype):
+def _sample_sum(terms, dtype):
     """The terms added one by one in rank order, from the first."""
     return functools.reduce(lambda acc, x: dtype(acc + x), (dtype(x) for x in terms))
 
@@ -127,13 +127,13 @@ def sum_of_sums(x: Scalar, y: Mutable[Scalar]):
 
 
 @hawk.kernel
-def over_cols(lane: Grid["row", "col":4], x: Scalar, y: Mutable[Scalar]):  # noqa: F821 axis labels
+def over_cols(sample: Grid["row", "col":4], x: Scalar, y: Mutable[Scalar]):  # noqa: F821 axis labels
     with hawk.group(over="col") as g:
         y = g.sum(x)
 
 
 @hawk.kernel
-def over_rows(lane: Grid["row":3, "col":5], x: Scalar, y: Mutable[Scalar]):  # noqa: F821 axis labels
+def over_rows(sample: Grid["row":3, "col":5], x: Scalar, y: Mutable[Scalar]):  # noqa: F821 axis labels
     with hawk.group(over="row") as g:
         y = g.sum(x, order="sample")
 
@@ -142,7 +142,7 @@ BIG = (300, 1000, 4096)
 
 
 @hawk.kernel
-def rows_of_runtime_extent(lane: Grid["row", "col":4], x: Scalar, y: Mutable[Scalar]):  # noqa: F821 axis labels
+def rows_of_runtime_extent(sample: Grid["row", "col":4], x: Scalar, y: Mutable[Scalar]):  # noqa: F821 axis labels
     with hawk.group(over="row") as g:
         y = g.sum(x)
 
@@ -325,28 +325,28 @@ def test_a_sum_in_the_any_order_is_the_tree(bundle, lanes):
 
 
 @pytest.mark.parametrize("lanes", SIZES)
-def test_a_sum_in_the_lane_order_is_the_serial_loop_in_float64(bundle, lanes):
+def test_a_sum_in_the_sample_order_is_the_serial_loop_in_float64(bundle, lanes):
     x = RNG.normal(size=100) * 10.0 ** RNG.integers(-3, 4, size=100)
     y = np.zeros(100)
     _run(bundle, f"sum_sample_{lanes}", x=x, y=y)
     np.testing.assert_array_equal(
-        y, _expected(x, lanes, lambda g: _lane_sum(g, np.float64), np.float64)
+        y, _expected(x, lanes, lambda g: _sample_sum(g, np.float64), np.float64)
     )
 
 
 @pytest.mark.parametrize("lanes", SIZES)
-def test_a_sum_in_the_lane_order_is_the_serial_loop_in_float32(bundle32, lanes):
+def test_a_sum_in_the_sample_order_is_the_serial_loop_in_float32(bundle32, lanes):
     x = (RNG.normal(size=100) * 10.0 ** RNG.integers(-2, 3, size=100)).astype(
         np.float32
     )
     y = np.zeros(100, dtype=np.float32)
     _run(bundle32, f"sum_sample_{lanes}", x=x, y=y)
     np.testing.assert_array_equal(
-        y, _expected(x, lanes, lambda g: _lane_sum(g, np.float32), np.float32)
+        y, _expected(x, lanes, lambda g: _sample_sum(g, np.float32), np.float32)
     )
 
 
-def test_the_tree_and_the_lane_order_differ_where_the_terms_do_not_commute_in_rounding(
+def test_the_tree_and_the_sample_order_differ_where_the_terms_do_not_commute_in_rounding(
     bundle,
 ):
     """The two orders are two contracts: this input is chosen so that the serial and the tree sums round differently."""
@@ -438,11 +438,11 @@ def test_a_group_over_a_trailing_axis_sums_that_axis(bundle, n):
     )
 
 
-def test_a_group_over_a_leading_axis_sums_that_axis_in_lane_order(bundle):
+def test_a_group_over_a_leading_axis_sums_that_axis_in_sample_order(bundle):
     x = RNG.normal(size=(3, 5))
     y = np.zeros_like(x)
     _run(bundle, "over_rows", x=x, y=y)
-    column = np.array([_lane_sum(x[:, c], np.float64) for c in range(5)])
+    column = np.array([_sample_sum(x[:, c], np.float64) for c in range(5)])
     np.testing.assert_array_equal(y, np.broadcast_to(column, (3, 5)))
 
 
@@ -568,7 +568,7 @@ def test_a_sum_over_more_lanes_than_the_slots_folds_the_extra_lanes_into_the_slo
     assert "hawk_t + 128" in text
 
 
-def test_a_lane_order_sum_is_one_serial_loop_in_rank_order():
+def test_a_sample_order_sum_is_one_serial_loop_in_rank_order():
     text = _host_text(_sum_kernel(8, "sample"))
     assert re.search(r"hawk_acc = hawk_acc \+ hawk_work_\d+\[hawk_k\];", text)
     assert "hawk_m" not in text

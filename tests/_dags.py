@@ -18,10 +18,10 @@ IDX = _ir.TensorType((), "i32")
 Wire = _ir.Wire
 
 
-def _accumulate(name, value, lane, ttype):
-    """A keyed accumulate of ``value`` into ``name`` at ``lane``."""
+def _accumulate(name, value, sample, ttype):
+    """A keyed accumulate of ``value`` into ``name`` at ``sample``."""
     return _ir.make_node(
-        "Update", ttype, (value, lane), name=name, op="add", reduced=None
+        "Update", ttype, (value, sample), name=name, op="add", reduced=None
     )
 
 
@@ -54,7 +54,7 @@ def drag_dag(context, *, permuted: bool = False):
     rho = _ir.leaf(context, "uniform", "uniform", "rho", F64)
     table = _ir.leaf(context, "table_read", "lookup", "grav", V3)
     idx = _ir.const(context, 7, IDX)
-    lane = _ir.const(context, 3, IDX)
+    sample = _ir.const(context, 3, IDX)
 
     if not permuted:
         shared = _ir.make("mul", (pos, rho))
@@ -63,11 +63,11 @@ def drag_dag(context, *, permuted: bool = False):
         total = _ir.make("add", (body, shared))
         return (
             _ir.make_node("Assign", V3, (total,), name="acc"),
-            _accumulate("energy", _ir.make("dot", (shared, shared)), lane, F64),
+            _accumulate("energy", _ir.make("dot", (shared, shared)), sample, F64),
         )
 
     scatter_val = _ir.make("dot", (_ir.make("mul", (pos, rho)), _ir.make("mul", (pos, rho))))
-    scattered = _accumulate("energy", scatter_val, lane, F64)
+    scattered = _accumulate("energy", scatter_val, sample, F64)
     dup_shared = _ir.make("mul", (pos, rho))
     pulled = _ir.make_node("At", V3, (table, _ir.const(context, 7, IDX)))
     total = _ir.make("add", (_ir.make("add", (dup_shared, pulled)), _ir.make("mul", (pos, rho))))

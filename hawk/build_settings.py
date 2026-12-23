@@ -22,7 +22,7 @@ class Settings:
     """The per-build settings a build states to the lowering, none of them a machine number.
 
     ``form`` the ``emit_form``; ``linalg_form``, ``wide_form`` as the build option of that name;
-    ``launch_bounds`` ``(threads, blocks_per_sm)`` or ``None``; ``warps`` the warps of a block of the warp-per-lane kernel;
+    ``launch_bounds`` ``(threads, blocks_per_sm)`` or ``None``; ``warps`` the warps of a block of the warp-per-sample kernel;
     ``fold_rows`` the rows per warp forced in every cell-sum kernel (0: the library's own value); ``fast_entries`` whether a
     device unit builds its fast entry points; ``team_threads`` the threads of every team stage when forced (0: the stage's own
     size); ``auto_segmented_set`` whether a kernel with an automatic dispatch group is built with the units of its segmented
@@ -46,16 +46,16 @@ class Settings:
 #: per-element work, and a fold or result of any size builds).
 FORMS = ("auto", "static", "rolled")
 
-#: The forms a build may ask of per-lane linear algebra (``linalg_form``): ``auto`` picks by size
+#: The forms a build may ask of per-sample linear algebra (``linalg_form``): ``auto`` picks by size
 #: (one thread per matrix up to the target's ``linalg.max_dim``, a team above it), ``thread`` keeps
-#: every matrix in one lane (refused above that size, by name) and ``team`` runs every
+#: every matrix in one sample (refused above that size, by name) and ``team`` runs every
 #: factorisation as a team stage whatever its size.
 LINALG_FORMS = ("auto", "thread", "team")
 
-#: The forms a build may ask of a per-lane value wider than a thread's registers (``wide_form``):
+#: The forms a build may ask of a per-sample value wider than a thread's registers (``wide_form``):
 #: ``auto`` places each such value where the backend's facts keep it (the library), ``thread``
-#: keeps every value in the lane's own registers and local memory (the text before the pass),
-#: and ``team`` is a warp per lane (the library), for the kernels it has a rule for; the others build as ``auto``.
+#: keeps every value in the sample's own registers and local memory (the text before the pass),
+#: and ``team`` is a warp per sample (the library), for the kernels it has a rule for; the others build as ``auto``.
 WIDE_FORMS = ("auto", "thread", "team")
 
 #: How a dense contraction is run is chosen by the backend's facts per scalar type; no build setting states it.
@@ -100,8 +100,8 @@ def default_settings() -> Settings:
 class BuildSettings:
     """Every field left ``None`` is unset (the build's default, or the entry's own keyword).
 
-    ``emit_form`` how a product, dot, sum or norm is spelled (``auto``, ``static``, ``rolled``); ``linalg_form`` how per-lane linear
-    algebra is worked (``auto``, ``thread``, ``team``); ``wide_form`` where a per-lane value wider than a thread's registers
+    ``emit_form`` how a product, dot, sum or norm is spelled (``auto``, ``static``, ``rolled``); ``linalg_form`` how per-sample linear
+    algebra is worked (``auto``, ``thread``, ``team``); ``wide_form`` where a per-sample value wider than a thread's registers
     lives (``auto``, ``thread``, ``team``); ``contraction`` is refused by name (see :data:`CONTRACTION_REFUSAL`); ``launch_bounds``
     ``(threads, blocks_per_sm)`` for a device kernel; ``fold_rows`` the rows per warp forced in every cell-sum kernel;
     ``fast_entries`` (a bool) builds the device unit's fast entry points; ``auto_segmented_set`` (a bool) builds the units of the

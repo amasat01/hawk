@@ -1,15 +1,15 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-"""``Param[...]`` is ONE value shared by every lane, whatever type it wraps.
+"""``Param[...]`` is ONE value shared by every sample, whatever type it wraps.
 
-The bare type (``Scalar``, ``Vector[W]``, ``Matrix[R,C]``, ``Table[...]``) is per-lane; ``Param``
+The bare type (``Scalar``, ``Vector[W]``, ``Matrix[R,C]``, ``Table[...]``) is per-sample; ``Param``
 in front of it makes it a single value. ``Param[Vector[W]]``, ``Param[Matrix[R,C]]`` and
 ``Param[Table["row":R, "col":C]]`` are bound as an array of their own shape, held in a ``lookup``
 plane of their cells (row-major), and read from memory: ``p[j]`` is one cell, never a register copy
 of the whole value. Rows: every type on the host and the device, bit-identity with the four-cell
-``Table[Scalar]`` spelling that worked before, the notebook shape (a per-lane vector times one 2x2
-matrix), the derivatives (the gradient of a shared parameter is summed over the lanes), and the
+``Table[Scalar]`` spelling that worked before, the notebook shape (a per-sample vector times one 2x2
+matrix), the derivatives (the gradient of a shared parameter is summed over the samples), and the
 refusals.
 """
 
@@ -24,7 +24,7 @@ from hawk import HawkError, Matrix, Mutable, Param, Scalar, Table, Vector
 from hawk.diff import jvp, vjp
 from hawk.trace.kernel import Kernel
 
-LANES = 5
+SAMPLES = 5
 RNG = np.random.default_rng(7)
 A22 = np.array([[1.0, 2.0], [3.0, 4.0]])
 
@@ -34,7 +34,7 @@ A22 = np.array([[1.0, 2.0], [3.0, 4.0]])
 # --------------------------------------------------------------------------- #
 @hawk.kernel
 def rotate(x: Vector[2], A: Param[Matrix[2, 2]], y: Mutable[Vector[2]]):
-    """Notebook 23's shape: a per-lane vector times ONE matrix every lane shares."""
+    """Notebook 23's shape: a per-sample vector times ONE matrix every sample shares."""
     y = A @ x
 
 
@@ -93,7 +93,7 @@ def poly(x: Scalar, w: Param[Vector[2]], y: Mutable[Scalar]):
     y = w[0] * x + w[1] * x * x
 
 
-def _lanes(n=LANES, w=2):
+def _samples(n=SAMPLES, w=2):
     return RNG.random((w, n)) + 0.5
 
 
@@ -104,15 +104,15 @@ def _as_array(out):
 # --------------------------------------------------------------------------- #
 # Host.
 # --------------------------------------------------------------------------- #
-def test_a_shared_matrix_is_one_value_for_every_lane():
-    x = _lanes()
+def test_a_shared_matrix_is_one_value_for_every_sample():
+    x = _samples()
     got = _as_array(rotate(x, A22))
     np.testing.assert_allclose(got, A22 @ x, rtol=1e-14)
-    assert _as_array(rotate(A=A22, x=x)).shape == (2, LANES)
+    assert _as_array(rotate(A=A22, x=x)).shape == (2, SAMPLES)
 
 
 def test_a_shared_matrix_is_bit_identical_to_the_four_cell_table():
-    x = _lanes()
+    x = _samples()
     np.testing.assert_array_equal(_as_array(rotate(x, A22)),
                                   _as_array(rotate_cells(x, A22.ravel())))
     # entry by entry sums in a different order than the matrix product: close, not bit-equal
@@ -121,24 +121,24 @@ def test_a_shared_matrix_is_bit_identical_to_the_four_cell_table():
 
 @pytest.mark.parametrize("kernel", [dot_loop, dot_whole], ids=["cell_by_cell", "whole"])
 def test_a_shared_vector(kernel):
-    x, w = _lanes(w=6), RNG.random(6)
+    x, w = _samples(w=6), RNG.random(6)
     got = _as_array(kernel(x, w))
     np.testing.assert_array_equal(got, _as_array(dot_cells(x, w)) if kernel is dot_loop else got)
     np.testing.assert_allclose(got, w @ x, rtol=1e-14)
 
 
 def test_a_shared_named_axis_table():
-    s, T = RNG.random(LANES), RNG.random((3, 4))
+    s, T = RNG.random(SAMPLES), RNG.random((3, 4))
     np.testing.assert_allclose(_as_array(grid_table(s, T)), T[1, 2] * s + T[2, 3], rtol=1e-15)
 
 
 def test_a_512_wide_shared_vector_is_read_cell_by_cell():
-    x, bf, w = RNG.random(LANES), RNG.random(512), RNG.random((24, 512))
+    x, bf, w = RNG.random(SAMPLES), RNG.random(512), RNG.random((24, 512))
     np.testing.assert_allclose(_as_array(wide_matvec(x, bf, w)), (w[3] @ bf) * x, rtol=1e-12)
 
 
 def test_a_call_with_the_wrong_shape_is_refused_by_name():
-    x = _lanes()
+    x = _samples()
     with pytest.raises(HawkError, match=r"'A' is a shared parameter of shape \(2, 2\)"):
         rotate(x, np.ones(4))
     with pytest.raises(HawkError, match=r"'A' is a shared parameter of shape \(2, 2\)"):
@@ -162,8 +162,8 @@ def test_the_host_runtime_binds_a_shared_value_by_its_shape(tmp_path):
 
     bundle = hawk.build([rotate], tmp_path, targets=("host",), options={"host.profile": "native"})
     loaded = hawk.load(bundle.directory, rotate.name, sidecar_of(bundle, rotate.name))
-    x = np.ascontiguousarray(_lanes())
-    y = np.zeros((2, LANES))
+    x = np.ascontiguousarray(_samples())
+    y = np.zeros((2, SAMPLES))
     hawk.run(loaded, x=x, A=A22, y=y)
     np.testing.assert_allclose(y, A22 @ x, rtol=1e-14)
     with pytest.raises(HawkError, match=r"'A' is a shared parameter of shape \(2, 2\)"):
@@ -200,10 +200,10 @@ def test_a_static_index_outside_the_value_is_refused_by_name():
 
 
 # --------------------------------------------------------------------------- #
-# Derivatives: the gradient of a shared parameter is summed over the lanes.
+# Derivatives: the gradient of a shared parameter is summed over the samples.
 # --------------------------------------------------------------------------- #
-def test_the_gradient_of_a_shared_vector_is_summed_over_the_lanes():
-    x, w, cot = np.linspace(0.5, 2.0, LANES), np.array([1.5, -0.7]), np.linspace(1.0, 2.0, LANES)
+def test_the_gradient_of_a_shared_vector_is_summed_over_the_samples():
+    x, w, cot = np.linspace(0.5, 2.0, SAMPLES), np.array([1.5, -0.7]), np.linspace(1.0, 2.0, SAMPLES)
     got = Kernel("poly_vjp", vjp(poly))(x=x, w=w, bar_y=cot)
     h = 1e-6
 
@@ -216,9 +216,9 @@ def test_the_gradient_of_a_shared_vector_is_summed_over_the_lanes():
                                rtol=1e-14)
 
 
-def test_the_forward_derivative_reads_one_tangent_for_all_lanes():
-    x, w, dw = np.linspace(0.5, 2.0, LANES), np.array([1.5, -0.7]), np.array([0.3, 1.1])
-    got = Kernel("poly_jvp", jvp(poly))(x=x, w=w, dot_w=dw, dot_x=np.zeros(LANES))
+def test_the_forward_derivative_reads_one_tangent_for_all_samples():
+    x, w, dw = np.linspace(0.5, 2.0, SAMPLES), np.array([1.5, -0.7]), np.array([0.3, 1.1])
+    got = Kernel("poly_jvp", jvp(poly))(x=x, w=w, dot_w=dw, dot_x=np.zeros(SAMPLES))
     np.testing.assert_allclose(np.asarray(got), dw[0] * x + dw[1] * x * x, rtol=1e-14)
 
 
@@ -237,7 +237,7 @@ def _read(array):
 def test_every_shared_type_on_the_device():
     cp = pytest.importorskip("cupy")
 
-    x = _lanes()
+    x = _samples()
     plan = hawk.deploy(rotate)
     got = plan(cp.asarray(np.ascontiguousarray(x)), cp.asarray(A22))
     np.testing.assert_allclose(_read(got), A22 @ x, rtol=1e-14)
@@ -245,25 +245,25 @@ def test_every_shared_type_on_the_device():
     cells = hawk.deploy(rotate_cells)(cp.asarray(np.ascontiguousarray(x)), cp.asarray(A22.ravel()))
     np.testing.assert_array_equal(_read(got), _read(cells))
 
-    x6, w = _lanes(w=6), RNG.random(6)
+    x6, w = _samples(w=6), RNG.random(6)
     got = hawk.deploy(dot_loop)(cp.asarray(np.ascontiguousarray(x6)), cp.asarray(w))
     np.testing.assert_allclose(_read(got), w @ x6, rtol=1e-13)
     got = hawk.deploy(dot_whole)(cp.asarray(np.ascontiguousarray(x6)), cp.asarray(w))
     np.testing.assert_allclose(_read(got), w @ x6, rtol=1e-13)
 
-    s, T = RNG.random(LANES), RNG.random((3, 4))
+    s, T = RNG.random(SAMPLES), RNG.random((3, 4))
     got = hawk.deploy(grid_table)(cp.asarray(s), cp.asarray(T))
     np.testing.assert_allclose(_read(got), T[1, 2] * s + T[2, 3], rtol=1e-14)
 
-    xs, bf, wm = RNG.random(LANES), RNG.random(512), RNG.random((24, 512))
+    xs, bf, wm = RNG.random(SAMPLES), RNG.random(512), RNG.random((24, 512))
     got = hawk.deploy(wide_matvec)(cp.asarray(xs), cp.asarray(bf), cp.asarray(wm))
     np.testing.assert_allclose(_read(got), (wm[3] @ bf) * xs, rtol=1e-12)
 
 
 @pytest.mark.gpu
-def test_the_shared_gradient_sums_over_the_lanes_on_the_device():
+def test_the_shared_gradient_sums_over_the_samples_on_the_device():
     cp = pytest.importorskip("cupy")
-    x, w, cot = np.linspace(0.5, 2.0, LANES), np.array([1.5, -0.7]), np.linspace(1.0, 2.0, LANES)
+    x, w, cot = np.linspace(0.5, 2.0, SAMPLES), np.array([1.5, -0.7]), np.linspace(1.0, 2.0, SAMPLES)
     d = Kernel("poly_vjp_dev", vjp(poly))
     got = hawk.deploy(d)(x=cp.asarray(x), w=cp.asarray(w), bar_y=cp.asarray(cot))
     np.testing.assert_allclose(_read(got["bar_w"]), [np.sum(cot * x), np.sum(cot * x * x)],
@@ -274,11 +274,11 @@ def test_the_shared_gradient_sums_over_the_lanes_on_the_device():
 # In a graph.
 # --------------------------------------------------------------------------- #
 def test_a_shared_matrix_and_a_shared_vector_pass_through_a_built_graph(place):
-    """Two launches of one graph, each over a value its lanes share, in the host's and the card's memory. Oracle: NumPy's products,
+    """Two launches of one graph, each over a value its samples share, in the host's and the card's memory. Oracle: NumPy's products,
     within the rounding of a k-term dot product."""
     weights = RNG.random(6)
-    x2, x6 = _lanes(w=2), _lanes(w=6)
-    y2, y6 = place.zeros((2, LANES)), place.zeros(LANES)
+    x2, x6 = _samples(w=2), _samples(w=6)
+    y2, y6 = place.zeros((2, SAMPLES)), place.zeros(SAMPLES)
     graph = hawk.Graph()
     graph.add(hawk.deploy(rotate).bind(x=place.array(x2), A=place.array(A22), y=y2))
     graph.add(hawk.deploy(dot_whole).bind(x=place.array(x6), w=place.array(weights), y=y6))

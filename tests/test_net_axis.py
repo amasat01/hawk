@@ -189,7 +189,7 @@ def _device_grad_text(loss):
 
 
 def _commits_to(text, plane):
-    """The lines of ``text`` that commit into ``plane``: (per-lane atomic adds, run commits)."""
+    """The lines of ``text`` that commit into ``plane``: (per-sample atomic adds, run commits)."""
     lines = [line for line in text.splitlines() if f"({plane}(" in line]
     return ([line for line in lines if "accum_add_at(" in line],
             [line for line in lines if "accum::run::addAt<32>(" in line])
@@ -199,23 +199,23 @@ def _commits_to(text, plane):
 def test_a_net_spanning_whole_warps_commits_its_gradient_once_per_warp_run(contract):
     """The gradient of a per-net loss at 64 samples per net adds into ``bar_W[net, p]``: the net and the
     unit are the same for the 32 lanes of a warp, so the device text sums the warp's terms and commits
-    once, at the element, not once per lane (the promise of the module docstring)."""
-    lanes, runs = _commits_to(_device_grad_text(N.net_loss_for(64, contract)), "aout_bar_W")
-    assert not lanes
+    once, at the element, not once per sample (the promise of the module docstring)."""
+    samples, runs = _commits_to(_device_grad_text(N.net_loss_for(64, contract)), "aout_bar_W")
+    assert not samples
     assert len(runs) == 3        # one commit per partial derivative of a unit (a, b, c)
 
 
-def test_an_add_whose_second_index_moves_with_the_sample_keeps_the_per_lane_commit():
+def test_an_add_whose_second_index_moves_with_the_sample_keeps_the_per_sample_commit():
     """A run needs every index to be the same across the warp: an index that is the lane's own sample
-    is not, so each lane commits its own element."""
+    is not, so each sample commits its own element."""
 
     @hawk.kernel
-    def moving(lane: hawk.Grid["net", "sample":64], W: hawk.Table["net", "p":P], x: hawk.Scalar, y: hawk.Scalar) -> hawk.Scalar:
-        r = W.at(net=lane.net, p=lane.sample) * x - y
+    def moving(grid: hawk.Grid["net", "sample":64], W: hawk.Table["net", "p":P], x: hawk.Scalar, y: hawk.Scalar) -> hawk.Scalar:
+        r = W.at(net=grid.net, p=grid.sample) * x - y
         return hawk.sum(r * r, over="sample")
 
-    lanes, runs = _commits_to(_device_grad_text(Kernel("moving", moving.sinks, moving.arrays)), "aout_bar_W")
-    assert lanes and not runs
+    samples, runs = _commits_to(_device_grad_text(Kernel("moving", moving.sinks, moving.arrays)), "aout_bar_W")
+    assert samples and not runs
 
 
 def _loss(bundles, target, w, x, y, mask, contract):

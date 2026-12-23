@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-from _block_kernels import gram_kernel  # noqa: F401  (the same lane layout: key-major rows)
+from _block_kernels import gram_kernel  # noqa: F401  (the same sample layout: key-major rows)
 from test_team_linalg import KEYS, ROWS, _build_sum, _run_sum
 
 import hawk
@@ -32,12 +32,12 @@ def test_a_keyed_sum_of_an_outer_product_above_the_limit_is_the_numpy_value(cach
     assert p * q > TEAM_MAX_DIM
 
     @kernel
-    def outer_sum(lane: Grid["key", "row":ROWS], a: Vector[p], b: Vector[q]) -> Matrix[p, q]:
+    def outer_sum(sample: Grid["key", "row":ROWS], a: Vector[p], b: Vector[q]) -> Matrix[p, q]:
         return hawk.sum(m.outer(a, b), over="row")
 
     rng = np.random.default_rng(65)
-    lanes = KEYS * ROWS
-    a, b = rng.standard_normal((lanes, p)), rng.standard_normal((lanes, q))
+    samples = KEYS * ROWS
+    a, b = rng.standard_normal((samples, p)), rng.standard_normal((samples, q))
     bundle = _build_sum(outer_sum, cache / "outer", "host")
     out = {"out": np.zeros((p, q, KEYS))}
     got = _run_sum(bundle, outer_sum, {"a": np.ascontiguousarray(a.T), "b": np.ascontiguousarray(b.T)}, out, "host")["out"]
@@ -50,12 +50,12 @@ def test_an_ordered_vector_payload_above_the_limit_is_the_left_to_right_sum(cach
     n = 4100
 
     @kernel
-    def ordered_sum(lane: Grid["key", "row":ROWS], j: Vector[n], r: hawk.Scalar) -> Vector[n]:
+    def ordered_sum(sample: Grid["key", "row":ROWS], j: Vector[n], r: hawk.Scalar) -> Vector[n]:
         return hawk.sum(j * r, over="row", contract="ordered")
 
     rng = np.random.default_rng(4100)
-    lanes = KEYS * ROWS
-    j, r = rng.standard_normal((lanes, n)), rng.standard_normal(lanes)
+    samples = KEYS * ROWS
+    j, r = rng.standard_normal((samples, n)), rng.standard_normal(samples)
     bundle = _build_sum(ordered_sum, cache / "ordered", "host")
     out = {"out": np.zeros((n, KEYS))}
     got = _run_sum(bundle, ordered_sum, {"j": np.ascontiguousarray(j.T), "r": r}, out, "host")["out"]
@@ -68,7 +68,7 @@ def test_an_ordered_vector_payload_above_the_limit_is_the_left_to_right_sum(cach
 
 def _vector_sum(n, contract):
     @kernel
-    def vec_sum(lane: Grid["key", "row":ROWS], j: Vector[n], r: hawk.Scalar) -> Vector[n]:
+    def vec_sum(sample: Grid["key", "row":ROWS], j: Vector[n], r: hawk.Scalar) -> Vector[n]:
         return hawk.sum(j * r, over="row", contract=contract)
 
     return vec_sum
@@ -79,8 +79,8 @@ def _vector_sum(n, contract):
 def test_the_boundary_of_the_limit_is_the_numpy_value_under_both_contracts(cache, n, contract):
     k = _vector_sum(n, contract)
     rng = np.random.default_rng(n)
-    lanes = KEYS * ROWS
-    j, r = rng.standard_normal((lanes, n)), rng.standard_normal(lanes)
+    samples = KEYS * ROWS
+    j, r = rng.standard_normal((samples, n)), rng.standard_normal(samples)
     bundle = _build_sum(k, cache / f"b{n}{contract}", "host")
     out = {"out": np.zeros((n, KEYS))}
     got = _run_sum(bundle, k, {"j": np.ascontiguousarray(j.T), "r": r}, out, "host")["out"]

@@ -21,13 +21,13 @@ SIZES = (0, 1, 255, 256, 257, 100_000)
 
 
 def plane_of(n, dtype, rows=None):
-    """A plane of ``n`` lanes of random values (``(rows, n)`` for a vector value)."""
+    """A plane of ``n`` samples of random values (``(rows, n)`` for a vector value)."""
     shape = (n,) if rows is None else (rows, n)
     return (RNG.integers(0, 100, size=shape)).astype(dtype)
 
 
 def permutation(n):
-    """A random permutation of ``n`` lanes as an int32 plane."""
+    """A random permutation of ``n`` samples as an int32 plane."""
     return RNG.permutation(n).astype(np.int32)
 
 
@@ -215,7 +215,7 @@ def test_an_order_that_is_not_an_index_plane_is_refused_by_name():
         hawk.reorder([np.zeros(4)], np.arange(4, dtype=np.float64))
 
 
-def test_planes_of_differing_lane_extents_are_refused_by_name():
+def test_planes_of_differing_sample_extents_are_refused_by_name():
     with pytest.raises(HawkError, match="plane 1 has 5 lanes, order has 4"):
         hawk.reorder([np.zeros(4), np.zeros(5)], np.arange(4, dtype=np.int32))
 

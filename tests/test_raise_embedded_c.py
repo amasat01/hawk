@@ -6,7 +6,7 @@
 The kernels are the numerics library's pilot kernels (J2 gravity, spherical harmonics to degree four, and the harmonics
 whose degree and order are read from a header and whose loops leave early), kept beside these tests in
 ``raise/pilot``. Each row exports the kernel (or the derivative hawk makes of it) to the C target,
-builds the text under ``-std=c11 -Wall -Wextra -Werror -pedantic`` and runs it lane by lane. The reference is hawk's own
+builds the text under ``-std=c11 -Wall -Wextra -Werror -pedantic`` and runs it sample by sample. The reference is hawk's own
 run of the same kernel, which evaluates the same expression tree under its own build, so the two differ by the rounding
 of the library math alone; the J2 primal also meets the closed form in NumPy.
 """

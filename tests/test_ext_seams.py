@@ -11,7 +11,7 @@ a hand-patched, anchored-regex approach to generated C++ would have been.
 * **The compensated-accum kind.** Same kernel, same declarations; the seam
   decides how the scatter COMMITS. The default (``plain``) is the exemplar's
   read-modify-write, and on a summation with catastrophic cancellation
-  (``1e16, 1, 1, …, 1, -1e16`` all into one lane) it returns 0 — every ``1``
+  (``1e16, 1, 1, …, 1, -1e16`` all into one sample) it returns 0 — every ``1``
   absorbed. ``compensated`` carries the lost bits into the companion plane the
   declaration names, so ``acc + acc_c`` is exact.
 * **The mask-free guard kind.** Same kernel again; the seam decides whether
@@ -21,7 +21,7 @@ a hand-patched, anchored-regex approach to generated C++ would have been.
   sample (``Guard(mask=None)``).
 
 The host arm is run under ONE tile (asserted), because both fixtures write a
-shared lane / read a shared mask and a tiled run would be measuring eagle's
+shared sample / read a shared mask and a tiled run would be measuring eagle's
 schedule rather than the seam.
 
 This test previously failed via four plants, one per observation:
@@ -64,14 +64,14 @@ N = 16
 
 
 def _run_host(bundle, kernel, **kw):
-    """``kernel`` of ``bundle`` run once over ``kw`` in ONE serial call over the whole range: its fixtures share a lane
+    """``kernel`` of ``bundle`` run once over ``kw`` in ONE serial call over the whole range: its fixtures share a sample
     / a mask, so a tiled run would observe the library's schedule, not the seam."""
     return hawk.plan(hawk.load(bundle.directory, kernel), hawk.HostSerial)(**kw)
 
 
 @pytest.mark.parametrize("structure", [hawk.HostSerial, hawk.HostTeam], ids=["serial", "team"])
 def test_the_seam_fixtures_size_runs_in_one_tile(cache_dir, structure):
-    """The rows that share a lane or a mask are only meaningful in one tile: a launch of ``N`` samples reports one."""
+    """The rows that share a sample or a mask are only meaningful in one tile: a launch of ``N`` samples reports one."""
     kernel = hawk.deploy(D.diagnostic, cache_dir=cache_dir).kernel
     planes = {"x": np.arange(N, dtype=float), "terminated": np.zeros(N, dtype=bool), "y": np.zeros(N)}
     assert hawk.plan(kernel, structure).bind(**planes).launch() == 1
@@ -114,10 +114,10 @@ def test_sink_contract_produces_a_different_artifact_from_the_default(built):
 
 
 def test_sink_contract_the_default_answer_is_wrong_for_the_compensated_kind(built):
-    x, lane = _cancelling()
+    x, sample = _cancelling()
     exact = float(N - 2)
 
-    result = _run_host(built["scatter_c_plain"], "scatter_c", x=x, lane=lane)
+    result = _run_host(built["scatter_c_plain"], "scatter_c", x=x, sample=sample)
     acc, acc_c = np.asarray(result["acc"]), np.asarray(result["acc_c"])
     assert acc[0] == 0.0 and acc_c[0] == 0.0, (
         "the DEFAULT commit must lose the small terms for this kind -- if it did "
@@ -125,7 +125,7 @@ def test_sink_contract_the_default_answer_is_wrong_for_the_compensated_kind(buil
     )
     assert acc[0] != exact
 
-    result = _run_host(built["scatter_c_comp"], "scatter_c", x=x, lane=lane)
+    result = _run_host(built["scatter_c_comp"], "scatter_c", x=x, sample=sample)
     acc, acc_c = np.asarray(result["acc"]), np.asarray(result["acc_c"])
     assert acc[0] + acc_c[0] == exact, (
         f"the compensated commit must recover the exact sum {exact}; got "
@@ -152,19 +152,19 @@ def test_sink_contract_names_a_slot_it_does_not_build():
 @pytest.mark.gpu
 def test_sink_contract_a_multi_writer_scatter_commits_every_term_on_the_device(built):
     """A plain ``+=`` on an ``aether::View`` loses updates under concurrency.
-    65536 samples scatter ``1.0`` onto 8 lanes, so every
-    lane's exact total is 8192 and a lost update shows as an integer short."""
+    65536 samples scatter ``1.0`` onto 8 cells, so every
+    cell's exact total is 8192 and a lost update shows as an integer short."""
     import cupy as cp
 
-    n, lanes = 1 << 16, 8
+    n, cells = 1 << 16, 8
     x = np.ones(n)
-    lane = (np.arange(n) % lanes).astype(np.int32)
+    target = (np.arange(n) % cells).astype(np.int32)
     bundle = built["scatter"]
-    got = hawk.plan(hawk.load(bundle.directory, "scatter"), hawk.DeviceKernel)(x=cp.asarray(x), lane=cp.asarray(lane))
+    got = hawk.plan(hawk.load(bundle.directory, "scatter"), hawk.DeviceKernel)(x=cp.asarray(x), sample=cp.asarray(target))
     hawk.synchronize()
     acc = got[0] if isinstance(got, tuple) else got
     acc = np.asarray(acc.get() if hasattr(acc, "get") else acc)
-    np.testing.assert_array_equal(acc[:lanes], np.full(lanes, float(n // lanes)))
+    np.testing.assert_array_equal(acc[:cells], np.full(cells, float(n // cells)))
 
 
 @pytest.mark.gpu
@@ -175,26 +175,26 @@ def test_sink_contract_a_multi_writer_scatter_commits_every_term_on_the_device_c
     Neumaier correction, a plain store) — the exact race
     ``hawk_abi::accum_add`` closes for ``plain``/``atomic``. Same shape as
     the row above: 65536 samples
-    scatter ``1.0`` onto 8 lanes through the COMPENSATED kind (``scatter_c``,
-    ``acc``/``acc_c``), so a lane that lost no updates recovers ``acc + acc_c
+    scatter ``1.0`` onto 8 cells through the COMPENSATED kind (``scatter_c``,
+    ``acc``/``acc_c``), so a cell that lost no updates recovers ``acc + acc_c
     == 8192`` exactly -- a lost update under concurrency shows as an integer
     short, same as the plain row, and a target-atomic Knuth two-sum never
     loses a term at this magnitude (every term is ``1.0``, no cancellation)."""
     import cupy as cp
 
-    n, lanes = 1 << 16, 8
+    n, cells = 1 << 16, 8
     x = np.ones(n)
-    lane = (np.arange(n) % lanes).astype(np.int32)
+    target = (np.arange(n) % cells).astype(np.int32)
     bundle = built["scatter_c_comp"]
-    result = hawk.plan(hawk.load(bundle.directory, "scatter_c"), hawk.DeviceKernel)(x=cp.asarray(x), lane=cp.asarray(lane))
+    result = hawk.plan(hawk.load(bundle.directory, "scatter_c"), hawk.DeviceKernel)(x=cp.asarray(x), sample=cp.asarray(target))
     hawk.synchronize()
     acc, acc_c = result["acc"], result["acc_c"]
     acc = np.asarray(acc.get() if hasattr(acc, "get") else acc)
     acc_c = np.asarray(acc_c.get() if hasattr(acc_c, "get") else acc_c)
-    total = acc[:lanes] + acc_c[:lanes]
-    np.testing.assert_array_equal(total, np.full(lanes, float(n // lanes)), (
+    total = acc[:cells] + acc_c[:cells]
+    np.testing.assert_array_equal(total, np.full(cells, float(n // cells)), (
         "a lost update under concurrency shows as an integer short of 8192 "
-        f"per lane; got acc={acc[:lanes]} acc_c={acc_c[:lanes]} total={total}"))
+        f"per cell; got acc={acc[:cells]} acc_c={acc_c[:cells]} total={total}"))
 
 
 # --------------------------------------------------------------------------- #

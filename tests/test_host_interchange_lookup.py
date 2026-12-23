@@ -3,13 +3,13 @@
 
 """A kernel that only reads lookup planes runs its loops interchanged on the host, its wide carries in place.
 
-A table read is a ``cross_sample_read`` of the walk, but a lookup plane is read-only and the same for every lane, so a tile of
-lanes may run a loop trip by trip beside it (:func:`raptor.wings.cpu.vectorise.lane_form_access`); the access class itself is
+A table read is a ``cross_sample_read`` of the walk, but a lookup plane is read-only and the same for every sample, so a tile of
+samples may run a loop trip by trip beside it (:func:`raptor.wings.cpu.vectorise.lane_form_access`); the access class itself is
 unchanged, which is what a rank partition reads. What is pinned:
 
 * **The predicate.** The wide-value corpus kernels that read a table interchange, with the reason string
   (:func:`aether.wings.cpu.host_vector.vectorise_blocker`) saying why a kernel that does not does not; a loop that folds a long vector
-  stays its lane's own (the fold is the vector work already).
+  stays its sample's own (the fold is the vector work already).
 * **The wide carry stays in its plane.** Between the tile loop's head and its tail the text holds no ``Item`` of more than
   the placement threshold: a carry is a row of the tile, written element by element, never loaded and stored whole per trip.
 * **No bit moves.** The same TU built both ways (``HAWK_HOST_INTERCHANGE=0`` is the per-sample loop) returns the same bits, and
@@ -54,7 +54,7 @@ def test_a_kernel_that_only_reads_a_table_interchanges(name):
     assert INTERCHANGE_MARK in _host_text(kernel)
 
 
-def test_a_loop_that_folds_a_long_vector_stays_its_lanes_own():
+def test_a_loop_that_folds_a_long_vector_stays_its_samples_own():
     assert _ir.access_class(W.matvec_in.walk) == "cross_sample_read"
     assert INTERCHANGE_MARK not in _host_text(W.matvec_in)
 
@@ -62,7 +62,7 @@ def test_a_loop_that_folds_a_long_vector_stays_its_lanes_own():
 @pytest.mark.parametrize("name", ["fill_mask", "matvec_computed", "wide51", "masked_sum"])
 def test_both_loop_shapes_return_the_same_bits_and_numpy_s(name, tmp_path, cache_dir):
     entry = W.CORPUS[name]
-    n = W.LANES_HOST
+    n = W.SAMPLES_HOST
     planes = entry.planes(np.random.default_rng(3), np.float64, n, True)
     out = entry.shape(n)
     got = []

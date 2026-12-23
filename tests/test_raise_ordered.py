@@ -6,7 +6,7 @@
 ``hawk.raise_kernel`` raises each kernel from its C++ text to the digest of its authored twin, and ``hawk.write_kernel``
 writes the twin as C++ that raises back to that digest. The values of a scatter are checked against a left fold in sample
 order written here in NumPy: it adds one value at a time from the first, which is the ordered contract, where ``np.sum`` and
-``math.fsum`` add in another order or exactly and are not its reference. An ordered scatter folds its lane chunks in order,
+``math.fsum`` add in another order or exactly and are not its reference. An ordered scatter folds its sample chunks in order,
 so its reference is a left fold only while the launch has one chunk per cell. A sum of every sample stored to a cell states
 the same contract, and the host text does not add in sample order, so it is refused by name when built.
 """
@@ -28,7 +28,7 @@ BUILD = {
     "include": [str(SOURCES)],
 }
 N = 64
-#: The plane holds as many cells as there are samples, bar a few: the ordered scatter adds in as many lane chunks as
+#: The plane holds as many cells as there are samples, bar a few: the ordered scatter adds in as many sample chunks as
 #: the samples per cell allow, which is one chunk here, so each cell's values are one left fold in sample order.
 BINS = 40
 KEYS_USED = 5

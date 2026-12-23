@@ -59,19 +59,19 @@ def test_a_table_of_stated_axes_is_read_row_major_like_the_host_build(tmp_path, 
 
 
 @hawk.kernel
-def scatter(x: Scalar, lane: Index, acc: Mutable[Scalar]):
-    hawk.scatter(acc, contract="plain")[lane] += x
+def scatter(x: Scalar, sample: Index, acc: Mutable[Scalar]):
+    hawk.scatter(acc, contract="plain")[sample] += x
 
 
 def test_a_scattered_accumulate_adds_in_sample_order_into_a_plane_of_run_time_length(tmp_path, cache_dir):
     rng = np.random.default_rng(23)
-    x, lane = rng.normal(size=N), rng.integers(-1, 6, size=N).astype(np.int32)
+    x, sample = rng.normal(size=N), rng.integers(-1, 6, size=N).astype(np.int32)
     art = export(scatter, tmp_path / "c", cache_dir=cache_dir)
     cells = np.zeros(4)
-    status, held = E.run_c(art, tmp_path, N, psc_x=x, psc_lane=lane, wout_acc=cells)
+    status, held = E.run_c(art, tmp_path, N, psc_x=x, psc_sample=sample, wout_acc=cells)
     assert status == 0
     reference = np.zeros(4)
-    for term, key in zip(x, lane, strict=True):
+    for term, key in zip(x, sample, strict=True):
         if 0 <= key < 4:  # a scattered write outside the plane is dropped
             reference[key] += term
     assert np.array_equal(cells, reference)
@@ -79,22 +79,22 @@ def test_a_scattered_accumulate_adds_in_sample_order_into_a_plane_of_run_time_le
     # re-associating m terms, m * eps * sum |x|
     hawk.build([scatter], tmp_path / "h", targets=("host",), options={"host.profile": "native"}, cache_dir=cache_dir)
     host = np.zeros(4)
-    O.run(tmp_path / "h", "scatter", N, x=x, lane=lane, acc=host)
+    O.run(tmp_path / "h", "scatter", N, x=x, sample=sample, acc=host)
     magnitude = np.zeros(4)
-    for term, key in zip(np.abs(x), lane, strict=True):
+    for term, key in zip(np.abs(x), sample, strict=True):
         if 0 <= key < 4:
             magnitude[key] += term
     assert np.all(np.abs(cells - host) <= N * np.finfo(np.float64).eps * magnitude)
 
 
 @hawk.kernel
-def lowest(x: Scalar, lane: Index, acc: Mutable[Scalar]):
-    hawk.scatter(acc)[lane].min(x)
+def lowest(x: Scalar, sample: Index, acc: Mutable[Scalar]):
+    hawk.scatter(acc)[sample].min(x)
 
 
 @hawk.kernel
-def highest(x: Scalar, lane: Index, acc: Mutable[Scalar]):
-    hawk.scatter(acc)[lane].max(x)
+def highest(x: Scalar, sample: Index, acc: Mutable[Scalar]):
+    hawk.scatter(acc)[sample].max(x)
 
 
 @hawk.kernel
@@ -105,20 +105,20 @@ def raised(bits: Int32, word: Index, mask: Mutable[Int32]):
 def _folded(kernel, name, ufunc, tmp_path, cache_dir):
     """The C unit's plane and the host build's, both started from one plane, with a NaN among the terms and keys outside."""
     rng = np.random.default_rng(24)
-    x, lane = rng.normal(size=N), rng.integers(-2, N + 3, size=N).astype(np.int32)
+    x, sample = rng.normal(size=N), rng.integers(-2, N + 3, size=N).astype(np.int32)
     x[3] = np.nan
     start = rng.normal(size=N)
     art = export(kernel, tmp_path / "c", cache_dir=cache_dir)
     cells = start.copy()
-    status, _ = E.run_c(art, tmp_path, N, psc_x=x, psc_lane=lane, wout_acc=cells)
+    status, _ = E.run_c(art, tmp_path, N, psc_x=x, psc_sample=sample, wout_acc=cells)
     hawk.build([kernel], tmp_path / "h", targets=("host",), options={"host.profile": "native"}, cache_dir=cache_dir)
     host = start.copy()
-    O.run(tmp_path / "h", name, N, x=x, lane=lane, acc=host)
+    O.run(tmp_path / "h", name, N, x=x, sample=sample, acc=host)
     reference = start.copy()
-    inside = (lane >= 0) & (lane < N)
+    inside = (sample >= 0) & (sample < N)
     # The row feeds a NaN on purpose; NumPy may flag it as an invalid operation while it computes the reference.
     with np.errstate(invalid="ignore"):
-        ufunc.at(reference, lane[inside], x[inside])
+        ufunc.at(reference, sample[inside], x[inside])
     return status, cells, host, reference
 
 

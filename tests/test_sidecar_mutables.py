@@ -45,7 +45,7 @@ _MIRRORS = {
     "gather": {"y": "ScalarHandle", "where": "ScalarHandle", "table": "ScalarHandle"},
     "mat_apply": {"y": "GRefMirror", "v": "GRefMirror", "m": "GRefMirror"},
     "two_outputs": {"s": "ScalarHandle", "y": "GRefMirror", "x": "GRefMirror"},
-    "scatter": {"acc": "ScalarHandle", "lane": "ScalarHandle", "x": "ScalarHandle"},
+    "scatter": {"acc": "ScalarHandle", "sample": "ScalarHandle", "x": "ScalarHandle"},
     "speed": {"y": "ScalarHandle", "v": "GRefMirror"},
     "spin": {"out": "GRefMirror", "earth__orientation__q": "GRefMirror", "v": "GRefMirror",
              "earth__orientation__w": "ScalarHandle"},

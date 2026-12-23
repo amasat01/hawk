@@ -44,7 +44,7 @@ def test_scattered_add_update_is_cross_sample_write():
 
 
 def test_own_column_add_update_is_not_cross_sample():
-    """ classifies on the FORM: an accum whose target lane is ``i`` is not
+    """ classifies on the FORM: an accum whose target sample is ``i`` is not
     a scatter."""
     walk = _ir.canonical((_ir.update("e", _ir.make("norm", (_X,))),))
     assert _ir.access_class(walk) == "sample_local"

@@ -24,14 +24,14 @@ from hawk.targets import TARGETS
 
 def _sum(extent, contract="compensated"):
     @kernel
-    def ksum(lane: Grid["key", "sample":extent], x: Scalar) -> Scalar:
+    def ksum(grid: Grid["key", "sample":extent], x: Scalar) -> Scalar:
         return hawk.sum(x, over="sample", contract=contract)
     return Kernel(f"ksum{extent}", ksum.sinks, ksum.arrays)
 
 
 def _scatter():
     @kernel
-    def kscat(lane: Grid["key", "sample":4096], k: hawk.Index, v: Scalar, acc: hawk.Mutable[Scalar]):
+    def kscat(grid: Grid["key", "sample":4096], k: hawk.Index, v: Scalar, acc: hawk.Mutable[Scalar]):
         hawk.scatter(acc)[k] += v
     kern = Kernel("kscat", kscat.sinks, kscat.arrays)
     return kern.sinks, kern.walk, TARGETS["cuda"]

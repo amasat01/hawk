@@ -60,7 +60,7 @@ def breakInAnInnerLoop(x: Scalar, count: Scalar, y: Mutable[Scalar]):
 
 
 def at_top(x, count):
-    """NumPy loop, one lane at a time: the turns whose index is below `count` run."""
+    """NumPy loop, one sample at a time: the turns whose index is below `count` run."""
     total, term, scale = np.zeros_like(x), np.ones_like(x), np.zeros_like(x)
     for n in range(CAP):
         run = n < count
@@ -71,7 +71,7 @@ def at_top(x, count):
 
 
 def in_the_middle(x, limit):
-    """NumPy loop: a lane that passes `limit` stops adding to `late` from that turn on."""
+    """NumPy loop: a sample that passes `limit` stops adding to `late` from that turn on."""
     total, term, late = np.zeros_like(x), np.ones_like(x), np.zeros_like(x)
     going, scale = np.ones(x.shape, bool), np.zeros_like(x)
     for n in range(CAP):

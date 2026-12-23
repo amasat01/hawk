@@ -116,7 +116,7 @@ BINS = 5
 def keyed_add(
     cell: Index, x: Scalar, acc: Mutable[Scalar, "bin":BINS], total: Mutable[Scalar]
 ):  # noqa: F821 axis labels
-    """Each lane adds the square of its value into the cell it names, beside a per-lane output."""
+    """Each lane adds the square of its value into the cell it names, beside a per-sample output."""
     with hawk.group(lanes=8) as g:
         hawk.scatter(acc, contract="plain")[cell] += x * x
         total = x * x * m.floating(g.size)

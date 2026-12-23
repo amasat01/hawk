@@ -18,7 +18,7 @@ from typing import Any, Iterator
 
 from .. import _ir
 from ..errors import HawkError
-from .lane_axes import EDGES, _trace, current_context
+from .sample_axes import EDGES, _trace, current_context
 from .value import Value, index_node, node_of, vec
 
 #: The order word a group sum no longer takes, and the one that took its place: the order is of samples, not of the lanes
@@ -178,7 +178,7 @@ class GroupScope:
 
     def _build(self) -> Any:
         """The ``Group`` node of the scope, typed by the library."""
-        axes = self._lane_axes()
+        axes = self._sample_axes()
         grid = (
             tuple(axes) if self._membership == "axes" and axes[0][0] is not None else ()
         )
@@ -197,7 +197,7 @@ class GroupScope:
             )
 
     @staticmethod
-    def _lane_axes() -> tuple:
+    def _sample_axes() -> tuple:
         """The sample axes of the traced kernel, ``((label|None, extent|None), ...)``."""
         return getattr(_trace, "axes", ((None, None),))
 
@@ -225,7 +225,7 @@ class GroupScope:
             self._written.append(ref)
 
     def commit(self, ref: Any, value: Any) -> Any:
-        """The commit of ``value`` to the lane's own element of the output array ``ref``, as the next sink of the body: the sink an
+        """The commit of ``value`` to the sample's own element of the output array ``ref``, as the next sink of the body: the sink an
         output has outside a scope."""
         if ref.axes:
             raise _named(
@@ -287,7 +287,7 @@ class GroupScope:
             return self._count
         if self._membership == "key":
             return self._max_size
-        extents = [extent for label, extent in self._lane_axes() if label in self._axes]
+        extents = [extent for label, extent in self._sample_axes() if label in self._axes]
         return None if not extents or None in extents else _product(extents)
 
     def barrier(self) -> None:

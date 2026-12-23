@@ -21,7 +21,7 @@ import hawk
 import hawk.math as m
 from hawk import Matrix, Mutable, Vector
 
-LANES = 8
+SAMPLES = 8
 
 
 def mm_kernel(n):
@@ -69,7 +69,7 @@ def inv_kernel(n):
 
 
 def _plane(a):
-    p = np.ascontiguousarray(a.reshape(LANES, -1).T)
+    p = np.ascontiguousarray(a.reshape(SAMPLES, -1).T)
     return p[0] if p.shape[0] == 1 else p
 
 
@@ -97,25 +97,25 @@ def build(tmp_path_factory, cache_dir):
 @pytest.mark.parametrize("n", [16, 24, 32])
 def test_products_past_the_static_compile_wall_match_numpy(build, n):
     rng = np.random.default_rng(n)
-    a, b = rng.standard_normal((2, LANES, n, n))
+    a, b = rng.standard_normal((2, SAMPLES, n, n))
     for kernel, want, planes in (
         (mm_kernel(n), a @ b, dict(A=_plane(a), B=_plane(b))),
         (ata_kernel(n), np.swapaxes(a, 1, 2) @ a, dict(A=_plane(a))),
     ):
         _, loaded = build(kernel)
-        c = np.zeros((n * n, LANES))
+        c = np.zeros((n * n, SAMPLES))
         hawk.run(loaded, **planes, C=c)
         np.testing.assert_allclose(
-            c.T.reshape(LANES, n, n), want, rtol=1e-12, atol=1e-12 * n
+            c.T.reshape(SAMPLES, n, n), want, rtol=1e-12, atol=1e-12 * n
         )
 
 
 @pytest.mark.parametrize("n", [16, 24, 32])
 def test_lstsq_past_the_static_compile_wall_matches_numpy(build, n):
     rng = np.random.default_rng(100 + n)
-    j, r = rng.standard_normal((LANES, n + 2, n)), rng.standard_normal((LANES, n + 2))
+    j, r = rng.standard_normal((SAMPLES, n + 2, n)), rng.standard_normal((SAMPLES, n + 2))
     _, loaded = build(lstsq_kernel(n))
-    x, info = np.zeros((n, LANES)), np.zeros(LANES, np.int32)
+    x, info = np.zeros((n, SAMPLES)), np.zeros(SAMPLES, np.int32)
     hawk.run(loaded, J=_plane(j), r=_plane(r), x=x, i_x=info)
     want = np.stack([np.linalg.solve(a.T @ a, a.T @ v) for a, v in zip(j, r)])
     np.testing.assert_allclose(x.T, want, rtol=1e-8, atol=1e-8)

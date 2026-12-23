@@ -229,11 +229,11 @@ def test_a_matrix_plane_of_another_library_given_component_major_is_viewed_by_it
 
 
 @hawk.kernel
-def lane_doubled(lane: hawk.Grid["u", "v":4], x: Scalar) -> Scalar:  # noqa: F821 axis labels
+def sample_doubled(sample: hawk.Grid["u", "v":4], x: Scalar) -> Scalar:  # noqa: F821 axis labels
     return x + x
 
 
-def test_a_lane_shaped_plane_of_another_library_is_flattened_by_its_own_reshape(cache_dir):
+def test_a_sample_shaped_plane_of_another_library_is_flattened_by_its_own_reshape(cache_dir):
     x, out = np.random.default_rng(9).uniform(-2.0, 2.0, (3, 4)), np.zeros((3, 4))
-    hawk.deploy(lane_doubled, targets=("host",), cache_dir=cache_dir)(x=_Viewable(x), out=_Viewable(out))
+    hawk.deploy(sample_doubled, targets=("host",), cache_dir=cache_dir)(x=_Viewable(x), out=_Viewable(out))
     np.testing.assert_array_equal(out, 2.0 * x)

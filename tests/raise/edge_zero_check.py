@@ -18,7 +18,7 @@ out = pathlib.Path(os.environ["AETHER_RAISE_TESTS"]) / "out" / "edge_zero_driver
 RNG = np.random.default_rng(20261207)
 SIZE = 256
 LENGTH = 16
-LANES = 8
+SAMPLES = 8
 
 
 @hawk.kernel
@@ -29,7 +29,7 @@ def tableZero(row: Index, table: Table[Scalar], y: Mutable[Scalar]):
 
 @hawk.kernel
 def groupZero(x: Scalar, y: Mutable[Scalar]):
-    with hawk.group(lanes=LANES) as g:
+    with hawk.group(lanes=SAMPLES) as g:
         t = g.scratch("t", Scalar)
         t[g.rank] = x
         g.barrier()
@@ -52,7 +52,7 @@ def values_checks() -> list[str]:
     x = RNG.normal(size=SIZE)
     y = np.zeros(SIZE)
     hawk.deploy(common.raised(out, "groupZero"), targets=("host",))(x, y)
-    groups = x.reshape(-1, LANES)
+    groups = x.reshape(-1, SAMPLES)
     want = np.concatenate([groups[:, 1:], np.zeros((len(groups), 1))], axis=1).ravel()
     lines.append(f"groupZero: {'equal to' if np.array_equal(y, want) else 'DIFFERENT from'} the reference")
     return lines

@@ -5,17 +5,17 @@
 
 At group 1 the active-set map holds sample indices and the prologue is
 unchanged. Above 1 the map holds group indices and the count holds the
-launched lanes (live groups times ``G``): launch position ``t`` reads sample
+launched samples (live groups times ``G``): launch position ``t`` reads sample
 ``map[t / G] * G + t % G``, and a last group running past the batch exits
 before the body. What is pinned:
 
-* **Text.** Group 1 renders the per-lane map read and no batch-end exit; group
+* **Text.** Group 1 renders the per-sample map read and no batch-end exit; group
   32 renders the derived read and the exit on both backends, with the host loop
   in its plain (non-SIMD) form. The body is the same at every group.
 * **Key and sidecar.** The group is part of the unit key (only above 1), and
   the sidecar records it in ``launch.sample_space.group``.
 * **Run.** On a batch that is not a multiple of 32, a group-32 run over a
-  group map equals the group-1 run over the matching per-lane map, bit for
+  group map equals the group-1 run over the matching per-sample map, bit for
   bit (host; the GPU arm runs the device entry).
 
 RED: ignore the group in the prologue and the text rows fail; drop the batch-end
@@ -36,10 +36,10 @@ from hawk.ext import Guard, Kind
 
 MAP = Kind("group_rows", guard=Guard(active_set=True))
 G = 32
-N = 100                      # not a multiple of G: the last group has 4 lanes
+N = 100                      # not a multiple of G: the last group has 4 samples
 DT = 0.25
 FAR = 1.0e30
-PER_LANE_READ = "reinterpret_cast<const std::int32_t*>(lut_active_map.data())[hawk_t]"
+PER_SAMPLE_READ = "reinterpret_cast<const std::int32_t*>(lut_active_map.data())[hawk_t]"
 GROUP_READ = (f"static_cast<long long>(reinterpret_cast<const std::int32_t*>"
               f"(lut_active_map.data())[(hawk_t) / {G}]) * {G} + (hawk_t) % {G}")
 
@@ -72,7 +72,7 @@ def _sources(group):
                                               ("host", "if (hawk_i >= nSamples) continue;")])
 def test_group_text_carries_the_derived_read_and_the_exit(target, exit_line):
     one, many = _sources(1)[target], _sources(G)[target]
-    assert GROUP_READ in many.text and PER_LANE_READ not in many.text
+    assert GROUP_READ in many.text and PER_SAMPLE_READ not in many.text
     assert many.text.index(GROUP_READ) < many.text.index(exit_line)
     assert exit_line in many.text
     assert many.body == one.body
@@ -92,8 +92,8 @@ def test_the_sidecar_records_the_group(bundles):
 
 
 def _run(bundle, target, live_groups):
-    """One launch with every lane outside ``live_groups`` (``G``-wide splits of
-    ``N`` samples) terminated, over the group map of the lanes still live, through hawk's plan on the target's structure."""
+    """One launch with every sample outside ``live_groups`` (``G``-wide splits of
+    ``N`` samples) terminated, over the group map of the samples still live, through hawk's plan on the target's structure."""
     dead = np.ones(N, dtype=bool)
     for g in live_groups:
         dead[g * G:(g + 1) * G] = False
@@ -114,14 +114,14 @@ def _run(bundle, target, live_groups):
 
 @pytest.mark.parametrize("target", ["host", pytest.param("cuda", marks=pytest.mark.gpu)])
 @pytest.mark.parametrize("live", [[0, 1, 2, 3], [0, 2, 3], [3], [1]])
-def test_a_group_run_equals_the_per_lane_run(bundles, target, live):
+def test_a_group_run_equals_the_per_sample_run(bundles, target, live):
     want = _run(bundles[1], target, live)
     got = _run(bundles[G], target, live)
     np.testing.assert_array_equal(got, want)
-    lanes = [i for g in live for i in range(g * G, min((g + 1) * G, N))]
+    samples = [i for g in live for i in range(g * G, min((g + 1) * G, N))]
     start = np.linspace(0.0, 3.0, N)
-    assert np.all(got[lanes] != start[lanes]) or lanes == []     # the live lanes stepped
-    rest = np.setdiff1d(np.arange(N), lanes)
+    assert np.all(got[samples] != start[samples]) or samples == []     # the live samples stepped
+    rest = np.setdiff1d(np.arange(N), samples)
     np.testing.assert_array_equal(got[rest], start[rest])        # the others did not
 
 
@@ -139,8 +139,8 @@ def runner_kernels(tmp_path_factory, cache_dir):
 
 
 def _run_under_a_runner(loaded, live_groups):
-    """One step of the kernel under a runner, every lane outside ``live_groups`` terminated: the runner compacts the live
-    lanes by the group the kernel was emitted for."""
+    """One step of the kernel under a runner, every sample outside ``live_groups`` terminated: the runner compacts the live
+    samples by the group the kernel was emitted for."""
     dead = np.ones(N, dtype=bool)
     for g in live_groups:
         dead[g * G:(g + 1) * G] = False
@@ -151,14 +151,14 @@ def _run_under_a_runner(loaded, live_groups):
 
 
 @pytest.mark.parametrize("live", [[0, 1, 2, 3], [0, 2, 3], [3], [1]])
-def test_a_group_run_under_a_runner_equals_the_per_lane_run(runner_kernels, live):
+def test_a_group_run_under_a_runner_equals_the_per_sample_run(runner_kernels, live):
     want, _ = _run_under_a_runner(runner_kernels[1], live)
     got, report = _run_under_a_runner(runner_kernels[G], live)
     np.testing.assert_array_equal(got, want)
-    lanes = [i for g in live for i in range(g * G, min((g + 1) * G, N))]
+    samples = [i for g in live for i in range(g * G, min((g + 1) * G, N))]
     start = np.linspace(0.0, 3.0, N)
     omega = np.linspace(-1.0, 1.0, N)
-    np.testing.assert_array_equal(got[lanes], start[lanes] + DT * omega[lanes])   # the live lanes took one step
-    rest = np.setdiff1d(np.arange(N), lanes)
+    np.testing.assert_array_equal(got[samples], start[samples] + DT * omega[samples])   # the live samples took one step
+    rest = np.setdiff1d(np.arange(N), samples)
     np.testing.assert_array_equal(got[rest], start[rest])                         # the others did not
     assert report.steps == 1

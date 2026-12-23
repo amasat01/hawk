@@ -3,8 +3,8 @@
 
 """``hawk.scatter(y)[key].min(v)``, ``.max(v)``, ``.and_(b)``, ``.xor(b)``: folds by key.
 
-Every lane's value is combined with the plane's initial value, in any order, so the plane ends as the NumPy fold
-``np.minimum.at``, ``np.maximum.at``, ``np.bitwise_and.at`` or ``np.bitwise_xor.at`` gives, for any number of lanes on
+Every sample's value is combined with the plane's initial value, in any order, so the plane ends as the NumPy fold
+``np.minimum.at``, ``np.maximum.at``, ``np.bitwise_and.at`` or ``np.bitwise_xor.at`` gives, for any number of samples on
 one cell, bit for bit. The oracle of each test is that NumPy function.
 """
 
@@ -64,7 +64,7 @@ def _real(mode):
 
 
 def _crowded_keys(rng, cells):
-    """Keys with many lanes on few cells: most lanes hit cell 0."""
+    """Keys with many samples on few cells: most samples hit cell 0."""
     return np.where(rng.random(N) < 0.5, 0, rng.integers(0, cells, N)).astype(np.int32)
 
 
@@ -104,7 +104,7 @@ def test_min_and_max_over_two_key_axes_equal_minimum_at_and_maximum_at(bundle, m
     assert lo.tobytes() == want_lo.tobytes() and hi.tobytes() == want_hi.tobytes()
 
 
-def test_a_nan_absorbs_in_min_and_max_whatever_its_lane(bundle, mode):
+def test_a_nan_absorbs_in_min_and_max_whatever_its_sample(bundle, mode):
     real = _real(mode)
     for at in (0, N // 2, N - 1):
         x = np.arange(N, dtype=real)

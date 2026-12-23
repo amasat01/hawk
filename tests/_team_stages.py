@@ -3,7 +3,7 @@
 
 """Run a split kernel with team stages, stage by stage, through hawk's own verbs.
 
-The library launches every stage of a split kernel, a team stage with one block per lane included, and makes the
+The library launches every stage of a split kernel, a team stage with one block per sample included, and makes the
 planes between the stages; a row binds the declared planes of the kernel and reads its outputs after the wait.
 """
 

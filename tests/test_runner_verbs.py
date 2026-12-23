@@ -256,7 +256,7 @@ def test_a_plain_launch_runs_the_samples_of_a_set_made_from_a_mask(loaded, name,
     planes = _plain_planes(live)
     stated = hawk.ActiveSet(planes["terminated"])
     hawk.plan(kernel, structure).bind(**planes, **stated.arrays(kernel)).launch()
-    # a live lane is in a live group, and a dead lane of a live group is skipped by the mask: the live lanes step
+    # a live sample is in a live group, and a dead sample of a live group is skipped by the mask: the live samples step
     np.testing.assert_array_equal(planes["x"], _one_step(np.flatnonzero(live)))
 
 

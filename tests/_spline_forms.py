@@ -7,7 +7,7 @@ SCAFFOLD for ``tests/test_spline_local.py`` and the register probe.
 The edge is ``phi(x) = w_b * silu(u) + w_s * sum_g c_g B_g(u)`` with
 ``u = (x - x0) / xs`` on a uniform grid of ``G`` intervals and degree ``k``
 (``G + k`` basis functions, knots extending ``[-1, 1]`` by ``k`` intervals each
-side), lanes ``[w_b, w_s, c_0 .. c_{G+k-1}, x0, xs]``.
+side), samples ``[w_b, w_s, c_0 .. c_{G+k-1}, x0, xs]``.
 
 * DENSE: the indicator Cox-de Boor over every degree-0 interval, then the
   sum over all ``G + k`` coefficients, as a downstream package's reference
@@ -95,7 +95,7 @@ def local_edge(x, th, off=0, exact_index=True):
 
 
 def edge_cell(form: str, exact_index: bool = True):
-    """One edge as a kernel: ``y = phi(x)`` with the lanes a ``Vector[W]``."""
+    """One edge as a kernel: ``y = phi(x)`` with the samples a ``Vector[W]``."""
     fn = dense_edge if form == "dense" else (
         lambda x, th: local_edge(x, th, 0, exact_index))
 
@@ -116,7 +116,7 @@ def _sum_edges(fn, x, theta, n_in):
 
 def spline_layer(form: str, n_in: int):
     """``n_in`` spline edges summed, in a downstream package's ``spline_routed`` shape: ``x`` carries
-    ``ROWS`` rows per input, ``theta`` the lanes of every edge, ``y`` row 0 the sum."""
+    ``ROWS`` rows per input, ``theta`` the samples of every edge, ``y`` row 0 the sum."""
     fn = dense_edge if form == "dense" else local_edge
 
     @hawk.kernel

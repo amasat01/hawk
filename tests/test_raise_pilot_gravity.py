@@ -21,7 +21,7 @@ import re
 
 import numpy as np
 import pytest
-from _written import raised_from_text, rounding_bound, run_lanes
+from _written import raised_from_text, rounding_bound, run_samples
 
 import hawk
 from hawk import _ir
@@ -122,7 +122,7 @@ def _check_row(
 ):
     """The three checks of one row; ``central(shifted)`` is the independent primal, ``closed`` an independent derivative."""
     derived, text = _written(kernel, folder, derive)
-    native = run_lanes(
+    native = run_samples(
         text, "forward", {**inputs, "dot_acceleration": np.zeros((3, N))}, N, folder
     )
     # a step derivative reads its tangent plane at the launch start: it starts at zero and is updated in place

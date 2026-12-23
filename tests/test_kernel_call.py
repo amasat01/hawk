@@ -159,8 +159,8 @@ def _binned(n):
     """One body, ``n`` bins: every size has the same walk and name, and differs
     only in the declared extent of ``b``."""
     @hawk.kernel
-    def binned(lane: Grid["e", "a":3], conn: Table[Index], b: Mutable["node":n]):
-        hawk.scatter(b)[conn.at(lane.flat)] += 1.0
+    def binned(sample: Grid["e", "a":3], conn: Table[Index], b: Mutable["node":n]):
+        hawk.scatter(b)[conn.at(sample.flat)] += 1.0
 
     return binned
 

@@ -1,7 +1,7 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-"""The wide-value corpus: the per-lane shapes whose values are wider than a thread's registers.
+"""The wide-value corpus: the per-sample shapes whose values are wider than a thread's registers.
 
 Each entry is a kernel, the planes it runs on and a NumPy reference. The data are small integers
 and halves, so every sum is exact in float32 and float64: any spelling of the same arithmetic
@@ -12,7 +12,7 @@ and halves, so every sum is exact in float32 and float64: any spelling of the sa
 * ``matvec_computed`` the same product over a value the kernel computed;
 * ``masked_sum``      a 384-term masked, dispatched sum;
 * ``wide51``          a 51-wide output written at a runtime index under a condition;
-* ``index_set``       a gather-heavy kernel on a caller-built lane set (the integer chain is 32-bit).
+* ``index_set``       a gather-heavy kernel on a caller-built sample set (the integer chain is 32-bit).
 
 No ``from __future__ import annotations``: the plane annotations are read when the kernel is
 defined."""
@@ -214,7 +214,7 @@ def steps_early_body(
     c: Mutable[Scalar],
     bf: Mutable[Vector[W]],
 ):
-    """Lanes finish at different steps of one launch: each must leave the plane the step it finished on wrote."""
+    """Samples finish at different steps of one launch: each must leave the plane the step it finished on wrote."""
     r = zeros(W)
     for j in range(W):
         r[j] = a * (j + 1.5)
@@ -320,7 +320,7 @@ steps_acc_jvp_k8 = steps_acc_jvp_k8_kernel()
 # -- compaction groups and segmented dispatches --------------------------------------------------------------------
 # A grouped kernel runs over an active map of groups of GROUP lanes (a lane's slot is its sample's, wherever the map sends it);
 # a segmented one is split by hawk into one kernel per branch (here a selector the step rewrites, so each unit guards its
-# commit; no lane changes branch, so no sweep runs), launched over runs of samples sorted by branch. The segmented rows are written ``strategy='auto'`` and driven by
+# commit; no sample changes branch, so no sweep runs), launched over runs of samples sorted by branch. The segmented rows are written ``strategy='auto'`` and driven by
 # ``eagle.simulate(..., dispatch='segmented')``; the build checks (A1, text) read the units that run builds.
 
 GROUP = 32
@@ -398,12 +398,12 @@ def segmented_units(kernel):
     return seg, tuple(f"{seg.name}__k{j}" for j in range(BRANCHES))
 
 
-LANE_SET = Kind("wide_lane_set", samples=IndexSet(width=32))
+SAMPLE_SET = Kind("wide_sample_set", samples=IndexSet(width=32))
 
 
 def _live_offsets(seg, perm, kinds, k: int):
-    """``k`` integers derived from the lane and the tables, every one needed in the loop that follows: the chain of
-    integer indices a lane set's gather-heavy kernel keeps live."""
+    """``k`` integers derived from the sample and the tables, every one needed in the loop that follows: the chain of
+    integer indices a sample set's gather-heavy kernel keeps live."""
     out = []
     row, col = m.split_index(TABLE)
     at = m.index(seg.at(0), TABLE) + row
@@ -414,7 +414,7 @@ def _live_offsets(seg, perm, kinds, k: int):
 
 
 def index_set(
-    lane: hawk.Index,
+    sample: hawk.Index,
     seg: Table[hawk.Scalar],
     perm: Table[hawk.Scalar],
     kinds: Table[hawk.Scalar],
@@ -516,12 +516,12 @@ def index_set(
     y = acc
 
 
-def lane_set_kernel(kind):
-    """The gather-heavy kernel on a lane set of ``kind``."""
+def sample_set_kernel(kind):
+    """The gather-heavy kernel on a sample set of ``kind``."""
     return hawk.kernel(index_set, kind=kind)
 
 
-index_set_kernel = lane_set_kernel(LANE_SET)
+index_set_kernel = sample_set_kernel(SAMPLE_SET)
 
 
 #: ``{(entry, scalar mode): local bytes}`` the register form may keep: the rows where the probe measured it faster than the
@@ -533,7 +533,7 @@ LOCAL_OK = {("narrow4", "float64"): 32}
 class Entry:
     """One corpus kernel: ``planes(rng, dtype, n, exact)`` its inputs (``{name: ndarray}``: a plane of width ``w`` shaped
     ``(w, n)``, a table 1-D or 2-D), ``out`` the output plane's name and ``shape(n)`` its shape, ``want(dtype, planes, n)``
-    its reference, and ``kind`` the build kind of a kernel on a lane set."""
+    its reference, and ``kind`` the build kind of a kernel on a sample set."""
 
     kernel: object
     out: str
@@ -670,10 +670,10 @@ def _rotate16_planes(rng, dtype, n, exact=True):
 
 
 def _rotate16_want(dtype, p, n):
-    k, lanes = p["s"].astype(int), np.arange(n)
+    k, samples = p["s"].astype(int), np.arange(n)
     q = (p["x"] * dtype(2.0)).astype(dtype)
     for j in range(16):
-        q[j] = q[j] + q[(j + k) % 16, lanes]
+        q[j] = q[j] + q[(j + k) % 16, samples]
     return q.astype(dtype)
 
 
@@ -709,7 +709,7 @@ def _early_planes(rng, dtype, n, exact=True):
 def _early_want(dtype, p, n):
     stopped = np.clip(
         p["lim"], 1, STEPS_TO_FINISH
-    )  # a lane finishes at step ``lim`` (at the first, if it asks for none)
+    )  # a sample finishes at step ``lim`` (at the first, if it asks for none)
     r = p["a"][None, :] * (np.arange(W, dtype=dtype)[:, None] + dtype(1.5))
     return (r * p["swg"][:, None] + (stopped[None, :] - dtype(1))).astype(dtype)
 
@@ -801,16 +801,16 @@ def _index_set_planes(rng, dtype, n, exact=True):
 
 
 def _index_set_want(dtype, p, n):
-    """``(4, n)``: the kernel on each lane of the map, zero elsewhere."""
+    """``(4, n)``: the kernel on each sample of the map, zero elsewhere."""
     seg, perm, kinds, th = (
         p[k].astype(np.int64) for k in ("seg", "perm", "kinds", "th")
     )
-    lanes = p["active_map"].astype(np.int64)
-    at, offs = int(seg[0]) + lanes // TABLE, []
+    samples = p["active_map"].astype(np.int64)
+    at, offs = int(seg[0]) + samples // TABLE, []
     for j in range(40):
-        at = perm[at % TABLE] * (j + 3) + lanes % TABLE
+        at = perm[at % TABLE] * (j + 3) + samples % TABLE
         offs.append(at + kinds[at % TABLE] * 5)
-    acc = np.zeros((4, len(lanes)), dtype=np.float64)
+    acc = np.zeros((4, len(samples)), dtype=np.float64)
     for t in range(96):
         v = sum(th[(o + t) % TABLE].astype(np.float64) for o in offs)
         acc[0] += v
@@ -818,7 +818,7 @@ def _index_set_want(dtype, p, n):
         acc[2] += th[(offs[0] + t * 3) % TABLE]
         acc[3] -= v
     out = np.zeros((4, n), dtype=np.float64)
-    out[:, lanes] = acc
+    out[:, samples] = acc
     return out.astype(dtype)
 
 
@@ -840,7 +840,7 @@ def _grouped(planes, want):
 
 
 def _selected(planes, want):
-    """``planes`` and ``want`` for a segmented row: ``k`` the branch of each lane (0..2), ``c`` its step count; each step puts
+    """``planes`` and ``want`` for a segmented row: ``k`` the branch of each sample (0..2), ``c`` its step count; each step puts
     ``k`` into the output, and ``k`` is rewritten (to itself, in effect: that makes the selector state-dependent, so each unit guards its commit, with no lane changing branch)."""
 
     def make(rng, dtype, n, exact=True):
@@ -964,7 +964,7 @@ CORPUS = {
         lambda n: (4, n),
         _index_set_planes,
         _index_set_want,
-        LANE_SET,
+        SAMPLE_SET,
     ),
     "fill_mask_grp": Entry(
         fill_mask_grp,
@@ -1119,8 +1119,8 @@ def _largest(values) -> int | None:
 
 
 def _run_segmented(entry, dtype, planes, n, cache_dir, repeats, up) -> tuple:
-    """The steps of a segmented row through ``hawk.simulate``: ``(output plane, median ns per lane)`` of ``repeats`` runs
-    (each starts from fresh planes; the run sorts the lanes by branch, launches the units and sorts them back)."""
+    """The steps of a segmented row through ``hawk.simulate``: ``(output plane, median ns per sample)`` of ``repeats`` runs
+    (each starts from fresh planes; the run sorts the samples by branch, launches the units and sorts them back)."""
     import statistics
 
     real = np.float32 if dtype == "float32" else np.float64
@@ -1176,9 +1176,9 @@ def run_device(
     exact: bool = True,
     want_dir=None,
 ) -> dict:
-    """Run corpus entry ``name`` over ``n`` lanes on the device through hawk's own verbs: ``{"out", "want", "ns"}``, the plane the
+    """Run corpus entry ``name`` over ``n`` samples on the device through hawk's own verbs: ``{"out", "want", "ns"}``, the plane the
     kernel wrote, the reference (``None`` unless ``exact``: the data are then reals no reference rounds as the device does)
-    and the median nanoseconds a lane takes to launch."""
+    and the median nanoseconds a sample takes to launch."""
     import statistics
     import time
 
@@ -1218,7 +1218,7 @@ def run_device(
     )
     stepping = (
         "terminated" in planes
-    )  # a stepping kernel leaves its lanes finished: every timed launch starts afresh
+    )  # a stepping kernel leaves its samples finished: every timed launch starts afresh
     kw, bound = bind()
     bound.launch()
     synchronize()
@@ -1242,7 +1242,7 @@ def run_device(
 
 # -- the same corpus in another environment (the gate runs it in the 0.7.2 wheel's, which has none of the pass) ----------
 
-LANES = {
+SAMPLES = {
     "fill_mask": 8192,
     "matvec_in": 16384,
     "dot_norm": 16384,
@@ -1272,8 +1272,8 @@ LANES = {
 }
 
 
-#: Lanes of a host row (a short run: the host tests compare two builds bit for bit, not time them).
-LANES_HOST = 301
+#: Samples of a host row (a short run: the host tests compare two builds bit for bit, not time them).
+SAMPLES_HOST = 301
 
 #: Timed launches per row where the default seven leave the median within the timing noise of the 0.98x line.
 REPEATS = {
@@ -1368,7 +1368,7 @@ def twin_run(root, cache=None) -> None:
             got = run_device(
                 entry,
                 mode,
-                LANES[entry],
+                SAMPLES[entry],
                 cache_dir=cache,
                 exact=True,
                 repeats=REPEATS.get(entry, 7),
@@ -1382,7 +1382,7 @@ def twin_run(root, cache=None) -> None:
                         run_device(
                             entry,
                             mode,
-                            LANES[entry],
+                            SAMPLES[entry],
                             cache_dir=cache,
                             exact=False,
                             repeats=1,

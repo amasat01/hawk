@@ -88,9 +88,9 @@ def test_a_graph_replay_reads_a_write_queued_after_the_build(cupy):
     _settled(cupy, y, WRITES)
 
 
-#: the runner rows: the lanes (the automatic step loop that runs a batch this small is the one the door writes) and the steps
+#: the runner rows: the samples (the automatic step loop that runs a batch this small is the one the door writes) and the steps
 #: one run takes
-LANES = 100
+SAMPLES = 100
 STEPS = 4
 #: clock cycles the holding kernel spins: a launch that is not ordered behind the caller's stream runs long before it ends
 HOLD_CYCLES = 1_000_000_000
@@ -117,7 +117,7 @@ def _held_write(cupy, array, value: float) -> None:
 
 
 def test_a_runner_run_reads_a_write_queued_after_the_build(cupy):
-    rate, xx = cupy.zeros(LANES), cupy.zeros(LANES)
+    rate, xx = cupy.zeros(SAMPLES), cupy.zeros(SAMPLES)
     runner = _ramp_runner(cupy, rate, xx)
     with cupy.cuda.Stream(non_blocking=True):
         _held_write(cupy, rate, 1.0)
@@ -126,7 +126,7 @@ def test_a_runner_run_reads_a_write_queued_after_the_build(cupy):
 
 
 def test_a_second_runner_run_reads_a_write_queued_after_the_first(cupy):
-    rate, xx = cupy.zeros(LANES), cupy.zeros(LANES)
+    rate, xx = cupy.zeros(SAMPLES), cupy.zeros(SAMPLES)
     runner = _ramp_runner(cupy, rate, xx)
     runner.run()
     cupy.cuda.Device().synchronize()
@@ -138,7 +138,7 @@ def test_a_second_runner_run_reads_a_write_queued_after_the_first(cupy):
 
 
 def test_a_runner_reset_then_run_advances_the_state(cupy):
-    rate, xx = cupy.ones(LANES), cupy.zeros(LANES)
+    rate, xx = cupy.ones(SAMPLES), cupy.zeros(SAMPLES)
     runner = _ramp_runner(cupy, rate, xx)
     runner.run()
     cupy.cuda.Device().synchronize()
@@ -149,7 +149,7 @@ def test_a_runner_reset_then_run_advances_the_state(cupy):
 
 
 def test_a_runner_reset_and_run_read_a_write_queued_after_the_reset(cupy):
-    rate, xx = cupy.zeros(LANES), cupy.zeros(LANES)
+    rate, xx = cupy.zeros(SAMPLES), cupy.zeros(SAMPLES)
     runner = _ramp_runner(cupy, rate, xx)
     runner.run()
     cupy.cuda.Device().synchronize()
@@ -162,12 +162,12 @@ def test_a_runner_reset_and_run_read_a_write_queued_after_the_reset(cupy):
 
 
 def test_set_count_lands_after_a_write_queued_to_the_count_plane(cupy):
-    x, y = cupy.arange(LANES, dtype=cupy.float64), cupy.zeros(LANES)
-    count = cupy.full(1, LANES, dtype=cupy.uint32)
+    x, y = cupy.arange(SAMPLES, dtype=cupy.float64), cupy.zeros(SAMPLES)
+    count = cupy.full(1, SAMPLES, dtype=cupy.uint32)
     plan = hawk.deploy(counted).bind(x=x, y=y, active_count=count)
     cupy.cuda.Device().synchronize()
     with cupy.cuda.Stream(non_blocking=True):
-        _held_write(cupy, count, LANES)
+        _held_write(cupy, count, SAMPLES)
         plan.set_count(4)
     cupy.cuda.Device().synchronize()
     assert int(count[0]) == 4

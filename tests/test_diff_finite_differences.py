@@ -145,7 +145,7 @@ def _b(kind):
     return lambda a, b: _ir.make(kind, (a, b))
 
 
-def _lane(info_kind, f, use):
+def _where_factored(info_kind, f, use):
     """``use(f)`` where the factorisation ``f`` reports success, zeros elsewhere: the
     user-level read of a status. The status and ``use`` read the SAME factor node, as a
     kernel that factors once does."""
@@ -181,7 +181,7 @@ LINALG_CASES = [
     (
         "lu_info",
         ("gen3", "v3"),
-        lambda a, b: _lane("lu_info", _ir.make("lu", (a,)), lambda f: _ir.make("lu_solve", (f, b))),
+        lambda a, b: _where_factored("lu_info", _ir.make("lu", (a,)), lambda f: _ir.make("lu_solve", (f, b))),
     ),
     (
         "cho_solve_vector",
@@ -198,7 +198,7 @@ LINALG_CASES = [
     (
         "chol_info",
         ("spd3",),
-        lambda a: _lane("chol_info", _ir.make("chol", (a,)), lambda f: _ir.make("chol_factor", (f,))),
+        lambda a: _where_factored("chol_info", _ir.make("chol", (a,)), lambda f: _ir.make("chol_factor", (f,))),
     ),
     (
         "chol_from_solve",
@@ -236,7 +236,7 @@ LINALG_CASES = [
     (
         "eigh_info",
         ("gen3",),
-        lambda a: _lane("eigh_info", _ir.make("eigh", (a,)), lambda f: _ir.make("eigh_w", (f,))),
+        lambda a: _where_factored("eigh_info", _ir.make("eigh", (a,)), lambda f: _ir.make("eigh_w", (f,))),
     ),
     (
         "qr_solve_vector",
@@ -294,7 +294,7 @@ LINALG_CASES = [
     (
         "qr_info",
         ("m32", "v3"),
-        lambda j, r: _lane("qr_info", _ir.make("qr", (j,)), lambda f: _ir.make("qr_solve", (f, r))),
+        lambda j, r: _where_factored("qr_info", _ir.make("qr", (j,)), lambda f: _ir.make("qr_solve", (f, r))),
     ),
     # pathwise mvn_sample: mean + L z, z the counter generator's draws
     (

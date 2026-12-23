@@ -76,8 +76,8 @@ def energy(v: Vector[3], total: Mutable[Scalar]):
 
 
 @kernel
-def scatter(x: Scalar, lane: Index, acc: Mutable[Scalar]):
-    hawk.scatter(acc)[lane] += x * x
+def scatter(x: Scalar, sample: Index, acc: Mutable[Scalar]):
+    hawk.scatter(acc)[sample] += x * x
 
 
 @kernel

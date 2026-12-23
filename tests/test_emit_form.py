@@ -24,7 +24,7 @@ import hawk.math as m
 from hawk import Matrix, Mutable, Scalar, Vector
 from hawk.errors import HawkError
 
-LANES = 12
+SAMPLES = 12
 
 
 def reductions(n):
@@ -72,14 +72,14 @@ def test_an_unknown_form_is_refused_by_name(tmp_path):
 def test_the_forms_compute_the_same_bits_on_the_host(tmp_path, cache_dir):
     n = 20
     rng = np.random.default_rng(3)
-    a, b = rng.standard_normal((2, LANES, n)) * np.exp(rng.uniform(-8, 8, (2, LANES, n)))
+    a, b = rng.standard_normal((2, SAMPLES, n)) * np.exp(rng.uniform(-8, 8, (2, SAMPLES, n)))
     a[0, 3], a[1, :], b[2, 0], b[4, :2] = np.nan, -0.0, np.inf, (-0.0, -np.inf)
     got = {}
     for form in ("static", "rolled"):
         bundle = hawk.build([reductions(n)], pathlib.Path(tmp_path) / form, targets=("host",), cache_dir=cache_dir,
                               options={"host.profile": "native"}, settings=BuildSettings(emit_form=form))
         loaded = hawk.load(bundle.directory, "k_red", sidecar_of(bundle, "k_red"))
-        out = {k: np.zeros(LANES) for k in "srt"}
+        out = {k: np.zeros(SAMPLES) for k in "srt"}
         hawk.run(loaded, a=np.ascontiguousarray(a.T), b=np.ascontiguousarray(b.T), **out)
         got[form] = out
     for k in "srt":

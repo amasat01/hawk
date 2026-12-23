@@ -27,8 +27,8 @@ Three observations:
   the batch's stop steps sorted (whole warps finish together), the 22 %-active
   batch's time over the all-active batch's fell from 0.56 to 0.30. With the
   card's own random interleaving the GPU ratio moves only from 0.90 to 0.86:
-  88 % of 32-lane warps still hold at least one live sample on an average
-  step, and a warp runs the body if any lane does.
+  88 % of 32-sample warps still hold at least one live sample on an average
+  step, and a warp runs the body if any sample does.
 
 RED: run against the commit-only guard, the four wrap rows and the reverse-loop
 row fail (the first body line is a load, not the guard; the loop re-tests the
@@ -53,23 +53,23 @@ GUARD = "if (!trm_terminated[i].eval()) {"
 
 
 @kernel
-def _busy(x: Scalar, lane: Index, terminated: Terminated, y: Mutable[Scalar],
+def _busy(x: Scalar, sample: Index, terminated: Terminated, y: Mutable[Scalar],
           acc: Mutable[Scalar]):
     s = x * x + 0.25
     for _ in range(5):
         s = s * 0.5 + x
-    hawk.scatter(acc)[lane] += s
+    hawk.scatter(acc)[sample] += s
     y = y + s * x
 
 
 @kernel
-def _busy_d(x: Scalar, lane: Index, terminated: Terminated, y: Mutable[Scalar],
+def _busy_d(x: Scalar, sample: Index, terminated: Terminated, y: Mutable[Scalar],
             acc: Mutable[Scalar]):
     """:func:`_busy` without a launch-start read a derivative refuses."""
     s = x * x + 0.25
     for _ in range(5):
         s = s * 0.5 + x
-    hawk.scatter(acc)[lane] += s
+    hawk.scatter(acc)[sample] += s
     y = s * x
 
 
@@ -124,10 +124,10 @@ def bundles(tmp_path_factory, cache_dir):
 def _inputs():
     rng = np.random.default_rng(36)
     x = rng.uniform(-1.0, 1.0, N)
-    lane = (np.arange(N) % 4).astype(np.int32)
+    sample = (np.arange(N) % 4).astype(np.int32)
     terminated = np.zeros(N, dtype=bool)
     terminated[[1, 2, 5, 8, 9, 10, 15]] = True
-    return x, lane, terminated
+    return x, sample, terminated
 
 
 def _host(bundle, name, **kw):
@@ -153,21 +153,21 @@ def _outputs(got):
 
 
 def _check(run, bundles):
-    x, lane, terminated = _inputs()
+    x, sample, terminated = _inputs()
     live = ~terminated
     prior = np.linspace(3.0, 4.0, N)
 
-    y_g, acc_g = _outputs(run(bundles["primal", "guarded"], "_busy", x=x, lane=lane,
+    y_g, acc_g = _outputs(run(bundles["primal", "guarded"], "_busy", x=x, sample=sample,
                               terminated=terminated, y=prior.copy()))
-    y_f, acc_f = _outputs(run(bundles["primal", "free"], "_busy", x=x, lane=lane,
+    y_f, acc_f = _outputs(run(bundles["primal", "free"], "_busy", x=x, sample=sample,
                               terminated=terminated, y=prior.copy()))
     np.testing.assert_array_equal(y_g[live], y_f[live])
     np.testing.assert_array_equal(y_g[terminated], prior[terminated])
-    # what the mask-free kind adds per lane, re-derived from its live samples
+    # what the mask-free kind adds per sample, re-derived from its live samples
     # alone: y = prior + s*x, so s = (y - prior) / x for the free run.
     s = (y_f - prior) / x
     want = np.zeros_like(acc_g)
-    np.add.at(want, lane[live], s[live])
+    np.add.at(want, sample[live], s[live])
     np.testing.assert_allclose(acc_g[:4], want[:4], rtol=1e-12, atol=0)
     assert not np.array_equal(acc_g[:4], acc_f[:4]), (
         "the mask-free run must differ, or the mask selects nothing")

@@ -5,7 +5,7 @@
 
 A fused-step kernel's host TU (``steps=K`` or ``"auto"``) runs its fused
 side as tiles of samples advanced together, trip by trip, with the carried
-values in lane arrays (:func:`aether.wings.cpu.host.interchange`); the SAME TU built
+values in sample arrays (:func:`aether.wings.cpu.host.interchange`); the SAME TU built
 with ``-DHAWK_HOST_INTERCHANGE=0`` runs the plain per-sample fused loop it
 replaced. What is pinned:
 
@@ -18,15 +18,15 @@ replaced. What is pinned:
   finishes. The words include 1 (the single step's branch), 0, a negative
   and an out-of-range word.
 * **The chunks.** The trips run per chunk of one or two vector registers of
-  lanes, on the chunk's own arrays: the same identity holds for N around
-  the chunk and tile sizes with lanes finishing at different trips inside a
-  chunk, and the emitted trip loop touches no lane array of the tile.
+  samples, on the chunk's own arrays: the same identity holds for N around
+  the chunk and tile sizes with samples finishing at different trips inside a
+  chunk, and the emitted trip loop touches no sample array of the tile.
 * **Non-vacuity.** The default build exports its tile (``<name>_host_tile``
   > 0) and the macro-off build exports 0, so the two runs above really are
   the two shapes; the interchanged TU carries the tile loop.
 * **Same source on the device.** The device TU carries none of it.
 * **Who keeps today's path, and why.** A kernel with a cross-sample write
-  (its iterations are not independent, so its lanes cannot advance together;
+  (its iterations are not independent, so its samples cannot advance together;
   one that only reads lookup planes is as independent as a sample-local one), a step whose head holds a second lowered ``for`` (the
   interchange cuts at ONE loop), and an active-set kind (its tile is a
   gathered map, not a contiguous run) keep the per-sample loop.
@@ -280,10 +280,10 @@ def test_interchanged_and_plain_are_byte_identical(shapes, name, n, case):
 
 
 def _mixed(name, n, seed):
-    """Early termination mixed lane by lane: a quarter of the samples
+    """Early termination mixed sample by sample: a quarter of the samples
     finished before the first launch, stops of one and two steps beside
     long and never-reached ones, so a chunk holds live, finishing and
-    finished lanes at once and the words' caps cut the rest."""
+    finished samples at once and the words' caps cut the rest."""
     rng = np.random.default_rng([seed, n, 7])
     planes = _planes(name, n, "spread", seed)
     planes["terminated"] = rng.random(n) < 0.25
@@ -299,7 +299,7 @@ def _mixed(name, n, seed):
     return planes
 
 
-#: Sample counts around the chunk (8 or 16 lanes under AVX-512, 4 or 8 under
+#: Sample counts around the chunk (8 or 16 samples under AVX-512, 4 or 8 under
 #: AVX, 2 or 4 otherwise) and the tile's boundaries: below one chunk, one
 #: chunk exactly, one chunk +- 1, several chunks +- 1, a tile +- 1.
 CHUNK_COUNTS = (3, 7, 8, 9, 15, 16, 17, 31, 33, 127, 129)
@@ -309,9 +309,9 @@ CHUNK_COUNTS = (3, 7, 8, 9, 15, 16, 17, 31, 33, 127, 129)
 @pytest.mark.parametrize("n", CHUNK_COUNTS)
 def test_chunk_boundaries_and_mixed_termination_are_byte_identical(shapes, name, n):
     """The chunked trips against the plain fused loop, after every launch:
-    N around the chunk and tile sizes, lanes finishing at different trips
+    N around the chunk and tile sizes, samples finishing at different trips
     inside one chunk (and some finished before the run), and words that cap
-    a launch below a lane's own stop (the per-sample step cap)."""
+    a launch below a sample's own stop (the per-sample step cap)."""
     planes = _mixed(name, n, seed=20261005)
     words = WORDS if name != "oscillator_x16" else (1,) * 20
     got = _launches(shapes["interchanged"], name, planes, words)
@@ -372,7 +372,7 @@ ACTIVE = Kind("interchange_active", guard=Guard(active_set=True))
 @pytest.mark.parametrize("n", [1, 37, 200, 1001])
 def test_a_loop_beside_the_fused_loop_interchanges_both_byte_identically(
         tmp_path_factory, n):
-    """``head_loop``: the fused step loop (a runtime trip count per lane, the
+    """``head_loop``: the fused step loop (a runtime trip count per sample, the
     word) and the 4-trip loop before it, both interchanged, against the
     macro-off build, after every launch of the words."""
     cache = str(tmp_path_factory.mktemp("head_loop_cache"))
@@ -402,22 +402,22 @@ def test_a_loop_beside_the_fused_loop_interchanges_both_byte_identically(
 
 
 
-_COUNTED = 'extern "C" long long hawk_lane_trips = 0;\n'
-#: Where a lane-trip is counted: just before the unit's live flag of a chunk trip is set, once per trip.
+_COUNTED = 'extern "C" long long hawk_sample_trips = 0;\n'
+#: Where a sample-trip is counted: just before the unit's live flag of a chunk trip is set, once per trip.
 _TRIP_MARKER = "    std::int64_t hawk_live = 0;"
 
 
 def _counting(text: str) -> str:
-    """``text`` of a unit with a counter of lane-trips added: ``hawk_w`` lanes per chunk trip."""
+    """``text`` of a unit with a counter of sample-trips added: ``hawk_w`` samples per chunk trip."""
     assert text.count(_TRIP_MARKER) == 1
-    bump = "    __atomic_fetch_add(&hawk_lane_trips, (long long)hawk_w, __ATOMIC_RELAXED);\n"
+    bump = "    __atomic_fetch_add(&hawk_sample_trips, (long long)hawk_w, __ATOMIC_RELAXED);\n"
     return _COUNTED + text.replace(_TRIP_MARKER, bump + _TRIP_MARKER)
 
 
 def _trips(bundle, name, planes, words):
-    """What every launch of ``words`` leaves in the planes, and the counter of lane-trips the unit ran in all."""
+    """What every launch of ``words`` leaves in the planes, and the counter of sample-trips the unit ran in all."""
     library = ctypes.CDLL(str(bundle.library))
-    return _launches(bundle, name, planes, words), ctypes.c_longlong.in_dll(library, "hawk_lane_trips")
+    return _launches(bundle, name, planes, words), ctypes.c_longlong.in_dll(library, "hawk_sample_trips")
 
 
 def _assert_same_bytes(got, want):
@@ -429,9 +429,9 @@ def _assert_same_bytes(got, want):
 
 
 @pytest.mark.parametrize("profile", ["native", None])
-def test_compaction_runs_fewer_lane_trips_with_the_same_bytes(tmp_path, monkeypatch, profile):
-    """Live-lane compaction against the same unit with the identity permutation: lanes of very different lengths,
-    a few trips per launch, give the same planes, bit for bit, in fewer lane-trips (a counter the unit bumps per chunk
+def test_compaction_runs_fewer_sample_trips_with_the_same_bytes(tmp_path, monkeypatch, profile):
+    """Live-sample compaction against the same unit with the identity permutation: samples of very different lengths,
+    a few trips per launch, give the same planes, bit for bit, in fewer sample-trips (a counter the unit bumps per chunk
     trip, no timing)."""
     kernel = KERNELS["rkf78_attempt"]
     live = "if (hawk_on[hawk_t] != 0.0) hawk_perm[hawk_nlive++] = hawk_t;"
@@ -442,7 +442,7 @@ def test_compaction_runs_fewer_lane_trips_with_the_same_bytes(tmp_path, monkeypa
         return text.replace(live, "hawk_perm[hawk_nlive++] = hawk_t;").replace(dead, "{}")
 
     planes = _planes("rkf78_attempt", 200, "spread", seed=20261004)
-    # lanes of very different lengths: every 7th sample ends at once, a few run long
+    # samples of very different lengths: every 7th sample ends at once, a few run long
     planes["t_final"][::7] = 1e-3
     planes["t_final"][3::50] = 4.0
     runs = {}
@@ -457,9 +457,9 @@ def test_compaction_runs_fewer_lane_trips_with_the_same_bytes(tmp_path, monkeypa
 
 @pytest.mark.skipif(platform.machine() not in ("arm64", "aarch64"), reason="the lanes are sorted on aarch64 only")
 @pytest.mark.parametrize("profile,nan", [("native", False), (None, False), ("native", True)])
-def test_packing_runs_fewer_lane_trips_with_the_same_bytes(tmp_path, monkeypatch, profile, nan):
-    """The sorted lanes against the same unit in plain compacted order: lanes of very different lengths give the same
-    planes, bit for bit, in fewer lane-trips."""
+def test_packing_runs_fewer_sample_trips_with_the_same_bytes(tmp_path, monkeypatch, profile, nan):
+    """The sorted samples against the same unit in plain compacted order: samples of very different lengths give the same
+    planes, bit for bit, in fewer sample-trips."""
     kernel = hawk.steps(ramp, 16)
     sort = re.compile(r"    std::sort\(hawk_perm.*?\}\);\n", re.S)
 
@@ -471,7 +471,7 @@ def test_packing_runs_fewer_lane_trips_with_the_same_bytes(tmp_path, monkeypatch
     n = 300
     planes = {"rate": rng.choice([1.0, 2.0, 10.0, 50.0], n), "x": np.zeros(n),
               "terminated": np.zeros(n, dtype=bool)}
-    if nan:     # diverged lanes: a NaN carry must sort last without faulting, the planes unchanged
+    if nan:     # diverged samples: a NaN carry must sort last without faulting, the planes unchanged
         planes["x"][::5] = np.nan
     runs = {}
     for tag, edit in (("sorted", _counting), ("plain", lambda text: _counting(plain(text)))):
@@ -510,7 +510,7 @@ def ramp_or_cap(rate: Scalar, goal: Param, terminated: Terminated, x: Mutable[Sc
 
 @hawk.kernel
 def ramp_to_plane(rate: Scalar, lim: Scalar, terminated: Terminated, x: Mutable[Scalar]):
-    """The bound differs per sample: no single order of lanes follows from it."""
+    """The bound differs per sample: no single order of samples follows from it."""
     xn = x + rate
     x = xn
     terminated = xn >= lim

@@ -295,7 +295,7 @@ def _x86_gcc():
     }, "g++ || g++ (GCC) 13.2.0 || 0"
 
 
-#: Compilers of the lanes that run this: the verdict the witness gives each (GCC 13.3 miscompiles; the 14.2 backport is fixed).
+#: Compilers of the samples that run this: the verdict the witness gives each (GCC 13.3 miscompiles; the 14.2 backport is fixed).
 REAL_WITNESSED = [
     ("/home/mas/mambaforge/bin/x86_64-conda-linux-gnu-g++", "miscompile"),
     ("/opt/rh/gcc-toolset-14/root/usr/bin/g++", "fixed"),

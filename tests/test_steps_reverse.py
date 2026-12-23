@@ -13,7 +13,7 @@ Rows (oracle: K calls of the per-step ``step_vjp`` over the recorded states):
 * **Param gradients** — ``bar_c``/``bar_dt``/``bar_t_0`` sum the K terms in another
   order: within ``8 K eps`` of the sum of the terms' magnitudes; and against
   central differences of the K-step function.
-* **entry-terminated lane** — its adjoint passes through (a caller presets
+* **entry-terminated sample** — its adjoint passes through (a caller presets
   ``bar_<plane>`` to ``bar_<plane>_next``), its Param gradients stay 0.
 * **sidecar / refusals** — the derivative block records ``steps_reverse``; a
   single step, an ``"auto"`` kernel and a bad value refuse.
@@ -116,8 +116,8 @@ def _host_runner(arts):
 
 
 def _reverse(run, arts, name, cls, *, timed_kernel):
-    """``(per-step reference, fused)`` bar planes of one run of ``N`` lanes whose
-    lane ``i`` stops by class ``cls[i]``: ``0..K-1`` after that trip, ``K`` never,
+    """``(per-step reference, fused)`` bar planes of one run of ``N`` samples whose
+    sample ``i`` stops by class ``cls[i]``: ``0..K-1`` after that trip, ``K`` never,
     ``K+1`` terminated on entry."""
     primal, fz, sv = arts[name], arts[f"{name}_fz"], arts[f"{name}_sv"]
     rng = np.random.default_rng(3)

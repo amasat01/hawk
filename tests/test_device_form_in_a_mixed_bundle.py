@@ -3,7 +3,7 @@
 
 """A bundle with a host target and a device target builds the device unit the device-only bundle builds.
 
-The form of the device unit (a warp per lane for a wide value, a team of threads for a small eigen solve) is the device
+The form of the device unit (a warp per sample for a wide value, a team of threads for a small eigen solve) is the device
 library's choice for its own unit: a host target beside it changes the host unit only. The rows compare the device unit's
 compiler figures (registers, stack, spill) in the two bundles, as the build's own record states them.
 """
@@ -24,7 +24,7 @@ pytestmark = pytest.mark.gpu
 #: The context of the shared kernel builders.
 CTX = _ir.new_context()
 
-#: ``(kernel, scalar mode)``: a wide value the device form places a warp per lane, and an eigen solve of at most 32 rows the
+#: ``(kernel, scalar mode)``: a wide value the device form places a warp per sample, and an eigen solve of at most 32 rows the
 #: device works with a team of threads.
 CASES = {
     "matvec_in_vjp-float64": (W.CORPUS["matvec_in_vjp"].kernel, "float64"),

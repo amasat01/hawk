@@ -58,7 +58,7 @@ leg "the math kernel as a built unit is within its ulp bound of the normal arm" 
     && [ "$(grep -c '^sampleTotals .*: equal the reference$' out/small_values.log)" = 2 ] \
     && [ "$(grep -c '^sampleWinners .*: equal the reference$' out/small_values.log)" = 2 ] \
     && [ "$(grep -c '^scatterTotals .*within the bound$' out/small_values.log)" = 2 ]
-leg "the small-value kernels: digests equal their hawk twins, built units equal their NumPy references (the winners with a tie and a NaN lane)" $?
+leg "the small-value kernels: digests equal their hawk twins, built units equal their NumPy references (the winners with a tie and a NaN sample)" $?
 
 "$PYTHON" scalar_check.py > out/scalar_values.log 2>&1 && [ "$(grep -c '^digest .* equal True$' out/scalar_values.log)" = 5 ] \
     && [ "$(grep -c 'within the bound$' out/scalar_values.log)" = 3 ] && grep -q "^mathFlags: equal to the reference$" out/scalar_values.log \

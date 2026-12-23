@@ -345,13 +345,13 @@ def _check_axes_arg(
     asked: Asked,
 ) -> None:
     """A sink declared with named axes is bound ``(*payload, *axes)`` (a runtime
-    axis no lane axis shares is the plane's own length, or ``<label>=N``). The
+    axis no sample axis shares is the plane's own length, or ``<label>=N``). The
     gradient of a table is also accepted compact, as the table is: an array of
     another rank whose element count is the payload times the stated axes times
     at most one runtime axis, whose extent is the quotient (a count that does not
     divide is refused); with two or more runtime axes only the shape
     ``(*payload, *axes)`` is accepted. The runtime states the same rule for every plane."""
-    from ._lane_bind import free_labels, output_shape
+    from ._sample_bind import free_labels, output_shape
 
     try:
         got = tuple(asked.view(value).shape)
@@ -422,7 +422,7 @@ def _check_compact_arg(
     """A Matrix the kernel reads only at sample indices (a broadcast input) is bound
     compact, ``(rows*cols, columns)``: its columns are the extents of the axes it
     varies along, so a sample can never index past the plane or into another's matrix."""
-    from ._lane_bind import gather_columns
+    from ._sample_bind import gather_columns
 
     try:
         got = tuple(asked.view(value).shape)
@@ -446,7 +446,7 @@ def _check_adjoint_arg(
     sidecar: dict, name: str, value, arrays: dict, errors: list, asked: Asked
 ) -> None:
     """The gradient of a lookup plane holds as many elements as that plane: the
-    kernel scatters into it by the plane's own index, never by lane."""
+    kernel scatters into it by the plane's own index, never by sample."""
     like = sidecar["adjoint_like"][name]
     try:
         got, want = asked.view(value).shape, asked.view(arrays[like]).shape
@@ -493,6 +493,37 @@ def _refuse_sample_count(sidecar: dict, n_samples: int) -> None:
         )
 
 
+def extent_is_the_callers(sidecar: dict, role: str, name: str) -> bool:
+    """Whether the array ``name`` is a wide output whose extent only the caller knows: no call makes it, the caller binds it."""
+    return (
+        role == "plane_out"
+        and name not in sidecar["zeroed_outputs"]
+        and name not in (sidecar.get("plane_axes") or {})
+    )
+
+
+def made_by_a_call(sidecar: dict, arg_spec, outputs, arrays: dict) -> frozenset:
+    """The outputs of ``outputs`` that a direct call of the plan makes when ``arrays`` leaves them out, as
+    :meth:`~hawk.runtime.LoadedKernel._made_outputs` makes them: not one whose extent is the caller's
+    (:func:`extent_is_the_callers`), and not one the kernel reads before it writes, which needs its initial value."""
+    roles = {name: role for role, name in arg_spec}
+    prior = {m["name"] for m in sidecar.get("mutables") or () if m.get("prior")}
+    cells = sidecar.get("cells") or {}
+    stored = sidecar.get("run_stores") or ()
+    adjoint = sidecar.get("adjoint_like") or {}
+    return frozenset(
+        name
+        for name in outputs
+        if name not in prior
+        and (
+            name in cells
+            or name in stored
+            or adjoint.get(name) in arrays
+            or not extent_is_the_callers(sidecar, roles[name], name)
+        )
+    )
+
+
 def _check_bind(
     sidecar: dict,
     arg_spec,
@@ -500,6 +531,7 @@ def _check_bind(
     n_samples: int,
     choice=_NO_CHOICE,
     asked: Asked | None = None,
+    made: frozenset = frozenset(),
 ) -> None:
     """Every bound argument, checked against the kernel's own declaration
     — before any address is taken. Raises ONE :class:`~hawk.HawkError`
@@ -508,7 +540,8 @@ def _check_bind(
     The declaration is read from the description alone — ``arg_dtypes`` and
     ``arg_shapes`` — so nothing here
     special-cases a kernel or feature by name. ``asked`` is the bind's table of
-    what its arrays answer (:class:`~hawk._place.Asked`)."""
+    what its arrays answer (:class:`~hawk._place.Asked`); ``made``: the arguments a direct call would make
+    (:func:`made_by_a_call`), whose refusal names the call."""
     asked = Asked() if asked is None else asked
     kernel_name = sidecar.get("kernel", "?")
     _refuse_sample_count(sidecar, n_samples)
@@ -522,9 +555,15 @@ def _check_bind(
         if role == "nsamples":
             continue
         if name not in arrays:
+            way_out = (
+                ": bind writes into your own arrays, so pass one "
+                "(a call of the plan, plan(...), makes it for you)"
+                if name in made
+                else ""
+            )
             errors.append(
                 f"argument {name!r}: this kernel declares a {role!r} slot "
-                f"for it, but no value was bound"
+                f"for it, but no value was bound{way_out}"
             )
             continue
         if role == "uniform":

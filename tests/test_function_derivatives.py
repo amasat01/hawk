@@ -27,7 +27,7 @@ from hawk import HawkError
 from hawk.artifact import emit_source
 from hawk.trace.kernel import Kernel
 
-LANES = 64
+SAMPLES = 64
 USES = 16
 EPS = np.finfo(np.float64).eps
 
@@ -79,7 +79,7 @@ def energy(v: hawk.Vector[3], k: hawk.Scalar) -> hawk.Scalar:
 
 def _xy():
     rng = np.random.default_rng(11)
-    return rng.uniform(0.5, 1.5, LANES), rng.uniform(-1.0, 1.0, LANES)
+    return rng.uniform(0.5, 1.5, SAMPLES), rng.uniform(-1.0, 1.0, SAMPLES)
 
 
 def _text(kernel, target="host"):
@@ -95,7 +95,7 @@ def _tangent(primal, cache_dir, **planes):
     """The tangent of the output ``out`` of ``primal`` along the ``dot_*`` planes given, run on the host."""
     kernel = Kernel(f"{primal.name}_jvp", hawk.diff.jvp(primal))
     shape = planes["dot_out"].shape if "dot_out" in planes else None
-    planes.setdefault("dot_out", np.zeros(LANES) if shape is None else np.zeros(shape))
+    planes.setdefault("dot_out", np.zeros(SAMPLES) if shape is None else np.zeros(shape))
     hawk.deploy(kernel, targets=("host",), cache_dir=cache_dir)(**planes)
     return planes["dot_out"]
 
@@ -131,7 +131,7 @@ _KERNELS = {"traced": _traced_kernel, "native": _native_kernel}
 @pytest.mark.parametrize("label", ["traced", "native"])
 def test_the_tangent_of_x_squared_plus_y_equals_its_closed_form(label, cache_dir):
     x, y = _xy()
-    dx, dy = np.full(LANES, 0.75), np.full(LANES, -0.5)
+    dx, dy = np.full(SAMPLES, 0.75), np.full(SAMPLES, -0.5)
     got = _tangent(_KERNELS[label], cache_dir, x=x, y=y, dot_x=dx, dot_y=dy)
     assert _within(got, [2.0 * x * dx, dy])
 
@@ -139,7 +139,7 @@ def test_the_tangent_of_x_squared_plus_y_equals_its_closed_form(label, cache_dir
 @pytest.mark.parametrize("label", ["traced", "native"])
 def test_the_gradient_of_x_squared_plus_y_equals_its_closed_form(label, cache_dir):
     x, y = _xy()
-    bar = np.full(LANES, 1.25)
+    bar = np.full(SAMPLES, 1.25)
     gx, gy = _gradients(_KERNELS[label], cache_dir, ("x", "y"), x=x, y=y, bar_out=bar)
     assert _within(gx, [2.0 * x * bar])
     assert np.array_equal(gy, bar)
@@ -184,14 +184,14 @@ def test_sixteen_calls_make_one_tangent_function_and_one_reverse_function_per_re
     x, y = _xy()
     scales = [1.0 + 0.1 * k for k in range(USES)]
     got = _tangent(
-        kern, cache_dir, x=x, y=y, dot_x=np.ones(LANES), dot_y=np.ones(LANES)
+        kern, cache_dir, x=x, y=y, dot_x=np.ones(SAMPLES), dot_y=np.ones(SAMPLES)
     )
     assert _within(
-        got, [2.0 * s * s * x for s in scales] + [np.full(LANES, float(USES))]
+        got, [2.0 * s * s * x for s in scales] + [np.full(SAMPLES, float(USES))]
     )
-    gx, gy = _gradients(kern, cache_dir, ("x", "y"), x=x, y=y, bar_out=np.ones(LANES))
+    gx, gy = _gradients(kern, cache_dir, ("x", "y"), x=x, y=y, bar_out=np.ones(SAMPLES))
     assert _within(gx, [2.0 * s * s * x for s in scales])
-    assert np.array_equal(gy, np.full(LANES, float(USES)))
+    assert np.array_equal(gy, np.full(SAMPLES, float(USES)))
 
 
 def test_a_function_calling_a_function_has_the_derivative_of_the_composition(cache_dir):
@@ -200,10 +200,10 @@ def test_a_function_calling_a_function_has_the_derivative_of_the_composition(cac
         out = outer(a, b)
 
     a, b = _xy()
-    da, db = np.full(LANES, 0.5), np.full(LANES, 2.0)
+    da, db = np.full(SAMPLES, 0.5), np.full(SAMPLES, 2.0)
     got = _tangent(kern, cache_dir, a=a, b=b, dot_a=da, dot_b=db)
     assert _within(got, [2.0 * a * b * da, (a * a + 2.0 * b) * db])
-    ga, gb = _gradients(kern, cache_dir, ("a", "b"), a=a, b=b, bar_out=np.ones(LANES))
+    ga, gb = _gradients(kern, cache_dir, ("a", "b"), a=a, b=b, bar_out=np.ones(SAMPLES))
     assert _within(ga, [2.0 * a * b])
     assert _within(gb, [a * a, 2.0 * b])
 
@@ -213,11 +213,11 @@ def test_a_function_whose_body_holds_a_loop_has_the_derivative_of_the_series(cac
     def kern(x: hawk.Scalar, out: hawk.Mutable[hawk.Scalar]):
         out = horner(x)
 
-    x = np.linspace(0.1, 0.9, LANES)
+    x = np.linspace(0.1, 0.9, SAMPLES)
     slope = [j * x ** (j - 1) for j in range(1, STEPS)]
-    got = _tangent(kern, cache_dir, x=x, dot_x=np.ones(LANES))
+    got = _tangent(kern, cache_dir, x=x, dot_x=np.ones(SAMPLES))
     assert _within(got, slope)
-    (gx,) = _gradients(kern, cache_dir, ("x",), x=x, bar_out=np.ones(LANES))
+    (gx,) = _gradients(kern, cache_dir, ("x",), x=x, bar_out=np.ones(SAMPLES))
     assert _within(gx, slope)
 
 
@@ -227,13 +227,13 @@ def test_a_vector_parameter_has_a_vector_gradient_and_a_tangent_along_it(cache_d
         out = energy(v, k)
 
     rng = np.random.default_rng(4)
-    v, k = rng.uniform(-1.0, 1.0, (3, LANES)), rng.uniform(0.5, 1.5, LANES)
-    dv, dk = rng.uniform(-1.0, 1.0, (3, LANES)), np.full(LANES, 0.25)
+    v, k = rng.uniform(-1.0, 1.0, (3, SAMPLES)), rng.uniform(0.5, 1.5, SAMPLES)
+    dv, dk = rng.uniform(-1.0, 1.0, (3, SAMPLES)), np.full(SAMPLES, 0.25)
     got = _tangent(kern, cache_dir, v=v, k=k, dot_v=dv, dot_k=dk)
     assert _within(
         got, [2.0 * k * v[i] * dv[i] for i in range(3)] + [dk * (v * v).sum(axis=0)]
     )
-    bar = np.full(LANES, 0.5)
+    bar = np.full(SAMPLES, 0.5)
     gv, gk = _gradients(kern, cache_dir, ("v", "k"), v=v, k=k, bar_out=bar)
     for i in range(3):
         assert _within(gv[i], [2.0 * k * v[i] * bar])
@@ -247,12 +247,12 @@ def test_the_authors_rule_on_a_traced_function_replaces_the_derived_one(cache_di
 
     x, y = _xy()
     got = _tangent(
-        kern, cache_dir, x=x, y=y, dot_x=np.ones(LANES), dot_y=np.ones(LANES)
+        kern, cache_dir, x=x, y=y, dot_x=np.ones(SAMPLES), dot_y=np.ones(SAMPLES)
     )
-    assert _within(got, [x, np.full(LANES, 3.0)])
-    gx, gy = _gradients(kern, cache_dir, ("x", "y"), x=x, y=y, bar_out=np.ones(LANES))
+    assert _within(got, [x, np.full(SAMPLES, 3.0)])
+    gx, gy = _gradients(kern, cache_dir, ("x", "y"), x=x, y=y, bar_out=np.ones(SAMPLES))
     assert _within(gx, [x])
-    assert np.array_equal(gy, np.full(LANES, 3.0))
+    assert np.array_equal(gy, np.full(SAMPLES, 3.0))
 
 
 def test_a_native_function_with_only_one_rule_is_refused_in_the_other_direction():
@@ -313,7 +313,7 @@ def test_a_rule_may_be_a_native_function(cache_dir):
         out = cube(x)
 
     x, _ = _xy()
-    got = _tangent(kern, cache_dir, x=x, dot_x=np.ones(LANES))
+    got = _tangent(kern, cache_dir, x=x, dot_x=np.ones(SAMPLES))
     assert _within(got, [3.0 * x * x])
 
 
@@ -328,8 +328,8 @@ def test_the_tangent_of_the_reverse_of_a_traced_function_equals_the_second_deriv
     second = Kernel("outer_jvp_vjp", hawk.diff.jvp(reverse, wrt=["x"]))
     x, y = _xy()
     planes = {
-        "x": x, "y": y, "bar_out": np.ones(LANES), "dot_x": np.ones(LANES),
-        "dot_bar_x": np.zeros(LANES), "dot_bar_y": np.zeros(LANES),
+        "x": x, "y": y, "bar_out": np.ones(SAMPLES), "dot_x": np.ones(SAMPLES),
+        "dot_bar_x": np.zeros(SAMPLES), "dot_bar_y": np.zeros(SAMPLES),
     }  # fmt: skip
     hawk.deploy(second, targets=("host",), cache_dir=cache_dir)(**planes)
     # outer = (x*x + y) * y: d/dx = 2 x y, whose derivative along x is 2 y; d/dy = x*x + 2 y, along x it is 2 x
@@ -347,12 +347,12 @@ def test_a_call_inside_a_loop_of_the_kernel_has_the_derivative_of_the_sum(cache_
 
     x, y = _xy()
     got = _tangent(
-        kern, cache_dir, x=x, y=y, dot_x=np.ones(LANES), dot_y=np.ones(LANES)
+        kern, cache_dir, x=x, y=y, dot_x=np.ones(SAMPLES), dot_y=np.ones(SAMPLES)
     )
-    assert _within(got, [8.0 * x, np.full(LANES, 4.0)])
-    gx, gy = _gradients(kern, cache_dir, ("x", "y"), x=x, y=y, bar_out=np.ones(LANES))
+    assert _within(got, [8.0 * x, np.full(SAMPLES, 4.0)])
+    gx, gy = _gradients(kern, cache_dir, ("x", "y"), x=x, y=y, bar_out=np.ones(SAMPLES))
     assert _within(gx, [8.0 * x])
-    assert np.array_equal(gy, np.full(LANES, 4.0))
+    assert np.array_equal(gy, np.full(SAMPLES, 4.0))
 
 
 def test_a_function_called_in_and_out_of_a_loop_has_one_tangent_definition():

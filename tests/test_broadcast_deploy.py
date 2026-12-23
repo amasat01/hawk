@@ -1,7 +1,7 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-"""``hawk.deploy(k)`` takes a per-lane input given broadcast, as ``k(...)`` does.
+"""``hawk.deploy(k)`` takes a per-sample input given broadcast, as ``k(...)`` does.
 
 The plan keeps the hawk kernel it was built from: a broadcast shape runs the
 kernel's twin of that pattern (:mod:`hawk._broadcast`), built once per pattern
@@ -33,21 +33,21 @@ from hawk.diff import vjp
 from hawk.trace.kernel import Kernel
 
 A, NB, NC = 3, 4, 6
-LANE = (A, NB, NC)
+SAMPLE = (A, NB, NC)
 
 
 @hawk.kernel
-def daffine(lane: Grid["a", "b":4, "c":6], x: Scalar) -> Scalar:
+def daffine(sample: Grid["a", "b":4, "c":6], x: Scalar) -> Scalar:
     return 2.0 * x + 1.0
 
 
 @hawk.kernel
-def dcube(lane: Grid["a", "b":4, "c":6], x: Scalar) -> Scalar:
+def dcube(sample: Grid["a", "b":4, "c":6], x: Scalar) -> Scalar:
     return x * x * x
 
 
 @hawk.kernel
-def dmix(lane: Grid["a", "b":4, "c":6], v: Vector[3]) -> Scalar:
+def dmix(sample: Grid["a", "b":4, "c":6], v: Vector[3]) -> Scalar:
     return v[0] * v[1] + 2.0 * v[2]
 
 
@@ -68,7 +68,7 @@ def rng():
     return np.random.default_rng(23)
 
 
-def _full(x, shape=LANE):
+def _full(x, shape=SAMPLE):
     return np.broadcast_to(np.asarray(x), shape)
 
 
@@ -91,8 +91,8 @@ def test_deploy_run_call_and_bind_match_numpy_for_each_pattern(plans, rng, shape
     want = 2.0 * _full(x) + 1.0
     np.testing.assert_array_equal(np.asarray(plan(x, a=A)), want)
     np.testing.assert_array_equal(np.asarray(plan(x=x, a=A)), want)
-    np.testing.assert_array_equal(np.asarray(plan(x=x, out=np.zeros(LANE), a=A)), want)
-    out = np.zeros(LANE)
+    np.testing.assert_array_equal(np.asarray(plan(x=x, out=np.zeros(SAMPLE), a=A)), want)
+    out = np.zeros(SAMPLE)
     plan.bind(x=x, out=out, a=A).launch()
     np.testing.assert_array_equal(out, want)
 
@@ -100,16 +100,16 @@ def test_deploy_run_call_and_bind_match_numpy_for_each_pattern(plans, rng, shape
 @pytest.mark.parametrize("shape", [(3, 1, NB, NC), (3,)])
 def test_deploy_broadcast_vector_input_keeps_its_head(plans, rng, shape):
     v = rng.random(shape) + 0.5
-    lane = np.broadcast_to(v.reshape(3, *(1,) * (4 - v.ndim), *v.shape[1:]) if v.ndim > 1
-                           else v.reshape(3, 1, 1, 1), (3, *LANE))
-    want = lane[0] * lane[1] + 2.0 * lane[2]
+    sample = np.broadcast_to(v.reshape(3, *(1,) * (4 - v.ndim), *v.shape[1:]) if v.ndim > 1
+                           else v.reshape(3, 1, 1, 1), (3, *SAMPLE))
+    want = sample[0] * sample[1] + 2.0 * sample[2]
     np.testing.assert_allclose(np.asarray(plans["dmix"](v, a=A)), want, rtol=1e-15)
-    np.testing.assert_allclose(np.asarray(plans["dmix"](v=v, out=np.zeros(LANE), a=A)), want, rtol=1e-15)
+    np.testing.assert_allclose(np.asarray(plans["dmix"](v=v, out=np.zeros(SAMPLE), a=A)), want, rtol=1e-15)
 
 
 def test_a_dense_shape_runs_the_plan_itself(plans, rng):
     plan = plans["daffine"]
-    x = rng.random(LANE)
+    x = rng.random(SAMPLE)
     patterns, _shown, _planes = B.routed(daffine, {"x": x, "a": A}, "daffine")
     assert patterns == {}
     np.testing.assert_array_equal(np.asarray(plan(x, a=A)), 2.0 * x + 1.0)
@@ -134,7 +134,7 @@ def deploys(monkeypatch):
 def test_twin_plan_memoised_per_pattern(cache_dir, rng, deploys):
     plan = hawk.deploy(daffine, targets=("host",), cache_dir=cache_dir)
     twins = [kernel for kernel, _settings in deploys if kernel is not daffine]
-    for shape, count in [((A, 1, NC), 1), ((A, 1, NC), 1), ((NC,), 2), (LANE, 2)]:
+    for shape, count in [((A, 1, NC), 1), ((A, 1, NC), 1), ((NC,), 2), (SAMPLE, 2)]:
         plan(rng.random(shape), a=A)
         twins = [kernel for kernel, _settings in deploys if kernel is not daffine]
         assert len(twins) == count          # the repeat and the exact shape build nothing
@@ -169,7 +169,7 @@ def test_deploy_options_reach_the_twin(tmp_path, rng, deploys):
 def test_bind_then_rebind_the_compact_buffer_only(plans, rng):
     plan = plans["daffine"]
     x = rng.random((A, 1, NC))
-    out = np.zeros(LANE)
+    out = np.zeros(SAMPLE)
     bound = plan.bind(x=x, out=out, a=A)
     bound.launch()
     np.testing.assert_array_equal(out, 2.0 * _full(x) + 1.0)
@@ -179,7 +179,7 @@ def test_bind_then_rebind_the_compact_buffer_only(plans, rng):
     with pytest.raises(HawkError, match=r"varying along \[a, c\].*rebound varying along \[c\]"):
         bound.rebind(x=rng.random(NC))
     with pytest.raises(HawkError, match=r"varying along \[a, c\].*rebound the exact sample shape"):
-        bound.rebind(x=rng.random(LANE))
+        bound.rebind(x=rng.random(SAMPLE))
     x3 = rng.random((A, 1, NC))                  # any shape of the bound pattern is taken, as the caller's own buffer
     bound.rebind(x=x3).launch()
     np.testing.assert_array_equal(out, 2.0 * _full(x3) + 1.0)
@@ -188,19 +188,19 @@ def test_bind_then_rebind_the_compact_buffer_only(plans, rng):
 
 def test_rebind_of_a_number_and_of_a_one_cell_array_keep_their_kinds(plans, rng):
     plan = plans["daffine"]
-    out = np.zeros(LANE)
+    out = np.zeros(SAMPLE)
     bound = plan.bind(x=0.5, out=out, a=A)
     bound.launch()
-    np.testing.assert_array_equal(out, np.full(LANE, 2.0))
+    np.testing.assert_array_equal(out, np.full(SAMPLE, 2.0))
     bound.rebind(x=1.5).launch()
-    np.testing.assert_array_equal(out, np.full(LANE, 4.0))
+    np.testing.assert_array_equal(out, np.full(SAMPLE, 4.0))
     with pytest.raises(HawkError, match=r"was bound by value.*cannot be rebound varying along \[\]"):
         bound.rebind(x=np.array([2.5]))
     cell = np.array([0.5])
     bound = plan.bind(x=cell, out=out, a=A)
     cell[0] = 2.0                                 # the caller's memory: an update in place is what the next launch reads
     bound.launch()
-    np.testing.assert_array_equal(out, np.full(LANE, 5.0))
+    np.testing.assert_array_equal(out, np.full(SAMPLE, 5.0))
     with pytest.raises(HawkError, match=r"was bound varying along \[\].*rebound by value"):
         bound.rebind(x=1.5)
 
@@ -218,7 +218,7 @@ def test_graph_swaps_a_same_shape_buffer_and_refuses_any_other(plans, rng):
         g.result = out
         return g
 
-    out = np.zeros(LANE)
+    out = np.zeros(SAMPLE)
     x0 = rng.random((A, 1, NC))
     graph = affine(x0, out)
     np.testing.assert_array_equal(graph(), 2.0 * _full(x0) + 1.0)
@@ -248,24 +248,24 @@ R5 = r"daffine: argument 'x' has shape \(3, 1, 6\), which broadcasts against \(a
 def test_a_plan_over_a_loaded_artifact_refuses_a_broadcast_shape_by_name(tmp_path_factory, cache_dir, rng):
     plan = hawk.plan(_loaded_plan(tmp_path_factory, cache_dir))
     with pytest.raises(HawkError, match=R5):
-        plan.bind(x=rng.random((A, 1, NC)), out=np.zeros(LANE), a=A)
+        plan.bind(x=rng.random((A, 1, NC)), out=np.zeros(SAMPLE), a=A)
     with pytest.raises(HawkError, match=R5):
-        plan(x=rng.random((A, 1, NC)), out=np.zeros(LANE), a=A)
+        plan(x=rng.random((A, 1, NC)), out=np.zeros(SAMPLE), a=A)
     with pytest.raises(HawkError, match="loaded artifact, which carries no call signature"):
-        plan(rng.random(LANE), a=A)
+        plan(rng.random(SAMPLE), a=A)
 
 
 def test_artifact_door_refusal_is_the_plan_refusal(tmp_path_factory, cache_dir, rng):
 
     with pytest.raises(HawkError, match=R5):
-        hawk.run(_loaded_plan(tmp_path_factory, cache_dir), x=rng.random((A, 1, NC)), out=np.zeros(LANE), a=A)
+        hawk.run(_loaded_plan(tmp_path_factory, cache_dir), x=rng.random((A, 1, NC)), out=np.zeros(SAMPLE), a=A)
 
 
 # 7. exact planes stay exact; a bad shape names both shapes
 
 def test_written_plane_stays_exact_through_deploy_run(plans, rng):
     with pytest.raises(HawkError, match=r"'out' has shape \(3, 1, 6\).*exact shape \(a, 4, 6\)"):
-        plans["daffine"](x=rng.random(LANE), out=np.zeros((A, 1, NC)), a=A)
+        plans["daffine"](x=rng.random(SAMPLE), out=np.zeros((A, 1, NC)), a=A)
 
 
 def test_incompatible_shape_names_both_shapes_through_deploy(plans, rng):
@@ -283,28 +283,28 @@ def _reverse(plan, name, value, cot, wrt=None):
         plan(out=out, a=A, **{name: value})
         return g
 
-    graph = run(value, np.zeros(LANE))
+    graph = run(value, np.zeros(SAMPLE))
     graph()
     return np.asarray(hawk.reverse(graph.record, {"out": cot.reshape(-1)}, wrt=wrt)[name])
 
 
 def test_a_dense_input_is_reversed_through_a_recorded_graph(plans, rng):
-    x, g = rng.random(LANE) + 0.5, rng.random(LANE) - 0.5
-    np.testing.assert_allclose(_reverse(plans["dcube"], "x", x, g).reshape(LANE), 3.0 * x**2 * g, rtol=1e-12, atol=1e-13)
+    x, g = rng.random(SAMPLE) + 0.5, rng.random(SAMPLE) - 0.5
+    np.testing.assert_allclose(_reverse(plans["dcube"], "x", x, g).reshape(SAMPLE), 3.0 * x**2 * g, rtol=1e-12, atol=1e-13)
 
 
 @pytest.mark.parametrize("shape", [(A, 1, NC), (NC,), (1,), (A, NB, 1)])
 def test_recorded_reverse_sums_the_broadcast_axes(plans, rng, shape):
-    x, g = rng.random(shape) + 0.5, rng.random(LANE) - 0.5
+    x, g = rng.random(shape) + 0.5, rng.random(SAMPLE) - 0.5
     got = _reverse(plans["dcube"], "x", x, g)
     want = _summed(3.0 * _full(x) ** 2 * g, np.shape(x))
     assert got.shape == np.shape(x)                              # the gradient has the shape of the caller's input
     np.testing.assert_allclose(got, want, rtol=1e-12, atol=1e-13)
 
 
-def test_recorded_reverse_of_a_number_is_the_sum_over_every_lane_and_a_one_element_array_gives_the_same(plans, rng):
-    x, g = 0.7, rng.random(LANE) - 0.5
-    want = np.sum(3.0 * x**2 * g)                                # d(x^3)/dx summed over the lanes the number is read by
+def test_recorded_reverse_of_a_number_is_the_sum_over_every_sample_and_a_one_element_array_gives_the_same(plans, rng):
+    x, g = 0.7, rng.random(SAMPLE) - 0.5
+    want = np.sum(3.0 * x**2 * g)                                # d(x^3)/dx summed over the samples the number is read by
     number = _reverse(plans["dcube"], "x", x, g, wrt="x")
     assert number.shape == ()
     np.testing.assert_allclose(number, want, rtol=1e-12)
@@ -312,17 +312,17 @@ def test_recorded_reverse_of_a_number_is_the_sum_over_every_lane_and_a_one_eleme
 
 
 def test_recorded_reverse_of_a_broadcast_vector(plans, rng):
-    v, g = rng.random((3, 1, NB, NC)) + 0.5, rng.random(LANE)
+    v, g = rng.random((3, 1, NB, NC)) + 0.5, rng.random(SAMPLE)
     got = _reverse(plans["dmix"], "v", v, g)
-    lane = np.broadcast_to(v, (3, *LANE))
-    parts = np.stack([lane[1] * g, lane[0] * g, 2.0 * g])
+    sample = np.broadcast_to(v, (3, *SAMPLE))
+    parts = np.stack([sample[1] * g, sample[0] * g, 2.0 * g])
     want = np.stack([_summed(p, v.shape[1:]) for p in parts])
     np.testing.assert_allclose(got.reshape(v.shape), want, rtol=1e-12, atol=1e-13)
 
 
 def test_recorded_reverse_is_compensated_and_equals_the_hawk_door(plans, rng, run_cache):
     x = np.full((A, 1, NC), 1e8)
-    g = (rng.random(LANE) - 0.5) * 1e-8
+    g = (rng.random(SAMPLE) - 0.5) * 1e-8
     got = _reverse(plans["dcube"], "x", x, g).reshape(A, 1, NC)
     door = Kernel("dcube_vjp", vjp(dcube, wrt=("x",)))(x=x, bar_out=g, a=A)
     np.testing.assert_array_equal(got, np.asarray(door).reshape(A, 1, NC))
@@ -335,7 +335,7 @@ def test_recorded_reverse_is_compensated_and_equals_the_hawk_door(plans, rng, ru
 
 
 def test_a_derivative_plan_routes_a_broadcast_input(rng, run_cache):
-    x, g = rng.random((A, 1, NC)) + 0.5, rng.random(LANE) - 0.5
+    x, g = rng.random((A, 1, NC)) + 0.5, rng.random(SAMPLE) - 0.5
     d = Kernel("dcube_vjp2", vjp(dcube, wrt=("x",)))
     got = np.asarray(hawk.deploy(d)(x=x, bar_out=g, a=A))
     np.testing.assert_allclose(got, _summed(3.0 * _full(x) ** 2 * g, x.shape), rtol=1e-12, atol=1e-13)
@@ -345,7 +345,7 @@ def test_a_derivative_plan_routes_a_broadcast_input(rng, run_cache):
 def test_the_direct_vjp_call_is_compensated_against_fsum(rng, run_cache):
     """One adjoint cell sums the NB sample products it serves; the compensated sum rounds once."""
     x = np.full((A, 1, NC), 1e8)
-    g = (rng.random(LANE) - 0.5) * 1e-8
+    g = (rng.random(SAMPLE) - 0.5) * 1e-8
     got = Kernel("dcube_vjp3", vjp(dcube, wrt=("x",)))(x=x, bar_out=g, a=A)
     assert got.shape == x.shape
     terms = 3.0 * x[:, :, None, :] ** 2 * g[:, None, :, :]         # (A, 1, NB, NC): the products one adjoint cell sums
@@ -363,13 +363,13 @@ def test_a_broadcast_call_equals_the_serial_run_of_the_expanded_input_byte_for_b
     x = rng.random(shape)
     team = np.asarray(plans["daffine"](x, a=A))
     serial = hawk.plan(_loaded_plan(tmp_path_factory, cache_dir), hawk.HostSerial)(
-        x=np.ascontiguousarray(_full(x)), out=np.zeros(LANE), a=A)
+        x=np.ascontiguousarray(_full(x)), out=np.zeros(SAMPLE), a=A)
     assert team.tobytes() == np.asarray(serial).tobytes()
 
 
 @pytest.mark.parametrize("scalar_type, dtype", [("float32", np.float32), ("float64", np.float64)])
 def test_a_derivative_deployed_in_each_precision_names_the_primal_built_in_that_precision(tmp_path, rng, scalar_type, dtype):
-    x, g = (rng.random((A, 1, NC)) + 0.5).astype(dtype), (rng.random(LANE) - 0.5).astype(dtype)
+    x, g = (rng.random((A, 1, NC)) + 0.5).astype(dtype), (rng.random(SAMPLE) - 0.5).astype(dtype)
     d = Kernel("dcube_vjp_" + scalar_type, vjp(dcube, wrt=("x",)))
     plan = hawk.deploy(d, precision=scalar_type, cache_dir=str(tmp_path / scalar_type))
     got = np.asarray(plan(x=x, bar_out=g, a=A))
@@ -388,7 +388,7 @@ def test_deploy_run_broadcast_on_the_device(cache_dir, rng):
     got = plan(cp.asarray(x), a=A)
     hawk.synchronize()              # a run over device memory is queued: the planes are read after the wait
     np.testing.assert_array_equal(cp.asnumpy(got), 2.0 * _full(x) + 1.0)
-    out = cp.zeros(LANE)
+    out = cp.zeros(SAMPLE)
     bound = plan.bind(x=cp.asarray(x), out=out, a=A)
     bound.launch()
     bound.wait()

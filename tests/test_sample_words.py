@@ -11,7 +11,9 @@ outside the sites that must spell it, and the files whose words are settled say 
 
 from __future__ import annotations
 
+import io
 import re
+import tokenize
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -28,42 +30,25 @@ _TREE = Path(__file__).resolve().parents[1]
 #: The quoted old order word in every string form, and the retired C++ tag.
 _OLD_WORD = re.compile(r"""["']lane["']|\\"lane\\"|order::lane|order::Lane""")
 #: ``{file: hits}`` the old-word search may find. The sites that must spell the old word: the refusal that names it, the
-#: release note that says what replaced it, the machine-word list (slot words) and this file's own rows. Then the arrays and
-#: cases named ``lane`` that hold sample indices, whose names change with the tests' own names.
+#: release note that says what replaced it, the machine-word list (slot words) and this file's own rows.
 _SPELLS_THE_OLD_WORD = {
     "hawk/trace/group.py": 1,  # the refusal of the old order word, naming the new one
     "CHANGELOG.md": 2,  # the release note: the old order word and the old C++ tag, beside what replaced them
     "tools/_hardware_facts.py": 1,  # the machine words: a lane there is an execution slot
     "tests/test_sample_words.py": 6,  # these rows: the search's own pattern and the refusals they ask for
 }
-_NAMED_LANE = {
-    "tests/_deployable.py": 1,
-    "tests/_written.py": 2,
-    "tests/test_across_lanes.py": 8,
-    "tests/test_emit_branch_chains.py": 1,
-    "tests/test_emit_loop_guarded_read.py": 1,
-    "tests/test_math_namespace.py": 2,
-    "tests/test_plan_clear.py": 1,
-    "tests/test_serial_oracle.py": 2,
-    "tests/test_sidecar_mutables.py": 1,
-    "tests/test_thread_box.py": 3,
-}
-#: The phrases that only ever mean a sample; ``plane axis`` is no ``lane axis``.
+#: The phrases that only ever mean a sample; a plane axis is not one of these.
+_AFTER = "axis|axes|space|set|order|index|indices|label|extent"
+_BEFORE = "flat|winning|lowest"
 _SAMPLE_PHRASE = re.compile(
-    r"(?<![a-z])(lane (axis|axes|space|set|order|index|indices|label|extent)|flat lane|winning lane|lowest lane|lane trips"
-    r"|lane chunks|per-lane (input|output|read))"
+    rf"(?<![a-z-])(lane ({_AFTER})|({_BEFORE}) lane|lane (trips|chunks)|per-lane (input|output|read))", re.IGNORECASE
 )
-#: The files whose words are settled: each says no sample-only phrase with ``lane``.
-_SETTLED = (
-    "hawk/_ir.py",
-    "hawk/artifact/request.py",
-    "hawk/diff/group.py",
-    "hawk/diff/transform.py",
-    "hawk/raising.py",
-    "hawk/trace/group.py",
-    "hawk/trace/value.py",
-    "tests/test_sample_words.py",
-)
+#: Every identifier that holds the old word inside it (a plane is no lane) but is not the bare word.
+_COMPOUND = re.compile(r"(?i)[a-z0-9_]*(?<!p)la" + "ne[a-z0-9_]*")
+_BARE = {"la" + "ne", "la" + "nes"}
+_CLASSES = {"slot", "group", "third"}
+_CODE_SUFFIXES = (".h", ".c", ".cpp", ".cu", ".sh")
+_LISTS = ("tests/slot_names.txt", "tests/slot_files.txt")
 
 
 def _text_files():
@@ -89,17 +74,86 @@ def _text_files():
 def test_the_quoted_old_order_word_is_left_only_where_it_must_be_spelled():
     found = {name: len(_OLD_WORD.findall(text)) for name, text in _text_files()}
     found = {name: hits for name, hits in found.items() if hits}
-    assert found == {**_SPELLS_THE_OLD_WORD, **_NAMED_LANE}
+    assert found == _SPELLS_THE_OLD_WORD
 
 
-def test_the_settled_files_say_no_sample_only_phrase_with_lane():
+def _rows(name):
+    """The rows of a list file: ``{first column: (class, meaning)}``."""
+    rows = {}
+    for number, line in enumerate((_TREE / name).read_text().splitlines(), 1):
+        key, kind, meaning = line.split("\t")
+        assert kind in _CLASSES and meaning, f"{name}:{number}: a row says its class and what it means"
+        assert key not in rows, f"{name}:{number}: {key} is listed twice"
+        rows[key] = (kind, meaning)
+    return rows
+
+
+def _listed_text_files():
+    """The text files whose words are checked: every file but the two lists themselves."""
+    return [(name, text) for name, text in _text_files() if name not in _LISTS]
+
+
+def _compound_words(files):
+    """``{identifier: files}`` for each word with lane inside it that is not the bare word."""
+    found = {}
+    for name, text in files:
+        for word in _COMPOUND.findall(text):
+            if word.lower() not in _BARE:
+                found.setdefault(word, set()).add(name)
+    return found
+
+
+def _bare_code_files(files):
+    """The code files that use the bare word lane or lanes as an identifier (comments and strings do not count)."""
+    found = set()
+    for name, text in files:
+        if name.endswith(".py"):
+            tokens = tokenize.generate_tokens(io.StringIO(text).readline)
+            used = any(t.type == tokenize.NAME and t.string.lower() in _BARE for t in tokens)
+        elif name.endswith(_CODE_SUFFIXES):
+            used = any(
+                re.search(r"(?i)(?<![a-z0-9_])la" + "nes?(?![a-z0-9_])", re.sub(r"(//|#).*", "", line))
+                for line in text.splitlines()
+            )
+        else:
+            used = False
+        if used:
+            found.add(name)
+    return found
+
+
+def test_every_compound_name_with_the_old_word_is_listed_with_its_class():
+    listed = _rows("tests/slot_names.txt")
+    found = _compound_words(_listed_text_files())
+    assert sorted(set(found) - set(listed)) == [], "a name with lane in it is a slot, a group or a third word: list it, or say sample"
+    assert sorted(set(listed) - set(found)) == [], "a listed name that no file uses is removed from the list"
+
+
+def test_every_code_file_using_the_bare_old_word_is_listed_with_its_class():
+    listed = _rows("tests/slot_files.txt")
+    found = _bare_code_files(_listed_text_files())
+    assert sorted(found - set(listed)) == [], "a bare lane in code is a slot or a group: list the file, or say sample"
+    assert sorted(set(listed) - found) == [], "a listed file that no longer uses the bare word is removed from the list"
+
+
+def test_no_text_says_a_sample_only_phrase_with_the_old_word():
     found = [
         f"{name}:{number}: {line.strip()}"
-        for name in _SETTLED
-        for number, line in enumerate((_TREE / name).read_text().splitlines(), 1)
-        if _SAMPLE_PHRASE.search(line) and name != "tests/test_sample_words.py"
+        for name, text in _listed_text_files()
+        for number, line in enumerate(text.splitlines(), 1)
+        if _SAMPLE_PHRASE.search(line)
     ]
     assert found == []
+
+
+def test_the_rows_see_a_stale_compound_name_and_a_stale_sentence():
+    """The two rows above are shown red by a planted name and a planted sentence."""
+    planted_name = "sample_" + "la" + "ne_flat"
+    planted_phrase = "the la" + "ne axes of a kernel"
+    files = [*_listed_text_files(), ("planted.py", f"{planted_name} = 1  # {planted_phrase}")]
+    assert planted_name in _compound_words(files)
+    assert _SAMPLE_PHRASE.search(planted_phrase)
+    assert "planted.py" not in _bare_code_files(files)
 
 
 def _summed(order):

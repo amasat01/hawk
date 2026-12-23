@@ -1,14 +1,14 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-"""A keyed accumulate whose key moves in runs of lanes commits once per run.
+"""A keyed accumulate whose key moves in runs of samples commits once per run.
 
-The lane facts (:func:`raptor.wings.base.lanes.key_run`) name the run: ``proven`` (the
-key is equal over every aligned run of W lanes), ``tested`` (no static
+The sample facts (:func:`raptor.wings.base.samples.key_run`) name the run: ``proven`` (the
+key is equal over every aligned run of W samples), ``tested`` (no static
 proof; a warp vote decides) or ``sorted`` (a ``Sorted[Index]`` key, runs
 found at run time). The emitter spells ``aether::accum::run``'s call for it
 (``add<W>``, ``addTested``, ``addSorted``, each with a compensated twin for
-the compensated target); any other key keeps the per-lane atomic. Pinned:
+the compensated target); any other key keeps the per-sample atomic. Pinned:
 
 * **Text.** The call per form on both targets from ONE body, the run state
   declared and closed by the entry, the header included only when called;
@@ -80,19 +80,19 @@ def kfb_c(x: Scalar, acc: Mutable[Scalar]):
     hawk.scatter(acc, contract="compensated")[j] += x
 
 
-# The second divisor (6) makes the lane axes a non-chain, so no run is proven:
+# The second divisor (6) makes the sample axes a non-chain, so no run is proven:
 # the key moves in runs of 64 that a warp vote finds.
 @hawk.kernel
 def ktst(x: Scalar, acc: Mutable[Scalar]):
-    lane = m.sample_index()
-    hawk.scatter(acc, contract="plain")[lane / 64] += x + 0.0 * (lane - (lane / 6) * 6)
+    sample = m.sample_index()
+    hawk.scatter(acc, contract="plain")[sample / 64] += x + 0.0 * (sample - (sample / 6) * 6)
 
 
 @hawk.kernel
 def ktst_c(x: Scalar, acc: Mutable[Scalar]):
-    lane = m.sample_index()
-    hawk.scatter(acc, contract="compensated")[lane / 64] += x + 0.0 * (
-        lane - (lane / 6) * 6
+    sample = m.sample_index()
+    hawk.scatter(acc, contract="compensated")[sample / 64] += x + 0.0 * (
+        sample - (sample / 6) * 6
     )
 
 
@@ -126,8 +126,8 @@ def kfb_a(x: Scalar, acc: Mutable[Scalar]):
 
 @hawk.kernel
 def ktst_a(x: Scalar, acc: Mutable[Scalar]):
-    lane = m.sample_index()
-    hawk.scatter(acc)[lane / 64] += x + 0.0 * (lane - (lane / 6) * 6)
+    sample = m.sample_index()
+    hawk.scatter(acc)[sample / 64] += x + 0.0 * (sample - (sample / 6) * 6)
 
 
 @hawk.kernel
@@ -226,7 +226,7 @@ TARGET_ARMS = ["host", pytest.param("cuda", marks=pytest.mark.gpu)]
 
 
 def _mixed_runs(n):
-    """Sorted segment ids whose runs are 1..40 lanes long."""
+    """Sorted segment ids whose runs are 1..40 samples long."""
     lengths = np.random.default_rng(7).integers(1, 41, n)
     return np.repeat(np.arange(n), lengths)[:n].astype(np.int32)
 
@@ -301,7 +301,7 @@ def _device_counts_unread():
 
 
 def _launch(bundle, name, target, planes):
-    """One launch of ``name`` over ``planes`` through hawk's verbs, waited for. Returns the commit counts ``(run, lane)`` the
+    """One launch of ``name`` over ``planes`` through hawk's verbs, waited for. Returns the commit counts ``(run, sample)`` the
     launch made, ``None`` on a device (see ``_commits``)."""
     bound = _bind(bundle, name, target, planes)
     counters = _commits(bundle, name, target)
@@ -375,8 +375,8 @@ def test_one_commit_per_run_within_the_sum_contract(
             compensated, case != "sorted_mixed"
         )
         return
-    run, lane = counts
-    assert lane == 0
+    run, sample = counts
+    assert sample == 0
     if target == "cuda" and compensated and case == "proven_8192":
         assert (
             n // 1024 <= run <= device_runs
@@ -407,7 +407,7 @@ def kone_a(x: Scalar, acc: Mutable[Scalar]):
     hawk.scatter(acc)[0] += x
 
 
-#: 200k terms into 16 slots: unsorted keys commit per lane, sorted keys and
+#: 200k terms into 16 slots: unsorted keys commit per sample, sorted keys and
 #: one constant key once per run.
 NB, NBIG = 16, 200_000
 BIG = {"unsorted": knon_c, "sorted": ksrt_c, "uniform": kone_c}
@@ -663,8 +663,8 @@ def test_the_reverse_of_a_sorted_read_commits_once_per_run(
     if check == "values":
         assert _error(got, by * x, key, slots, mode, what) <= _bound(compensated, False)
         return
-    run, lane = counts
-    assert lane == 0
+    run, sample = counts
+    assert sample == 0
     if target == "cuda":
         assert run == _warp_runs(key)
     else:

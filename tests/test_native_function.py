@@ -23,7 +23,7 @@ from hawk import HawkError
 from hawk.artifact import emit_source
 
 USES = 16
-LANES = 64
+SAMPLES = 64
 
 fma_sq = hawk.native(
     "fma_sq",
@@ -45,7 +45,7 @@ def _text(kernel, target="host"):
     return emit_source(kernel, targets=(target,)).sources[target].text
 
 
-def _run(kernel, cache_dir, out_shape=(LANES,), **planes):
+def _run(kernel, cache_dir, out_shape=(SAMPLES,), **planes):
     out = np.zeros(out_shape)
     hawk.deploy(kernel, targets=("host",), cache_dir=cache_dir)(out=out, **planes)
     return out
@@ -53,7 +53,7 @@ def _run(kernel, cache_dir, out_shape=(LANES,), **planes):
 
 def _xy():
     rng = np.random.default_rng(7)
-    return rng.uniform(0.5, 1.5, LANES), rng.uniform(-1.0, 1.0, LANES)
+    return rng.uniform(0.5, 1.5, SAMPLES), rng.uniform(-1.0, 1.0, SAMPLES)
 
 
 def test_a_native_function_equals_numpy_on_its_closed_form(cache_dir):
@@ -75,7 +75,7 @@ def test_a_vector_parameter_is_passed_by_reference_and_equals_numpy(cache_dir):
     def kern(v: hawk.Vector[3], out: hawk.Mutable[hawk.Scalar]):
         out = length_sq(v) + length_sq(v * 2.0)
 
-    v = np.random.default_rng(8).uniform(-1.0, 1.0, (3, LANES))
+    v = np.random.default_rng(8).uniform(-1.0, 1.0, (3, SAMPLES))
     text = _text(kern)
     assert re.search(
         r"^static inline Real hawk_fn_length_sq_\w+\(const aether::Item<Real, 3>& v\)",
@@ -142,7 +142,7 @@ def test_a_text_that_names_a_plane_fails_to_compile_and_the_failure_names_the_fu
         out = peek(x)
 
     with pytest.raises(HawkError) as refused:
-        _run(kern, cache_dir, x=np.ones(LANES))
+        _run(kern, cache_dir, x=np.ones(SAMPLES))
     message = str(refused.value)
     assert 'compile of "kern" failed' in message
     # the compiler reads the author's own numbering under the function's name: the plane is named on the second line

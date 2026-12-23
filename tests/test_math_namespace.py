@@ -18,12 +18,12 @@ of defect ``test_trace_op_exports`` was written against.
 
 THE TWO SEMANTIC ROWS at the bottom are what make the rest more than a smoke
 test. ``split_index``'s contract is a claim about WHICH coordinate varies between
-neighbouring lanes, and the identity ``lane == major * minor + minor_part``
-either holds for every lane or the whole two-dimensional launch-domain story is
+neighbouring samples, and the identity ``sample == major * minor + minor_part``
+either holds for every sample or the whole two-dimensional launch-domain story is
 wrong; it is checked against the compiled HOST artifact, sample by sample, not
 against the interpreter alone. And ``sample_index`` must be the GLOBAL index —
 ``base + flat`` — so the row runs the same kernel over a PARTITION and requires
-the same answers in the same places (an oracle whose lane numbering moved
+the same answers in the same places (an oracle whose sample numbering moved
 with the partitioning would be comparing a structure against itself).
 
 This test previously failed via two plants, both observed and both removed; recorded
@@ -41,7 +41,7 @@ import hawk.math as M
 import hawk.math as hm
 import hawk.trace.value as T
 from hawk import _ir
-from hawk.trace.lane_axes import trace_context
+from hawk.trace.sample_axes import trace_context
 from hawk.errors import HawkError
 from hawk.trace.value import TableRef, node_of
 
@@ -253,8 +253,8 @@ ADAPTERS = {
     "random.uniform": "accepts lo/hi: the primitive at the defaults, lo + (hi-lo)*u otherwise",
     "random.normal": "accepts mean/sd: the primitive at the defaults, mean + sd*z otherwise",
     "take": "the free-function spelling of a plane's own at()",
-    "sum": "a value's own-axis sum (the lane axes are hawk.sum)",
-    "mean": "a value's own-axis mean (the lane axes are hawk.sum)",
+    "sum": "a value's own-axis sum (the sample axes are hawk.sum)",
+    "mean": "a value's own-axis mean (the sample axes are hawk.sum)",
     "cmul": "complex product of two (re, im) pairs",
     "conj": "complex conjugate of an (re, im) pair",
     "abs2": "squared modulus of an (re, im) pair",
@@ -318,8 +318,8 @@ def split_identity(y: hawk.Mutable[hawk.Vector[3]]):
 
 
 @hawk.kernel
-def lane_value(y: hawk.Mutable[hawk.Scalar]):
-    """The lane index itself, as a number an oracle can compare."""
+def sample_value(y: hawk.Mutable[hawk.Scalar]):
+    """The sample index itself, as a number an oracle can compare."""
     y = M.sample_index() * 1.0
 
 
@@ -340,20 +340,20 @@ def test_floor_matches_numpy_on_the_compiled_host_path(tmp_path, cache_dir):
 def test_the_split_index_identity_holds_on_the_compiled_host_path(tmp_path,
                                                                   cache_dir):
     """RED (plant): the remainder in ``hawk/math.split_index`` spelled
-    ``lane - major`` instead of ``lane - major * minor``::
+    ``sample - major`` instead of ``sample - major * minor``::
 
         Mismatched elements: 8 / 12 (66.7%)
         Max absolute difference among violations: 6.
 
     — the minor component stopped being the remainder, and with it the third
-    component stopped reproducing the lane, which is the identity the whole
+    component stopped reproducing the sample, which is the identity the whole
     two-dimensional launch domain rests on.
     """
     got = _run(split_identity, tmp_path / "split", cache_dir)
-    lane = np.arange(N)
-    np.testing.assert_array_equal(got[0], lane // MINOR)
-    np.testing.assert_array_equal(got[1], lane % MINOR)
-    np.testing.assert_array_equal(got[2], lane)
+    sample = np.arange(N)
+    np.testing.assert_array_equal(got[0], sample // MINOR)
+    np.testing.assert_array_equal(got[1], sample % MINOR)
+    np.testing.assert_array_equal(got[2], sample)
 
 
 def test_sample_index_is_the_global_index_under_a_partition(tmp_path, cache_dir):
@@ -361,8 +361,8 @@ def test_sample_index_is_the_global_index_under_a_partition(tmp_path, cache_dir)
     partition-local one — the same property ``n_samples`` has, and for the same
     reason: an expression that moved with the partitioning would make the serial
     oracle a comparison of a structure against itself."""
-    hawk.build(lane_value, tmp_path / "lane", targets=("host",), cache_dir=cache_dir)
-    loaded = O.load(tmp_path / "lane", "lane_value")
+    hawk.build(sample_value, tmp_path / "sample", targets=("host",), cache_dir=cache_dir)
+    loaded = O.load(tmp_path / "sample", "sample_value")
     whole = O.run_kernel(loaded, N)
     np.testing.assert_array_equal(whole, np.arange(N, dtype=float))
 

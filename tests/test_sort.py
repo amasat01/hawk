@@ -32,7 +32,7 @@ DTYPES = (
 
 
 def keys_of(n, bound, dtype=np.int32, skew=False):
-    """``n`` keys in ``[0, bound)``; with ``skew`` half of the lanes are in key 0."""
+    """``n`` keys in ``[0, bound)``; with ``skew`` half of the samples are in key 0."""
     keys = RNG.integers(0, bound, size=n)
     if skew:
         keys[RNG.random(n) < 0.5] = 0

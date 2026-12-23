@@ -16,7 +16,7 @@ import hawk
 import hawk.math
 from hawk import HawkError, Mutable, Scalar, _place
 
-LANES = 1_000_000
+SAMPLES = 1_000_000
 
 
 @hawk.kernel
@@ -32,8 +32,8 @@ def built(tmp_path_factory):
     directory = tmp_path_factory.mktemp("export_order")
     host = hawk.build([churn], directory / "host", targets=("host",))
     card = hawk.build([churn], directory / "card", targets=("cuda",))
-    x = np.linspace(0.1, 1.0, LANES)
-    want = np.zeros(LANES)
+    x = np.linspace(0.1, 1.0, SAMPLES)
+    want = np.zeros(SAMPLES)
     hawk.plan(hawk.load(host.directory, "churn"), hawk.HostSerial).bind(
         x=x, y=want
     ).launch()
@@ -44,7 +44,7 @@ def _bound(built):
     """A launch bound over fresh device arrays, with nothing queued behind it, its output array and the host's values."""
     plan, x, want = built
     there = hawk.asarray(x, device="cuda:0")
-    out = hawk.asarray(np.zeros(LANES), device="cuda:0")
+    out = hawk.asarray(np.zeros(SAMPLES), device="cuda:0")
     bound = plan.bind(x=there, y=out)
     hawk.synchronize()
     return bound, out, want
@@ -115,7 +115,7 @@ def test_an_export_waits_for_every_consumer_but_one_that_asks_not_to_and_a_bind_
     """No wait counter is exposed by the library, so the door the array holds is stood in for and its waits counted."""
     plan, x, _ = built
     there = hawk.asarray(x, device="cuda:0")
-    out = hawk.asarray(np.zeros(LANES), device="cuda:0")
+    out = hawk.asarray(np.zeros(SAMPLES), device="cuda:0")
     counting = [_Counting(array._door) for array in (there, out)]
     for array, door in zip((there, out), counting):
         array._door = door

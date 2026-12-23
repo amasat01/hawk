@@ -108,7 +108,7 @@ def test_a_reorder_moves_the_tangent_by_the_same_order_and_the_gradient_back():
     want = np.empty(N)
     want[order] = np.arange(
         N, dtype=float
-    )  # lane order[j] of x lands at place j, so gets the seed of place j
+    )  # sample order[j] of x lands at place j, so gets the seed of place j
     assert _near(gradients["x"], 2.0 * X * want, 2.0 * X * want, 1)
 
 
@@ -131,7 +131,7 @@ def maximum_program(x, y, t) -> hawk.Graph:
 @pytest.mark.parametrize(
     "program, pick", [(extremum_program, np.argmin), (maximum_program, np.argmax)]
 )
-def test_the_tangent_and_the_gradient_of_a_minimum_and_a_maximum_are_those_of_the_winning_lane(
+def test_the_tangent_and_the_gradient_of_a_minimum_and_a_maximum_are_those_of_the_winning_sample(
     program, pick
 ):
     base = np.array(
@@ -256,7 +256,7 @@ def test_a_chain_of_a_kernel_a_sort_a_reorder_a_scan_and_a_reduce_equals_the_num
         X.copy(), keys, *_zeros(N, N, 1), cotangents={"t": np.ones(1)}
     )
     place = np.empty(N, dtype=int)
-    place[order] = np.arange(N)  # the sorted place of lane i
+    place[order] = np.arange(N)  # the sorted place of sample i
     want = 2.0 * X * (N - place)
     assert _near(gradients["x"], want, want, 2)
     # <bar, J dot> both ways: the cotangent is one, so the tangent output equals the gradient dotted with the tangent input
@@ -355,7 +355,7 @@ def _running_program(op: str, exclusive: bool):
     return running
 
 
-#: Squares with ties (lanes 1 and 4, lanes 2 and 9) and a smaller value late.
+#: Squares with ties (samples 1 and 4, samples 2 and 9) and a smaller value late.
 _TIED = np.array(
     [
         0.9,
@@ -379,16 +379,16 @@ _TIED = np.array(
 
 
 def _winners(squares, op: str, exclusive: bool):
-    """The loop the test checks against: the lowest lane among the winners of each prefix (a NaN never wins), -1 for none."""
+    """The loop the test checks against: the lowest sample among the winners of each prefix (a NaN never wins), -1 for none."""
     found, best = [], -1
-    for lane, value in enumerate(squares):
+    for sample, value in enumerate(squares):
         if exclusive:
             found.append(best)
         better = not np.isnan(value) and (
             best < 0
             or (value < squares[best] if op == "min" else value > squares[best])
         )
-        best = lane if better else best
+        best = sample if better else best
         if not exclusive:
             found.append(best)
     return np.array(found)
@@ -399,7 +399,7 @@ def _winners(squares, op: str, exclusive: bool):
 def test_the_tangent_of_a_running_extremum_is_the_tangent_at_the_running_winner_and_agrees_with_the_gradient(
     op, exclusive
 ):
-    """Oracle: a loop over the lanes for the winner of each prefix; the two directions agree on ``<bar, J dot>``."""
+    """Oracle: a loop over the samples for the winner of each prefix; the two directions agree on ``<bar, J dot>``."""
     running = _running_program(op, exclusive)
     graph = hawk.diff.jvp(running)(
         _TIED.copy(), *_zeros(N, N), tangents={"x": DX.copy()}
@@ -427,8 +427,8 @@ def minimum_of_squares(x, y, t) -> hawk.Graph:
     return g
 
 
-def test_a_minimum_over_an_all_nan_column_has_a_zero_tangent_and_no_lane_receives_the_cotangent():
-    """Oracle: no lane wins, so the derivative is zero both ways (the old gather read the last lane's tangent)."""
+def test_a_minimum_over_an_all_nan_column_has_a_zero_tangent_and_no_sample_receives_the_cotangent():
+    """Oracle: no sample wins, so the derivative is zero both ways (the old gather read the last sample's tangent)."""
     nan = np.full(N, np.nan)
     graph = hawk.diff.jvp(minimum_of_squares)(
         nan.copy(), *_zeros(N, 1), tangents={"x": DX.copy()}
@@ -449,8 +449,8 @@ def test_a_minimum_over_an_all_nan_column_has_a_zero_tangent_and_no_lane_receive
 def test_a_running_extremum_over_a_prefix_of_only_nan_has_a_zero_tangent_and_drops_its_cotangent(
     op, exclusive
 ):
-    """Oracle: the loop of the winners; lanes before the first number have none, so their tangent is zero and their cotangent
-    reaches no lane."""
+    """Oracle: the loop of the winners; samples before the first number have none, so their tangent is zero and their cotangent
+    reaches no sample."""
     running = _running_program(op, exclusive)
     base = _TIED.copy()
     base[:3] = np.nan
@@ -612,7 +612,7 @@ def test_the_tangent_kernel_is_deployed_with_the_settings_the_programs_kernel_wa
     )
     assert (
         graph.tangent_of(t)[0] == want[0]
-    )  # the winner is lane 0, the smallest square
+    )  # the winner is sample 0, the smallest square
 
 
 def test_a_graph_kept_for_reverse_gives_its_tangent_kernel_no_vjp():
@@ -653,7 +653,7 @@ def test_the_gradient_through_a_running_minimum_goes_to_the_running_winner_and_i
     squares = base * base
     winner = np.array(
         [int(np.argmin(squares[: i + 1])) for i in range(N)]
-    )  # lowest lane among equals
+    )  # lowest sample among equals
     want = np.zeros(N)
     np.add.at(want, winner, seed)
     want = 2.0 * base * want

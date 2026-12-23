@@ -30,7 +30,7 @@ from typing import Any
 from .. import _ir
 from ..errors import HawkError
 from .helpers import call_lowered
-from .lane_axes import current_context, trace_context
+from .sample_axes import current_context, trace_context
 from .value import Value, node_of
 
 #: How many contexts a function remembers its recording for.

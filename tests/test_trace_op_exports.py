@@ -76,7 +76,7 @@ import hawk
 import hawk.math as hm
 from hawk.diff import vjp
 from hawk import Kernel, _ir
-from hawk.trace.lane_axes import trace_context
+from hawk.trace.sample_axes import trace_context
 from hawk.trace.value import TableRef, node_of
 
 CTX = _ir.new_context()

@@ -1,8 +1,8 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-"""``Sorted[Index]``: a per-lane Index plane whose values never decrease along the
-flat lane. A promise the compiler may build on; the bind verifies it only when
+"""``Sorted[Index]``: a per-sample Index plane whose values never decrease along the
+flat sample. A promise the compiler may build on; the bind verifies it only when
 ``HAWK_CHECK_SORTED`` is set (an O(n) pass), refusing at the first position that
 breaks it. The plane is otherwise an ``Index``, and an ``Index`` binds an int32 column
 (an int64 one that fits is converted)."""
@@ -110,10 +110,10 @@ def test_the_check_refuses_the_first_offending_position(loaded, monkeypatch):
         hawk.run(loaded["by_segment"], x=x, seg=seg, acc=np.zeros(SEGMENTS))
 
 
-def test_the_check_only_reads_the_launched_lanes(loaded, monkeypatch):
+def test_the_check_only_reads_the_launched_samples(loaded, monkeypatch):
     monkeypatch.setenv("HAWK_CHECK_SORTED", "1")
     x, seg, _ = _data()
-    seg[35] = 0                                       # past the 20 lanes launched, so outside the slices passed
+    seg[35] = 0                                       # past the 20 samples launched, so outside the slices passed
     hawk.run(loaded["by_segment"], x=x[:20], seg=seg[:20], acc=np.zeros(SEGMENTS), n_samples=20)
 
 

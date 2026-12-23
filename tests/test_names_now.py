@@ -160,7 +160,7 @@ def test_no_sentence_of_hawk_says_lane_set():
         f"{path.relative_to(_PACKAGE)}:{line}"
         for path in sorted(_PACKAGE.rglob("*.py"))
         for line, text in enumerate(path.read_text().splitlines(), 1)
-        if "lane set" in text.lower()
+        if "la" + "ne set" in text.lower()
     ]
     assert said == []
 

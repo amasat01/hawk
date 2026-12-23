@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 from _eval import evaluate
 from conftest import _launch
-from _lane_kernels import BATCH, L_ALL, N_IN, S_ROW, kg_fwd
+from _sample_kernels import BATCH, L_ALL, N_IN, S_ROW, kg_fwd
 import hawk
 
 ROWS = (32, 21, 13)
@@ -31,7 +31,7 @@ def _run(bundle, target, rows, mode):
     n = rows * BATCH
     feat, th = _data(rows, mode)
     y = xp.full(n, np.nan, dtype=mode)
-    bound = _launch(bundle, "kg_fwd", target, {"lane": xp.arange(n, dtype=np.int32),
+    bound = _launch(bundle, "kg_fwd", target, {"sample": xp.arange(n, dtype=np.int32),
                                                "feat": xp.asarray(feat), "th": xp.asarray(th), "y": y})
     bound.launch()
     bound.wait()                    # a launch over device memory is queued: ``y`` is read after the wait
@@ -45,12 +45,12 @@ def test_host_values_equal_the_interpreter(tmp_path, cache_dir, rows):
     n = rows * BATCH
     feat, th = _data(rows)
     y = np.full(n, np.nan)
-    _launch(bundle, "kg_fwd", "host", {"lane": np.arange(n, dtype=np.int32), "feat": feat,
+    _launch(bundle, "kg_fwd", "host", {"sample": np.arange(n, dtype=np.int32), "feat": feat,
                                        "th": th, "y": y}).launch()
     assert not np.isnan(y).any()
-    for lane in range(0, n, 97):
-        want = float(evaluate(kg_fwd.sinks, {"lane": lane, "feat": feat, "th": th}, lanes=n, lane=lane)["y"])
-        assert y[lane] == pytest.approx(want, rel=1e-12, abs=1e-12), lane
+    for sample in range(0, n, 97):
+        want = float(evaluate(kg_fwd.sinks, {"sample": sample, "feat": feat, "th": th}, samples=n, sample=sample)["y"])
+        assert y[sample] == pytest.approx(want, rel=1e-12, abs=1e-12), sample
 
 
 @pytest.mark.gpu

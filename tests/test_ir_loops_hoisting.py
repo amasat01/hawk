@@ -62,7 +62,7 @@ def test_the_hoisted_kernel_gives_the_same_answer():
     xs = np.linspace(-1.0, 1.0, 4 + T)
     for kind in (0.0, 1.0, 2.0):
         got = evaluate(shared_row.sinks, {"x": 0.4, "kind": kind, "perm": perm, "th": th.reshape(4, W),
-                                    "xs": xs, "terminated": False}, lanes=1)["y"]
+                                    "xs": xs, "terminated": False}, samples=1)["y"]
         s = 0.4 * th[6]
         for t in range(T):
             arms = [s * th[7], s + th[8] * 0.5, np.sin(s) * th[6]]

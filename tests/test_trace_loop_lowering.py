@@ -306,7 +306,7 @@ def test_the_reverse_of_a_max_fold_is_the_branch_the_fold_took():
     actually won, which is what the taped carry is for."""
     derived = vjp(max_fold)
     table = np.array([1.0, 7.0, 3.0, 2.0])
-    got = evaluate(derived, {"t": table, "bar_y": 1.0}, lanes=ROWS)["bar_t"]
+    got = evaluate(derived, {"t": table, "bar_y": 1.0}, samples=ROWS)["bar_t"]
     want = np.zeros(ROWS)
     want[1] = 1.0
     np.testing.assert_allclose(got, want, rtol=1e-14, atol=1e-14)
@@ -384,7 +384,7 @@ def test_a_gather_loops_reverse_scatters_once_per_iteration_in_the_same_scope():
     got = evaluate(
         derived,
         {"t": table, "bar_y": 1.0},
-        lanes=ROWS * COLS,
+        samples=ROWS * COLS,
         shapes={"bar_t": (ROWS, COLS)},
     )["bar_t"]
     want = np.zeros((ROWS, COLS))
@@ -581,7 +581,7 @@ def test_a_choice_with_a_missing_operand_is_missing_and_its_derivatives_are_the_
 
 def test_the_reverse_of_a_min_fold_is_the_branch_the_fold_took():
     got = evaluate(
-        vjp(min_fold), {"t": np.array([4.0, 7.0, -3.0, 2.0]), "bar_y": 1.0}, lanes=ROWS
+        vjp(min_fold), {"t": np.array([4.0, 7.0, -3.0, 2.0]), "bar_y": 1.0}, samples=ROWS
     )["bar_t"]
     want = np.zeros(ROWS)
     want[2] = 1.0
@@ -590,11 +590,11 @@ def test_the_reverse_of_a_min_fold_is_the_branch_the_fold_took():
 
 def test_the_forward_derivative_of_a_max_fold_is_the_tangent_of_the_row_the_fold_took():
     table, tangent = np.array([1.0, 7.0, 3.0, 2.0]), np.array([0.1, 0.2, 0.3, 0.4])
-    got = evaluate(jvp(max_fold), {"t": table, "dot_t": tangent}, lanes=ROWS)["dot_y"]
+    got = evaluate(jvp(max_fold), {"t": table, "dot_t": tangent}, samples=ROWS)["dot_y"]
     np.testing.assert_allclose(got, tangent[1], rtol=1e-14, atol=1e-14)
 
 
 def test_a_max_fold_over_a_missing_row_is_missing():
     table = np.array([1.0, np.nan, 3.0, 2.0])
     assert np.isnan(np.maximum.reduce(table))
-    assert np.isnan(evaluate(max_fold.sinks, {"t": table}, lanes=ROWS)["y"])
+    assert np.isnan(evaluate(max_fold.sinks, {"t": table}, samples=ROWS)["y"])

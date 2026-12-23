@@ -95,18 +95,18 @@ def speed(v: Vector[3], y: Mutable[Scalar]):
 
 
 @kernel
-def scatter(x: Scalar, lane: Index, acc: Mutable[Scalar]):
-    hawk.scatter(acc, contract="plain")[lane] += x
+def scatter(x: Scalar, sample: Index, acc: Mutable[Scalar]):
+    hawk.scatter(acc, contract="plain")[sample] += x
 
 
 @kernel
-def scatter_c(x: Scalar, lane: Index, acc: Mutable[Scalar], acc_c: Mutable[Scalar]):
+def scatter_c(x: Scalar, sample: Index, acc: Mutable[Scalar], acc_c: Mutable[Scalar]):
     """ fixture: the SAME body as :func:`scatter`, but built under the
     compensated kind, which commits its Neumaier correction to ``acc_c``. The
     second plane is the kernel's own declaration; the SEAM decides the
     arithmetic."""
-    hawk.scatter(acc, contract="plain")[lane] += x
-    hawk.scatter(acc_c, contract="plain")[lane] += 0.0
+    hawk.scatter(acc, contract="plain")[sample] += x
+    hawk.scatter(acc_c, contract="plain")[sample] += 0.0
 
 
 @kernel
@@ -215,9 +215,9 @@ def ref_speed(v):
     return np.linalg.norm(np.asarray(v), axis=0)
 
 
-def ref_scatter(x, lane, lanes):
-    out = np.zeros(lanes, dtype=np.asarray(x).dtype)
-    np.add.at(out, np.asarray(lane).astype(int), np.asarray(x))
+def ref_scatter(x, sample, samples):
+    out = np.zeros(samples, dtype=np.asarray(x).dtype)
+    np.add.at(out, np.asarray(sample).astype(int), np.asarray(x))
     return out
 
 
@@ -277,12 +277,12 @@ def cases(n: int) -> list:
     # packer passes an integer array through AT ITS OWN dtype rather than
     # re-casting it -- so an int32 array would be decoded 8 bytes at a time.
     where = ((np.arange(n) * 7 + 3) % n).astype(np.int32)
-    # a PERMUTATION of [0, n): the scatter targets a lane that is not the
-    # sample's own column (so the class is cross_sample_write) while every lane
+    # a PERMUTATION of [0, n): the scatter targets a sample that is not the
+    # sample's own column (so the class is cross_sample_write) while every sample
     # has exactly ONE writer -- a multi-writer scatter's DEVICE commit is the 
     # seam's `atomic` slot, which is named and not built (hawk/ext), and racing
     # a plain read-modify-write here would be measuring that gap, not the row.
-    lane = ((np.arange(n) * 7 + 3) % n).astype(np.int32)
+    sample = ((np.arange(n) * 7 + 3) % n).astype(np.int32)
     q, w = quat(n), np.linspace(0.5, 2.0, n)
     return [
         ("axpb", "axpb", {"x": xs, "a": 2.0, "b": -1.0}, ref_axpb(xs, 2.0, -1.0)),
@@ -299,7 +299,7 @@ def cases(n: int) -> list:
         ("gather", "gather", {"table": table, "where": where},
          ref_gather(table, where)),
         ("speed", "speed", {"v": x3}, ref_speed(x3)),
-        ("scatter", "scatter", {"x": xs, "lane": lane}, ref_scatter(xs, lane, n)),
+        ("scatter", "scatter", {"x": xs, "sample": sample}, ref_scatter(xs, sample, n)),
         ("fraction", "fraction", {"x": xs}, ref_fraction(xs, n)),
         ("spin", "spin", {"earth__orientation__q": q, "v": x3,
                           "earth__orientation__w": w}, ref_spin(q, w, x3)),

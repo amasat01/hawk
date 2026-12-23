@@ -4,7 +4,7 @@
 """The adjoint of a selection flows only through the arm that was taken.
 
 An arm whose derivative is not finite outside its own domain (a root, a logarithm, a quotient, a power, an inverse
-trigonometric or hyperbolic function, an overflowing exponential) must leave the gradient at the lanes where it was not
+trigonometric or hyperbolic function, an overflowing exponential) must leave the gradient at the samples where it was not
 chosen exactly zero, not ``0 * inf``. Each row is judged against the closed form of the derivative and against central
 differences of the selection itself."""
 
@@ -19,13 +19,13 @@ from hawk import Kernel, Mutable, Scalar, kernel
 from hawk.diff import vjp
 from hawk.trace import flow
 
-#: Lanes inside and outside every domain below; 800 overflows the exponential, the others straddle each boundary.
+#: Samples inside and outside every domain below; 800 overflows the exponential, the others straddle each boundary.
 X = np.array([-2.0, -1.0, 0.0, 0.5, 0.9, 3.0, 800.0])
 FILL = np.array([5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0])
 STEP = 1e-6
 
 #: name: (arm as written in the kernel, domain condition as written, closed-form derivative, the arm in NumPy, domain in NumPy,
-#:        lanes on a boundary of the domain, where a central difference straddles the two sides)
+#:        samples on a boundary of the domain, where a central difference straddles the two sides)
 ROWS = {
     "sqrt": ("hm.sqrt(x)", "x > 0.0", lambda x: 0.5 / np.sqrt(x), np.sqrt, lambda x: x > 0, (0.0,)),
     "rsqrt": ("hm.rsqrt(x)", "x > 0.0", lambda x: -0.5 * x**-1.5, lambda x: 1 / np.sqrt(x), lambda x: x > 0, (0.0,)),
@@ -78,7 +78,7 @@ def gradient(cache_dir):
 
 
 def _central(name: str) -> np.ndarray:
-    """Central differences of the selection ``where(domain, arm, FILL)`` at X, with the warnings of the masked lanes off."""
+    """Central differences of the selection ``where(domain, arm, FILL)`` at X, with the warnings of the masked samples off."""
     _arm, _cond, _derivative, function, domain, _edges = ROWS[name]
 
     def selected(x):
@@ -98,5 +98,5 @@ def test_the_adjoint_is_the_derivative_of_the_taken_arm_and_zero_elsewhere(gradi
         closed = np.where(domain(X), derivative(X), 0.0)
     assert np.all(np.isfinite(got)), f"{name}: {got.tolist()}"
     np.testing.assert_allclose(got, closed, rtol=1e-12, atol=0.0)
-    away = ~np.isin(X, edges) & ~np.isin(X, [800.0])           # a lane on a boundary has no two-sided difference
+    away = ~np.isin(X, edges) & ~np.isin(X, [800.0])           # a sample on a boundary has no two-sided difference
     np.testing.assert_allclose(got[away], _central(name)[away], rtol=1e-5, atol=1e-7)

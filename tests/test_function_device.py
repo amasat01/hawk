@@ -18,7 +18,7 @@ import re
 import numpy as np
 import pytest
 from test_function_calls import (
-    LANES,
+    SAMPLES,
     USES,
     _drag,
     _sixteen,
@@ -88,12 +88,12 @@ def test_the_called_helper_runs_on_the_card_and_equals_the_longhand_kernel_and_n
 ):
     cupy = _cupy()
     rng = np.random.default_rng(3)
-    x, y = rng.uniform(0.5, 1.5, LANES), rng.uniform(-1.0, 1.0, LANES)
+    x, y = rng.uniform(0.5, 1.5, SAMPLES), rng.uniform(-1.0, 1.0, SAMPLES)
     results = {}
     for decorated in (True, False):
         (tmp_path / str(decorated)).mkdir()
         kern = _sixteen(tmp_path / str(decorated), decorated)
-        planes = {"x": cupy.asarray(x), "y": cupy.asarray(y), "out": cupy.zeros(LANES)}
+        planes = {"x": cupy.asarray(x), "y": cupy.asarray(y), "out": cupy.zeros(SAMPLES)}
         results[decorated] = _device(
             kern, tmp_path / f"b{decorated}", cache_dir, kern.name, **planes
         )["out"].get()
@@ -127,7 +127,7 @@ def test_a_vector_argument_and_result_run_on_the_card_and_equal_numpy(
     planes = {
         "v": cupy.asarray(v),
         "rho": cupy.asarray(rho),
-        "out": cupy.zeros((3, LANES)),
+        "out": cupy.zeros((3, SAMPLES)),
     }
     got = _device(kern, tmp_path, cache_dir, "kern", **planes)["out"].get()
     np.testing.assert_allclose(got, _drag(v, rho) + _drag(v, 2.0), rtol=1e-12)
@@ -152,9 +152,9 @@ def test_a_function_whose_body_holds_a_loop_runs_on_the_card_and_equals_numpy(
         )
         == 1
     )
-    x = np.linspace(0.1, 0.9, LANES)
+    x = np.linspace(0.1, 0.9, SAMPLES)
     got = _device(
-        kern, tmp_path, cache_dir, "kern", x=cupy.asarray(x), out=cupy.zeros(LANES)
+        kern, tmp_path, cache_dir, "kern", x=cupy.asarray(x), out=cupy.zeros(SAMPLES)
     )["out"].get()
 
     def series(t):
@@ -170,13 +170,13 @@ def test_the_supplied_rules_of_a_function_run_on_the_card_forward_and_reverse(
     cupy = _cupy()
     reverse = Kernel("softplus_kernel_vjp", vjp(softplus_kernel))
     forward = Kernel("softplus_kernel_jvp", jvp(softplus_kernel))
-    x = np.random.default_rng(9).uniform(-2.0, 2.0, LANES)
-    seed = np.random.default_rng(10).uniform(0.2, 1.4, LANES)
+    x = np.random.default_rng(9).uniform(-2.0, 2.0, SAMPLES)
+    seed = np.random.default_rng(10).uniform(0.2, 1.4, SAMPLES)
     sigmoid = 1.0 / (1.0 + np.exp(-x))
     planes = {
         "x": cupy.asarray(x),
         "bar_y": cupy.asarray(seed),
-        "bar_x": cupy.zeros(LANES),
+        "bar_x": cupy.zeros(SAMPLES),
     }
     got = _device(
         [softplus_kernel, reverse],
@@ -189,7 +189,7 @@ def test_the_supplied_rules_of_a_function_run_on_the_card_forward_and_reverse(
     planes = {
         "x": cupy.asarray(x),
         "dot_x": cupy.asarray(seed),
-        "dot_y": cupy.zeros(LANES),
+        "dot_y": cupy.zeros(SAMPLES),
     }
     got = _device(
         [softplus_kernel, forward],
@@ -248,8 +248,8 @@ def test_a_native_function_runs_on_the_card_and_equals_numpy(tmp_path, cache_dir
         out = fma_sq(x, y) + fma_sq(y, x)
 
     rng = np.random.default_rng(11)
-    x, y = rng.uniform(-1.0, 1.0, LANES), rng.uniform(-1.0, 1.0, LANES)
-    planes = {"x": cupy.asarray(x), "y": cupy.asarray(y), "out": cupy.zeros(LANES)}
+    x, y = rng.uniform(-1.0, 1.0, SAMPLES), rng.uniform(-1.0, 1.0, SAMPLES)
+    planes = {"x": cupy.asarray(x), "y": cupy.asarray(y), "out": cupy.zeros(SAMPLES)}
     got = _device(kern, tmp_path, cache_dir, "kern", **planes)["out"].get()
     np.testing.assert_allclose(got, x * x + y + y * y + x, rtol=1e-14)
 
@@ -295,12 +295,12 @@ def test_a_wrong_supplied_reverse_rule_is_the_one_used_on_the_card(tmp_path, cac
     """The positive control of the parity rows, run on the card: a rule declared three times too large gives three times the seed."""
     cupy = _cupy()
     reverse = Kernel("wrong_kernel_vjp", vjp(wrong_kernel))
-    x = np.linspace(-1.0, 1.0, LANES)
-    seed = np.linspace(0.2, 1.4, LANES)
+    x = np.linspace(-1.0, 1.0, SAMPLES)
+    seed = np.linspace(0.2, 1.4, SAMPLES)
     planes = {
         "x": cupy.asarray(x),
         "bar_y": cupy.asarray(seed),
-        "bar_x": cupy.zeros(LANES),
+        "bar_x": cupy.zeros(SAMPLES),
     }
     got = _device(
         [wrong_kernel, reverse], tmp_path, cache_dir, "wrong_kernel_vjp", **planes
@@ -317,11 +317,11 @@ def test_the_rules_of_a_function_with_loops_run_on_the_card_and_equal_three_x(
         Kernel("uses_looped_vjp", vjp(uses_looped)),
         Kernel("uses_looped_jvp", jvp(uses_looped)),
     )
-    x = np.linspace(-1.3, 2.6, LANES)
+    x = np.linspace(-1.3, 2.6, SAMPLES)
     planes = {
         "x": cupy.asarray(x),
-        "bar_y": cupy.ones(LANES),
-        "bar_x": cupy.zeros(LANES),
+        "bar_y": cupy.ones(SAMPLES),
+        "bar_x": cupy.zeros(SAMPLES),
     }
     got = _device(
         [uses_looped, reverse], tmp_path / "r", cache_dir, "uses_looped_vjp", **planes
@@ -329,8 +329,8 @@ def test_the_rules_of_a_function_with_loops_run_on_the_card_and_equal_three_x(
     np.testing.assert_allclose(got, 3.0 * x, rtol=1e-12)
     planes = {
         "x": cupy.asarray(x),
-        "dot_x": cupy.ones(LANES),
-        "dot_y": cupy.zeros(LANES),
+        "dot_x": cupy.ones(SAMPLES),
+        "dot_y": cupy.zeros(SAMPLES),
     }
     got = _device(
         [uses_looped, forward], tmp_path / "f", cache_dir, "uses_looped_jvp", **planes
@@ -353,11 +353,11 @@ def test_a_bare_function_differentiates_through_its_body_on_the_card(
         y = dev_softplus(x)
 
     reverse = Kernel("kern_vjp", vjp(kern))
-    x = np.linspace(-2.0, 2.0, LANES)
+    x = np.linspace(-2.0, 2.0, SAMPLES)
     planes = {
         "x": cupy.asarray(x),
-        "bar_y": cupy.ones(LANES),
-        "bar_x": cupy.zeros(LANES),
+        "bar_y": cupy.ones(SAMPLES),
+        "bar_x": cupy.zeros(SAMPLES),
     }
     got = _device([kern, reverse], tmp_path, cache_dir, "kern_vjp", **planes)[
         "bar_x"
@@ -380,18 +380,18 @@ def test_a_function_with_a_rule_and_a_helper_inside_it_runs_on_the_card(
         y = branchy(x)
 
     reverse = Kernel("kern_vjp", vjp(kern))
-    x = np.linspace(0.1, 0.9, LANES)
-    planes = {"x": cupy.asarray(x), "y": cupy.zeros(LANES)}
+    x = np.linspace(0.1, 0.9, SAMPLES)
+    planes = {"x": cupy.asarray(x), "y": cupy.zeros(SAMPLES)}
     got = _device(kern, tmp_path / "p", cache_dir, "kern", **planes)["y"].get()
     np.testing.assert_allclose(
         got, np.where(x > 0.5, x * x, x), rtol=1e-13
     )  # the helper inside is rewritten to a select
     planes = {
         "x": cupy.asarray(x),
-        "bar_y": cupy.ones(LANES),
-        "bar_x": cupy.zeros(LANES),
+        "bar_y": cupy.ones(SAMPLES),
+        "bar_x": cupy.zeros(SAMPLES),
     }
     got = _device([kern, reverse], tmp_path / "r", cache_dir, "kern_vjp", **planes)[
         "bar_x"
     ].get()
-    np.testing.assert_allclose(got, 7.0 * np.ones(LANES), rtol=1e-13)
+    np.testing.assert_allclose(got, 7.0 * np.ones(SAMPLES), rtol=1e-13)

@@ -1,7 +1,7 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-"""Across lanes: ``hawk.sum/max/min/mean(x, over=, where=, contract=)``,
+"""Across samples: ``hawk.sum/max/min/mean(x, over=, where=, contract=)``,
 ``hawk.scatter(sink)[key] += / = v`` and ``u.at(i)``.
 
 Each form equals the numpy oracle written on the whole arrays, on the host and
@@ -25,14 +25,14 @@ import hawk
 import hawk.math as m
 from hawk import (Grid, HawkError, Index, Kernel, Matrix, Mutable, Param, Scalar,
                   Table, Vector, kernel)
-from hawk import _lane_bind as LB
+from hawk import _sample_bind as LB
 from hawk.diff import jvp, vjp
 from hawk import _ir
 
 
-def key_run(sinks, sink, lanes):
-    """The key run of ``sink`` among ``sinks`` for ``lanes`` = ``(run_max, block_run)``, the numbers a device build states."""
-    return _ir.key_run(sinks, sink, *lanes)
+def key_run(sinks, sink, samples):
+    """The key run of ``sink`` among ``sinks`` for ``samples`` = ``(run_max, block_run)``, the numbers a device build states."""
+    return _ir.key_run(sinks, sink, *samples)
 
 SIZES = (1, 31, 32, 33, 1000)
 TOL = {"float32": 1e-6, "float64": 1e-13}
@@ -63,17 +63,17 @@ def positive_max(x: Scalar, top: Mutable[Scalar]):
 
 
 @kernel
-def hist(lane: Index, u: Vector[3], bins: Mutable[Scalar], acc0: Mutable[Scalar],
+def hist(sample: Index, u: Vector[3], bins: Mutable[Scalar], acc0: Mutable[Scalar],
          acc1: Mutable[Scalar], acc2: Mutable[Scalar]):
-    hawk.scatter(bins)[lane] += 1.0
-    hawk.scatter(acc0)[lane] += u[0]
-    hawk.scatter(acc1)[lane] += u[1]
-    hawk.scatter(acc2)[lane] += u[2]
+    hawk.scatter(bins)[sample] += 1.0
+    hawk.scatter(acc0)[sample] += u[0]
+    hawk.scatter(acc1)[sample] += u[1]
+    hawk.scatter(acc2)[sample] += u[2]
 
 
 @kernel
-def store(lane: Index, x: Scalar, buf: Mutable[Scalar]):
-    hawk.scatter(buf)[lane] = x
+def store(sample: Index, x: Scalar, buf: Mutable[Scalar]):
+    hawk.scatter(buf)[sample] = x
 
 
 @kernel
@@ -135,24 +135,24 @@ NO, NI, B, S = 3, 4, 64, 3
 
 
 @kernel
-def contract_bwd(lane: Grid["channel", "input":NI, "sample":B],
+def contract_bwd(grid: Grid["channel", "input":NI, "sample":B],
             feat: Table["slot":S, "input":NI, "sample":B],
             yb: Table["channel":NO, "sample":B]) -> Vector[S]:
-    g = yb.at(channel=lane.channel, sample=lane.sample)
-    f0 = feat.at(slot=0, input=lane.input, sample=lane.sample)
-    f1 = feat.at(slot=1, input=lane.input, sample=lane.sample)
-    f2 = feat.at(slot=2, input=lane.input, sample=lane.sample)
+    g = yb.at(channel=grid.channel, sample=grid.sample)
+    f0 = feat.at(slot=0, input=grid.input, sample=grid.sample)
+    f1 = feat.at(slot=1, input=grid.input, sample=grid.sample)
+    f2 = feat.at(slot=2, input=grid.input, sample=grid.sample)
     return hawk.sum(m.vec(f0 * g, f1 * g, f2 * g), over="sample")
 
 
 @kernel
-def contract_bwd_static(lane: Grid["channel":NO, "input":NI, "sample":B],
+def contract_bwd_static(grid: Grid["channel":NO, "input":NI, "sample":B],
                    feat: Table["slot":S, "input":NI, "sample":B],
                    yb: Table["channel":NO, "sample":B]) -> Vector[S]:
-    g = yb.at(channel=lane.channel, sample=lane.sample)
-    f0 = feat.at(slot=0, input=lane.input, sample=lane.sample)
-    f1 = feat.at(slot=1, input=lane.input, sample=lane.sample)
-    f2 = feat.at(slot=2, input=lane.input, sample=lane.sample)
+    g = yb.at(channel=grid.channel, sample=grid.sample)
+    f0 = feat.at(slot=0, input=grid.input, sample=grid.sample)
+    f1 = feat.at(slot=1, input=grid.input, sample=grid.sample)
+    f2 = feat.at(slot=2, input=grid.input, sample=grid.sample)
     return hawk.sum(m.vec(f0 * g, f1 * g, f2 * g), over="sample")
 
 
@@ -160,15 +160,15 @@ NE, NN = 6, 9
 
 
 @kernel
-def assemble(lane: Grid["elem":NE, "qp":4], conn: Table[Index], shape: Table["qp":4, "vert":4],
+def assemble(sample: Grid["elem":NE, "qp":4], conn: Table[Index], shape: Table["qp":4, "vert":4],
              wdet: Table["elem":NE, "qp":4], f: Mutable["node":NN]):
-    w = wdet.at(elem=lane.elem, qp=lane.qp)
+    w = wdet.at(elem=sample.elem, qp=sample.qp)
     for a in range(4):
-        hawk.scatter(f)[conn.at(lane.elem * 4 + a)] += w * shape.at(qp=lane.qp, vert=a)
+        hawk.scatter(f)[conn.at(sample.elem * 4 + a)] += w * shape.at(qp=sample.qp, vert=a)
 
 
 @kernel
-def histogram(lane: Grid["i"], x: Scalar, bins: Mutable["bin":256]):
+def histogram(sample: Grid["i"], x: Scalar, bins: Mutable["bin":256]):
     hawk.scatter(bins)[m.index(x * 256.0, 256)] += 1.0
 
 
@@ -176,16 +176,16 @@ MC = 500
 
 
 @kernel(group="mc")
-def phobos(lane: Grid["sweep", "mc":MC], state: Vector[3], gm: Table["sweep":4],
+def phobos(sample: Grid["sweep", "mc":MC], state: Vector[3], gm: Table["sweep":4],
            body: Param) -> dict:
     r = state - body
     d = m.norm(r)
-    return {"accel": -gm.at(sweep=lane.sweep) * r / (d * d * d),
+    return {"accel": -gm.at(sweep=sample.sweep) * r / (d * d * d),
             "close": hawk.sum(m.where(d < 20.0, 1.0, 0.0), over="mc")}
 
 
 @kernel
-def kmean(lane: Grid["row":2, "col":4], x: Scalar) -> Scalar:
+def kmean(sample: Grid["row":2, "col":4], x: Scalar) -> Scalar:
     return hawk.mean(x, over="col")
 
 
@@ -194,7 +194,7 @@ KP = 64
 
 def _sum_over(contract):
     @kernel
-    def ksum(lane: Grid["key", "sample":8192], x: Scalar) -> Scalar:
+    def ksum(grid: Grid["key", "sample":8192], x: Scalar) -> Scalar:
         return hawk.sum(x, over="sample", contract=contract)
     return ksum
 
@@ -245,7 +245,7 @@ def _data(n, mode):
     return {"x": rng.uniform(-2, 2, n).astype(mode),
             "v": rng.uniform(-2, 2, (3, n)).astype(mode),
             "i": rng.integers(0, n, n).astype(np.int32),
-            "lane": rng.integers(0, NB, n).astype(np.int32)}
+            "sample": rng.integers(0, NB, n).astype(np.int32)}
 
 
 def _empty(n, mode, **shapes):
@@ -303,14 +303,14 @@ def test_scatter_add_equals_add_at(built, target, n):
     bundle, mode = built
     d = _data(n, mode)
     outs = {k: np.zeros(NB, mode) for k in ("bins", "acc0", "acc1", "acc2")}
-    got, bound, planes = _run(bundle, "hist", target, {"lane": d["lane"], "u": d["v"]}, outs)
+    got, bound, planes = _run(bundle, "hist", target, {"sample": d["sample"], "u": d["v"]}, outs)
     want = np.zeros(NB)
-    np.add.at(want, d["lane"], 1.0)
+    np.add.at(want, d["sample"], 1.0)
     np.testing.assert_array_equal(got["bins"], want)
     for k in range(3):
         wa = np.zeros(NB)
-        np.add.at(wa, d["lane"], d["v"][k].astype(np.float64))
-        bound = [sum_bound(d["v"][k][d["lane"] == b], mode) for b in range(NB)]
+        np.add.at(wa, d["sample"], d["v"][k].astype(np.float64))
+        bound = [sum_bound(d["v"][k][d["sample"] == b], mode) for b in range(NB)]
         assert_within(got[f"acc{k}"], wa, bound)
 
 
@@ -320,7 +320,7 @@ def test_scatter_store_and_where(built, target, n):
     bundle, mode = built
     x = _data(n, mode)["x"]
     perm = np.random.default_rng(5).permutation(n).astype(np.int32)
-    got, bound, planes = _run(bundle, "store", target, {"lane": perm, "x": x}, _empty(n, mode, buf=n))
+    got, bound, planes = _run(bundle, "store", target, {"sample": perm, "x": x}, _empty(n, mode, buf=n))
     want = np.empty(n, mode)
     want[perm] = x
     assert np.array_equal(got["buf"], want)
@@ -369,62 +369,62 @@ NT_D, B_D, NC_D, W_D = 4, 64, 3, 2
 
 
 @kernel
-def deployed_sum(lane: Grid["channel", "term":NT_D, "sample":B_D],
+def deployed_sum(grid: Grid["channel", "term":NT_D, "sample":B_D],
                  feat: Table["slot":W_D, "term":NT_D, "sample":B_D],
                  resid: Table["channel":NC_D, "sample":B_D]) -> Vector[W_D]:
-    g = resid.at(channel=lane.channel, sample=lane.sample)
-    f = m.vec(feat.at(slot=0, term=lane.term, sample=lane.sample), feat.at(slot=1, term=lane.term, sample=lane.sample))
+    g = resid.at(channel=grid.channel, sample=grid.sample)
+    f = m.vec(feat.at(slot=0, term=grid.term, sample=grid.sample), feat.at(slot=1, term=grid.term, sample=grid.sample))
     return hawk.sum(f * g, over="sample")
 
 
 @kernel
-def deployed_sum_swapped(lane: Grid["channel", "term":NT_D, "sample":B_D],
+def deployed_sum_swapped(grid: Grid["channel", "term":NT_D, "sample":B_D],
                          feat: Table["slot":W_D, "term":NT_D, "sample":B_D],
                          resid: Table["channel":NC_D, "sample":B_D]) -> Vector[W_D]:
-    g = resid.at(channel=lane.channel, sample=lane.sample)
-    f = m.vec(feat.at(slot=0, term=lane.term, sample=lane.sample), feat.at(slot=1, term=lane.term, sample=lane.sample))
+    g = resid.at(channel=grid.channel, sample=grid.sample)
+    f = m.vec(feat.at(slot=0, term=grid.term, sample=grid.sample), feat.at(slot=1, term=grid.term, sample=grid.sample))
     return hawk.sum(g * f, over="sample")
 
 
 @kernel
-def deployed_sum_over_term(lane: Grid["channel", "term":NT_D, "sample":B_D],
+def deployed_sum_over_term(grid: Grid["channel", "term":NT_D, "sample":B_D],
                            feat: Table["slot":W_D, "term":NT_D, "sample":B_D],
                            resid: Table["channel":NC_D, "sample":B_D]) -> Vector[W_D]:
-    g = resid.at(channel=lane.channel, sample=lane.sample)
-    f = m.vec(feat.at(slot=0, term=lane.term, sample=lane.sample), feat.at(slot=1, term=lane.term, sample=lane.sample))
+    g = resid.at(channel=grid.channel, sample=grid.sample)
+    f = m.vec(feat.at(slot=0, term=grid.term, sample=grid.sample), feat.at(slot=1, term=grid.term, sample=grid.sample))
     return hawk.sum(f * g, over="term")
 
 
 @kernel
-def deployed_sum_matrix(lane: Grid["channel", "term":NT_D, "sample":B_D],
+def deployed_sum_matrix(grid: Grid["channel", "term":NT_D, "sample":B_D],
                         feat: Table["slot":W_D, "term":NT_D, "sample":B_D],
                         resid: Table["channel":NC_D, "sample":B_D]) -> Matrix[W_D, W_D]:
-    g = resid.at(channel=lane.channel, sample=lane.sample)
-    f = m.vec(feat.at(slot=0, term=lane.term, sample=lane.sample), feat.at(slot=1, term=lane.term, sample=lane.sample))
+    g = resid.at(channel=grid.channel, sample=grid.sample)
+    f = m.vec(feat.at(slot=0, term=grid.term, sample=grid.sample), feat.at(slot=1, term=grid.term, sample=grid.sample))
     return hawk.sum(m.outer(f, f) * g, over="sample")
 
 
 @kernel
-def deployed_sum_broadcast(lane: Grid["channel", "term":NT_D, "sample":B_D], w: Vector[W_D],
+def deployed_sum_broadcast(grid: Grid["channel", "term":NT_D, "sample":B_D], w: Vector[W_D],
                            resid: Table["channel":NC_D, "sample":B_D]) -> Vector[W_D]:
-    return hawk.sum(w * resid.at(channel=lane.channel, sample=lane.sample), over="sample")
+    return hawk.sum(w * resid.at(channel=grid.channel, sample=grid.sample), over="sample")
 
 
 @kernel
-def deployed_sum_ordered(lane: Grid["channel", "term":NT_D, "sample":B_D],
+def deployed_sum_ordered(grid: Grid["channel", "term":NT_D, "sample":B_D],
                          feat: Table["slot":W_D, "term":NT_D, "sample":B_D],
                          resid: Table["channel":NC_D, "sample":B_D]) -> Vector[W_D]:
-    g = resid.at(channel=lane.channel, sample=lane.sample)
-    f = m.vec(feat.at(slot=0, term=lane.term, sample=lane.sample), feat.at(slot=1, term=lane.term, sample=lane.sample))
+    g = resid.at(channel=grid.channel, sample=grid.sample)
+    f = m.vec(feat.at(slot=0, term=grid.term, sample=grid.sample), feat.at(slot=1, term=grid.term, sample=grid.sample))
     return hawk.sum(f * g, over="sample", contract="ordered")
 
 
 @kernel
-def deployed_sum_ordered_over_term(lane: Grid["channel", "term":NT_D, "sample":B_D],
+def deployed_sum_ordered_over_term(grid: Grid["channel", "term":NT_D, "sample":B_D],
                                    feat: Table["slot":W_D, "term":NT_D, "sample":B_D],
                                    resid: Table["channel":NC_D, "sample":B_D]) -> Vector[W_D]:
-    g = resid.at(channel=lane.channel, sample=lane.sample)
-    f = m.vec(feat.at(slot=0, term=lane.term, sample=lane.sample), feat.at(slot=1, term=lane.term, sample=lane.sample))
+    g = resid.at(channel=grid.channel, sample=grid.sample)
+    f = m.vec(feat.at(slot=0, term=grid.term, sample=grid.sample), feat.at(slot=1, term=grid.term, sample=grid.sample))
     return hawk.sum(f * g, over="term", contract="ordered")
 
 
@@ -540,7 +540,7 @@ def test_a_histogram_and_a_passed_sink_keeps_its_contents(built, target):
 
 
 @pytest.mark.parametrize("target", TARGETS)
-def test_a_count_per_sweep_beside_a_per_lane_output(built, target):
+def test_a_count_per_sweep_beside_a_per_sample_output(built, target):
     """(e): ``over="mc"`` with ``group="mc"``: one count per sweep."""
     bundle, mode = built
     rng = np.random.default_rng(7)
@@ -565,7 +565,7 @@ def test_the_mean_over_an_axis_divides_by_its_extent(built, target):
 
 @pytest.mark.parametrize("contract", ("auto", "compensated"))
 @pytest.mark.parametrize("target", TARGETS)
-def test_a_sum_over_8192_lanes_is_within_the_contract(built, target, contract):
+def test_a_sum_over_8192_samples_is_within_the_contract(built, target, contract):
     """Against ``math.fsum`` per key, scaled by ``eps * sum|t_i|``: at most 8
     plain, 1 compensated (the library folds the companion into the plane). The error in ULP is printed as a card line."""
     bundle, mode = built
@@ -602,11 +602,11 @@ def test_a_full_sum_is_the_cell_it_always_was():
 @pytest.mark.parametrize("over", ("sample", -1, 2, ("sample",)))
 def test_over_by_label_position_and_tuple_agree(over):
     @kernel
-    def by(lane: Grid["channel":4, "input":8, "sample":32], x: Scalar) -> Scalar:
+    def by(grid: Grid["channel":4, "input":8, "sample":32], x: Scalar) -> Scalar:
         return hawk.sum(x, over=over)
 
     @kernel
-    def ref(lane: Grid["channel":4, "input":8, "sample":32], x: Scalar) -> Scalar:
+    def ref(grid: Grid["channel":4, "input":8, "sample":32], x: Scalar) -> Scalar:
         return hawk.sum(x, over="sample")
 
     assert _ir.digest(by.walk) == _ir.digest(ref.walk)
@@ -615,11 +615,11 @@ def test_over_by_label_position_and_tuple_agree(over):
 
 def test_over_two_axes_keeps_one_and_over_every_axis_is_the_cell():
     @kernel
-    def two(lane: Grid["channel":4, "input":8, "sample":32], x: Scalar) -> Scalar:
+    def two(grid: Grid["channel":4, "input":8, "sample":32], x: Scalar) -> Scalar:
         return hawk.sum(x, over=("input", "sample"))
 
     @kernel
-    def every(lane: Grid["channel":4, "input":8, "sample":32], x: Scalar) -> Scalar:
+    def every(grid: Grid["channel":4, "input":8, "sample":32], x: Scalar) -> Scalar:
         return hawk.sum(x, over=(0, 1, 2))
 
     assert list(two.arrays["out"].axes) == [("channel", 4)]
@@ -664,7 +664,7 @@ def test_refuses_an_unknown_contract():
 
 def test_ordered_over_some_axes_is_a_block_sum_and_an_ordered_scatter_is_a_keyed_add():
     @kernel
-    def ok(lane: Grid["a", "b":4], x: Scalar) -> Scalar:
+    def ok(sample: Grid["a", "b":4], x: Scalar) -> Scalar:
         return hawk.sum(x, over="b", contract="ordered")
 
     assert ok.sinks[0].cls == "BlockSumWrite"
@@ -693,7 +693,7 @@ def test_refuses_max_and_min_over_some_axes_naming_what_works(op):
     with pytest.raises(HawkError, match=rf"a {op} over some of the sample axes is in the next "
                                         rf"release; hawk.{op}\(x\) \(one value for the run\)"):
         @kernel
-        def k(lane: Grid["a", "b":4], x: Scalar) -> Scalar:
+        def k(sample: Grid["a", "b":4], x: Scalar) -> Scalar:
             return getattr(hawk, op)(x, over="b")
 
 
@@ -717,7 +717,7 @@ def test_refuses_an_axis_the_grid_does_not_declare():
     with pytest.raises(HawkError, match=r"over='mc' names no sample axis; this kernel's Grid "
                                         r"declares \['a', 'b'\]"):
         @kernel
-        def k(lane: Grid["a", "b":4], x: Scalar) -> Scalar:
+        def k(sample: Grid["a", "b":4], x: Scalar) -> Scalar:
             return hawk.sum(x, over="mc")
     with pytest.raises(HawkError, match=r"declares no Grid\[\.\.\.\], so its one axis is over=0"):
         @kernel
@@ -729,7 +729,7 @@ def test_refuses_a_sink_whose_axes_are_not_the_kept_ones():
     with pytest.raises(HawkError, match=r"keeps the sample axes \[\"a\":2\], so 'tb' is declared "
                                         r"Mutable\[\.\.\., \"a\":2\]"):
         @kernel
-        def k(lane: Grid["a":2, "b":4], x: Scalar, tb: Mutable["b":4]):
+        def k(sample: Grid["a":2, "b":4], x: Scalar, tb: Mutable["b":4]):
             tb = hawk.sum(x, over="b")
 
 
@@ -747,13 +747,13 @@ def test_refuses_an_at_of_an_output_or_a_computed_value():
 def test_refuses_a_plane_at_two_extents():
     with pytest.raises(HawkError, match="one array has one extent"):
         @kernel
-        def k(x: Scalar, lane: Index, y: Mutable[Scalar]):
+        def k(x: Scalar, sample: Index, y: Mutable[Scalar]):
             y = x
-            hawk.scatter(y)[lane] += 1.0
+            hawk.scatter(y)[sample] += 1.0
     with pytest.raises(HawkError, match="one array has one extent"):
         @kernel
-        def k2(x: Scalar, lane: Index, y: Mutable[Scalar]):
-            hawk.scatter(y)[lane] += 1.0
+        def k2(x: Scalar, sample: Index, y: Mutable[Scalar]):
+            hawk.scatter(y)[sample] += 1.0
             y = x
 
 
@@ -762,16 +762,16 @@ def test_refuses_an_index_on_a_locked_rank0_output():
                        match=r"'bins'\[key\] indexes a component; a store by key is "
                              r"hawk.scatter\(bins\)\[key\]"):
         @kernel
-        def k(lane: Index, x: Scalar, bins: Mutable[Scalar]):
-            bins[lane] = x
+        def k(sample: Index, x: Scalar, bins: Mutable[Scalar]):
+            bins[sample] = x
 
 
 def test_refuses_a_scatter_inside_a_branch_and_a_bare_scatter():
     with pytest.raises(HawkError, match="may not sit inside a branch"):
         @kernel
-        def k(x: Scalar, lane: Index, y: Mutable[Scalar]):
+        def k(x: Scalar, sample: Index, y: Mutable[Scalar]):
             if x > 0.0:
-                hawk.scatter(y)[lane] += 1.0
+                hawk.scatter(y)[sample] += 1.0
     with pytest.raises(HawkError, match=r"hawk.scatter\(y\) is the target of a store"):
         hawk.scatter(None)
 
@@ -779,23 +779,23 @@ def test_refuses_a_scatter_inside_a_branch_and_a_bare_scatter():
 def test_refuses_a_scatter_under_an_if_inside_a_for():
     with pytest.raises(HawkError, match="may not sit inside a branch"):
         @kernel
-        def k(x: Scalar, lane: Index, y: Mutable[Scalar]):
+        def k(x: Scalar, sample: Index, y: Mutable[Scalar]):
             for a in range(3):
                 if x > 0.0:
-                    hawk.scatter(y)[lane + a] += 1.0
+                    hawk.scatter(y)[sample + a] += 1.0
 
 
 def test_a_scatter_in_a_for_is_one_commit_per_iteration():
     @kernel
-    def looped(x: Scalar, lane: Index, y: Mutable[Scalar]):
+    def looped(x: Scalar, sample: Index, y: Mutable[Scalar]):
         for a in range(3):
-            hawk.scatter(y, contract="plain")[lane + a] += x * a
+            hawk.scatter(y, contract="plain")[sample + a] += x * a
 
     @kernel
-    def written(x: Scalar, lane: Index, y: Mutable[Scalar]):
-        hawk.scatter(y, contract="plain")[lane + 0] += x * 0
-        hawk.scatter(y, contract="plain")[lane + 1] += x * 1
-        hawk.scatter(y, contract="plain")[lane + 2] += x * 2
+    def written(x: Scalar, sample: Index, y: Mutable[Scalar]):
+        hawk.scatter(y, contract="plain")[sample + 0] += x * 0
+        hawk.scatter(y, contract="plain")[sample + 1] += x * 1
+        hawk.scatter(y, contract="plain")[sample + 2] += x * 2
 
     assert len(looped.sinks) == 3
     assert _ir.digest(looped.walk) == _ir.digest(written.walk)
@@ -811,14 +811,14 @@ def test_refuses_a_mask_as_a_key_naming_where():
 def test_refuses_a_vector_by_key_into_a_flat_sink():
     with pytest.raises(HawkError, match="into a sink declared with named axes"):
         @kernel
-        def k(lane: Index, u: Vector[3], acc: Mutable[Vector[3]]):
-            hawk.scatter(acc)[lane] += u
+        def k(sample: Index, u: Vector[3], acc: Mutable[Vector[3]]):
+            hawk.scatter(acc)[sample] += u
 
 
 def test_a_vector_by_key_into_a_named_axis_sink_is_payload_first():
     @kernel
-    def k(lane: Index, u: Vector[3], acc: Mutable[Vector[3], "bin":4]):
-        hawk.scatter(acc)[lane] += u
+    def k(sample: Index, u: Vector[3], acc: Mutable[Vector[3], "bin":4]):
+        hawk.scatter(acc)[sample] += u
 
     entries = [s for s in k.sinks if s.field_text("name") == "acc"]
     assert len(entries) == 1 and _ir.is_accumulate(entries[0]) and len(entries[0].operands) == 2
@@ -854,7 +854,7 @@ def test_traced_rows_and_columns_equal_numpy():
 
 def test_at_adjoint_is_a_scatter_add_of_the_seed():
     """d[s] = x[i[s]]^2 * x[s]: the adjoint of x[j] sums the seeds of every
-    lane that read j, plus the own term -- against central differences."""
+    sample that read j, plus the own term -- against central differences."""
     n = 6
     rng = np.random.default_rng(4)
     x, i, seed = rng.uniform(1, 2, n), rng.integers(0, n, n), rng.uniform(1, 2, n)
@@ -882,7 +882,7 @@ def test_order_free_device_forms_are_bitwise_across_launches(built, name):
     d = _data(n, mode)
     perm = np.random.default_rng(5).permutation(n).astype(np.int32)
     ins = {"gather": {"x": d["x"], "i": d["i"]}, "mstore": {"x": d["x"]},
-           "store": {"lane": perm, "x": d["x"]}}[name]
+           "store": {"sample": perm, "x": d["x"]}}[name]
     out = {"gather": "d", "mstore": "y", "store": "buf"}[name]
     first, bound, planes = _run(bundle, name, "cuda", ins, _empty(n, mode, **{out: n}))
     for _ in range(3):
@@ -893,7 +893,7 @@ def test_order_free_device_forms_are_bitwise_across_launches(built, name):
 
 
 def test_contraction_backward_key_runs_along_the_sample_axis():
-    """Every component's key is invariant along ``sample`` (64 lanes): one commit
+    """Every component's key is invariant along ``sample`` (64 samples): one commit
     per warp."""
     for s in contract_bwd_static.sinks:
         assert _ir.is_accumulate(s)
@@ -902,19 +902,19 @@ def test_contraction_backward_key_runs_along_the_sample_axis():
 
 
 def test_scatter_by_the_kept_coordinates_is_the_sum_over_the_rest():
-    """``scatter(tb)[lane.channel, lane.input] += t`` and ``hawk.sum(t, over="sample")``
+    """``scatter(tb)[sample.channel, sample.input] += t`` and ``hawk.sum(t, over="sample")``
     commit the same keyed accumulate: the same operation, key and order. They differ in the summation
     alone (the sum leaves it to the library, the scatter states the plain add), which the identity keeps
     because the two are built differently."""
     @kernel
-    def summed(lane: Grid["channel":4, "input":8, "sample":32], x: Scalar,
+    def summed(grid: Grid["channel":4, "input":8, "sample":32], x: Scalar,
                tb: Mutable["channel":4, "input":8]):
         tb = hawk.sum(x * x, over="sample")
 
     @kernel
-    def scattered(lane: Grid["channel":4, "input":8, "sample":32], x: Scalar,
+    def scattered(grid: Grid["channel":4, "input":8, "sample":32], x: Scalar,
                   tb: Mutable["channel":4, "input":8]):
-        hawk.scatter(tb, contract="plain", edge="unchecked")[lane.channel, lane.input] += x * x
+        hawk.scatter(tb, contract="plain", edge="unchecked")[grid.channel, grid.input] += x * x
 
     (sink,), (other,) = summed.sinks, scattered.sinks
     assert _ir.is_accumulate(sink) and sink.field_text("summation") == "auto"

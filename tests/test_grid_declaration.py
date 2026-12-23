@@ -1,8 +1,8 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-"""``Grid[...]`` declares the launch shape; ``lane.<label>``, ``lane[k]`` and
-``lane.flat`` read it.
+"""``Grid[...]`` declares the launch shape; ``sample.<label>``, ``sample[k]`` and
+``sample.flat`` read it.
 
 The reads are the SAME Index values ``split_index`` builds, so a ``Grid`` kernel's
 emitted text equals the hand-split kernel's, byte for byte, on every wrapper. The
@@ -23,8 +23,8 @@ ROWS = ("cuda", "host")
 
 def _by_label():
     @hawk.kernel
-    def k(lane: Grid["channel", "sample":8], x: Scalar) -> Scalar:
-        return x * lane.channel + lane.sample
+    def k(grid: Grid["channel", "sample":8], x: Scalar) -> Scalar:
+        return x * grid.channel + grid.sample
 
     return k
 
@@ -71,7 +71,7 @@ def test_a_bad_declaration_is_refused_with_the_fix(spec, why):
 def test_a_label_equal_to_a_parameter_name_is_refused():
     with pytest.raises(HawkError, match=r"\['x'\].*parameter names.*rename the label"):
         @hawk.kernel
-        def k(lane: Grid["x", "s":4], x: Scalar) -> Scalar:
+        def k(sample: Grid["x", "s":4], x: Scalar) -> Scalar:
             return x + 1.0
 
 
@@ -83,10 +83,10 @@ def test_one_grid_per_kernel():
 
 
 def test_a_label_the_grid_does_not_declare_is_refused_by_name():
-    with pytest.raises(HawkError, match=r"lane\.nope.*\('channel', 'sample'\).*lane\.flat"):
+    with pytest.raises(HawkError, match=r"sample\.nope.*\('channel', 'sample'\).*sample\.flat"):
         @hawk.kernel
-        def k(lane: Grid["channel", "sample":8], x: Scalar) -> Scalar:
-            return x * lane.nope
+        def k(grid: Grid["channel", "sample":8], x: Scalar) -> Scalar:
+            return x * grid.nope
 
 
 @pytest.mark.parametrize("index,why", [("5", r"has 2 axes"), ("'channel'", r"takes an int position")])
@@ -94,8 +94,8 @@ def test_a_bad_positional_read_is_refused(index, why):
     src = (
         "import hawk\nfrom hawk import Grid, Scalar\n"
         "@hawk.kernel\n"
-        "def k(lane: Grid['channel', 'sample':8], x: Scalar) -> Scalar:\n"
-        f"    return x * lane[{index}]\n")
+        "def k(grid: Grid['channel', 'sample':8], x: Scalar) -> Scalar:\n"
+        f"    return x * grid[{index}]\n")
     with pytest.raises(HawkError, match=why):
         _exec(src)
 
@@ -111,7 +111,7 @@ def _exec(src: str):
 # -- group ------------------------------------------------------------------
 def _grouped(group):
     @hawk.kernel(group=group)
-    def k(lane: Grid["channel", "sample":8, "mc":4], x: Scalar) -> Scalar:
+    def k(grid: Grid["channel", "sample":8, "mc":4], x: Scalar) -> Scalar:
         return x + 1.0
 
     return k
@@ -151,18 +151,18 @@ def test_group_survives_the_default_step_kernels():
     assert step.group == 16
 
 
-# -- .at on a per-lane plane --------------------------------------------------
+# -- .at on a per-sample plane --------------------------------------------------
 @pytest.mark.parametrize("read,why", [
     ("u.at(row=1)", r"must name every Grid axis exactly once \(declared \['row', 'col'\]\); missing \['col'\]"),
     ("u.at(row=1, col=2, depth=3)", r"unknown \['depth'\]"),
     ("u.at(1, 2)", r"takes ONE flat sample index, got 2; by axis: at\(row=…, col=…\)"),
     ("u.at(1, col=2)", r"flat sample index OR every Grid axis by name, never both"),
 ])
-def test_a_bad_read_at_another_lane_is_refused(read, why):
+def test_a_bad_read_at_another_sample_is_refused(read, why):
     src = (
         "import hawk\nfrom hawk import Grid, Scalar\n"
         "@hawk.kernel\n"
-        "def k(lane: Grid['row', 'col':4], u: Scalar) -> Scalar:\n"
+        "def k(sample: Grid['row', 'col':4], u: Scalar) -> Scalar:\n"
         f"    return {read}\n")
     with pytest.raises(HawkError, match=why):
         _exec(src)
@@ -178,13 +178,13 @@ def test_an_axis_read_needs_a_grid():
         _exec(src)
 
 
-def test_a_value_computed_in_the_launch_cannot_be_read_at_another_lane():
+def test_a_value_computed_in_the_launch_cannot_be_read_at_another_sample():
     src = (
         "import hawk\nfrom hawk import Grid, Scalar\n"
         "@hawk.kernel\n"
-        "def k(lane: Grid['i'], x: Scalar) -> Scalar:\n"
+        "def k(sample: Grid['i'], x: Scalar) -> Scalar:\n"
         "    y = x * 2.0\n"
-        "    return y.at(lane.i - 1)\n")
+        "    return y.at(sample.i - 1)\n")
     with pytest.raises(HawkError, match=r"only an array that existed before the launch can be "
                                         r"read at another sample"):
         _exec(src)

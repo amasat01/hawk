@@ -188,7 +188,7 @@ def test_four_paths_give_the_sum_of_the_per_sample_derivative_in_the_same_bits(
         assert abs(float(found["runner"]) - exact) <= _bound(dtype, n)
 
 
-def test_a_gradient_that_a_lane_term_and_a_per_run_term_both_feed_is_their_sum(bundles):
+def test_a_gradient_that_a_sample_term_and_a_per_run_term_both_feed_is_their_sum(bundles):
     """Oracle: ``total = sum(a x^2) + a sum(x)`` has the derivative ``sum(x^2) + sum(x)`` along the cotangent."""
     x = _inputs(1000, "float64")
     parts = [*(x * x), *x]

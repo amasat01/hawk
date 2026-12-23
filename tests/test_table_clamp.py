@@ -122,13 +122,13 @@ def test_reads_outside_a_table_in_a_branch_not_taken_read_its_edge_on_the_device
 
 
 def _window(target: str) -> None:
-    """Reads at one runtime base and static offsets: ONE range test picks the plain reads, a lane near or past an
+    """Reads at one runtime base and static offsets: ONE range test picks the plain reads, a sample near or past an
     edge takes the clamped reads. Both give exactly the clipped sum, in the same order."""
     length = 40
     table = np.random.default_rng(3).uniform(-1.0, 1.0, length)
     where = np.arange(-8, length + 8).astype(
         np.int32
-    )  # in-range lanes and lanes past both edges
+    )  # in-range samples and samples past both edges
     planes = {"table": table, "where": where, "y": np.zeros(where.size)}
     planes = _deploy_and_run(window, target, "float64", planes)
     held = planes["y"]
@@ -177,17 +177,17 @@ def test_the_hawk_runtime_binds_a_lookup_with_its_own_length(tmp_path, private_c
 
 
 @hawk.kernel
-def member_lane(x: Scalar, theta: hawk.Wide[3], y: Mutable[Scalar]):
+def member_sample(x: Scalar, theta: hawk.Wide[3], y: Mutable[Scalar]):
     y = x + theta.at(edge=hm.sample_index(), component=2)
 
 
-def _member_lane(target: str, n: int) -> tuple:
+def _member_sample(target: str, n: int) -> tuple:
     x = np.arange(n, dtype="float64") * 0.25
     theta = (
         np.arange(3 * n, dtype="float64") + 0.5
-    )  # member m's lanes at theta[3m : 3m + 3]
+    )  # member m's samples at theta[3m : 3m + 3]
     planes = {"x": x, "theta": theta, "y": np.zeros(n)}
-    planes = _deploy_and_run(member_lane, target, "float64", planes)
+    planes = _deploy_and_run(member_sample, target, "float64", planes)
     got = planes["y"]
     return (got.get() if hasattr(got, "get") else np.asarray(got)), x + theta.reshape(
         n, 3
@@ -198,8 +198,8 @@ def test_a_wide_plane_read_at_the_member_index_reaches_every_member_on_the_host(
     private_cache,
 ):
     # the clamp's bound is the plane's element count (n * W), not its sample count: every member past n / W read
-    # its own lanes, not the clamped edge
-    got, want = _member_lane("host", 512)
+    # its own samples, not the clamped edge
+    got, want = _member_sample("host", 512)
     np.testing.assert_array_equal(got, want)
 
 
@@ -207,7 +207,7 @@ def test_a_wide_plane_read_at_the_member_index_reaches_every_member_on_the_host(
 def test_a_wide_plane_read_at_the_member_index_reaches_every_member_on_the_device(
     private_cache,
 ):
-    got, want = _member_lane("cuda", 512)
+    got, want = _member_sample("cuda", 512)
     np.testing.assert_array_equal(got, want)
 
 
@@ -215,12 +215,12 @@ def test_the_hawk_runtime_reads_a_wide_plane_at_the_member_index_for_every_membe
     tmp_path, private_cache
 ):
     """A ``Wide[W]`` plane read at ``(edge=sample_index(), component=c)`` through ``hawk.run``: the clamp's bound is
-    the plane's element count, so every member reads its own lanes (members past ``n / W`` once read the edge)."""
+    the plane's element count, so every member reads its own samples (members past ``n / W`` once read the edge)."""
     from conftest import sidecar_of
 
-    bundle = hawk.build([member_lane], tmp_path / "b", targets=("host",))
+    bundle = hawk.build([member_sample], tmp_path / "b", targets=("host",))
     art = hawk.load(
-        bundle.directory, member_lane.name, sidecar_of(bundle, member_lane.name)
+        bundle.directory, member_sample.name, sidecar_of(bundle, member_sample.name)
     )
     n = 512
     x = np.arange(n, dtype="float64") * 0.25

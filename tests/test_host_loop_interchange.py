@@ -213,8 +213,8 @@ def controller(x: Scalar, g: Scalar, y: Mutable[Scalar]):
 
 
 @hawk.kernel
-def guarded_stencil(lane: Grid["row", "col":6], u: Scalar, h2inv: Param) -> Scalar:  # noqa: F821  Grid axis labels, which ruff reads as names
-    i, j = lane.row, lane.col
+def guarded_stencil(sample: Grid["row", "col":6], u: Scalar, h2inv: Param) -> Scalar:  # noqa: F821  Grid axis labels, which ruff reads as names
+    i, j = sample.row, sample.col
     if m.logical_and(m.logical_and(i > 0, i < 5), m.logical_and(j > 0, j < 5)):
         out = (u.at(row=i - 1, col=j) + u.at(row=i + 1, col=j)
                + u.at(row=i, col=j - 1) + u.at(row=i, col=j + 1) - 4.0 * u) * h2inv

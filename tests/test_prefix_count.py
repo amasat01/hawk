@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """A run-time sample count: ``bind(capacity=n)`` of a prefix kernel (``IndexSet(prefix=True)``) and ``set_count(m)``. One bind
-runs any count ``m <= n``; only the one-element count plane changes. Lanes at or past the count keep their outputs, a sum adds
-the live lanes only, and a count above the capacity is refused by the library's reason. Values are held against NumPy."""
+runs any count ``m <= n``; only the one-element count plane changes. Samples at or past the count keep their outputs, a sum adds
+the live samples only, and a count above the capacity is refused by the library's reason. Values are held against NumPy."""
 
 from __future__ import annotations
 
@@ -56,7 +56,7 @@ def loss(tmp_path_factory, cache_dir):
     return _plan(_loss, tmp_path_factory, cache_dir, PRE)
 
 
-def test_one_bind_runs_every_count_and_leaves_the_lanes_past_it_alone(square):
+def test_one_bind_runs_every_count_and_leaves_the_samples_past_it_alone(square):
     x, prior = np.random.default_rng(1).normal(size=N), np.linspace(-5, -4, N)
     y = prior.copy()
     bound = square.bind(capacity=N, x=x, y=y)
@@ -68,7 +68,7 @@ def test_one_bind_runs_every_count_and_leaves_the_lanes_past_it_alone(square):
         np.testing.assert_array_equal(y[m:], prior[m:])
 
 
-def test_a_sum_adds_the_live_lanes_only_at_every_count(loss):
+def test_a_sum_adds_the_live_samples_only_at_every_count(loss):
     x = np.random.default_rng(2).normal(size=N)
     total = np.zeros(1)
     bound = loss.bind(capacity=N, x=x, total=total)
@@ -105,7 +105,7 @@ def test_a_count_above_the_capacity_is_refused_by_the_librarys_reason(square):
 
 
 @pytest.mark.parametrize("count", [-1, 2.5, True, "3"])
-def test_set_count_takes_a_whole_number_of_lanes(square, count):
+def test_set_count_takes_a_whole_number_of_samples(square, count):
     bound = square.bind(capacity=8, x=np.zeros(8), y=np.zeros(8))
     with pytest.raises(HawkError, match=r"set_count takes a whole number of samples"):
         bound.set_count(count)

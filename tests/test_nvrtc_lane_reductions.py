@@ -1,10 +1,10 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-"""A lane-set sum, max and min compile under a FORCED NVRTC (``HAWK_DEVICE_COMPILER=nvrtc``) and run bit-identically to nvcc.
+"""A sample-set sum, max and min compile under a FORCED NVRTC (``HAWK_DEVICE_COMPILER=nvrtc``) and run bit-identically to nvcc.
 
-The shipped tier has no nvcc, so a lane reduction that only nvcc builds would leave it without ``hawk.max`` / ``hawk.min``
-over lanes while every nvcc row stayed green. A machine without NVRTC's headers reports the row as toolchain-absent."""
+The shipped tier has no nvcc, so a sample reduction that only nvcc builds would leave it without ``hawk.max`` / ``hawk.min``
+over samples while every nvcc row stayed green. A machine without NVRTC's headers reports the row as toolchain-absent."""
 
 from __future__ import annotations
 
@@ -19,23 +19,23 @@ N = 1000
 
 
 @kernel
-def lane_sum(x: Scalar, s: Mutable[Scalar]):
+def sample_sum(x: Scalar, s: Mutable[Scalar]):
     s = hawk.sum(x, where=x > 0.0)
 
 
 @kernel
-def lane_max(x: Scalar, top: Mutable[Scalar]):
+def sample_max(x: Scalar, top: Mutable[Scalar]):
     top = hawk.max(x, where=x > 0.0)
 
 
 @kernel
-def lane_min(x: Scalar, low: Mutable[Scalar]):
+def sample_min(x: Scalar, low: Mutable[Scalar]):
     low = hawk.min(x, where=x > 0.0)
 
 
-CASES = [(lane_sum, "s", lambda x: x[x > 0].sum()),
-         (lane_max, "top", lambda x: x[x > 0].max()),
-         (lane_min, "low", lambda x: x[x > 0].min())]
+CASES = [(sample_sum, "s", lambda x: x[x > 0].sum()),
+         (sample_max, "top", lambda x: x[x > 0].max()),
+         (sample_min, "low", lambda x: x[x > 0].min())]
 
 
 def _run(kern, out, tmp_path, compiler, monkeypatch, x):
@@ -50,13 +50,13 @@ def _run(kern, out, tmp_path, compiler, monkeypatch, x):
 
 @pytest.mark.gpu
 @pytest.mark.parametrize("kern,out,ref", CASES, ids=[c[1] for c in CASES])
-def test_nvrtc_builds_the_lane_reduction_and_matches_nvcc(kern, out, ref, tmp_path, monkeypatch):
+def test_nvrtc_builds_the_sample_reduction_and_matches_nvcc(kern, out, ref, tmp_path, monkeypatch):
     x = np.random.default_rng(3).uniform(-2, 2, N)
     got = _run(kern, out, tmp_path, "nvrtc", monkeypatch, x)
     want = _run(kern, out, tmp_path, "nvcc", monkeypatch, x)
     assert np.array_equal(got, want, equal_nan=True)
-    # max and min are exact; the sum folds the lanes in another order than the reference
-    assert_within(got[0], ref(x), sum_bound(x[x > 0]) if kern is lane_sum else 0.0)
+    # max and min are exact; the sum folds the samples in another order than the reference
+    assert_within(got[0], ref(x), sum_bound(x[x > 0]) if kern is sample_sum else 0.0)
 
 
 @kernel

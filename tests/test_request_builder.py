@@ -55,12 +55,12 @@ def second(a: Vector[3], x: Scalar, b: Mutable[Scalar]):
 
 
 @kernel
-def lane_energy(x: Vector[3], sq: Mutable[Scalar]):
+def sample_energy(x: Vector[3], sq: Mutable[Scalar]):
     sq = m.dot(x, x)
 
 
 @kernel
-def lane_speed(x: Vector[3], k: Param, spd: Mutable[Scalar]):
+def sample_speed(x: Vector[3], k: Param, spd: Mutable[Scalar]):
     spd = k * m.dot(x, x)
 
 
@@ -289,11 +289,11 @@ def test_a_step_states_the_reserved_names_its_machine_answer_states():
     assert "reserved_names" not in request.for_step(base, FOLLOWER, MACHINES)
 
 
-LANES = Grid["a", "b":4, "c":6]
+SAMPLES = Grid["a", "b":4, "c":6]
 
 
 @kernel
-def matrix_scale(lane: LANES, M: Matrix[2, 2], x: Scalar) -> Scalar:
+def matrix_scale(sample: SAMPLES, M: Matrix[2, 2], x: Scalar) -> Scalar:
     return M[0, 0] * M[1, 1] * x
 
 

@@ -78,10 +78,10 @@ def winner_dtype(index_width: int | None) -> str:
 
 
 def no_winner(dtype) -> int:
-    """The value of an element of a winner plane that no lane won: every bit of the plane's unsigned dtype set, the largest
-    value, which the minimum of the lane numbers replaces with any lane. ``dtype`` is the plane's dtype, as a name
+    """The value of an element of a winner plane that no sample won: every bit of the plane's unsigned dtype set, the largest
+    value, which the minimum of the sample numbers replaces with any sample. ``dtype`` is the plane's dtype, as a name
     (``"uint32"``, ``"uint64"``) or as the NumPy dtype of the array :meth:`hawk.runtime.BoundPlan.winner` returns, so that
-    ``plan.winner("y") == hawk.no_winner(plan.winner("y").dtype)`` marks the elements no lane won; a signed dtype is refused
+    ``plan.winner("y") == hawk.no_winner(plan.winner("y").dtype)`` marks the elements no sample won; a signed dtype is refused
     by name."""
     name = getattr(dtype, "name", dtype)
     if name in SIGNED:

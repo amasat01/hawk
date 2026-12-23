@@ -128,7 +128,7 @@ def scanned_before(x: Scalar, y: Mutable[Scalar]):
 
 
 @hawk.kernel
-def over_rows(lane: Grid["row":3, "col":5], x: Scalar, y: Mutable[Scalar]):  # noqa: F821 axis labels
+def over_rows(sample: Grid["row":3, "col":5], x: Scalar, y: Mutable[Scalar]):  # noqa: F821 axis labels
     with hawk.group(over="row") as g:
         t = g.scratch("t", Scalar)
         t[g.rank] = x * x
@@ -424,7 +424,7 @@ BINS = 5
 def keyed_add(
     cell: Index, x: Scalar, acc: Mutable[Scalar, "bin":BINS], total: Mutable[Scalar]
 ):  # noqa: F821 axis labels
-    """Each lane adds the square of its value into the cell it names, beside a per-lane output."""
+    """Each lane adds the square of its value into the cell it names, beside a per-sample output."""
     with hawk.group(lanes=8) as g:
         hawk.scatter(acc, contract="plain")[cell] += x * x
         total = x * x * m.floating(g.size)
@@ -434,7 +434,7 @@ def keyed_add(
 def keyed_store(
     cell: Index, x: Scalar, slot: Mutable[Scalar, "bin":32], total: Mutable[Scalar]
 ):  # noqa: F821 axis labels
-    """Each lane stores the square of its value into the cell it names (distinct cells), beside a per-lane output."""
+    """Each lane stores the square of its value into the cell it names (distinct cells), beside a per-sample output."""
     with hawk.group(lanes=8) as g:
         hawk.scatter(slot, conflict="any")[cell] = x * x
         total = x * x * m.floating(g.size)

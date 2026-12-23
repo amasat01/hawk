@@ -304,7 +304,7 @@ def test_a_cut_inside_a_for_is_still_refused():
 
 @pytest.mark.parametrize("mode", ["float64", "float32"])
 def test_a_cut_read_inside_a_for_runs_and_matches_numpy(tmp_path, cache_dir, mode):
-    """A cut taken outside a ``for`` and read inside it builds, and every lane gets ``x + 3 * sum(x)``.
+    """A cut taken outside a ``for`` and read inside it builds, and every sample gets ``x + 3 * sum(x)``.
 
     Oracle: NumPy in float64. The cut's gap to the exact sum is ``sum_bound(x)`` (n - 1 roundings of
     the sum); the loop then costs 5 more roundings (two products, three adds) of at most

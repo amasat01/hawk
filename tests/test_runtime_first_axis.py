@@ -18,18 +18,18 @@ from hawk import Grid, HawkError, Index, Mutable, Scalar, Table
 
 
 @hawk.kernel
-def count(lane: Grid["e", "a":3], conn: Table[Index], b: Mutable["node"]):
-    hawk.scatter(b)[conn.at(lane.flat)] += 1.0
+def count(sample: Grid["e", "a":3], conn: Table[Index], b: Mutable["node"]):
+    hawk.scatter(b)[conn.at(sample.flat)] += 1.0
 
 
 @hawk.kernel
-def by_row(lane: Grid["e"], w: Table["elem", "c":3]) -> Scalar:
-    return w.at(elem=lane.e, c=1) + w.at(elem=lane.e, c=2)
+def by_row(sample: Grid["e"], w: Table["elem", "c":3]) -> Scalar:
+    return w.at(elem=sample.e, c=1) + w.at(elem=sample.e, c=2)
 
 
 @hawk.kernel
-def lane_sink(lane: Grid["e"], x: Scalar, b: Mutable["e"]):
-    hawk.scatter(b)[lane.e] += x
+def sample_sink(sample: Grid["e"], x: Scalar, b: Mutable["e"]):
+    hawk.scatter(b)[sample.e] += x
 
 
 def _conn(n):
@@ -67,8 +67,8 @@ def test_a_bare_label_is_first_only_and_a_plain_name(bad):
 def test_one_unit_serves_every_size(tmp_path, cache_dir):
     def kernel(n):
         @hawk.kernel
-        def counted(lane: Grid["e", "a":3], conn: Table[Index], b: Mutable["node"]):
-            hawk.scatter(b)[conn.at(lane.flat)] += 1.0
+        def counted(sample: Grid["e", "a":3], conn: Table[Index], b: Mutable["node"]):
+            hawk.scatter(b)[conn.at(sample.flat)] += 1.0
         return counted
 
     digests = {hawk.build([kernel(n)], tmp_path / f"b{n}", targets=("host",),
@@ -107,16 +107,16 @@ def test_a_table_first_axis_is_the_plane_passed():
         np.testing.assert_array_equal(got, w.reshape(rows, 3)[:, 1] + w.reshape(rows, 3)[:, 2])
 
 
-def test_a_label_a_lane_axis_shares_is_the_lane_extent(host):
-    assert lane_sink.arrays["b"].axes == (("e", None),)
-    got = hawk.deploy(lane_sink)(x=np.ones(5), e=5)
+def test_a_label_a_sample_axis_shares_is_the_sample_extent(host):
+    assert sample_sink.arrays["b"].axes == (("e", None),)
+    got = hawk.deploy(sample_sink)(x=np.ones(5), e=5)
     np.testing.assert_array_equal(got, np.ones(5))
 
 
 def test_a_label_that_is_also_a_parameter_name_is_refused():
     with pytest.raises(HawkError, match=r"also a parameter name"):
         @hawk.kernel
-        def clash(lane: Grid["e"], node: Scalar, b: Mutable["node"]):
+        def clash(sample: Grid["e"], node: Scalar, b: Mutable["node"]):
             hawk.scatter(b)[0] += node
 
 

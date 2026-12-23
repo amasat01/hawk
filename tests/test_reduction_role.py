@@ -4,7 +4,7 @@
 """A kind that states an output per sample (``Output(broadcast=...)``) and ``Kernel.reduces_over_samples``.
 
 * **the property**: the truth table of nine kernels, each against the nodes its traced graph holds (``dump_text``);
-* **the role**: ``v = hawk.sum(x)`` into a broadcast output fills every lane with the total (against NumPy), is the
+* **the role**: ``v = hawk.sum(x)`` into a broadcast output fills every sample with the total (against NumPy), is the
   two-stage form ``v = 0.0 * v + hawk.sum(x)`` gives, and leaves a kernel traced without the role unchanged;
 * **refused by name**: a keyed reduction into such an output, and a broadcast name that is no ``Mutable`` parameter;
 * **the rule**: an output is one value per run exactly when every leaf its value depends on is a constant, a uniform or a
@@ -73,11 +73,11 @@ def _table():
         y = x / hawk.sum(x)
 
     @kernel
-    def keyed_scatter_add(x: Scalar, lane: Index, acc: Mutable[Scalar]):
-        hawk.scatter(acc, contract="plain")[lane] += x
+    def keyed_scatter_add(x: Scalar, sample: Index, acc: Mutable[Scalar]):
+        hawk.scatter(acc, contract="plain")[sample] += x
 
     @kernel
-    def over_an_axis(lane: Grid["a", "b":4], x: Scalar) -> Scalar:  # noqa: F821  axis labels are strings the declaration resolves
+    def over_an_axis(sample: Grid["a", "b":4], x: Scalar) -> Scalar:  # noqa: F821  axis labels are strings the declaration resolves
         return hawk.sum(x, over="b")
 
     @kernel(kind=PER_SAMPLE)
@@ -141,7 +141,7 @@ def _run(kernels, tmp_path, cache_dir, mode, **planes):
 @pytest.mark.parametrize("mode", ["float64", "float32"])
 @pytest.mark.parametrize("n", SIZES)
 @pytest.mark.parametrize("op", ["sum", "max", "min"])
-def test_a_broadcast_output_holds_the_total_in_every_lane(
+def test_a_broadcast_output_holds_the_total_in_every_sample(
     tmp_path, cache_dir, mode, n, op
 ):
     """Oracle: NumPy over the same values; a sum within n * eps * sum|x|, a maximum and a minimum exact."""
@@ -155,7 +155,7 @@ def test_a_broadcast_output_holds_the_total_in_every_lane(
         assert np.all(v == want)
 
 
-def test_a_returned_broadcast_slot_holds_the_total_in_every_lane(tmp_path, cache_dir):
+def test_a_returned_broadcast_slot_holds_the_total_in_every_sample(tmp_path, cache_dir):
     @kernel(kind=RETURNED)
     def total(x: Scalar):
         return hawk.sum(x)
@@ -183,7 +183,7 @@ def test_a_vector_total_is_repeated_per_component(tmp_path, cache_dir, n):
         assert np.all(np.abs(v[component] - scale * x.sum()) <= bound)
 
 
-def test_a_block_sum_total_is_repeated_in_every_lane(tmp_path, cache_dir):
+def test_a_block_sum_total_is_repeated_in_every_sample(tmp_path, cache_dir):
     """The sum of a rank-two value over the samples, as a block form where the library takes one. Oracle: NumPy."""
     kind = Kind("block_role", output=Output.named("g", broadcast=("g",)))
 
@@ -191,12 +191,12 @@ def test_a_block_sum_total_is_repeated_in_every_lane(tmp_path, cache_dir):
     def gram(j: Vector[40], g: Mutable[hawk.Matrix[40, 40]]):
         g = hawk.sum(m.outer(j, j))
 
-    lanes = 64
-    j = np.random.default_rng(5).uniform(0.5, 2.0, (40, lanes))
-    g = np.zeros((1600, lanes))
+    samples = 64
+    j = np.random.default_rng(5).uniform(0.5, 2.0, (40, samples))
+    g = np.zeros((1600, samples))
     _run([gram], tmp_path, cache_dir, "float64", j=j, g=g)
     total = np.einsum("al,bl->ab", j, j).reshape(1600)
-    bound = lanes * np.finfo(np.float64).eps * total
+    bound = samples * np.finfo(np.float64).eps * total
     assert np.all(np.abs(g - total[:, None]) <= bound[:, None])
 
 
@@ -247,7 +247,7 @@ def test_a_keyed_reduction_into_a_broadcast_output_is_refused_by_name():
     ):
 
         @kernel(kind=PER_SAMPLE)
-        def keyed(lane: Grid["a", "b":4], x: Scalar, v: Mutable[Scalar, "a"]):  # noqa: F821  axis labels are strings the declaration resolves
+        def keyed(sample: Grid["a", "b":4], x: Scalar, v: Mutable[Scalar, "a"]):  # noqa: F821  axis labels are strings the declaration resolves
             v = hawk.sum(x, over="b")
 
 
@@ -412,15 +412,15 @@ def test_a_value_with_one_per_sample_leaf_stays_per_sample():
         assert np.allclose(c, want, rtol=1e-12, atol=0.0), k.name
 
 
-def test_an_expression_around_a_sum_over_some_lane_axes_is_not_a_per_run_value():
+def test_an_expression_around_a_sum_over_some_sample_axes_is_not_a_per_run_value():
     """A value of one per key is stored once per key (tests/test_per_key_store.py), never once for the run: a plane with no axes
-    takes it per lane, the read of the key."""
+    takes it per sample, the read of the key."""
 
     @kernel
-    def per_lane(lane: Grid["a", "b":4], x: Scalar, v: Mutable[Scalar]):  # noqa: F821  axis labels are strings the declaration resolves
+    def per_sample(sample: Grid["a", "b":4], x: Scalar, v: Mutable[Scalar]):  # noqa: F821  axis labels are strings the declaration resolves
         v = hawk.sum(x, over="b") + 1.0
 
-    assert ("mutable", "v") in per_lane.arg_spec
+    assert ("mutable", "v") in per_sample.arg_spec
 
 
 def test_the_derivatives_of_an_expression_around_a_sum_follow_the_chain_rule():
@@ -484,8 +484,8 @@ def _total_plus_one(x: Scalar, f: Mutable[Scalar]):
 def test_the_value_is_stored_when_sample_zero_is_not_live_and_when_no_sample_is(
     tmp_path, cache_dir, live
 ):
-    """Oracle: NumPy over the live lanes; with none live the sum holds its identity and the value is that plus one."""
-    kind = Kind("lane_set", samples=IndexSet())
+    """Oracle: NumPy over the live samples; with none live the sum holds its identity and the value is that plus one."""
+    kind = Kind("sample_set", samples=IndexSet())
     k = hawk.kernel(_total_plus_one, kind=kind)
     bundle = hawk.build(
         [k],

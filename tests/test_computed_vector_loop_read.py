@@ -17,7 +17,7 @@ import hawk
 import hawk.math as m
 from conftest import sidecar_of
 
-WIDTH, LANES = 4, 64
+WIDTH, SAMPLES = 4, 64
 EPS = np.finfo(np.float64).eps
 #: ULPS units in the last place of the sum of the absolute terms: a libm ``exp`` is within one, the product and the sum a few.
 ULPS = 8
@@ -49,8 +49,8 @@ def one_component(x: hawk.Vector[WIDTH], out: hawk.Mutable[hawk.Scalar]):
 
 def _run(kernel, x, tmp_path, cache_dir):
     bundle = hawk.build([kernel], tmp_path, targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"})
-    out = np.zeros(LANES)
-    plane = np.ascontiguousarray(x.T)       # (WIDTH, LANES): one row per component
+    out = np.zeros(SAMPLES)
+    plane = np.ascontiguousarray(x.T)       # (WIDTH, SAMPLES): one row per component
     hawk.run(hawk.load(bundle.directory, kernel.name, sidecar_of(bundle, kernel.name)), x=plane, out=out)
     return out
 
@@ -65,7 +65,7 @@ def _run(kernel, x, tmp_path, cache_dir):
     ids=lambda v: getattr(v, "name", "terms"),
 )
 def test_a_loop_reads_an_element_wise_value_at_its_own_index_and_matches_numpy(kernel, terms, tmp_path, cache_dir):
-    x = np.random.default_rng(5).uniform(-1.0, 1.0, (LANES, WIDTH))
+    x = np.random.default_rng(5).uniform(-1.0, 1.0, (SAMPLES, WIDTH))
     got = _run(kernel, x, tmp_path, cache_dir)
     each = terms(np.exp(x) * 2.0)
     want, scale = each.sum(axis=1), np.abs(each).sum(axis=1)

@@ -3,8 +3,8 @@
 
 """``hawk.scatter(acc, contract="ordered")[key] += x``: a keyed add with no atomics.
 
-Lanes are cut into chunks (``B = clamp(N // T, 1, 256)`` for ``N`` lanes and ``T`` cells), each chunk
-adds its lanes in order into its own partial sum of every key, and each cell adds its partials in chunk
+Samples are cut into chunks (``B = clamp(N // T, 1, 256)`` for ``N`` samples and ``T`` cells), each chunk
+adds its samples in order into its own partial sum of every key, and each cell adds its partials in chunk
 order. The same ``N`` and ``T`` give the same bits on every launch; the result is ``np.add.at`` up to
 the order of the adds. Rows run on the host and (``gpu`` mark) the device, which the driver of
 ``_team_stages`` launches stage by stage."""
@@ -22,7 +22,7 @@ from hawk import HawkError, Index, Mutable, Scalar, Terminated, Vector, kernel
 from hawk.ext import IndexSet, Kind
 from hawk.diff import vjp
 
-SET = Kind("lane_set", samples=IndexSet())
+SET = Kind("sample_set", samples=IndexSet())
 TARGETS = ["host", pytest.param("cuda", marks=pytest.mark.gpu)]
 
 
@@ -79,7 +79,7 @@ def _case(n, cells, seed, heavy=False):
     rng = np.random.default_rng(seed)
     key = rng.integers(0, cells, n).astype(np.int32)
     if heavy:
-        key[rng.random(n) < 0.9] = cells // 2       # most lanes on one cell
+        key[rng.random(n) < 0.9] = cells // 2       # most samples on one cell
     x = rng.normal(size=n) * np.exp(rng.normal(size=n))
     return key, x
 
@@ -114,12 +114,12 @@ def test_ordered_scatter_equals_add_at_and_replays_bitwise(bundles, target, n, c
 
 
 def _chunked_reference(key, x, cells, chunks):
-    """The ordered scatter written out in NumPy: the lanes cut into ``chunks`` runs of ``ceil(N / chunks)`` lanes, each run
-    adding its lanes in order into its own partial sums, the partials added per cell in chunk order."""
+    """The ordered scatter written out in NumPy: the samples cut into ``chunks`` runs of ``ceil(N / chunks)`` samples, each run
+    adding its samples in order into its own partial sums, the partials added per cell in chunk order."""
     run = -(-len(x) // chunks)
     partial = np.zeros((chunks, cells))
-    for lane in range(len(x)):
-        partial[min(lane // run, chunks - 1), key[lane]] += x[lane]
+    for sample in range(len(x)):
+        partial[min(sample // run, chunks - 1), key[sample]] += x[sample]
     out = np.zeros(cells)
     for chunk in range(chunks):
         out += partial[chunk]
@@ -127,8 +127,8 @@ def _chunked_reference(key, x, cells, chunks):
 
 
 @pytest.mark.parametrize("n, cells", [(20000, 7), (3000, 1), (700, 3), (5000, 40), (50, 200), (1000, 1000)],
-                         ids=["capped", "one_cell", "few_cells", "mid", "one_chunk_cells_exceed_lanes", "one_chunk_equal"])
-def test_the_chunks_are_chosen_from_the_lanes_and_the_cells(bundles, n, cells):
+                         ids=["capped", "one_cell", "few_cells", "mid", "one_chunk_cells_exceed_samples", "one_chunk_equal"])
+def test_the_chunks_are_chosen_from_the_samples_and_the_cells(bundles, n, cells):
     """The chunk count ``clamp(N // T, 1, 256)`` is seen in the bits: the result equals the chunked sum written out in NumPy
     bit for bit, and that sum differs from the sums of one chunk, of half the chunks and of the uncapped count (so the row can
     tell the rule from the nearby ones)."""
@@ -182,7 +182,7 @@ def test_the_vjp_is_a_gather_and_matches_finite_differences(bundles, target):
 
 
 
-# ---- lanes that add nothing, poisoned scratch, vector payloads, loops, two scatters ----------------
+# ---- samples that add nothing, poisoned scratch, vector payloads, loops, two scatters ----------------
 
 @kernel
 def add_term(key: Index, x: Scalar, terminated: Terminated, acc: Mutable[Scalar]):
@@ -241,7 +241,7 @@ def _bits(runs):
 
 
 @pytest.mark.parametrize("target", TARGETS)
-def test_a_masked_lane_and_a_negative_key_add_nothing(more, target):
+def test_a_masked_sample_and_a_negative_key_add_nothing(more, target):
     n, cells = 6000, 9
     key, x = _case(n, cells, seed=2)
     live = np.random.default_rng(4).random(n) < 0.6
@@ -253,30 +253,30 @@ def test_a_masked_lane_and_a_negative_key_add_nothing(more, target):
 
 
 @pytest.mark.parametrize("target", TARGETS)
-def test_a_terminated_lane_adds_nothing_and_leaves_no_trace_in_the_next_run(more, target):
+def test_a_terminated_sample_adds_nothing_and_leaves_no_trace_in_the_next_run(more, target):
     n, cells = 6000, 9
     key, x = _case(n, cells, seed=3)
     rng = np.random.default_rng(6)
     first, second = rng.random(n) < 0.5, rng.random(n) < 0.3
     state: dict = {}
-    for term in (first, second, first):      # a lane live in one run and terminated in the next
+    for term in (first, second, first):      # a sample live in one run and terminated in the next
         planes = {"key": key, "x": x, "terminated": term, "acc": np.zeros(cells)}
         got = _bits([_exec(more["add_term"], "add_term", target, planes, state=state) for _ in range(3)])
         _same(got, key[~term], x[~term], cells)
 
 
 @pytest.mark.parametrize("target", TARGETS)
-def test_an_index_set_adds_the_listed_lanes_only(more, target):
+def test_an_index_set_adds_the_listed_samples_only(more, target):
     n, cells = 6000, 9
     key, x = _case(n, cells, seed=7)
     live = np.sort(np.random.default_rng(8).choice(n, 1700, replace=False)).astype(np.int32)
     other = np.sort(np.random.default_rng(9).choice(n, 900, replace=False)).astype(np.int32)
     state: dict = {}
-    for lanes in (live, other, live):
-        planes = {"key": key, "x": x, "acc": np.zeros(cells), "active_map": lanes,
-                  "active_count": np.array([len(lanes)], np.uint32)}
+    for samples in (live, other, live):
+        planes = {"key": key, "x": x, "acc": np.zeros(cells), "active_map": samples,
+                  "active_count": np.array([len(samples)], np.uint32)}
         got = _bits([_exec(more["_add_set"], "_add_set", target, planes, state=state) for _ in range(3)])
-        _same(got, key[lanes], x[lanes], cells)
+        _same(got, key[samples], x[samples], cells)
 
 
 @pytest.mark.parametrize("target", TARGETS)
@@ -413,9 +413,9 @@ def bundles_loops(tmp_path_factory, cache_dir):
 
 
 @pytest.mark.parametrize("target", TARGETS)
-def test_a_launch_that_stopped_after_the_per_lane_stage_does_not_poison_the_next(more, target):
-    """The aborted launch leaves live keys in every slot; the next run, whose lanes are half terminated,
-    must add the live lanes only."""
+def test_a_launch_that_stopped_after_the_per_sample_stage_does_not_poison_the_next(more, target):
+    """The aborted launch leaves live keys in every slot; the next run, whose samples are half terminated,
+    must add the live samples only."""
     n, cells = 6000, 9
     key, x = _case(n, cells, seed=23)
     term = np.random.default_rng(5).random(n) < 0.5

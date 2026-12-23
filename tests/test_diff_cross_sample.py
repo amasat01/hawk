@@ -7,9 +7,9 @@ scatter-add, a scatter's reverse is a gather.
 ``at(expr)`` and ``scatter(expr)`` are transposes of each other, so this is the
 pair of rules the transform owns itself rather than the table (the ``at`` entry
 is registered ``mode="walker"``). The numeric arms evaluate the derived IR over
-a small multi-lane table and compare against a central difference on the table
+a small multi-sample table and compare against a central difference on the table
 entry; the classification arms are the direct consequence -- the
-VJP of a gather MUST come out ``cross_sample_write``, because it writes a lane
+VJP of a gather MUST come out ``cross_sample_write``, because it writes a sample
 that is not ``i``, and eagle refuses an illegal placement on that
 declaration.
 """
@@ -26,7 +26,7 @@ F64 = _ir.TensorType((), "f64")
 I32 = _ir.TensorType((), "i32")
 #: One context holds every node these rows build.
 CTX = _ir.new_context()
-LANES = 4
+SAMPLES = 4
 H = 1e-5
 
 
@@ -51,9 +51,9 @@ def test_the_reverse_of_a_gather_is_a_scatter_add_classified_cross_sample_write(
     derived = vjp(sinks)
     scatter = [s for s in derived if _ir.is_accumulate(s)]
     assert len(scatter) == 1 and scatter[0].field_text("name") == "bar_tab"
-    assert len(scatter[0].operands) == 2, "the scatter targets the gathered lane"
+    assert len(scatter[0].operands) == 2, "the scatter targets the gathered sample"
     assert _ir.access_class(_ir.canonical(derived)) == "cross_sample_write", (
-        "a write whose target lane is not `i` is cross_sample_write -- the "
+        "a write whose target sample is not `i` is cross_sample_write -- the "
         "class eagle checks the placement against"
     )
 
@@ -62,13 +62,13 @@ def test_the_gather_vjp_matches_a_finite_difference_on_the_table_entry():
     _, sinks = _gather_primal()
     table = np.array([0.7, -1.3, 2.1, 0.4])
     env = {"idx": 2, "tab": table}
-    got = evaluate(vjp(sinks), {**env, "bar_out": 1.0}, lanes=LANES)["bar_tab"]
+    got = evaluate(vjp(sinks), {**env, "bar_out": 1.0}, samples=SAMPLES)["bar_tab"]
     shifted = np.array(table)
     shifted[2] += H
     plus = evaluate(sinks, {**env, "tab": shifted})["out"]
     shifted[2] -= 2 * H
     minus = evaluate(sinks, {**env, "tab": shifted})["out"]
-    expect = np.zeros(LANES)
+    expect = np.zeros(SAMPLES)
     expect[2] = (plus - minus) / (2 * H)
     assert np.allclose(got, expect, rtol=1e-6, atol=1e-8), f"{got} vs {expect}"
 

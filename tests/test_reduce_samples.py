@@ -244,10 +244,10 @@ def test_a_reduced_value_read_later_is_a_launch_boundary(tmp_path, cache_dir):
 
 
 def test_arithmetic_on_a_sum_over_some_axes_is_stored_per_key_into_a_plane_with_those_axes():
-    """The per-key store: a sum over some axes written to a plane with the axes it keeps is one store per key, not per lane."""
+    """The per-key store: a sum over some axes written to a plane with the axes it keeps is one store per key, not per sample."""
 
     @kernel
-    def k2(lane: hawk.Grid["a", "b":4], x: Scalar, t: Mutable[Scalar, "a":2]):
+    def k2(sample: hawk.Grid["a", "b":4], x: Scalar, t: Mutable[Scalar, "a":2]):
         t = hawk.sum(x, over="b") * 2.0
 
     assert ("plane_out", "t") in k2.arg_spec

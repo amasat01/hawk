@@ -176,14 +176,21 @@ class BoundHostStep:
     """A :class:`HostStep` bound to arrays: what :meth:`hawk.Graph.add` takes. ``arrays`` holds them by argument name."""
 
     def __init__(self, step: HostStep, arrays: dict) -> None:
-        """Check that every argument is an array of one place, and keep them."""
+        """Check that every argument is a C-contiguous array of one place, and keep them."""
         for name, array in arrays.items():
             if _place.device_of(array) is None:
                 raise HawkError(
                     f"host_step {step.name}: argument {name!r} is a {type(array).__name__}, not an array; bind "
                     "arrays (anything that exports DLPack)"
                 )
-        found = _place.place_of(arrays, f"host_step {step.name}")
+        asked = _place.Asked()
+        for name, array in arrays.items():
+            if not asked.view(array, name).c_contiguous:
+                raise HawkError(
+                    f"host_step {step.name}: argument {name!r} is a strided array, so it must be C-contiguous, as a "
+                    f"kernel's argument must; pass a contiguous copy of {name}"
+                )
+        found = _place.place_of(arrays, f"host_step {step.name}", asked)
         if found is None:
             raise HawkError(
                 f"host_step {step.name}: it has no argument to bind; a step reads or writes at least one array"

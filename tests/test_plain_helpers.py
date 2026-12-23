@@ -16,7 +16,7 @@ import hawk.diff
 import hawk.math as m
 from hawk.trace.kernel import Kernel
 
-LANES = 32
+SAMPLES = 32
 EPS = np.finfo(np.float64).eps
 
 
@@ -91,7 +91,7 @@ def _close(got, want):
 
 
 def test_a_helper_calling_a_helper_on_vectors_equals_numpy(cache_dir):
-    x, k = _random(2, LANES), _random(LANES)
+    x, k = _random(2, SAMPLES), _random(SAMPLES)
     out = np.zeros_like(x)
     _run(steps, cache_dir, x=x, k=k, out=out)
     want = x.copy()
@@ -101,15 +101,15 @@ def test_a_helper_calling_a_helper_on_vectors_equals_numpy(cache_dir):
 
 
 def test_a_helper_returning_several_values_is_unpacked_and_equals_numpy(cache_dir):
-    v = _random(3, LANES)
-    out = np.zeros(LANES)
+    v = _random(3, SAMPLES)
+    out = np.zeros(SAMPLES)
     _run(pair, cache_dir, v=v, out=out)
     assert _close(out, v[0] * v[0] * (v[1] + v[2]))
 
 
 def test_the_gradient_through_a_vector_helper_equals_the_closed_form(cache_dir):
-    v, w = _random(3, LANES), _random(3, LANES)
-    (gv,) = _gradient(along, cache_dir, ("v",), v=v, w=w, bar_out=np.ones(LANES))
+    v, w = _random(3, SAMPLES), _random(3, SAMPLES)
+    (gv,) = _gradient(along, cache_dir, ("v",), v=v, w=w, bar_out=np.ones(SAMPLES))
     norm = np.sqrt((v * v).sum(axis=0))
     want = w / norm - v * (v * w).sum(axis=0) / norm**3
     assert _close(gv, want)
@@ -118,21 +118,21 @@ def test_the_gradient_through_a_vector_helper_equals_the_closed_form(cache_dir):
 def test_a_plain_helper_called_from_a_function_has_the_derivative_of_its_body(
     cache_dir,
 ):
-    x, y = _random(LANES), _random(LANES)
-    out = np.zeros(LANES)
+    x, y = _random(SAMPLES), _random(SAMPLES)
+    out = np.zeros(SAMPLES)
     _run(from_function, cache_dir, x=x, y=y, out=out)
     assert _close(out, x**3 + y)
     gx, gy = _gradient(
-        from_function, cache_dir, ("x", "y"), x=x, y=y, bar_out=np.ones(LANES)
+        from_function, cache_dir, ("x", "y"), x=x, y=y, bar_out=np.ones(SAMPLES)
     )
-    assert _close(gx, 3.0 * x * x) and _close(gy, np.ones(LANES))
+    assert _close(gx, 3.0 * x * x) and _close(gy, np.ones(SAMPLES))
     tangent = Kernel("from_function_jvp", hawk.diff.jvp(from_function))
     planes = {
         "x": x,
         "y": y,
-        "dot_x": np.ones(LANES),
-        "dot_y": np.zeros(LANES),
-        "dot_out": np.zeros(LANES),
+        "dot_x": np.ones(SAMPLES),
+        "dot_y": np.zeros(SAMPLES),
+        "dot_out": np.zeros(SAMPLES),
     }
     _run(tangent, cache_dir, **planes)
     assert _close(planes["dot_out"], 3.0 * x * x)

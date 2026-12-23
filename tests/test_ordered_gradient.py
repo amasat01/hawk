@@ -30,8 +30,8 @@ KEYS, SAMPLES, PARAMS = 5, 64, 4
 
 
 @kernel
-def flat(lane: Grid["net", "sample":SAMPLES], W: Table["net", "p":PARAMS], x: Scalar, y: Scalar) -> Scalar:
-    pred = W.at(net=lane.net, p=0) * x + W.at(net=lane.net, p=1)
+def flat(grid: Grid["net", "sample":SAMPLES], W: Table["net", "p":PARAMS], x: Scalar, y: Scalar) -> Scalar:
+    pred = W.at(net=grid.net, p=0) * x + W.at(net=grid.net, p=1)
     return hawk.sum((pred - y) * (pred - y), over="sample", contract="ordered")
 
 
@@ -60,10 +60,10 @@ def _reference(y, x, dtype, order, loop=False):
 
 
 @kernel
-def looped(lane: Grid["net", "sample":SAMPLES], W: Table["net", "p":PARAMS], x: Scalar, y: Scalar) -> Scalar:
+def looped(grid: Grid["net", "sample":SAMPLES], W: Table["net", "p":PARAMS], x: Scalar, y: Scalar) -> Scalar:
     pred = 0.0
     for h in range(PARAMS):
-        pred = pred + W.at(net=lane.net, p=h) * x
+        pred = pred + W.at(net=grid.net, p=h) * x
     return hawk.sum((pred - y) * (pred - y), over="sample", contract="ordered")
 
 
@@ -108,7 +108,7 @@ def test_the_gradient_adds_in_sample_order_bit_for_bit_and_every_launch_is_the_s
 
 def test_the_gradient_is_one_stage_of_the_kernel_and_one_keyed_fold_stage_over_two_scratch_planes(built):
     """What the sidecar states about the staging: the kernel's own stage, then one team stage that folds per key, and the two
-    scratch planes it works on (a value per lane, a cell per key), with the same number of elements per lane."""
+    scratch planes it works on (a value per sample, a cell per key), with the same number of elements per sample."""
     _, bundle, grad = built
     side = as_target(sidecar_of(bundle, grad.name), "host")
     first, fold = side["stages"]
@@ -122,8 +122,8 @@ def test_the_gradient_is_one_stage_of_the_kernel_and_one_keyed_fold_stage_over_t
 
 def test_the_reverse_inside_a_loop_adds_each_cell_in_sample_order_bit_for_bit(built_loop):
     """The loss reads parameter ``h`` at trip ``h`` of a loop, so the reverse accumulates at every trip. The order of one cell
-    ``(key, h)``: the reverse writes one scratch slot per trip for each lane (the value plane has ``sites x trips`` slots
-    per lane, see the sidecar test below), and the fold stage adds the slot of a cell over the rows of its key in lane
+    ``(key, h)``: the reverse writes one scratch slot per trip for each sample (the value plane has ``sites x trips`` slots
+    per sample, see the sidecar test below), and the fold stage adds the slot of a cell over the rows of its key in sample
     order, i.e. in sample order. Trips do not mix: a slot is one parameter. The reference adds exactly that."""
     dtype = built_loop[0]
     y, x, _ = _inputs(dtype)
@@ -135,7 +135,7 @@ def test_the_reverse_inside_a_loop_adds_each_cell_in_sample_order_bit_for_bit(bu
 
 
 def test_the_reverse_inside_a_loop_has_one_slot_per_site_and_trip_and_one_keyed_fold_stage(built_loop):
-    """One site (the read of ``W``) at ``PARAMS`` trips: both scratch planes hold ``sites x trips`` slots per lane."""
+    """One site (the read of ``W``) at ``PARAMS`` trips: both scratch planes hold ``sites x trips`` slots per sample."""
     _, bundle, grad = built_loop
     side = as_target(sidecar_of(bundle, grad.name), "host")
     first, fold = side["stages"]

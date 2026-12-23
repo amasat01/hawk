@@ -5,7 +5,7 @@
 counter-based Philox draw, ``(seed, counter)`` -> a rank-0 real, lowered to
 ``aether::random::detail::{uniform01,standardNormal}<Real>(seed, global,
 counter)`` with ``global`` the kernel's own flattened sample index — never a
-third IR operand, so every lane is its own stream by construction.
+third IR operand, so every sample is its own stream by construction.
 
 Related coverage lives beside the harness it extends: the NVRTC route in
 ``test_compile_nvrtc.py``, the static no-include row in
@@ -21,7 +21,7 @@ row found and pinned an eagle defect: ``eagle/plan.py``'s
 ``_uniform_box`` packed every uniform-role scalar as a C double, ignoring the
 sidecar's ``params`` ``dtype: "int"`` declaration, so an integer uniform
 crossed the launch as the double's bit pattern; fixed promptly in eagle.
-The plane form stays the other rows' shape because per-lane counters are
+The plane form stays the other rows' shape because per-sample counters are
 what the bootstrap needs.
 """
 
@@ -121,7 +121,7 @@ def draw_poisson1(seed: hawk.Index[np.int64], counter: hawk.Index[np.int64], y: 
 #: an integer "uniform" wire (``hawk.Param`` is fixed to f64 ``Scalar``). One
 #: by-value row binds the seed through it; the other kernels bind seed/counter
 #: as per-sample PLANES (a bare ``hawk.Index``/``raptor.ir.TensorType((), "i32")``
-#: annotation) because per-lane counters are the bootstrap's own shape.
+#: annotation) because per-sample counters are the bootstrap's own shape.
 _UniformIndex = _decl.Plane("uniform", hawk.Index)
 
 
@@ -338,7 +338,7 @@ def test_normal_distribution_bands(tmp_path, cache_dir):
 
 # --------------------------------------------------------------------------- #
 # Oracle: aether's own golden header, aether/tests/random/
-# golden_random.h (CoreRow rows, all at global=0 so a 1-lane HOST run's own
+# golden_random.h (CoreRow rows, all at global=0 so a 1-sample HOST run's own
 # sample_index()==0 reproduces the same `global`). uniformDoubleBits is EXACT
 # (bit-for-bit); normalDouble is TIER-TOL per the header's own documented
 # `kNormalDoubleTol = 1e-12` (aether's Box-Muller routes through
@@ -433,7 +433,7 @@ def test_diff_no_adjoint_term_for_seed_or_counter_and_matches_fd():
 # Capture (device): a graph built ONCE, replayed after WRITING
 # the seed/counter wire in place -- draws change, no re-capture (asserted on
 # the recording calls the door sees). Counter as a
-# per-lane PLANE reproduces the two literal-counter lanes (already proven
+# per-sample PLANE reproduces the two literal-counter samples (already proven
 # at n=65536 above; here it is re-checked inside the SAME captured graph).
 # --------------------------------------------------------------------------- #
 @pytest.mark.gpu

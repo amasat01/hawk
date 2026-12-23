@@ -78,17 +78,17 @@ def test_vjp_scatter_adds_nothing_from_a_terminated_sample():
     """The gather/scatter transpose (module docstring, ``hawk/diff/transform.py``):
     ``table.at(where)``'s reverse is an ``Update`` that adds, scattered at ``where`` —
     exactly the "Param/by-key sums included" shape the gap names. A terminated
-    sample must add exactly 0 at its own target lane; a live one adds its
+    sample must add exactly 0 at its own target sample; a live one adds its
     seeded adjoint there."""
     derived = vjp(_gather_masked, wrt=("table",))
-    lanes = 4
+    samples = 4
 
     live = evaluate(derived, {"table": np.zeros(4), "where": 2, "terminated": False,
-                              "bar_y": 5.0}, lanes=lanes)
+                              "bar_y": 5.0}, samples=samples)
     assert live["bar_table"][2] == pytest.approx(5.0)
 
     gone = evaluate(derived, {"table": np.zeros(4), "where": 2, "terminated": True,
-                              "bar_y": 5.0}, lanes=lanes)
+                              "bar_y": 5.0}, samples=samples)
     assert gone["bar_table"][2] == 0.0, (
         f"a terminated sample must scatter-add nothing; got {gone['bar_table'][2]}")
 
@@ -292,16 +292,16 @@ def test_vjp_of_a_scatter_inside_a_loop_does_not_crash_and_masks_it():
 
     zeros, one_hot = [0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]
     live = evaluate(derived, {"x": zeros, "theta": zeros, "terminated": False,
-                              "bar_y": 5.0}, lanes=4)
+                              "bar_y": 5.0}, samples=4)
     assert live["bar_theta"][2] == pytest.approx(0.0), (
         "d(total)/d(theta[2]) = x.at(edge=2) = 0.0 at this probe point")
 
     live2 = evaluate(derived, {"x": one_hot, "theta": zeros, "terminated": False,
-                               "bar_y": 5.0}, lanes=4)
+                               "bar_y": 5.0}, samples=4)
     assert live2["bar_theta"][2] == pytest.approx(5.0)
 
     gone = evaluate(derived, {"x": one_hot, "theta": zeros, "terminated": True,
-                              "bar_y": 5.0}, lanes=4)
+                              "bar_y": 5.0}, samples=4)
     assert gone["bar_theta"][2] == 0.0, (
         f"a terminated sample's loop-scattered gradient must be EXACTLY "
         f"zero; got {gone['bar_theta'][2]}")

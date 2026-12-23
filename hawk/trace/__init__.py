@@ -74,7 +74,7 @@ from .decl import Wide as Wide
 from .decl import WideOut as WideOut
 from .group import group as group
 from .kernel import Kernel as Kernel
-from .lane_axes import current_context as current_context
+from .sample_axes import current_context as current_context
 from .kernel import resolve_dispatch as resolve_dispatch
 from .kernel import trace_value as trace_value
 from .reduce import max as max

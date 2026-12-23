@@ -1,9 +1,9 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-"""A caller-built lane set: ``Kind(..., samples=IndexSet())``.
+"""A caller-built sample set: ``Kind(..., samples=IndexSet())``.
 
-Launch lane ``t < count`` runs lane ``map[t]`` of the kernel's own space, with no
+Launch sample ``t < count`` runs sample ``map[t]`` of the kernel's own space, with no
 mask. Rows: the source (reserved planes, the prologue, the unit key), runs against a
 dense launch on the host and the device for a flat, a two-axis and a pair grid and
 a plain kernel, in float32 and float64; keyed sums under the map (the ULP
@@ -28,7 +28,7 @@ from conftest import refuse_device_row, sidecar_of
 
 B = importlib.import_module("hawk.artifact.build")
 
-SET = Kind("lane_set", samples=IndexSet())
+SET = Kind("sample_set", samples=IndexSet())
 N = 40
 MAP = np.array([7, 2, 5, 31, 12], dtype=np.int32)
 
@@ -41,7 +41,7 @@ def _sources(k, kind, name="sq"):
     return hawk.artifact.emit_source(k, name=name, kind=kind).sources
 
 
-def test_a_lane_set_reads_the_map_prologue_without_a_mask():
+def test_a_sample_set_reads_the_map_prologue_without_a_mask():
     src = _sources(hawk.kernel(_square, kind=SET), SET)
     for target in ("cuda", "host"):
         assert "lut_active_map" in src[target].text and "hawk_t" in src[target].text
@@ -122,7 +122,7 @@ def test_describe_and_build_state_the_same_address_bytes(
     assert described["address_bytes"] == built["address_bytes"] == bytes_
 
 
-def test_a_32_bit_lane_set_keeps_the_sample_index_32_bit_and_a_64_bit_one_does_not():
+def test_a_32_bit_sample_set_keeps_the_sample_index_32_bit_and_a_64_bit_one_does_not():
     wide = Kind("sq", samples=IndexSet(width=64))
     narrow_text = _sources(hawk.kernel(_square, kind=SET), SET)["cuda"].text
     wide_text = _sources(hawk.kernel(_square, kind=wide), wide)["cuda"].text
@@ -135,7 +135,7 @@ def test_the_unit_key_changes_only_for_the_kinds_that_declare_a_set():
     assert repr(IndexSet()) == repr(IndexSet(width=32)) != repr(IndexSet(width=64))
     assert "samples" not in repr(DEFAULT_KIND)
     assert repr(SET) != repr(DEFAULT_KIND)
-    assert repr(Kind("lane_set", samples=IndexSet(width=32))) == repr(SET)
+    assert repr(Kind("sample_set", samples=IndexSet(width=32))) == repr(SET)
 
 
 # --------------------------------------------------------------------------- #
@@ -150,16 +150,16 @@ def _plain(x: Scalar, y: Mutable[Scalar]):
     y = x * x + 1.0
 
 
-def _flat(lane: Grid["item"], x: Scalar, y: Mutable[Scalar]):
-    y = x * 3.0 + lane.item
+def _flat(sample: Grid["item"], x: Scalar, y: Mutable[Scalar]):
+    y = x * 3.0 + sample.item
 
 
-def _grid2(lane: Grid["a", "b":8], x: Scalar, y: Mutable[Scalar]):
-    y = x + lane.a * 10.0 + lane.b
+def _grid2(sample: Grid["a", "b":8], x: Scalar, y: Mutable[Scalar]):
+    y = x + sample.a * 10.0 + sample.b
 
 
 def _pair(
-    lane: Grid["pair"], x: Table["node"], d: Mutable[Scalar], rs: Mutable["node"]
+    sample: Grid["pair"], x: Table["node"], d: Mutable[Scalar], rs: Mutable["node"]
 ):
     i, j = m.pair_index()
     t = x.at(i) * x.at(j) * x.at(j) * x.at(i) + 0.25 * x.at(j)
@@ -168,7 +168,7 @@ def _pair(
 
 
 BODIES = {"plain": _plain, "flat": _flat, "grid2": _grid2, "pair": _pair}
-#: kernel -> (lanes in the dense space, launch extent keyword)
+#: kernel -> (samples in the dense space, launch extent keyword)
 SPACE = {
     "plain": (N, {}),
     "flat": (N, {"item": N}),
@@ -309,18 +309,18 @@ def _run_host(bundles, tag, name, live=None):
 
 
 @pytest.mark.parametrize("name", list(BODIES))
-def test_a_lane_set_equals_the_dense_launch_on_the_listed_lanes_on_the_host(
+def test_a_sample_set_equals_the_dense_launch_on_the_listed_samples_on_the_host(
     bundles, name
 ):
     mode = bundles[0]
     live = LIVE[name]
     _, dense = _run_host(bundles, "dense", name)
     _, got = _run_host(bundles, "set", name, live)
-    lane_out = "d" if name == "pair" else "y"
-    want = np.zeros_like(dense[lane_out])
-    want[live] = dense[lane_out][live]
-    assert np.array_equal(got[lane_out], want), "lane-local outputs are bit-exact"
-    assert np.count_nonzero(got[lane_out]) == len(live)
+    sample_out = "d" if name == "pair" else "y"
+    want = np.zeros_like(dense[sample_out])
+    want[live] = dense[sample_out][live]
+    assert np.array_equal(got[sample_out], want), "lane-local outputs are bit-exact"
+    assert np.count_nonzero(got[sample_out]) == len(live)
     if name == "pair":
         # keyed sums under the map: order-rounded, so the ULP contract, not bit identity
         ins = _data(name, mode)["x"].astype(np.float64)
@@ -361,7 +361,7 @@ def _run_device(bundles, tag, name, live=None):
 
 @pytest.mark.gpu
 @pytest.mark.parametrize("name", list(BODIES))
-def test_a_lane_set_equals_the_dense_launch_on_the_listed_lanes_on_the_device(
+def test_a_sample_set_equals_the_dense_launch_on_the_listed_samples_on_the_device(
     bundles, name
 ):
     mode = bundles[0]
@@ -369,14 +369,14 @@ def test_a_lane_set_equals_the_dense_launch_on_the_listed_lanes_on_the_device(
     dense = _run_device(bundles, "dense", name)
     got = _run_device(bundles, "set", name, live)
     host = _run_host(bundles, "set", name, live)[1]
-    lane_out = "d" if name == "pair" else "y"
-    want = np.zeros_like(dense[lane_out])
-    want[live] = dense[lane_out][live]
-    assert np.array_equal(got[lane_out], want), (
+    sample_out = "d" if name == "pair" else "y"
+    want = np.zeros_like(dense[sample_out])
+    want[live] = dense[sample_out][live]
+    assert np.array_equal(got[sample_out], want), (
         "lane-local outputs match the dense device launch"
     )
     tol = 1e-5 if mode == "float32" else 1e-13
-    np.testing.assert_allclose(got[lane_out], host[lane_out], rtol=tol, atol=tol)
+    np.testing.assert_allclose(got[sample_out], host[sample_out], rtol=tol, atol=tol)
     if name == "pair":
         np.testing.assert_allclose(got["rs"], host["rs"], rtol=20 * tol, atol=20 * tol)
 
@@ -389,7 +389,7 @@ def _compact(x: Scalar, out: Mutable[Scalar], slot: Mutable[Index]):
     slot = hawk.sample_position()
 
 
-def test_sample_position_is_the_map_slot_under_a_set_and_the_lane_id_without_one(
+def test_sample_position_is_the_map_slot_under_a_set_and_the_sample_id_without_one(
     tmp_path, cache_dir
 ):
     plain = hawk.kernel(_compact)
@@ -479,7 +479,7 @@ def test_a_compacted_output_is_written_in_launch_order_on_the_device(pack_bundle
 WIDE = 2**31 + 8
 
 
-def _wide(lane: Grid["pair"], x: Table["node"], rs: Mutable["node"]):
+def _wide(sample: Grid["pair"], x: Table["node"], rs: Mutable["node"]):
     i, j = m.pair_index()
     hawk.scatter(rs)[j] += x.at(i) * x.at(j)
 
@@ -489,7 +489,7 @@ def wide_bundles(tmp_path_factory, cache_dir):
     out = {}
     for bits in (32, 64):
         kind = Kind("wide", samples=IndexSet(width=bits))
-        # a run over more than 2**31 lanes states the 64-bit index its map words need
+        # a run over more than 2**31 samples states the 64-bit index its map words need
         out[bits] = hawk.build(
             [kind(index_width=bits)(_wide)],
             tmp_path_factory.mktemp(f"w{bits}"),
@@ -512,9 +512,9 @@ def test_the_64_bit_unit_is_a_second_unit_and_the_32_bit_key_is_unchanged(wide_b
     assert sidecar_of(narrow, "_wide")["launch"]["index_set"] == {"width": 32}
 
 
-def test_a_four_entry_map_over_2_pow_31_lanes_runs_on_the_64_bit_unit(wide_bundles):
+def test_a_four_entry_map_over_2_pow_31_samples_runs_on_the_64_bit_unit(wide_bundles):
     bundle = wide_bundles[64]
-    lanes = np.array([3, 2**31 + 1, 2**31 - 1, WIDE - 1], dtype=np.int64)
+    samples = np.array([3, 2**31 + 1, 2**31 - 1, WIDE - 1], dtype=np.int64)
     x = np.linspace(0.5, 1.5, 70000)
     rs = np.zeros(70000)
     hawk.run(
@@ -522,18 +522,18 @@ def test_a_four_entry_map_over_2_pow_31_lanes_runs_on_the_64_bit_unit(wide_bundl
         x=x,
         rs=rs,
         pair=WIDE,
-        active_map=lanes,
+        active_map=samples,
         active_count=np.array([4], np.uint32),
     )
     want = np.zeros(70000)
-    for k in lanes:
+    for k in samples:
         i, j = _ij(int(k))
         want[j] += x[i] * x[j]
     np.testing.assert_allclose(rs, want, rtol=1e-14)
 
 
 def test_the_width_follows_the_extent_and_refuses_by_name():
-    from hawk._lane_bind import index_width
+    from hawk._sample_bind import index_width
 
     assert index_width(2**31 - 1) == 32 and index_width(2**31) == 64
     assert index_width(10, forced=64) == 64 and index_width(2**31, forced=64) == 64
@@ -559,16 +559,16 @@ def checked(tmp_path_factory, cache_dir):
     return hawk.load(bundle.directory, "_square", sidecar_of(bundle, "_square"))
 
 
-def _bind(kernel, lanes, count=None, dtype=np.int32):
+def _bind(kernel, samples, count=None, dtype=np.int32):
     x, y = np.ones(N), np.zeros(N)
-    lanes = np.asarray(lanes, dtype=dtype)
+    samples = np.asarray(samples, dtype=dtype)
     hawk.run(
         kernel,
         x=x,
         y=y,
         n_samples=N,
-        active_map=lanes,
-        active_count=np.array([len(lanes) if count is None else count], np.uint32),
+        active_map=samples,
+        active_count=np.array([len(samples) if count is None else count], np.uint32),
     )
     return y
 
@@ -578,7 +578,7 @@ def test_a_good_map_runs_and_only_the_live_count_is_checked(checked):
     assert _bind(checked, [3, 9, 9, 99], count=2).sum() == 4.0  # the tail is dead
 
 
-def test_an_out_of_range_lane_is_refused_with_its_position(checked):
+def test_an_out_of_range_sample_is_refused_with_its_position(checked):
     with pytest.raises(
         HawkError, match=r"active_map\[2\] = 40 is outside the dense samples \[0, 40\)"
     ):
@@ -587,7 +587,7 @@ def test_an_out_of_range_lane_is_refused_with_its_position(checked):
         _bind(checked, [-1, 2])
 
 
-def test_a_repeated_lane_is_refused_with_both_positions(checked):
+def test_a_repeated_sample_is_refused_with_both_positions(checked):
     with pytest.raises(HawkError, match=r"active_map\[3\] = 5 repeats active_map\[1\]"):
         _bind(checked, [2, 5, 7, 5])
 
@@ -604,7 +604,7 @@ def test_a_count_past_the_map_is_refused(checked):
         _bind(checked, [1, 2], count=5)
 
 
-def test_a_lane_set_and_the_thinning_guard_are_not_declared_together():
+def test_a_sample_set_and_the_thinning_guard_are_not_declared_together():
     with pytest.raises(HawkError, match="declare one of them"):
         Kind("both", guard=hawk.ext.Guard(active_set=True), samples=IndexSet())
 
@@ -635,8 +635,8 @@ def derived(tmp_path_factory, cache_dir):
 
 
 def _live():
-    lanes = LIVE["pair"]
-    return {"active_map": lanes, "active_count": np.array([len(lanes)], np.uint32)}
+    samples = LIVE["pair"]
+    return {"active_map": samples, "active_count": np.array([len(samples)], np.uint32)}
 
 
 def _primal(derived, x):
@@ -730,7 +730,7 @@ def _pattern_inputs(name, mode):
         )
     table = rng.uniform(1, 2, 64).astype(mode)
     if name == "segment":
-        kind = np.sort(rng.integers(0, 6, n))  # lanes sorted by kind
+        kind = np.sort(rng.integers(0, 6, n))  # samples sorted by kind
         lo = np.cumsum(np.r_[0, rng.integers(0, KMAX + 3, 5)])[kind]
         hi = lo + np.minimum(rng.integers(0, KMAX + 3, 6), 7)[kind]
         return (

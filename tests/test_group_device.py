@@ -7,7 +7,7 @@ Every row (the ``gpu`` mark) builds the kernels of ``test_group_host`` for the c
 (the slice of each group read with ``np.roll``, ``np.clip`` or a mask; ``arange % N`` for a rank); the text rows read the device text:
 
 * a neighbour read, the rank and the size of a lane, two scratch planes (one vector-valued) across a barrier, a partial last group;
-* a group over the trailing, the leading or two separated axes of the lane grid;
+* a group over the trailing, the leading or two separated axes of the sample grid;
 * the scratch is carved from the block's dynamic shared memory, the barrier is ``__syncthreads()``, and a phase is a strided loop;
 * a scratch past the block's shared memory is the block's slice of a device plane the runtime holds.
 """

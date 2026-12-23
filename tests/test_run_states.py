@@ -1,6 +1,6 @@
 # ruff: noqa: F821 - the labels in a Grid or a plane annotation are axis labels, not names
-"""A lane's several commits to one target commit through one run state per element: the run of a commit is not flushed by the
-lane's next commit to another element. Oracle for the values: ``np.add.at`` over the lanes' keys."""
+"""A sample's several commits to one target commit through one run state per element: the run of a commit is not flushed by the
+sample's next commit to another element. Oracle for the values: ``np.add.at`` over the samples' keys."""
 
 import numpy as np
 import pytest
@@ -15,11 +15,11 @@ NETS, PER_NET = 5, 64
 def vector_sum(width):
     @kernel
     def vec(
-        lane: Grid["net", "sample":PER_NET],
+        grid: Grid["net", "sample":PER_NET],
         v: Vector[width],
         acc: Mutable[Vector[width], "net"],
     ):
-        hawk.scatter(acc, contract="plain")[lane.net] += v
+        hawk.scatter(acc, contract="plain")[grid.net] += v
 
     vec.name = f"run_vec{width}"
     return vec
@@ -27,10 +27,10 @@ def vector_sum(width):
 
 @kernel
 def two_elements(
-    lane: Grid["net", "sample":PER_NET], v: Scalar, acc: Mutable[Scalar, "net", "p":4]
+    grid: Grid["net", "sample":PER_NET], v: Scalar, acc: Mutable[Scalar, "net", "p":4]
 ):
-    hawk.scatter(acc, contract="plain")[lane.net, 2] += v
-    hawk.scatter(acc, contract="plain")[lane.net, 3] += v * 2.0
+    hawk.scatter(acc, contract="plain")[grid.net, 2] += v
+    hawk.scatter(acc, contract="plain")[grid.net, 3] += v * 2.0
 
 
 KERNELS = [vector_sum(3), vector_sum(40), two_elements]
@@ -76,32 +76,32 @@ def test_a_vector_past_the_bound_on_states_commits_the_rest_without_a_run():
     assert text.count("hawk_abi::accum_add_at(") == 8
 
 
-def test_the_vector_sum_equals_add_at_over_the_lanes_keys(bundle):
-    lanes = NETS * PER_NET
-    v = np.arange(3 * lanes, dtype=float).reshape(3, lanes) % 7
+def test_the_vector_sum_equals_add_at_over_the_samples_keys(bundle):
+    samples = NETS * PER_NET
+    v = np.arange(3 * samples, dtype=float).reshape(3, samples) % 7
     acc = np.zeros((3, NETS))
     hawk.run(hawk.load(bundle.directory, "run_vec3"), v=v, acc=acc)
     want = np.zeros((3, NETS))
-    np.add.at(want, (slice(None), np.arange(lanes) // PER_NET), v)
+    np.add.at(want, (slice(None), np.arange(samples) // PER_NET), v)
     np.testing.assert_array_equal(acc, want)
 
 
 def test_a_vector_past_the_bound_still_equals_add_at(bundle):
-    lanes = NETS * PER_NET
-    v = np.arange(40 * lanes, dtype=float).reshape(40, lanes) % 7
+    samples = NETS * PER_NET
+    v = np.arange(40 * samples, dtype=float).reshape(40, samples) % 7
     acc = np.zeros((40, NETS))
     hawk.run(hawk.load(bundle.directory, "run_vec40"), v=v, acc=acc)
     want = np.zeros((40, NETS))
-    np.add.at(want, (slice(None), np.arange(lanes) // PER_NET), v)
+    np.add.at(want, (slice(None), np.arange(samples) // PER_NET), v)
     np.testing.assert_array_equal(acc, want)
 
 
 def test_two_adds_into_one_plane_equal_add_at(bundle):
-    lanes = NETS * PER_NET
-    v = np.arange(lanes, dtype=float) % 7
+    samples = NETS * PER_NET
+    v = np.arange(samples, dtype=float) % 7
     acc = np.zeros((NETS, 4))
     hawk.run(hawk.load(bundle.directory, "two_elements"), v=v, acc=acc)
     want = np.zeros((NETS, 4))
-    np.add.at(want, (np.arange(lanes) // PER_NET, 2), v)
-    np.add.at(want, (np.arange(lanes) // PER_NET, 3), v * 2.0)
+    np.add.at(want, (np.arange(samples) // PER_NET, 2), v)
+    np.add.at(want, (np.arange(samples) // PER_NET, 3), v * 2.0)
     np.testing.assert_array_equal(acc, want)

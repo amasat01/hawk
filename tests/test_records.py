@@ -77,13 +77,13 @@ def test_a_kernel_over_a_record_has_the_digest_of_the_same_kernel_over_separate_
 
 def test_the_record_kernel_equals_numpy_by_the_python_evaluation():
     d = _data()
-    for lane in range(N):
+    for sample in range(N):
         env = {
-            name: (value[..., lane] if value.ndim == 2 else value[lane])
+            name: (value[..., sample] if value.ndim == 2 else value[sample])
             for name, value in d.items()
         }
         got = evaluate(_over_a_record().sinks, env)["y"]
-        np.testing.assert_allclose(got, _oracle(d)[lane], rtol=1e-13)
+        np.testing.assert_allclose(got, _oracle(d)[sample], rtol=1e-13)
 
 
 def _bundle(tmp_path, cache_dir):

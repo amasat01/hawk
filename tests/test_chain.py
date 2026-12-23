@@ -92,7 +92,7 @@ def _generated(text: str, tag: str) -> dict:
 def fan_in(n: int, w: int = 8, *, pipe: bool = False, guarded: bool = False, group: int | None = None) -> tuple:
     """``n`` members: member j reads ``x`` and ``r{j-1}`` and writes ``r{j}``; the last reads every ``r`` in reverse
     (``pipe``: only ``r{n-1}``, as the others). ``guarded``: every member declares ``terminated``; ``group``: under a
-    group map, compacted ``group`` lanes at a time."""
+    group map, compacted ``group`` samples at a time."""
     src = ["import hawk", "from hawk import Scalar, Mutable, Terminated, Vector, math as m",
            "from hawk.ext import Guard, Kind", "MAP = Kind('group_rows', guard=Guard(active_set=True))", ""]
     for j in range(1, n + 1):

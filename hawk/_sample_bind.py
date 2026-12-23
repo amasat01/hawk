@@ -9,10 +9,10 @@ static, and the LAST axis varies fastest. A kernel that declares no ``Grid`` has
 one unlabelled runtime axis, and none of this applies to it.
 
 A ``Grid`` kernel takes its runtime extent BY LABEL (``k(x, channel=64)``) or from
-a lane-shaped per-sample plane: ``head + lane shape``, which C-contiguous IS the
+a sample-shaped per-sample plane: ``head + sample shape``, which C-contiguous IS the
 flat plane, so it binds as a view through the buffer protocol (no copy, no
 numpy). ``head`` is the component axis of a ``Vector[w]`` plane; the rank and the
-declared head tell the lane form from the flat ``(w, N)`` one. ``n_samples=`` and
+declared head tell the sample form from the flat ``(w, N)`` one. ``n_samples=`` and
 ``n=`` are the flat kernels' totals and are refused here, naming the label.
 """
 
@@ -27,7 +27,7 @@ from ._plane_layout import describe
 from .errors import HawkError
 
 
-def lane_axes(sidecar: dict) -> list | None:
+def sample_axes(sidecar: dict) -> list | None:
     """``[(label, extent|None), ...]`` of a kernel that declares a ``Grid``, else ``None``."""
     space = (sidecar.get("launch") or {}).get("sample_space")
     if not space or space["axes"][0]["label"] is None:
@@ -40,7 +40,7 @@ def gather_columns(sidecar: dict, name: str, n: int):
     (the product of the extents of the axes it varies along, a runtime one being
     ``n`` over the static ones); ``None`` when the description records no pattern."""
     kept = (sidecar.get("gather_mats") or {}).get(name)
-    axes = lane_axes(sidecar)
+    axes = sample_axes(sidecar)
     if kept is None or axes is None:
         return None
     static = math.prod(e for _a, e in axes if e is not None)
@@ -60,17 +60,17 @@ def spelling(axes) -> str:
 def free_labels(sidecar: dict) -> set:
     """The labels of the sinks' runtime axes that no sample axis shares: each is its
     own extent, given as ``<label>=N`` or by the plane passed."""
-    lane = {a for a, _e in lane_axes(sidecar) or ()}
+    sample = {a for a, _e in sample_axes(sidecar) or ()}
     return {
         ax["label"]
         for spec in (sidecar.get("plane_axes") or {}).values()
         for ax in spec["axes"]
-        if ax["extent"] is None and ax["label"] not in lane
+        if ax["extent"] is None and ax["label"] not in sample
     }
 
 
-class LaneFacts(NamedTuple):
-    """What a kernel's declaration says of its lanes, read once at load: a kernel with none of them has no facts (``None``)."""
+class SampleFacts(NamedTuple):
+    """What a kernel's declaration says of its samples, read once at load: a kernel with none of them has no facts (``None``)."""
 
     #: ``((label, extent | None), ...)`` of the ``Grid`` it declares, else ``None``
     axes: tuple | None
@@ -78,16 +78,16 @@ class LaneFacts(NamedTuple):
     free: frozenset
     #: the labels a call states an extent by: the free labels and a ``Grid``'s runtime first axis
     stated: frozenset
-    #: whether it declares ``lanes=IndexSet()``, whose map :func:`bind` checks against the lane count
+    #: whether it declares ``samples=IndexSet()``, whose map :func:`bind` checks against the sample count
     index_set: bool
-    #: ``((name, head), ...)`` of the per-sample planes a ``Grid`` binds lane-shaped: the component axes ahead of the lanes
+    #: ``((name, head), ...)`` of the per-sample planes a ``Grid`` binds sample-shaped: the component axes ahead of the samples
     heads: tuple
 
 
-def lane_facts(sidecar: dict, arg_spec, per_sample_roles) -> LaneFacts | None:
-    """The :class:`LaneFacts` of the declaration ``sidecar`` (its slots ``arg_spec``), ``None`` for a kernel that declares
+def sample_facts(sidecar: dict, arg_spec, per_sample_roles) -> SampleFacts | None:
+    """The :class:`SampleFacts` of the declaration ``sidecar`` (its slots ``arg_spec``), ``None`` for a kernel that declares
     no ``Grid``, no runtime axis of its own and no index set."""
-    axes = lane_axes(sidecar)
+    axes = sample_axes(sidecar)
     free = frozenset(free_labels(sidecar))
     index_set = (sidecar.get("launch") or {}).get("index_set") is not None
     if axes is None and not free and not index_set:
@@ -103,15 +103,15 @@ def lane_facts(sidecar: dict, arg_spec, per_sample_roles) -> LaneFacts | None:
         and name not in compact
         and not _has_axes_of_its_own(sidecar, name)
     )
-    return LaneFacts(
+    return SampleFacts(
         None if axes is None else tuple(axes), free, free | first, index_set, heads
     )
 
 
-def bind_exact(facts: LaneFacts, planes: dict, ndarray) -> tuple | None:
+def bind_exact(facts: SampleFacts, planes: dict, ndarray) -> tuple | None:
     """``(planes, n_samples)`` of a call of a ``Grid`` kernel in the form a bind takes as it is: its extent by a positive
-    ``int`` label or none, each per-sample plane a NumPy array either flat or lane-shaped (its component axes, then the
-    declared lane axes, C-contiguous), which binds as its flat view; the count settled by the lanes. ``None`` for any other
+    ``int`` label or none, each per-sample plane a NumPy array either flat or sample-shaped (its component axes, then the
+    declared sample axes, C-contiguous), which binds as its flat view; the count settled by the samples. ``None`` for any other
     form, which :func:`bind` refuses or reads with its sentences."""
     axes = facts.axes
     first, runtime = axes[0][0], axes[0][1] is None
@@ -140,8 +140,8 @@ def bind_exact(facts: LaneFacts, planes: dict, ndarray) -> tuple | None:
             if dims[0] != flat:
                 return None
             continue
-        lanes = dims[1:] == static if runtime else dims == tuple(e for _a, e in axes)
-        if len(dims) != len(axes) or not lanes or not value.flags.c_contiguous:
+        samples = dims[1:] == static if runtime else dims == tuple(e for _a, e in axes)
+        if len(dims) != len(axes) or not samples or not value.flags.c_contiguous:
             return None
         if seen is not None and dims != seen:
             return None
@@ -160,8 +160,8 @@ def bind_exact(facts: LaneFacts, planes: dict, ndarray) -> tuple | None:
     return (out, n) if n % row == 0 and n > 0 else None
 
 
-def stated_extents(facts: LaneFacts | None, arrays: dict) -> dict:
-    """The runtime extents the caller stated by label in ``arrays`` (:attr:`LaneFacts.stated`). A bound plan keeps them, since
+def stated_extents(facts: SampleFacts | None, arrays: dict) -> dict:
+    """The runtime extents the caller stated by label in ``arrays`` (:attr:`SampleFacts.stated`). A bound plan keeps them, since
     a call consumes the first-axis label and later reads the sample count from it."""
     if facts is None:
         return {}
@@ -179,9 +179,9 @@ def output_shape(
     takes its extent from ``extents[label]``). A plane of a kernel with neither is flat, ``(width, n)`` / ``(n,)``, and
     its caller makes it without asking here."""
     declared = (sidecar.get("plane_axes") or {}).get(name)
-    axes = lane_axes(sidecar)
+    axes = sample_axes(sidecar)
     if declared is not None:
-        # a kept runtime axis (a reduction's output) is as long as the lane axis
+        # a kept runtime axis (a reduction's output) is as long as the sample axis
         runtime = n // prod(e for _a, e in axes[1:]) if axes else n
         free = free_labels(sidecar)
 
@@ -206,7 +206,7 @@ def output_shape(
 def check_total(sidecar: dict, n: int) -> None:
     """Refuse a flat sample count ``n`` that is not a whole number of rows of a
     ``Grid``'s static axes."""
-    axes = lane_axes(sidecar)
+    axes = sample_axes(sidecar)
     if axes is None:
         return
     row = prod(e for _a, e in axes[1:])
@@ -216,7 +216,7 @@ def check_total(sidecar: dict, n: int) -> None:
             + (
                 f"(a whole number of rows of {row})"
                 if axes[0][1] is None
-                else f"({row * axes[0][1]} lanes)"
+                else f"({row * axes[0][1]} samples)"
             )
         )
 
@@ -232,13 +232,13 @@ def index_width(
     forced: int | str = "auto",
     map_bits: int | None = None,
 ) -> int:
-    """The map word, 32 or 64 bits, of an index set over ``extent`` dense lanes.
+    """The map word, 32 or 64 bits, of an index set over ``extent`` dense samples.
 
-    ``"auto"`` is 32 and promotes to 64 only past the largest ``i32`` lane (a pair
+    ``"auto"`` is 32 and promotes to 64 only past the largest ``i32`` sample (a pair
     grid of 65537 items); ``forced`` 32 or 64 is taken as given. ``map_bits``
     is the width of the map the caller holds, when it holds one: a 64-bit map
     over a 32-bit extent is refused rather than narrowed. A ``float32`` kernel
-    over a 64-bit extent is refused: its lane id cannot be held in a ``float``."""
+    over a 64-bit extent is refused: its sample id cannot be held in a ``float``."""
     if forced not in ("auto", 32, 64):
         raise HawkError(f"IndexSet width is 'auto', 32 or 64, got {forced!r}")
     wide = extent > _NARROW_EXTENT
@@ -272,29 +272,29 @@ def _on_host(array):
 
 
 def check_index_set(sidecar: dict, arrays: dict, extent: int | None) -> None:
-    """The bind checks of a kernel that declares ``lanes=IndexSet()``: the map
-    holds ``active_count[0]`` lanes, each in ``[0, extent)`` and none twice, and
+    """The bind checks of a kernel that declares ``samples=IndexSet()``: the map
+    holds ``active_count[0]`` samples, each in ``[0, extent)`` and none twice, and
     its word is the unit's. Refuses naming the FIRST offending position. A
     kernel without a index set is returned as it came. A map and a count in
     device memory are read back for the check."""
     spec = (sidecar.get("launch") or {}).get("index_set")
-    lanes, live = (
+    samples, live = (
         arrays.get("active_map"),
         arrays.get(spec.get("count", "active_count") if spec else "active_count"),
     )
-    if spec is None or live is None or (lanes is None and not spec.get("prefix")):
+    if spec is None or live is None or (samples is None and not spec.get("prefix")):
         return
-    live, lanes = _on_host(live), None if lanes is None else _on_host(lanes)
+    live, samples = _on_host(live), None if samples is None else _on_host(samples)
     where = f"kernel {sidecar.get('kernel', '?')!r}: the index set"
     if spec.get("prefix"):
         held = int(memoryview(live).cast("B").cast("I")[0])
         if extent is not None and held > extent:
             raise HawkError(
                 f"{where}: {spec['count']} is {held}, but the kernel is bound at {extent} "
-                "lanes; a count above the bound sample count needs a rebind"
+                "samples; a count above the bound sample count needs a rebind"
             )
         return
-    mv, held = memoryview(lanes), int(memoryview(live).cast("B").cast("I")[0])
+    mv, held = memoryview(samples), int(memoryview(live).cast("B").cast("I")[0])
     if mv.itemsize * 8 != spec["width"]:
         raise HawkError(
             f"{where} is a {spec['width']}-bit unit, but active_map holds "
@@ -317,18 +317,18 @@ def check_index_set(sidecar: dict, arrays: dict, extent: int | None) -> None:
             f"{mv.nbytes // mv.itemsize} entries"
         )
     first: dict = {}
-    for position, lane in enumerate(mv.cast("B").cast(mv.format)[:held].tolist()):
-        if lane < 0 or (extent is not None and lane >= extent):
+    for position, sample in enumerate(mv.cast("B").cast(mv.format)[:held].tolist()):
+        if sample < 0 or (extent is not None and sample >= extent):
             raise HawkError(
-                f"{where}: active_map[{position}] = {lane} is outside the "
+                f"{where}: active_map[{position}] = {sample} is outside the "
                 f"dense samples [0, {extent})"
             )
-        if lane in first:
+        if sample in first:
             raise HawkError(
-                f"{where}: active_map[{position}] = {lane} repeats "
-                f"active_map[{first[lane]}]; each sample may be listed once"
+                f"{where}: active_map[{position}] = {sample} repeats "
+                f"active_map[{first[sample]}]; each sample may be listed once"
             )
-        first[lane] = position
+        first[sample] = position
 
 
 def _has_axes_of_its_own(sidecar: dict, name: str) -> bool:
@@ -353,9 +353,9 @@ def flat_extent(sidecar: dict, arg_spec, arrays: dict, per_sample_roles) -> int 
 
 def bind(sidecar: dict, arg_spec, arrays: dict, n_samples, per_sample_roles) -> tuple:
     """``(arrays, n_samples)`` for a ``Grid`` kernel: the extent by label consumed,
-    lane-shaped planes flattened, the total lane count settled. A kernel with no
-    ``Grid`` is returned as it came. A kernel declaring ``lanes=IndexSet()`` has its
-    map checked against the lane count (:func:`check_index_set`)."""
+    sample-shaped planes flattened, the total sample count settled. A kernel with no
+    ``Grid`` is returned as it came. A kernel declaring ``samples=IndexSet()`` has its
+    map checked against the sample count (:func:`check_index_set`)."""
     out, total = _bind_grid(sidecar, arg_spec, arrays, n_samples, per_sample_roles)
     if (sidecar.get("launch") or {}).get("index_set") is not None:
         check_index_set(
@@ -373,7 +373,7 @@ def bind(sidecar: dict, arg_spec, arrays: dict, n_samples, per_sample_roles) -> 
 def _bind_grid(
     sidecar: dict, arg_spec, arrays: dict, n_samples, per_sample_roles
 ) -> tuple:
-    axes = lane_axes(sidecar)
+    axes = sample_axes(sidecar)
     if axes is None:
         return arrays, n_samples
     first, runtime = axes[0][0], axes[0][1] is None

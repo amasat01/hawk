@@ -1,6 +1,6 @@
 """The atomic-or kernel (the library's `orAt` on the slot of a plane), raised by the driver, against
 hawk: the digest of the raised kernel and of its hawk-authored twin, and the built unit on random
-inputs against `np.bitwise_or.at` (the oracle; an or does not depend on the order lanes arrive in)."""
+inputs against `np.bitwise_or.at` (the oracle; an or does not depend on the order samples arrive in)."""
 import os
 import pathlib
 

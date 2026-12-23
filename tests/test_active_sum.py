@@ -1,11 +1,11 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-"""Sums, minima and maxima over samples under a lane set, against NumPy.
+"""Sums, minima and maxima over samples under a sample set, against NumPy.
 
-A prefix lane set runs launch position ``t`` as sample ``t`` for ``t < count``; a mapped one runs position ``t`` as sample
-``map[t]``. Either way the cells fold the live samples only. The oracle is NumPy over ``x[map[:live]]``. The lane a position
-cell stores is the winner's SAMPLE index, the number ``m.sample_index()`` has in that lane (not its launch position); a tie
+A prefix sample set runs launch position ``t`` as sample ``t`` for ``t < count``; a mapped one runs position ``t`` as sample
+``map[t]``. Either way the cells fold the live samples only. The oracle is NumPy over ``x[map[:live]]``. The sample a position
+cell stores is the winner's SAMPLE index, the number ``m.sample_index()`` has in that sample (not its launch position); a tie
 goes to the lowest sample index, and a mapped set puts that sample at a launch position other than the lowest one.
 """
 
@@ -102,7 +102,7 @@ def test_the_cells_of_mixed_folds_fold_the_live_samples_only(built, n, threads):
 
 @pytest.mark.parametrize("tied", [False, True], ids=["distinct", "tied"])
 @pytest.mark.parametrize("n", SIZES)
-def test_the_lane_of_a_winner_is_its_sample_and_a_tie_goes_to_the_lowest_sample(
+def test_the_index_of_a_winner_is_its_sample_and_a_tie_goes_to_the_lowest_sample(
     built, n, tied, threads
 ):
     bundle, form = built

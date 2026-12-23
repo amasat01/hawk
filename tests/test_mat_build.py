@@ -4,7 +4,7 @@
 """``hawk.math.mat``: a matrix built from traced entries, rows or columns.
 
 It lowers onto the IR's rank-2 ``vec``. Rows: the front end and its refusals;
-a per-lane Newton step on a 2-bus system and on a 22 x 22 dense system, the
+a per-sample Newton step on a 2-bus system and on a 22 x 22 dense system, the
 Jacobian assembled in the kernel and solved with ``m.solve``, against NumPy;
 the C unit's bits against the host's, the strict-C and cppcheck checks, and the
 device source compiling. Derivatives are rows of ``test_autodiff_matrix``.
@@ -23,7 +23,7 @@ from hawk import Matrix, Mutable, Vector
 from hawk.errors import HawkError
 from hawk import _ir
 
-LANES = 6
+SAMPLES = 6
 
 
 def _jac(c, t, n):
@@ -83,7 +83,7 @@ def two_bus():
 
 
 def _plane(a):
-    p = np.ascontiguousarray(a.reshape(LANES, -1).T)
+    p = np.ascontiguousarray(a.reshape(SAMPLES, -1).T)
     return p[0] if p.shape[0] == 1 else p
 
 
@@ -165,14 +165,14 @@ def test_vec_concatenates_vectors_and_a_matrix_entry_reads_by_index():
 
 def test_a_two_bus_newton_matches_numpy(build):
     rng = np.random.default_rng(2)
-    x0 = rng.uniform(0.8, 1.4, (LANES, 2))
-    b = rng.uniform(1.5, 2.5, (LANES, 2))
+    x0 = rng.uniform(0.8, 1.4, (SAMPLES, 2))
+    b = rng.uniform(1.5, 2.5, (SAMPLES, 2))
     _, loaded = build(two_bus())
-    x = np.zeros((2, LANES))
+    x = np.zeros((2, SAMPLES))
     hawk.run(loaded, x0=_plane(x0), b=_plane(b), x=x)
     want = x0.copy()
     for _ in range(4):
-        for k in range(LANES):
+        for k in range(SAMPLES):
             a = want[k]
             f = np.array([a[0] ** 2 + a[1] - b[k][0], a[0] * a[1] - b[k][1]])
             want[k] = a - np.linalg.solve(np.array([[2 * a[0], 1.0], [a[1], a[0]]]), f)
@@ -183,16 +183,16 @@ def test_a_two_bus_newton_matches_numpy(build):
 def test_an_assembled_jacobian_solves_like_numpy(build, n):
     rng = np.random.default_rng(n)
     c, t, b = (
-        rng.standard_normal((LANES, n, n)) + 0.0,
-        rng.uniform(0.5, 1.5, (LANES, n)),
-        rng.standard_normal((LANES, n)),
+        rng.standard_normal((SAMPLES, n, n)) + 0.0,
+        rng.uniform(0.5, 1.5, (SAMPLES, n)),
+        rng.standard_normal((SAMPLES, n)),
     )
     c = c + 3.0 * np.sqrt(n) * np.eye(n)
     _, loaded = build(assembled_solve(n))
-    x, info = np.zeros((n, LANES)), np.zeros(LANES, np.int32)
+    x, info = np.zeros((n, SAMPLES)), np.zeros(SAMPLES, np.int32)
     hawk.run(loaded, C=_plane(c), t=_plane(t), b=_plane(b), x=x, i_x=info)
     want = np.stack(
-        [np.linalg.solve(c[k] + np.diag(3 * t[k] ** 2), b[k]) for k in range(LANES)]
+        [np.linalg.solve(c[k] + np.diag(3 * t[k] ** 2), b[k]) for k in range(SAMPLES)]
     )
     np.testing.assert_allclose(x.T, want, rtol=1e-9, atol=1e-9)
     assert not info.any()
@@ -201,14 +201,14 @@ def test_an_assembled_jacobian_solves_like_numpy(build, n):
 def test_a_22_by_22_newton_matches_numpy(build):
     n, steps = 22, 3
     rng = np.random.default_rng(22)
-    c = 0.05 * rng.standard_normal((LANES, n, n)) + np.eye(n) * 2.0
-    b, x0 = rng.uniform(0.5, 1.5, (LANES, n)), rng.uniform(0.3, 0.9, (LANES, n))
+    c = 0.05 * rng.standard_normal((SAMPLES, n, n)) + np.eye(n) * 2.0
+    b, x0 = rng.uniform(0.5, 1.5, (SAMPLES, n)), rng.uniform(0.3, 0.9, (SAMPLES, n))
     _, loaded = build(newton(n, steps))
-    x, info = np.zeros((n, LANES)), np.zeros(LANES, np.int32)
+    x, info = np.zeros((n, SAMPLES)), np.zeros(SAMPLES, np.int32)
     hawk.run(loaded, C=_plane(c), b=_plane(b), x0=_plane(x0), x=x, i_x=info)
     want = x0.copy()
     for _ in range(steps):
-        for k in range(LANES):
+        for k in range(SAMPLES):
             f = want[k] ** 3 + c[k] @ want[k] - b[k]
             want[k] = want[k] - np.linalg.solve(np.diag(3 * want[k] ** 2) + c[k], f)
     np.testing.assert_allclose(x.T, want, rtol=1e-9, atol=1e-9)

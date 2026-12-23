@@ -21,33 +21,33 @@ from hawk import (
 )
 
 A, NB, NC = 3, 4, 6
-LANE = (A, NB, NC)
+SAMPLE = (A, NB, NC)
 
 
 @kernel
-def bcast(lane: Grid["a", "b":4, "c":6], x: Scalar, w: Scalar) -> Scalar:
+def bcast(sample: Grid["a", "b":4, "c":6], x: Scalar, w: Scalar) -> Scalar:
     return m.sin(x) * w + x * x
 
 
 @kernel
-def vbcast(lane: Grid["a", "b":4, "c":6], v: Vector[3], w: Scalar) -> Scalar:
+def vbcast(sample: Grid["a", "b":4, "c":6], v: Vector[3], w: Scalar) -> Scalar:
     return v[0] * v[1] + m.sin(v[2]) * w
 
 
 @kernel
-def grid_kw(lane: Grid["a", "b":4, "c":6], p: Scalar, x: Scalar, k: Param,
+def grid_kw(sample: Grid["a", "b":4, "c":6], p: Scalar, x: Scalar, k: Param,
             y: Mutable[Scalar]):
     y = m.exp(0.3 * p) * x + k * p * x * x
 
 
 @kernel
-def node_gather(lane: Grid["e"], w: Table["elem", "c":3], x: Scalar) -> Scalar:
-    return m.sin(x) * (w.at(elem=lane.e, c=1) + 2.0 * w.at(elem=lane.e, c=2))
+def node_gather(sample: Grid["e"], w: Table["elem", "c":3], x: Scalar) -> Scalar:
+    return m.sin(x) * (w.at(elem=sample.e, c=1) + 2.0 * w.at(elem=sample.e, c=2))
 
 
 @kernel
-def node_scatter(lane: Grid["e"], x: Scalar, b: Mutable["node"]):
-    hawk.scatter(b)[lane.e % 4] += m.sin(x) * x
+def node_scatter(sample: Grid["e"], x: Scalar, b: Mutable["node"]):
+    hawk.scatter(b)[sample.e % 4] += m.sin(x) * x
 
 
 @kernel
@@ -101,19 +101,19 @@ def exit_s_break(x: Scalar, g: Scalar, lim: Scalar, tau: Mutable[Scalar],
 
 
 @kernel
-def keyed_sum(lane: Grid["key":2, "k2":3, "sample":16], x: Scalar,
+def keyed_sum(grid: Grid["key":2, "k2":3, "sample":16], x: Scalar,
               tb: Mutable["key":2, "k2":3]):
     tb = hawk.sum(x * x, over="sample")
 
 
 @kernel
-def keyed_sum_c(lane: Grid["key":2, "k2":3, "sample":16], x: Scalar,
+def keyed_sum_c(grid: Grid["key":2, "k2":3, "sample":16], x: Scalar,
                 tb: Mutable["key":2, "k2":3]):
     tb = hawk.sum(m.sin(x) * x, over="sample", contract="compensated")
 
 
 @kernel
-def readback(lane: Grid["row", "col":16], x: Scalar, y: Mutable[Scalar]):
+def readback(sample: Grid["row", "col":16], x: Scalar, y: Mutable[Scalar]):
     y = x / hawk.sum(x, over="col")
 
 
@@ -206,8 +206,8 @@ def la_mvn(seed: Index, counter: Index, mu: Vector[3], S: Matrix[3, 3], y: Mutab
     y = m.mvn_sample(seed, counter, mu, S)
 
 
-# jump= : lanes carry their own s; the exact derivative of each counting game is known
-H_JUMP, S_JUMP, STEPS_JUMP, JLANES = 0.01, 0.3, 6, 200_000
+# jump= : samples carry their own s; the exact derivative of each counting game is known
+H_JUMP, S_JUMP, STEPS_JUMP, JSAMPLES = 0.01, 0.3, 6, 200_000
 
 
 @kernel(jump=H_JUMP)

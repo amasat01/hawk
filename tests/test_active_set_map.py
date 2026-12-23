@@ -87,7 +87,7 @@ def test_a_count_below_the_map_runs_its_first_entries_and_a_larger_count_runs_mo
 
 
 def test_a_listed_sample_the_mask_marks_finished_does_not_step():
-    """The map names the lanes a launch visits and the mask still decides whether one steps: a finished lane rests."""
+    """The map names the samples a launch visits and the mask still decides whether one steps: a finished sample rests."""
     listed = np.array([5, 6, 7, 8], dtype=np.int32)
     planes = _planes()
     planes["terminated"][[6, 8]] = True
@@ -99,8 +99,8 @@ def test_a_listed_sample_the_mask_marks_finished_does_not_step():
 
 
 def test_a_hand_made_map_of_a_group_kernel_lists_group_indices_and_counts_lanes():
-    """A kernel emitted for groups of 32 lanes reads group indices; the count is in lanes, so one entry is 32 of them, and the
-    map is as long as the lanes, whatever it lists."""
+    """A kernel emitted for groups of 32 samples reads group indices; the count is in samples, so one entry is 32 of them, and the
+    map is as long as the samples, whatever it lists."""
     plan = hawk.deploy(grouped)
     planes = _planes()
     bound = plan.bind(**planes, active_map=np.r_[1, np.zeros(N - 1)].astype(np.int32), active_count=np.array([32], dtype=np.uint32))

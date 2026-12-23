@@ -36,7 +36,7 @@ per-sample array, width ``w``   ``(w, N)``, or ``(N, w)`` whose transpose   ``(*
 ``out``,                         settle ``N == w``                           ``(R, C, N)``; ``(N, w)`` as its
 ``terminated``)                                                              transpose view, no copy
 one sample                      the head alone: ``()``, ``(w,)``            ``(*P, 1)``, a batch of one
-a matrix read at lane indices   ``(R*C, m)`` compact                        ``(R, C, m)``
+a matrix read at sample indices   ``(R*C, m)`` compact                        ``(R, C, m)``
 (``gather_mats``)
 table (``lookup``)              any contiguous array; a shared parameter    as passed
                                 in its declared shape
@@ -67,7 +67,7 @@ from typing import NamedTuple, NoReturn
 
 import _aerie
 
-from . import _broadcast, _integers, _ir, _lane_bind, _place, backends
+from . import _broadcast, _integers, _ir, _place, _sample_bind, backends
 from ._bind_checks import (
     _PER_SAMPLE_ROLES,
     _check_adjoint_arg,
@@ -75,6 +75,8 @@ from ._bind_checks import (
     _check_bind,
     _n_from,
     _refuse_sample_count,
+    extent_is_the_callers,
+    made_by_a_call,
     narrow_index,
 )
 from ._place import Maker
@@ -242,9 +244,9 @@ class KernelProgram(NamedTuple):
     transforms: bool
     #: why the kernel binds only by the general path, else ``None``
     general: str | None
-    #: what the declaration says of the kernel's lanes (:class:`~hawk._lane_bind.LaneFacts`), which the lanes step reads;
+    #: what the declaration says of the kernel's samples (:class:`~hawk._sample_bind.SampleFacts`), which the samples step reads;
     #: ``None`` for a kernel with no ``Grid``, no runtime axis of its own and no index set
-    lanes: _lane_bind.LaneFacts | None
+    samples: _sample_bind.SampleFacts | None
     #: whether a parameter is a ``Fields`` or ``Rows``, given by its own name and expanded by the records step
     records: bool
     #: the most samples the kernel's sample index holds
@@ -322,7 +324,7 @@ def _made_outputs(kernel: LoadedKernel, state: CallState, call: _Call) -> CallSt
         made = kernel._made_outputs(state.arrays, state.n, call.make, call.asked)
         # an output of several components is made marked samples-last: the plane is its array, read natively; a plane of a
         # Grid is bound as its flat view
-        views = kernel._lane_views(made, call.make)
+        views = kernel._sample_views(made, call.make)
         return state._replace(
             arrays={
                 **state.arrays,
@@ -350,7 +352,7 @@ def _made_jump_cells(kernel: LoadedKernel, state: CallState, call: _Call) -> Cal
 
 
 def _made_winners(kernel: LoadedKernel, state: CallState, call: _Call) -> CallState:
-    """The made-planes step of winner lanes: the winner planes the caller left out, each as large as its ranked plane."""
+    """The made-planes step of winner samples: the winner planes the caller left out, each as large as its ranked plane."""
     made = kernel._made_winners(state.arrays, call.make, call.asked)
     return state._replace(
         arrays={**state.arrays, **made}, given={**state.given, **made}
@@ -427,9 +429,9 @@ def _program_of(kernel: LoadedKernel) -> KernelProgram:
         steps.append(_made_jump_cells)
     if declared.get("winners"):
         steps.append(_made_winners)
-    lanes = _lane_bind.lane_facts(declared, kernel.bind_spec, _PER_SAMPLE_ROLES)
+    samples = _sample_bind.sample_facts(declared, kernel.bind_spec, _PER_SAMPLE_ROLES)
     return KernelProgram(
-        names=bindable | unused | (frozenset() if lanes is None else lanes.free),
+        names=bindable | unused | (frozenset() if samples is None else samples.free),
         bindable=bindable,
         planes=planes,
         cells=cells,
@@ -471,7 +473,7 @@ def _program_of(kernel: LoadedKernel) -> KernelProgram:
             else "i32"
         )[1],
         sorted_inputs=bool(declared.get("sorted_inputs")),
-        lanes=lanes,
+        samples=samples,
         records=bool(declared.get("records") or declared.get("rows")),
     )
 
@@ -942,19 +944,19 @@ class LoadedKernel:
         asked = _place.Asked() if asked is None else asked
         arrays = self._numbers_as_cells(arrays)
         arrays = _shared_shapes_checked(sidecar, arrays, asked)
-        stated = _lane_bind.stated_extents(self.program.lanes, arrays)
+        stated = _sample_bind.stated_extents(self.program.samples, arrays)
         given = {
             name: value
             for name, value in {**arrays, **(shown or {})}.items()
             if name not in stated
-        }  # not lane or compact views
-        arrays, lane_n = _lane_bind.bind(
+        }  # not sample-shaped or compact views
+        arrays, sample_n = _sample_bind.bind(
             sidecar, spec, arrays, n_samples, _PER_SAMPLE_ROLES
         )
         plain, axes = split_marks(arrays, layout)
         choice = LayoutChoice(layout, axes)
-        if lane_n is not None:
-            n_samples = lane_n
+        if sample_n is not None:
+            n_samples = sample_n
         if n_samples is None:
             compact = sidecar.get("gather_mats") or {}
             n_samples = _n_from(
@@ -964,11 +966,11 @@ class LoadedKernel:
                 choice,
                 asked,
             )
-            _lane_bind.check_total(sidecar, n_samples)
+            _sample_bind.check_total(sidecar, n_samples)
         if outputs:
             made = self._made_outputs(plain, n_samples, make, asked)
             given |= made
-            arrays = {**arrays, **self._lane_views(made, make)}
+            arrays = {**arrays, **self._sample_views(made, make)}
             plain, axes = split_marks(arrays, layout)
             choice = LayoutChoice(layout, axes)
         if running:
@@ -1000,29 +1002,29 @@ class LoadedKernel:
             asked=asked,
         )._replace(given=given, extents=stated)
 
-    def program_lanes(self, planes: dict, n_samples: int | None) -> tuple | None:
-        """The lanes step: ``(arrays, n_samples, extents)`` of a call of a kernel with :attr:`KernelProgram.lanes`, its extent by
-        label consumed, its lane-shaped arrays flattened to views and its sample count settled where the lanes state it
-        (:func:`~hawk._lane_bind.bind`; a ``Grid`` over flat arrays counts their extent here, which its rows must divide);
+    def program_samples(self, planes: dict, n_samples: int | None) -> tuple | None:
+        """The samples step: ``(arrays, n_samples, extents)`` of a call of a kernel with :attr:`KernelProgram.samples`, its extent by
+        label consumed, its sample-shaped arrays flattened to views and its sample count settled where the samples state it
+        (:func:`~hawk._sample_bind.bind`; a ``Grid`` over flat arrays counts their extent here, which its rows must divide);
         ``extents`` are the extents stated by label, which the plan keeps. ``None`` when no array states the count of a
         ``Grid`` (the general path counts and words it); a refusal raises the general path's sentence."""
-        facts = self.program.lanes
-        extents = _lane_bind.stated_extents(facts, planes)
+        facts = self.program.samples
+        extents = _sample_bind.stated_extents(facts, planes)
         if facts.axes is not None and not facts.index_set and n_samples is None:
             ndarray = getattr(sys.modules.get("numpy"), "ndarray", None)
-            exact = _lane_bind.bind_exact(facts, planes, ndarray)
+            exact = _sample_bind.bind_exact(facts, planes, ndarray)
             if exact is not None:
                 return (*exact, extents)
-        planes, n = _lane_bind.bind(
+        planes, n = _sample_bind.bind(
             self.declared, self.bind_spec, planes, n_samples, _PER_SAMPLE_ROLES
         )
         if facts.axes is not None and n is None:
-            n = _lane_bind.flat_extent(
+            n = _sample_bind.flat_extent(
                 self.declared, self.bind_spec, planes, _PER_SAMPLE_ROLES
             )
             if n is None:
                 return None
-            _lane_bind.check_total(self.declared, n)
+            _sample_bind.check_total(self.declared, n)
         return planes, n_samples if n is None else n, extents
 
     def program_call(
@@ -1128,7 +1130,7 @@ class LoadedKernel:
             and name not in program.uniforms
             and name not in extra
             and name not in program.held.unused
-            and (program.lanes is None or name not in program.lanes.free)
+            and (program.samples is None or name not in program.samples.free)
             for name in planes
         ):
             return None
@@ -1280,15 +1282,15 @@ class LoadedKernel:
     def _made_outputs(
         self, arrays: dict, n_samples: int, make: Maker, asked: _place.Asked
     ) -> dict:
-        """The zeroed arrays, made by ``make``, of the outputs ``arrays`` leaves out, by name, each as long as the lanes unless the
+        """The zeroed arrays, made by ``make``, of the outputs ``arrays`` leaves out, by name, each as long as the samples unless the
         description declares its axes, and the gradient of a lookup plane as large as that plane. A wide plane whose axes the description
         does not declare, whose extent only the caller knows, is refused by name: the caller binds it."""
         sidecar = self.declared
         cells = sidecar.get("cells") or {}
-        lanes = self.program.lanes
+        samples = self.program.samples
         extents = {
             label: arrays[label]
-            for label in (() if lanes is None else lanes.free)
+            for label in (() if samples is None else samples.free)
             if label in arrays
         }
         roles = {name: role for role, name in self.bind_spec}
@@ -1317,11 +1319,7 @@ class LoadedKernel:
                     asked.view(arrays[adjoint[name]]).shape, sidecar["arg_dtypes"][name]
                 )
                 continue
-            if (
-                roles[name] == "plane_out"
-                and name not in sidecar["zeroed_outputs"]
-                and name not in (sidecar.get("plane_axes") or {})
-            ):
+            if extent_is_the_callers(sidecar, roles[name], name):
                 raise HawkError(
                     f"kernel {sidecar.get('kernel', '?')!r}: argument {name!r}: the extent of a wide array is the "
                     "caller's, so it is not made; bind it"
@@ -1329,9 +1327,9 @@ class LoadedKernel:
             width = int(sidecar.get("arg_shapes", {}).get(name) or 1)
             shape = (
                 ((width,) if width > 1 else ()) + (n_samples,)
-                if (lanes is None or lanes.axes is None) and name not in plane_axes
-                else _lane_bind.output_shape(sidecar, name, width, n_samples, extents)
-            )  # a flat plane of ``n_samples``, else the shape of its lanes or of its declared axes
+                if (samples is None or samples.axes is None) and name not in plane_axes
+                else _sample_bind.output_shape(sidecar, name, width, n_samples, extents)
+            )  # a flat plane of ``n_samples``, else the shape of its samples or of its declared axes
             plane = make.owned(shape, sidecar["arg_dtypes"][name])
             if (sidecar.get("slot_shapes") or {}).get(name):
                 plane = make.returned(
@@ -1342,12 +1340,12 @@ class LoadedKernel:
             )
         return made
 
-    def _lane_views(self, made: dict, make: Maker) -> dict:
+    def _sample_views(self, made: dict, make: Maker) -> dict:
         """``made`` (:meth:`_made_outputs`) as the unit binds it: each plane of a kernel that declares a ``Grid`` flattened to
         ``(*component axis, samples)``, a view of the same memory; a plane the unit declares the axes of, a cell and the gradient of
         a lookup plane stay as they are."""
         sidecar = self.declared
-        if self.program.lanes is None or self.program.lanes.axes is None:
+        if self.program.samples is None or self.program.samples.axes is None:
             return made
         kept = {
             *(sidecar.get("plane_axes") or ()),
@@ -1390,7 +1388,7 @@ class LoadedKernel:
         }
 
     def _made_winners(self, arrays: dict, make: Maker, asked: _place.Asked) -> dict:
-        """The planes of winner lanes that the caller did not bind, each as large as the plane it ranks and all ones (no winner):
+        """The planes of winner samples that the caller did not bind, each as large as the plane it ranks and all ones (no winner):
         the run records into them and :meth:`BoundPlan.winner` reads them. A plane whose ranked plane is not bound is left out;
         the refusal of an unbound name comes with the ranked plane. A bound one of another shape than its ranked plane is
         refused: the run would drop the winners of the elements it does not hold."""
@@ -1460,7 +1458,15 @@ class LoadedKernel:
         spec = tuple(
             pair for pair in self.bind_spec if pair[1] in arrays or pair[1] not in made
         )
-        _check_bind(sidecar, spec, arrays, n_samples, choice, asked)
+        _check_bind(
+            sidecar,
+            spec,
+            arrays,
+            n_samples,
+            choice,
+            asked,
+            made_by_a_call(sidecar, self.bind_spec, self.output_names(), arrays),
+        )
         planes, uniforms = {}, {}
         for role, name in spec:
             if name not in arrays or role == "nsamples":
@@ -2012,7 +2018,7 @@ class BoundPlan:
         (``hawk.scatter(ranked, contract="ordered")[key].min(v)``) wrote: the lowest sample whose value equals the element's
         finished value. It is the array as the run wrote it, of the array's shape: ``uint32``, or ``uint64`` in a kernel
         stating ``index_width=64``, holding :func:`hawk.no_winner` of its dtype (every bit set) for an element no sample
-        reached and for one that holds a NaN, which no lane's value equals; it binds unchanged into a derivative kernel.
+        reached and for one that holds a NaN, which no sample's value equals; it binds unchanged into a derivative kernel.
         It is the array the unit states as the winners of ``ranked``, whatever it is named."""
         import numpy
 
@@ -2136,7 +2142,7 @@ class BoundPlan:
         return dict(self._call(self._door.plan_entry_figures, self._plan))
 
     def set_count(self, count: int) -> None:
-        """Run ``count`` lanes from the next launch on: write it into the count array of the kernel's prefix index set
+        """Run ``count`` samples from the next launch on: write it into the count array of the kernel's prefix index set
         (``IndexSet(prefix=True)``), bound by you or made by ``bind(capacity=...)``. The write is ordered with the launches
         of this plan, so it is legal between replays of a recorded graph, which runs at the count last written.
 

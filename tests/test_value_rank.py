@@ -303,7 +303,7 @@ def _mixed_store(
 
 
 def _host_rows(tmp_path, cache_dir, kernel, name, **arrays):
-    """Build ``kernel`` for the host and run it over the per-lane ``arrays``; the plane outputs are bound flat."""
+    """Build ``kernel`` for the host and run it over the per-sample ``arrays``; the plane outputs are bound flat."""
     # a folder holds one build: each kernel publishes into its own
     bundle = hawk.build(
         [kernel], tmp_path / name, precision="float64", targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"}
@@ -311,13 +311,13 @@ def _host_rows(tmp_path, cache_dir, kernel, name, **arrays):
     hawk.run(hawk.load(bundle.directory, name), **arrays)
 
 
-LANES = 12
-IJK = tuple(RNG.integers(0, e, LANES).astype(np.int32) for e in SHAPE)
+SAMPLES = 12
+IJK = tuple(RNG.integers(0, e, SAMPLES).astype(np.int32) for e in SHAPE)
 
 
 def test_a_traced_index_read_of_a_computed_matrix_equals_numpy_on_the_host(tmp_path, cache_dir):
-    i, j = (RNG.integers(0, e, LANES).astype(np.int32) for e in MATRIX)
-    y = np.zeros(LANES)
+    i, j = (RNG.integers(0, e, SAMPLES).astype(np.int32) for e in MATRIX)
+    y = np.zeros(SAMPLES)
     _host_rows(tmp_path, cache_dir, _matrix_read, "_matrix_read", a=B, i=i, j=j, y=y)
     np.testing.assert_array_equal(y, (B * 2.0)[i, j])
     got = evaluate(_matrix_read.sinks, {"a": B, "i": 2, "j": 1})["y"]
@@ -328,58 +328,58 @@ def test_a_traced_index_read_of_a_computed_rank_three_tensor_equals_numpy_on_the
     tmp_path, cache_dir
 ):
     i, j, k = IJK
-    y = np.zeros(LANES)
+    y = np.zeros(SAMPLES)
     _host_rows(tmp_path, cache_dir, _tensor_read, "_tensor_read", a=A, i=i, j=j, k=k, y=y)
     np.testing.assert_allclose(y, np.sqrt(A * 2.0 + 1.0)[i, j, k], rtol=1e-14)
 
 
 def test_static_and_traced_indices_mix_in_one_read(tmp_path, cache_dir):
     _, j, k = IJK
-    y = np.zeros(LANES)
+    y = np.zeros(SAMPLES)
     _host_rows(tmp_path, cache_dir, _mixed_read, "_mixed_read", a=A, j=j, k=k, y=y)
     np.testing.assert_allclose(y, (A * 3.0)[1, j, k] + (A * 3.0)[0, 2, k], rtol=1e-14)
 
 
 def _stored_tensors(tmp_path, cache_dir, kernel, name, x, indices, mixed=False):
-    """The tensors a store kernel returns per lane, bound as (24, lanes)."""
-    out = np.zeros((24, LANES))
+    """The tensors a store kernel returns per sample, bound as (24, samples)."""
+    out = np.zeros((24, SAMPLES))
     given = dict(zip("ijk", indices)) if not mixed else dict(zip("jk", indices))
     _host_rows(tmp_path, cache_dir, kernel, name, a=A, x=x, y=out, **given)
-    return out.reshape(SHAPE + (LANES,))
+    return out.reshape(SHAPE + (SAMPLES,))
 
 
 def test_a_traced_index_store_into_a_computed_rank_three_value_equals_numpy_on_the_host(
     tmp_path, cache_dir
 ):
     i, j, k = IJK
-    x = RNG.uniform(0.5, 2, LANES)
+    x = RNG.uniform(0.5, 2, SAMPLES)
     got = _stored_tensors(tmp_path, cache_dir, _tensor_store, "_tensor_store", x, IJK)
-    for lane in range(LANES):
+    for sample in range(SAMPLES):
         want = A * 2.0
-        want[i[lane], j[lane], k[lane]] = x[lane]
-        np.testing.assert_array_equal(got[..., lane], want)
+        want[i[sample], j[sample], k[sample]] = x[sample]
+        np.testing.assert_array_equal(got[..., sample], want)
 
 
 def test_a_traced_index_accumulate_into_a_computed_rank_three_value_equals_numpy_on_the_host(
     tmp_path, cache_dir
 ):
     i, j, k = IJK
-    x = RNG.uniform(0.5, 2, LANES)
+    x = RNG.uniform(0.5, 2, SAMPLES)
     got = _stored_tensors(tmp_path, cache_dir, _tensor_accumulate, "_tensor_accumulate", x, IJK)
-    for lane in range(LANES):
+    for sample in range(SAMPLES):
         want = A * 2.0
-        want[i[lane], j[lane], k[lane]] += x[lane] * A[0, 0, 0]
-        np.testing.assert_allclose(got[..., lane], want, rtol=1e-14)
+        want[i[sample], j[sample], k[sample]] += x[sample] * A[0, 0, 0]
+        np.testing.assert_allclose(got[..., sample], want, rtol=1e-14)
 
 
 def test_a_store_with_static_and_traced_indices_equals_numpy_on_the_host(tmp_path, cache_dir):
     _, j, k = IJK
-    x = RNG.uniform(0.5, 2, LANES)
+    x = RNG.uniform(0.5, 2, SAMPLES)
     got = _stored_tensors(tmp_path, cache_dir, _mixed_store, "_mixed_store", x, (j, k), mixed=True)
-    for lane in range(LANES):
+    for sample in range(SAMPLES):
         want = A * 2.0
-        want[1, j[lane], k[lane]] = x[lane]
-        np.testing.assert_array_equal(got[..., lane], want)
+        want[1, j[sample], k[sample]] = x[sample]
+        np.testing.assert_array_equal(got[..., sample], want)
 
 
 AT = {"i": 1, "j": 2, "k": 3}
@@ -462,19 +462,19 @@ def test_a_mutable_plane_of_rank_three_is_read_stored_and_accumulated_at_traced_
     tmp_path, cache_dir
 ):
     i, j, k = IJK
-    x = RNG.uniform(0.5, 2, LANES)
-    flat = RNG.uniform(0.5, 2, SHAPE + (LANES,))
-    y = flat.reshape(24, LANES).copy()
-    z = np.zeros(LANES)
+    x = RNG.uniform(0.5, 2, SAMPLES)
+    flat = RNG.uniform(0.5, 2, SHAPE + (SAMPLES,))
+    y = flat.reshape(24, SAMPLES).copy()
+    z = np.zeros(SAMPLES)
     _host_rows(tmp_path, cache_dir, _plane_element, "_plane_element", x=x, i=i, j=j, k=k, y=y, z=z)
-    got = y.reshape(SHAPE + (LANES,))
-    for lane in range(LANES):
-        want = flat[..., lane].copy()
-        read = want[i[lane], j[lane], k[lane]] * x[lane]
-        want[i[lane], j[lane], k[lane]] += x[lane]
-        want[1, j[lane], k[lane]] = read
-        np.testing.assert_allclose(z[lane], read, rtol=1e-14)
-        np.testing.assert_allclose(got[..., lane], want, rtol=1e-14)
+    got = y.reshape(SHAPE + (SAMPLES,))
+    for sample in range(SAMPLES):
+        want = flat[..., sample].copy()
+        read = want[i[sample], j[sample], k[sample]] * x[sample]
+        want[i[sample], j[sample], k[sample]] += x[sample]
+        want[1, j[sample], k[sample]] = read
+        np.testing.assert_allclose(z[sample], read, rtol=1e-14)
+        np.testing.assert_allclose(got[..., sample], want, rtol=1e-14)
 
 
 # ---- sum and norm of a value of any rank ---------------------------------------------------------------------
@@ -497,14 +497,14 @@ def _fold_matrix(a: Param[Tensor[3, 4]], x: Scalar, s: Mutable[Scalar], n: Mutab
 def test_sum_and_norm_of_a_computed_value_of_rank_two_and_three_equal_numpy_on_the_host(
     tmp_path, cache_dir
 ):
-    x = RNG.uniform(0.5, 2, LANES)
+    x = RNG.uniform(0.5, 2, SAMPLES)
     for kernel, name, a in ((_fold_all, "_fold_all", A), (_fold_matrix, "_fold_matrix", B)):
-        s, n = np.zeros(LANES), np.zeros(LANES)
+        s, n = np.zeros(SAMPLES), np.zeros(SAMPLES)
         _host_rows(tmp_path, cache_dir, kernel, name, a=a, x=x, s=s, n=n)
-        for lane in range(LANES):
-            t = a * x[lane] + 1.0
-            np.testing.assert_allclose(s[lane], np.sum(t), rtol=1e-13)
-            np.testing.assert_allclose(n[lane], np.linalg.norm(t.ravel()), rtol=1e-13)
+        for sample in range(SAMPLES):
+            t = a * x[sample] + 1.0
+            np.testing.assert_allclose(s[sample], np.sum(t), rtol=1e-13)
+            np.testing.assert_allclose(n[sample], np.linalg.norm(t.ravel()), rtol=1e-13)
 
 
 @pytest.mark.parametrize("kernel,a", [(_fold_all, A), (_fold_matrix, B)], ids=["rank3", "rank2"])

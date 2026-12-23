@@ -44,7 +44,7 @@ def tile(x: Scalar, y: Mutable[Scalar]):
 
 @hawk.kernel
 def rows(
-    lane: Grid["row", "col":4],  # noqa: F821 axis labels
+    sample: Grid["row", "col":4],  # noqa: F821 axis labels
     x: Scalar,
     total: Mutable[Scalar],
     least: Mutable[Scalar],
@@ -277,7 +277,7 @@ def test_over_an_axis_the_kernel_does_not_have_is_refused_by_the_library():
     ):
 
         @hawk.kernel
-        def wrong(lane: Grid["row", "col":4], x: Scalar, y: Mutable[Scalar]):  # noqa: F821 axis labels
+        def wrong(sample: Grid["row", "col":4], x: Scalar, y: Mutable[Scalar]):  # noqa: F821 axis labels
             with hawk.group(over=("depth",)) as g:
                 y = g.sum(x)
 

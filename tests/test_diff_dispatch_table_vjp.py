@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """The VJP of a ``Table[Scalar]`` read reached from inside a ``dispatch``'s
-branches must not be double-counted, including a lane read by only one
+branches must not be double-counted, including a sample read by only one
 branch and a read used as an operand of further arithmetic inside the
 branch (not just as a branch's own value, which
 ``tests/test_dispatch.py``'s rows already cover)."""

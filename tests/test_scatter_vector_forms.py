@@ -48,7 +48,7 @@ def bundle(tmp_path_factory, cache_dir):
 
 
 def _crowded(rng, n):
-    """Keys with many lanes on few cells: most lanes hit cell 0."""
+    """Keys with many samples on few cells: most samples hit cell 0."""
     return np.where(rng.random(N) < 0.5, 0, rng.integers(0, n, N)).astype(np.int32)
 
 
@@ -78,8 +78,8 @@ def test_a_four_component_min_by_one_key_axis_equals_minimum_at_per_component(bu
 
 
 def test_a_vector_store_with_unique_keys_equals_indexed_assignment_per_component(bundle):
-    lanes = np.arange(12)
-    i, k = (lanes // 4).astype(np.int32), (lanes % 4).astype(np.int32)
+    samples = np.arange(12)
+    i, k = (samples // 4).astype(np.int32), (samples % 4).astype(np.int32)
     v = np.random.default_rng(4).normal(size=(12, 2))
     y = np.zeros((2, 3, 4))
     want = np.zeros((2, 3, 4))

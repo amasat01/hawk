@@ -38,37 +38,37 @@ from hawk import _ir
 from hawk.trace.kernel import Kernel
 
 A, NB, NC = 3, 4, 6
-LANE = (A, NB, NC)
+SAMPLE = (A, NB, NC)
 
 
 @hawk.kernel
-def affine(lane: Grid["a", "b":4, "c":6], x: Scalar) -> Scalar:
+def affine(sample: Grid["a", "b":4, "c":6], x: Scalar) -> Scalar:
     return 2.0 * x + 1.0
 
 
 @hawk.kernel
-def mix(lane: Grid["a", "b":4, "c":6], v: Vector[3]) -> Scalar:
+def mix(sample: Grid["a", "b":4, "c":6], v: Vector[3]) -> Scalar:
     return v[0] + 2.0 * v[1] + 3.0 * v[2]
 
 
 @hawk.kernel
-def square(lane: Grid["a", "b":4, "c":6], x: Scalar) -> Scalar:
+def square(sample: Grid["a", "b":4, "c":6], x: Scalar) -> Scalar:
     return x * x
 
 
 @hawk.kernel
-def vmix(lane: Grid["a", "b":4, "c":6], v: Vector[3]) -> Scalar:
+def vmix(sample: Grid["a", "b":4, "c":6], v: Vector[3]) -> Scalar:
     return v[0] * v[1] + 2.0 * v[2]
 
 
 @hawk.kernel
-def switched(lane: Grid["a", "b":4, "c":6], x: Scalar) -> Scalar:
+def switched(sample: Grid["a", "b":4, "c":6], x: Scalar) -> Scalar:
     k = hm.int32(x * 3.0)
     return hm.dispatch(k, [x * x, 3.0 * x + 1.0, hm.sin(x)], strategy="switch")
 
 
 @hawk.kernel
-def stopped(lane: Grid["a", "b":4, "c":6], x: Scalar, terminated: Terminated) -> Scalar:
+def stopped(sample: Grid["a", "b":4, "c":6], x: Scalar, terminated: Terminated) -> Scalar:
     return x * x * x
 
 
@@ -77,7 +77,7 @@ def run_cache(tmp_path, monkeypatch):
     monkeypatch.setenv("HAWK_CACHE_DIR", str(tmp_path / "cache"))
 
 
-def _full(x, shape=LANE):
+def _full(x, shape=SAMPLE):
     return np.broadcast_to(np.asarray(x), shape)
 
 
@@ -114,7 +114,7 @@ def test_scalar_binds_as_uniform(run_cache):
         run, planes = _routed(affine, x=given, a=A)
         assert run.arrays["x"].form == "uniform"
         assert isinstance(planes["x"], float) and planes["x"] == 0.5
-    np.testing.assert_array_equal(affine(0.5, a=A), np.full(LANE, 2.0))
+    np.testing.assert_array_equal(affine(0.5, a=A), np.full(SAMPLE, 2.0))
 
 
 def test_a_zero_dimensional_array_binds_as_a_one_cell_table_in_its_own_memory(
@@ -124,10 +124,10 @@ def test_a_zero_dimensional_array_binds_as_a_one_cell_table_in_its_own_memory(
     run, planes = _routed(affine, x=cell, a=A)
     assert run.arrays["x"].form == "table" and run.arrays["x"].axes == ()
     assert planes["x"].shape == (1,) and np.shares_memory(planes["x"], cell)
-    np.testing.assert_array_equal(affine(cell, a=A), np.full(LANE, 2.0))
+    np.testing.assert_array_equal(affine(cell, a=A), np.full(SAMPLE, 2.0))
 
 
-def test_a_float_beside_a_grid_of_one_lane_equals_the_0d_array(run_cache):
+def test_a_float_beside_a_grid_of_one_sample_equals_the_0d_array(run_cache):
     one = affine(0.5, a=1)
     np.testing.assert_array_equal(one, affine(np.array(0.5), a=1))
     np.testing.assert_array_equal(one, np.full((1, NB, NC), 2.0))
@@ -198,20 +198,20 @@ def test_all_size1_is_a_one_cell_table(run_cache):
         and planes["x"].shape == (1,)
         and np.shares_memory(planes["x"], x)
     )
-    np.testing.assert_array_equal(affine(x, a=A), np.full(LANE, 1.5))
-    np.testing.assert_array_equal(affine(0.25, a=A), np.full(LANE, 1.5))
+    np.testing.assert_array_equal(affine(x, a=A), np.full(SAMPLE, 1.5))
+    np.testing.assert_array_equal(affine(0.25, a=A), np.full(SAMPLE, 1.5))
 
 
-# 6. a Vector keeps its component axis exact; the lane axes broadcast
+# 6. a Vector keeps its component axis exact; the sample axes broadcast
 
 
-def test_vector_head_exact_lanes_broadcast(run_cache, rng):
+def test_vector_head_exact_samples_broadcast(run_cache, rng):
     v = rng.random((3, 1, NC))
     want = v[0] + 2.0 * v[1] + 3.0 * v[2]
     np.testing.assert_allclose(mix(v, a=A), _full(want))
     one = rng.random(3)
     np.testing.assert_allclose(
-        mix(one, a=A), np.full(LANE, one[0] + 2.0 * one[1] + 3.0 * one[2])
+        mix(one, a=A), np.full(SAMPLE, one[0] + 2.0 * one[1] + 3.0 * one[2])
     )
     with pytest.raises((HawkError, ValueError), match=r"\(1, 3, 4, 6\)"):
         mix(rng.random((1, A, NB, NC)), a=A)
@@ -229,11 +229,11 @@ def test_incompatible_shape_names_both_shapes(
         affine(rng.random((5, 1, NC)), a=A)
     art, _bundle = _artifact(affine, tmp_path_factory.mktemp("bc_refuse"), cache_dir)
     with pytest.raises(HawkError, match=r"shape \(3, 2, 6\).*against \(a, 4, 6\)"):
-        hawk.run(art, x=rng.random((A, 2, NC)), out=np.zeros(LANE), a=A)
+        hawk.run(art, x=rng.random((A, 2, NC)), out=np.zeros(SAMPLE), a=A)
     with pytest.raises(
         HawkError, match=r"broadcasts against \(a, 4, 6\) along \[a, c\]"
     ):
-        hawk.run(art, x=rng.random((A, 1, NC)), out=np.zeros(LANE), a=A)
+        hawk.run(art, x=rng.random((A, 1, NC)), out=np.zeros(SAMPLE), a=A)
 
 
 # 8. written planes take the exact shape
@@ -242,7 +242,7 @@ def test_incompatible_shape_names_both_shapes(
 def test_mutable_and_output_refuse_broadcast(
     run_cache, rng, tmp_path_factory, cache_dir
 ):
-    x = rng.random(LANE)
+    x = rng.random(SAMPLE)
     with pytest.raises(
         HawkError, match=r"'out' has shape \(3, 1, 6\).*exact shape \(a, 4, 6\)"
     ):
@@ -278,7 +278,7 @@ def test_one_twin_per_pattern(run_cache, rng):
     again, _planes = _routed(affine, x=rng.random((A, 1, NC)), a=A)
     other, _planes = _routed(affine, x=rng.random(NC), a=A)
     assert first is again and first is not other and first is not affine
-    exact, _planes = _routed(affine, x=rng.random(LANE), a=A)
+    exact, _planes = _routed(affine, x=rng.random(SAMPLE), a=A)
     assert exact is affine
     assert len(affine._twins) - before <= 2
 
@@ -311,7 +311,7 @@ def test_vjp_broadcast_input_sums_broadcast_axes(tmp_path_factory, cache_dir, rn
     art = _derived(var, vjp, "x", root, cache_dir)
     assert art.sidecar["companions"] == {"bar_x_c": "bar_x"}
     x = rng.random((A, 1, NC)) * 1e8
-    g = rng.random(LANE) * 1e-8 - 0.5e-8
+    g = rng.random(SAMPLE) * 1e-8 - 0.5e-8
     got = np.zeros((A, 1, NC))
     hawk.run(art, x=x.reshape(-1), bar_out=g.reshape(-1), bar_x=got.reshape(-1), a=A)
     np.testing.assert_allclose(
@@ -382,14 +382,14 @@ def test_jvp_broadcast_input_equals_dense_jvp_of_broadcast_tangent(
     tb = B.compact("dot_x", t, kept, (), "test")
     out = np.zeros(A * NB * NC)
     hawk.run(art, x=xb, dot_x=tb, dot_out=out, a=A)
-    np.testing.assert_allclose(out.reshape(LANE), 2.0 * _full(x) * _full(t), rtol=1e-14)
+    np.testing.assert_allclose(out.reshape(SAMPLE), 2.0 * _full(x) * _full(t), rtol=1e-14)
 
 
 @pytest.mark.parametrize("shape", PATTERNS)
 def test_vjp_broadcast_input_sums_broadcast_axes_for_every_pattern(
     tmp_path_factory, cache_dir, rng, shape
 ):
-    x, g = rng.random(shape) + 0.5, rng.random(LANE) - 0.5
+    x, g = rng.random(shape) + 0.5, rng.random(SAMPLE) - 0.5
     var, kept, xb = _bound(square, "x", x)
     art = _derived(var, vjp, "x", tmp_path_factory.mktemp("bc_vjp_all"), cache_dir)
     bar = np.zeros(1 if not any(kept) else np.size(x))
@@ -402,15 +402,15 @@ def test_vjp_broadcast_input_sums_broadcast_axes_for_every_pattern(
 def test_vjp_broadcast_vector_input_sums_broadcast_axes(
     tmp_path_factory, cache_dir, rng, shape
 ):
-    v, g = rng.random(shape) + 0.5, rng.random(LANE) - 0.5
+    v, g = rng.random(shape) + 0.5, rng.random(SAMPLE) - 0.5
     var, kept, vb = _bound(vmix, "v", v, head=(3,))
     art = _derived(var, vjp, "v", tmp_path_factory.mktemp("bc_vjp_vec"), cache_dir)
     bar = np.zeros(v.size)
     hawk.run(art, v=vb, bar_out=g.reshape(-1), bar_v=bar, a=A)
-    lane = np.broadcast_to(
-        v.reshape(3, *(1,) * (3 - (v.ndim - 1)), *v.shape[1:]), (3, *LANE)
+    sample = np.broadcast_to(
+        v.reshape(3, *(1,) * (3 - (v.ndim - 1)), *v.shape[1:]), (3, *SAMPLE)
     )
-    parts = np.stack([lane[1] * g, lane[0] * g, 2.0 * g])
+    parts = np.stack([sample[1] * g, sample[0] * g, 2.0 * g])
     want = np.stack([_summed(p, v.shape[1:]) for p in parts])
     np.testing.assert_allclose(bar.reshape(v.shape), want, rtol=1e-12, atol=1e-13)
 
@@ -441,7 +441,7 @@ def test_switch_reads_a_broadcast_input_vjp_and_jvp_match_finite_differences(
     """The input sits well inside each switch branch, so the central difference
     sees one branch; relative tolerance ``FD_RTOL``."""
     x = np.array([[[0.15, 0.5, 0.85, 0.2, 0.45, 0.9]]] * A)
-    t, g = rng.random(x.shape) - 0.5, rng.random(LANE) - 0.5
+    t, g = rng.random(x.shape) - 0.5, rng.random(SAMPLE) - 0.5
     var, kept, xb = _bound(switched, "x", x)
     root = tmp_path_factory.mktemp("bc_switch")
     bar = np.zeros(x.size)
@@ -464,16 +464,16 @@ def test_switch_reads_a_broadcast_input_vjp_and_jvp_match_finite_differences(
     )
     h = 1e-6
     fd = (_switched_ref(x + h * t) - _switched_ref(x - h * t)) / (2 * h)
-    np.testing.assert_allclose(dot.reshape(LANE), fd, rtol=FD_RTOL, atol=1e-9)
+    np.testing.assert_allclose(dot.reshape(SAMPLE), fd, rtol=FD_RTOL, atol=1e-9)
 
 
-def test_per_lane_stop_reads_a_broadcast_input_vjp_and_jvp_match_finite_differences(
+def test_per_sample_stop_reads_a_broadcast_input_vjp_and_jvp_match_finite_differences(
     tmp_path_factory, cache_dir, rng
 ):
     """A terminated sample commits nothing, so it contributes nothing to either mode."""
     x = rng.random((A, 1, NC)) + 0.5
-    t, g = rng.random(x.shape) - 0.5, rng.random(LANE) - 0.5
-    stop = rng.random(LANE) < 0.4
+    t, g = rng.random(x.shape) - 0.5, rng.random(SAMPLE) - 0.5
+    stop = rng.random(SAMPLE) < 0.4
     var, kept, xb = _bound(stopped, "x", x)
     root = tmp_path_factory.mktemp("bc_stop")
 
@@ -502,7 +502,7 @@ def test_per_lane_stop_reads_a_broadcast_input_vjp_and_jvp_match_finite_differen
     )
     h = 1e-6
     fd = (ref(x + h * t) - ref(x - h * t)) / (2 * h)
-    np.testing.assert_allclose(dot.reshape(LANE), fd, rtol=FD_RTOL, atol=1e-9)
+    np.testing.assert_allclose(dot.reshape(SAMPLE), fd, rtol=FD_RTOL, atol=1e-9)
 
 
 # -- vjp(k) / jvp(k) called directly with a broadcast input ----------------------
@@ -518,7 +518,7 @@ def test_vjp_called_directly_returns_the_gradient_in_the_inputs_own_shape(
 ):
     x, g = (
         np.asarray(rng.random(shape) + 0.5),
-        rng.random(LANE) - 0.5,
+        rng.random(SAMPLE) - 0.5,
     )  # an array, also when it has no axis
     got = _differentiated(square, vjp, "x")(x=x, bar_out=g, a=A)
     assert got.shape == np.shape(x)
@@ -532,9 +532,9 @@ def test_the_gradient_of_a_number_is_refused_by_name(run_cache, rng):
         HawkError,
         match=r"argument 'x' is a Python number.*no gradient; pass a one-element array",
     ):
-        _differentiated(square, vjp, "x")(x=0.5, bar_out=rng.random(LANE), a=A)
+        _differentiated(square, vjp, "x")(x=0.5, bar_out=rng.random(SAMPLE), a=A)
     got = _differentiated(square, vjp, "x")(
-        x=np.array([0.5]), bar_out=np.ones(LANE), a=A
+        x=np.array([0.5]), bar_out=np.ones(SAMPLE), a=A
     )
     np.testing.assert_allclose(got, [2.0 * 0.5 * A * NB * NC], rtol=1e-12)
 
@@ -559,12 +559,12 @@ def test_a_tangent_must_vary_along_its_inputs_axes(run_cache, rng):
 
 @pytest.mark.parametrize("shape", [(3, 1, NC), (3,)])
 def test_vjp_called_directly_with_a_broadcast_vector(run_cache, rng, shape):
-    v, g = rng.random(shape) + 0.5, rng.random(LANE) - 0.5
+    v, g = rng.random(shape) + 0.5, rng.random(SAMPLE) - 0.5
     got = _differentiated(vmix, vjp, "v")(v=v, bar_out=g, a=A)
     assert got.shape == v.shape
-    lane = np.broadcast_to(v.reshape(3, *(1,) * (4 - v.ndim), *v.shape[1:]), (3, *LANE))
+    sample = np.broadcast_to(v.reshape(3, *(1,) * (4 - v.ndim), *v.shape[1:]), (3, *SAMPLE))
     want = np.stack(
-        [_summed(p, v.shape[1:]) for p in (lane[1] * g, lane[0] * g, 2.0 * g)]
+        [_summed(p, v.shape[1:]) for p in (sample[1] * g, sample[0] * g, 2.0 * g)]
     )
     np.testing.assert_allclose(got, want, rtol=1e-12, atol=1e-13)
 
@@ -585,7 +585,7 @@ def test_a_compensated_scatter_stays_compensated_under_a_terminated_mask():
 
 
 def test_rebinding_a_plan_to_another_pattern_is_refused(run_cache, rng):
-    bound = hawk.deploy(affine).bind(x=rng.random((A, 1, NC)), out=np.zeros(LANE), a=A)
+    bound = hawk.deploy(affine).bind(x=rng.random((A, 1, NC)), out=np.zeros(SAMPLE), a=A)
     bound.rebind(x=rng.random(A * NC))
     with pytest.raises(
         HawkError, match=r"varying along \[a, c\].*rebound varying along \[c\]"
@@ -606,7 +606,7 @@ def test_a_kernel_without_a_grid_comes_back_unchanged():
 
 
 def test_the_exact_shapes_come_back_unchanged(run_cache, rng):
-    given = {"x": rng.random(LANE), "a": A}
+    given = {"x": rng.random(SAMPLE), "a": A}
     patterns, shown, planes = B.routed(affine, given, "affine")
     assert patterns == {} and shown is given and planes is given
 
@@ -644,7 +644,7 @@ def test_a_deployed_plan_rebind_keeps_the_pattern_and_takes_any_shape_of_it(
 ):
     """A plan deployed from a kernel binds ``x`` varying along ``[a, c]`` as the caller's buffer, compact; a rebind swaps any
     shape of that pattern, or the compact buffer, and refuses another pattern or the exact sample shape, each by name."""
-    out = np.zeros(LANE)
+    out = np.zeros(SAMPLE)
     bound = hawk.deploy(affine).bind(x=rng.random((A, 1, NC)), out=out, a=A)
     bound.launch()
     for shape in ((A, 1, NC), (A * NC,)):
@@ -658,7 +658,7 @@ def test_a_deployed_plan_rebind_keeps_the_pattern_and_takes_any_shape_of_it(
     with pytest.raises(
         HawkError, match=r"varying along \[a, c\].*rebound the exact sample shape"
     ):
-        bound.rebind(x=rng.random(LANE))
+        bound.rebind(x=rng.random(SAMPLE))
 
 
 def test_a_deployed_plan_classifies_a_shape_of_call_once(run_cache, rng, monkeypatch):

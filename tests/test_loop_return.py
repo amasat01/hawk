@@ -316,8 +316,8 @@ def _step(t_final: Scalar, terminated: hawk.Terminated, x: Mutable[Scalar], t: M
 
 def _step_reference(x):
     out = np.empty_like(x)
-    for lane, q in enumerate(x):
-        out[lane] = 0.5 * _gradient_reference(q)[0]
+    for sample, q in enumerate(x):
+        out[sample] = 0.5 * _gradient_reference(q)[0]
     return out
 
 

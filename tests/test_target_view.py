@@ -22,7 +22,7 @@ from hawk._place import as_target
 from hawk.artifact import describe
 
 N = 32
-LANES = 8
+SAMPLES = 8
 CTX = _ir.new_context()
 KERNEL = eigh_values_kernel(CTX, N)
 
@@ -35,7 +35,7 @@ def _both() -> dict:
 
 
 def test_the_device_reads_its_stages_from_its_own_plan_and_the_host_from_its_own():
-    """Oracle: the device splits a values-only solve of at most 32 rows into a copy team, a solve team and a per-lane read; the
+    """Oracle: the device splits a values-only solve of at most 32 rows into a copy team, a solve team and a per-sample read; the
     host solves it in one unit."""
     both = _both()
     device = as_target(both, "cuda")
@@ -70,11 +70,11 @@ def test_a_bind_on_the_host_is_neither_refused_nor_staged_by_the_stages_of_the_d
     assert not kernel.sidecar.get("stages")
     assert kernel.program.general is None
     rng = np.random.default_rng(3)
-    a = rng.standard_normal((LANES, N, N)).astype(np.float32)
+    a = rng.standard_normal((SAMPLES, N, N)).astype(np.float32)
     a = (a + a.transpose(0, 2, 1)) / 2
-    w = np.zeros((N, LANES), np.float32)
-    info = np.zeros(LANES, np.int32)
-    hawk.run(kernel, A=np.ascontiguousarray(a.reshape(LANES, -1).T), w=w, info=info)
+    w = np.zeros((N, SAMPLES), np.float32)
+    info = np.zeros(SAMPLES, np.int32)
+    hawk.run(kernel, A=np.ascontiguousarray(a.reshape(SAMPLES, -1).T), w=w, info=info)
     want = np.linalg.eigvalsh(a.astype(np.float64))
     bound = 4 * N * np.finfo(np.float32).eps * np.abs(want).max()
     assert (info == 0).all()

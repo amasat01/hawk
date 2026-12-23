@@ -19,19 +19,19 @@ from conftest import _xp
 import hawk
 import hawk.math as m
 
-LANES, STEPS = 12, 4
+SAMPLES, STEPS = 12, 4
 RNG = np.random.default_rng(17)
 
 
 def _hoisted_arm():
     @hawk.kernel
-    def chain(lane: hawk.Index, taus: hawk.Table[hawk.Scalar], kind: hawk.Table[hawk.Scalar],
+    def chain(sample: hawk.Index, taus: hawk.Table[hawk.Scalar], kind: hawk.Table[hawk.Scalar],
               a: hawk.Table[hawk.Scalar], out: hawk.Mutable[hawk.Vector[3]]):
-        st = m.vec(a.at(lane), 0.0, 0.0)
+        st = m.vec(a.at(sample), 0.0, 0.0)
         for j in range(2):
-            tau = taus.at(lane * 2 + j)
+            tau = taus.at(sample * 2 + j)
             for i in range(STEPS):
-                which = m.int32(kind.at(lane * STEPS + i) + 0.5)
+                which = m.int32(kind.at(sample * STEPS + i) + 0.5)
                 if which == 0:
                     st = m.vec(st[0] + m.exp(tau * st[0]), st[1], st[2])
                 elif which == 1:
@@ -43,21 +43,21 @@ def _hoisted_arm():
 
 
 def _planes():
-    return {"lane": np.arange(LANES, dtype=np.int32), "taus": RNG.random(LANES * 2) * 0.1,
-            "kind": RNG.integers(0, 3, LANES * STEPS).astype(float), "a": RNG.random(LANES) + 1.0}
+    return {"sample": np.arange(SAMPLES, dtype=np.int32), "taus": RNG.random(SAMPLES * 2) * 0.1,
+            "kind": RNG.integers(0, 3, SAMPLES * STEPS).astype(float), "a": RNG.random(SAMPLES) + 1.0}
 
 
 def _hoisted_want(p):
-    out = np.zeros((3, LANES))
-    for lane in range(LANES):
-        s = [p["a"][lane], 0.0, 0.0]
+    out = np.zeros((3, SAMPLES))
+    for sample in range(SAMPLES):
+        s = [p["a"][sample], 0.0, 0.0]
         for j in range(2):
-            tau = p["taus"][lane * 2 + j]
+            tau = p["taus"][sample * 2 + j]
             for i in range(STEPS):
-                w = int(p["kind"][lane * STEPS + i])
+                w = int(p["kind"][sample * STEPS + i])
                 s = ([s[0] + np.exp(tau * s[0]), s[1], s[2]] if w == 0 else
                      [s[0] * 0.5, s[1] + np.sin(s[0]), s[2]] if w == 1 else [s[0], s[1], s[2] + np.cos(s[0])])
-        out[:, lane] = s
+        out[:, sample] = s
     return out
 
 
@@ -80,7 +80,7 @@ TARGETS = [pytest.param("host", id="host"), pytest.param("cuda", marks=pytest.ma
 @pytest.mark.parametrize("target", TARGETS)
 def test_a_hoisted_value_read_in_one_arm_of_a_loop_switch_builds_and_agrees(cache_dir, target):
     p = _planes()
-    got = _run(_hoisted_arm(), p, (3, LANES), cache_dir, target)
+    got = _run(_hoisted_arm(), p, (3, SAMPLES), cache_dir, target)
     np.testing.assert_allclose(got, _hoisted_want(p), rtol=1e-12)
 
 

@@ -23,7 +23,7 @@ from hawk import HawkError
 from hawk.artifact import emit_source
 
 USES = 16
-LANES = 64
+SAMPLES = 64
 
 #: The helper, large enough that its text matters: products, a square root and a branch-free select.
 HELPER = """
@@ -85,7 +85,7 @@ def _run(kernel, cache_dir, x, y):
 
 def _inputs():
     rng = np.random.default_rng(3)
-    return rng.uniform(0.5, 1.5, LANES), rng.uniform(-1.0, 1.0, LANES)
+    return rng.uniform(0.5, 1.5, SAMPLES), rng.uniform(-1.0, 1.0, SAMPLES)
 
 
 def _ulps(a, b):
@@ -153,7 +153,7 @@ def test_the_called_helper_stays_within_the_fusion_bound_of_the_inlined_one_and_
     ``u (a^2 + b^2)``; the square root ``s`` by at most half of that over ``s``; the result ``r`` reads ``s`` with the
     coefficient ``a + 0.5``, and the select has slope at most one. One use therefore differs by at most
     ``u ((a^2 + b^2) |a + 0.5| / (2 s) + |a| s)``. The sum adds the sixteen differences, and each of its sixteen additions may
-    round one unit in the last place (``2 u |sum|``) differently because its operand moved. The bound is computed per lane
+    round one unit in the last place (``2 u |sum|``) differently because its operand moved. The bound is computed per sample
     from the inputs; the value must also equal the closed form in NumPy, which is the contraction-free arithmetic.
     """
     x, y = _inputs()
@@ -278,7 +278,7 @@ def twice_drag(v: hawk.Vector[3], rho: hawk.Scalar) -> hawk.Vector[3]:
 
 
 def _drag(v, rho):
-    """NumPy closed form of ``drag`` over the lanes of ``v`` (3, N)."""
+    """NumPy closed form of ``drag`` over the samples of ``v`` (3, N)."""
     return v * (rho * np.sqrt((v * v).sum(axis=0)))
 
 
@@ -290,7 +290,7 @@ def _run_planes(kernel, cache_dir, out_shape, **planes):
 
 def _vectors():
     rng = np.random.default_rng(5)
-    return rng.uniform(-1.0, 1.0, (3, LANES)), rng.uniform(0.5, 1.5, LANES)
+    return rng.uniform(-1.0, 1.0, (3, SAMPLES)), rng.uniform(0.5, 1.5, SAMPLES)
 
 
 def test_a_vector_argument_and_a_vector_result_are_one_definition_and_equal_numpy(
@@ -312,7 +312,7 @@ def test_a_vector_argument_and_a_vector_result_are_one_definition_and_equal_nump
         == 1
     )
     v, rho = _vectors()
-    got = _run_planes(kern, cache_dir, (3, LANES), v=v, rho=rho)
+    got = _run_planes(kern, cache_dir, (3, SAMPLES), v=v, rho=rho)
     np.testing.assert_allclose(got, _drag(v, rho) + _drag(v, 2.0), rtol=1e-13)
 
 
@@ -332,9 +332,9 @@ def test_a_matrix_argument_is_one_definition_and_equals_numpy(cache_dir):
         == 1
     )
     a = np.random.default_rng(6).uniform(
-        -1.0, 1.0, (4, LANES)
+        -1.0, 1.0, (4, SAMPLES)
     )  # a matrix plane is its components in row order
-    got = _run_planes(kern, cache_dir, (LANES,), a=a)
+    got = _run_planes(kern, cache_dir, (SAMPLES,), a=a)
     np.testing.assert_allclose(got, 3.0 * (a[0] + a[3]), rtol=1e-13)
 
 
@@ -352,7 +352,7 @@ def test_a_function_calling_a_function_over_vectors_defines_each_once_and_equals
     )
     assert text.index("hawk_fn_drag_") < text.index("hawk_fn_twice_drag_")
     v, rho = _vectors()
-    got = _run_planes(kern, cache_dir, (3, LANES), v=v, rho=rho)
+    got = _run_planes(kern, cache_dir, (3, SAMPLES), v=v, rho=rho)
     want = _drag(_drag(v, rho), rho) + _drag(_drag(v, 2.0), 2.0)
     np.testing.assert_allclose(got, want, rtol=1e-12)
 
@@ -381,8 +381,8 @@ def test_a_function_whose_body_holds_a_loop_is_one_definition_with_the_loop_and_
     assert (
         "for (std::int32_t" in definition.split("extern")[0]
     )  # the loop is in the function, not unrolled, counted by the 32-bit index of a kernel that states no width
-    x = np.linspace(0.1, 0.9, LANES)
-    got = _run_planes(kern, cache_dir, (LANES,), x=x)
+    x = np.linspace(0.1, 0.9, SAMPLES)
+    got = _run_planes(kern, cache_dir, (SAMPLES,), x=x)
 
     def series(t):
         return sum(t**j for j in range(STEPS))

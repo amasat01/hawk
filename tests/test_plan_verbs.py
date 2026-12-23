@@ -47,8 +47,8 @@ def share(x: Scalar, y: Mutable[Scalar]):
 
 
 @hawk.kernel
-def tally(x: Scalar, lane: hawk.Index, acc: Mutable[Scalar]):
-    hawk.scatter(acc, contract="plain")[lane] += x
+def tally(x: Scalar, sample: hawk.Index, acc: Mutable[Scalar]):
+    hawk.scatter(acc, contract="plain")[sample] += x
 
 
 @hawk.kernel
@@ -349,11 +349,11 @@ def test_a_call_returns_the_cell_of_a_sum_over_samples(loaded):
     assert got.shape == (1,) and got[0] == x.sum()
 
 
-def test_a_call_makes_a_scatter_target_as_long_as_the_lanes(loaded):
+def test_a_call_makes_a_scatter_target_as_long_as_the_samples(loaded):
     x = np.arange(12, dtype=np.float64)
-    lane = (np.arange(12) % 5).astype(np.int32)
-    got = hawk.plan(loaded["tally"], hawk.HostSerial)(x=x, lane=lane)
-    np.testing.assert_array_equal(got, np.bincount(lane, weights=x, minlength=12))
+    sample = (np.arange(12) % 5).astype(np.int32)
+    got = hawk.plan(loaded["tally"], hawk.HostSerial)(x=x, sample=sample)
+    np.testing.assert_array_equal(got, np.bincount(sample, weights=x, minlength=12))
 
 
 @pytest.mark.parametrize(
@@ -671,17 +671,17 @@ def test_emulated_unpack_of_emulated_pack_returns_the_float32_exact_values_in_th
 def _mix_after(plan_dir, words, preload):
     """The mix plane of the one-trip-per-word walker after one launch per word, over a plane preloaded with ``preload``."""
     from test_dispatch_mix_and_guard import K
-    from test_dispatch_mix_and_guard import N as lanes
+    from test_dispatch_mix_and_guard import N as samples
 
     rng = np.random.default_rng(12)
-    classes = rng.integers(0, K, lanes).astype(np.int32)
+    classes = rng.integers(0, K, samples).astype(np.int32)
     mix = np.full(K, preload, dtype=np.uint32)
     word = np.zeros(1, dtype=np.int32)  # the steps word of a kernel of 32-bit index
     bound = hawk.plan(hawk.load(plan_dir, "walker")).bind(
         k=classes,
-        bs=rng.uniform(0.5, 1.0, (K, lanes)),
-        terminated=np.zeros(lanes, dtype=bool),
-        x=np.zeros(lanes),
+        bs=rng.uniform(0.5, 1.0, (K, samples)),
+        terminated=np.zeros(samples, dtype=bool),
+        x=np.zeros(samples),
         finished_count=np.zeros(1, dtype=np.uint32),
         fused_steps=word,
         dispatch0_mix=mix,

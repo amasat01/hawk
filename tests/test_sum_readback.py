@@ -6,7 +6,7 @@
 ``x / hawk.sum(x, over="col")`` needs every sample of a row before any sample of it,
 so the kernel runs in stages like ``x / hawk.sum(x)``: the first accumulates
 into a keyed plane the runtime owns and zeroes for every run, the next reads it
-at its own lane's key.
+at its own sample's key.
 
 * **forward** — matches numpy, f64 and f32; a mean; a vector payload read per
   component; ``auto`` and ``compensated`` within the per-key ``math.fsum`` contract;
@@ -37,22 +37,22 @@ N = R * COL
 
 
 @kernel
-def share(lane: Grid["row", "col":COL], x: Scalar) -> Scalar:
+def share(sample: Grid["row", "col":COL], x: Scalar) -> Scalar:
     return x / hawk.sum(x, over="col")
 
 
 @kernel
-def share_c(lane: Grid["row", "col":COL], x: Scalar) -> Scalar:
+def share_c(sample: Grid["row", "col":COL], x: Scalar) -> Scalar:
     return x / hawk.sum(x, over="col", contract="compensated")
 
 
 @kernel
-def centred(lane: Grid["row", "col":COL], x: Scalar) -> Scalar:
+def centred(sample: Grid["row", "col":COL], x: Scalar) -> Scalar:
     return x - hawk.mean(x, over="col")
 
 
 @kernel
-def pair(lane: Grid["row", "col":COL], x: Scalar) -> Vector[2]:
+def pair(sample: Grid["row", "col":COL], x: Scalar) -> Vector[2]:
     v = m.vec(x, x * x)
     return v / hawk.sum(v, over="col")
 
@@ -205,11 +205,11 @@ def test_two_runs_are_identical(tmp_path, cache_dir):
 
 def test_a_keyed_max_is_refused_by_name_and_an_ordered_sum_reads_back():
     @kernel
-    def ordered(lane: Grid["row", "col":COL], x: Scalar) -> Scalar:
+    def ordered(sample: Grid["row", "col":COL], x: Scalar) -> Scalar:
         return x / hawk.sum(x, over="col", contract="ordered")
     with pytest.raises(HawkError, match="a max over some of the sample axes"):
         @kernel
-        def peak(lane: Grid["row", "col":COL], x: Scalar) -> Scalar:
+        def peak(sample: Grid["row", "col":COL], x: Scalar) -> Scalar:
             return x / hawk.max(x, over="col")
 
 
@@ -217,7 +217,7 @@ def test_a_keyed_max_is_refused_by_name_and_an_ordered_sum_reads_back():
 
 def test_a_segmented_kernel_is_refused_by_name(tmp_path, cache_dir):
     @hawk.kernel(steps=1)
-    def segmented(lane: Grid["row", "col":COL], k: Index, bs: Vector[2], y: Mutable[Scalar]):
+    def segmented(sample: Grid["row", "col":COL], k: Index, bs: Vector[2], y: Mutable[Scalar]):
         y = y + m.dispatch(k, [bs[0], bs[1]], strategy="segmented") / hawk.sum(bs[0], over="col")
     with pytest.raises(HawkError, match="stepping or segmented"):
         _bundle([segmented], tmp_path, "float64", cache_dir)

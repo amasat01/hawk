@@ -70,7 +70,7 @@ def threads(request):
 
 
 def _crowded(rng, cells, n=N):
-    """Keys with many lanes on few cells: half of the lanes hit cell 0."""
+    """Keys with many samples on few cells: half of the samples hit cell 0."""
     return np.where(rng.random(n) < 0.5, 0, rng.integers(0, cells, n)).astype(np.int32)
 
 
@@ -232,19 +232,19 @@ def _net_sum_kernel(contract: str, column):
     """The sum of each net's samples into a column of the plane ``acc[net, p]``: ``column`` is the second index."""
 
     @kernel
-    def net_sum(lane: hawk.Grid["net", "sample":NET_SAMPLES], v: hawk.Scalar, acc: Mutable[hawk.Scalar, "net", "p":4]):  # noqa: F821
-        hawk.scatter(acc, contract=contract)[lane.net, column(lane)] += v
+    def net_sum(grid: hawk.Grid["net", "sample":NET_SAMPLES], v: hawk.Scalar, acc: Mutable[hawk.Scalar, "net", "p":4]):  # noqa: F821
+        hawk.scatter(acc, contract=contract)[grid.net, column(grid)] += v
 
     net_sum.name = f"net_sum_{contract}_{column.__name__}"
     return net_sum
 
 
-def _fixed_column(lane):
+def _fixed_column(sample):
     return 2
 
 
-def _moving_column(lane):
-    return lane.sample % 4
+def _moving_column(sample):
+    return sample.sample % 4
 
 
 NET_KERNELS = [_net_sum_kernel("compensated", _fixed_column), _net_sum_kernel("compensated", _moving_column)]
@@ -295,7 +295,7 @@ def test_the_text_of_a_compensated_net_sum_commits_once_per_warp_run_with_its_co
     assert "hawk_abi::accum_add_compensated_at(aout_acc(" not in text
 
 
-def test_the_text_of_a_compensated_net_sum_whose_column_moves_with_the_sample_commits_per_lane():
+def test_the_text_of_a_compensated_net_sum_whose_column_moves_with_the_sample_commits_per_sample():
     text = emit_source(NET_KERNELS[1], targets=("cuda",), options={"cuda.arch": "sm_80"}).sources["cuda"].text
     assert "hawk_abi::accum_add_compensated_at(aout_acc(" in text
     assert "addCompensatedAt<" not in text

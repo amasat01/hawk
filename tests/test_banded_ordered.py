@@ -20,13 +20,13 @@ TARGETS = [pytest.param("cuda", marks=pytest.mark.gpu)]
 
 
 @hawk.kernel
-def ordered(lane: hawk.Grid["key", "col":64], x: hawk.Scalar) -> hawk.Scalar:
+def ordered(sample: hawk.Grid["key", "col":64], x: hawk.Scalar) -> hawk.Scalar:
     return hawk.sum(x, over="col", contract="ordered")
 
 
 @hawk.kernel
 def leading(
-    lane: hawk.Grid["col":64, "key":8], x: hawk.Scalar, y: hawk.Mutable["key":8]
+    sample: hawk.Grid["col":64, "key":8], x: hawk.Scalar, y: hawk.Mutable["key":8]
 ):
     y = hawk.sum(x, over="col", contract="ordered")
 
@@ -42,13 +42,13 @@ def scattered(key: hawk.Index, x: hawk.Scalar, acc: hawk.Mutable[hawk.Scalar]):
 
 
 @hawk.kernel
-def colsum(lane: hawk.Grid["key", "col":64], x: hawk.Scalar, y: hawk.Mutable["key"]):
+def colsum(sample: hawk.Grid["key", "col":64], x: hawk.Scalar, y: hawk.Mutable["key"]):
     y = hawk.sum(x, over="col")
 
 
 @hawk.kernel
 def colsum_compensated(
-    lane: hawk.Grid["key", "col":64], x: hawk.Scalar, y: hawk.Mutable["key"]
+    sample: hawk.Grid["key", "col":64], x: hawk.Scalar, y: hawk.Mutable["key"]
 ):
     y = hawk.sum(x, over="col", contract="compensated")
 
@@ -107,14 +107,14 @@ def test_an_ordered_sum_over_a_leading_axis_builds_emulated_on_the_ordered_stage
 
 @hawk.kernel
 def colsum_plane(
-    lane: hawk.Grid["key", "col":64], x: hawk.Scalar, y: hawk.Mutable["key"]
+    sample: hawk.Grid["key", "col":64], x: hawk.Scalar, y: hawk.Mutable["key"]
 ):
     y = hawk.sum(x, over="col", contract="ordered")
 
 
 @hawk.kernel
 def colsum_squares(
-    lane: hawk.Grid["key", "col":64], x: hawk.Scalar, y: hawk.Mutable["key"]
+    sample: hawk.Grid["key", "col":64], x: hawk.Scalar, y: hawk.Mutable["key"]
 ):
     y = hawk.sum(x * x, over="col", contract="ordered")
 
@@ -173,7 +173,7 @@ def _uniform(n):
 
 def _total(contract, n):
     @hawk.kernel
-    def total(lane: hawk.Grid["key", "sample":n], x: hawk.Scalar) -> hawk.Scalar:
+    def total(grid: hawk.Grid["key", "sample":n], x: hawk.Scalar) -> hawk.Scalar:
         return hawk.sum(x, over="sample", contract=contract)
 
     return total
@@ -267,8 +267,8 @@ def test_a_banded_column_sum_is_the_same_cell_every_run_and_within_half_an_ulp_o
 def test_a_banded_warp_sum_is_the_same_cells_every_run_and_close_to_the_exact_dot_product(
     cache_dir, tmp_path
 ):
-    """A wide dot product in the warp form sums its lanes' slices with ``warp_sum``: the accumulators fan in through
-    the device library's lane exchange and every lane ends with the same bits, run after run."""
+    """A wide dot product in the warp form sums its samples' slices with ``warp_sum``: the accumulators fan in through
+    the device library's sample exchange and every sample ends with the same bits, run after run."""
     import numpy as np
     from fractions import Fraction
 
@@ -305,17 +305,17 @@ def test_a_banded_warp_sum_is_the_same_cells_every_run_and_close_to_the_exact_do
     got = hawk.emulated_unpack(held)
     worst = 0.0
     for r in range(W.ROWS):
-        for lane in range(0, n, 9):
+        for sample in range(0, n, 9):
             want = sum(
-                Fraction(float(x[i, lane])) * Fraction(float(w[r, i]))
+                Fraction(float(x[i, sample])) * Fraction(float(w[r, i]))
                 for i in range(W.W)
             )
             err = float(
-                abs(Fraction(float(got[r, lane])) - want)
+                abs(Fraction(float(got[r, sample])) - want)
                 / Fraction(float(np.spacing(float(want))))
             )
             if err > worst:
-                worst, where = err, (r, lane, float(got[r, lane]), float(want))
+                worst, where = err, (r, sample, float(got[r, sample]), float(want))
     print("warp_sum worst ULP53", round(worst, 4))
     assert worst <= 3.0, (worst, where)
 
@@ -361,7 +361,7 @@ def test_a_banded_scatter_is_the_same_cells_every_run_and_within_half_an_ulp_per
 def test_a_banded_default_column_sum_builds_the_block_stages_and_not_the_scatter_log(
     kernel, tmp_path
 ):
-    """A sum over lane axes is a block sum in a banded build, whatever its contract; a keyed scatter keeps the log."""
+    """A sum over sample axes is a block sum in a banded build, whatever its contract; a keyed scatter keeps the log."""
     steps = lambda k: {
         st["team"]["grid"]
         for st in as_target(  # noqa: E731

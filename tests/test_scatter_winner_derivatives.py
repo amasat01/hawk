@@ -3,10 +3,10 @@
 
 """``jvp`` and ``vjp`` of ``hawk.scatter(y, contract="ordered")[k].min(v)`` and ``.max(v)``.
 
-The element of ``y`` is the value of its winning lane, so its tangent is that lane's tangent, and the adjoint of a lane's value
-is the element's adjoint when the lane won, zero otherwise. Both derivatives read the winners of the primal run: the caller binds
+The element of ``y`` is the value of its winning sample, so its tangent is that sample's tangent, and the adjoint of a sample's value
+is the element's adjoint when the sample won, zero otherwise. Both derivatives read the winners of the primal run: the caller binds
 ``plan.winner("y")`` of that run under the winner plane's name (``y_winner``). The oracles are the closed forms written with a
-NumPy first-lane scan, a central finite difference on inputs without ties, and the transpose identity between the two modes.
+NumPy first-sample scan, a central finite difference on inputs without ties, and the transpose identity between the two modes.
 """
 
 from __future__ import annotations
@@ -73,7 +73,7 @@ def _tied(seed):
 
 
 def _tangent_by_scan(winner, dx, incoming):
-    """The tangent of each element: its winning lane's, else the incoming one (the first-lane scan is in ``winner``)."""
+    """The tangent of each element: its winning sample's, else the incoming one (the first-sample scan is in ``winner``)."""
     won = winner != hawk.no_winner(winner.dtype)
     return np.where(won, dx[np.where(won, winner, 0)], incoming)
 
@@ -111,8 +111,8 @@ def _reverse(built, structure, key, x, winners, bar_lo, bar_hi):
 
 
 @STRUCTURES
-def test_the_tangent_of_an_element_is_the_tangent_of_its_winning_lane(built, structure):
-    # oracle: the tangent of the lane the first-lane scan names as the winner; an element no lane wrote keeps its incoming tangent
+def test_the_tangent_of_an_element_is_the_tangent_of_its_winning_sample(built, structure):
+    # oracle: the tangent of the sample the first-sample scan names as the winner; an element no sample wrote keeps its incoming tangent
     key, x = _tied(1)
     dx = np.random.default_rng(2).normal(size=N)
     *_, win_lo, win_hi = _primal(built, structure, key, x, np.inf, -np.inf)
@@ -143,16 +143,16 @@ def test_the_tangent_equals_a_finite_difference_on_inputs_without_ties(
 
 
 @STRUCTURES
-def test_the_adjoint_of_a_lane_is_its_elements_adjoint_when_it_won_else_zero(
+def test_the_adjoint_of_a_sample_is_its_elements_adjoint_when_it_won_else_zero(
     built, structure
 ):
-    # oracle: the closed form, written with the winners of a first-lane scan, on heavy ties
+    # oracle: the closed form, written with the winners of a first-sample scan, on heavy ties
     key, x = _tied(4)
     bar_lo, bar_hi = np.random.default_rng(5).normal(size=(2, CELLS))
     *_, win_lo, win_hi = _primal(built, structure, key, x, np.inf, -np.inf)
-    lanes = np.arange(N)
-    want = np.where(win_lo[key] == lanes, bar_lo[key], 0.0) + np.where(
-        win_hi[key] == lanes, bar_hi[key], 0.0
+    samples = np.arange(N)
+    want = np.where(win_lo[key] == samples, bar_lo[key], 0.0) + np.where(
+        win_hi[key] == samples, bar_hi[key], 0.0
     )
     got = _reverse(built, structure, key, x, (win_lo, win_hi), bar_lo, bar_hi)
     assert got.tolist() == want.tolist()
@@ -176,10 +176,10 @@ def test_the_reverse_is_the_transpose_of_the_forward_on_heavy_ties(built, struct
 
 
 @STRUCTURES
-def test_a_plane_whose_start_value_wins_keeps_its_incoming_tangent_and_gives_no_lane_an_adjoint(
+def test_a_plane_whose_start_value_wins_keeps_its_incoming_tangent_and_gives_no_sample_an_adjoint(
     built, structure
 ):
-    # the minimum starts below every lane and the maximum above: no lane equals the finished element, so no lane won
+    # the minimum starts below every sample and the maximum above: no sample equals the finished element, so no sample won
     key, x = _tied(8)
     dx = np.random.default_rng(9).normal(size=N)
     lo, hi, win_lo, win_hi = _primal(built, structure, key, x, -100.0, 100.0)
@@ -266,8 +266,8 @@ def test_the_device_derivatives_equal_the_closed_forms(tmp_path, cache_dir):
         bar_hi=cp.asarray(bar_hi),
         bar_x=bar_x,
     )
-    lanes = np.arange(N)
-    want = np.where(win_lo[key] == lanes, bar_lo[key], 0.0) + np.where(
-        win_hi[key] == lanes, bar_hi[key], 0.0
+    samples = np.arange(N)
+    want = np.where(win_lo[key] == samples, bar_lo[key], 0.0) + np.where(
+        win_hi[key] == samples, bar_hi[key], 0.0
     )
     assert bar_x.get().tolist() == want.tolist()

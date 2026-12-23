@@ -8,7 +8,7 @@ A ``banded`` build that reached an op with no certified banded row would
 report a precision the artifact does not carry, which is the one failure a
 banded consumer cannot detect from the answer, so those ops are refused by
 name. A ``max`` over samples is NOT refused: it reverses through its winning
-lane (the lowest lane at a tie), and its row here pins that it does.
+sample (the lowest sample at a tie), and its row here pins that it does.
 """
 
 from __future__ import annotations
@@ -46,7 +46,7 @@ def plain(x: hawk.Scalar, y: hawk.Mutable[hawk.Scalar]):
 # --------------------------------------------------------------------------- #
 
 def test_the_reverse_of_a_max_reduction_derives_through_its_winner():
-    """The adjoint of a ``max`` over samples goes to the winning lane alone, so
+    """The adjoint of a ``max`` over samples goes to the winning sample alone, so
     the reverse kernel exists and writes the adjoint of the table it read (the
     values are pinned against NumPy in test_reduce_index.py)."""
     reverse = hawk.Kernel("row_max_reverse", vjp(row_max))
@@ -75,15 +75,15 @@ def test_a_retired_declaration_refuses_naming_its_replacement(name, needle):
 def test_a_retired_add_refuses_naming_its_replacement():
     with pytest.raises(HawkError, match=r"'out'.*hawk.scatter\(out\)\[key\] \+= v"):
         @hawk.kernel
-        def bad(x: hawk.Scalar, lane: hawk.Index, out: hawk.Mutable[hawk.Scalar]):
-            out.add(x, at=lane)
+        def bad(x: hawk.Scalar, sample: hawk.Index, out: hawk.Mutable[hawk.Scalar]):
+            out.add(x, at=sample)
 
 
 def test_a_retired_write_refuses_naming_its_replacement():
     with pytest.raises(HawkError, match=r"'out'.*hawk.scatter\(out\)\[key\] = v"):
         @hawk.kernel
-        def bad(x: hawk.Scalar, lane: hawk.Index, out: hawk.WideOut[hawk.Scalar]):
-            out.write(x, at=lane)
+        def bad(x: hawk.Scalar, sample: hawk.Index, out: hawk.WideOut[hawk.Scalar]):
+            out.write(x, at=sample)
 
 
 def test_a_retired_contribute_refuses_naming_its_replacement():
@@ -99,8 +99,8 @@ def test_a_retired_contribute_refuses_naming_its_replacement():
 
 
 @hawk.kernel
-def scattered(x: hawk.Scalar, lane: hawk.Index, acc: hawk.Mutable[hawk.Scalar]):
-    hawk.scatter(acc, contract="plain")[lane] += x * x
+def scattered(x: hawk.Scalar, sample: hawk.Index, acc: hawk.Mutable[hawk.Scalar]):
+    hawk.scatter(acc, contract="plain")[sample] += x * x
 
 
 def test_the_emulated_sink_contract_is_a_named_slot_that_is_not_built():

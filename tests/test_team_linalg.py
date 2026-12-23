@@ -1,11 +1,11 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-"""Team-form linear algebra: one matrix per lane worked by a team of threads.
+"""Team-form linear algebra: one matrix per sample worked by a team of threads.
 
-A matrix above ``MAX_DIM`` (32) is lowered as stages (:mod:`raptor.wings.base.team`): the per-lane stage
+A matrix above ``MAX_DIM`` (32) is lowered as stages (:mod:`raptor.wings.base.team`): the per-sample stage
 stores the operand into scratch, a team stage factors it in place and runs the solves, and the
-per-lane stage after it reads the results. These rows run every factorisation and its readers
+per-sample stage after it reads the results. These rows run every factorisation and its readers
 on the host (the team of one) and on the device, against numpy and LAPACK, at sizes below and above
 the one-thread cap (``linalg_form="team"`` reaches the small ones), and check that the
 one-thread and the team form agree to a few ULP, that the team size never changes a bit, and that
@@ -34,9 +34,9 @@ from hawk._place import as_target
 
 CTX = _ir.new_context()  # the context of the shared kernel builders
 
-LANES = 5
+SAMPLES = 5
 K = 2                                    # right-hand side columns of the kernels
-BAD = 2                                  # the lane given a failing input
+BAD = 2                                  # the sample given a failing input
 EPS = np.finfo(np.float64).eps
 FORCED = (4, 16, 32)                     # under settings=BuildSettings(linalg_form="team")
 AUTO = (33, 64, 71, 128)                 # above the one-thread cap: a team, whatever the build asks
@@ -45,38 +45,38 @@ DEVICE = pytest.mark.gpu
 
 
 def _plane(a):
-    """``(LANES, ...)`` as the sample-minor plane a kernel binds, flat when one wide."""
-    p = np.ascontiguousarray(a.reshape(LANES, -1).T)
+    """``(SAMPLES, ...)`` as the sample-minor plane a kernel binds, flat when one wide."""
+    p = np.ascontiguousarray(a.reshape(SAMPLES, -1).T)
     return p[0] if p.shape[0] == 1 else p
 
 
-def _general(rng, n, lane):
+def _general(rng, n, sample):
     a = rng.standard_normal((n, n)) / np.sqrt(n) + 0.5 * np.eye(n)
-    if lane == BAD:
+    if sample == BAD:
         a[:, min(1, n - 1)] = 0.0                      # an exactly zero column: singular
     return a
 
 
-def _spd(rng, n, lane):
+def _spd(rng, n, sample):
     g = rng.standard_normal((n, n)) / np.sqrt(n)
     a = g @ g.T + np.eye(n)
-    if lane == BAD:
+    if sample == BAD:
         a[n // 2, n // 2] = -1.0                       # the leading minor n // 2 + 1 fails
     return a
 
 
-def _lower(rng, n, lane):
+def _lower(rng, n, sample):
     a = np.tril(rng.standard_normal((n, n)), -1) / np.sqrt(n) + np.diag(1.0 + rng.random(n))
     a += 0.5 * np.triu(rng.standard_normal((n, n)), 1)  # ignored above the diagonal
-    if lane == BAD:
+    if sample == BAD:
         a[0, 0] = 0.0
     return a
 
 
-def _symmetric(rng, n, lane):
+def _symmetric(rng, n, sample):
     g = rng.standard_normal((n, n))
     s = (g + g.T) / 2
-    if lane == BAD:                                    # a repeated eigenvalue
+    if sample == BAD:                                    # a repeated eigenvalue
         q, _ = np.linalg.qr(rng.standard_normal((n, n)))
         s = (q * np.r_[np.ones(n // 2), np.linspace(2, 3, n - n // 2)]) @ q.T
     return s
@@ -84,8 +84,8 @@ def _symmetric(rng, n, lane):
 
 def _data(n, make_matrix):
     rng = np.random.default_rng(1000 + n)
-    mats = np.stack([make_matrix(rng, n, lane) for lane in range(LANES)])
-    return mats, rng.standard_normal((LANES, n)), rng.standard_normal((LANES, n, K))
+    mats = np.stack([make_matrix(rng, n, sample) for sample in range(SAMPLES)])
+    return mats, rng.standard_normal((SAMPLES, n)), rng.standard_normal((SAMPLES, n, K))
 
 
 def _build(kernel, tmp, target, form):
@@ -105,14 +105,14 @@ def _build_all(kernels, tmp, target):
 
 
 def _run(bundle, kernel, mats, vecs, rhs, outs, target):
-    """The outputs ``{name: (LANES, width)}`` of one run of ``kernel`` over the data."""
+    """The outputs ``{name: (SAMPLES, width)}`` of one run of ``kernel`` over the data."""
     planes = {"A": _plane(mats), "b": _plane(vecs), "B": _plane(rhs)}
     planes = {k: v for k, v in planes.items() if any(name == k for _, name in kernel.arg_spec)}
-    sink = {name: np.zeros(LANES if width == 1 else (width, LANES),
+    sink = {name: np.zeros(SAMPLES if width == 1 else (width, SAMPLES),
                            dtype=np.int32 if name == "info" else np.float64)
             for name, width in outs.items()}
     sink = _launch(bundle, kernel, planes, sink, target)
-    return {name: plane.reshape(outs[name], LANES).T for name, plane in sink.items()}
+    return {name: plane.reshape(outs[name], SAMPLES).T for name, plane in sink.items()}
 
 
 def _back(a, x, b, n):
@@ -146,18 +146,18 @@ def test_lu_solve_det_and_info_match_numpy_and_lapack(cache, n, form, target):
     mats, vecs, rhs = _data(n, _general)
     out = _run(bundle, kernel, mats, vecs, rhs,
                {"x": n, "X": n * K, "det": 1, "info": 1}, target)
-    for lane in range(LANES):
-        a = mats[lane]
-        if lane == BAD:
+    for sample in range(SAMPLES):
+        a = mats[sample]
+        if sample == BAD:
             _, _, info = lapack.dgetrf(a)
-            assert out["info"][lane, 0] == info > 0
-            assert not np.any(out["x"][lane]) and not np.any(out["X"][lane]) and out["det"][lane, 0] == 0
+            assert out["info"][sample, 0] == info > 0
+            assert not np.any(out["x"][sample]) and not np.any(out["X"][sample]) and out["det"][sample, 0] == 0
             continue
-        assert out["info"][lane, 0] == 0
-        assert _back(a, out["x"][lane], vecs[lane], n) < 50
-        assert _back(a, out["X"][lane].reshape(n, K), rhs[lane], n) < 50
+        assert out["info"][sample, 0] == 0
+        assert _back(a, out["x"][sample], vecs[sample], n) < 50
+        assert _back(a, out["X"][sample].reshape(n, K), rhs[sample], n) < 50
         sign, logdet = np.linalg.slogdet(a)
-        assert out["det"][lane, 0] == pytest.approx(sign * np.exp(logdet), rel=1e-9 * n)
+        assert out["det"][sample, 0] == pytest.approx(sign * np.exp(logdet), rel=1e-9 * n)
 
 
 @pytest.mark.parametrize("n,form,target", _marked(CASES))
@@ -166,19 +166,19 @@ def test_cholesky_solve_factor_and_info_match_numpy_and_lapack(cache, n, form, t
     bundle = _build(kernel, cache / f"chol_{n}_{form}_{target}", target, form)
     mats, vecs, rhs = _data(n, _spd)
     out = _run(bundle, kernel, mats, vecs, rhs, {"x": n, "X": n * K, "L": n * n, "info": 1}, target)
-    for lane in range(LANES):
-        a = mats[lane]
-        if lane == BAD:
-            assert out["info"][lane, 0] == n // 2 + 1
-            assert not np.any(out["x"][lane]) and not np.any(out["X"][lane])
-            assert not np.any(np.tril(out["L"][lane].reshape(n, n), -1)[:, n // 2:])
+    for sample in range(SAMPLES):
+        a = mats[sample]
+        if sample == BAD:
+            assert out["info"][sample, 0] == n // 2 + 1
+            assert not np.any(out["x"][sample]) and not np.any(out["X"][sample])
+            assert not np.any(np.tril(out["L"][sample].reshape(n, n), -1)[:, n // 2:])
             continue
-        assert out["info"][lane, 0] == 0
-        low = out["L"][lane].reshape(n, n)
+        assert out["info"][sample, 0] == 0
+        low = out["L"][sample].reshape(n, n)
         assert np.abs(low - np.linalg.cholesky(a)).max() < 50 * n * EPS * np.abs(a).max()
         assert not np.any(np.triu(low, 1))
-        assert _back(a, out["x"][lane], vecs[lane], n) < 50
-        assert _back(a, out["X"][lane].reshape(n, K), rhs[lane], n) < 50
+        assert _back(a, out["x"][sample], vecs[sample], n) < 50
+        assert _back(a, out["X"][sample].reshape(n, K), rhs[sample], n) < 50
 
 
 @pytest.mark.parametrize("n,form,target", _marked(CASES))
@@ -187,14 +187,14 @@ def test_chol_from_solves_against_the_lower_factor_and_reports_the_bad_diagonal(
     bundle = _build(kernel, cache / f"cfrom_{n}_{form}_{target}", target, form)
     mats, vecs, rhs = _data(n, _lower)
     out = _run(bundle, kernel, mats, vecs, rhs, {"x": n, "X": n * K, "L": n * n, "info": 1}, target)
-    for lane in range(LANES):
-        low = np.tril(mats[lane])
-        if lane == BAD:
-            assert out["info"][lane, 0] == 1 and not np.any(out["x"][lane])
+    for sample in range(SAMPLES):
+        low = np.tril(mats[sample])
+        if sample == BAD:
+            assert out["info"][sample, 0] == 1 and not np.any(out["x"][sample])
             continue
-        assert out["info"][lane, 0] == 0
-        np.testing.assert_array_equal(out["L"][lane].reshape(n, n), low)
-        assert _back(low @ low.T, out["x"][lane], vecs[lane], n) < 50
+        assert out["info"][sample, 0] == 0
+        np.testing.assert_array_equal(out["L"][sample].reshape(n, n), low)
+        assert _back(low @ low.T, out["x"][sample], vecs[sample], n) < 50
 
 
 @pytest.mark.parametrize("n,form,target", _marked([c for c in CASES if c[0] <= 71 and c[2] == "host"
@@ -204,16 +204,16 @@ def test_eigh_values_vectors_and_info_match_numpy(cache, n, form, target):
     bundle = _build(kernel, cache / f"eigh_{n}_{form}_{target}", target, form)
     mats, vecs, rhs = _data(n, _symmetric)
     out = _run(bundle, kernel, mats, vecs, rhs, {"w": n, "V": n * n, "info": 1}, target)
-    for lane in range(LANES):
-        s = (mats[lane] + mats[lane].T) / 2
-        w, v = out["w"][lane], out["V"][lane].reshape(n, n)
-        assert out["info"][lane, 0] & 1 == 0
+    for sample in range(SAMPLES):
+        s = (mats[sample] + mats[sample].T) / 2
+        w, v = out["w"][sample], out["V"][sample].reshape(n, n)
+        assert out["info"][sample, 0] & 1 == 0
         tol = 100 * n * EPS * np.abs(s).max() * n
         np.testing.assert_allclose(w, np.linalg.eigvalsh(s), rtol=0, atol=tol)
         np.testing.assert_allclose(s @ v, v * w, rtol=0, atol=tol)
         np.testing.assert_allclose(v.T @ v, np.eye(n), rtol=0, atol=100 * n * EPS)
-        if lane == BAD:
-            assert out["info"][lane, 0] & 2, "a repeated eigenvalue is reported (info bit 2)"
+        if sample == BAD:
+            assert out["info"][sample, 0] & 2, "a repeated eigenvalue is reported (info bit 2)"
 
 
 @pytest.mark.parametrize("target", [pytest.param("host", id="host"), pytest.param("cuda", marks=DEVICE, id="cuda")])
@@ -228,37 +228,37 @@ def test_a_matrix_of_512_runs_in_scratch_a_lane_could_not_hold(cache, target):
     bundle = _build(kernel, cache / f"chol_big_{target}", target, "auto")
     mats, vecs, rhs = _data(n, _spd)
     out = _run(bundle, kernel, mats, vecs, rhs, {"x": n, "info": 1}, target)
-    for lane in (0, 1, 3, 4):
-        assert out["info"][lane, 0] == 0
-        assert _back(mats[lane], out["x"][lane], vecs[lane], n) < 50
+    for sample in (0, 1, 3, 4):
+        assert out["info"][sample, 0] == 0
+        assert _back(mats[sample], out["x"][sample], vecs[sample], n) < 50
 
 
-def _per_lane_factor(cache, target, n=128):
-    """The Cholesky kernel at ``n``: its solution and its ``n x n`` factor, a per-lane matrix output."""
+def _per_sample_factor(cache, target, n=128):
+    """The Cholesky kernel at ``n``: its solution and its ``n x n`` factor, a per-sample matrix output."""
     kernel = chol_kernel(CTX, n)
     bundle = _build(kernel, cache / f"chol_out_{n}_{target}", target, "auto")
     mats, vecs, rhs = _data(n, _spd)
     return mats, _run(bundle, kernel, mats, vecs, rhs, {"x": n, "X": n * K, "L": n * n, "info": 1}, target)
 
 
-def test_a_per_lane_matrix_output_of_128_compiles_on_the_host_in_seconds(cache):
+def test_a_per_sample_matrix_output_of_128_compiles_on_the_host_in_seconds(cache):
     """The factor read back from the team stage is copied into its output plane by a loop: held as a
     value the host compiler would unroll its 16384 elements one by one (minutes)."""
     import time
 
     start = time.perf_counter()
-    mats, out = _per_lane_factor(cache, "host")
+    mats, out = _per_sample_factor(cache, "host")
     assert time.perf_counter() - start < 60
-    for lane in (0, 1, 3, 4):
-        assert out["info"][lane, 0] == 0
-        np.testing.assert_allclose(out["L"][lane].reshape(128, 128), np.linalg.cholesky(mats[lane]),
+    for sample in (0, 1, 3, 4):
+        assert out["info"][sample, 0] == 0
+        np.testing.assert_allclose(out["L"][sample].reshape(128, 128), np.linalg.cholesky(mats[sample]),
                                    rtol=1e-10, atol=1e-12)
 
 
 @DEVICE
-def test_a_per_lane_matrix_output_of_128_matches_the_device(cache):
-    mats, host = _per_lane_factor(cache, "host")
-    _, device = _per_lane_factor(cache, "cuda")
+def test_a_per_sample_matrix_output_of_128_matches_the_device(cache):
+    mats, host = _per_sample_factor(cache, "host")
+    _, device = _per_sample_factor(cache, "cuda")
     assert (host["info"] == device["info"]).all()
     for name in ("L", "x"):
         np.testing.assert_allclose(host[name][[0, 1, 3, 4]], device[name][[0, 1, 3, 4]], rtol=1e-10, atol=1e-12)
@@ -275,19 +275,19 @@ def test_lstsq_by_qr_matches_numpy_and_reports_a_zero_column(cache, n, form, tar
     kernel = lstsq_kernel(CTX, m, n)
     bundle = _build(kernel, cache / f"lsq_{n}_{target}", target, form)
     rng = np.random.default_rng(500 + n)
-    j = rng.standard_normal((LANES, m, n))
-    r = rng.standard_normal((LANES, m))
+    j = rng.standard_normal((SAMPLES, m, n))
+    r = rng.standard_normal((SAMPLES, m))
     j[BAD, :, 1] = 0.0                                  # a zero column: R has an exactly zero diagonal
     sink = _launch(bundle, kernel, {"J": _plane(j), "r": _plane(r)},
-                   {"x": np.zeros((n, LANES)), "info": np.zeros(LANES, dtype=np.int32)}, target)
-    for lane in range(LANES):
-        if lane == BAD:
-            assert sink["info"][lane] == 2 and not np.any(sink["x"][:, lane])
+                   {"x": np.zeros((n, SAMPLES)), "info": np.zeros(SAMPLES, dtype=np.int32)}, target)
+    for sample in range(SAMPLES):
+        if sample == BAD:
+            assert sink["info"][sample] == 2 and not np.any(sink["x"][:, sample])
             continue
-        want = np.linalg.lstsq(j[lane], r[lane], rcond=None)[0]
-        assert sink["info"][lane] == 0
-        cond = np.linalg.cond(j[lane])
-        assert np.abs(sink["x"][:, lane] - want).max() <= 50 * n * EPS * cond * np.abs(want).max()
+        want = np.linalg.lstsq(j[sample], r[sample], rcond=None)[0]
+        assert sink["info"][sample] == 0
+        cond = np.linalg.cond(j[sample])
+        assert np.abs(sink["x"][:, sample] - want).max() <= 50 * n * EPS * cond * np.abs(want).max()
 
 
 def _launch(bundle, kernel, planes, sink, target):
@@ -316,33 +316,33 @@ def test_lstsq_by_qr_derivatives_match_finite_differences(cache, n, form, target
     push = Kernel(f"lsq_jvp_{n}", jvp(primal, wrt=("J", "r")))
     bundle = _build_all([primal, pull, push], cache / f"lsq_d_{n}_{target}", target)
     rng = np.random.default_rng(700 + n)
-    j, r = rng.standard_normal((LANES, m, n)), rng.standard_normal((LANES, m))
-    dj, dr = rng.standard_normal((LANES, m, n)), rng.standard_normal((LANES, m))
-    bar = rng.standard_normal((LANES, n))
+    j, r = rng.standard_normal((SAMPLES, m, n)), rng.standard_normal((SAMPLES, m))
+    dj, dr = rng.standard_normal((SAMPLES, m, n)), rng.standard_normal((SAMPLES, m))
+    bar = rng.standard_normal((SAMPLES, n))
     zeros = lambda *shape: np.zeros(shape)             # noqa: E731
 
     def solve(jj, rr):
-        return np.stack([np.linalg.lstsq(jj[i], rr[i], rcond=None)[0] for i in range(LANES)])
+        return np.stack([np.linalg.lstsq(jj[i], rr[i], rcond=None)[0] for i in range(SAMPLES)])
 
     got = _launch(bundle, pull, {"J": _plane(j), "r": _plane(r), "bar_x": _plane(bar)},
-                  {"bar_J": zeros(m * n, LANES), "bar_r": zeros(m, LANES)}, target)
-    bar_j = got["bar_J"].T.reshape(LANES, m, n)
+                  {"bar_J": zeros(m * n, SAMPLES), "bar_r": zeros(m, SAMPLES)}, target)
+    bar_j = got["bar_J"].T.reshape(SAMPLES, m, n)
     bar_r = got["bar_r"].T
     out = _launch(bundle, push, {"J": _plane(j), "r": _plane(r), "dot_J": _plane(dj), "dot_r": _plane(dr)},
-                  {"dot_x": zeros(n, LANES)}, target)["dot_x"].T
+                  {"dot_x": zeros(n, SAMPLES)}, target)["dot_x"].T
     h = 1e-6
     want_dot = (solve(j + h * dj, r + h * dr) - solve(j - h * dj, r - h * dr)) / (2 * h)
     assert np.abs(out - want_dot).max() <= 1e-5 * np.abs(want_dot).max()
-    for lane, row, col in ((0, 0, 0), (1, m - 1, n - 1), (3, m // 2, 1), (4, 2, n // 2)):
-        e = np.zeros((LANES, m, n))
-        e[lane, row, col] = h
-        fd = np.sum(bar * (solve(j + e, r) - solve(j - e, r)), axis=1)[lane] / (2 * h)
-        assert abs(bar_j[lane, row, col] - fd) <= 1e-5 * max(1.0, abs(fd))
-    for lane, row in ((0, 0), (2, m - 1), (4, m // 2)):
-        e = np.zeros((LANES, m))
-        e[lane, row] = h
-        fd = np.sum(bar * (solve(j, r + e) - solve(j, r - e)), axis=1)[lane] / (2 * h)
-        assert abs(bar_r[lane, row] - fd) <= 1e-5 * max(1.0, abs(fd))
+    for sample, row, col in ((0, 0, 0), (1, m - 1, n - 1), (3, m // 2, 1), (4, 2, n // 2)):
+        e = np.zeros((SAMPLES, m, n))
+        e[sample, row, col] = h
+        fd = np.sum(bar * (solve(j + e, r) - solve(j - e, r)), axis=1)[sample] / (2 * h)
+        assert abs(bar_j[sample, row, col] - fd) <= 1e-5 * max(1.0, abs(fd))
+    for sample, row in ((0, 0), (2, m - 1), (4, m // 2)):
+        e = np.zeros((SAMPLES, m))
+        e[sample, row] = h
+        fd = np.sum(bar * (solve(j, r + e) - solve(j, r - e)), axis=1)[sample] / (2 * h)
+        assert abs(bar_r[sample, row] - fd) <= 1e-5 * max(1.0, abs(fd))
 
 
 def _exact_lstsq_tangent(j, r, dj, dr):
@@ -391,9 +391,9 @@ def test_lstsq_by_qr_derivative_keeps_the_conditioning_of_the_matrix(cache):
     primal = _lstsq_x(m, n)
     push = Kernel("lsq_ill_jvp", jvp(primal, wrt=("J", "r")))
     bundle = _build_all([primal, push], cache / "lsq_ill", "host")
-    rep = lambda a: _plane(np.repeat(a[None], LANES, axis=0))               # noqa: E731
+    rep = lambda a: _plane(np.repeat(a[None], SAMPLES, axis=0))               # noqa: E731
     got = _launch(bundle, push, {"J": rep(j), "r": rep(r), "dot_J": rep(dj), "dot_r": rep(dr)},
-                  {"dot_x": np.zeros((n, LANES))}, "host")["dot_x"][:, 0]
+                  {"dot_x": np.zeros((n, SAMPLES))}, "host")["dot_x"][:, 0]
     scale = np.abs(want).max()
     x = np.linalg.lstsq(j, r, rcond=None)[0]
     squared = np.linalg.solve(j.T @ j, dj.T @ (r - j @ x) - j.T @ (dj @ x) + j.T @ dr)
@@ -464,17 +464,17 @@ def test_a_team_matrix_in_a_loop_body_is_refused_by_name(cache):
 @pytest.mark.parametrize("also_outside", [False, True], ids=["arm_only", "arm_and_outside"])
 def test_a_cholesky_solve_in_an_arm_of_a_dispatch_matches_numpy_whether_or_not_the_body_reads_it_outside(
         cache, also_outside):
-    """Lanes with ``k == 0`` read the solve of their own system and the others read ``b * b``.
+    """Samples with ``k == 0`` read the solve of their own system and the others read ``b * b``.
 
-    With ``also_outside`` the body commits the same solve to a second plane, so every lane runs it.
-    Oracle: ``np.linalg.solve`` on a symmetric positive definite matrix per lane; the solve's bound is
+    With ``also_outside`` the body commits the same solve to a second plane, so every sample runs it.
+    Oracle: ``np.linalg.solve`` on a symmetric positive definite matrix per sample; the solve's bound is
     the forward bound ``50 n eps cond(A) max|x|`` the lstsq test of this file uses, the product arm's
     is half an ulp per entry.
     """
     import hawk.math as hm
     from hawk import Int32, Matrix, Mutable, Vector
 
-    n, lanes = 40, 8
+    n, samples = 40, 8
 
     if also_outside:
         @hawk.kernel
@@ -489,39 +489,39 @@ def test_a_cholesky_solve_in_an_arm_of_a_dispatch_matches_numpy_whether_or_not_t
             return hm.dispatch(k, [hm.cho_solve(factor, b), b * b])
 
     rng = np.random.default_rng(40)
-    root = rng.standard_normal((lanes, n, n)) / np.sqrt(n)
+    root = rng.standard_normal((samples, n, n)) / np.sqrt(n)
     a = root @ root.transpose(0, 2, 1) + np.eye(n)          # SPD: A = R R^T + I
-    b = rng.standard_normal((lanes, n))
-    k = (np.arange(lanes) % 2).astype(np.int32)             # both arms, interleaved across lanes
+    b = rng.standard_normal((samples, n))
+    k = (np.arange(samples) % 2).astype(np.int32)             # both arms, interleaved across samples
     bundle = _build(armed, cache / f"arm_chol_{also_outside}", "host", "auto")
-    planes = {"A": np.ascontiguousarray(a.reshape(lanes, -1).T), "b": np.ascontiguousarray(b.T), "k": k}
-    outs = {name: np.zeros((n, lanes)) for name in (("x", "y") if also_outside else ("out",))}
+    planes = {"A": np.ascontiguousarray(a.reshape(samples, -1).T), "b": np.ascontiguousarray(b.T), "k": k}
+    outs = {name: np.zeros((n, samples)) for name in (("x", "y") if also_outside else ("out",))}
     hawk.run(hawk.load(bundle.directory, armed.name, sidecar_of(bundle, armed.name)), **planes, **outs)
 
     got = outs["x"] if also_outside else outs["out"]
-    for lane in range(lanes):
-        solved = np.linalg.solve(a[lane], b[lane])
+    for sample in range(samples):
+        solved = np.linalg.solve(a[sample], b[sample])
         if also_outside:
-            assert_within(outs["y"][:, lane], solved, 50 * n * EPS * np.linalg.cond(a[lane]) * np.abs(solved).max())
-        if k[lane] == 0:
-            want, bound = solved, 50 * n * EPS * np.linalg.cond(a[lane]) * np.abs(solved).max()
+            assert_within(outs["y"][:, sample], solved, 50 * n * EPS * np.linalg.cond(a[sample]) * np.abs(solved).max())
+        if k[sample] == 0:
+            want, bound = solved, 50 * n * EPS * np.linalg.cond(a[sample]) * np.abs(solved).max()
         else:
-            want = b[lane] * b[lane]
+            want = b[sample] * b[sample]
             bound = EPS / 2 * np.abs(want)
-        assert_within(got[:, lane], want, bound)
+        assert_within(got[:, sample], want, bound)
 
 
-def test_a_block_sum_in_an_arm_of_a_dispatch_runs_over_every_lane_and_matches_numpy(cache):
-    """``hm.dispatch(k, [hawk.sum(outer(j, j)), outer(j, j)])`` gives each lane its arm's value.
+def test_a_block_sum_in_an_arm_of_a_dispatch_runs_over_every_sample_and_matches_numpy(cache):
+    """``hm.dispatch(k, [hawk.sum(outer(j, j)), outer(j, j)])`` gives each sample its arm's value.
 
-    The meaning, from the language: ``hawk.sum`` is "the sum of ``x`` over the lane axes ... ``None``:
-    every axis, one value for the run", and only ``where=`` masks a lane out of it; ``dispatch`` is
+    The meaning, from the language: ``hawk.sum`` is "the sum of ``x`` over the sample axes ... ``None``:
+    every axis, one value for the run", and only ``where=`` masks a sample out of it; ``dispatch`` is
     ``branches[clamp(kind, 0)]``, a per-element choice of VALUE. So the sum in arm 0 is the sum over
-    every lane of ``outer(j, j)``, whichever arm a lane selects, and a lane with ``k == 0`` reads
-    that total while any other lane reads its own ``outer(j, j)``.
+    every sample of ``outer(j, j)``, whichever arm a sample selects, and a sample with ``k == 0`` reads
+    that total while any other sample reads its own ``outer(j, j)``.
 
     Oracle: NumPy in float64. The total's bound is ``sum_bound`` of each entry's terms plus half an
-    ulp per rounded product; the own-lane arm carries the product's half ulp alone.
+    ulp per rounded product; the own-sample arm carries the product's half ulp alone.
     """
     import hawk.math as hm
     from hawk import Int32, Matrix, Vector
@@ -530,24 +530,24 @@ def test_a_block_sum_in_an_arm_of_a_dispatch_runs_over_every_lane_and_matches_nu
     def armed(j: Vector[40], k: Int32) -> Matrix[40, 40]:
         return hm.dispatch(k, [hawk.sum(hm.outer(j, j)), hm.outer(j, j)])
 
-    lanes = 200
+    samples = 200
     rng = np.random.default_rng(40)
-    j = rng.uniform(0.5, 2.0, (40, lanes))
-    k = (np.arange(lanes) % 2).astype(np.int32)            # both arms, interleaved across lanes
-    terms = j[:, None, :] * j[None, :, :]                  # (40, 40, lanes): outer(j, j) of each lane
+    j = rng.uniform(0.5, 2.0, (40, samples))
+    k = (np.arange(samples) % 2).astype(np.int32)            # both arms, interleaved across samples
+    terms = j[:, None, :] * j[None, :, :]                  # (40, 40, samples): outer(j, j) of each sample
     bundle = _build(armed, cache / "arm_block", "host", "auto")
-    out = np.zeros((1600, lanes))
+    out = np.zeros((1600, samples))
     hawk.run(hawk.load(bundle.directory, armed.name, sidecar_of(bundle, armed.name)), j=j, k=k, out=out)
-    got = out.reshape(40, 40, lanes)
+    got = out.reshape(40, 40, samples)
 
     eps = np.finfo(np.float64).eps
     total = terms.sum(axis=2)
     total_bound = np.array([[sum_bound(terms[a, b]) + eps / 2 * terms[a, b].sum() for b in range(40)]
                             for a in range(40)])
     own_bound = eps / 2 * terms
-    for lane in range(lanes):
-        want, bound = (total, total_bound) if k[lane] == 0 else (terms[:, :, lane], own_bound[:, :, lane])
-        assert_within(got[:, :, lane], want, bound)
+    for sample in range(samples):
+        want, bound = (total, total_bound) if k[sample] == 0 else (terms[:, :, sample], own_bound[:, :, sample])
+        assert_within(got[:, :, sample], want, bound)
 
 
 
@@ -585,14 +585,14 @@ def test_team_and_thread_forms_agree_to_a_few_ulp(cache, n, target):
     outs = {"x": n, "X": n * K, "det": 1, "info": 1}
     got = {form: _run(_build(kernel, cache / f"ab_{n}_{form}_{target}", target, form),
                       kernel, mats, vecs, rhs, outs, target) for form in ("thread", "team")}
-    for lane in range(LANES):
-        if lane == BAD:
-            assert got["thread"]["info"][lane, 0] == got["team"]["info"][lane, 0] > 0
+    for sample in range(SAMPLES):
+        if sample == BAD:
+            assert got["thread"]["info"][sample, 0] == got["team"]["info"][sample, 0] > 0
             continue
         for name in ("x", "X"):
-            a, b = got["thread"][name][lane], got["team"][name][lane]
+            a, b = got["thread"][name][sample], got["team"][name][sample]
             assert np.abs(a - b).max() <= 50 * n * EPS * np.abs(a).max()
-        assert got["thread"]["info"][lane, 0] == got["team"]["info"][lane, 0] == 0
+        assert got["thread"]["info"][sample, 0] == got["team"]["info"][sample, 0] == 0
 
 
 # --- block sums: the rows of a key into a dense block -------------------------------
@@ -680,7 +680,7 @@ def test_a_sum_written_into_its_output_plane_equals_the_one_copied_from_scratch_
 @pytest.mark.parametrize("make", (gram_kernel, grad_kernel))
 @pytest.mark.parametrize("target", [pytest.param("host", id="host"), pytest.param("cuda", marks=DEVICE, id="cuda")])
 def test_the_vjp_through_a_block_sum_matches_finite_differences(cache, make, target):
-    """The primal (a team stage that reads the factors back by key) and its vjp (a write per lane) are
+    """The primal (a team stage that reads the factors back by key) and its vjp (a write per sample) are
     two execution axes, so two bundles: the vjp names the primal by its unit digest."""
     from hawk.diff import vjp
 
@@ -704,11 +704,11 @@ def test_the_vjp_through_a_block_sum_matches_finite_differences(cache, make, tar
         return float(np.sum(bar * sums))
 
     h = 1e-6
-    for lane, col in ((0, 0), (4, p - 1), (7, 3), (14, 11)):
+    for sample, col in ((0, 0), (4, p - 1), (7, 3), (14, 11)):
         e = np.zeros_like(j)
-        e[lane, col] = h
+        e[sample, col] = h
         fd = (objective(j + e) - objective(j - e)) / (2 * h)
-        assert abs(got[lane, col] - fd) <= 1e-7 * max(1.0, abs(fd))
+        assert abs(got[sample, col] - fd) <= 1e-7 * max(1.0, abs(fd))
 
 
 @pytest.mark.parametrize("make", (gram_kernel, grad_kernel))
@@ -742,7 +742,7 @@ def test_a_block_sum_is_built_per_entry_under_the_thread_form(cache):
 
 @pytest.mark.parametrize("target", [pytest.param("host", id="host"), pytest.param("cuda", marks=DEVICE, id="cuda")])
 def test_a_block_sum_read_back_feeds_a_cholesky_solve(cache, target):
-    """The sums read in the body (a per-lane read of the key's block), then a team Cholesky of the
+    """The sums read in the body (a per-sample read of the key's block), then a team Cholesky of the
     Gram and a solve: the stage chain of one damped step per key."""
     p, rows = 33, 40
     n = KEYS * rows
@@ -757,12 +757,12 @@ def test_a_block_sum_read_back_feeds_a_cholesky_solve(cache, target):
     for k in range(KEYS):
         a = jk[k].T @ jk[k] 
         want = np.linalg.solve(a, jk[k].T @ rk[k])
-        for lane in range(k * rows, (k + 1) * rows):
-            assert np.abs(out["x"][:, lane] - want).max() <= 100 * p * EPS * np.abs(want).max() * np.linalg.cond(a)
+        for sample in range(k * rows, (k + 1) * rows):
+            assert np.abs(out["x"][:, sample] - want).max() <= 100 * p * EPS * np.abs(want).max() * np.linalg.cond(a)
 
 
 @pytest.mark.parametrize("target", [pytest.param("host", id="host"), pytest.param("cuda", marks=DEVICE, id="cuda")])
-def test_entries_of_a_block_sum_are_read_back_per_lane(cache, target):
+def test_entries_of_a_block_sum_are_read_back_per_sample(cache, target):
     p = 40
     readback = readback_kernel(p, ROWS)
     j, r = _rows(p)
@@ -790,11 +790,11 @@ def test_a_block_sum_never_changes_a_bit_with_the_team_size(cache, target):
 
 
 def test_a_block_sum_under_an_index_set_sums_the_live_rows_of_each_key(cache):
-    """A lane set lists the live lanes: the rows of a key are the listed lanes in its range."""
+    """A sample set lists the live samples: the rows of a key are the listed samples in its range."""
     from hawk.ext import IndexSet, Kind
 
     p = 24
-    kind = Kind("lane_set", samples=IndexSet())
+    kind = Kind("sample_set", samples=IndexSet())
     j, r = _rows(p)
     live = np.array([0, 2, 3, 5, 6, 7, 8, 12, 14], dtype=np.int32)       # keys of 5 rows: 0 | 1 | 2
     kernel = gram_kernel(p, ROWS, kind=kind)
@@ -809,22 +809,22 @@ def test_a_block_sum_under_an_index_set_sums_the_live_rows_of_each_key(cache):
     assert np.abs(out["out"] - want).max() <= SUM_BOUND * EPS * np.abs(want).max() * ROWS * 4
 
 
-# --- the same sums over every lane (one key) -----------------------------------------
+# --- the same sums over every sample (one key) -----------------------------------------
 
-TOTAL_ROWS = 3                     # rows of the per-lane matrix of the transpose(M) @ M spellings
+TOTAL_ROWS = 3                     # rows of the per-sample matrix of the transpose(M) @ M spellings
 SPELLINGS = ("outer", "scaled", "gram", "moment")
 
 
 def _totals(spelling, p, seed=11):
-    """``(planes, exact, scale)``: the inputs of ``total_kernel(spelling, p)`` over ``KEYS * ROWS`` lanes, the
-    exact sum (``math.fsum`` over every lane and row) and the sum of the absolute terms."""
-    lanes, rng = KEYS * ROWS, np.random.default_rng(seed)
+    """``(planes, exact, scale)``: the inputs of ``total_kernel(spelling, p)`` over ``KEYS * ROWS`` samples, the
+    exact sum (``math.fsum`` over every sample and row) and the sum of the absolute terms."""
+    samples, rng = KEYS * ROWS, np.random.default_rng(seed)
     if spelling in ("outer", "scaled"):
-        j, r = rng.standard_normal((lanes, p)), rng.standard_normal(lanes)
+        j, r = rng.standard_normal((samples, p)), rng.standard_normal(samples)
         terms = np.einsum("la,lb->lab", j, j) if spelling == "outer" else j * r[:, None]
         planes = {"j": np.ascontiguousarray(j.T), "r": r}
     else:
-        mat, r = rng.standard_normal((lanes, TOTAL_ROWS, p)), rng.standard_normal((lanes, TOTAL_ROWS))
+        mat, r = rng.standard_normal((samples, TOTAL_ROWS, p)), rng.standard_normal((samples, TOTAL_ROWS))
         terms = (np.einsum("lta,ltb->ltab", mat, mat) if spelling == "gram"
                  else mat * r[:, :, None]).reshape(-1, *((p, p) if spelling == "gram" else (p,)))
         planes = {"mat": _plane_of(mat), "r": _plane_of(r)}
@@ -846,10 +846,10 @@ def _total_run(cache, tag, spelling, p, target, form="auto"):
 
 
 @pytest.mark.parametrize("spelling", SPELLINGS)
-def test_a_product_sum_over_every_lane_at_p71_lowers_to_one_block_sum_of_one_key(cache, spelling):
+def test_a_product_sum_over_every_sample_at_p71_lowers_to_one_block_sum_of_one_key(cache, spelling):
     (team,) = _team_stages(total_kernel(spelling, 71, TOTAL_ROWS), cache / f"total71_{spelling}")
     assert team["grid"] == "keys"
-    assert team["keyed"]["axes"] == []                    # the sum is over every lane: one key
+    assert team["keyed"]["axes"] == []                    # the sum is over every sample: one key
 
 
 def _planned_team_stages(kernel, form="auto"):
@@ -859,7 +859,7 @@ def _planned_team_stages(kernel, form="auto"):
     return [s["team"] for s in side.get("stages", []) if "team" in s]
 
 
-def test_a_small_or_thread_form_sum_over_every_lane_keeps_the_per_entry_path():
+def test_a_small_or_thread_form_sum_over_every_sample_keeps_the_per_entry_path():
     assert _planned_team_stages(total_kernel("outer", 4)) == []
     assert _planned_team_stages(total_kernel("gram", 71, TOTAL_ROWS, "thread"), "thread") == []
 
@@ -872,14 +872,14 @@ def test_the_plan_states_the_team_stage_the_per_entry_cases_lack():
 
 @pytest.mark.parametrize("spelling", SPELLINGS)
 @pytest.mark.parametrize("target", [pytest.param("host", id="host"), pytest.param("cuda", marks=DEVICE, id="cuda")])
-def test_a_sum_over_every_lane_matches_the_exact_sum(cache, spelling, target):
+def test_a_sum_over_every_sample_matches_the_exact_sum(cache, spelling, target):
     _, exact, scale = _totals(spelling, 71)
     got = _total_run(cache, "val", spelling, 71, target)
     assert np.all(np.abs(got - exact) <= SUM_BOUND * EPS * scale + 1e-300)
 
 
 @pytest.mark.parametrize("target", [pytest.param("host", id="host"), pytest.param("cuda", marks=DEVICE, id="cuda")])
-def test_a_sum_over_every_lane_never_changes_a_bit_with_the_team_size(cache, target):
+def test_a_sum_over_every_sample_never_changes_a_bit_with_the_team_size(cache, target):
     for spelling in ("outer", "gram"):
         runs = []
         for threads in ((1, 8) if target == "host" else (64, 128, 256)):
@@ -907,15 +907,15 @@ def test_the_host_runtime_refuses_a_plane_name_the_kernel_does_not_declare(cache
 
 
 @pytest.mark.parametrize("target", [pytest.param("host", id="host"), pytest.param("cuda", marks=DEVICE, id="cuda")])
-def test_a_transpose_product_sum_under_an_index_set_sums_the_live_lanes_rows(cache, target):
-    """Each live lane owns its ``TOTAL_ROWS`` rows: the sum over the listed lanes of a key equals the dense one over them."""
+def test_a_transpose_product_sum_under_an_index_set_sums_the_live_samples_rows(cache, target):
+    """Each live sample owns its ``TOTAL_ROWS`` rows: the sum over the listed samples of a key equals the dense one over them."""
     from hawk.ext import IndexSet, Kind
 
     p = 24
-    lanes, rng = KEYS * ROWS, np.random.default_rng(13)
-    mat = rng.standard_normal((lanes, TOTAL_ROWS, p))
+    samples, rng = KEYS * ROWS, np.random.default_rng(13)
+    mat = rng.standard_normal((samples, TOTAL_ROWS, p))
     live = np.array([0, 2, 3, 5, 6, 7, 8, 12, 14], dtype=np.int32)
-    kernel = keyed_transpose_kernel(p, TOTAL_ROWS, ROWS, Kind("lane_set", samples=IndexSet()))
+    kernel = keyed_transpose_kernel(p, TOTAL_ROWS, ROWS, Kind("sample_set", samples=IndexSet()))
     bundle = hawk.build([kernel], cache / f"tgram_set_{target}", targets=("host",) if target == "host" else ("cuda", "host"),
                           options={"host.profile": "native"})
     planes = {"mat": _plane_of(mat), "active_map": live, "active_count": np.array([len(live)], np.uint32)}
@@ -939,7 +939,7 @@ def test_a_team_stage_chain_is_recorded_and_replayed_through_a_graph_bitwise(cac
     j, r = rng.standard_normal((n, p)), rng.standard_normal(n)
     plan = hawk.deploy(step_kernel(p, rows), targets=(target,), cache_dir=str(cache / f"a5_{target}"))
 
-    def planes():           # lane-shaped (width, key, row): a two-axis Grid reads it unambiguously
+    def planes():           # sample-shaped (width, key, row): a two-axis Grid reads it unambiguously
         return {"j": np.ascontiguousarray(j.T).reshape(p, keys, rows), "r": r.copy(), "x": np.zeros((p, keys, rows))}
 
     fresh = []
@@ -960,10 +960,10 @@ def test_a_team_stage_chain_is_recorded_and_replayed_through_a_graph_bitwise(cac
         assert np.abs(fresh[0][:, k, 0] - want).max() <= 100 * p * EPS * np.abs(want).max() * np.linalg.cond(jk.T @ jk)
 
 
-def test_a_matrix_in_one_lane_is_not_split_unless_the_build_asks_for_a_team(cache):
+def test_a_matrix_in_one_sample_is_not_split_unless_the_build_asks_for_a_team(cache):
     kernel = chol_kernel(CTX, 32)
-    assert _team_stages(kernel, cache / "lane_auto") == []
-    assert len(_team_stages(kernel, cache / "lane_team", "team")) >= 1
+    assert _team_stages(kernel, cache / "sample_auto") == []
+    assert len(_team_stages(kernel, cache / "sample_team", "team")) >= 1
 
 
 def test_the_dimension_bound_of_a_device_factor_is_the_team_limit_the_target_states():

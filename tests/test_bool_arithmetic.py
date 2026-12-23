@@ -4,7 +4,7 @@
 """Conditions combine with ``& | ^ ~`` and ``and or not``; arithmetic on a bool is refused.
 
 The logical forms lower to ``land`` / ``lor`` / ``ne`` / ``lnot`` and are spelled so the C++ is a bool (the bitwise kinds are
-integer-only; a bool ``*`` is an int in C++, which a derivative's bool lane row refuses). Each row runs the primal and its
+integer-only; a bool ``*`` is an int in C++, which a derivative's bool sample row refuses). Each row runs the primal and its
 forward derivative, per-sample and interchanged, against NumPy. ``+ - * / ** // %``, unary ``-``, ``abs``, ``min`` / ``max``
 and the ``hawk.math`` numeric functions on a bool are refused with the remedy.
 """
@@ -49,7 +49,7 @@ def worded(x: Scalar, y: Mutable[Scalar]):
 
 @hawk.kernel
 def looped(x: Scalar, y: Mutable[Scalar]):
-    inside = (x >= 0.0) & (x <= 3.0)             # held across the loop: a bool lane row on the host interchange
+    inside = (x >= 0.0) & (x <= 3.0)             # held across the loop: a bool sample row on the host interchange
     acc = x
     for _ in range(20):
         acc = m.where(inside, acc * 1.5, acc + x)

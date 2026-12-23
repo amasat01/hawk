@@ -174,7 +174,7 @@ def reverse_of(build, *arrays, seed):
 
 @pytest.mark.parametrize("exclusive", [False, True])
 def test_the_reverse_of_a_sum_scan_is_the_suffix_scan_of_the_cotangent(exclusive):
-    """Oracle: ``r = scan(2 x)``, ``w = 10 r``: ``dJ/dx = 20 * cumsum(seed[::-1])[::-1]``, shifted by one lane when exclusive."""
+    """Oracle: ``r = scan(2 x)``, ``w = 10 r``: ``dJ/dx = 20 * cumsum(seed[::-1])[::-1]``, shifted by one sample when exclusive."""
 
     def build(x) -> hawk.Graph:
         g = hawk.Graph(record=True)
@@ -194,7 +194,7 @@ def test_the_reverse_of_a_sum_scan_is_the_suffix_scan_of_the_cotangent(exclusive
 def test_the_reverse_of_a_minimum_or_maximum_scan_goes_to_the_running_winner(
     op, exclusive
 ):
-    """Oracle: a loop over the lanes giving the cotangent of ``out[k]`` to the first lane of the running extreme."""
+    """Oracle: a loop over the samples giving the cotangent of ``out[k]`` to the first sample of the running extreme."""
 
     def build(x) -> hawk.Graph:
         g = hawk.Graph(record=True)

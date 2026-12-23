@@ -43,14 +43,14 @@ def _layers(n, form):
 @pytest.mark.parametrize("n", [4, 8, 32])
 @pytest.mark.parametrize("form", ["plain", "switch"])
 def test_the_rolled_vjp_equals_the_unrolled_one_on_the_twin(n, form):
-    """Weights and coefficients (one contribution each) bit for bit; the lanes of
+    """Weights and coefficients (one contribution each) bit for bit; the samples of
     ``u`` (``x0``, ``xs``, ``bar_x``: sums of several terms) to rounding of the largest term (the order of a longer sum)."""
     rolled, unrolled = _layers(n, form)
     env = _env(n, form, np.random.default_rng(10 + n))
     a = evaluate(vjp(rolled, wrt=WRT), env)
     b = evaluate(vjp(unrolled, wrt=WRT), env)
-    lanes = np.arange(n * S.W) % S.W
-    exact = lanes < S.W - 2
+    samples = np.arange(n * S.W) % S.W
+    exact = samples < S.W - 2
     assert np.array_equal(np.asarray(a["bar_theta"])[exact], np.asarray(b["bar_theta"])[exact])
     for got, ref in ((np.asarray(a["bar_theta"])[~exact], np.asarray(b["bar_theta"])[~exact]),
                      (a["bar_x"], b["bar_x"])):
@@ -145,7 +145,7 @@ def host(tmp_path_factory, cache_dir):
 
 def test_the_rolled_switch_vjp_host_kernel_equals_the_twin(host):
     """64 samples, one in nine terminated, planes pre-filled with 7.5: every live
-    lane agrees with the interpreter to host contraction, a terminated sample's
+    sample agrees with the interpreter to host contraction, a terminated sample's
     planes are untouched, and a slot no edge reads is zeroed by the prologue."""
     n, count = 8, 64
     rolled = S.spline_rolled("switch", n)
@@ -226,7 +226,7 @@ def _gather_in_a_case(x: hawk.Vector[4], kinds: hawk.Vector[4],
 
 def test_a_gather_inside_a_case_inside_a_loop_matches_finite_differences():
     """The gather's reverse commits ONE scatter, outside the `dispatch`, with the
-    masked value (zero for a lane whose case did not gather) at the row only the
+    masked value (zero for a sample whose case did not gather) at the row only the
     gathering case computes (see tests/test_diff_loop_dispatch_gather.py)."""
     rng = np.random.default_rng(7)
     theta = rng.normal(0.0, 0.5, size=6)
@@ -234,13 +234,13 @@ def test_a_gather_inside_a_case_inside_a_loop_matches_finite_differences():
     for kinds in ([0, 0, 0, 0], [1, 1, 1, 1], [0, 1, 0, 1], [1, 0, 0, 1]):
         env = {"x": x, "kinds": np.array(kinds, dtype=float), "theta": theta,
                "terminated": False, "bar_y": 1.0}
-        got = np.asarray(evaluate(vjp(_gather_in_a_case, wrt=("theta",)), env, lanes=6)["bar_theta"])
+        got = np.asarray(evaluate(vjp(_gather_in_a_case, wrt=("theta",)), env, samples=6)["bar_theta"])
         want = np.zeros(6)
         for i in range(6):
             hi, lo = theta.copy(), theta.copy()
             hi[i] += 1e-6
             lo[i] -= 1e-6
-            f = lambda th: float(evaluate(_gather_in_a_case.sinks, {**env, "theta": th}, lanes=6)["y"])
+            f = lambda th: float(evaluate(_gather_in_a_case.sinks, {**env, "theta": th}, samples=6)["y"])
             want[i] = (f(hi) - f(lo)) / 2e-6
         np.testing.assert_allclose(got, want, rtol=1e-7, atol=1e-8)
 

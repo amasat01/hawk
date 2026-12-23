@@ -148,7 +148,7 @@ def _winner_tangent(
     node: Any, tangents: _Tangents, capture: _Capture, cache: dict
 ) -> list:
     """The nodes that give the tangent of a one-column minimum or maximum: the same fold over the plane again, which says where
-    the winner is (the lowest lane among equals), then a gather of the plane's tangent at that lane."""
+    the winner is (the lowest sample among equals), then a gather of the plane's tangent at that sample."""
     from ..collectives import reduce
 
     plane, result = node.arrays[:2]

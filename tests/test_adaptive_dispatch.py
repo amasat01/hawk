@@ -236,7 +236,7 @@ def test_a_runner_over_a_kernel_with_no_automatic_group_builds_nothing_more(tmp_
     assert len(list(tmp_path.glob("builds/*"))) == 1
 
 
-# the rows that need a card to prefer the split form (Linux lane: `-m gpu` on a machine with a device)
+# the rows that need a card to prefer the split form (Linux sample: `-m gpu` on a machine with a device)
 
 def _skewed(rng, share, n=N):
     """``n`` classes of which the share ``share`` are the heavy branch 1."""

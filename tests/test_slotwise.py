@@ -180,8 +180,8 @@ def test_slotwise_form_evaluates_as_the_dense_form(name):
     for _trial in range(4):
         env = _env(dense, rng)
         shapes = _shapes(dense)
-        want = evaluate(dense, env, lanes=64, shapes=shapes)
-        got = evaluate(wide, env, lanes=64, shapes=shapes)
+        want = evaluate(dense, env, samples=64, shapes=shapes)
+        got = evaluate(wide, env, samples=64, shapes=shapes)
         assert want.keys() == got.keys()
         for key in want:
             assert _same(want[key], got[key]), f"{name}: sink {key!r}"

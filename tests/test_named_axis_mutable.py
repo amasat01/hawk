@@ -4,9 +4,9 @@
 """``Mutable["bin":256]``: a sink with named axes.
 
 The payload is the value written; the plane is bound ``(*payload, *axes)``,
-written by key rather than once per lane. A sink you pass keeps its contents
+written by key rather than once per sample. A sink you pass keeps its contents
 (the adds land on top of them); one you omit is allocated at zero by the caller,
-in the shape ``hawk._lane_bind.output_shape`` gives. A wrong bound shape is
+in the shape ``hawk._sample_bind.output_shape`` gives. A wrong bound shape is
 refused naming the axes."""
 
 from __future__ import annotations
@@ -20,20 +20,20 @@ from conftest import sidecar_of
 import hawk
 import hawk.math as m
 from hawk import Grid, HawkError, Mutable, Scalar, Vector
-from hawk import _lane_bind as LB
+from hawk import _sample_bind as LB
 from hawk.trace.decl import Plane
 
 BINS = 16
 
 
 @hawk.kernel
-def hist(lane: Grid["i"], x: Scalar, bins: Mutable["bin":BINS]):
+def hist(sample: Grid["i"], x: Scalar, bins: Mutable["bin":BINS]):
     hawk.scatter(bins)[m.index(x * BINS, BINS)] += 1.0
 
 
 @hawk.kernel
-def cells(lane: Grid["channel", "input":8], x: Scalar, tb: Mutable["channel":4, "input":8]):
-    hawk.scatter(tb)[lane.channel, lane.input] += x
+def cells(sample: Grid["channel", "input":8], x: Scalar, tb: Mutable["channel":4, "input":8]):
+    hawk.scatter(tb)[sample.channel, sample.input] += x
 
 
 @pytest.fixture(scope="module")
@@ -73,7 +73,7 @@ def test_a_bad_axis_declaration_is_refused(spec, why):
         spec()
 
 
-def test_writing_a_sink_with_axes_per_lane_is_refused():
+def test_writing_a_sink_with_axes_per_sample_is_refused():
     with pytest.raises(HawkError, match=r"'bins' is declared with the axes \[\"bin\":4\].*"
                                         r"written by key"):
         @hawk.kernel

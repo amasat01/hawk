@@ -3,11 +3,11 @@
 
 """Reductions and named axes on traced values.
 
-A value is ONE lane's, so ``x.sum(axis=...)`` folds the value's own axes:
+A value is ONE sample's, so ``x.sum(axis=...)`` folds the value's own axes:
 the components of a vector, the rows or columns of a matrix. Across samples there
 are two runtimes: ``hawk.sum/max/min/mean(x, over=, where=, contract=)`` reduces over
 sample axes, and ``hawk.scatter(sink)[key] += v`` adds into a sink by key (another
-lane's input is read with ``u.at(i)``). The labelled views ``.components``,
+sample's input is read with ``u.at(i)``). The labelled views ``.components``,
 ``.rows`` and ``.columns`` read a component, a row or a column by name.
 """
 
@@ -55,7 +55,7 @@ def _axis(value: Value, axis: Any, op: str):
     rank = len(value.ttype.shape)
     if rank == 0:
         raise HawkError(
-            f"x.{op}(): a rank-0 value is this lane's and has no axis to fold; "
+            f"x.{op}(): a rank-0 value is this sample's and has no axis to fold; "
             f"the {op} over the samples is hawk.{op}(x)"
         )
     if axis is None:
@@ -300,10 +300,10 @@ def _product(items: list) -> Any:
 
 
 def _mask(where_mask: Any, call: str) -> Value:
-    """``where_mask`` as this lane's bool mask, or a refusal."""
+    """``where_mask`` as this sample's bool mask, or a refusal."""
     mask = where_mask if isinstance(where_mask, Value) else Value(node_of(where_mask))
     if mask.ttype.dtype != "bool" or mask.ttype.shape:
-        raise HawkError(f"{call}: where= is this lane's bool mask, got {mask.ttype!r}")
+        raise HawkError(f"{call}: where= is this sample's bool mask, got {mask.ttype!r}")
     return mask
 
 
@@ -325,7 +325,7 @@ def _winner(op: str, x: Any, where_mask: Any, contract: Any) -> tuple:
 
 
 def _reduce(op: str, x: Any, over: Any, where_mask: Any, contract: Any) -> Any:
-    from .lane_axes import LaneAxes, _trace
+    from .sample_axes import SampleAxes, _trace
 
     call = f"hawk.{op}(x, over={over!r})" if over is not None else f"hawk.{op}(x)"
     contract = _contract(contract, call)
@@ -351,17 +351,17 @@ def _reduce(op: str, x: Any, over: Any, where_mask: Any, contract: Any) -> Any:
         term = value / floating(n_samples()) if op == "mean" else value
         if base == "sum" and _ir.block_shaped(
             node_of(term), "auto"
-        ):  # one key, every lane
+        ):  # one key, every sample
             return Value(
                 _block_sum(node_of(term), index_node(0), index_node(1), contract)
             )
         return Value(_ir.reduce_samples(base, node_of(term), contract=contract))
     if op == "mean":
         value = value / floating(_product([_extent(axes, i) for i in gone]))
-    lane = LaneAxes(axes)
+    sample = SampleAxes(axes)
     key, stride = None, 1
     for i in reversed(kept):
-        term = lane[i] if stride == 1 else lane[i] * stride
+        term = sample[i] if stride == 1 else sample[i] * stride
         key = term if key is None else term + key
         stride *= axes[i][1] or 1
     count = _product([_extent(axes, i) for i in kept])
@@ -376,7 +376,7 @@ def _reduce(op: str, x: Any, over: Any, where_mask: Any, contract: Any) -> Any:
             "sum", node_of(value), key=node_of(key), count=node_of(count),
             contract=contract, kept=kept_axes, grid=axes,
         )  # fmt: skip
-    return Reduced(reduced, kept_axes, tuple(node_of(lane[i]) for i in kept))
+    return Reduced(reduced, kept_axes, tuple(node_of(sample[i]) for i in kept))
 
 
 def sum(x: Any, over: Any = None, where: Any = None, contract: str = "auto") -> Any:  # noqa: A001
@@ -442,7 +442,7 @@ def mean(x: Any, over: Any = None, where: Any = None, contract: str = "auto") ->
 class Reduced:
     """``hawk.sum(x, over=...)`` over some sample axes: one value per kept
     coordinate. It is returned or assigned to a ``Mutable`` declared with the
-    kept axes, and it reads back in the body as the value of THIS lane's key
+    kept axes, and it reads back in the body as the value of THIS sample's key
     (``x / hawk.sum(x, over="col")``): the kernel runs in stages, the reduction
     committed by the first."""
 
@@ -451,7 +451,7 @@ class Reduced:
     def __init__(self, node: Any, kept: tuple, coordinates: tuple = ()) -> None:
         self.node = node
         self.kept = kept
-        #: the lane's coordinate along each kept axis: the indices of the accumulate that stores the sum
+        #: the sample's coordinate along each kept axis: the indices of the accumulate that stores the sum
         self.coordinates = coordinates
 
     @property
@@ -538,25 +538,25 @@ def scatter(
     mask is discrete: ``vjp`` and ``jvp`` of a kernel that writes one refuse by name.
 
     The same object has one method per other operation, each a statement of the kernel body. The folds combine
-    every lane's value with the array's initial value, in any order (the result is that of ``np.minimum.at``,
+    every sample's value with the array's initial value, in any order (the result is that of ``np.minimum.at``,
     ``np.maximum.at``, ``np.bitwise_and.at``, ``np.bitwise_xor.at``): ``hawk.scatter(y)[k].min(v)``, ``.max(v)``,
     ``.and_(b)`` and ``.xor(b)`` (the integer arrays take ``and_`` and ``xor``, the ordered types ``min`` and
     ``max``; a NaN absorbs). The array keeps the value the caller gave it as the fold's start. ``contract="ordered"`` on
     ``.min`` and ``.max`` of a scalar array also records the winner of each element, the lowest sample whose value equals the
     finished element (``+0.0`` and ``-0.0`` tie; a NaN element has none), in an array the run makes beside it and
     :meth:`hawk.runtime.BoundPlan.winner` reads; ``jvp`` and ``vjp`` of such a kernel differentiate through those winners. Two
-    methods return the value the element held before this lane's update, which depends on the order the samples arrive
+    methods return the value the element held before this sample's update, which depends on the order the samples arrive
     in: ``old = hawk.scatter(y)[k].exchange(v)`` and
     ``old = hawk.scatter(y)[k].compare_exchange(expected, v)`` (the sample that finds ``expected`` there installs
     ``v``; exactly one sample wins a cell that starts at ``expected``), and ``old = hawk.scatter(y)[k].add(v, old=True)``
-    adds and returns the partial sum before this lane's term (a ticket counter). A dropped key has no old value, so
+    adds and returns the partial sum before this sample's term (a ticket counter). A dropped key has no old value, so
     these three state ``edge="unchecked"`` or ``edge="clamp"``. None of these has a derivative:
     ``vjp`` and ``jvp`` of a kernel that writes one refuse by name.
 
     ``conflict="unique"`` (the default) expects that no two samples store at one key; where some do, the derivative of the element
     belongs to the lowest sample whose value equals the element's finished value by bits. A directly deployed ``jvp`` and ``vjp``
     follow the winner of their own run; the gradient of a specific earlier run is what :func:`hawk.reverse` on the recorded graph
-    gives. ``conflict="any"`` lets samples share a key: some lane's value wins, never a torn one, and the kernel has no derivative.
+    gives. ``conflict="any"`` lets samples share a key: some sample's value wins, never a torn one, and the kernel has no derivative.
     Written only as the target of a store in a kernel body."""
     raise HawkError(
         "hawk.scatter(y) is the target of a store: write hawk.scatter(y)[key] += v "
@@ -629,7 +629,7 @@ def scatter_store(
         raise HawkError(f"{where}: {_MASK_STORE}")
     if conflict not in ("unique", "any"):
         raise HawkError(
-            f"{where}: conflict is 'unique' (no two samples store at one key) or 'any' (some lane's value wins)"
+            f"{where}: conflict is 'unique' (no two samples store at one key) or 'any' (some sample's value wins)"
         )
     if conflict != "unique" and op != "=":
         raise HawkError(
@@ -695,7 +695,7 @@ def _winner_ref(refs: dict, ranked: Any, where: str) -> None:
     """The plane of winner samples of the ordered minimum or maximum into ``ranked``, made once: an unsigned integer plane of the
     ranked plane's axes, of the winner dtype of the traced kernel's index width, that states the plane it ranks, which the run
     makes with every element all ones (no winner) when the caller leaves it out."""
-    from .lane_axes import index_dtype
+    from .sample_axes import index_dtype
     from .value import _SinkRef
 
     name = f"{ranked.name}_winner"
@@ -713,7 +713,7 @@ def _winner_ref(refs: dict, ranked: Any, where: str) -> None:
 
 def append(out: Any, value: Any = None, when: Any = True) -> Any:
     """``slot = hawk.append(out, value=v, when=cond)`` adds ``v`` to the list ``out`` in the order the samples arrive and gives
-    this lane's place in it as an integer value (the ticket). ``out`` is an array declared with ONE axis, the list
+    this sample's place in it as an integer value (the ticket). ``out`` is an array declared with ONE axis, the list
     (``Mutable[Scalar, "item":64]``, or a vector value ``Mutable[Vector[2], "item":64]`` stored whole at its place); the extent of
     that axis is its capacity. A sample whose ``when`` is false takes no place and gets ``slot == -1``.
 
@@ -753,7 +753,7 @@ def append_store(refs: dict, name: str, value: Any, when: Any = True) -> Any:
         not isinstance(when, Value) or when.ttype != _ir.TensorType((), "bool")
     ):
         raise HawkError(
-            f"{where}: when= is this lane's condition (a bool value) or omitted, got {when!r}"
+            f"{where}: when= is this sample's condition (a bool value) or omitted, got {when!r}"
         )
     count_name = f"{name}_count"
     count = refs.get(count_name)

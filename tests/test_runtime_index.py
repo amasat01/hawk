@@ -44,11 +44,11 @@ def host(tmp_path_factory, cache_dir):
 
 @hawk.kernel
 def _double_hit(theta: Vector[4], j: Index, y: Mutable[Scalar]):
-    """One lane read BOTH by constant and by runtime index."""
+    """One sample read BOTH by constant and by runtime index."""
     y = theta[2] * 3.0 + theta[j]
 
 
-def test_a_lane_hit_by_a_constant_and_a_runtime_index_sums_both(host):
+def test_a_sample_hit_by_a_constant_and_a_runtime_index_sums_both(host):
     """The accumulate ADDS to the slot a plain store wrote (an ``=`` here would
     overwrite the static contribution): compiled host against the interpreter."""
     sinks = vjp(_double_hit, wrt=("theta",))
@@ -67,8 +67,8 @@ def test_a_lane_hit_by_a_constant_and_a_runtime_index_sums_both(host):
 
 @pytest.mark.parametrize("n_in", [8])
 def test_the_local_spline_vjp_host_kernel_equals_the_interpreter(host, n_in):
-    """Every lane of the compiled local-spline vjp against the interpreter. The
-    host profile contracts multiply-adds (the interpreter does not), so the lanes
+    """Every sample of the compiled local-spline vjp against the interpreter. The
+    host profile contracts multiply-adds (the interpreter does not), so the samples
     agree to rounding of the largest term of the sample, not bit for bit."""
     cell = S.spline_layer("local", n_in)
     sinks = vjp(cell, wrt=("x", "theta"))

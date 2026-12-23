@@ -233,7 +233,7 @@ def _lu_det(f):
     return float(np.prod(np.diag(f.lu)) * (-1.0) ** np.count_nonzero(f.piv != np.arange(f.n)))
 
 
-#: The linear-algebra kinds the interpreter evaluates; a failed lane is
+#: The linear-algebra kinds the interpreter evaluates; a failed sample is
 #: all zeros, as the library's.
 _LINALG = {
     "lu": _lu, "chol": _chol, "eigh": _eigh, "chol_from": _chol_from,
@@ -271,18 +271,18 @@ def _address(indices, extents, edge):
     return tuple(indices)
 
 
-def evaluate(sinks, env: dict, lanes: int = 1, lane: int = 0, shapes: dict | None = None) -> dict:
+def evaluate(sinks, env: dict, samples: int = 1, sample: int = 0, shapes: dict | None = None) -> dict:
     """Evaluate ``sinks`` at ``env`` (leaf name -> value); returns sink values.
 
     ``shapes`` gives the axis extents of a sink stored at several indices (name -> shape); a sink
-    stored at one index and not listed has the extent ``lanes``.
+    stored at one index and not listed has the extent ``samples``.
 
-    ``lane`` is the sample this evaluation stands at, and it is what a
+    ``sample`` is the sample this evaluation stands at, and it is what a
     ``sample_index`` node reads: the interpreter walks ONE
-    sample, so the lane index is a parameter of the walk rather than a plane in
+    sample, so the sample index is a parameter of the walk rather than a plane in
     ``env``."""
     memo: dict = {}
-    env = {**env, "__lane__": lane}
+    env = {**env, "__sample__": sample}
     out: dict[str, object] = {}
     flat: list = []
     for sink in sinks:
@@ -314,7 +314,7 @@ def evaluate(sinks, env: dict, lanes: int = 1, lane: int = 0, shapes: dict | Non
         value = _value(value_node, env, memo_here)
         if _ir.is_a(sink, "update") and len(sink.operands) > 1:
             indices = [int(_value(i, env, memo_here)) for i in sink.operands[1:]]
-            shape = (shapes or {}).get(name, (lanes,))
+            shape = (shapes or {}).get(name, (samples,))
             target = np.asarray(out.get(name, np.zeros(shape)), dtype=float)
             where = _address(indices, shape[len(shape) - len(indices):], sink.field_text("edge"))
             # the bound array is (*value shape, *axes): the axes are its last dimensions
@@ -449,7 +449,7 @@ def _compute(node, env: dict, memo: dict):
         ordinal = (index - loop.field_int("start")) // loop.field_int("step")
         return _loop_state(loop, env, memo)[1][node.field_int("slot")][ordinal]
     if _ir.is_a(node, "sample_index"):
-        return env["__lane__"]
+        return env["__sample__"]
     if _ir.is_a(node, "call"):
         # a call is its function's body evaluated over the argument values, in a memo of its own: the body is a graph over the
         # function's parameters, which are not nodes of the caller's graph
@@ -459,7 +459,7 @@ def _compute(node, env: dict, memo: dict):
             p.field_text("name"): _value(arg, env, memo)
             for p, arg in zip(function.field_nodes("params"), node.operands)
         }
-        return _value(body, {"__lane__": env["__lane__"], **bound}, {})
+        return _value(body, {"__sample__": env["__sample__"], **bound}, {})
     if _ir.is_a(node, "param"):
         return env[node.field_text("name")]
     if _ir.is_a(node, "leaf"):
@@ -545,7 +545,7 @@ def _compute(node, env: dict, memo: dict):
     if kind == "div" and _ir.type_of(node).dtype in ("i32", "i64"):
         # an integer quotient, because that is what the emitted `Int / Int` is;
         # numpy's `/` would give a float and the split-index identity
-        # `lane - (lane / m) * m` would stop being the remainder.
+        # `sample - (sample / m) * m` would stop being the remainder.
         return int(args[0]) // int(args[1])
     if kind == "clamp_index":
         return min(max(int(args[0]), 0), int(args[1]) - 1)

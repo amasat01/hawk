@@ -1,9 +1,9 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-"""The width of a winner plane, the plane of the lane that won each element of a keyed store or of an ordered minimum or
+"""The width of a winner plane, the plane of the sample that won each element of a keyed store or of an ordered minimum or
 maximum: ``uint64`` in a kernel stating ``index_width=64``, ``uint32`` otherwise; one dtype for its declaration, its fill, its
-read and its compare with the lane number, and kept by every derivative. The rows read the traced IR; no build is needed.
+read and its compare with the sample number, and kept by every derivative. The rows read the traced IR; no build is needed.
 
 The oracle of the dtype rows is the integer table's statement (a winner plane is the unsigned plane row of the index width);
 that of the fill is NumPy's own largest value of the unsigned dtype, which is every bit set.
@@ -36,7 +36,7 @@ def _ranked(width):
 
 
 def _put(width):
-    """A keyed store whose lanes may share a key, in a kernel stating ``width``."""
+    """A keyed store whose samples may share a key, in a kernel stating ``width``."""
 
     @kernel(index_width=width)
     def put(key: Index, x: Scalar, y: Mutable[Scalar]):
@@ -103,7 +103,7 @@ def test_the_winner_plane_of_a_keyed_store_has_the_winner_dtype_of_the_index_wid
     ("verb", "make"),
     [(vjp, _put), (jvp, _put), (with_derivative, _put), (vjp, _ranked), (jvp, _ranked)],
 )
-def test_a_derivative_of_a_64_bit_kernel_keeps_64_bit_winners_and_lane_numbers(
+def test_a_derivative_of_a_64_bit_kernel_keeps_64_bit_winners_and_sample_numbers(
     verb, make
 ):
     made = _derive(verb, make(64))
@@ -113,7 +113,7 @@ def test_a_derivative_of_a_64_bit_kernel_keeps_64_bit_winners_and_lane_numbers(
     assert "uint32" not in {_ir.type_of(n).dtype for n in nodes}
 
 
-def test_the_reverse_of_a_minimum_over_samples_reads_the_lane_of_the_kernels_index_width():
+def test_the_reverse_of_a_minimum_over_samples_reads_the_sample_of_the_kernels_index_width():
     @kernel(index_width=64)
     def lowest(x: Scalar, lo: Mutable[Scalar]):
         lo = hawk.min(x)
@@ -165,7 +165,7 @@ def test_an_index_into_an_extent_past_the_64_bit_range_is_refused_by_name():
 
 def test_the_pair_of_a_64_bit_kernel_is_computed_in_64_bits():
     @kernel(index_width=64)
-    def pairs(lane: Grid["pair"], s: Mutable[Scalar]):  # noqa: F821
+    def pairs(sample: Grid["pair"], s: Mutable[Scalar]):  # noqa: F821
         i, j = hawk.math.pair_index()
         s = hawk.math.floating(i) + hawk.math.floating(j)
 

@@ -110,8 +110,8 @@ def binned(
 
 
 @hawk.kernel
-def gridded(lane: Grid["row", "col":8], x: Scalar, y: Mutable[Scalar]):  # noqa: F821 axis labels
-    y = 2.0 * x + lane.col
+def gridded(sample: Grid["row", "col":8], x: Scalar, y: Mutable[Scalar]):  # noqa: F821 axis labels
+    y = 2.0 * x + sample.col
 
 
 Point = Fields(pos=Vector[2], mass=Scalar)
@@ -129,12 +129,12 @@ def keyed(cell: Index, x: Scalar, y: Mutable[Scalar]):
 
 
 @hawk.kernel
-def row_pair(lane: Grid["e"], w: Table["elem", "c":3], y: Mutable[Scalar]):  # noqa: F821 axis labels
-    y = w.at(elem=lane.e, c=1) + w.at(elem=lane.e, c=2)
+def row_pair(sample: Grid["e"], w: Table["elem", "c":3], y: Mutable[Scalar]):  # noqa: F821 axis labels
+    y = w.at(elem=sample.e, c=1) + w.at(elem=sample.e, c=2)
 
 
 @hawk.kernel
-def rolled(lane: Grid["row":4, "col":16], x: Scalar, y: Mutable[Scalar]):  # noqa: F821 axis labels
+def rolled(sample: Grid["row":4, "col":16], x: Scalar, y: Mutable[Scalar]):  # noqa: F821 axis labels
     with hawk.group(over="row") as g:
         t = g.scratch("t", Scalar)
         t[g.rank] = x
@@ -158,18 +158,18 @@ def standard(x: Scalar, mu: Mutable[Scalar], z: Mutable[Scalar], t: Mutable[Scal
 
 
 @hawk.kernel
-def ordered_rows(lane: Grid["a":4, "b":16], x: Scalar, y: Mutable["b":16]):  # noqa: F821 axis labels
+def ordered_rows(sample: Grid["a":4, "b":16], x: Scalar, y: Mutable["b":16]):  # noqa: F821 axis labels
     y = hawk.sum(x, over="a", contract="ordered")
 
 
 @hawk.kernel
 def row_weighted(
-    lane: Grid["e"],  # noqa: F821 axis labels
+    sample: Grid["e"],  # noqa: F821 axis labels
     w: Table["elem", "c":3],  # noqa: F821 axis labels
     x: Scalar,
     y: Mutable[Scalar],
 ):
-    y = M.sin(x) * (w.at(elem=lane.e, c=1) + 2.0 * w.at(elem=lane.e, c=2))
+    y = M.sin(x) * (w.at(elem=sample.e, c=1) + 2.0 * w.at(elem=sample.e, c=2))
 
 
 #: the reverse derivative over a table and an input: the gradient of the table holds as many elements as the table
@@ -726,15 +726,15 @@ def test_an_accepted_call_reaches_none_of_the_checks_that_word_refusals(
     assert counted[0] == np.count_nonzero(_ramp(-0.5) <= 0.0)
 
 
-def test_a_plain_kernel_enters_neither_the_lane_nor_the_broadcast_module(
+def test_a_plain_kernel_enters_neither_the_sample_nor_the_broadcast_module(
     plans, monkeypatch
 ):
     import inspect
 
-    from hawk import _broadcast, _lane_bind
+    from hawk import _broadcast, _sample_bind
 
     entered = []
-    for module in (_lane_bind, _broadcast):
+    for module in (_sample_bind, _broadcast):
         for name, function in inspect.getmembers(module, inspect.isfunction):
             if function.__module__ == module.__name__:
 

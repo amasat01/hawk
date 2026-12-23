@@ -36,29 +36,29 @@ def test_a_value_around_a_keyed_sum_is_stored_once_per_key_on_the_card_as_on_the
 def test_a_ratio_of_two_keyed_sums_is_stored_once_per_key_on_the_card():
     x, y = keyed._x(seed=1), keyed._x(seed=2) + 1.0
     got = _on_card(keyed.ratio, np.zeros(keyed.KEYS), x=x, y=y)
-    want = x.reshape(keyed.KEYS, keyed.LANES).sum(axis=1) / y.reshape(keyed.KEYS, keyed.LANES).sum(axis=1)
+    want = x.reshape(keyed.KEYS, keyed.SAMPLES).sum(axis=1) / y.reshape(keyed.KEYS, keyed.SAMPLES).sum(axis=1)
     np.testing.assert_allclose(got, want, rtol=2 * keyed.BOUND, atol=0.0)
 
 
 def test_a_keyed_sum_over_a_whole_run_sum_is_stored_once_per_key_on_the_card():
     x = keyed._x()
     got = _on_card(keyed.over_run, np.zeros(keyed.KEYS), x=x)
-    np.testing.assert_allclose(got, x.reshape(keyed.KEYS, keyed.LANES).sum(axis=1) / x.sum(), rtol=2 * keyed.BOUND, atol=0.0)
+    np.testing.assert_allclose(got, x.reshape(keyed.KEYS, keyed.SAMPLES).sum(axis=1) / x.sum(), rtol=2 * keyed.BOUND, atol=0.0)
 
 
 def test_a_count_around_a_keyed_sum_is_an_exact_integer_per_key_on_the_card():
-    r = np.random.default_rng(3).uniform(0.0, 1.0, keyed.KEYS * keyed.LANES)
+    r = np.random.default_rng(3).uniform(0.0, 1.0, keyed.KEYS * keyed.SAMPLES)
     got = _on_card(keyed.counted, np.zeros(keyed.KEYS, np.uint32), r=r, tol=0.5)
     assert got.dtype == np.uint32
-    assert np.array_equal(got, (np.abs(r) > 0.5).reshape(keyed.KEYS, keyed.LANES).sum(axis=1))
+    assert np.array_equal(got, (np.abs(r) > 0.5).reshape(keyed.KEYS, keyed.SAMPLES).sum(axis=1))
 
 
-def test_a_key_that_receives_no_live_lane_stores_the_value_of_the_identity_on_the_card():
+def test_a_key_that_receives_no_live_sample_stores_the_value_of_the_identity_on_the_card():
     x = keyed._x()
-    live = np.ones(keyed.KEYS * keyed.LANES)
-    live.reshape(keyed.KEYS, keyed.LANES)[2] = 0.0
+    live = np.ones(keyed.KEYS * keyed.SAMPLES)
+    live.reshape(keyed.KEYS, keyed.SAMPLES)[2] = 0.0
     got = _on_card(keyed.masked, np.full(keyed.KEYS, -1.0), x=x, live=live)
-    want = np.where(live.reshape(keyed.KEYS, keyed.LANES) > 0.5, x.reshape(keyed.KEYS, keyed.LANES), 0.0).sum(axis=1) + 1.0
+    want = np.where(live.reshape(keyed.KEYS, keyed.SAMPLES) > 0.5, x.reshape(keyed.KEYS, keyed.SAMPLES), 0.0).sum(axis=1) + 1.0
     assert got[2] == 1.0
     np.testing.assert_allclose(got, want, rtol=keyed.BOUND, atol=0.0)
 

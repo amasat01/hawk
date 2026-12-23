@@ -17,7 +17,7 @@ from plane_report import with_corrections
 
 here = pathlib.Path(os.environ["AETHER_RAISE_TESTS"])
 out = here / "out" / "groups_driver"
-LANES = 16
+SAMPLES = 16
 RNG = np.random.default_rng(20261203)
 EPS = np.finfo(np.float64).eps
 
@@ -124,7 +124,7 @@ def blocks(x: np.ndarray, size: int) -> np.ndarray:
 def values_checks() -> list[str]:
     """The built units on random inputs, against NumPy."""
     lines = []
-    x = RNG.normal(size=LANES)
+    x = RNG.normal(size=SAMPLES)
     rows = blocks(x, 8)
 
     got = np.asarray(hawk.deploy(raised("groupTotal"), targets=("host",))(x))
@@ -143,7 +143,7 @@ def values_checks() -> list[str]:
     want = np.roll(rows, -1, axis=1).ravel()
     lines.append(ulp.verdict("groupRing", got, want, 1))
 
-    vectors = RNG.normal(size=(LANES, 3))
+    vectors = RNG.normal(size=(SAMPLES, 3))
     got = np.asarray(hawk.deploy(raised("groupVectorTotal"), targets=("host",))(p=np.ascontiguousarray(vectors.T)))
     members = vectors.reshape(-1, 8, 3)
     want = np.repeat(np.linalg.norm(members.sum(axis=1), axis=1), 8)
@@ -161,8 +161,8 @@ def values_checks() -> list[str]:
     hawk.deploy(raised("groupKeyed"), targets=("host",))(cell=cell, place=place, count=count)
     want_place, want_count = np.zeros(40, dtype=np.int64), np.zeros(40, dtype=np.int64)
     for key in range(4):
-        lane = np.flatnonzero(cell == key)
-        want_place[lane], want_count[lane] = np.arange(lane.size), lane.size
+        sample = np.flatnonzero(cell == key)
+        want_place[sample], want_count[sample] = np.arange(sample.size), sample.size
     same = np.array_equal(place, want_place) and np.array_equal(count, want_count)
     lines.append(f"groupKeyed: rank and size {'equal' if same else 'DIFFER from'} the reference")
     return lines

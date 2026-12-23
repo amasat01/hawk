@@ -21,7 +21,7 @@ from typing import Any
 
 from .. import _ir
 from ..errors import HawkError
-from .lane_axes import current_context
+from .sample_axes import current_context
 from .value import Value, node_of, vec
 
 

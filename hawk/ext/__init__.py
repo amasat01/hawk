@@ -246,7 +246,7 @@ class IndexSet:
 
     ``width`` is the map word: ``"auto"`` (the default) is 32-bit, and the
     caller picks the 64-bit unit when the dense extent is past ``2**31 - 1``
-    (:func:`hawk._lane_bind.index_width` makes the choice from the extent);
+    (:func:`hawk._sample_bind.index_width` makes the choice from the extent);
     ``32`` and ``64`` force it. Only the 64-bit unit's key differs.
 
     ``IndexSet(prefix=True)`` is the run-time sample count: launch lane ``t < count`` runs sample
@@ -293,15 +293,15 @@ def _index_set_of(kind: Kind) -> IndexSet | None:
     return IndexSet() if kind.guard.active_set else None
 
 
-def _check_index_set(name: str, lanes: IndexSet, kind: Kind) -> None:
-    """Refuse, for the kernel ``name`` that runs the samples of ``lanes`` as the kernel it differentiates does, a ``kind``
+def _check_index_set(name: str, samples: IndexSet, kind: Kind) -> None:
+    """Refuse, for the kernel ``name`` that runs the samples of ``samples`` as the kernel it differentiates does, a ``kind``
     that runs every sample or the other form of set: its derivatives would be those of another function. The map word may
     differ, the bind checks the map against it."""
     held = _index_set_of(kind)
-    if held is None or held.prefix != lanes.prefix:
+    if held is None or held.prefix != samples.prefix:
         raise HawkError(
-            f"{name!r} runs the samples of {lanes!r}, as the kernel it differentiates does, and kind {kind.slug!r} "
-            f"declares samples={kind.samples!r}; drop kind=, or give a kind with samples={lanes!r}")
+            f"{name!r} runs the samples of {samples!r}, as the kernel it differentiates does, and kind {kind.slug!r} "
+            f"declares samples={kind.samples!r}; drop kind=, or give a kind with samples={samples!r}")
 
 
 #: What a kind declaring no guard gets: gate on a bound ``terminated``

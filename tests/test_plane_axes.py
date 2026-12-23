@@ -161,8 +161,8 @@ def test_a_store_at_two_indices_equals_assignment():
     got, expected = np.zeros(shape), np.zeros(shape)
     for _ in range(60):
         where, value = _draw(shape, "unchecked"), RNG.normal()
-        lane = evaluate(sinks, {"i0": where[0], "i1": where[1], "v": value}, shapes={"y": shape})["y"]
-        got[tuple(where)] = lane[tuple(where)]
+        sample = evaluate(sinks, {"i0": where[0], "i1": where[1], "v": value}, shapes={"y": shape})["y"]
+        got[tuple(where)] = sample[tuple(where)]
         expected[tuple(where)] = value
     assert np.array_equal(got, expected)
 
@@ -336,12 +336,12 @@ def host_reads(tmp_path_factory, cache_dir):
 
 @pytest.mark.parametrize("edge", EDGES)
 def test_a_vector_read_from_a_plane_with_two_axes_equals_numpy_on_the_host(host_reads, edge):
-    lanes = 40
-    where = np.array([_draw(FIELD.shape[1:], edge) for _ in range(lanes)], dtype=np.int32)
-    out = np.zeros((3, lanes))
+    samples = 40
+    where = np.array([_draw(FIELD.shape[1:], edge) for _ in range(samples)], dtype=np.int32)
+    out = np.zeros((3, samples))
     hawk.run(host_reads[edge], p=FIELD, i0=where[:, 0].copy(), i1=where[:, 1].copy(), y=out)
-    for lane in range(lanes):
-        np.testing.assert_array_equal(out[:, lane], _vector_expected(FIELD, list(where[lane]), edge))
+    for sample in range(samples):
+        np.testing.assert_array_equal(out[:, sample], _vector_expected(FIELD, list(where[sample]), edge))
 
 
 @hawk.kernel
@@ -352,19 +352,19 @@ def _declared_vector_read(
 
 
 def test_a_declared_table_of_vectors_is_read_at_two_indices_on_the_host(tmp_path, cache_dir):
-    lanes = 30
-    where = np.array([_draw(FIELD.shape[1:], "clamp") for _ in range(lanes)], dtype=np.int32)
+    samples = 30
+    where = np.array([_draw(FIELD.shape[1:], "clamp") for _ in range(samples)], dtype=np.int32)
     bundle = hawk.build([_declared_vector_read], tmp_path, targets=("host",), cache_dir=cache_dir)
-    out = np.zeros((3, lanes))
+    out = np.zeros((3, samples))
     hawk.run(hawk.load(tmp_path, "_declared_vector_read"), p=FIELD, i=where[:, 0].copy(),
              k=where[:, 1].copy(), y=out)
     del bundle
-    for lane in range(lanes):
-        np.testing.assert_allclose(out[:, lane], 2.0 * _vector_expected(FIELD, list(where[lane]), "clamp"),
+    for sample in range(samples):
+        np.testing.assert_allclose(out[:, sample], 2.0 * _vector_expected(FIELD, list(where[sample]), "clamp"),
                                    rtol=1e-14)
 
 
-def test_a_zero_edge_read_of_another_lanes_vector_equals_numpy_on_the_host(tmp_path, cache_dir):
+def test_a_zero_edge_read_of_another_samples_vector_equals_numpy_on_the_host(tmp_path, cache_dir):
     plane = _ir.leaf(CTX, "vocab_read", "plane_in", "p", VALUE)
     (i,) = _index_leaves(1)
     read = _ir.make_node("At", VALUE, [plane, i], edge="zero")
@@ -406,8 +406,8 @@ def test_a_flat_lookup_of_vectors_is_read_at_a_traced_index_on_the_host_under_ea
         directory.mkdir()
         hawk.build([hawk.Kernel(f"flat_{edge}", sinks)], directory, targets=("host",), cache_dir=cache_dir)
         hawk.run(hawk.load(directory, f"flat_{edge}"), p=table, i0=where, y=out)
-        for lane, w in enumerate(where):
-            np.testing.assert_array_equal(out[:, lane], _flat_expected(table, int(w), edge))
+        for sample, w in enumerate(where):
+            np.testing.assert_array_equal(out[:, sample], _flat_expected(table, int(w), edge))
 
 
 def test_the_forward_derivative_of_a_flat_lookup_vector_read_equals_numpy():
@@ -434,16 +434,16 @@ def test_a_vector_read_from_a_plane_with_two_axes_equals_numpy_on_the_device(tmp
     import cupy as cp
     from conftest import _launch
 
-    lanes = 40
-    where = np.array([_draw(FIELD.shape[1:], edge) for _ in range(lanes)], dtype=np.int32)
+    samples = 40
+    where = np.array([_draw(FIELD.shape[1:], edge) for _ in range(samples)], dtype=np.int32)
     bundle = hawk.build([hawk.Kernel(f"read_{edge}", _vector_read(edge))], tmp_path, targets=("cuda", "host"),
                           cache_dir=cache_dir)
-    out = cp.zeros((3, lanes))
+    out = cp.zeros((3, samples))
     planes = {"p": cp.asarray(FIELD), "i0": cp.asarray(where[:, 0].copy()), "i1": cp.asarray(where[:, 1].copy()), "y": out}
     _launch(bundle, f"read_{edge}", "cuda", planes).launch()
     cp.cuda.Device().synchronize()
-    for lane in range(lanes):
-        np.testing.assert_array_equal(out.get()[:, lane], _vector_expected(FIELD, list(where[lane]), edge))
+    for sample in range(samples):
+        np.testing.assert_array_equal(out.get()[:, sample], _vector_expected(FIELD, list(where[sample]), edge))
 
 
 # ---- the host rows above that read a vector from a lookup plane, on a card ----------------------------------------
@@ -464,16 +464,16 @@ def _read_on_the_card(tmp_path, cache_dir, kernel, **planes):
 @pytest.mark.gpu
 def test_a_declared_table_of_vectors_is_read_at_two_indices_on_the_device(tmp_path, cache_dir):
     """Oracle: ``_vector_expected`` under ``clamp``, doubled by the kernel."""
-    lanes = 30
-    where = np.array([_draw(FIELD.shape[1:], "clamp") for _ in range(lanes)], dtype=np.int32)
+    samples = 30
+    where = np.array([_draw(FIELD.shape[1:], "clamp") for _ in range(samples)], dtype=np.int32)
     out = _read_on_the_card(tmp_path, cache_dir, _declared_vector_read, p=FIELD, i=where[:, 0].copy(),
-                            k=where[:, 1].copy(), y=np.zeros((3, lanes)))
-    for lane in range(lanes):
-        np.testing.assert_allclose(out[:, lane], 2.0 * _vector_expected(FIELD, list(where[lane]), "clamp"), rtol=1e-14)
+                            k=where[:, 1].copy(), y=np.zeros((3, samples)))
+    for sample in range(samples):
+        np.testing.assert_allclose(out[:, sample], 2.0 * _vector_expected(FIELD, list(where[sample]), "clamp"), rtol=1e-14)
 
 
 @pytest.mark.gpu
-def test_a_zero_edge_read_of_another_lanes_vector_equals_numpy_on_the_device(tmp_path, cache_dir):
+def test_a_zero_edge_read_of_another_samples_vector_equals_numpy_on_the_device(tmp_path, cache_dir):
     """Oracle: the column of the table at the index, zeros outside it."""
     plane = _ir.leaf(CTX, "vocab_read", "plane_in", "p", VALUE)
     (i,) = _index_leaves(1)
@@ -499,5 +499,5 @@ def test_a_flat_lookup_of_vectors_is_read_at_a_traced_index_on_the_device_under_
     where = np.array([_draw((9,), edge)[0] for _ in range(30)], dtype=np.int32)
     out = _read_on_the_card(tmp_path, cache_dir, hawk.Kernel(f"flat_{edge}", sinks), p=table, i0=where,
                             y=np.zeros((3, len(where))))
-    for lane, w in enumerate(where):
-        np.testing.assert_array_equal(out[:, lane], _flat_expected(table, int(w), edge))
+    for sample, w in enumerate(where):
+        np.testing.assert_array_equal(out[:, sample], _flat_expected(table, int(w), edge))

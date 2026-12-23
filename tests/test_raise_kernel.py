@@ -354,7 +354,7 @@ def test_a_per_run_value_of_rank_one_is_refused_by_name_where_it_is_written():
 
 
 @hawk.kernel
-def group_along_axis(lane: Grid["row", "col":4], x: Scalar, y: Mutable[Scalar]):  # noqa: F821 axis labels
+def group_along_axis(sample: Grid["row", "col":4], x: Scalar, y: Mutable[Scalar]):  # noqa: F821 axis labels
     with hawk.group(over=("col",)) as g:
         y = m.where(g.any(x > 0.5), g.max(x), 0.0)
 
@@ -384,7 +384,7 @@ def test_an_exclusive_group_scan_written_in_cpp_runs_to_the_numpy_prefix_sums(tm
     """A group scan that leaves each lane's own value out, raised from C++ and built, against NumPy.
 
     Oracle: ``cumsum`` of each group of eight lanes less the lanes' own values, which no kernel of the library computes.
-    The sums add one value at a time in lane order, so each lane is within seven roundings of the sum of magnitudes.
+    The sums add one value at a time in sample order, so each sample is within seven roundings of the sum of magnitudes.
     """
     (tmp_path / "before.h").write_text(
         '#pragma once\n#include "aether/expr/Assign.h"\n#include "aether/group/Group.h"\n'

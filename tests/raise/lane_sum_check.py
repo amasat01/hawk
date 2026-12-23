@@ -1,7 +1,7 @@
-"""The kernels that read a sum or a mean over the lanes along some axes back, raised by the driver, against hawk. For
+"""The kernels that read a sum or a mean over the samples along some axes back, raised by the driver, against hawk. For
 each kernel: a hawk-authored twin and the digest of both, and the built unit on random inputs against a NumPy
-reference stated here (the oracle: the sum and the mean along one axis of a grid of lanes). The axes `over=` names
-are the ones added over: a sum over `col` that keeps `row` gives every lane the sum of its row."""
+reference stated here (the oracle: the sum and the mean along one axis of a grid of samples). The axes `over=` names
+are the ones added over: a sum over `col` that keeps `row` gives every sample the sum of its row."""
 import os
 import pathlib
 
@@ -70,8 +70,8 @@ def grids(kernel: Kernel) -> list:
 
 
 def values_checks() -> list[str]:
-    """The built units on a grid of lanes, against NumPy. Adding values in any order differs from the
-    reference by at most four roundings of a partial sum (five lanes along a column), and the division and the
+    """The built units on a grid of samples, against NumPy. Adding values in any order differs from the
+    reference by at most four roundings of a partial sum (five samples along a column), and the division and the
     reference's own rounding add one each, so 10 epsilon times the magnitudes of the terms bounds the difference per element. The values are
     positive so that no sum cancels."""
     x = RNG.uniform(0.5, 1.5, size=(ROWS, COLUMNS))

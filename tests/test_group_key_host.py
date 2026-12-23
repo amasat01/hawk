@@ -1,10 +1,10 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-"""A group by key run on the host: the lanes of one key are a group, in lane order, and the rank of a lane is its place in the run.
+"""A group by key run on the host: the lanes of one key are a group, in sample order, and the rank of a lane is its place in the run.
 
 Every value is checked against a reference written here from the keys alone, never against the kernel's own output: NumPy's
-per-key selection of the lanes (``np.flatnonzero(keys == k)``, which is in lane order) with ``np.sum`` and ``np.cumsum``. The
+per-key selection of the lanes (``np.flatnonzero(keys == k)``, which is in sample order) with ``np.sum`` and ``np.cumsum``. The
 values are whole numbers in 64-bit floats, so any association of the additions gives the same bits.
 """
 

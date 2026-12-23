@@ -17,7 +17,7 @@ import hawk
 import hawk.math as m
 from hawk import Mutable, Scalar, _ir, kernel
 from hawk.trace import flow
-from hawk.trace.lane_axes import trace_context
+from hawk.trace.sample_axes import trace_context
 
 
 def _deployed(source: str, name: str, cache_dir, filename: str = "model.py", **names):
@@ -76,12 +76,12 @@ def test_the_cells_a_definition_closes_over_are_read_when_it_is_traced(cache_dir
 
 # --- a helper's effect happens once ------------------------------------------------------------------------------------
 
-LANES = np.array([-2.0, 3.0, 0.5, -0.25])
+SAMPLES = np.array([-2.0, 3.0, 0.5, -0.25])
 
 
 def _run(traced, cache_dir):
     plan = hawk.deploy(traced, targets=("host",), cache_dir=cache_dir)
-    return _apply(plan, LANES)
+    return _apply(plan, SAMPLES)
 
 
 def test_a_helper_that_appends_before_a_traced_branch_appends_once(cache_dir):
@@ -101,7 +101,7 @@ def test_a_helper_that_appends_before_a_traced_branch_appends_once(cache_dir):
         a = helper(x, terms)
         y = a + sum(terms)
 
-    np.testing.assert_array_equal(_run(accumulates, cache_dir), np.abs(LANES) + LANES)
+    np.testing.assert_array_equal(_run(accumulates, cache_dir), np.abs(SAMPLES) + SAMPLES)
     assert len(runs) == 1
 
 
@@ -126,7 +126,7 @@ def test_a_helper_that_stores_into_a_caller_dict_before_a_traced_branch_stores_o
         a = helper(x, out)
         y = a + out["seen"]
 
-    np.testing.assert_array_equal(_run(stores, cache_dir), np.abs(LANES) + LANES)
+    np.testing.assert_array_equal(_run(stores, cache_dir), np.abs(SAMPLES) + SAMPLES)
     assert writes == ["seen"]
 
 
@@ -156,8 +156,8 @@ def test_a_nested_helper_with_traced_flow_runs_each_level_once(cache_dir):
         a = outer(x, terms)
         y = a + sum(terms)
 
-    a = np.abs(LANES)
-    np.testing.assert_array_equal(_run(nests, cache_dir), np.where(a > 1.0, a, a + 1.0) + 2.0 * LANES)
+    a = np.abs(SAMPLES)
+    np.testing.assert_array_equal(_run(nests, cache_dir), np.where(a > 1.0, a, a + 1.0) + 2.0 * SAMPLES)
     assert sorted(runs) == ["inner", "outer"]
 
 

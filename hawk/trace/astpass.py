@@ -46,7 +46,7 @@ from typing import Any
 from .. import _integers, _ir
 from ..errors import HawkError
 from ..retired import refuse_retired
-from .lane_axes import current_context
+from .sample_axes import current_context
 from .value import (
     Value,
     dispatch_node,
@@ -995,7 +995,7 @@ def _as_switch(value: Value, shared: bool = False) -> Value:
     would run an arm's costly work on every path: the value is a vector or matrix
     (a select evaluates every arm), one of several names the same ``if`` merges
     (``shared``: their arms read the same work, so a ``?:`` names it ahead and runs it in every
-    lane), or an arm's own transcendental, division, loop or dispatch is read twice in it. A lone
+    sample), or an arm's own transcendental, division, loop or dispatch is read twice in it. A lone
     rank-0 chain whose costly work inlines into the ``?:`` is lazy already and stays a ``select``.
 
     The selector is ``c0 ? 0 : c1 ? 1 : ... : n`` over the chain's conditions, so
@@ -1068,7 +1068,7 @@ def _costly_arm(arms: list, conds: list, shared: bool) -> bool:
     """Whether some arm owns (no other arm and no condition reads it) a costly node that a
     ``select`` would compute on every path. ``shared`` says the value is not read alone: a vector or
     matrix, or one of several names an ``if`` merges, whose arms read the same work (a ``?:`` is lazy
-    only while nothing else reads that work, so a named transcendental runs in every lane). Alone, a
+    only while nothing else reads that work, so a named transcendental runs in every sample). Alone, a
     transcendental or division counts when its arm reads it twice, by structure: a value written
     twice is read twice."""
     key = _ir.structural_keys(_ir.post_order([*arms, *conds]))
@@ -1888,7 +1888,7 @@ def _group_commits(stmts: list[ast.stmt], filename: str) -> list[str]:
     return inside
 
 
-#: The reductions over lane axes: a collective, never inside a branch or a ``for``.
+#: The reductions over sample axes: a collective, never inside a branch or a ``for``.
 _REDUCTIONS = ("sum", "max", "min", "mean")
 
 

@@ -1,11 +1,11 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-"""Where a per-lane value wider than a thread's registers lives (:mod:`raptor.wings.base.wide`).
+"""Where a per-sample value wider than a thread's registers lives (:mod:`raptor.wings.base.wide`).
 
 Rows: what the pass places and what it leaves (the corpus of :mod:`_wide_kernels`), the sidecar record and
 its scratch planes, the build option ``wide_form``, the host text that places nothing, the identity that keeps
-a store under a condition one store (``select(c, v, set(v, i, x))``), the 32-bit integers of a lane set,
+a store under a condition one store (``select(c, v, set(v, i, x))``), the 32-bit integers of a sample set,
 and, on a device, the corpus values against NumPy.
 
 Run as a script, this file is the wide gate (``make gate-wide``): it builds and runs the corpus here and in the
@@ -61,7 +61,7 @@ def _build(entry, tmp_path, cache_dir, **options):
 # -- what the pass places -----------------------------------------------------------------------
 
 
-def test_launch_bounds_are_refused_on_a_warp_per_lane_kernel(tmp_path, cache_dir):
+def test_launch_bounds_are_refused_on_a_warp_per_sample_kernel(tmp_path, cache_dir):
     with pytest.raises(HawkError, match=r"launch_bounds.*fill_mask.*warp per lane"):
         hawk.build(
             [W.fill_mask],
@@ -88,7 +88,7 @@ def test_a_host_build_refuses_the_team_form_from_the_host_card(tmp_path, cache_d
 
 
 def test_a_bundle_with_a_host_target_has_the_team_form_refused_by_the_host_card_only():
-    """The device library builds the warp per lane beside a host; the host library refuses it from its own card."""
+    """The device library builds the warp per sample beside a host; the host library refuses it from its own card."""
     from hawk.artifact import emit_source
 
     with pytest.raises(HawkError, match=TEAM_REFUSED_BY_THE_HOST):
@@ -100,7 +100,7 @@ def test_a_bundle_with_a_host_target_has_the_team_form_refused_by_the_host_card_
         )
 
 
-def test_a_segmented_kernel_whose_device_unit_is_a_warp_per_lane_is_refused_by_emit_source_as_worked_by_a_team():
+def test_a_segmented_kernel_whose_device_unit_is_a_warp_per_sample_is_refused_by_emit_source_as_worked_by_a_team():
     """Oracle: the backend's record of the device target states the team of the warp form, so the split is a team kernel's,
     not a reduction's."""
     from hawk.artifact import emit_source
@@ -192,7 +192,7 @@ def test_the_host_arm_of_the_warp_form_corpus_is_exact(name, mode, tmp_path, cac
     import _oracle as O
 
     entry, real = W.CORPUS[name], np.float32 if mode == "float32" else np.float64
-    n = W.LANES_HOST
+    n = W.SAMPLES_HOST
     planes = entry.planes(np.random.default_rng(7), real, n, True)
     run = {k: v.copy() for k, v in planes.items()}
     run[entry.out] = np.zeros(entry.shape(n), real)
@@ -316,7 +316,7 @@ def test_the_device_text_of_a_wide_row_of_a_two_axis_table_is_a_loop_not_unrolle
     entry, mode
 ):
     """Emitted without a compiler, so it runs wherever the lowering does: where the device writes the placed form (a grouped
-    kernel is not a warp per lane), the 512 reads of a row of a table with two axes are one run over its last axis, written in
+    kernel is not a warp per sample), the 512 reads of a row of a table with two axes are one run over its last axis, written in
     a loop under ``AETHER_NO_UNROLL`` and never as a 512-element local."""
     text = _device_text_beside_a_host(entry, mode)
     assert "AETHER_NO_UNROLL()" in text and "Item<Real, 512>" not in text
@@ -325,7 +325,7 @@ def test_the_device_text_of_a_wide_row_of_a_two_axis_table_is_a_loop_not_unrolle
 
 @pytest.mark.parametrize("entry", ["matvec_in", "matvec_computed"])
 @pytest.mark.parametrize("mode", ["float32", "float64"])
-def test_the_device_text_of_a_wide_row_of_a_two_axis_table_beside_a_host_is_a_warp_per_lane_summed_across_its_lanes(
+def test_the_device_text_of_a_wide_row_of_a_two_axis_table_beside_a_host_is_a_warp_per_sample_summed_across_its_samples(
     entry, mode
 ):
     """The 512 reads of a row are split over the 32 lanes of a warp (16 each, from the lane's own word) and each output is the
@@ -455,7 +455,7 @@ def test_a_wide_output_is_staged_through_a_block_that_serves_several_lanes(
 @pytest.mark.parametrize(
     "entry", ["fill_mask_seg", "steps_matvec_k8", "steps_early_k8", "dot_norm"]
 )
-def test_a_stepped_or_automatic_kernel_is_a_warp_per_lane_on_a_device_bundle(
+def test_a_stepped_or_automatic_kernel_is_a_warp_per_sample_on_a_device_bundle(
     entry, tmp_path, cache_dir
 ):
     kernel, bundle = _build(entry, tmp_path, cache_dir, precision="float32")
@@ -467,7 +467,7 @@ def test_a_stepped_or_automatic_kernel_is_a_warp_per_lane_on_a_device_bundle(
     )
     assert (
         "team_planes" not in side
-    )  # nothing is placed in a scratch plane: the value is sliced across the lanes
+    )  # nothing is placed in a scratch plane: the value is sliced across the samples
 
 
 def test_the_text_of_the_one_measured_class_does_not_depend_on_the_arch(
@@ -552,12 +552,12 @@ def test_a_narrow_vector_stored_under_a_condition_is_one_store_too():
     assert not _vector_selects(both)
 
 
-# -- the integers of a lane set ---------------------------------------------------------------
+# -- the integers of a sample set ---------------------------------------------------------------
 
 
 def _set_text(tmp_path, cache_dir, kind, name):
-    def body(lane: hawk.Index, th: Table[hawk.Scalar], y: Mutable[Scalar]):
-        y = th.at(lane * 3 + 1) + 1.0
+    def body(sample: hawk.Index, th: Table[hawk.Scalar], y: Mutable[Scalar]):
+        y = th.at(sample * 3 + 1) + 1.0
 
     kernel = hawk.kernel(body, kind=kind)
     return _unit(
@@ -568,17 +568,17 @@ def _set_text(tmp_path, cache_dir, kind, name):
     )
 
 
-def test_a_lane_set_of_32_bit_width_computes_its_lane_in_32_bits(tmp_path, cache_dir):
+def test_a_sample_set_of_32_bit_width_computes_its_sample_in_32_bits(tmp_path, cache_dir):
     text = _set_text(tmp_path, cache_dir, Kind("s32", samples=IndexSet(width=32)), "a")
     assert "using Int" not in text and "std::int32_t" in text
 
 
-def test_a_lane_set_of_64_bit_width_computes_its_lane_in_64_bits(tmp_path, cache_dir):
+def test_a_sample_set_of_64_bit_width_computes_its_sample_in_64_bits(tmp_path, cache_dir):
     text = _set_text(tmp_path, cache_dir, Kind("s64", samples=IndexSet(width=64)), "b")
     assert "using Int" not in text and "std::int64_t" in text
 
 
-def test_a_kernel_on_every_lane_has_no_integer_of_its_own(tmp_path, cache_dir):
+def test_a_kernel_on_every_sample_has_no_integer_of_its_own(tmp_path, cache_dir):
     _, bundle = _build("fill_mask", tmp_path, cache_dir)
     assert "using Int" not in _unit(bundle, "fill_mask")
 
@@ -732,7 +732,7 @@ def _gate(root: pathlib.Path) -> int:
     for arch in dict.fromkeys((ARCH, "sm_80")):
         for bits in (32, 64):
             kind = Kind(f"gate_set{bits}", samples=IndexSet(width=bits))
-            kernel = W.lane_set_kernel(kind)
+            kernel = W.sample_set_kernel(kind)
             bundle = hawk.build(
                 [kernel],
                 root / f"c8_{bits}_{arch}",
@@ -765,7 +765,7 @@ def _gate(root: pathlib.Path) -> int:
             got = W.run_device(
                 entry,
                 mode,
-                W.LANES[entry],
+                W.SAMPLES[entry],
                 cache_dir=CACHE / "tree",
                 repeats=1,
                 want_dir=CACHE / "want",
@@ -777,7 +777,7 @@ def _gate(root: pathlib.Path) -> int:
     # the derivative rows against central differences of their primals' NumPy references (float64, exact data)
     fd = {}
     for entry in ("fill_mask_jvp", "matvec_in_jvp", "fill_mask_vjp", "matvec_in_vjp"):
-        n = W.LANES[entry]
+        n = W.SAMPLES[entry]
         got = W.run_device(entry, "float64", n, cache_dir=CACHE / "tree", repeats=1)
         planes = W.CORPUS[entry].planes(np.random.default_rng(7), np.float64, n, True)
         fd[entry] = bool(
@@ -814,7 +814,7 @@ def _within_rounding(entry: str, mode: str, out) -> bool:
     """Whether ``out``, a corpus row on rounding data, is within the summation bound ``2 W eps sum|terms|`` of the exact result
     (the planes taken in float64; the terms' magnitudes from the absolute planes, which bound a multilinear row)."""
     real = np.float32 if mode == "float32" else np.float64
-    n = W.LANES[entry]
+    n = W.SAMPLES[entry]
     planes = {
         k: np.asarray(v, np.float64)
         for k, v in W.CORPUS[entry]
@@ -858,7 +858,7 @@ def _compare(root: pathlib.Path) -> int:
                 got = W.run_device(
                     entry,
                     mode,
-                    W.LANES[entry],
+                    W.SAMPLES[entry],
                     cache_dir=CACHE / "tree",
                     exact=exact,
                     repeats=W.REPEATS.get(entry, 7) if exact else 1,
@@ -869,7 +869,7 @@ def _compare(root: pathlib.Path) -> int:
                 )
                 if (
                     not same and "hawk_wl" in mine[entry, mode]["text"]
-                ):  # a warp per lane sums in another order: held to the rounding bound
+                ):  # a warp per sample sums in another order: held to the rounding bound
                     same = _within_rounding(entry, mode, got["out"])
                 identical.append(same)
                 key = f"{entry}_{mode}_{int(exact)}"

@@ -3,7 +3,7 @@
 
 """What a build beside a device places in scratch planes, read from the sidecar the build states (no device compiler is run).
 
-A per-lane value wider than a thread's registers is placed in a scratch plane the plan of the placing target names
+A per-sample value wider than a thread's registers is placed in a scratch plane the plan of the placing target names
 (``launch.wide`` and ``team_planes``) when the plane form wins over registers, and stays in registers when it does not. The
 host places for its own text; the warp text of the device keeps its wide values in its team and places none. The corpus of
 :mod:`_wide_kernels` gives each case a known answer: the width of the wide value is its declared extent, the number of planes is the
@@ -196,7 +196,7 @@ STEP_LOOP = re.compile(
 
 
 def test_a_step_loop_writes_the_carried_plane_once_after_the_loop_from_the_last_trip():
-    """A warp per lane: the plane the steps carry is a register of the lane, set from each trip's new value; after the loop it is
+    """A warp per sample: the plane the steps carry is a register of the sample, set from each trip's new value; after the loop it is
     staged once (not once per trip) and written out once, by the block, after a barrier."""
     text = _device_text("steps_fill_k8")
     loops = list(STEP_LOOP.finditer(text))

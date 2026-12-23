@@ -14,7 +14,7 @@ from hawk.errors import HawkError
 
 def make(over, contract):
     @kernel
-    def k(lane: Grid["a":4, "b":4], x: Scalar) -> Scalar:
+    def k(sample: Grid["a":4, "b":4], x: Scalar) -> Scalar:
         return hawk.sum(x, over=over, contract=contract)
 
     return k
@@ -29,7 +29,7 @@ def reading_back(over, contract):
     """A kernel that divides by the sum, so that the reduction is a node of the walk."""
 
     @kernel
-    def k(lane: Grid["a":4, "b":4], x: Scalar, y: Mutable[Scalar]):
+    def k(sample: Grid["a":4, "b":4], x: Scalar, y: Mutable[Scalar]):
         y = x / hawk.sum(x, over=over, contract=contract)
 
     return k
@@ -45,11 +45,11 @@ def grids(k):
 
 
 @pytest.mark.parametrize("contract", ["auto", "ordered"])
-def test_a_keyed_sum_states_every_lane_axis_of_the_launch(contract):
+def test_a_keyed_sum_states_every_sample_axis_of_the_launch(contract):
     assert grids(reading_back("a", contract)) == [(("a", 4), ("b", 4))]
 
 
-def test_a_sum_over_every_lane_states_no_grid():
+def test_a_sum_over_every_sample_states_no_grid():
     assert grids(reading_back(None, "auto")) == [()]
 
 
@@ -69,7 +69,7 @@ def test_a_body_over_two_grids_that_differ_in_one_extent_has_two_digests():
 
     def over(extent):
         @kernel
-        def k(lane: Grid["a":4, "b":extent], x: Scalar) -> Scalar:
+        def k(sample: Grid["a":4, "b":extent], x: Scalar) -> Scalar:
             return hawk.sum(x, over="a")
 
         return k
@@ -78,7 +78,7 @@ def test_a_body_over_two_grids_that_differ_in_one_extent_has_two_digests():
 
 
 def test_a_reduction_in_either_arm_of_a_branch_is_refused_by_name():
-    """A reduction is a collective every lane reaches, so neither arm of a condition may hold one."""
+    """A reduction is a collective every sample reaches, so neither arm of a condition may hold one."""
     with pytest.raises(HawkError, match="reduces over the samples, a collective every lane reaches"):
 
         @kernel

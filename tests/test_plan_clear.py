@@ -18,9 +18,9 @@ N = 8
 
 
 @hawk.kernel
-def tally(x: Scalar, lane: hawk.Index, acc: Mutable[Scalar], other: Mutable[Scalar]):
-    hawk.scatter(acc, contract="compensated")[lane] += x
-    hawk.scatter(other, contract="plain")[lane] += x
+def tally(x: Scalar, sample: hawk.Index, acc: Mutable[Scalar], other: Mutable[Scalar]):
+    hawk.scatter(acc, contract="compensated")[sample] += x
+    hawk.scatter(other, contract="plain")[sample] += x
 
 
 @pytest.fixture(scope="module")
@@ -29,10 +29,10 @@ def plan(cache_dir):
 
 
 def _planes(x):
-    return {"x": x, "lane": (np.arange(N) % 2).astype(np.int32), "acc": np.zeros(2), "other": np.zeros(2)}
+    return {"x": x, "sample": (np.arange(N) % 2).astype(np.int32), "acc": np.zeros(2), "other": np.zeros(2)}
 
 
-def _by_lane(x):
+def _by_sample(x):
     return np.array([x[0::2].sum(), x[1::2].sum()])
 
 
@@ -42,10 +42,10 @@ def test_clear_zeroes_the_named_plane_and_leaves_the_others(plan):
     bound = plan.bind(**planes)
     bound.launch()
     bound.launch()
-    np.testing.assert_allclose(planes["acc"], 2 * _by_lane(x))
+    np.testing.assert_allclose(planes["acc"], 2 * _by_sample(x))
     bound.clear("acc")
     assert not planes["acc"].any()
-    np.testing.assert_allclose(planes["other"], 2 * _by_lane(x))
+    np.testing.assert_allclose(planes["other"], 2 * _by_sample(x))
 
 
 def test_a_launch_after_a_clear_equals_a_launch_of_a_fresh_plan(plan):

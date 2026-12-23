@@ -76,21 +76,21 @@ def both_ends(x: Scalar, high: Mutable[Scalar], high_at: Mutable[Scalar], low: M
 
 
 def _row_winners(x, pick):
-    """The (value, lane) of every row of 32 samples by NumPy: the NaN-ignoring extreme, the lowest lane among equals, and a row of
-    NaNs holding no winner (NaN, lane N)."""
-    values, lanes = [], []
+    """The (value, sample) of every row of 32 samples by NumPy: the NaN-ignoring extreme, the lowest sample among equals, and a row of
+    NaNs holding no winner (NaN, sample N)."""
+    values, samples = [], []
     for first in range(0, N, 32):
         row = x[first : first + 32]
         if np.isnan(row).all():
             values.append(np.nan)
-            lanes.append(N)
+            samples.append(N)
         else:
             values.append(row[pick(row)])
-            lanes.append(first + pick(row))
-    return np.array(values), np.array(lanes)
+            samples.append(first + pick(row))
+    return np.array(values), np.array(samples)
 
 
-def test_the_row_cells_of_the_positions_of_an_extreme_are_numpys_winners_with_the_lowest_lane_on_a_tie(tmp_path, cache_dir):
+def test_the_row_cells_of_the_positions_of_an_extreme_are_numpys_winners_with_the_lowest_sample_on_a_tie(tmp_path, cache_dir):
     x = np.random.default_rng(33).normal(size=N)
     x[5] = x[9] = x.max() + 1.0  # a tie for the maximum of the first row
     x[40] = x[41] = x.min() - 1.0  # a tie for the minimum of the second row
@@ -99,12 +99,12 @@ def test_the_row_cells_of_the_positions_of_an_extreme_are_numpys_winners_with_th
     status, held = E.run_c(art, tmp_path, N, psc_x=x)
     assert status == 0
     for name, pick in (("high", np.nanargmax), ("low", np.nanargmin)):
-        values, lanes = _row_winners(x, pick)
+        values, samples = _row_winners(x, pick)
         assert np.array_equal(held[f"wout_{name}"][:ROWS], values, equal_nan=True)
-        # the lane of a column's row winner is in the companion plane of the sink; the position sink repeats the pair
-        assert np.array_equal(held[f"wout_{name}_comp"][:ROWS], lanes)
+        # the sample of a column's row winner is in the companion plane of the sink; the position sink repeats the pair
+        assert np.array_equal(held[f"wout_{name}_comp"][:ROWS], samples)
         assert np.array_equal(held[f"wout_{name}_at"][:ROWS], values, equal_nan=True)
-        assert np.array_equal(held[f"wout_{name}_at_comp"][:ROWS], lanes)
+        assert np.array_equal(held[f"wout_{name}_at_comp"][:ROWS], samples)
 
 
 @pytest.mark.parametrize("kernel", [energy, widest, both_ends], ids=lambda k: k.name)

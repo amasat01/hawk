@@ -4,11 +4,11 @@
 """``hawk.scatter(mask)[word] |= bits``: a bit mask written by key.
 
 An ``Int32`` / ``UInt32`` plane is the mask (a word per key, 32 bits each; there
-is no 64-bit integer plane), and every lane ORs its bits into the word its key
+is no 64-bit integer plane), and every sample ORs its bits into the word its key
 names. The commit is the target's atomic OR (``atomicOr`` on the device, an
 ``atomic_ref`` under the host team) and the C target's serial ``|=`` at the
 clamped row; the result is the exact integer ``np.bitwise_or.at`` gives, for any
-number of lanes hitting one word, on every target, bit for bit. A bit mask has
+number of samples hitting one word, on every target, bit for bit. A bit mask has
 no derivative: ``vjp`` and ``jvp`` refuse by name.
 """
 
@@ -38,7 +38,7 @@ def mark_signed(word: Index, bit: Int32, mask: Mutable[Int32]):
 
 def _inputs(dtype):
     rng = np.random.default_rng(3)
-    # most lanes hit word 0: the contended case; the rest spread over the others
+    # most samples hit word 0: the contended case; the rest spread over the others
     word = np.where(rng.random(N) < 0.5, 0, rng.integers(0, WORDS, N)).astype(np.int32)
     bit = (np.uint32(1) << (np.arange(N) % 32).astype(np.uint32)).astype(dtype)
     return word, bit
@@ -57,7 +57,7 @@ def bundle(tmp_path_factory, cache_dir):
 
 
 @pytest.mark.parametrize("name, dtype", [("mark", np.uint32), ("mark_signed", np.int32)])
-def test_many_lanes_into_one_word_equal_bitwise_or_at_on_the_host(bundle, name, dtype):
+def test_many_samples_into_one_word_equal_bitwise_or_at_on_the_host(bundle, name, dtype):
     word, bit = _inputs(dtype)
     mask = np.zeros(WORDS, dtype)
     _launch(bundle, name, "host", {"word": word, "bit": bit, "mask": mask}).launch()
@@ -124,7 +124,7 @@ def mark_two_axes(i: Index, k: Index, bit: UInt32, mask: Mutable[UInt32, "bin":3
     hawk.scatter(mask)[i, k] |= bit
 
 
-def test_many_lanes_into_a_plane_with_two_axes_equal_bitwise_or_at_on_the_host(tmp_path, cache_dir):
+def test_many_samples_into_a_plane_with_two_axes_equal_bitwise_or_at_on_the_host(tmp_path, cache_dir):
     rng = np.random.default_rng(11)
     i = rng.integers(0, 3, N).astype(np.int32)
     k = rng.integers(0, 4, N).astype(np.int32)

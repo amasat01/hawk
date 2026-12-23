@@ -151,9 +151,9 @@ def test_a_reduce_or_out_sink_refuses():
 
     @kernel
     def scattering(
-        x: Scalar, lane: Index, terminated: Terminated, acc: Mutable[Scalar]
+        x: Scalar, sample: Index, terminated: Terminated, acc: Mutable[Scalar]
     ):
-        hawk.scatter(acc)[lane] += x
+        hawk.scatter(acc)[sample] += x
         terminated = x > 1.0
 
     with pytest.raises(HawkError, match=r"'scattering'.*not a step kernel"):
@@ -234,9 +234,9 @@ def test_the_decorator_form_refuses_what_hawk_steps_refuses():
         kernel(steps=4)(plain)
 
     def scattering(
-        x: Scalar, lane: Index, terminated: Terminated, acc: Mutable[Scalar]
+        x: Scalar, sample: Index, terminated: Terminated, acc: Mutable[Scalar]
     ):
-        hawk.scatter(acc)[lane] += x
+        hawk.scatter(acc)[sample] += x
         terminated = x > 1.0
 
     with pytest.raises(HawkError, match=r"'scattering'.*not a step kernel"):
@@ -397,9 +397,9 @@ def test_auto_refuses_what_hawk_steps_refuses():
         hawk.steps(plain, "auto")
 
     def scattering(
-        x: Scalar, lane: Index, terminated: Terminated, acc: Mutable[Scalar]
+        x: Scalar, sample: Index, terminated: Terminated, acc: Mutable[Scalar]
     ):
-        hawk.scatter(acc)[lane] += x
+        hawk.scatter(acc)[sample] += x
         terminated = x > 1.0
 
     with pytest.raises(HawkError, match=r"'scattering'.*not a step kernel"):

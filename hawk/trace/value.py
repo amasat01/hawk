@@ -31,8 +31,8 @@ INDEX32 = _ir.TensorType((), "int32", "index")
 
 
 def _context() -> Any:
-    """The context of the body being traced (a local import: ``lane_axes`` imports this module)."""
-    from .lane_axes import current_context
+    """The context of the body being traced (a local import: ``sample_axes`` imports this module)."""
+    from .sample_axes import current_context
 
     return current_context()
 
@@ -40,7 +40,7 @@ def _context() -> Any:
 def _index_type() -> _ir.TensorType:
     """The type of the sample index of the body being traced: ``i64`` in a kernel that states ``index_width=64``, else
     ``i32``."""
-    from .lane_axes import index_dtype
+    from .sample_axes import index_dtype
 
     return _ir.TensorType((), index_dtype())
 
@@ -225,14 +225,14 @@ class Value:
         """``u.at(i)`` / ``u.at(row=…, col=…)``: this per-sample input read at another sample, by flat sample index or by
         every ``Grid`` axis. ``edge`` is what a coordinate outside its axis (a flat index outside the launch) reads:
         ``"clamp"`` (the edge sample), ``"wrap"`` (modulo the extent) or ``"zero"``."""
-        from .lane_axes import read_at
+        from .sample_axes import read_at
 
         return read_at(self, positional, named, edge)
 
     def near(self, *, edge: str = "clamp", **offsets: Any) -> Value:
-        """``u.near(col=1)``: this per-sample input read at this lane's coordinates moved by the integer offsets on the
-        named ``Grid`` axes; an axis not named keeps this lane's coordinate. ``edge`` is as in :meth:`at`."""
-        from .lane_axes import near
+        """``u.near(col=1)``: this per-sample input read at this sample's coordinates moved by the integer offsets on the
+        named ``Grid`` axes; an axis not named keeps this sample's coordinate. ``edge`` is as in :meth:`at`."""
+        from .sample_axes import near
 
         return near(self, offsets, edge)
 
@@ -861,7 +861,7 @@ def n_samples() -> Value:
 
 
 def sample_index() -> Value:
-    """This lane's GLOBAL sample index, as a value (the ``own(i)``): it is
+    """This sample's GLOBAL sample index, as a value (the ``own(i)``): it is
     ``base + flat`` under a partition, so an expression built on it is
     partition-invariant — safe for the oracle to compare — and lets a
     2-D-domain kernel recover the coordinates a flattened launch folded
@@ -873,7 +873,7 @@ def sample_position() -> Value:
     """This sample's position ``t`` in the launch, as a value: ``base + flat``.
 
     Equal to :func:`sample_index` in a plain launch. Under a index set
-    (``Kind(..., samples=IndexSet())``) :func:`sample_index` is the lane the map
+    (``Kind(..., samples=IndexSet())``) :func:`sample_index` is the sample the map
     names, ``map[t]``, and this is ``t`` itself, the slot a compacted output
     ``out[sample_position()]`` is written at."""
     return Value(_ir.make_node("SamplePosition", _index_type(), context=_context()))
@@ -1535,7 +1535,7 @@ class _SinkRef:
 
 class MutableRef(_SinkRef):
     """A ``Mutable[...]`` parameter, assigned with ``out[...] = value``. ``broadcast`` states the output a kind keeps per
-    sample (:class:`hawk.ext.Output`): a reduction over every lane written whole is then repeated in every lane."""
+    sample (:class:`hawk.ext.Output`): a reduction over every sample written whole is then repeated in every sample."""
 
     __slots__ = ("broadcast",)
 
@@ -1644,7 +1644,7 @@ class MutableRef(_SinkRef):
         """Commit ``node``, a value that is one per key over the sample axes ``kept`` (an expression around ``hawk.sum(x, over=...)``),
         as the store by key ``hawk.scatter(plane)[coordinates] = value`` at the plane's kept coordinates. The library cuts it into a
         stage of its own over the keys, so no sample stores it and each key is stored once."""
-        from .lane_axes import LaneAxes, _trace
+        from .sample_axes import SampleAxes, _trace
 
         labels = [label for label, _ in kept]
         if labels != [label for label, _ in self.axes]:
@@ -1661,16 +1661,16 @@ class MutableRef(_SinkRef):
                 f"`{self.name} = hawk.sum(x, over=...)`"
             )
         grid = getattr(_trace, "axes", ((None, None),))
-        lane = LaneAxes(grid)
+        sample = SampleAxes(grid)
         place = [label for label, _ in grid]
-        coordinates = [node_of(lane[place.index(label)]) for label in labels]
+        coordinates = [node_of(sample[place.index(label)]) for label in labels]
         by_key(self, coordinates, node, "store", edge="unchecked")
 
     def _addressed(self, sinks: list, coordinates: tuple, reduction: Any) -> list:
-        """The accumulates ``sinks`` of a sum over some sample axes at the lane's coordinate on each kept axis, as the scatter
+        """The accumulates ``sinks`` of a sum over some sample axes at the sample's coordinate on each kept axis, as the scatter
         ``hawk.scatter(plane)[coordinates]`` states it. A vector or matrix payload keeps one sink per entry, addressed at the
         entry's own coordinates first: the plane's axes are the payload's, then the kept ones. Each entry names the
-        ``reduction`` it stores, as a scalar sum does, so the library reads one flat key for the lane's run."""
+        ``reduction`` it stores, as a scalar sum does, so the library reads one flat key for the sample's run."""
         if not self.ttype.shape:
             return [
                 _ir.addressed(sink, coordinates, self.axes)

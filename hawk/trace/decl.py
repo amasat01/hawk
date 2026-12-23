@@ -270,11 +270,11 @@ class Plane:
     staged: bool = False
     #: ``Grid[...]``: ``((label, extent|None), ...)``, the launch shape.
     grid: tuple = ()
-    #: ``Sorted[Index]``: the values are non-decreasing along the flat lane (a
+    #: ``Sorted[Index]``: the values are non-decreasing along the flat sample (a
     #: promise the bind checks only under ``HAWK_CHECK_SORTED``).
     sorted: bool = False
     #: ``Param[Vector[W]]``/``Param[Matrix[R,C]]``/``Param[Table[...]]``: the
-    #: shape of the ONE value every lane shares (empty for any other plane).
+    #: shape of the ONE value every sample shares (empty for any other plane).
     shared: tuple = ()
     #: ``Annotated[T, Meta(...)]``: opaque ``(key, value)`` pairs the description carries for a reader.
     meta: tuple = ()
@@ -283,7 +283,7 @@ class Plane:
     group: tuple = ()
     #: The name of the appended plane a one-element count belongs to (``hawk.append``), else empty.
     counts: str = ""
-    #: The name of the plane a plane of winner lanes ranks (``hawk.scatter(y, contract="ordered")[k].min(v)`` makes one), else empty.
+    #: The name of the plane a plane of winner samples ranks (``hawk.scatter(y, contract="ordered")[k].min(v)`` makes one), else empty.
     winner_of: str = ""
     #: The name of the plane a correction plane compensates (the correction a ``contract="compensated"`` add into that plane
     #: commits), else empty.
@@ -360,15 +360,15 @@ class Table:
 
 
 class Grid:
-    """``Grid["channel", "sample":8192]`` — the shape of the launch: one lane per
-    point, the body is one lane's code.
+    """``Grid["channel", "sample":8192]`` — the shape of the launch: one sample per
+    point, the body is one sample's code.
 
     Labels are in numpy order and the LAST axis is the fastest (consecutive
-    lanes). A bare label is a runtime extent and may only be first; ``"l":k`` is
+    samples). A bare label is a runtime extent and may only be first; ``"l":k`` is
     static, and every axis may be. The body reads an axis as an Index:
-    ``lane.channel``, ``lane[0]`` (0 is the slowest, -1 the fastest), and
-    ``lane.flat`` is the flat lane index. A coordinate, never a neighbour: read
-    another lane with ``u.at(...)``."""
+    ``sample.channel``, ``sample[0]`` (0 is the slowest, -1 the fastest), and
+    ``sample.flat`` is the flat sample index. A coordinate, never a neighbour: read
+    another sample with ``u.at(...)``."""
 
     def __class_getitem__(cls, key: object) -> Plane:
         items = _items(key)
@@ -488,14 +488,14 @@ class WideOut:
 
 @dataclass(frozen=True)
 class _ParamPlane(Plane):
-    """``Param`` — one value shared by every lane, whatever type it wraps.
+    """``Param`` — one value shared by every sample, whatever type it wraps.
 
     ``Param[T]`` is the one rule: the bare type ``T`` (``Scalar``, ``Vector[W]``,
-    ``Matrix[R,C]``, ``Table[...]``) is per-lane, and ``Param`` in front of it makes it
-    ONE value that all lanes read. A scalar is passed by value (``Param[Int32]``,
+    ``Matrix[R,C]``, ``Table[...]``) is per-sample, and ``Param`` in front of it makes it
+    ONE value that all samples read. A scalar is passed by value (``Param[Int32]``,
     ``Param[UInt32]`` an integer one, as a Python ``int``); a vector, matrix or
     named-axis table is passed as an array of its own shape and read in the body as
-    ``p[j]``, ``p[i, j]``, ``p.at(...)`` or whole, from memory, never copied per lane."""
+    ``p[j]``, ``p[i, j]``, ``p.at(...)`` or whole, from memory, never copied per sample."""
 
     def __getitem__(self, t: object) -> Plane:
         """``Param[t]``: ``t`` as one value shared by all samples.
@@ -575,14 +575,14 @@ def _extent(what: str, w: object) -> int:
     return int(w)
 
 
-#: Words a ``Grid`` label may not be: the flat lane, and the launch keywords an
+#: Words a ``Grid`` label may not be: the flat sample, and the launch keywords an
 #: extent passed by label would collide with.
 RESERVED_LABELS = ("flat", "n", "n_samples", "base", "count", "layout")
 
 
 def _label_refusal(label: str) -> str:
     if not label.isidentifier() or keyword.iskeyword(label):
-        return "must be a plain identifier (not a Python keyword): it is read as lane.<label>"
+        return "must be a plain identifier (not a Python keyword): it is read as sample.<label>"
     if label in RESERVED_LABELS:
         return f"is reserved ({', '.join(RESERVED_LABELS)}); pick another"
     return ""

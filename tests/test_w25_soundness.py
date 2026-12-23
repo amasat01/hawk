@@ -11,7 +11,7 @@ import hawk.math as m
 from hawk import Matrix, Mutable, Vector, _ir, kernel
 
 HERE = pathlib.Path(__file__).resolve().parent
-LANES = 8
+SAMPLES = 8
 
 
 
@@ -33,8 +33,8 @@ def gn_loop(J: Matrix[4, 3], r: Vector[4], x: Mutable[Vector[3]]):
 
 
 
-def test_lstsq_above_max_dim_in_a_loop_body_is_lowered_to_qr_and_the_per_lane_writer_refuses_it_by_name(tmp_path, cache_dir):
-    """Above ``linalg.max_dim`` the lowering gives Householder QR inside the body (it is built); one lane cannot hold it, and a team
+def test_lstsq_above_max_dim_in_a_loop_body_is_lowered_to_qr_and_the_per_sample_writer_refuses_it_by_name(tmp_path, cache_dir):
+    """Above ``linalg.max_dim`` the lowering gives Householder QR inside the body (it is built); one sample cannot hold it, and a team
     stage has no place inside a loop body: that refusal is the writer's, by name, not a missing lowering."""
     from hawk.errors import HawkError
 
@@ -53,17 +53,17 @@ def test_lstsq_above_max_dim_in_a_loop_body_is_lowered_to_qr_and_the_per_lane_wr
 @pytest.mark.parametrize("k,rows,cols,trips", [(gn_loop, 4, 3, 3)])
 def test_lstsq_in_a_loop_body_runs_against_numpy(tmp_path, cache_dir, k, rows, cols, trips):
 
-    assert cols <= 32          # the normal equations: one lane factors it
+    assert cols <= 32          # the normal equations: one sample factors it
     assert any(n.field_text("kind") == "lstsq" for n in _ir.walk_order(k.walk))                      # one lstsq node in the traced IR
     rng = np.random.default_rng(5)
-    J = rng.standard_normal((LANES, rows, cols)) + 3 * np.eye(rows, cols)
-    r = rng.standard_normal((LANES, rows))
-    pl = lambda a: np.ascontiguousarray(a.reshape(LANES, -1).T)
-    x = np.zeros((cols, LANES))
+    J = rng.standard_normal((SAMPLES, rows, cols)) + 3 * np.eye(rows, cols)
+    r = rng.standard_normal((SAMPLES, rows))
+    pl = lambda a: np.ascontiguousarray(a.reshape(SAMPLES, -1).T)
+    x = np.zeros((cols, SAMPLES))
     bundle = hawk.build([k], tmp_path / k.name, targets=("host",), cache_dir=cache_dir)
     _run(bundle, k.name, J=pl(J), r=pl(r), x=x)
-    for lane in range(LANES):
+    for sample in range(SAMPLES):
         acc = np.zeros(cols)
         for _ in range(trips):
-            acc = acc + 0.5 * np.linalg.lstsq(J[lane], r[lane] - J[lane] @ acc, rcond=None)[0]
-        np.testing.assert_allclose(x[:, lane], acc, rtol=1e-9, atol=1e-11)
+            acc = acc + 0.5 * np.linalg.lstsq(J[sample], r[sample] - J[sample] @ acc, rcond=None)[0]
+        np.testing.assert_allclose(x[:, sample], acc, rtol=1e-9, atol=1e-11)

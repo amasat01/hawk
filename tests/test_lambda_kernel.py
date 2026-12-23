@@ -108,7 +108,7 @@ def test_the_same_lambda_built_twice_has_the_same_cache_name():
 def test_the_forward_derivative_of_a_lambda_kernel_equals_the_numpy_closed_form():
     """Oracle: d(x^3) = 3 x^2 dx."""
     x, dx = RNG.normal(size=5), RNG.normal(size=5)
-    got = evaluate(hawk.diff.jvp(cube), {"x": x, "dot_x": dx}, lane=0, lanes=5)[
+    got = evaluate(hawk.diff.jvp(cube), {"x": x, "dot_x": dx}, sample=0, samples=5)[
         "dot_out"
     ]
     np.testing.assert_allclose(got, 3.0 * x**2 * dx, rtol=1e-14)

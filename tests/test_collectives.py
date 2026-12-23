@@ -330,7 +330,7 @@ def test_a_recorded_any_equals_numpy_any():
         return g
 
     mask = np.zeros((2, 30), dtype=bool)
-    mask[0, 17] = True  # one set lane in the first column, none in the second
+    mask[0, 17] = True  # one set sample in the first column, none in the second
     graph = run_program(build, mask)
     np.testing.assert_array_equal(graph.something, mask.any(axis=1))
     graph.close()

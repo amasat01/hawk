@@ -1,7 +1,7 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-"""A per-lane ``Matrix[R, C]`` of any extent binds and runs through the runtime's
+"""A per-sample ``Matrix[R, C]`` of any extent binds and runs through the runtime's
 own descriptor, which is read from the sidecar's declared shapes: inputs
 (``mat_shapes``, ``vec_widths``) and outputs (``mutables``)."""
 

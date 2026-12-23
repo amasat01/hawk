@@ -238,7 +238,7 @@ def test_the_oracle_runs_a_sub_range_when_asked(built):
 @pytest.mark.parametrize("name", ["drag", "scatter"])
 def test_a_partition_writes_its_window_alone_on_the_host(name, mode, tmp_path, cache_dir):
     """Host arm of the old two-sided row: a call over ``[base, base+count)`` writes that window and
-    no sample outside it (``drag``: per-sample output; ``scatter``: only the lanes the window's
+    no sample outside it (``drag``: per-sample output; ``scatter``: only the samples the window's
     samples target)."""
     import _kernels as KK
 
@@ -254,7 +254,7 @@ def test_a_partition_writes_its_window_alone_on_the_host(name, mode, tmp_path, c
                   "rho": float(real(rng.uniform(-2.0, 2.0))), "out": np.zeros((3, n), dtype=real)}
     else:
         values = {"x": rng.uniform(-2.0, 2.0, n).astype(real),
-                  "lane": rng.integers(0, n, n).astype(np.int32), "acc": np.zeros(n, dtype=real)}
+                  "sample": rng.integers(0, n, n).astype(np.int32), "acc": np.zeros(n, dtype=real)}
     hawk.run(loaded, base=base, count=count, n_samples=n, **values)
     if name == "drag":
         out = values["out"]
@@ -262,7 +262,7 @@ def test_a_partition_writes_its_window_alone_on_the_host(name, mode, tmp_path, c
             f"drag [{mode}]: a sample outside [{base}, {base + count}) was written")
         assert out[:, base:base + count].all()
     else:
-        hit = set(values["lane"][base:base + count].tolist())
+        hit = set(values["sample"][base:base + count].tolist())
         idle = [j for j in range(n) if j not in hit]
         assert not values["acc"][idle].any(), (
             f"scatter [{mode}]: a lane no sample of [{base}, {base + count}) targets was written")

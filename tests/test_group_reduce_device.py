@@ -20,7 +20,7 @@ from test_group_reduce_host import (
     SIZES,
     _expected,
     _groups,
-    _lane_sum,
+    _sample_sum,
     _scan_kernel,
     _sum_kernel,
     _tree_sum,
@@ -99,20 +99,20 @@ def _summed(bundle, name, x, lanes, one):
 
 
 @pytest.mark.parametrize("lanes", SIZES)
-@pytest.mark.parametrize("order, one", [("tree", _tree_sum), ("any", _tree_sum), ("sample", _lane_sum)])
+@pytest.mark.parametrize("order, one", [("tree", _tree_sum), ("any", _tree_sum), ("sample", _sample_sum)])
 def test_a_group_sum_adds_in_its_stated_order_with_a_short_last_group(bundle, lanes, order, one):
     x = RNG.normal(size=107) * 10.0 ** RNG.integers(-3, 4, size=107)
     _summed(bundle, f"sum_{order}_{lanes}", x, lanes, one)
 
 
 @pytest.mark.parametrize("lanes", SIZES)
-@pytest.mark.parametrize("order, one", [("tree", _tree_sum), ("sample", _lane_sum)])
+@pytest.mark.parametrize("order, one", [("tree", _tree_sum), ("sample", _sample_sum)])
 def test_a_single_precision_group_sum_adds_in_its_stated_order(bundle32, lanes, order, one):
     x = (RNG.normal(size=107) * 10.0 ** RNG.integers(-2, 3, size=107)).astype(np.float32)
     _summed(bundle32, f"sum_{order}_{lanes}", x, lanes, one)
 
 
-@pytest.mark.parametrize("name, lanes, one", [(f"sum_tree_{n}", n, _tree_sum) for n in BIG] + [(f"sum_sample_{LONG}", LONG, _lane_sum)])
+@pytest.mark.parametrize("name, lanes, one", [(f"sum_tree_{n}", n, _tree_sum) for n in BIG] + [(f"sum_sample_{LONG}", LONG, _sample_sum)])
 def test_a_sum_over_a_group_of_more_lanes_than_a_block_has_threads(bundle, name, lanes, one):
     x = RNG.normal(size=3 * lanes + 11) * 10.0 ** RNG.integers(-3, 4, size=3 * lanes + 11)
     _summed(bundle, name, x, lanes, one)
@@ -182,7 +182,7 @@ def test_a_group_over_a_trailing_and_over_a_leading_axis_sums_that_axis(bundle):
     x = RNG.normal(size=(3, 5))
     y = np.zeros_like(x)
     _run(bundle, "over_rows", x=x, y=y)
-    column = np.array([_lane_sum(x[:, c], np.float64) for c in range(5)])
+    column = np.array([_sample_sum(x[:, c], np.float64) for c in range(5)])
     np.testing.assert_array_equal(y, np.broadcast_to(column, (3, 5)))
 
 

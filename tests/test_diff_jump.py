@@ -240,7 +240,7 @@ def spline_dual(x, theta, g, h=0.02):
 
 
 def spline_flips(x, theta, g, h=0.02):
-    """The per-lane EXPECTATION of the alternate-path derivative: the piecewise
+    """The per-sample EXPECTATION of the alternate-path derivative: the piecewise
     derivative plus, for each of an edge's comparisons, ``K(d) sigma d' (L(c=1)
     - L(c=0))`` with the loss ``tanh`` of the spline recomputed with that one
     comparison forced (the other indicator comparisons keep their outcome)."""
@@ -546,7 +546,7 @@ def _agrees_on_average(got, want):
 @pytest.mark.parametrize("seed", range(3))
 def test_spline_edges_get_their_jump(rig, seed):
     """A switched value that meets ``tanh`` is differentiated by the alternate
-    path: the lane mean is the sum of the single-comparison flips."""
+    path: the sample mean is the sum of the single-comparison flips."""
     n = 4096
     rng = np.random.default_rng(500 + seed)
     x = rng.uniform(-1.0, 1.0, (N_IN, n))

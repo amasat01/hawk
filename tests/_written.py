@@ -3,8 +3,8 @@
 
 """Helpers of the derivative-writing tests: raise a written text again, and build and run it natively.
 
-A written kernel is a function of one lane. :func:`run_lanes` writes it to a header, generates a ``main`` that feeds it
-fixed inputs lane by lane (a group kernel through ``aether::launchGroups``) and prints every output with 17 significant
+A written kernel is a function of one sample. :func:`run_samples` writes it to a header, generates a ``main`` that feeds it
+fixed inputs sample by sample (a group kernel through ``aether::launchGroups``) and prints every output with 17 significant
 digits, compiles it as a normal build of the library and returns what it printed.
 """
 
@@ -74,8 +74,8 @@ def _split(parameters: str) -> list[str]:
 def signature(text: str, name: str) -> list[tuple[str, str, str]]:
     """The parameters of the function ``name`` in ``text`` as ``(role, plane, type)``.
 
-    The role is ``in``, ``uniform`` or ``out`` for a value of one lane, ``view`` for a view over a whole plane and
-    ``lane`` for the index of the lane being run.
+    The role is ``in``, ``uniform`` or ``out`` for a value of one sample, ``view`` for a view over a whole plane and
+    ``sample`` for the index of the sample being run.
     """
     declared = re.search(rf"void {name}\((.*?)\)\s*\{{", text, re.S)
     assert declared, f"{name} is not declared in the text"
@@ -87,7 +87,7 @@ def signature(text: str, name: str) -> list[tuple[str, str, str]]:
         if kind.startswith("aether::View<"):
             parameters.append(("view", plane, kind))
         elif kind == "aether::SampleIndex":
-            parameters.append(("lane", plane, kind))
+            parameters.append(("sample", plane, kind))
         else:
             parameters.append(
                 (roles[re.match(r"aether::(\w+)<", kind).group(1)], plane, kind)
@@ -100,18 +100,18 @@ def _array(values: np.ndarray) -> str:
     return "{" + ", ".join(f"{v:.17g}" for v in np.ravel(values)) + "}"
 
 
-def run_lanes(
+def run_samples(
     text: str,
     name: str,
     inputs: dict,
-    lanes: int,
+    samples: int,
     folder: pathlib.Path,
     *,
     group_lanes: int | None = None,
 ) -> dict:
-    """Build ``text`` natively and run kernel ``name`` on ``lanes`` lanes; the printed outputs by plane.
+    """Build ``text`` natively and run kernel ``name`` on ``samples`` samples; the printed outputs by plane.
 
-    ``inputs`` maps every ``in`` plane to an array of one value per lane, every ``uniform`` plane to a number and every
+    ``inputs`` maps every ``in`` plane to an array of one value per sample, every ``uniform`` plane to a number and every
     ``view`` plane to an array of the plane (a vector plane has its components first); a view the kernel writes starts
     from the array given and is returned, flattened, with the outputs. With ``group_lanes`` the lanes
     are launched in groups of that many through ``aether::launchGroups``.
@@ -120,18 +120,18 @@ def run_lanes(
     declarations, arguments, printing = [], [], []
     for role, plane, kind in signature(text, name):
         if role == "out":
-            declarations.append(f"std::vector<double> {plane}({lanes}, 0.0);")
+            declarations.append(f"std::vector<double> {plane}({samples}, 0.0);")
             arguments.append(f"{plane}[lane]")
             printing.append(f'print("{plane}", {plane});')
         elif role == "in":
-            assert len(inputs[plane]) == lanes, f"{plane} has one value per lane"
+            assert len(inputs[plane]) == samples, f"{plane} has one value per lane"
             declarations.append(
                 f"const std::vector<double> {plane} = {_array(inputs[plane])};"
             )
             arguments.append(f"{plane}[lane]")
         elif role == "uniform":
             arguments.append(f"{inputs[plane]:.17g}")
-        elif role == "lane":
+        elif role == "sample":
             arguments.append("aether::SampleIndex::make(lane)")
         else:
             values = np.asarray(inputs[plane])
@@ -148,9 +148,9 @@ def run_lanes(
                 printing.append(f'print("{plane}", {plane}Data);')
     call = f"{name}({', '.join(arguments)});"
     if group_lanes is None:
-        launch = f"for (std::size_t lane = 0; lane < {lanes}; ++lane) {{ {call} }}"
+        launch = f"for (std::size_t lane = 0; lane < {samples}; ++lane) {{ {call} }}"
     else:
-        launch = f"aether::launchGroups(aether::lanes({group_lanes}), {lanes}, [&](std::size_t lane) {{ {call} }});"
+        launch = f"aether::launchGroups(aether::lanes({group_lanes}), {samples}, [&](std::size_t lane) {{ {call} }});"
     main = "\n".join(
         [
             "#include <cstdint>",

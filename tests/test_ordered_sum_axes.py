@@ -1,7 +1,7 @@
-"""An ordered sum over any lane axes of the Grid has the values of the NumPy sum over those axes.
+"""An ordered sum over any sample axes of the Grid has the values of the NumPy sum over those axes.
 
-The lanes of one key are found from the strides of the kept and the summed axes, so the summed axes need not be the trailing ones;
-each key adds its lanes in lane order. Oracle for every row: ``x.reshape(grid).sum(axis=summed axes)``."""
+The samples of one key are found from the strides of the kept and the summed axes, so the summed axes need not be the trailing ones;
+each key adds its samples in sample order. Oracle for every row: ``x.reshape(grid).sum(axis=summed axes)``."""
 
 import numpy as np
 import pytest
@@ -15,7 +15,7 @@ AXES = ("a", "b", "c")
 
 def two_axes(over):
     @kernel
-    def two(lane: Grid["a":3, "b":4], x: Scalar) -> Scalar:
+    def two(sample: Grid["a":3, "b":4], x: Scalar) -> Scalar:
         return hawk.sum(x, over=over, contract="ordered")
 
     return two
@@ -23,7 +23,7 @@ def two_axes(over):
 
 def three_axes(over):
     @kernel
-    def three(lane: Grid["a":2, "b":3, "c":4], x: Scalar) -> Scalar:
+    def three(sample: Grid["a":2, "b":3, "c":4], x: Scalar) -> Scalar:
         return hawk.sum(x, over=over, contract="ordered")
 
     return three
@@ -55,7 +55,7 @@ def test_an_ordered_sum_over_a_leading_axis_of_two_has_the_right_values_and_the_
 
 def test_an_ordered_mean_over_a_leading_axis_is_the_numpy_mean():
     @kernel
-    def average(lane: Grid["a":3, "b":4], x: Scalar) -> Scalar:
+    def average(sample: Grid["a":3, "b":4], x: Scalar) -> Scalar:
         return hawk.mean(x, over="a", contract="ordered")
 
     x = np.arange(12.0)
@@ -105,32 +105,32 @@ def left_to_right(terms, axis):
 
 
 @kernel
-def vector_over_leading(lane: Grid["a":2, "b":3, "c":4], j: Vector[3]) -> Vector[3]:
+def vector_over_leading(sample: Grid["a":2, "b":3, "c":4], j: Vector[3]) -> Vector[3]:
     return hawk.sum(j, over="a", contract="ordered")
 
 
 @kernel
-def vector_over_middle(lane: Grid["a":2, "b":3, "c":4], j: Vector[3]) -> Vector[3]:
+def vector_over_middle(sample: Grid["a":2, "b":3, "c":4], j: Vector[3]) -> Vector[3]:
     return hawk.sum(j, over="b", contract="ordered")
 
 
 @kernel
-def matrix_over_leading(lane: Grid["a":2, "b":3, "c":4], j: Vector[3]) -> Matrix[3, 3]:
+def matrix_over_leading(sample: Grid["a":2, "b":3, "c":4], j: Vector[3]) -> Matrix[3, 3]:
     return hawk.sum(hm.outer(j, j), over="a", contract="ordered")
 
 
 @kernel
-def matrix_over_middle(lane: Grid["a":2, "b":3, "c":4], j: Vector[3]) -> Matrix[3, 3]:
+def matrix_over_middle(sample: Grid["a":2, "b":3, "c":4], j: Vector[3]) -> Matrix[3, 3]:
     return hawk.sum(hm.outer(j, j), over="b", contract="ordered")
 
 
 @pytest.mark.parametrize(
     ("make", "axis"), [(vector_over_leading, 0), (vector_over_middle, 1)]
 )
-def test_an_ordered_sum_of_a_vector_over_a_leading_or_a_middle_axis_adds_the_lanes_in_order(
+def test_an_ordered_sum_of_a_vector_over_a_leading_or_a_middle_axis_adds_the_samples_in_order(
     make, axis
 ):
-    """Oracle: the planes' lanes added left to right along the summed axis of the (2, 3, 4) grid."""
+    """Oracle: the planes' samples added left to right along the summed axis of the (2, 3, 4) grid."""
     j = np.random.default_rng(3).standard_normal((3, 24))
     want = left_to_right(j.reshape(3, 2, 3, 4), axis + 1)
     np.testing.assert_array_equal(
@@ -141,10 +141,10 @@ def test_an_ordered_sum_of_a_vector_over_a_leading_or_a_middle_axis_adds_the_lan
 @pytest.mark.parametrize(
     ("make", "axis"), [(matrix_over_leading, 0), (matrix_over_middle, 1)]
 )
-def test_an_ordered_sum_of_an_outer_product_over_a_leading_or_a_middle_axis_adds_the_lanes_in_order(
+def test_an_ordered_sum_of_an_outer_product_over_a_leading_or_a_middle_axis_adds_the_samples_in_order(
     make, axis
 ):
-    """Oracle: ``j j^T`` of every lane, added left to right along the summed axis of the (2, 3, 4) grid."""
+    """Oracle: ``j j^T`` of every sample, added left to right along the summed axis of the (2, 3, 4) grid."""
     j = np.random.default_rng(5).standard_normal((3, 24))
     terms = np.einsum("pl,ql->pql", j, j).reshape(3, 3, 2, 3, 4)
     want = left_to_right(
@@ -160,20 +160,20 @@ LONG, ROWS, KEYS = 4100, 5, 3
 
 @kernel
 def long_ordered_over_row(
-    lane: Grid["key", "row":ROWS], j: Vector[LONG], r: Scalar
+    sample: Grid["key", "row":ROWS], j: Vector[LONG], r: Scalar
 ) -> Vector[LONG]:
     return hawk.sum(j * r, over="row", contract="ordered")
 
 
 @kernel
 def long_default_over_row(
-    lane: Grid["key", "row":ROWS], j: Vector[LONG], r: Scalar
+    sample: Grid["key", "row":ROWS], j: Vector[LONG], r: Scalar
 ) -> Vector[LONG]:
     return hawk.sum(j * r, over="row")
 
 
 @pytest.mark.parametrize("make", [long_ordered_over_row, long_default_over_row])
-def test_a_vector_sum_over_a_lane_axis_keeping_a_key_axis_of_run_time_length_has_the_numpy_values(
+def test_a_vector_sum_over_a_sample_axis_keeping_a_key_axis_of_run_time_length_has_the_numpy_values(
     make, cache_dir
 ):
     """The kept axis ``key`` is as long as the run, so the plane ``(LONG, KEYS)`` has no literal extent for it.

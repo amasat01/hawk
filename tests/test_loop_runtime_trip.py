@@ -58,7 +58,7 @@ def _loop(kernel):
 
 @pytest.mark.parametrize("n", [-3, 0, 1, 4, K, K + 5])
 def test_the_count_is_held_to_zero_and_max(n):
-    got = evaluate(powers.sinks, {"x": 0.7, "n": float(n), "terminated": False}, lanes=1)["y"]
+    got = evaluate(powers.sinks, {"x": 0.7, "n": float(n), "terminated": False}, samples=1)["y"]
     assert abs(got - _ref(0.7, n)) < 1e-14
 
 
@@ -95,7 +95,7 @@ def test_the_vjp_with_max_matches_central_differences():
     d = vjp(powers, wrt=("x",))
     for n in (0, 2, K, K + 3):
         got = evaluate(d, {"x": 0.7, "n": float(n), "terminated": False, "bar_y": 1.0},
-                       lanes=1)["bar_x"]
+                       samples=1)["bar_x"]
         want = (_ref(0.7 + 1e-6, n) - _ref(0.7 - 1e-6, n)) / 2e-6
         assert abs(got - want) < 1e-7
 

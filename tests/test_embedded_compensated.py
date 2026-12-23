@@ -25,10 +25,10 @@ def test_a_compensated_scatter_recovers_the_exact_sum_the_plain_one_loses(tmp_pa
     # one huge term and many small ones: the plain running sum drops every small term
     x = np.full(N, 1.0)
     x[0] = 2.0**60
-    lane = np.zeros(N, dtype=np.int32)
+    sample = np.zeros(N, dtype=np.int32)
     art = export(D.scatter_c, tmp_path / "c", kind=D.COMPENSATED, cache_dir=cache_dir)
     cells, comp = np.zeros(1), np.zeros(1)
-    status, _ = E.run_c(art, tmp_path, N, psc_x=x, psc_lane=lane, wout_acc=cells, wout_acc_c=comp)
+    status, _ = E.run_c(art, tmp_path, N, psc_x=x, psc_sample=sample, wout_acc=cells, wout_acc_c=comp)
     assert status == 0
     # the rounded sum cannot hold the 63 small terms (below half an ulp of 2**60 each); the correction does, exactly
     assert cells[0] == 2.0**60 and comp[0] == N - 1.0
@@ -36,18 +36,18 @@ def test_a_compensated_scatter_recovers_the_exact_sum_the_plain_one_loses(tmp_pa
 
 
 @hawk.kernel
-def tally_c(x: Scalar, lane: Index, total_c: Mutable[Scalar]):
+def tally_c(x: Scalar, sample: Index, total_c: Mutable[Scalar]):
     """A kernel and a plane whose own names end where a correction plane's name ends."""
-    hawk.scatter(total_c, contract="compensated")[lane] += x
+    hawk.scatter(total_c, contract="compensated")[sample] += x
 
 
 def test_a_plane_whose_own_name_ends_like_a_correction_plane_keeps_its_correction_in_the_plane_the_walk_states(tmp_path, cache_dir):
     x = np.full(N, 1.0)
     x[0] = 2.0**60
-    lane = np.zeros(N, dtype=np.int32)
+    sample = np.zeros(N, dtype=np.int32)
     art = export(tally_c, tmp_path / "c", cache_dir=cache_dir)
     cells, comp = np.zeros(1), np.zeros(1)
-    status, _ = E.run_c(art, tmp_path, N, psc_x=x, psc_lane=lane, wout_total_c=cells, wout_total_c_c=comp)
+    status, _ = E.run_c(art, tmp_path, N, psc_x=x, psc_sample=sample, wout_total_c=cells, wout_total_c_c=comp)
     assert status == 0
     # the plane `total_c` is the target and `total_c_c` its correction: the sum is exact only if the correction landed there
     assert cells[0] == 2.0**60 and comp[0] == N - 1.0

@@ -1,11 +1,11 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-"""``hawk.reduce`` with a position (``with_index=True``) and the op ``"any"``: values, lanes, ties, NaN, refusals, replay.
+"""``hawk.reduce`` with a position (``with_index=True``) and the op ``"any"``: values, samples, ties, NaN, refusals, replay.
 
-Oracles: ``np.min`` / ``np.max`` and ``np.argmin`` / ``np.argmax`` (the first occurrence, so the lowest lane) for the value and
-the lane; ``np.nanmin`` / ``np.nanargmin`` (and the max pair) where some element is NaN; ``np.any`` for ``"any"``. A column of
-nothing but NaN has the value NaN and the lane ``n``, which no NumPy call gives: it is stated here.
+Oracles: ``np.min`` / ``np.max`` and ``np.argmin`` / ``np.argmax`` (the first occurrence, so the lowest sample) for the value and
+the sample; ``np.nanmin`` / ``np.nanargmin`` (and the max pair) where some element is NaN; ``np.any`` for ``"any"``. A column of
+nothing but NaN has the value NaN and the sample ``n``, which no NumPy call gives: it is stated here.
 """
 
 from __future__ import annotations
@@ -39,15 +39,15 @@ def ties(dtype, n):
 def block_ties(dtype, n):
     """A constant plane with the extremes repeated across a slot (255, 256) and a leaf (4095, 4096) boundary."""
     x = np.full(n, 50, dtype=dtype)
-    for lane in (255, 256, 4095, 8191):
-        x[lane:][:1] = 150
-    for lane in (257, 4096, 4097, 8192):
-        x[lane:][:1] = 3
+    for sample in (255, 256, 4095, 8191):
+        x[sample:][:1] = 150
+    for sample in (257, 4096, 4097, 8192):
+        x[sample:][:1] = 3
     return x
 
 
 def ends(dtype, n):
-    """The minimum at both ends and the maximum at the lanes next to them."""
+    """The minimum at both ends and the maximum at the samples next to them."""
     x = np.full(n, 50, dtype=dtype)
     x[[0, n - 1]] = 3
     x[[min(1, n - 1), max(n - 2, 0)]] = np.where(n > 2, 150, 3)
@@ -65,33 +65,33 @@ PLANES = {
 @pytest.mark.parametrize("op", ["min", "max"])
 @pytest.mark.parametrize("dtype", DTYPES)
 @pytest.mark.parametrize("shape", sorted(PLANES))
-def test_the_value_and_lane_equal_numpy_for_every_type_and_size(op, dtype, shape):
-    value, lane = PAIRS[op][:2]
+def test_the_value_and_sample_equal_numpy_for_every_type_and_size(op, dtype, shape):
+    value, sample = PAIRS[op][:2]
     for n in SIZES:
         x = PLANES[shape](dtype, n)
         got, where = hawk.reduce(x, op, with_index=True)
         assert got.dtype == dtype and where.dtype == np.int32
-        assert got[0] == value(x) and where[0] == lane(x), (n, got, where)
+        assert got[0] == value(x) and where[0] == sample(x), (n, got, where)
 
 
 @pytest.mark.parametrize("op", ["min", "max"])
 @pytest.mark.parametrize("dtype", [np.float64, np.float32])
-def test_a_nan_is_never_the_winner_and_the_lane_equals_the_nan_ignoring_numpy_call(
+def test_a_nan_is_never_the_winner_and_the_sample_equals_the_nan_ignoring_numpy_call(
     op, dtype
 ):
-    _, _, value, lane = PAIRS[op]
+    _, _, value, sample = PAIRS[op]
     for n in SIZES:
         x = ties(dtype, n)
         x[::5] = np.nan
         if np.isnan(x).all():
             continue  # n == 1: the all-NaN case has its own test
         got, where = hawk.reduce(x, op, with_index=True)
-        assert got[0] == value(x) and where[0] == lane(x), (n, got, where)
+        assert got[0] == value(x) and where[0] == sample(x), (n, got, where)
 
 
 @pytest.mark.parametrize("op", ["min", "max"])
 @pytest.mark.parametrize("dtype", [np.float64, np.float32])
-def test_a_column_of_nothing_but_nan_has_the_value_nan_and_the_lane_n(op, dtype):
+def test_a_column_of_nothing_but_nan_has_the_value_nan_and_the_sample_n(op, dtype):
     """The value is what the reduction without a position returns for it, NaN."""
     for n in (1, 300, 5000):
         x = np.full(n, np.nan, dtype=dtype)
@@ -102,13 +102,13 @@ def test_a_column_of_nothing_but_nan_has_the_value_nan_and_the_lane_n(op, dtype)
 
 @pytest.mark.parametrize("op", ["min", "max"])
 @pytest.mark.parametrize("dtype", DTYPES)
-def test_each_column_has_its_own_value_and_lane(op, dtype):
-    value, lane = PAIRS[op][:2]
+def test_each_column_has_its_own_value_and_sample(op, dtype):
+    value, sample = PAIRS[op][:2]
     x = (RNG.integers(0, 29, size=(3, 5000)) + 5).astype(dtype)
     x[1, [4096, 4097]] = 1 if op == "min" else 200
     got, where = hawk.reduce(x, op, with_index=True)
     np.testing.assert_array_equal(got, value(x, axis=1))
-    np.testing.assert_array_equal(where, lane(x, axis=1))
+    np.testing.assert_array_equal(where, sample(x, axis=1))
 
 
 @pytest.mark.parametrize("op", ["min", "max"])
@@ -134,7 +134,7 @@ def test_a_plane_of_no_sample_is_refused_by_name():
 
 
 @pytest.mark.parametrize("n", [1, 2, 4097, 1_000_000])
-def test_any_equals_numpy_any_for_all_false_one_true_at_the_last_lane_and_all_true(n):
+def test_any_equals_numpy_any_for_all_false_one_true_at_the_last_sample_and_all_true(n):
     mask = np.zeros(n, dtype=bool)
     assert hawk.reduce(mask, "any")[0] == np.any(mask)
     mask[-1] = True
@@ -185,7 +185,7 @@ def guarded(mask, x, y) -> hawk.Graph:
     return g
 
 
-def test_a_branch_on_any_is_taken_only_while_a_lane_is_set_and_a_changed_mask_is_read():
+def test_a_branch_on_any_is_taken_only_while_a_sample_is_set_and_a_changed_mask_is_read():
     """Oracle: ``np.any`` decides the branch; the arm writes ``2 * x`` into ``y``."""
     mask = np.zeros(2000, dtype=bool)
     x = RNG.normal(size=2000)
@@ -209,10 +209,10 @@ def tenfold(r: Scalar, w: Mutable[Scalar]):
 
 @pytest.mark.parametrize("op", ["min", "max"])
 @pytest.mark.parametrize("with_index", [False, True])
-def test_the_reverse_of_a_minimum_or_maximum_goes_to_the_winner_lane_with_or_without_a_position(
+def test_the_reverse_of_a_minimum_or_maximum_goes_to_the_winner_sample_with_or_without_a_position(
     op, with_index
 ):
-    """Oracle: ``np.argmin`` / ``np.argmax`` (the first of equal values) gets ``20 * seed`` and every other lane zero."""
+    """Oracle: ``np.argmin`` / ``np.argmax`` (the first of equal values) gets ``20 * seed`` and every other sample zero."""
 
     def build(x) -> hawk.Graph:
         g = hawk.Graph(record=True)

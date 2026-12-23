@@ -4,7 +4,7 @@
 """What ``hawk._ir`` builds, rewrites and walks, with expected values written out by hand.
 
 Each row builds a small graph through the library and compares what is read back (class, type, operands, fields) with a
-tree or a text stated in the test: the keyed accumulate of a lane index, the dispatch and sample nodes, the count a
+tree or a text stated in the test: the keyed accumulate of a sample index, the dispatch and sample nodes, the count a
 reduction is recounted to, the operands a rebuild swaps, the argument list of a walk. The node library has no public
 form in ``hawk``, so these rows read it through ``hawk._ir``.
 """
@@ -112,14 +112,14 @@ def test_a_native_function_is_written_as_its_texts_and_distinct_functions_have_d
 
 
 @pytest.mark.parametrize("indexed", [False, True])
-def test_an_add_update_builds_a_keyed_accumulate_of_its_name_summation_value_and_optional_lane_index(
+def test_an_add_update_builds_a_keyed_accumulate_of_its_name_summation_value_and_optional_sample_index(
     ctx, indexed
 ):
-    """The node has class ``Update``, the value (then the lane index) as operands, and the name and summation as text."""
+    """The node has class ``Update``, the value (then the sample index) as operands, and the name and summation as text."""
     value = _ir.leaf(ctx, "vocab_read", "plane_in", "x", F64)
-    lane = _ir.leaf(ctx, "vocab_read", "plane_in", "k", I32)
+    sample = _ir.leaf(ctx, "vocab_read", "plane_in", "k", I32)
     node = _ir.update(
-        "e", value, indices=(lane,) if indexed else (), summation="compensated"
+        "e", value, indices=(sample,) if indexed else (), summation="compensated"
     )
     operands = (LEAF_F64, ("Leaf", I32, ())) if indexed else (LEAF_F64,)
     assert shape(node) == ("Update", F64, operands)
@@ -146,7 +146,7 @@ def test_dispatch_at_role_constant_sample_sum_and_sample_index_build_with_their_
     total = _ir.make_node(
         "SampleSum", F64, [x], name="s", op="sum", cell="s", columns=1
     )
-    lane = _ir.make_node("SampleIndex", I32, context=ctx)
+    sample = _ir.make_node("SampleIndex", I32, context=ctx)
     assert shape(dispatch) == ("Dispatch", F64, (CONST_I32, LEAF_F64, CONST_F64))
     assert shape(read) == (
         "At",
@@ -154,7 +154,7 @@ def test_dispatch_at_role_constant_sample_sum_and_sample_index_build_with_their_
         (("Leaf", ((4,), "f64", None), ()), ("RoleConst", I32, ())),
     )
     assert shape(total) == ("SampleSum", F64, (LEAF_F64,))
-    assert shape(lane) == ("SampleIndex", I32, ())
+    assert shape(sample) == ("SampleIndex", I32, ())
     assert (total.field_text("name"), total.field_text("op")) == ("s", "sum")
 
 
@@ -162,7 +162,7 @@ def test_dispatch_at_role_constant_sample_sum_and_sample_index_build_with_their_
 
 
 def reduction_record(ctx, keyed):
-    """Return a sum over samples written as a record: operand 0 the value, 1 the count 2, 2 the key (the lane index) when keyed."""
+    """Return a sum over samples written as a record: operand 0 the value, 1 the count 2, 2 the key (the sample index) when keyed."""
     value = _ir.leaf(ctx, "vocab_read", "plane_in", "x", F64)
     refs = [value, _ir.const(ctx, 2, I32)]
     key = ""

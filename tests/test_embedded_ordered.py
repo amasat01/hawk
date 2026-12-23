@@ -3,7 +3,7 @@
 
 """A scatter of the ordered contract on the C target: the plain left fold in sample order.
 
-A C unit runs its samples one after another in sample order, which is the lane order the ordered contract states, so the unit adds
+A C unit runs its samples one after another in sample order, which is the sample order the ordered contract states, so the unit adds
 each value into its cell in that order. Both builds add the values themselves and nothing else (no product, so no fused
 multiply-add can differ between them), one chunk per cell, so the host build's ordered result and the C unit's are the same
 additions in the same order and are compared bit for bit; a left fold written here in Python is the independent oracle.

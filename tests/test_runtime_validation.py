@@ -9,7 +9,7 @@ Two REAL defects motivate this row, each one a wrong binding that used to
 run silently and return garbage or segfault (an out-of-bounds read) rather
 than refuse:
 
-1. an Index plane (``Table[...].at()``'s index, a scatter ``lane``) bound as a
+1. an Index plane (``Table[...].at()``'s index, a scatter ``sample``) bound as a
    type other than ``int32`` — an ``Index`` is a 4-byte plane, widened where the body reads
    it; an ``int64`` column is converted when it fits and refused by name when it does not;
 2. a ``Terminated`` mask bound as ``int32`` — it must be ``bool``.
@@ -55,7 +55,7 @@ def _diagnostic(built):
 
 
 # --------------------------------------------------------------------------- #
-# 1. the Index plane: Table[...].at()'s index, and a scatter `lane`.
+# 1. the Index plane: Table[...].at()'s index, and a scatter `sample`.
 # --------------------------------------------------------------------------- #
 def test_table_at_index_bound_as_float_is_refused(built):
     """``gather``'s ``where`` (the ``Table.at()`` index) must be an integer
@@ -91,24 +91,24 @@ def test_table_at_index_bound_as_int64_is_converted_when_it_fits(built):
         hawk.run(kernel, table=table, where=where, y=y, n_samples=N)
 
 
-def test_scatter_lane_bound_as_int32_matches_the_reference(built):
-    """``scatter``'s ``lane`` (the ``hawk.scatter(acc)[lane]`` index) takes an
+def test_scatter_sample_bound_as_int32_matches_the_reference(built):
+    """``scatter``'s ``sample`` (the ``hawk.scatter(acc)[sample]`` index) takes an
     int32 column — the same Index rule, a different kernel."""
     kernel = _scatter(built)
     x = np.arange(N, dtype=float) + 1.0
-    lane = ((np.arange(N) * 7 + 3) % N).astype(np.int32)
+    sample = ((np.arange(N) * 7 + 3) % N).astype(np.int32)
     acc = np.zeros(N)
-    hawk.run(kernel, x=x, lane=lane, acc=acc, n_samples=N)
-    np.testing.assert_allclose(acc, D.ref_scatter(x, lane, N))
+    hawk.run(kernel, x=x, sample=sample, acc=acc, n_samples=N)
+    np.testing.assert_allclose(acc, D.ref_scatter(x, sample, N))
 
 
-def test_scatter_lane_bound_as_int64_is_converted_when_it_fits(built):
+def test_scatter_sample_bound_as_int64_is_converted_when_it_fits(built):
     kernel = _scatter(built)
     x = np.arange(N, dtype=float) + 1.0
-    lane = ((np.arange(N) * 7 + 3) % N).astype(np.int64)
+    sample = ((np.arange(N) * 7 + 3) % N).astype(np.int64)
     acc = np.zeros(N)
-    hawk.run(kernel, x=x, lane=lane, acc=acc, n_samples=N)
-    np.testing.assert_allclose(acc, D.ref_scatter(x, lane, N))
+    hawk.run(kernel, x=x, sample=sample, acc=acc, n_samples=N)
+    np.testing.assert_allclose(acc, D.ref_scatter(x, sample, N))
 
 
 # --------------------------------------------------------------------------- #
@@ -161,15 +161,15 @@ def test_a_compensation_plane_the_caller_binds_is_refused_by_the_library(built):
 
 def test_a_scattered_zeroed_plane_is_not_shape_checked(built):
     """A by-key store target (``scatter``'s ``acc``) is NOT forced to
-    ``n_samples``. ``scatter``'s fixture happens to use ``N`` lanes too, so
+    ``n_samples``. ``scatter``'s fixture happens to use ``N`` samples too, so
     this row sizes ``acc`` to HALF that on purpose, to prove the validator
     does not assume an own-column length for every ``zeroed plane_out`` plane."""
     kernel = _scatter(built)
     x = np.arange(N, dtype=float) + 1.0
-    lane = (np.arange(N) % (N // 2)).astype(np.int32)
+    sample = (np.arange(N) % (N // 2)).astype(np.int32)
     acc = np.zeros(N // 2)
-    hawk.run(kernel, x=x, lane=lane, acc=acc, n_samples=N)
-    np.testing.assert_allclose(acc, D.ref_scatter(x, lane, N // 2))
+    hawk.run(kernel, x=x, sample=sample, acc=acc, n_samples=N)
+    np.testing.assert_allclose(acc, D.ref_scatter(x, sample, N // 2))
 
 
 # --------------------------------------------------------------------------- #

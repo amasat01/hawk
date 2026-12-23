@@ -313,8 +313,8 @@ class Plan:
         refuses it: the general path then checks the call and words the refusal, the runtime's own sentence when hawk's checks
         accept what the runtime refuses. ``device`` is the place of the call's arrays."""
         deployed = self._deployed
-        lanes = self._place_at(device).kernel.program.lanes
-        if deployed is None or lanes is None or lanes.axes is None:
+        samples = self._place_at(device).kernel.program.samples
+        if deployed is None or samples is None or samples.axes is None:
             route = None if deployed is None else (deployed.kernel, {})
             return self._program_bound(planes, planes, n_samples, keep, outputs, span, asked, route, device)
         try:
@@ -335,7 +335,7 @@ class Plan:
     def _program_bound(self, planes: dict, given: dict, n_samples: int | None, keep: bool, outputs: bool,
                        span: tuple | None, asked: _place.Asked, broadcast: tuple | None, device: tuple,
                        settings: dict | None = None) -> BoundPlan | None:
-        """Bind ``planes`` by this plan's kernel's program: its records expanded, its lanes settled (the records and lanes
+        """Bind ``planes`` by this plan's kernel's program: its records expanded, its samples settled (the records and samples
         steps), one walk over the kernel's slots views each array (:meth:`~hawk.runtime.LoadedKernel.program_call`), the
         steps of the kernel's features run when it has any or a plane is left out, and the plan is made with the arrays bound
         in one runtime call, which checks them and reads the sample count they state. ``given`` is what the plan reports as the
@@ -357,11 +357,11 @@ class Plan:
                 planes = expand_records(kernel.declared, planes, kernel.declared.get("kernel", "?"))
                 given = planes if broadcast is None or not broadcast[1] else given
             extents = {}
-            if program.lanes is not None:
-                lane = kernel.program_lanes(planes, n_samples)
-                if lane is None:
+            if program.samples is not None:
+                sample = kernel.program_samples(planes, n_samples)
+                if sample is None:
                     return None
-                planes, n_samples, extents = lane
+                planes, n_samples, extents = sample
                 given = {name: value for name, value in given.items() if name not in extents}
             call = kernel.program_call(planes, n_samples, asked, device)
             if call is None:
@@ -421,9 +421,10 @@ class Plan:
              **planes) -> BoundPlan:
         """Bind the caller's own arrays by name and return the :class:`~hawk.runtime.BoundPlan` to launch.
 
-        The checks are those of :func:`hawk.run`, which every argument failing at once is named in one refusal; the arrays are
+        A bind never makes an array (a direct call, ``plan(...)``, makes an output it is not given). The checks are those of
+        :func:`hawk.run`, which every argument failing at once is named in one refusal; the arrays are
         the caller's memory, written in place, and an ``Index`` array of another width than the kernel declares is refused
-        because a copy would go stale. A plan from :func:`deploy` takes a read-only per-lane input of a ``Grid`` kernel
+        because a copy would go stale. A plan from :func:`deploy` takes a read-only per-sample input of a ``Grid`` kernel
         broadcast (a scalar, axes of size 1, fewer axes) as the caller's own buffer, never copied; a plan made from a loaded
         artifact refuses the shape by name. ``n_samples`` (default: the count every per-sample array agrees on) and
         ``layout`` are as in :func:`hawk.run`. ``self`` is positional-only so an array may be named ``self``.
@@ -487,7 +488,7 @@ class Plan:
         sample-shaped. A plan made from a loaded artifact carries no signature: it takes its planes by name only. A kernel
         that returns nothing gives its one output plane, or a ``dict`` of its outputs by name, or ``None`` with none.
 
-        An output left out is made, zeroed, in the shape and dtype the kernel declares (a plane whose length only the caller
+        A call makes an output it is not given (a bind never does: it writes into your own arrays). An output left out is made, zeroed, in the shape and dtype the kernel declares (a plane whose length only the caller
         knows is refused: bind it; so is an in-out plane the kernel reads before it writes, which needs its initial value); an
         output given is written in place and returned as given. Inputs bind as in :meth:`bind`, broadcast included for a plan
         from :func:`deploy`. :func:`hawk.to_numpy` of the result gives NumPy arrays.

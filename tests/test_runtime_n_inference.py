@@ -206,7 +206,7 @@ def test_explicit_n_samples_always_wins_over_the_bound_planes(gather_vjp_unit):
 def test_an_accum_led_kernel_is_silently_wrong_before_the_fix(gather_vjp_unit):
     """`gather`'s own VJP, launched through `hawk.run` with NO
     `n_samples=` at all -- the exact call `HostCallable` makes when a
-    caller does not state `lanes`. `bar_table` (5 slots, the original table's
+    caller does not state `samples`. `bar_table` (5 slots, the original table's
     row count) is deliberately SHORTER than `bar_y`/`where` (8 samples each);
     `where` only ever addresses `bar_table`'s 5 slots so the run stays fully
     in-bounds under EITHER inference (this row measures a wrong ANSWER, not a

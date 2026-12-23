@@ -290,7 +290,7 @@ def _is_terminal(node: Any) -> bool:
 
 
 def _indices_of(node: Any) -> tuple:
-    """The indices a scattering sink commits at or a read gathers at, one per axis; empty for a commit at the lane's own cell."""
+    """The indices a scattering sink commits at or a read gathers at, one per axis; empty for a commit at the sample's own cell."""
     return tuple(node.operands[1:])
 
 
@@ -303,7 +303,7 @@ def _scatter(
     edge: str = "unchecked",
     axes: Sequence[Any] = (),
 ) -> Any:
-    """An accumulating commit of ``value`` into plane ``name``, whose axes are ``axes``, at ``indices`` (none: the lane's own cell)."""
+    """An accumulating commit of ``value`` into plane ``name``, whose axes are ``axes``, at ``indices`` (none: the sample's own cell)."""
     return _ir.make_node(
         "Update",
         ttype,
@@ -320,7 +320,7 @@ def _scatter(
 _DIFFERENTIABLE = FLOATS
 
 
-def _lanes_of(primal: Any) -> Any:
+def _samples_of(primal: Any) -> Any:
     """The index set (:class:`~hawk.ext.IndexSet`) a kernel made of ``primal`` runs, else ``None``: the one its kind declares
     (an active-set kind runs its map as one), or, for a derivative not yet made a kernel, the one of the kind it states for it."""
     kind = getattr(primal, "_kernel_kind", None) or getattr(primal, "kind", None)
@@ -331,7 +331,7 @@ def _rederivable(derive):
     """``derive`` with its result remembering how to be made again: the primal
     it differentiated, a ``rebuild(primal)`` that differentiates another one the
     same way (with the resolved ``wrt``), and the primal's launch shape, group
-    and index set, so a kernel built from it launches over the same lanes and the
+    and index set, so a kernel built from it launches over the same samples and the
     broadcast runtime can differentiate a broadcast twin of the primal instead
     (:mod:`hawk._broadcast`)."""
 
@@ -343,9 +343,9 @@ def _rederivable(derive):
         out.sample_space = getattr(primal, "sample_space", ((None, None),))
         out.group = getattr(primal, "group", 1)
         out.index_width = getattr(primal, "index_width", None)
-        lanes = _lanes_of(primal)
-        if lanes is not None:
-            out._kernel_kind = replace(out._kernel_kind or DEFAULT_KIND, samples=lanes)
+        samples = _samples_of(primal)
+        if samples is not None:
+            out._kernel_kind = replace(out._kernel_kind or DEFAULT_KIND, samples=samples)
         return out
 
     return wrapped
@@ -497,7 +497,7 @@ def _vjp(
         if _ir.is_a(sink, "group") or _ir.type_of(sink).dtype in _ir.INT_PLANE_DTYPES:
             continue  # an integer plane takes no adjoint; a group seeds its own sinks
         if _is_run_store(sink):
-            continue  # its adjoint is one per run, not one per lane: see :func:`_run_contributions`
+            continue  # its adjoint is one per run, not one per sample: see :func:`_run_contributions`
         _accumulate(adjoint, key, sink.operands[0], _seed(sink, name))
     if alt is not None:
         alt.g = alt.seed_gain(sinks, lambda s: _seed(s, name))
@@ -628,10 +628,10 @@ def _vjp(
 
 def _cleared_stores(sinks: tuple, primal: Any, context: Any, name: _Namer) -> tuple:
     """``({plane written: primal plane}, sinks)``: for each float store of ``sinks`` that may leave elements of its plane as they
-    were (a keyed store, a store under a mask or over a set of lanes), the same store of zero, at the same indices under the same edge rule, into a plane of its own."""
-    # a kernel with a termination mask or over a set of lanes leaves the samples it does not run as they were
+    were (a keyed store, a store under a mask or over a set of samples), the same store of zero, at the same indices under the same edge rule, into a plane of its own."""
+    # a kernel with a termination mask or over a set of samples leaves the samples it does not run as they were
     masked = (
-        _termination_mask(primal, context) is not None or _lanes_of(primal) is not None
+        _termination_mask(primal, context) is not None or _samples_of(primal) is not None
     )
     priors: dict = {}
     cleared = []
@@ -681,7 +681,7 @@ def _output_sinks(sinks: Iterable[Any]) -> list:
 def _compact_counts(primal: Any, context: Any) -> dict:
     """``{plane: the column count of its compact plane}`` (a node of ``context`` typed like the primal's sample count) for each
     plane a broadcast twin reads at the axes it varies along: the product of the
-    kept axes' extents, a kept runtime first axis through the lane count."""
+    kept axes' extents, a kept runtime first axis through the sample count."""
     held = getattr(primal, "broadcast", None) or {}
     axes = getattr(primal, "sample_space", None)
     out: dict = {}
@@ -698,11 +698,11 @@ def _compact_counts(primal: Any, context: Any) -> dict:
             rest = 1
             for (_label, extent), k in zip(axes, kept):
                 rest *= 1 if k else extent
-            lanes = _ir.leaf(context, "nsamples", "nsamples", "n_samples", t)
+            samples = _ir.leaf(context, "nsamples", "nsamples", "n_samples", t)
             out[plane] = (
-                lanes
+                samples
                 if rest == 1
-                else _ir.make("floordiv", (lanes, _ir.const(context, rest, t)))
+                else _ir.make("floordiv", (samples, _ir.const(context, rest, t)))
             )
         else:
             out[plane] = _ir.const(context, fixed, t)
@@ -1529,7 +1529,7 @@ def _accumulate(store: dict, key: Any, node: Any, contribution: Any) -> None:
 
 
 #: What each update with no derivative is written as, and why it has none. A keyed minimum or maximum has one only under the
-#: ordered contract, which records the lane that won each element (:func:`_winner_mask`).
+#: ordered contract, which records the sample that won each element (:func:`_winner_mask`).
 _NO_DERIVATIVE = MappingProxyType(
     {
         "min": (
@@ -1552,11 +1552,11 @@ _NO_DERIVATIVE = MappingProxyType(
         ),
         "exchange": (
             "exchanges by key (`.exchange`)",
-            "the old value it returns depends on the order lanes arrive in",
+            "the old value it returns depends on the order samples arrive in",
         ),
         "compare_exchange": (
             "compare-exchanges by key (`.compare_exchange`)",
-            "the old value it returns depends on the order lanes arrive in",
+            "the old value it returns depends on the order samples arrive in",
         ),
     }
 )
@@ -1590,12 +1590,12 @@ def _refused_update(
     if node.field_text("conflict") == "any":
         return (
             "stores by key under conflict='any'",
-            "the lane that wins a shared key differs between runs",
+            "the sample that wins a shared key differs between runs",
         )
     if node.field_flag("returns_old") and node.field_text("name") not in counts:
         return (
             "adds by key and returns the old value (`.add(v, old=True)`)",
-            "the old value it returns depends on the order lanes arrive in",
+            "the old value it returns depends on the order samples arrive in",
         )
     return None
 
@@ -1657,7 +1657,7 @@ def _winner_mask(sink: Any, name: Any) -> tuple[Any, tuple]:
         axes=_ir.field_pairs(sink, "axes"),
     )
     won = _ir.make_node("At", whole, [plane, *indices], edge=sink.field_text("edge"))
-    mine = _ir.make("eq", (won, _lane_as_winner(context, name.index_width)))
+    mine = _ir.make("eq", (won, _sample_as_winner(context, name.index_width)))
     return mine, tuple(_where(mine, index) for index in indices)
 
 
@@ -1666,14 +1666,14 @@ def _winner_type(index_width: int | None) -> Any:
     return _ir.TensorType((), _integers.winner_dtype(index_width))
 
 
-def _lane_as_winner(context: Any, index_width: int | None) -> Any:
-    """This lane's number as an element of a winner plane, the value a winner plane is compared with and takes the minimum of."""
-    lane = _ir.make_node(
+def _sample_as_winner(context: Any, index_width: int | None) -> Any:
+    """This sample's number as an element of a winner plane, the value a winner plane is compared with and takes the minimum of."""
+    sample = _ir.make_node(
         "SampleIndex",
         _ir.TensorType((), _integers.sample_index_dtype(index_width)),
         context=context,
     )
-    return _ir.make("cast", (lane,), _integers.winner_dtype(index_width))
+    return _ir.make("cast", (sample,), _integers.winner_dtype(index_width))
 
 
 def _where(test: Any, index: Any) -> Any:
@@ -1693,10 +1693,10 @@ def _run_contributions(
 ) -> dict:
     """Adds to ``adjoint`` what the stores of per-run values give the operands of the whole-run sums they read.
 
-    A per-run value is stored once, so the adjoint of the sums it reads is one value for the run, never one per lane. It is
+    A per-run value is stored once, so the adjoint of the sums it reads is one value for the run, never one per sample. It is
     carried back through the operations of the value alone (the reductions stop it), and a sum then gives its operand that
-    value in every sample: the transpose of a sum over all samples of a run-wide cotangent, where a lane-wise adjoint is
-    summed over the lanes. Returns what the run gives each input leaf directly, ``{key of the leaf: its adjoint}``: one
+    value in every sample: the transpose of a sum over all samples of a run-wide cotangent, where a sample-wise adjoint is
+    summed over the samples. Returns what the run gives each input leaf directly, ``{key of the leaf: its adjoint}``: one
     value for the run, committed by :func:`_gradient_sink`. ``reverse`` holds the reverse pass's own inputs, ``inputs``, ``name``, ``overrides`` and ``exclusive``."""
     stores = [
         sink
@@ -1819,7 +1819,7 @@ def _claims(
         records.append(
             _scatter(
                 winners,
-                _lane_as_winner(context, name.index_width),
+                _sample_as_winner(context, name.index_width),
                 tuple(_where(mine, i) for i in indices),
                 whole,
                 {"op": "min"},
@@ -2014,13 +2014,13 @@ class _Namer:
     ) -> None:
         self.prefix = prefix
         self.taken = taken
-        #: The index width the primal states (``None``: not stated), which types the lane numbers and winner planes the
+        #: The index width the primal states (``None``: not stated), which types the sample numbers and winner planes the
         #: derivative makes and reads
         self.index_width = index_width
         #: ``{plane: column count}`` of the compact planes of a broadcast kernel
         #: (:func:`_compact_counts`)
         self.counts: dict = {}
-        #: ``{plane: the plane of its winner lanes}`` of the ordered minimums and maximums the derivative reads
+        #: ``{plane: the plane of its winner samples}`` of the ordered minimums and maximums the derivative reads
         self.winners: dict = {}
         #: The winner planes the derivative finds itself (:func:`_claims`)
         self.claimed: set = set()
@@ -2062,12 +2062,12 @@ def _winner_mask_of_fold(sink: Any, name: _Namer) -> Any:
     index of the primal's index width."""
     context = sink.ctx
     index = _ir.TensorType((), _integers.sample_index_dtype(name.index_width))
-    lane = _ir.make(
+    sample = _ir.make(
         "cast", (_ir.make_node("SampleIndex", index, context=context),), "f64"
     )
     return _ir.make(
         "eq",
-        (lane, _ir.reduce_samples("arg" + sink.field_text("op"), sink.operands[0])),
+        (sample, _ir.reduce_samples("arg" + sink.field_text("op"), sink.operands[0])),
     )
 
 

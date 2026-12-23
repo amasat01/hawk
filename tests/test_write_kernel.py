@@ -12,7 +12,7 @@ import pathlib
 
 import numpy as np
 import pytest
-from _written import run_lanes
+from _written import run_samples
 
 import hawk
 import hawk.math as m
@@ -172,9 +172,9 @@ def test_only_a_kernel_is_written():
 def test_a_vector_held_in_group_scratch_is_written_with_its_item_type_and_runs_as_numpy(tmp_path):
     text = hawk.write_kernel(group_vector_scratch_authored)
     assert "scratch<aether::Item<aether::Real, 3>>" in text
-    lanes = 16
-    p = np.random.default_rng(20261209).normal(size=(3, lanes))
-    out = run_lanes(text, group_vector_scratch_authored.name, {"p": p}, lanes, tmp_path, group_lanes=8)
+    samples = 16
+    p = np.random.default_rng(20261209).normal(size=(3, samples))
+    out = run_samples(text, group_vector_scratch_authored.name, {"p": p}, samples, tmp_path, group_lanes=8)
     # Each lane sums, over its group of eight, the squares of the vectors its right neighbours stored, wrapping in the group.
     squares = (p * p).T.reshape(2, 8, 3)
     want = np.repeat(np.linalg.norm(squares.sum(axis=1), axis=1), 8)
@@ -191,8 +191,8 @@ def test_the_winner_of_a_run_is_written_as_argmin_and_argmax_and_runs_as_numpy(
     bundle = hawk.build(
         [again], tmp_path / "bundle", targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"}
     )
-    # A tie for both extremes (the lowest lane wins) and a NaN lane that never wins; then a plane of nothing but NaN,
-    # which has no winner and the lane n.
+    # A tie for both extremes (the lowest sample wins) and a NaN sample that never wins; then a plane of nothing but NaN,
+    # which has no winner and the sample n.
     x = np.array([np.nan, 3.0, -2.0, 7.0, -2.0, 7.0, 1.0])
     for plane, want in (
         (x, (np.nanmin(x), np.nanargmin(x), np.nanmax(x), np.nanargmax(x))),
@@ -257,7 +257,7 @@ def test_a_counted_loop_that_reads_its_index_as_a_real_is_written_raised_to_its_
         "vjp": {"x": x, "bar_out": np.ones_like(x)},
     }[mode]
     want, plane = {"primal": (value, "out"), "jvp": (slope, "dot_out"), "vjp": (slope, "bar_x")}[mode]
-    got = run_lanes(text, "index_value", inputs, len(x), tmp_path)[plane]
+    got = run_samples(text, "index_value", inputs, len(x), tmp_path)[plane]
     # Six terms of a square of values under 20, each a few roundings: a relative 64 * 2**-53 of the largest term, six times.
     bound = 64 * 2.0**-53 * np.maximum(np.abs(want), 1.0) * 6
     assert np.all(np.abs(got - want) <= bound), (got, want)
@@ -281,5 +281,5 @@ def test_a_nested_counted_loop_that_reads_both_indices_as_reals_is_written_and_r
     x = np.array([-1.5, 0.0, 2.0])
     inputs = {"primal": {"x": x}, "jvp": {"x": x, "dot_x": np.ones(3)}, "vjp": {"x": x, "bar_out": np.ones(3)}}[mode]
     want, plane = {"primal": (6 * x, "out"), "jvp": (np.full(3, 6.0), "dot_out"), "vjp": (np.full(3, 6.0), "bar_x")}[mode]
-    got = run_lanes(text, "index_pair", inputs, 3, tmp_path)[plane]
+    got = run_samples(text, "index_pair", inputs, 3, tmp_path)[plane]
     assert np.all(np.abs(got - want) <= 64 * 2.0**-53 * 12 * np.maximum(np.abs(want), 1.0)), (got, want)

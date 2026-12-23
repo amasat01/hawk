@@ -1,11 +1,11 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-"""What a body sees of the launch shape: ``Grid[...]`` and the per-lane arrays
-read at another lane.
+"""What a body sees of the launch shape: ``Grid[...]`` and the per-sample arrays
+read at another sample.
 
-``lane.<label>``, ``lane[k]`` and ``lane.flat`` are Index values built from the
-nodes :func:`hawk.math.split_index` builds (``lane / k``, ``lane - major * k``),
+``sample.<label>``, ``sample[k]`` and ``sample.flat`` are Index values built from the
+nodes :func:`hawk.math.split_index` builds (``sample / k``, ``sample - major * k``),
 each divisor a ``RoleConst("sample_<label>_stride")`` that names the declared
 stride. Same literals, same emitted text."""
 
@@ -82,12 +82,12 @@ def check_group(name: str, group: object, planes: dict) -> int:
 
 
 class _NoAxis(HawkError, AttributeError):
-    """``lane.<name>`` for a name the Grid does not declare (an
-    ``AttributeError`` too, so ``getattr(lane, name, default)`` still works)."""
+    """``sample.<name>`` for a name the Grid does not declare (an
+    ``AttributeError`` too, so ``getattr(sample, name, default)`` still works)."""
 
 
-class LaneAxes:
-    """The value of a ``Grid[...]`` parameter: this lane's coordinates, or those of the flat sample index ``flat`` when
+class SampleAxes:
+    """The value of a ``Grid[...]`` parameter: this sample's coordinates, or those of the flat sample index ``flat`` when
     one is given."""
 
     __slots__ = ("_axes", "_flat", "_values")
@@ -97,7 +97,7 @@ class LaneAxes:
         self._flat = flat
         self._values: dict = {}
 
-    def _lane(self) -> Value:
+    def _sample(self) -> Value:
         return sample_index() if self._flat is None else self._flat
 
     @property
@@ -108,10 +108,10 @@ class LaneAxes:
         return Value(_stride_constant(_strides(self._axes)[i], self._axes[i][0]))
 
     def _quotient(self, i: int) -> Value:
-        """``lane / stride_i`` (the sample itself for the last axis)."""
+        """``sample / stride_i`` (the sample itself for the last axis)."""
         if i == len(self._axes) - 1:
-            return self._lane()
-        return self._lane() / self._divisor(i)
+            return self._sample()
+        return self._sample() / self._divisor(i)
 
     def _axis(self, i: int) -> Value:
         if i not in self._values:
@@ -132,19 +132,19 @@ class LaneAxes:
         if isinstance(k, bool) or not isinstance(k, int):
             raise HawkError(
                 f"sample[k] takes an int position (0 is the slowest axis, -1 the "
-                f"fastest), got {k!r}; an axis by name is lane.<label> {self.labels}"
+                f"fastest), got {k!r}; an axis by name is sample.<label> {self.labels}"
             )
         n = len(self._axes)
         if not -n <= k < n:
-            raise HawkError(f"lane[{k}]: this Grid has {n} axes {self.labels}")
+            raise HawkError(f"sample[{k}]: this Grid has {n} axes {self.labels}")
         return self._axis(k % n)
 
     def __getattr__(self, name: str) -> Value:
         if name == "flat":
-            return self._lane()
+            return self._sample()
         if name not in self.labels:
             raise _NoAxis(
-                f"lane.{name}: this Grid has the axes {self.labels} and lane.flat"
+                f"sample.{name}: this Grid has the axes {self.labels} and sample.flat"
             )
         return self._axis(self.labels.index(name))
 
@@ -249,9 +249,9 @@ def _on_axes(leaf: Any) -> Any:
 
 
 def read_at(value: Value, positional: tuple, named: dict, edge: str = "clamp") -> Value:
-    """``u.at(...)``: the per-lane input ``value`` read at another lane, by flat lane index or by every Grid axis, under
+    """``u.at(...)``: the per-sample input ``value`` read at another sample, by flat sample index or by every Grid axis, under
     the ``edge`` rule for a coordinate outside its axis (or a flat index outside the launch). Only an array that existed
-    before the launch can be read at another lane."""
+    before the launch can be read at another sample."""
     leaf, narrow = _plane_leaf(value)
     if edge not in EDGES:
         raise HawkError(f"at(edge={edge!r}): the edge rule is one of {EDGES}")
@@ -298,13 +298,13 @@ def read_at(value: Value, positional: tuple, named: dict, edge: str = "clamp") -
 
 
 def near(value: Value, offsets: dict, edge: str = "clamp") -> Value:
-    """``u.near(<axis>=<offset>, ...)``: the per-sample input ``value`` read at this lane's coordinates moved by the integer
-    ``offsets`` on the named axes (an axis not named keeps this lane's coordinate), under the ``edge`` rule."""
+    """``u.near(<axis>=<offset>, ...)``: the per-sample input ``value`` read at this sample's coordinates moved by the integer
+    ``offsets`` on the named axes (an axis not named keeps this sample's coordinate), under the ``edge`` rule."""
     axes = _trace.axes
     labels = [label for label, _ in axes]
     if axes[0][0] is None:
         raise HawkError(
-            "near() moves this lane's coordinates along Grid axes, but the kernel declares no Grid[...] "
+            "near() moves this sample's coordinates along Grid axes, but the kernel declares no Grid[...] "
             "parameter; read at a flat index: at(i)"
         )
     unknown = sorted(set(offsets) - set(labels))
@@ -317,9 +317,9 @@ def near(value: Value, offsets: dict, edge: str = "clamp") -> Value:
     }
     if bad:
         raise HawkError(f"near(): an offset is a Python integer, got {bad}")
-    lane = LaneAxes(axes)
+    sample = SampleAxes(axes)
     moved = {
-        label: lane[k] + offsets[label] if offsets.get(label) else lane[k]
+        label: sample[k] + offsets[label] if offsets.get(label) else sample[k]
         for k, label in enumerate(labels)
     }
     return read_at(value, (), moved, edge)
@@ -335,14 +335,14 @@ def _unfolded(flat: Value, edge: str, axes: tuple) -> list:
         flat = where(flat < 0, 0, where(flat > last, last, flat))
     elif edge == "wrap":
         flat = (flat % n_samples() + n_samples()) % n_samples()
-    lane = LaneAxes(axes, flat)
-    return [lane[k].node for k in range(len(axes))]
+    sample = SampleAxes(axes, flat)
+    return [sample[k].node for k in range(len(axes))]
 
 
 def placed_on_axes(sinks: tuple, by_axes: dict, axes: tuple) -> tuple:
     """``sinks`` with every other read of the arrays ``by_axes`` (read at another sample by Grid axis; see :func:`tracing`)
     made over the array that states the Grid's ``axes``: one slot is one array, so all its reads state the same axes.
-    Its flat reads become reads at the coordinates of the flat index, and this lane's own cell the read at this lane's
+    Its flat reads become reads at the coordinates of the flat index, and this sample's own cell the read at this sample's
     coordinates."""
     if not by_axes:
         return sinks
@@ -360,8 +360,8 @@ def placed_on_axes(sinks: tuple, by_axes: dict, axes: tuple) -> tuple:
         if _ir.is_a(node, "at") and _is_plain_input(node.operands[0], by_axes)
     }
     sinks = _ir.swap(sinks, flat_reads)
-    lane = LaneAxes(axes)
-    coordinates = [lane[k].node for k in range(len(axes))]
+    sample = SampleAxes(axes)
+    coordinates = [sample[k].node for k in range(len(axes))]
     own = {
         leaf: _ir.make_node(
             "At",

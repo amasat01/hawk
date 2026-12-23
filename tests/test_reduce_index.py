@@ -90,33 +90,33 @@ def planes_of_ties(n):
 
 @pytest.mark.parametrize("op, name", [("min", "lowest"), ("max", "highest")])
 @pytest.mark.parametrize("n", SIZES)
-def test_the_value_and_lane_equal_numpy_with_the_first_occurrence_winning_a_tie(
+def test_the_value_and_sample_equal_numpy_with_the_first_occurrence_winning_a_tie(
     built, op, name, n
 ):
-    value, lane = PAIRS[op]
+    value, sample = PAIRS[op]
     for what, x in planes_of_ties(n).items():
         got, at = run(built, name, x)
-        assert got == value(x) and at == lane(x), (what, n, got, at)
+        assert got == value(x) and at == sample(x), (what, n, got, at)
 
 
 @pytest.mark.parametrize("op, name", [("min", "lowest"), ("max", "highest")])
-def test_a_nan_never_wins_and_a_plane_of_nothing_but_nan_has_the_lane_n(
+def test_a_nan_never_wins_and_a_plane_of_nothing_but_nan_has_the_sample_n(
     built, op, name
 ):
-    value, lane = {"min": (np.nanmin, np.nanargmin), "max": (np.nanmax, np.nanargmax)}[
+    value, sample = {"min": (np.nanmin, np.nanargmin), "max": (np.nanmax, np.nanargmax)}[
         op
     ]
     x = ((np.arange(300) * 37) % 101 + 10).astype(np.float64)
     x[::5] = np.nan
     got, at = run(built, name, x)
-    assert got == value(x) and at == lane(x)
+    assert got == value(x) and at == sample(x)
     got, at = run(built, name, np.full(300, np.nan))
     assert np.isnan(got) and at == 300
 
 
 @pytest.mark.parametrize("n", SIZES)
 @pytest.mark.parametrize("shape", list(planes_of_ties(2)))
-def test_a_minimum_and_a_maximum_with_their_lanes_share_one_kernel(built, n, shape):
+def test_a_minimum_and_a_maximum_with_their_samples_share_one_kernel(built, n, shape):
     x = planes_of_ties(n)[shape]
     cells = ("low", "low_at", "high", "high_at")
     planes = {"x": x, **{cell: np.full(1, -1.0) for cell in cells}}
@@ -127,19 +127,19 @@ def test_a_minimum_and_a_maximum_with_their_lanes_share_one_kernel(built, n, sha
     assert got == (x.min(), x.argmin(), x.max(), x.argmax())
 
 
-def test_a_mask_leaves_the_masked_lanes_out_and_a_mask_of_nothing_has_the_lane_n(built):
+def test_a_mask_leaves_the_masked_samples_out_and_a_mask_of_nothing_has_the_sample_n(built):
     x = np.array([1.0, -4.0, 3.0, -4.0, 2.0])
     keep = np.array([1.0, 0.0, 1.0, 1.0, 1.0])
     got, at = run(built, "lowest_masked", x, {"keep": keep})
     assert (
         got == -4.0 and at == 3
-    )  # lane 1 is masked, so the other -4 is the first occurrence
+    )  # sample 1 is masked, so the other -4 is the first occurrence
     got, at = run(built, "lowest_masked", x, {"keep": np.zeros(5)})
     assert at == 5
 
 
 def test_a_kernel_with_a_position_is_one_stage_and_one_text(built):
-    """The value and its position are one fold of pairs over one value per lane: no cell of the kernel is read back by another stage."""
+    """The value and its position are one fold of pairs over one value per sample: no cell of the kernel is read back by another stage."""
     for name in ("lowest", "highest", "lowest_masked"):
         assert "stages" not in sidecar_of(built, name)
         assert sidecar_of(built, name)["cells"][("at")]["op"].startswith("arg")
@@ -180,7 +180,7 @@ def term_min(op):
 
 
 @pytest.mark.parametrize("op", ["min", "max"])
-def test_the_tangent_is_the_tangent_of_the_winning_lane(built, tmp_path, cache_dir, op):
+def test_the_tangent_is_the_tangent_of_the_winning_sample(built, tmp_path, cache_dir, op):
     """Oracle: ``w * dx`` at ``np.argmin`` / ``np.argmax`` of ``x * w``, the lowest sample at a tie."""
     cell = term_min(op)
     bundle = hawk.build(
@@ -194,16 +194,16 @@ def test_the_tangent_is_the_tangent_of_the_winning_lane(built, tmp_path, cache_d
     w = np.array([1.0, 1.0, 2.0, 1.0, 1.0])
     x = x if op == "min" else np.array([1.0, 9.0, 3.0, 9.0, 2.0])
     dx = np.array([10.0, 20.0, 30.0, 40.0, 50.0])
-    lane = PAIRS[op][1](x * w)
+    sample = PAIRS[op][1](x * w)
     planes = {"x": x, "w": w, "dot_x": dx, "dot_t": np.full(1, np.nan)}
     bound = _launch(bundle, "d", "host", planes)
     bound.launch()
     bound.wait()
-    assert planes["dot_t"][0] == w[lane] * dx[lane]
+    assert planes["dot_t"][0] == w[sample] * dx[sample]
 
 
 @pytest.mark.parametrize("op", ["min", "max"])
-def test_the_adjoint_is_one_hot_at_the_winning_lane(built, tmp_path, cache_dir, op):
+def test_the_adjoint_is_one_hot_at_the_winning_sample(built, tmp_path, cache_dir, op):
     """Oracle: ``bar_t * w`` at ``np.argmin`` / ``np.argmax`` of ``x * w`` and zero elsewhere."""
     cell = term_min(op)
     bundle = hawk.build(
@@ -224,8 +224,8 @@ def test_the_adjoint_is_one_hot_at_the_winning_lane(built, tmp_path, cache_dir, 
     bound.launch()
     bound.wait()
     want = np.zeros(5)
-    lane = PAIRS[op][1](x * w)
-    want[lane] = 7.0 * w[lane]
+    sample = PAIRS[op][1](x * w)
+    want[sample] = 7.0 * w[sample]
     np.testing.assert_array_equal(planes["bar_x"], want)
 
 
@@ -323,10 +323,10 @@ def test_the_position_and_the_derivatives_follow_the_terms_the_kernel_itself_wri
                         f"{key}_{op}",
                         {**inputs, "v": np.full(1, np.nan), "at": np.full(1, -1.0)},
                     )
-                    lane = int(planes["at"][0])
+                    sample = int(planes["at"][0])
                     assert (
-                        lane < n and planes["v"][0] == tau[lane] and lane == pick(tau)
-                    ), (key, op, n, lane)
+                        sample < n and planes["v"][0] == tau[sample] and sample == pick(tau)
+                    ), (key, op, n, sample)
                 dot_a = np.arange(1.0, n + 1.0)
                 jvp_planes = launch(
                     f"{key}_jvp",
@@ -335,17 +335,17 @@ def test_the_position_and_the_derivatives_follow_the_terms_the_kernel_itself_wri
                 vjp_planes = launch(
                     f"{key}_vjp", {**inputs, "bar_t": 3.0, "bar_a": np.zeros(n)}
                 )
-                lane = int(np.argmin(tau))
-                slope = _slope(key, inputs, lane)
+                sample = int(np.argmin(tau))
+                slope = _slope(key, inputs, sample)
                 assert jvp_planes["dot_t"][0] == pytest.approx(
-                    slope * dot_a[lane], rel=1e-12
+                    slope * dot_a[sample], rel=1e-12
                 )
                 one_hot = np.zeros(n)
-                one_hot[lane] = 3.0 * slope
+                one_hot[sample] = 3.0 * slope
                 np.testing.assert_allclose(vjp_planes["bar_a"], one_hot, rtol=1e-12)
 
 
-def _slope(key, inputs, lane):
-    """The derivative of the term with respect to ``a`` at ``lane``: ``b`` for ``a * b + c``, ``1 / (2 sqrt(a) b)`` for the root."""
-    a, b = inputs["a"][lane], inputs["b"][lane]
+def _slope(key, inputs, sample):
+    """The derivative of the term with respect to ``a`` at ``sample``: ``b`` for ``a * b + c``, ``1 / (2 sqrt(a) b)`` for the root."""
+    a, b = inputs["a"][sample], inputs["b"][sample]
     return b if key == "fma" else 1.0 / (2.0 * np.sqrt(a) * b)

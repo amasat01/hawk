@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """An ``Index`` plane binds ``int32``: the sidecar records ``int32``, a gather by it
-(``Table.at``, a ``Table[Index]``, a read at another lane) reads the right rows with and
+(``Table.at``, a ``Table[Index]``, a read at another sample) reads the right rows with and
 without an index-set launch, an ``int64`` column is narrowed
 by a run and refused by a kept bind, and ``Index[int64]`` is the plane bound at 64 bits, never widened to."""
 
@@ -16,7 +16,7 @@ import hawk
 from hawk import HawkError, Index, Mutable, Scalar, Table
 from hawk.ext import IndexSet, Kind
 
-SET = Kind("lane_set", samples=IndexSet())
+SET = Kind("sample_set", samples=IndexSet())
 N = 24
 LIVE = np.array([19, 3, 8, 0, 14], dtype=np.int32)
 
@@ -106,7 +106,7 @@ def test_a_gather_by_an_int32_index_under_an_index_set_reads_the_right_rows_on_t
     np.testing.assert_array_equal(y, want)
 
 
-def test_a_table_of_index_and_a_read_at_another_lane_take_int32_on_the_host(built):
+def test_a_table_of_index_and_a_read_at_another_sample_take_int32_on_the_host(built):
     x, idx = _data()
     perm = np.random.default_rng(5).permutation(N).astype(np.int32)
     y = np.zeros(N)

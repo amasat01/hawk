@@ -62,7 +62,7 @@ def test_the_gradient_matches_finite_differences(kind):
             "terminated": False,
             "bar_out": 1.0,
         },
-        lanes=2 * N,
+        samples=2 * N,
         shapes={"bar_tab": (N, 2)},
     )
     want_x = _fd(lambda v: _primal(v[0], kind, tab), np.array([0.4]))[0]
@@ -89,7 +89,7 @@ def far_row(
 
 
 def test_an_untaken_branchs_row_is_never_committed_out_of_range():
-    """x = 0.6 makes branch 0's row 60 (a row that depends on the loop index, so it stays inside the branch) (the plane has 5): with kind = 1 the lane
+    """x = 0.6 makes branch 0's row 60 (a row that depends on the loop index, so it stays inside the branch) (the plane has 5): with kind = 1 the sample
     takes branch 1, so the scatter must not write at row 60 (the evaluator raises
     IndexError on any out-of-range commit)."""
     d = vjp(far_row, wrt=("x", "tab"))
@@ -97,13 +97,13 @@ def test_an_untaken_branchs_row_is_never_committed_out_of_range():
     taken = evaluate(
         d,
         {"x": 0.6, "kind": 1.0, "tab": tab, "terminated": False, "bar_out": 1.0},
-        lanes=N,
+        samples=N,
     )
     assert not np.any(taken["bar_tab"])
     ok = evaluate(
         d,
         {"x": 0.04, "kind": 0.0, "tab": tab, "terminated": False, "bar_out": 1.0},
-        lanes=N,
+        samples=N,
     )
     assert ok["bar_tab"][4] != 0.0 and not np.any(ok["bar_tab"][:4])
     derived = SimpleNamespace(
@@ -181,13 +181,13 @@ def test_a_straight_line_dispatch_never_scatters_out_of_range():
     far = evaluate(
         d,
         {"x": 0.6, "kind": 1.0, "tab": TAB, "terminated": False, "bar_out": 1.0},
-        lanes=N,
+        samples=N,
     )
     assert not np.any(far["bar_tab"]) and abs(far["bar_x"] - 2.0) < 1e-12
     near = evaluate(
         d,
         {"x": 0.04, "kind": 0.0, "tab": TAB, "terminated": False, "bar_out": 1.0},
-        lanes=N,
+        samples=N,
     )
     assert near["bar_tab"][4] == pytest.approx(0.04) and not np.any(near["bar_tab"][:4])
 
@@ -195,13 +195,13 @@ def test_a_straight_line_dispatch_never_scatters_out_of_range():
 def test_the_reverse_of_a_where_reads_and_scatters_only_where_its_condition_holds():
     d = vjp(where_raw, wrt=("x", "tab"))
     far = evaluate(
-        d, {"x": 0.6, "tab": TAB, "terminated": False, "bar_out": 1.0}, lanes=N
+        d, {"x": 0.6, "tab": TAB, "terminated": False, "bar_out": 1.0}, samples=N
     )
     assert (
         not np.any(far["bar_tab"]) and abs(far["bar_x"] - 2.0) < 1e-12
     )  # the else arm
     near = evaluate(
-        d, {"x": 0.04, "tab": TAB, "terminated": False, "bar_out": 1.0}, lanes=N
+        d, {"x": 0.04, "tab": TAB, "terminated": False, "bar_out": 1.0}, samples=N
     )
     assert near["bar_x"] == pytest.approx(TAB[4]) and near["bar_tab"][
         4
@@ -212,12 +212,12 @@ def test_the_reverse_of_a_where_reads_and_scatters_only_where_its_condition_hold
 def test_a_loop_invariant_gather_inside_a_branch_is_not_hoisted_out_of_it():
     """Primal and reverse, kind 1 with a row (60) that only branch 0 may read."""
     env = {"x": 0.6, "kind": 1.0, "tab": TAB, "terminated": False}
-    assert float(evaluate(invariant_far.sinks, env, lanes=N)["out"]) == pytest.approx(
+    assert float(evaluate(invariant_far.sinks, env, samples=N)["out"]) == pytest.approx(
         ((0.6 * 2 + 0.1) * 2 + 0.1)
     )
-    r = evaluate(vjp(invariant_far, wrt=("x", "tab")), {**env, "bar_out": 1.0}, lanes=N)
+    r = evaluate(vjp(invariant_far, wrt=("x", "tab")), {**env, "bar_out": 1.0}, samples=N)
     assert not np.any(r["bar_tab"]) and r["bar_x"] == pytest.approx(4.0)
     # branch 0: the hoisted-in gather still differentiates
     near = {"x": 0.04, "kind": 0.0, "tab": TAB, "terminated": False}
-    r0 = evaluate(vjp(invariant_far, wrt=("tab",)), {**near, "bar_out": 1.0}, lanes=N)
+    r0 = evaluate(vjp(invariant_far, wrt=("tab",)), {**near, "bar_out": 1.0}, samples=N)
     assert r0["bar_tab"][4] != 0.0 and not np.any(r0["bar_tab"][:4])

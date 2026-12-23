@@ -103,8 +103,8 @@ def _reduce():
 
 def _store_through_the_view():
     @kernel
-    def by_key(x: Scalar, lane: Index, y: Mutable[Scalar]):
-        hawk.all_samples(y)[lane] += x
+    def by_key(x: Scalar, sample: Index, y: Mutable[Scalar]):
+        hawk.all_samples(y)[sample] += x
 
 
 def _samples_axis():
@@ -115,8 +115,8 @@ def _samples_axis():
 
 def _or_contract():
     @kernel
-    def k(x: Scalar, lane: Index, bits: Mutable[Scalar]):
-        hawk.scatter(bits, contract="or")[lane] |= x
+    def k(x: Scalar, sample: Index, bits: Mutable[Scalar]):
+        hawk.scatter(bits, contract="or")[sample] |= x
 
 
 def _ext_name(name: str):

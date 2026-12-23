@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from .. import _ir
 from ..errors import HawkError
 
-#: The roles a member may read an intermediate as: its own lane's element.
+#: The roles a member may read an intermediate as: its own sample's element.
 BOUND_LEAF_ROLES = ("plane_in", "mutable")
 #: The roles an intermediate may be committed as.
 BOUND_SINK_ROLES = ("mutable", "out")
@@ -70,7 +70,7 @@ def check_members(members: Sequence) -> None:
 def bind(members: Sequence, keep: Sequence[str] = ()) -> ChainIR:
     """Compose ``members`` in order (see the module docstring); ``keep`` names intermediates to commit as outputs
     too. Refuses, naming both members and the name: R1 a name with two types or two input roles, R2 a second writer
-    of a name that does not read it first, R5 an intermediate read at another sample or committed off its own lane."""
+    of a name that does not read it first, R5 an intermediate read at another sample or committed off its own sample."""
     check_members(members)
     context = members[0].context     # members come from their own contexts; the chain is one graph
     latest: dict = {}           # name -> (member, rebuilt sink)
@@ -96,7 +96,7 @@ def bind(members: Sequence, keep: Sequence[str] = ()) -> ChainIR:
             if role not in BOUND_LEAF_ROLES or lf in gathered or len(sink.operands) > 1 \
                     or sink.field_text("role") not in BOUND_SINK_ROLES:
                 raise HawkError(f"chain: {k.name!r} reads {name!r}, which {writer!r} commits, at another sample "
-                                f"(or {writer!r} commits it off its own sample); an intermediate is the lane's own "
+                                f"(or {writer!r} commits it off its own sample); an intermediate is the sample's own "
                                 "value: end the chain at that name and read the array in a second chain")
             mapping[lf] = sink.operands[0]
         for s in sinks:
@@ -142,7 +142,7 @@ def segments(members: Sequence, cuts: Sequence[int]) -> list:
     """``[(sinks, arrays)]``, one per segment of ``members`` cut before each member index in ``cuts``. A value one
     segment computes and a later one reads crosses in an array the runtime makes per sample, shaped as a caller's array of
     its width (``arrays``: ``(name, dtype, elements)`` of those a segment writes): the writer commits the value there and
-    the reader reads its own lane's, as any per-sample input."""
+    the reader reads its own sample's, as any per-sample input."""
     bounds = [0, *cuts, len(members)]
     crossed: dict = {}                      # name -> ttype of a value an earlier segment stored
     out = []

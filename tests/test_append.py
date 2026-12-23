@@ -120,7 +120,7 @@ def test_the_stored_values_are_the_values_whose_condition_holds_and_the_count_is
 
 
 @STRUCTURES
-def test_a_list_that_overflows_keeps_capacity_values_of_the_true_set_and_counts_every_lane_that_asked(
+def test_a_list_that_overflows_keeps_capacity_values_of_the_true_set_and_counts_every_sample_that_asked(
     bundle, structure
 ):
     x = _inputs(4)
@@ -134,7 +134,7 @@ def test_a_list_that_overflows_keeps_capacity_values_of_the_true_set_and_counts_
 
 
 @STRUCTURES
-def test_a_lane_without_a_condition_always_takes_a_place(bundle, structure):
+def test_a_sample_without_a_condition_always_takes_a_place(bundle, structure):
     x = _inputs(5)[:CAPACITY]
     out = np.full(CAPACITY, np.nan)
     run = _bound(bundle, "keep_all", structure, x=x, out=out)
@@ -144,10 +144,10 @@ def test_a_lane_without_a_condition_always_takes_a_place(bundle, structure):
 
 
 @STRUCTURES
-def test_the_slot_of_a_lane_is_its_own_place_in_the_list_and_minus_one_when_its_condition_is_false(
+def test_the_slot_of_a_sample_is_its_own_place_in_the_list_and_minus_one_when_its_condition_is_false(
     bundle, structure
 ):
-    # oracle: NumPy identity of the inputs; the lane that asked holds its value at the slot it was given
+    # oracle: NumPy identity of the inputs; the sample that asked holds its value at the slot it was given
     x = _inputs(6)[:CAPACITY]
     out, place = np.full(CAPACITY, np.nan), np.zeros(len(x), np.int32)
     run = _bound(bundle, "keep_with_place", structure, x=x, out=out, place=place)
@@ -279,7 +279,7 @@ def test_the_tangent_of_an_appended_value_sits_at_the_place_of_the_value(
     tmp_path, cache_dir, structure
 ):
     # oracle: the closed form of the derivative, 3 x^2 -> 6 x dx; each (value, tangent) pair the run stores is the pair NumPy
-    # computes for one lane, whichever place the lane was given
+    # computes for one sample, whichever place the sample was given
     tangent_kernel = Kernel("keep_squares_jvp", jvp(keep_squares, wrt=("x",)))
     built = hawk.build(
         [tangent_kernel],
@@ -378,10 +378,10 @@ def _gradient(built, primal, derived, structure, x, capacity, seed):
 
 
 @STRUCTURES
-def test_the_gradient_of_an_appended_value_is_its_derivative_times_the_seed_at_the_place_the_lane_took(
+def test_the_gradient_of_an_appended_value_is_its_derivative_times_the_seed_at_the_place_the_sample_took(
     tmp_path, cache_dir, structure
 ):
-    # oracle: the closed form, d(3 x^2)/dx = 6 x, times the seed at the lane's own place; 0 for a lane that appended nothing
+    # oracle: the closed form, d(3 x^2)/dx = 6 x, times the seed at the sample's own place; 0 for a sample that appended nothing
     primal_built, reverse_built, derived = _reverse(place_squares, tmp_path, cache_dir)
     x = _inputs(14)
     seed = np.random.default_rng(15).normal(size=CAPACITY)
@@ -400,7 +400,7 @@ def test_the_gradient_of_an_appended_value_is_its_derivative_times_the_seed_at_t
 
 
 @STRUCTURES
-def test_a_lane_dropped_by_overflow_gets_a_zero_gradient(
+def test_a_sample_dropped_by_overflow_gets_a_zero_gradient(
     tmp_path, cache_dir, structure
 ):
     # oracle: the same closed form; a place at or past the capacity reads a zero adjoint under the zero edge rule
@@ -463,7 +463,7 @@ def test_the_gradient_of_an_appended_vector_value_reads_the_seed_of_each_compone
 def test_two_appends_to_one_list_each_read_the_place_of_their_own_ticket(
     tmp_path, cache_dir, structure
 ):
-    # oracle: the closed forms 6 x (lanes above zero) and 3 x^2 (lanes below), each times the seed at the lane's own place
+    # oracle: the closed forms 6 x (samples above zero) and 3 x^2 (samples below), each times the seed at the sample's own place
     primal_built, reverse_built, derived = _reverse(
         place_both_signs, tmp_path, cache_dir
     )

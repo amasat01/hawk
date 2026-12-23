@@ -22,7 +22,7 @@ import re
 import numpy as np
 import pytest
 from _eval import evaluate
-from _written import raised_from_text, rounding_bound, run_lanes, signature
+from _written import raised_from_text, rounding_bound, run_samples, signature
 from test_loop_early_exit import _traced
 
 import hawk
@@ -430,22 +430,22 @@ def test_a_loop_that_leaves_early_is_written_raised_to_its_digest_and_run_native
     again = raised_from_text(text, "written", tmp_path)
     assert _ir.digest(again.walk) == _ir.digest(twin.walk)
 
-    lanes = len(samples)
+    count = len(samples)
     columns = {plane: np.array([point[i] for point in samples]) for i, plane in enumerate(planes)}
     if forward:
-        columns["dot_x"] = np.ones(lanes)
+        columns["dot_x"] = np.ones(count)
     sinks = derived if forward else kernel.sinks
     plane = "dot_out" if forward else "out"
     assert [p for role, p, _ in signature(text, "written") if role == "out"] == [plane]
-    native = run_lanes(text, "written", columns, lanes, tmp_path)[plane]
-    for lane, point in enumerate(samples):
-        env = {**{p: float(columns[p][lane]) for p in columns}}
+    native = run_samples(text, "written", columns, count, tmp_path)[plane]
+    for sample, point in enumerate(samples):
+        env = {**{p: float(columns[p][sample]) for p in columns}}
         hawk_run = float(evaluate(sinks, env)[plane])
         value, slope, scale = reference(*point)
         want = slope if forward else value
         # every turn rounds a few operations of terms at most the scale of the sum: 12 operations a turn
         bound = rounding_bound(12 * CAP, scale)
-        assert abs(native[lane] - hawk_run) <= bound, (point, native[lane], hawk_run)
+        assert abs(native[sample] - hawk_run) <= bound, (point, native[sample], hawk_run)
         assert abs(hawk_run - want) <= bound, (point, hawk_run, want)
 
 

@@ -173,7 +173,7 @@ def k_table():
 
 def k_sum_over():
     @hawk.kernel
-    def row_sums(lane: Grid["a", "b":4], x: Scalar, t: Mutable[Scalar, "a":2]):  # noqa: F821
+    def row_sums(sample: Grid["a", "b":4], x: Scalar, t: Mutable[Scalar, "a":2]):  # noqa: F821
         t = hawk.sum(x, over="b") * 2.0
 
     return row_sums

@@ -4,8 +4,8 @@
 """The autodiff exactness matrix: every derivative is exact, or refused by name.
 
 Rows are the features a kernel can lean on (broadcast input, run-time first axis,
-a switch, a per-lane stop, ``if c: S; break``, keyed sums, an element fill, a
-stepped kernel, ``jump=``, per-lane linear algebra, a ``Grid`` with ``a=``);
+a switch, a per-sample stop, ``if c: S; break``, keyed sums, an element fill, a
+stepped kernel, ``jump=``, per-sample linear algebra, a ``Grid`` with ``a=``);
 columns are the modes:
 
 * **jvp** against a central difference (f64, ``h`` and tolerance per row, inputs
@@ -23,7 +23,7 @@ exact derivative of the counting game (four standard errors) and by duality.
 
 Three doors run a row: a built host bundle (``runtime.run``), the kernel called
 directly (the documented door for a broadcast input), and the interpreter
-(``tests/_eval.py``) for per-lane linear algebra and the stepped kernel.
+(``tests/_eval.py``) for per-sample linear algebra and the stepped kernel.
 """
 
 from __future__ import annotations
@@ -35,8 +35,8 @@ import sys
 import numpy as np
 import pytest
 from _autodiff_kernels import (
-    JLANES,
-    LANE,
+    JSAMPLES,
+    SAMPLE,
     NC,
     S_JUMP,
     TRUTH,
@@ -103,7 +103,7 @@ class Case:
         self.P, self.planes, self.wrt, self.shapes = primal, planes, tuple(wrt), shapes
         self.door, self.ext, self.h, self.rtol = door, ext or {}, h, rtol
         #: the extents the derivatives take: a free sink label (``node``) is the extent of the primal's
-        #: sink axis, and a derivative's planes are sized by what is bound, so it takes the lane labels only
+        #: sink axis, and a derivative's planes are sized by what is bound, so it takes the sample labels only
         self.dext = self.ext if dext is None else dext
         self.f32 = door == "bundle" if f32 is None else f32
         self.extra = extra or {}  # extra: planes only the derivatives take
@@ -122,16 +122,16 @@ def _scalar(v):
     return float(v) if np.ndim(v) == 0 else np.asarray(v)
 
 
-def _lane_case(primal, wrt, shapes, **planes):
+def _sample_case(primal, wrt, shapes, **planes):
     return Case(primal, planes, wrt, shapes)
 
 
 def _bcast(name, primal, x, wrt):
     return Case(
         primal,
-        {wrt: _scalar(x), "w": _u(3, *LANE, lo=-1, hi=1)},
+        {wrt: _scalar(x), "w": _u(3, *SAMPLE, lo=-1, hi=1)},
         (wrt,),
-        {"out": LANE},
+        {"out": SAMPLE},
         door="direct",
         ext={"a": A},
         f32=False,
@@ -180,9 +180,9 @@ CASES: dict = {
     "bcast_vec_a1c": _bcast("va", vbcast, _u(1, 3, A, 1, NC), "v"),
     "grid_kw": Case(
         grid_kw,
-        {"p": _u(2, A, 1, NC), "x": _u(4, *LANE), "k": 0.8},
+        {"p": _u(2, A, 1, NC), "x": _u(4, *SAMPLE), "k": 0.8},
         ("p", "x", "k"),
-        {"y": LANE},
+        {"y": SAMPLE},
         door="direct",
         ext={"a": A},
         f32=False,
@@ -202,11 +202,11 @@ CASES: dict = {
         ext={"e": _NODE_E, "node": 4},
         dext={"e": _NODE_E},
     ),
-    "switch_if": _lane_case(switch_if, ("x", "g"), {"y": (N,)}, x=_SW, g=_G),
-    "switch_dispatch": _lane_case(
+    "switch_if": _sample_case(switch_if, ("x", "g"), {"y": (N,)}, x=_SW, g=_G),
+    "switch_dispatch": _sample_case(
         switch_dispatch, ("x", "g"), {"y": (N,)}, x=_SW, g=_G
     ),
-    "stop_break": _lane_case(
+    "stop_break": _sample_case(
         stop_break,
         ("x", "g"),
         {"n": (N,), "e_out": (N,)},
@@ -215,7 +215,7 @@ CASES: dict = {
         tol=np.full(N, 1e-3),
         terminated=np.arange(N) % 5 == 4,
     ),
-    "exit_s_break": _lane_case(
+    "exit_s_break": _sample_case(
         exit_s_break,
         ("x", "g"),
         {"tau": (N,), "y": (N,)},
@@ -228,7 +228,7 @@ CASES: dict = {
     "keyed_readback": Case(
         readback, {"x": _u(6, 48)}, ("x",), {"y": (48,)}, ext={"row": 3}
     ),
-    "fill_curve": _lane_case(
+    "fill_curve": _sample_case(
         fill_curve, ("a", "b"), {"curve": (4, N)}, a=_u(8, N, lo=0.3, hi=1), b=_u(9, N)
     ),
     "steps_pend": Case(
@@ -537,7 +537,7 @@ def _flat(a, like):
 
 
 def _bar(got, w, case):
-    """The cotangent of input ``w`` in its own shape; a ``Param``'s comes as one cell per lane."""
+    """The cotangent of input ``w`` in its own shape; a ``Param``'s comes as one cell per sample."""
     bar = _float(got[f"bar_{w}"])
     return (
         bar.sum()
@@ -658,7 +658,7 @@ REFUSED: dict = {
     ): "'v' is a Vector given broadcast but varying along the runtime axis 'a'"
     for m_ in ("jvp", "vjp", "duality")
 }
-# a Python number given for a per-lane input is read by value and has no gradient; an array of one element does
+# a Python number given for a per-sample input is read by value and has no gradient; an array of one element does
 REFUSED |= {
     (
         "bcast_scalar",
@@ -714,13 +714,13 @@ def test_f32_smoke(rig, key):
 # jump=: the primal is piecewise constant; the mean tangent meets the exact game
 # --------------------------------------------------------------------------- #
 Z = 4.0
-_U = np.ascontiguousarray(np.random.default_rng(1).uniform(0.0, 1.0, (6, JLANES)))
+_U = np.ascontiguousarray(np.random.default_rng(1).uniform(0.0, 1.0, (6, JSAMPLES)))
 JCASES = {
     k: Case(
         p,
-        {"u": _U, "s": np.full(JLANES, S_JUMP)},
+        {"u": _U, "s": np.full(JSAMPLES, S_JUMP)},
         ("s",),
-        {"tally": (JLANES,), "alive_out": (JLANES,)},
+        {"tally": (JSAMPLES,), "alive_out": (JSAMPLES,)},
         extra={"jump_seed": 3},
         f32=False,
     )
@@ -736,14 +736,14 @@ def _within(values, truth):
 @pytest.mark.parametrize("key", _rows("jvp", JCASES))
 def test_jump_mean_tangent_is_the_derivative_of_the_game(rig, key):
     case = JCASES[key]
-    out = rig.runners(key)[1](case.planes, {"s": np.ones(JLANES)})
+    out = rig.runners(key)[1](case.planes, {"s": np.ones(JSAMPLES)})
     _within(out["dot_tally"], TRUTH[key][0])
     _within(out["dot_alive_out"], TRUTH[key][1])
 
 
 @pytest.mark.parametrize("key", _rows("vjp", JCASES))
 def test_jump_mean_cotangent_is_the_derivative_of_the_game(rig, key):
-    case, ones, zeros = JCASES[key], np.ones(JLANES), np.zeros(JLANES)
+    case, ones, zeros = JCASES[key], np.ones(JSAMPLES), np.zeros(JSAMPLES)
     v = rig.runners(key)[2]
     _within(v(case.planes, {"tally": ones, "alive_out": zeros})["bar_s"], TRUTH[key][0])
     _within(v(case.planes, {"tally": zeros, "alive_out": ones})["bar_s"], TRUTH[key][1])
@@ -754,7 +754,7 @@ def test_jump_reverse_is_the_transpose_of_the_forward(rig, key):
     case = JCASES[key]
     _, j, v = rig.runners(key)
     rng = np.random.default_rng(5)
-    vt, va, ds = (rng.normal(size=JLANES) for _ in range(3))
+    vt, va, ds = (rng.normal(size=JSAMPLES) for _ in range(3))
     dot = j(case.planes, {"s": ds})
     bar = v(case.planes, {"tally": vt, "alive_out": va})["bar_s"]
     want = vt * dot["dot_tally"] + va * dot["dot_alive_out"]

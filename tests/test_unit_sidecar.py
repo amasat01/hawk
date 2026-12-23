@@ -61,7 +61,7 @@ N = 4100
 
 
 @kernel
-def ordered_sum(lane: Grid["key", "row":ROWS], j: Vector[N], r: Scalar) -> Vector[N]:
+def ordered_sum(sample: Grid["key", "row":ROWS], j: Vector[N], r: Scalar) -> Vector[N]:
     return hawk.sum(j * r, over="row", contract="ordered")
 
 

@@ -24,7 +24,7 @@ from _written import (
     contract_include,
     raised_from_text,
     rounding_bound,
-    run_lanes,
+    run_samples,
     toolchain,
 )
 
@@ -321,7 +321,7 @@ def test_the_derivative_of_j2_gravity_written_from_source_compiles_and_runs_to_t
         "bar_position": np.zeros((3, N)),
         "dot_acceleration": np.zeros((3, N)),
     }
-    ran = run_lanes(text, "written", inputs, N, tmp_path)
+    ran = run_samples(text, "written", inputs, N, tmp_path)
     wanted = np.einsum("nij,jn->in", gradient, seed)
     # every term of the text is at most 100 gradient scales and the text has under 200 operations
     bound = rounding_bound(200, 100 * GRADIENT)

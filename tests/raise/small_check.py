@@ -181,8 +181,8 @@ def total_values() -> list[str]:
 
 
 def winner_values() -> list[str]:
-    """sampleWinners on inputs with a tie for both extremes and a NaN lane, against NumPy (the oracle): the
-    value and the first sample that holds it, the NaN lane never winning (`np.nanmin`, `np.nanargmin`); a
+    """sampleWinners on inputs with a tie for both extremes and a NaN sample, against NumPy (the oracle): the
+    value and the first sample that holds it, the NaN sample never winning (`np.nanmin`, `np.nanargmin`); a
     plane of nothing but NaN has no winner, and the index is then the number of samples."""
     x = RNG.normal(size=SAMPLES)
     x[3], x[7] = x.min() - 1.0, x.min() - 1.0

@@ -503,7 +503,7 @@ def gathered(table, where, y) -> hawk.Graph:
 
 TABLE = 1.0 + np.arange(5.0)
 WHERE = np.array([0, 1, 1, 2, 2, 2, 3, 4, 4], dtype=np.int32)
-#: the closed form of the gradient of ``sum(y)`` by the table: twice the number of lanes that read each cell
+#: the closed form of the gradient of ``sum(y)`` by the table: twice the number of samples that read each cell
 GATHER_GRADIENT = 2.0 * np.bincount(WHERE, minlength=5)
 
 
@@ -699,10 +699,10 @@ def gathered_after_scale(x, a, t, order) -> hawk.Graph:
     return g
 
 
-def test_a_gather_that_repeats_an_index_adds_the_seeds_of_the_lane_it_took_twice():
-    """``t = a x`` then ``t <- t[order]`` with ``order = [0, 0, 1, 2, 2, 2, 6, 6, 6]``, ``J = seed . t``: lane ``i`` of ``t``
+def test_a_gather_that_repeats_an_index_adds_the_seeds_of_the_sample_it_took_twice():
+    """``t = a x`` then ``t <- t[order]`` with ``order = [0, 0, 1, 2, 2, 2, 6, 6, 6]``, ``J = seed . t``: sample ``i`` of ``t``
     reaches ``J`` once per time ``order`` names it, so ``dJ/dx[i] = a[i] * (the sum of seed[j] over order[j] == i)`` (zero for a
-    lane never named), against central differences of the replay."""
+    sample never named), against central differences of the replay."""
     order = np.array([0, 0, 1, 2, 2, 2, 6, 6, 6], dtype=np.int32)
     seed = 1.0 + 0.5 * np.arange(N)
     x0, a, t = X.copy(), W.copy(), np.zeros(N)

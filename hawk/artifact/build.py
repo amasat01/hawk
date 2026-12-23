@@ -218,7 +218,7 @@ def _refuse_targets(name: str, targets) -> None:
         backends.serving(target)
 
 
-def _only_lanes(kind) -> bool:
+def _only_samples(kind) -> bool:
     """Whether ``kind`` declares a index set and nothing else: the kind of a derivative of a kernel over one."""
     return kind.samples is not None and kind == replace(
         DEFAULT_KIND, samples=kind.samples
@@ -230,11 +230,11 @@ def resolve_kind(name: str, kernel_kind, explicit_kind):
     an explicit ``kind`` differing from a non-default ``kernel.kind``
     refuses. A bare-``@kernel`` :data:`DEFAULT_KIND` accepts any explicit
     ``kind``, and a kind that declares a index set alone any ``kind`` running
-    lanes of that form."""
+    samples of that form."""
     kernel_kind = kernel_kind if kernel_kind is not None else DEFAULT_KIND
     if explicit_kind is None:
         return kernel_kind
-    if _only_lanes(kernel_kind):
+    if _only_samples(kernel_kind):
         _check_index_set(name, kernel_kind.samples, explicit_kind)
     elif kernel_kind is not DEFAULT_KIND and explicit_kind != kernel_kind:
         raise HawkError(
@@ -259,10 +259,10 @@ def _resolve_bundle_kind(names: list, kernels: list, explicit_kind):
     tagged = [(n, k) for n, k in tagged if k is not DEFAULT_KIND]
     if explicit_kind is not None:
         for n, k in tagged:
-            if _only_lanes(k):
+            if _only_samples(k):
                 _check_index_set(n, k.samples, explicit_kind)
         conflicting = [
-            (n, k) for n, k in tagged if k != explicit_kind and not _only_lanes(k)
+            (n, k) for n, k in tagged if k != explicit_kind and not _only_samples(k)
         ]
         if conflicting:
             n, k = conflicting[0]
@@ -272,10 +272,10 @@ def _resolve_bundle_kind(names: list, kernels: list, explicit_kind):
                 "from the kernel's own is refused — no silent override"
             )
         return explicit_kind
-    whole = [k for _n, k in tagged if not _only_lanes(k)]
+    whole = [k for _n, k in tagged if not _only_samples(k)]
     distinct: list = []
     for _n, k in tagged:
-        if _only_lanes(k) and any(_index_set_of(w) == k.samples for w in whole):
+        if _only_samples(k) and any(_index_set_of(w) == k.samples for w in whole):
             continue
         if not any(k == d for d in distinct):
             distinct.append(k)
@@ -297,8 +297,8 @@ def _member_kind(kernel, kind, explicit: bool):
     guard = getattr(kind, "guard", None)
     if explicit or not _reads_map(kind):
         return kind
-    if _only_lanes(own):
-        # a derivative of a kernel over the map runs the map's lanes as a listed set: there is no mask to follow
+    if _only_samples(own):
+        # a derivative of a kernel over the map runs the map's samples as a listed set: there is no mask to follow
         return replace(
             kind, samples=own.samples, guard=replace(guard, active_set=False)
         )
@@ -724,10 +724,10 @@ def build_bundle(
     each refused by name as a keyword of its own: ``emit_form`` is how a
     product, dot, sum or norm is spelled: ``"auto"`` unrolls a site of at most 16 elements and writes a longer one as a loop,
     ``"static"`` unrolls every site, ``"rolled"`` writes every site as a loop, the fast-compile mode. ``linalg_form`` is how
-    per-lane linear algebra is worked: ``"auto"`` keeps one thread per matrix up to ``n = 32`` and uses a team of threads per
+    per-sample linear algebra is worked: ``"auto"`` keeps one thread per matrix up to ``n = 32`` and uses a team of threads per
     matrix above it, ``"team"`` uses a team at every size, ``"thread"`` refuses a matrix above 32 by name. ``wide_form`` is where a
-    per-lane value wider than a thread's registers lives: ``"auto"`` builds a kernel as a warp per lane when every target is a
-    device and the kernel has a rule in that form, else places the value; ``"thread"`` keeps every value in the lane's registers and
+    per-sample value wider than a thread's registers lives: ``"auto"`` builds a kernel as a warp per sample when every target is a
+    device and the kernel has a rule in that form, else places the value; ``"thread"`` keeps every value in the sample's registers and
     local memory; ``"team"`` asks for the warp form (device targets only). ``launch_bounds=(threads, blocks_per_sm)`` bounds every
     device kernel.
 
@@ -969,7 +969,7 @@ def _one_unit(name: str, answer: dict, does: str) -> dict:
 
 def _worked_by_a_team(unit: dict) -> bool:
     """Whether the backend states a team for ``unit`` on any target: in a stage of the target's own stage list (a stage worked
-    by a team per sample), or in the target's record (a library that writes the unit in a form of its own: a warp per lane)."""
+    by a team per sample), or in the target's record (a library that writes the unit in a form of its own: a warp per sample)."""
     description = unit["description"]
     return any(
         record.get("team") is not None

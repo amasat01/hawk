@@ -14,11 +14,11 @@ It exists because ``exp``, ``log``, ``tanh``, ``vec`` and ``max`` want
 spelling without importing forty names one at a time, and because
 three spellings have no free function elsewhere in hawk yet:
 
-* :func:`sample_index` — the lane's own index as a value;
+* :func:`sample_index` — the sample's own index as a value;
 * :func:`split_index` — the ``(major, minor)`` decomposition of a
   flattened two-dimensional launch domain;
 * :func:`pair_index` — the ``(i, j)``, ``i < j``, of a launch over the
-  pairs of ``N`` items, one lane per pair;
+  pairs of ``N`` items, one sample per pair;
 * :func:`take` — the free-function spelling of an array's ``at()`` read.
 
 The names match the previous code generator's ``vmath`` where it has
@@ -308,7 +308,7 @@ random = SimpleNamespace(
     multivariate_normal=random_multivariate_normal,
 )
 
-#: The float constants a body may write: ``nan`` marks a lane with no value
+#: The float constants a body may write: ``nan`` marks a sample with no value
 #: (a miss), ``inf`` an unbounded start (``m.minimum(best, x)`` from ``inf``).
 nan = float("nan")
 inf = float("inf")
@@ -516,7 +516,7 @@ def argmax(v: Any, /, *components: Any) -> Value:
 
 
 def split_index(minor: int) -> tuple:
-    """Split this lane's index into its ``(major, minor)`` components.
+    """Split this sample's index into its ``(major, minor)`` components.
 
     A kernel whose natural domain is two-dimensional — rows of ``minor``
     entries each — is launched over the flattened product, one sample per
@@ -530,7 +530,7 @@ def split_index(minor: int) -> tuple:
     ``minor`` must be a compile-time positive ``int``: it is the divisor
     baked into the emitted arithmetic, so a traced value there would
     make the split unknowable at trace time. The remainder is spelled
-    ``lane - major * minor`` rather than through a modulo op, since
+    ``sample - major * minor`` rather than through a modulo op, since
     hawk's op set carries none and the identity is exact for a
     non-negative sample index."""
     if not isinstance(minor, int) or isinstance(minor, bool):
@@ -540,10 +540,10 @@ def split_index(minor: int) -> tuple:
         )
     if minor <= 0:
         raise HawkError(f"split_index(minor): minor must be positive, got {minor}")
-    lane = sample_index()
+    sample = sample_index()
     divisor = Value(index_node(minor))
-    major = lane / divisor
-    return major, lane - major * divisor
+    major = sample / divisor
+    return major, sample - major * divisor
 
 
 def _tri(j: Value) -> Value:
@@ -552,10 +552,10 @@ def _tri(j: Value) -> Value:
 
 
 def pair_index() -> tuple:
-    """This lane's pair ``(i, j)`` with ``i < j``, for a launch over the ``N *
-    (N - 1) / 2`` pairs of ``N`` items: no lane for ``i >= j``.
+    """This sample's pair ``(i, j)`` with ``i < j``, for a launch over the ``N *
+    (N - 1) / 2`` pairs of ``N`` items: no sample for ``i >= j``.
 
-    Lane ``k`` is pair ``(i, j)`` with ``k = j * (j - 1) / 2 + i``: ``j`` runs
+    Sample ``k`` is pair ``(i, j)`` with ``k = j * (j - 1) / 2 + i``: ``j`` runs
     ``1 .. N - 1`` and ``i`` ``0 .. j - 1``, the last the fastest, so neighbouring
     lanes read neighbouring ``i``. The map needs no ``N``: declare ``Grid["pair"]``
     and pass ``pair=N * (N - 1) // 2``. ``i`` and ``j`` are indices of the kernel's

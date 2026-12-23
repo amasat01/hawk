@@ -25,7 +25,7 @@ from hawk import HawkError
 from hawk.artifact import emit_source
 from hawk.trace.kernel import Kernel
 
-LANES = 32
+SAMPLES = 32
 EPS = np.finfo(np.float64).eps
 
 
@@ -99,8 +99,8 @@ def _close(got, want):
 
 
 def test_one_function_serves_a_scalar_and_a_vector_and_equals_numpy(cache_dir):
-    s, v = _random(LANES), _random(3, LANES)
-    planes = _run(both, cache_dir, s=s, v=v, a=np.zeros(LANES), b=np.zeros((3, LANES)))
+    s, v = _random(SAMPLES), _random(3, SAMPLES)
+    planes = _run(both, cache_dir, s=s, v=v, a=np.zeros(SAMPLES), b=np.zeros((3, SAMPLES)))
     assert _close(planes["a"], 2.0 * s) and _close(planes["b"], 2.0 * v)
 
 
@@ -113,8 +113,8 @@ def test_each_signature_is_one_definition_with_a_distinct_stable_name():
 
 
 def test_a_typed_parameter_beside_an_untyped_one_is_checked_as_written(cache_dir):
-    k, v = _random(LANES), _random(3, LANES)
-    planes = _run(mixed, cache_dir, k=k, v=v, out=np.zeros((3, LANES)))
+    k, v = _random(SAMPLES), _random(3, SAMPLES)
+    planes = _run(mixed, cache_dir, k=k, v=v, out=np.zeros((3, SAMPLES)))
     assert _close(planes["out"], k * v)
     with pytest.raises(HawkError, match="call of function 'scaled__f64_3': argument 0"):
 
@@ -136,28 +136,28 @@ def test_the_result_annotation_is_optional_and_checked_when_written():
 
 
 def test_the_rules_are_traced_per_signature(cache_dir):
-    s, v = _random(LANES), _random(2, LANES)
+    s, v = _random(SAMPLES), _random(2, SAMPLES)
     jvp_kernel = Kernel("ruled_jvp", hawk.diff.jvp(ruled_both))
     planes = _run(
-        jvp_kernel, cache_dir, s=s, v=v, dot_s=np.ones(LANES), dot_v=np.ones((2, LANES)),
-        dot_a=np.zeros(LANES), dot_b=np.zeros((2, LANES)),
+        jvp_kernel, cache_dir, s=s, v=v, dot_s=np.ones(SAMPLES), dot_v=np.ones((2, SAMPLES)),
+        dot_a=np.zeros(SAMPLES), dot_b=np.zeros((2, SAMPLES)),
     )  # fmt: skip
-    assert _close(planes["dot_a"], np.full(LANES, 3.0))
-    assert _close(planes["dot_b"], np.full((2, LANES), 3.0))
+    assert _close(planes["dot_a"], np.full(SAMPLES, 3.0))
+    assert _close(planes["dot_b"], np.full((2, SAMPLES), 3.0))
     vjp_kernel = Kernel("ruled_vjp", hawk.diff.vjp(ruled_both))
     planes = _run(
-        vjp_kernel, cache_dir, s=s, v=v, bar_a=np.ones(LANES), bar_b=np.ones((2, LANES)),
-        bar_s=np.zeros(LANES), bar_v=np.zeros((2, LANES)),
+        vjp_kernel, cache_dir, s=s, v=v, bar_a=np.ones(SAMPLES), bar_b=np.ones((2, SAMPLES)),
+        bar_s=np.zeros(SAMPLES), bar_v=np.zeros((2, SAMPLES)),
     )  # fmt: skip
-    assert _close(planes["bar_s"], np.full(LANES, 3.0))
-    assert _close(planes["bar_v"], np.full((2, LANES), 3.0))
+    assert _close(planes["bar_s"], np.full(SAMPLES, 3.0))
+    assert _close(planes["bar_v"], np.full((2, SAMPLES), 3.0))
 
 
 def test_a_derived_function_is_made_per_signature_and_equals_the_closed_form(cache_dir):
-    v = _random(3, LANES)
+    v = _random(3, SAMPLES)
     kernel = Kernel("lengths_vjp", hawk.diff.vjp(lengths))
     planes = _run(
-        kernel, cache_dir, v=v, bar_out=np.ones(LANES), bar_v=np.zeros((3, LANES))
+        kernel, cache_dir, v=v, bar_out=np.ones(SAMPLES), bar_v=np.zeros((3, SAMPLES))
     )
     assert _close(planes["bar_v"], v / np.sqrt((v * v).sum(axis=0)))
 

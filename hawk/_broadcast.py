@@ -27,14 +27,14 @@ from math import prod
 from . import _ir
 from .errors import HawkError
 
-#: The pattern of a Python number given for a per-lane input: the twin reads it as a uniform, by value. An array that varies
-#: along no lane axis has the all-false tuple instead and is read from a one-cell table, the caller's memory.
+#: The pattern of a Python number given for a per-sample input: the twin reads it as a uniform, by value. An array that varies
+#: along no sample axis has the all-false tuple instead and is read from a one-cell table, the caller's memory.
 BY_VALUE = "by value"
 #: What a bare number is: the values that bind by value.
 NUMBERS = (bool, int, float)
-#: The roles of a read-only per-lane input; the ones that broadcast.
+#: The roles of a read-only per-sample input; the ones that broadcast.
 READ_ROLES = ("plane_in",)
-#: The roles of a per-lane plane that is written or masked: exact.
+#: The roles of a per-sample plane that is written or masked: exact.
 EXACT_ROLES = ("mutable", "out", "terminated")
 
 
@@ -53,10 +53,10 @@ def shape_of(value) -> tuple | None:
     return None if shape is None else tuple(shape)
 
 
-def lane_text(head: tuple, axes) -> str:
+def sample_text(head: tuple, axes) -> str:
     """The ``(head, *sample shape)`` a plane is checked against, as ``(a, 64, 64)``."""
-    lane = tuple(label if extent is None else extent for label, extent in axes)
-    return "(" + ", ".join(map(str, head + lane)) + ")"
+    sample = tuple(label if extent is None else extent for label, extent in axes)
+    return "(" + ", ".join(map(str, head + sample)) + ")"
 
 
 def runtime_extent(shaped, axes, label_extent=None):
@@ -87,17 +87,17 @@ def kept_axes(
     check."""
     if shape[: len(head)] != head:
         return None
-    lane = shape[len(head) :]
+    sample = shape[len(head) :]
     static = tuple(e for _l, e in axes[1:])
     if (
-        len(lane) == 1
+        len(sample) == 1
         and len(axes) > 1
-        and (lane[0] >= (extent or 1) * prod(static) or lane[0] not in (1, axes[-1][1]))
+        and (sample[0] >= (extent or 1) * prod(static) or sample[0] not in (1, axes[-1][1]))
     ):
         return None  # the flat plane: the layout rules read its length
-    if len(lane) > len(axes):
+    if len(sample) > len(axes):
         raise ValueError
-    padded = (1,) * (len(axes) - len(lane)) + lane
+    padded = (1,) * (len(axes) - len(sample)) + sample
     kept = []
     for i, (d, (_label, fixed)) in enumerate(zip(padded, axes)):
         if fixed is None:
@@ -108,7 +108,7 @@ def kept_axes(
             if d not in (1, fixed):
                 raise ValueError
             kept.append(d == fixed)
-    return None if len(lane) == len(axes) and all(kept) else tuple(kept)
+    return None if len(sample) == len(axes) and all(kept) else tuple(kept)
 
 
 def of(
@@ -134,14 +134,14 @@ def of(
             return None  # not a broadcast: the exact-shape rules say why
         raise HawkError(
             f"{where}: argument {name!r} has shape {shape}, which does not broadcast "
-            f"against {lane_text(head, axes)}: a read-only per-sample input may be a "
+            f"against {sample_text(head, axes)}: a read-only per-sample input may be a "
             "scalar, have axes of size 1, or have fewer axes (right-aligned, as in NumPy)"
         ) from None
     if kept is not None and role in EXACT_ROLES:
         raise HawkError(
             f"{where}: argument {name!r} has shape {shape}, but it is "
             f"{'written' if role in ('mutable', 'out') else 'bound whole'} per sample and "
-            f"takes the exact shape {lane_text(head, axes)}; only a read-only "
+            f"takes the exact shape {sample_text(head, axes)}; only a read-only "
             "per-sample input broadcasts"
         )
     return kept
@@ -155,10 +155,10 @@ def pattern_text(kept: tuple, axes) -> str:
 def loaded_only(
     kernel: str, name: str, shape: tuple, kept: tuple, head: tuple, axes
 ) -> str:
-    """The refusal of a plan with no source kernel, given a broadcast shape: a loaded artifact reads the plane per lane."""
+    """The refusal of a plan with no source kernel, given a broadcast shape: a loaded artifact reads the plane per sample."""
     return (
         f"{kernel}: argument {name!r} has shape {shape}, which broadcasts against "
-        f"{lane_text(head, axes)} along {pattern_text(kept, axes)} only; this plan was made from a loaded "
+        f"{sample_text(head, axes)} along {pattern_text(kept, axes)} only; this plan was made from a loaded "
         "artifact, which reads it per sample; deploy the kernel (hawk.deploy) to bind it as given"
     )
 
@@ -201,7 +201,7 @@ def check_rebind(name: str, held, got, axes) -> None:
         )
 
 
-# -- the twin: the kernel with the per-lane read of a plane rewritten ----- #
+# -- the twin: the kernel with the per-sample read of a plane rewritten ----- #
 
 
 def _primal(kernel):
@@ -241,7 +241,7 @@ def _derived_twin(kernel, patterns: dict):
 
 def _build(kernel, patterns: dict):
     from .trace.kernel import Kernel
-    from .trace.lane_axes import trace_context
+    from .trace.sample_axes import trace_context
     from .trace.steps import default_step, default_steps
 
     step = default_step(kernel)
@@ -264,7 +264,7 @@ def _build(kernel, patterns: dict):
                 )
             leaves.setdefault(name, []).append(n)
     planes, mapping = dict(step.arrays), {}
-    # the lane indices and table reads below are made from nothing, in the kernel's own context
+    # the sample indices and table reads below are made from nothing, in the kernel's own context
     with trace_context(context):
         for name, found in leaves.items():
             ttype = _ir.type_of(found[0])
@@ -293,7 +293,7 @@ def _build(kernel, patterns: dict):
         step.jump,
         step.group,
     )
-    # the request and the description state the lane axes each input varies along; a number has none
+    # the request and the description state the sample axes each input varies along; a number has none
     out.broadcast = {
         name: patterns[name] for name in leaves if patterns[name] is not BY_VALUE
     }
@@ -314,14 +314,14 @@ def _index(kept: tuple, axes, context):
     """The flat index of a sample in the compact plane of pattern ``kept``: row-major
     over the kept axes, the last fastest (a runtime axis is never in the C), ``0``
     when it varies along none. Made in ``context``."""
-    from .trace.lane_axes import LaneAxes
+    from .trace.sample_axes import SampleAxes
 
     held = [i for i, k in enumerate(kept) if k]
     if not held:
         return _ir.const(context, 0, _ir.TensorType((), "i32"))
-    lane, flat, stride = LaneAxes(axes), None, 1
+    sample, flat, stride = SampleAxes(axes), None, 1
     for i in reversed(held):
-        term = lane[i] * stride
+        term = sample[i] * stride
         flat = term if flat is None else flat + term
         stride *= axes[i][1] or 1
     return flat.node
@@ -334,7 +334,7 @@ def _read(name: str, ttype, pattern, axes, context) -> tuple:
     it varies along the runtime axis (a runtime extent is never in the C), else a
     table named by its kept axes. Made in ``context``."""
     from .trace.decl import Plane, _axes
-    from .trace.lane_axes import LaneAxes
+    from .trace.sample_axes import SampleAxes
     from .trace.value import TableRef
 
     if pattern is BY_VALUE:
@@ -346,7 +346,7 @@ def _read(name: str, ttype, pattern, axes, context) -> tuple:
     held = [i for i, k in enumerate(pattern) if k]
     if not held and not width:
         return Plane("table", element), TableRef(name, element).at(0).node
-    lane = LaneAxes(axes)
+    sample = SampleAxes(axes)
     if pattern[0] and axes[0][1] is None:
         if width:
             raise HawkError(
@@ -355,7 +355,7 @@ def _read(name: str, ttype, pattern, axes, context) -> tuple:
             )
         flat, stride = None, 1
         for i in reversed(held):
-            term = lane[i] * stride
+            term = sample[i] * stride
             flat = term if flat is None else flat + term
             stride *= axes[i][1] or 1
         return Plane("table", element), TableRef(name, element).at(flat).node
@@ -368,7 +368,7 @@ def _read(name: str, ttype, pattern, axes, context) -> tuple:
     ]
     table_axes = _axes("Table", tuple(spans))
     table = TableRef(name, element, axes=table_axes)
-    at = {axes[i][0]: lane[i] for i in held}
+    at = {axes[i][0]: sample[i] for i in held}
     if not width:
         return Plane("table", element, axes=table_axes), table.at(**at).node
     parts = tuple(table.at(**at, **{comp: k}).node for k in range(width))
@@ -528,20 +528,20 @@ def _zeros_like(value):
 
 
 def rebound(
-    kernel, patterns: dict, held: dict, planes: dict, lanes: int, where: str
+    kernel, patterns: dict, held: dict, planes: dict, samples: int, where: str
 ) -> tuple:
     """``(shown, planes)`` of a bound plan's rebind of ``planes`` over ``held``, the planes it has bound as the caller gave
     them: ``shown`` is ``held`` with the new values in, ``planes`` the same compacted as the twin binds them.
 
     A plane bound broadcast (and the tangent or gradient of one) keeps its pattern and is accepted as any shape of it or as the
-    compact buffer it holds; a plane bound in the exact shape stays exact; another pattern is refused by name. ``lanes`` is
+    compact buffer it holds; a plane bound in the exact shape stays exact; another pattern is refused by name. ``samples`` is
     the sample count of the plan, which settles the runtime extent."""
     shown = {**held, **planes}
     axes = kernel.sample_space
     if axes[0][0] is None:
         return shown, shown
     extent = (
-        axes[0][1] if axes[0][1] is not None else lanes // prod(e for _l, e in axes[1:])
+        axes[0][1] if axes[0][1] is not None else samples // prod(e for _l, e in axes[1:])
     )
     owner = _followers(kernel, patterns)
     heads = classify(kernel, {}, where, extent)[1]
@@ -573,7 +573,7 @@ def compact(name: str, value, pattern, head: tuple, where: str):
         return value
     if isinstance(
         value, NUMBERS
-    ):  # a Python number beside a runtime axis of one lane: the 0-d array's path
+    ):  # a Python number beside a runtime axis of one sample: the 0-d array's path
         import numpy
 
         value = numpy.asarray(value)

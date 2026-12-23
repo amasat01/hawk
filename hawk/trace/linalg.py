@@ -9,7 +9,7 @@ nothing here is a new op. The numpy-style tuples carry the status beside the
 result: ``info`` is a rank-0 ``Int32`` that is 0 when the factorisation held,
 ``k > 0`` for the failed pivot or minor (LAPACK's numbering), and for ``eigh`` a
 bit mask (1: not converged, 2: neighbouring eigenvalues too close to tell their
-vectors apart). A failed lane's results are zeros, never a partial answer.
+vectors apart). A failed sample's results are zeros, never a partial answer.
 
 A factor is a value too: ``lu`` and ``eigh`` factors are read by the solves and
 fields below and are refused as matrices; a Cholesky factor is also the lower
@@ -22,7 +22,7 @@ from typing import Any
 
 from .. import _ir
 from ..errors import HawkError
-from .lane_axes import current_context
+from .sample_axes import current_context
 from .value import Value, node_of, random_normal, vec
 
 _F64 = _ir.TensorType((), "f64")
@@ -180,7 +180,7 @@ def chol_from(lower: Any) -> tuple[Value, Value]:
     """``factor, info = chol_from(L)``: a lower triangular ``L`` you built, taken as
     the Cholesky factor of ``L L^T``, for :func:`cho_solve` (the part above the diagonal
     is ignored). ``info`` is the first column (1-based) whose diagonal entry is not
-    positive and finite, ``0`` when every one is; a failed lane's factor is zeros, so a
+    positive and finite, ``0`` when every one is; a failed sample's factor is zeros, so a
     solve against it is zeros. Only the diagonal is checked: a NaN below it reaches the
     solve."""
     f = _ir.make("chol_from", (_square("chol_from", lower),))

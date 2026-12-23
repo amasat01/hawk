@@ -94,7 +94,7 @@ def two_phase(
 
 
 @hawk.kernel
-def over_cols(lane: Grid["row", "col":4], x: Scalar, y: Mutable[Scalar]):  # noqa: F821 axis labels
+def over_cols(sample: Grid["row", "col":4], x: Scalar, y: Mutable[Scalar]):  # noqa: F821 axis labels
     with hawk.group(over="col") as g:
         t = g.scratch("t", Scalar)
         t[g.rank] = x
@@ -103,7 +103,7 @@ def over_cols(lane: Grid["row", "col":4], x: Scalar, y: Mutable[Scalar]):  # noq
 
 
 @hawk.kernel
-def over_rows(lane: Grid["row":3, "col":5], x: Scalar, y: Mutable[Scalar]):  # noqa: F821 axis labels
+def over_rows(sample: Grid["row":3, "col":5], x: Scalar, y: Mutable[Scalar]):  # noqa: F821 axis labels
     with hawk.group(over="row") as g:
         t = g.scratch("t", Scalar)
         t[g.rank] = x
@@ -112,7 +112,7 @@ def over_rows(lane: Grid["row":3, "col":5], x: Scalar, y: Mutable[Scalar]):  # n
 
 
 @hawk.kernel
-def over_lead(lane: Grid["row":8, "col":32771], x: Scalar, y: Mutable[Scalar]):  # noqa: F821 axis labels
+def over_lead(sample: Grid["row":8, "col":32771], x: Scalar, y: Mutable[Scalar]):  # noqa: F821 axis labels
     with hawk.group(over="row") as g:
         t = g.scratch("t", Scalar)
         t[g.rank] = x
@@ -121,7 +121,7 @@ def over_lead(lane: Grid["row":8, "col":32771], x: Scalar, y: Mutable[Scalar]): 
 
 
 @hawk.kernel
-def over_two(lane: Grid["a":2, "b":3, "c":4], x: Scalar, y: Mutable[Scalar]):  # noqa: F821 axis labels
+def over_two(sample: Grid["a":2, "b":3, "c":4], x: Scalar, y: Mutable[Scalar]):  # noqa: F821 axis labels
     with hawk.group(over=("a", "c")) as g:
         t = g.scratch("t", Scalar)
         t[g.rank] = x

@@ -9,7 +9,7 @@ bare ``if snapshot: break``, so every row compares it with that form written
 by hand (``m.where`` on the condition, then the bare break). Rows:
 
 * **Primal** (B1-B3): the sugar and the hand-written kernel agree bit for bit
-  on host, lanes leaving at different trips keep their own recorded values, a
+  on host, samples leaving at different trips keep their own recorded values, a
   vector assigned in ``S`` is whole.
 * **Derivatives** (B4): jvp and vjp match central differences and the
   hand-written kernel's derivatives.
@@ -92,7 +92,7 @@ def py_ignite(x, g, lim):
 @hawk.kernel
 def trips(x: Scalar, g: Scalar, tol: Scalar, n: Mutable[Scalar],
           e_out: Mutable[Scalar]):
-    """A recorded trip count: each lane exits at its own trip."""
+    """A recorded trip count: each sample exits at its own trip."""
     e = x
     count = -1.0
     for k in range(CAP):
@@ -278,7 +278,7 @@ def test_the_exit_trip_applies_s_to_that_trips_values():
 
 
 # B2 ------------------------------------------------------------------------ #
-def test_lanes_leave_at_their_own_trip_and_record_it(bundle):
+def test_samples_leave_at_their_own_trip_and_record_it(bundle):
     n, e = _run_trips(bundle, "trips")
     x, g, tol = _trips_in()
     ref = np.array([py_trips(a, b, t) for a, b, t in zip(x, g, tol)])

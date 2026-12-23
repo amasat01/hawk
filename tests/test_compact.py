@@ -1,7 +1,7 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-"""``hawk.compact``: the kept lanes in lane order, the count, the untouched tail, and a graph that branches on the count.
+"""``hawk.compact``: the kept samples in sample order, the count, the untouched tail, and a graph that branches on the count.
 
 Oracles: ``np.flatnonzero(keep)`` for ``kept[:count]`` and ``np.count_nonzero(keep)`` for ``count``, exact.
 """

@@ -93,7 +93,7 @@ def stop_outer(x: S, g: S, out: OUT, n: hawk.Mutable[S]):
 
 
 def _prim(kernel, **env):
-    got = evaluate(kernel.sinks, {**env, "terminated": False}, lanes=4)
+    got = evaluate(kernel.sinks, {**env, "terminated": False}, samples=4)
     return {k: np.asarray(v, dtype=float) for k, v in got.items()}
 
 
@@ -195,10 +195,10 @@ def inner_gather(x: S, w: hawk.Table["row":N], out: OUT):
 def test_an_inner_gather_of_an_undifferentiated_plane_is_exact_both_ways():
     w = np.array([0.4, -0.3, 0.2, 0.7])
     env = {"x": 0.5, "w": w, "terminated": False}
-    rev = evaluate(vjp(inner_gather, wrt=("x",)), {**env, "bar_out": 1.0}, lanes=N)
+    rev = evaluate(vjp(inner_gather, wrt=("x",)), {**env, "bar_out": 1.0}, samples=N)
     want = _fd(inner_gather, "ig", env, "x")
     np.testing.assert_allclose(rev["bar_x"], want, rtol=1e-7, atol=1e-9)
-    fwd = evaluate(jvp(inner_gather, wrt=("x", "w")), {**env, "dot_x": 0.0, "dot_w": np.eye(N)[1]}, lanes=N)
+    fwd = evaluate(jvp(inner_gather, wrt=("x", "w")), {**env, "dot_x": 0.0, "dot_w": np.eye(N)[1]}, samples=N)
     hi, lo = w.copy(), w.copy()
     hi[1] += 1e-6
     lo[1] -= 1e-6
@@ -262,7 +262,7 @@ def test_forward_over_reverse_through_a_nested_loop_is_exact():
 
 def test_the_compiled_host_kernels_equal_the_twin(tmp_path_factory, cache_dir):
     """Reverse and forward of ``carried_into_inner`` compiled for the host: every
-    lane of 16 equals the interpreter to host contraction."""
+    sample of 16 equals the interpreter to host contraction."""
     from conftest import sidecar_of
     from hawk.trace.kernel import Kernel
 

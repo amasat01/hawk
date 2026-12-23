@@ -47,7 +47,7 @@ def tree_sum(x):
 
 def _total(samples):
     @kernel
-    def total(lane: Grid["key", "sample":samples], x: Scalar) -> Scalar:
+    def total(grid: Grid["key", "sample":samples], x: Scalar) -> Scalar:
         return hawk.sum(x, over="sample", contract="ordered")
 
     return total
@@ -212,11 +212,11 @@ def test_ordered_sum_bits_do_not_depend_on_the_team_size(
     assert got[0] == tree_sum(x)
 
 
-SET = Kind("lane_set", samples=IndexSet())
+SET = Kind("sample_set", samples=IndexSet())
 
 
 def _set_total(rows):
-    def total_set(lane: Grid["key", "row":rows], x: Scalar) -> Scalar:
+    def total_set(sample: Grid["key", "row":rows], x: Scalar) -> Scalar:
         return hawk.sum(x, over="row", contract="ordered")
 
     return hawk.kernel(total_set, kind=SET)

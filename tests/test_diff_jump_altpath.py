@@ -7,12 +7,12 @@ A switched value that reaches another comparison, a ``break`` or a nonlinear op
 is differentiated by simulating the other side of one drawn switch
 (:mod:`hawk.diff.altpath`). Rows, on the host:
 
-* **Truth.** The mean tangent over many lanes sits within four standard errors
+* **Truth.** The mean tangent over many samples sits within four standard errors
   of the exact derivative of a counting game (``gate``, ``mult``, ``chain``), of
   ``exp(5 y)``, and of the likelihood-ratio derivative of a slab transport with
-  a ``break`` (same lanes).
-* **Seed.** One ``jump_seed`` gives the same bits twice; a lane with fewer than
-  two switching instances does not depend on it, and a lane with none is the
+  a ``break`` (same samples).
+* **Seed.** One ``jump_seed`` gives the same bits twice; a sample with fewer than
+  two switching instances does not depend on it, and a sample with none is the
   plain piecewise tangent.
 * **Off.** A plan whose switched value only reaches the outputs affinely is not
   engaged and takes no seed.
@@ -31,7 +31,7 @@ from hawk import Index, Kernel, Mutable, Param, Scalar, Terminated, Vector, kern
 from hawk.diff import jvp, step_vjp, vjp
 from hawk.ext import DATA_ONLY, KernelKind
 
-H, S, STEPS, LANES, Z = 0.01, 0.3, 6, 400_000, 4.0
+H, S, STEPS, SAMPLES, Z = 0.01, 0.3, 6, 400_000, 4.0
 W = np.sqrt(5.0) * H
 
 
@@ -100,12 +100,12 @@ KERNELS = {"gate": gate, "mult": mult, "chain": chain, "blow": blow}
 
 
 @pytest.fixture(scope="module")
-def lanes():
-    return np.ascontiguousarray(np.random.default_rng(1).uniform(0.0, 1.0, (STEPS, LANES)))
+def samples():
+    return np.ascontiguousarray(np.random.default_rng(1).uniform(0.0, 1.0, (STEPS, SAMPLES)))
 
 
 @pytest.fixture(scope="module")
-def tangent(tmp_path_factory, cache_dir, lanes):
+def tangent(tmp_path_factory, cache_dir, samples):
     root = tmp_path_factory.mktemp("altpath")
     built: dict = {}
 
@@ -116,9 +116,9 @@ def tangent(tmp_path_factory, cache_dir, lanes):
             hawk.build([primal, Kernel("g", jvp(primal, wrt=("s",)))], d, targets=("host",),
                        cache_dir=cache_dir)
             built[primal.name] = hawk.load(d, "g")
-        out = {k: np.zeros(LANES) for k in ("dot_tally", "dot_alive_out")}
+        out = {k: np.zeros(SAMPLES) for k in ("dot_tally", "dot_alive_out")}
         extra = {} if primal is affine or seed is None else {"jump_seed": seed}
-        hawk.run(built[primal.name], u=lanes, s=S, dot_s=1.0, **extra, **out, n_samples=LANES)
+        hawk.run(built[primal.name], u=samples, s=S, dot_s=1.0, **extra, **out, n_samples=SAMPLES)
         return out["dot_tally"], out["dot_alive_out"]
 
     return run
@@ -136,17 +136,17 @@ def test_the_mean_tangent_is_the_derivative_of_the_game(tangent, name):
     _within(alive, TRUTH[name][1])
 
 
-def test_the_seed_fixes_the_bits_and_only_multi_event_lanes_see_it(tangent, lanes):
+def test_the_seed_fixes_the_bits_and_only_multi_event_samples_see_it(tangent, samples):
     a, _ = tangent(KERNELS["gate"], seed=0)
     again, _ = tangent(KERNELS["gate"], seed=0)
     other, _ = tangent(KERNELS["gate"], seed=1)
     assert np.array_equal(a, again)
-    events = (np.abs(lanes - S) < W).sum(axis=0)
+    events = (np.abs(samples - S) < W).sum(axis=0)
     assert np.array_equal(a[events < 2], other[events < 2])
     assert (a[events >= 2] != other[events >= 2]).any()
 
 
-def test_a_lane_with_no_switch_in_reach_is_the_plain_tangent(tangent, lanes, tmp_path, cache_dir):
+def test_a_sample_with_no_switch_in_reach_is_the_plain_tangent(tangent, samples, tmp_path, cache_dir):
     d = tmp_path / "plain"
     d.mkdir()
 
@@ -164,12 +164,12 @@ def test_a_lane_with_no_switch_in_reach_is_the_plain_tangent(tangent, lanes, tmp
         alive_out = alive
 
     hawk.build([gate_off, Kernel("g", jvp(gate_off, wrt=("s",)))], d, targets=("host",), cache_dir=cache_dir)
-    out = {k: np.zeros(LANES) for k in ("dot_tally", "dot_alive_out")}
+    out = {k: np.zeros(SAMPLES) for k in ("dot_tally", "dot_alive_out")}
     loaded = hawk.load(d, "g")
-    hawk.run(loaded, **declared(loaded, {"u": lanes, "s": S, "dot_s": 1.0}), **out, n_samples=LANES)
-    quiet = (np.abs(lanes - S) < W).sum(axis=0) == 0
+    hawk.run(loaded, **declared(loaded, {"u": samples, "s": S, "dot_s": 1.0}), **out, n_samples=SAMPLES)
+    quiet = (np.abs(samples - S) < W).sum(axis=0) == 0
     got, _ = tangent(KERNELS["gate"])
-    assert quiet.sum() > LANES // 2 and np.array_equal(got[quiet], out["dot_tally"][quiet])
+    assert quiet.sum() > SAMPLES // 2 and np.array_equal(got[quiet], out["dot_tally"][quiet])
 
 
 def test_the_default_seed_is_zero(tangent):
@@ -179,9 +179,9 @@ def test_the_default_seed_is_zero(tangent):
 
 
 @pytest.mark.parametrize("name", ("gate", "chain"))
-def test_the_reverse_is_the_transpose_of_the_forward(tmp_path, cache_dir, lanes, name):
+def test_the_reverse_is_the_transpose_of_the_forward(tmp_path, cache_dir, samples, name):
     primal, n = KERNELS[name], 50_000
-    u = np.ascontiguousarray(lanes[:, :n])
+    u = np.ascontiguousarray(samples[:, :n])
     hawk.build([primal, Kernel("j", jvp(primal, wrt=("s",))), Kernel("v", vjp(primal, wrt=("s",)))],
                tmp_path, targets=("host",), cache_dir=cache_dir)
     rng = np.random.default_rng(5)
@@ -453,7 +453,7 @@ def test_what_the_alternate_path_cannot_follow_is_refused_by_name(derive, primal
 
 
 def test_a_vector_comparison_is_followed_per_component(tmp_path, cache_dir):
-    n = LANES
+    n = SAMPLES
     hawk.build([count_below, Kernel("g", jvp(count_below, wrt=("t",)))], tmp_path,
                targets=("host",), cache_dir=cache_dir)
     x = np.ascontiguousarray(np.random.default_rng(2).uniform(0.0, 1.0, (3, n)))

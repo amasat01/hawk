@@ -76,7 +76,7 @@ def planes(text: str, name: str) -> tuple[list[str], list[tuple[str, str, int]]]
 
 
 def program(calls: list[str], views: dict, headers: list[str], rounds: int) -> str:
-    """A ``main`` that calls each of ``calls`` on every lane, ``rounds`` times in turn, and prints seconds per round."""
+    """A ``main`` that calls each of ``calls`` on every sample, ``rounds`` times in turn, and prints seconds per round."""
     lines = [
         "#include <chrono>",
         "#include <cmath>",

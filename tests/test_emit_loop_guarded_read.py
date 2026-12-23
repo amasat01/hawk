@@ -18,7 +18,7 @@ import hawk
 import hawk.math as m
 
 STEPS, ROWS, WIDTH = 4, 4, 8
-LANES = ROWS * WIDTH
+SAMPLES = ROWS * WIDTH
 
 
 def _kernel(carried: bool):
@@ -28,17 +28,17 @@ def _kernel(carried: bool):
                      m.maximum(st[1], v), st[2], st[3], st[4])
 
     @hawk.kernel
-    def chain(lane: hawk.Index, a: hawk.Table[hawk.Scalar], kind: hawk.Table[hawk.Scalar],
+    def chain(sample: hawk.Index, a: hawk.Table[hawk.Scalar], kind: hawk.Table[hawk.Scalar],
               mode: hawk.Table[hawk.Scalar], scale_t: hawk.Table[hawk.Scalar],
               out: hawk.Mutable[hawk.Vector[3]]):
         row, _col = m.split_index(WIDTH)
         case = m.int32(mode.at(row) + 0.5)
         scale = scale_t.at(row)
-        zero = 0.0 * m.floating(lane)
+        zero = 0.0 * m.floating(sample)
         st = m.vec(m.where(case == 1, 1.0, 0.0) + zero, -1e30 + zero, zero, zero,
                    (scale + zero) if carried else zero)
         for i in range(STEPS):
-            x = a.at(lane * STEPS + i)
+            x = a.at(sample * STEPS + i)
             which = m.int32(kind.at(row * STEPS + i) + 0.5)
             v = 0.0
             if which == 0:
@@ -69,11 +69,11 @@ def _kernel(carried: bool):
 
 def _run(kernel, cache_dir):
     rng = np.random.default_rng(3)
-    planes = {"lane": np.arange(LANES, dtype=np.int32), "a": rng.random(LANES * STEPS) + 0.5,
+    planes = {"sample": np.arange(SAMPLES, dtype=np.int32), "a": rng.random(SAMPLES * STEPS) + 0.5,
               "kind": np.tile([0.0, 1.0, 2.0, 3.0], ROWS),
               "mode": np.arange(ROWS, dtype=float),
               "scale_t": rng.random(ROWS) + 1.0,
-              "out": np.zeros((3, LANES))}
+              "out": np.zeros((3, SAMPLES))}
     hawk.deploy(kernel, cache_dir=cache_dir)(**planes)
     return planes["out"]
 

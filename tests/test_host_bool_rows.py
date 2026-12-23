@@ -1,10 +1,10 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-"""A bool the IR types as bool is a bool in the emitted C++: a lane row of the host loop interchange holds it as it is.
+"""A bool the IR types as bool is a bool in the emitted C++: a sample row of the host loop interchange holds it as it is.
 
-A binary search over a knot table keeps its branch conditions in lane rows; the derivatives of a kernel that uses the found
-interval compiled to an ``int`` where the IR said ``bool`` (``static_assert: a lane row holds its value's own type``).
+A binary search over a knot table keeps its branch conditions in sample rows; the derivatives of a kernel that uses the found
+interval compiled to an ``int`` where the IR said ``bool`` (``static_assert: a sample row holds its value's own type``).
 """
 
 import _oracle as O

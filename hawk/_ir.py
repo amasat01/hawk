@@ -479,10 +479,10 @@ def update(
     returns_old: bool = False,
     role: str | None = None,
 ) -> Any:
-    """Make the update of ``value`` into the plane ``name`` (at ``indices``, one per axis of ``axes``; none: the lane's cell).
+    """Make the update of ``value`` into the plane ``name`` (at ``indices``, one per axis of ``axes``; none: the sample's cell).
 
     A ``compare_exchange`` takes the expected value as the first of ``indices``, ahead of the plane's own indices.
-    ``reduced`` is the sum over samples this update stores one entry of, which states the flat key of the lane's run.
+    ``reduced`` is the sum over samples this update stores one entry of, which states the flat key of the sample's run.
     ``role`` is the role of the plane written (``scratch`` for a group's scratch); none: the library's default, the output plane."""
     refs = [value, *indices]
     at = f", ('indices', ({''.join(f'#{k + 1}, ' for k in range(len(indices)))}))"
@@ -1594,7 +1594,7 @@ def compensated_target(
 
     The target is the one output besides the companion ``compensation``: ``returned_slot`` when the
     kernel returns a typed value, else ``output_names``, else every committed sink. ``own_column`` is
-    true when a sink commits into the lane's own column. Refuses when no single target resolves or
+    true when a sink commits into the sample's own column. Refuses when no single target resolves or
     the target is a wide output.
     """
     sinks = list(sinks)

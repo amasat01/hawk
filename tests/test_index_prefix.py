@@ -1,11 +1,11 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-"""``Kind(..., samples=IndexSet(prefix=True))``: the first ``count`` lanes run, ``count`` read per run.
+"""``Kind(..., samples=IndexSet(prefix=True))``: the first ``count`` samples run, ``count`` read per run.
 
-One build bound at ``n`` lanes runs any count ``m <= n``: lane ``t < m`` runs lane ``t``, no map is
-read, and the count is the one-element plane ``active_count``. Lanes at or past the count are not
-touched (their outputs keep their values); a ``hawk.sum`` and a keyed sum add the live lanes only;
+One build bound at ``n`` samples runs any count ``m <= n``: sample ``t < m`` runs sample ``t``, no map is
+read, and the count is the one-element plane ``active_count``. Samples at or past the count are not
+touched (their outputs keep their values); a ``hawk.sum`` and a keyed sum add the live samples only;
 ``vjp`` under the same kind carries the count. Rows run on the host and (``gpu`` mark) the device."""
 
 from __future__ import annotations
@@ -83,7 +83,7 @@ def test_the_sidecar_declares_the_prefix_form(built):
 
 
 @pytest.mark.parametrize("target", TARGETS)
-def test_a_prefix_runs_the_first_lanes_and_leaves_the_rest_alone(built, target):
+def test_a_prefix_runs_the_first_samples_and_leaves_the_rest_alone(built, target):
     pre, dense, name = built["square"]
     x = np.random.default_rng(1).normal(size=N)
     prior = np.linspace(-5, -4, N)
@@ -91,11 +91,11 @@ def test_a_prefix_runs_the_first_lanes_and_leaves_the_rest_alone(built, target):
         got = _go(pre, name, target, {"x": x, "y": prior, "active_count": _count(m)}, ("y",))["y"]
         want = _go(dense, name, target, {"x": x[:m].copy(), "y": prior[:m].copy()}, ("y",))["y"] if m else prior[:0]
         np.testing.assert_array_equal(got[:m], want)
-        np.testing.assert_array_equal(got[m:], prior[m:])         # lanes at or past the count are untouched
+        np.testing.assert_array_equal(got[m:], prior[m:])         # samples at or past the count are untouched
 
 
 @pytest.mark.parametrize("target", TARGETS)
-def test_a_sum_adds_the_live_lanes_only(built, target):
+def test_a_sum_adds_the_live_samples_only(built, target):
     pre, dense, name = built["loss"]
     x = np.random.default_rng(2).normal(size=N)
     for m in COUNTS:
@@ -114,7 +114,7 @@ def test_the_host_reads_the_count_each_run_from_one_loaded_kernel(built):
 
 
 @pytest.mark.parametrize("target", TARGETS)
-def test_a_keyed_sum_adds_the_live_lanes_only(built, target):
+def test_a_keyed_sum_adds_the_live_samples_only(built, target):
     pre, _, name = built["bin"]
     rng = np.random.default_rng(4)
     x, key = rng.normal(size=N), rng.integers(0, 6, N).astype(np.int32)
@@ -137,10 +137,10 @@ def test_the_vjp_carries_the_count(built, target):
         np.testing.assert_allclose(got, want, rtol=1e-13, atol=0)
 
 
-def test_a_count_above_the_bound_lanes_is_refused_by_name(built):
+def test_a_count_above_the_bound_samples_is_refused_by_name(built):
     pre, _, name = built["square"]
     kern = hawk.load(pre.directory, name, sidecar_of(pre, name))
-    with pytest.raises(HawkError, match=rf"active_count is {N + 1}, but the kernel is bound at {N} lanes"):
+    with pytest.raises(HawkError, match=rf"active_count is {N + 1}, but the kernel is bound at {N} samples"):
         hawk.run(kern, x=np.zeros(N), y=np.zeros(N), active_count=_count(N + 1))
 
 

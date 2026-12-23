@@ -105,7 +105,7 @@ def test_an_unserved_target_is_refused_by_name_when_asked_if_buildable():
 
 
 def test_the_key_changes_when_the_lane_group_changes():
-    """The lane group sets how an active map is read (lanes, or groups of lanes): two groups of one kernel never share a build folder."""
+    """The sample group sets how an active map is read (samples, or groups of samples): two groups of one kernel never share a build folder."""
     from hawk.ext import Guard, Kind
 
     def grouped(group):

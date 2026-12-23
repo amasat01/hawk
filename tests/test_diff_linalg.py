@@ -1,13 +1,13 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-"""The derivatives of the per-lane linear-algebra kinds.
+"""The derivatives of the per-sample linear-algebra kinds.
 
 Checked four ways: against central differences (``test_diff_finite_differences.py``
 holds one row per kind; here the sizes and the hard matrices), against the
 algebraic identity ``<bar, jvp(E)> == <vjp(bar), E>`` that a reverse rule must
 meet to rounding, against closed forms, and as COMPILED derivative kernels run
-on the host. A failed lane has the defined output zero, so its derivatives are
+on the host. A failed sample has the defined output zero, so its derivatives are
 exactly zero, never NaN; a derivative holds one factorisation per call site.
 """
 
@@ -26,7 +26,7 @@ from hawk.diff import jvp, vjp
 from hawk.trace.kernel import Kernel
 from hawk import _ir
 
-# A failed or degenerate lane still evaluates the branch its mask discards.
+# A failed or degenerate sample still evaluates the branch its mask discards.
 pytestmark = pytest.mark.filterwarnings("ignore::RuntimeWarning")
 
 F64 = "f64"
@@ -233,13 +233,13 @@ def test_a_non_symmetric_input_is_the_factor_of_its_symmetric_part():
     assert np.array_equal(*both)
 
 
-# --- failed lanes: the derivative of a defined constant is zero ------------------
+# --- failed samples: the derivative of a defined constant is zero ------------------
 
 def _all_zero(values):
     return all(np.all(np.asarray(v) == 0) and not np.any(np.isnan(v)) for v in values)
 
 
-def test_a_failed_cholesky_lane_has_zero_tangents_and_adjoints():
+def test_a_failed_cholesky_sample_has_zero_tangents_and_adjoints():
     n = 3
     kernel = chol_kernel(CTX, n)
     a = np.diag([1.0, -1.0, 1.0])
@@ -256,7 +256,7 @@ def test_a_failed_cholesky_lane_has_zero_tangents_and_adjoints():
 
 
 @pytest.mark.parametrize("bad", [0.0, -1.0, np.nan, np.inf])
-def test_a_failed_built_factor_lane_has_zero_tangents_and_adjoints(bad):
+def test_a_failed_built_factor_sample_has_zero_tangents_and_adjoints(bad):
     n = 3
     kernel = chol_from_kernel(CTX, n)
     low = _built_factor(n)
@@ -285,7 +285,7 @@ def test_a_built_factor_solves_with_its_product_and_ignores_above_the_diagonal()
     assert got["info"] == 0
 
 
-def test_a_failed_lu_lane_has_zero_tangents_and_adjoints():
+def test_a_failed_lu_sample_has_zero_tangents_and_adjoints():
     n = 3
     kernel = lu_kernel(CTX, n)
     a = RNG.standard_normal((n, n))
@@ -301,7 +301,7 @@ def test_a_failed_lu_lane_has_zero_tangents_and_adjoints():
     assert _all_zero(reverse[f"bar_{k}"] for k in ("A", "b", "B"))
 
 
-def test_a_degenerate_eigh_lane_sets_bit_two_and_zeroes_only_the_vector_derivatives():
+def test_a_degenerate_eigh_sample_sets_bit_two_and_zeroes_only_the_vector_derivatives():
     n = 3
     kernel = eigh_kernel(CTX, n)
     a = np.diag([1.0, 1.0, 2.0])
@@ -385,7 +385,7 @@ def test_the_pathwise_sample_differentiates_both_ways_to_the_closed_forms():
 
 # --- compiled derivative kernels, run on the host ---------------------------------
 
-LANES = 8
+SAMPLES = 8
 BAD = 3
 
 
@@ -404,10 +404,10 @@ def host(tmp_path_factory, cache_dir):
     return build
 
 
-def _lanes(which, n):
-    """``LANES`` matrices; lane ``BAD`` is a failing one for ``which``."""
+def _samples(which, n):
+    """``SAMPLES`` matrices; sample ``BAD`` is a failing one for ``which``."""
     make, matrix = KERNELS[which]
-    mats = np.stack([matrix(n) for _ in range(LANES)])
+    mats = np.stack([matrix(n) for _ in range(SAMPLES)])
     if which == "lu":
         mats[BAD, min(1, n - 1)] = 0.0
     elif which in ("chol", "chol_from"):
@@ -418,41 +418,41 @@ def _lanes(which, n):
 
 
 def _plane(a):
-    plane = np.ascontiguousarray(a.reshape(LANES, -1).T)
+    plane = np.ascontiguousarray(a.reshape(SAMPLES, -1).T)
     return plane[0] if plane.shape[0] == 1 else plane
 
 
 def _run(compiled, planes, outs):
-    sink = {name: np.zeros(LANES if width == 1 else (width, LANES)) for name, width in outs.items()}
+    sink = {name: np.zeros(SAMPLES if width == 1 else (width, SAMPLES)) for name, width in outs.items()}
     declared = {name for _, name in compiled.arg_spec}
     hawk.run(compiled, **{k: _plane(v) for k, v in planes.items() if k in declared}, **sink)
-    return {name: plane.reshape(outs[name], LANES).T for name, plane in sink.items()}
+    return {name: plane.reshape(outs[name], SAMPLES).T for name, plane in sink.items()}
 
 
 @pytest.mark.parametrize("derive", [vjp, jvp], ids=["vjp", "jvp"])
 @pytest.mark.parametrize("which", sorted(KERNELS))
 @pytest.mark.parametrize("n", [1, 5])
-def test_the_compiled_derivative_matches_the_interpreter_and_zeroes_failed_lanes(
+def test_the_compiled_derivative_matches_the_interpreter_and_zeroes_failed_samples(
         host, which, n, derive):
     primal = KERNELS[which][0](CTX, n)
     derived = derive(primal)
     kernel, compiled = host(primal, derived, derive.__name__)
-    mats = _lanes(which, n)
-    inputs = {"A": mats, "b": RNG.standard_normal((LANES, n)), "B": RNG.standard_normal((LANES, n, 2))}
+    mats = _samples(which, n)
+    inputs = {"A": mats, "b": RNG.standard_normal((SAMPLES, n)), "B": RNG.standard_normal((SAMPLES, n, 2))}
     if derive is vjp:
-        seeds = {f"bar_{name}": RNG.standard_normal((LANES, *shape))
+        seeds = {f"bar_{name}": RNG.standard_normal((SAMPLES, *shape))
                  for name, shape in _outputs(primal)}
     else:
         seeds = {f"dot_{k}": RNG.standard_normal(v.shape) for k, v in inputs.items()}
     outs = {s.field_text("name"): int(np.prod(_ir.type_of(s).shape or (1,))) for s in kernel.sinks}
     got = _run(compiled, {**inputs, **seeds}, outs)
-    for lane in range(LANES):
-        env = {k: v[lane] for k, v in {**inputs, **seeds}.items()}
+    for sample in range(SAMPLES):
+        env = {k: v[sample] for k, v in {**inputs, **seeds}.items()}
         want = evaluate(derived, env)
         for name, width in outs.items():
             reference = np.asarray(want[name], dtype=float).reshape(width)
             scale = max(1.0, np.abs(reference).max())
-            np.testing.assert_allclose(got[name][lane], reference, rtol=0, atol=1e-8 * scale,
-                                       err_msg=f"{name} lane {lane}")
-        if lane == BAD and which != "eigh":
-            assert all(np.all(got[name][lane] == 0) for name in outs), "a failed lane's derivative"
+            np.testing.assert_allclose(got[name][sample], reference, rtol=0, atol=1e-8 * scale,
+                                       err_msg=f"{name} sample {sample}")
+        if sample == BAD and which != "eigh":
+            assert all(np.all(got[name][sample] == 0) for name in outs), "a failed sample's derivative"

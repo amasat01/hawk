@@ -5,7 +5,7 @@
 
 The kernels are those of ``test_group_key_host`` and one whose groups hold more lanes than a block has threads. Every value is
 checked against a reference written here from the keys alone: NumPy's per-key selection of the lanes
-(``np.flatnonzero(keys == k)``, which is in lane order) with ``np.sum``, ``np.cumsum`` and ``np.max``. The values are whole
+(``np.flatnonzero(keys == k)``, which is in sample order) with ``np.sum``, ``np.cumsum`` and ``np.max``. The values are whole
 numbers in 64-bit floats, so any association of the additions gives the same bits.
 """
 
@@ -82,7 +82,7 @@ def _run(bundle, name, **planes):
 
 
 def _per_key(cell, of_run):
-    """``of_run(lanes)`` written at the lanes of each key, the lanes of a key in lane order."""
+    """``of_run(lanes)`` written at the lanes of each key, the lanes of a key in sample order."""
     want = np.zeros(len(cell))
     for key in np.unique(cell):
         lanes = np.flatnonzero(cell == key)

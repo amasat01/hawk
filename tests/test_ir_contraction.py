@@ -6,7 +6,7 @@
 The library decides which sums of products run as a matrix product and which run as the kernel's own loop; ``describe`` (and the
 sidecar a build writes) carries its answer: the ``unit``, the ``route`` and the ``products`` with their shapes. A kernel that is no
 contraction the library routes states no such member. The kernels here are the shapes that matter: the dense spline contraction,
-the same shape under other axis names, a launch-counted staged buffer, the operand halves of a split lane, and the index
+the same shape under other axis names, a launch-counted staged buffer, the operand halves of a split sample, and the index
 structures and bodies that state none.
 """
 
@@ -43,7 +43,7 @@ _OPERAND_FIELDS = (
 def spline_contract(w_fold: hawk.Table["row":ROWS, "neuron":N_OUT],
                  feat: hawk.Staged[hawk.Vector[ROWS], BATCH],
                  y: hawk.Mutable[hawk.Scalar]):
-    """``dense_slot.py``'s own ``dense_contract``, in HAWK's spelling: one lane
+    """``dense_slot.py``'s own ``dense_contract``, in HAWK's spelling: one sample
     per ``(sample, neuron)``, one sum of products over the slot axis."""
     sample, unit = m.split_index(N_OUT)
     total = 0.0
@@ -230,7 +230,7 @@ def test_the_launch_counted_kernel_is_one_build_for_every_size():
 
 
 # --------------------------------------------------------------------------- #
-# ``lane_major``: which operand the lanes are major in.
+# ``sample_major``: which operand the samples are major in.
 # --------------------------------------------------------------------------- #
 @hawk.kernel
 def major_is_second(
@@ -238,7 +238,7 @@ def major_is_second(
     b: hawk.Table["row":ROWS, "col":BATCH],
     y: hawk.Mutable[hawk.Scalar],
 ):
-    """``a`` is read through the minor half of the lane, ``b`` through the major half."""
+    """``a`` is read through the minor half of the sample, ``b`` through the major half."""
     major, minor = m.split_index(N_OUT)
     total = 0.0
     for r in range(ROWS):
@@ -315,7 +315,7 @@ def test_a_body_that_is_no_matrix_product_states_no_contraction(kernel):
     assert _stated(kernel) is None
 
 
-def test_the_operand_slots_follow_the_half_of_the_lane_each_operand_is_read_through():
+def test_the_operand_slots_follow_the_half_of_the_sample_each_operand_is_read_through():
     [second] = _stated(major_is_second)
     [first] = _stated(major_is_first)
     second_call, = second["products"]["calls"]

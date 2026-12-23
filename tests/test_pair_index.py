@@ -1,9 +1,9 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-"""``hawk.math.pair_index()``: one lane per pair ``(i, j)``, ``i < j``, of ``N`` items.
+"""``hawk.math.pair_index()``: one sample per pair ``(i, j)``, ``i < j``, of ``N`` items.
 
-Lane ``k`` is the pair with ``k = j(j-1)/2 + i`` (``j`` the slow axis, ``i`` the fast
+Sample ``k`` is the pair with ``k = j(j-1)/2 + i`` (``j`` the slow axis, ``i`` the fast
 one): ``Grid["pair"]`` declared, ``pair=N*(N-1)//2`` passed. The map is a float
 estimate of ``j`` put right by one step each way, in 64-bit integers on every
 target; the rows pin it
@@ -11,7 +11,7 @@ target; the rows pin it
 * exhaustively for small ``N`` and across ``float32``'s first wrong estimate
   (``k = 10619135``, ``N = 5000``), on the host and the device;
 * at the edges ``k = T(j) - 1, T(j)`` and at the top of the range (``float32``:
-  ``k < 2**31``; ``float64``: ``k`` up to ``2**53``) through a window of 64 lanes
+  ``k < 2**31``; ``float64``: ``k`` up to ``2**53``) through a window of 64 samples
   run at a high ``base``;
 * in the emitted C unit (strict compile, cppcheck, and the host's integer and
   float results bit for bit) and the CUDA source (compiles);
@@ -36,18 +36,18 @@ WORDS = 4  # mask words per row: j >> 5 < 4 for N <= 128
 
 
 @kernel
-def pairs(lane: Grid["pair"], oi: Mutable[Index], oj: Mutable[Index]):
+def pairs(sample: Grid["pair"], oi: Mutable[Index], oj: Mutable[Index]):
     i, j = m.pair_index()
     oi = i
     oj = j
 
 
 def _window():
-    """64 consecutive lanes at any ``base``: lane ``k`` lands in cell ``k mod 64``. It runs past 2**31 - 1 lanes, so it
+    """64 consecutive samples at any ``base``: sample ``k`` lands in cell ``k mod 64``. It runs past 2**31 - 1 samples, so it
     states a 64-bit index."""
 
     @kernel(index_width=64)
-    def window(lane: Grid["pair"], si: Mutable["w"], sj: Mutable["w"]):
+    def window(sample: Grid["pair"], si: Mutable["w"], sj: Mutable["w"]):
         i, j = m.pair_index()
         k = m.sample_index()
         cell = k - ((k >> 6) << 6)
@@ -59,7 +59,7 @@ def _window():
 
 @kernel
 def energy(
-    lane: Grid["pair"], x: Table["node"], d: Mutable[Scalar], rs: Mutable["node"]
+    sample: Grid["pair"], x: Table["node"], d: Mutable[Scalar], rs: Mutable["node"]
 ):
     i, j = m.pair_index()
     t = (
@@ -72,7 +72,7 @@ def energy(
 
 
 @kernel
-def poly(lane: Grid["pair"], x: Table["node"], d: Mutable[Scalar], rs: Mutable["node"]):
+def poly(sample: Grid["pair"], x: Table["node"], d: Mutable[Scalar], rs: Mutable["node"]):
     i, j = m.pair_index()
     t = (
         x.at(i) * x.at(j) * x.at(j) * x.at(i)
@@ -82,7 +82,7 @@ def poly(lane: Grid["pair"], x: Table["node"], d: Mutable[Scalar], rs: Mutable["
 
 
 @kernel
-def near(lane: Grid["pair"], x: Table["node"], mask: Mutable[UInt32]):
+def near(sample: Grid["pair"], x: Table["node"], mask: Mutable[UInt32]):
     """Bit ``j`` of row ``i`` of a symmetric-free adjacency mask: ``x_i * x_j > 0.5``."""
     i, j = m.pair_index()
     bit = m.where(
@@ -92,7 +92,7 @@ def near(lane: Grid["pair"], x: Table["node"], mask: Mutable[UInt32]):
 
 
 def _pairs(n_items):
-    """``(i, j)`` of every pair in lane order, from numpy alone."""
+    """``(i, j)`` of every pair in sample order, from numpy alone."""
     j = np.repeat(np.arange(n_items, dtype=np.int64), np.arange(n_items))
     k = np.arange(j.size, dtype=np.int64)
     return k - j * (j - 1) // 2, j
@@ -103,7 +103,7 @@ def _tri(j):
 
 
 def _true(k):
-    """The exact ``(i, j)`` of lane ``k`` (Python integers)."""
+    """The exact ``(i, j)`` of sample ``k`` (Python integers)."""
     j = int((1 + (8 * k + 1) ** 0.5) / 2)
     while _tri(j) > k:
         j -= 1
@@ -115,7 +115,7 @@ def _true(k):
 @pytest.fixture(scope="module")
 def bundles(tmp_path_factory, cache_dir):
     """``{(mode, kernel name): bundle}``: a bundle has ONE execution axis, so the
-    lane-local kernel and the keyed ones build apart."""
+    sample-local kernel and the keyed ones build apart."""
     out = {}
     for mode in MODES:
         for ks in ([pairs], [energy, poly, near]):
@@ -140,8 +140,8 @@ def _host(bundles, mode, k):
 
 @pytest.mark.parametrize("mode", MODES)
 @pytest.mark.parametrize("n_items", [2, 3, 4, 33, 300, 5000])
-def test_every_lane_is_its_pair_on_the_host(bundles, mode, n_items):
-    """``N = 5000`` is 12.5 million lanes, past ``float32``'s first wrong estimate."""
+def test_every_sample_is_its_pair_on_the_host(bundles, mode, n_items):
+    """``N = 5000`` is 12.5 million samples, past ``float32``'s first wrong estimate."""
     n = n_items * (n_items - 1) // 2
     oi, oj = np.zeros(n, np.int32), np.zeros(n, np.int32)
     hawk.run(_host(bundles, mode, pairs), oi=oi, oj=oj, pair=n)
@@ -163,7 +163,7 @@ def _edge_bases(limit):
 
 
 @pytest.mark.parametrize("mode, limit", [("float64", 2**53), ("float32", 2**31)])
-def test_edge_lanes_are_exact_at_a_high_base(mode, limit, tmp_path, cache_dir):
+def test_edge_samples_are_exact_at_a_high_base(mode, limit, tmp_path, cache_dir):
     window = _window()
     b = hawk.build(
         [window], tmp_path, precision=mode, targets=("host",), cache_dir=cache_dir
@@ -258,7 +258,7 @@ def test_products_and_the_or_mask_equal_numpy_in_both_scalar_modes(
     assert mask.tobytes() == expected.tobytes() and on.any()
 
 
-# ---- derivatives: the lane axis map only ---------------------------------------
+# ---- derivatives: the sample axis map only ---------------------------------------
 
 
 def _energy_np(x, n_items):
@@ -327,7 +327,7 @@ def _launch(bundles, mode, k, planes):
 @pytest.mark.gpu
 @pytest.mark.parametrize("mode", MODES)
 @pytest.mark.parametrize("n_items", [300, 5000])
-def test_every_lane_is_its_pair_on_the_device(bundles, mode, n_items):
+def test_every_sample_is_its_pair_on_the_device(bundles, mode, n_items):
     import cupy as cp
 
     n = n_items * (n_items - 1) // 2

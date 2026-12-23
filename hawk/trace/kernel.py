@@ -43,8 +43,8 @@ from .decl import (
     role_of,
     spell,
 )
-from .lane_axes import (
-    LaneAxes,
+from .sample_axes import (
+    SampleAxes,
     check_group,
     current_context,
     sample_space,
@@ -359,8 +359,8 @@ def kernel(
 
     ``group`` is the compaction unit: a lane count (``group=32``) or the label of
     a ``Grid`` axis (``group="sample"``: that axis and every axis after it). A
-    run that drops finished lanes keeps whole groups together. The default, 1,
-    compacts lane by lane.
+    run that drops finished samples keeps whole groups together. The default, 1,
+    compacts sample by sample.
 
     ``index_width`` is 32 or 64, the width of the kernel's sample index and of the addresses of its units: a kernel that runs
     over more than 2147483647 samples states 64, and the build refuses 32 where an extent needs 64. Omitted, the extents decide."""
@@ -719,7 +719,7 @@ def _check_axis_sinks(name: str, planes: dict[str, Any], args: dict[str, Any]) -
             raise HawkError(
                 f"kernel {name!r}: {p!r} is declared with the axes [{axes}], so it is "
                 f"written by key (hawk.scatter({p})[key] += v, or {p} = hawk.sum(x, "
-                "over=...)), not assigned per lane"
+                "over=...)), not assigned per sample"
             )
 
 
@@ -798,7 +798,7 @@ def _check_grid(name: str, params: list[str], planes: dict[str, Any]) -> None:
     would name two things); likewise a bare first label of a ``Table``/``Mutable`` that no Grid axis
     shares."""
     grids = [p for p in params if isinstance(planes[p], Plane) and planes[p].grid]
-    lane_labels = {label for g in grids for label, _ in planes[g].grid}
+    sample_labels = {label for g in grids for label, _ in planes[g].grid}
     for p in params:
         plane = planes[p]
         if (
@@ -806,7 +806,7 @@ def _check_grid(name: str, params: list[str], planes: dict[str, Any]) -> None:
             and plane.axes
             and plane.axes[0][1] is None
             and plane.form in ("mutable", "table", "accum")
-            and plane.axes[0][0] not in lane_labels
+            and plane.axes[0][0] not in sample_labels
             and plane.axes[0][0] in params
         ):
             raise HawkError(
@@ -1460,13 +1460,13 @@ def _group_views(planes: dict[str, Any], args: dict[str, Any]) -> dict[str, Any]
 
 def _bind(name: str, plane: Plane | _ir.Quantity, broadcast: bool = False) -> Any:
     """The traced argument one declaration binds to (its leaves live in the context being traced). ``broadcast`` states
-    the output a kind keeps per sample (:class:`hawk.ext.Output`): a ``Mutable`` then repeats a whole reduction in every lane."""
+    the output a kind keeps per sample (:class:`hawk.ext.Output`): a ``Mutable`` then repeats a whole reduction in every sample."""
     context = current_context()
     if isinstance(plane, _ir.Quantity):
         return plane.read_with(context, Value)
     role = role_of(plane)
     if plane.grid:
-        return LaneAxes(plane.grid)
+        return SampleAxes(plane.grid)
     if plane.form == "mutable":
         return MutableRef(name, plane.ttype, plane.axes, broadcast=broadcast)
     if plane.form == "wide_out":

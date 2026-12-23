@@ -22,39 +22,39 @@ from conftest import sidecar_of
 import hawk
 import hawk.math as m
 from hawk import Grid, HawkError, Mutable, Scalar, Table, Vector
-from hawk import _lane_bind as LB
+from hawk import _sample_bind as LB
 
 CHANNEL, SAMPLE = 64, 8192
 
 
 @hawk.kernel
-def scale(lane: Grid["channel", "sample":8192], x: Scalar, th: Table[Scalar]) -> Scalar:
-    return x * th.at(lane.channel) + lane.sample
+def scale(grid: Grid["channel", "sample":8192], x: Scalar, th: Table[Scalar]) -> Scalar:
+    return x * th.at(grid.channel) + grid.sample
 
 
 @hawk.kernel
-def rows(lane: Grid["channel", "sample":128], va: Vector[64], vb: Vector[64], x: Scalar) -> Scalar:
-    return x + va[3] + 2.0 * vb[5] + lane.channel
+def rows(grid: Grid["channel", "sample":128], va: Vector[64], vb: Vector[64], x: Scalar) -> Scalar:
+    return x + va[3] + 2.0 * vb[5] + grid.channel
 
 
 @hawk.kernel
-def fixed(lane: Grid["a":4, "b":8], x: Scalar) -> Scalar:
-    return x + lane.a * 10.0 + lane.b
+def fixed(sample: Grid["a":4, "b":8], x: Scalar) -> Scalar:
+    return x + sample.a * 10.0 + sample.b
 
 
 @hawk.kernel
-def fixed_count(lane: Grid["a":4, "b":8], th: Table[Scalar], acc: Mutable["bin":4]):
-    hawk.scatter(acc)[lane.a] += th.at(lane.b)
+def fixed_count(sample: Grid["a":4, "b":8], th: Table[Scalar], acc: Mutable["bin":4]):
+    hawk.scatter(acc)[sample.a] += th.at(sample.b)
 
 
 @hawk.kernel
-def cube_count(lane: Grid["a":2, "b":3, "c":4], th: Table[Scalar], acc: Mutable["bin":2]):
-    hawk.scatter(acc)[lane.a] += th.at(lane.c)
+def cube_count(sample: Grid["a":2, "b":3, "c":4], th: Table[Scalar], acc: Mutable["bin":2]):
+    hawk.scatter(acc)[sample.a] += th.at(sample.c)
 
 
 @hawk.kernel
-def tables_only(lane: Grid["channel", "s":4], th: Table[Scalar], acc: Mutable["bin":4]):
-    hawk.scatter(acc)[lane.s] += th.at(lane.channel)
+def tables_only(sample: Grid["channel", "s":4], th: Table[Scalar], acc: Mutable["bin":4]):
+    hawk.scatter(acc)[sample.s] += th.at(sample.channel)
 
 
 @hawk.kernel
@@ -68,8 +68,8 @@ def flat(x: Scalar, th: Table[Scalar]) -> Scalar:
 
 
 @hawk.kernel
-def lap(lane: Grid["row", "col":16], u: Scalar) -> Scalar:
-    i, j = lane.row, lane.col
+def lap(sample: Grid["row", "col":16], u: Scalar) -> Scalar:
+    i, j = sample.row, sample.col
     if m.logical_and(m.logical_and(i > 0, j > 0), j < 15):
         out = u.at(row=i - 1, col=j) + u.at(i * 16 + j - 1) + u.at(row=i, col=j + 1) - 3.0 * u
     else:
@@ -105,7 +105,7 @@ def planes():
     return rng.random((CHANNEL, SAMPLE)), np.arange(CHANNEL) + 1.0
 
 
-def test_a_lane_shaped_plane_runs_and_returns_lane_shaped(loaded, planes):
+def test_a_sample_shaped_plane_runs_and_returns_sample_shaped(loaded, planes):
     x, th = planes
     k = loaded["scale"]
     out = _out(k, CHANNEL * SAMPLE)
@@ -144,7 +144,7 @@ def test_a_flat_plane_that_is_not_whole_rows_is_refused(loaded):
         hawk.run(k, x=np.zeros(100), th=np.zeros(4), out=np.zeros(100))
 
 
-def test_the_label_and_a_lane_shaped_plane_must_agree(loaded, planes):
+def test_the_label_and_a_sample_shaped_plane_must_agree(loaded, planes):
     x, th = planes
     with pytest.raises(HawkError, match=r"channel=32 gives 262144 samples"):
         hawk.run(loaded["scale"], x=x, th=th, out=np.zeros_like(x), channel=32)
@@ -176,8 +176,8 @@ def test_a_vector_plane_takes_both_forms_in_one_call(loaded):
     rng = np.random.default_rng(3)
     n = 128
     va = rng.random((64, CHANNEL * n))                 # the flat (w, N) plane
-    vb = rng.random((64, CHANNEL, n))                  # head + lane shape
-    x = rng.random((CHANNEL, n))                       # the Scalar, lane-shaped
+    vb = rng.random((64, CHANNEL, n))                  # head + sample shape
+    x = rng.random((CHANNEL, n))                       # the Scalar, sample-shaped
     out = _out(k, CHANNEL * n)
     assert out.shape == (CHANNEL, n)
     hawk.run(k, va=va, vb=vb, x=x, out=out)
@@ -194,16 +194,16 @@ def test_a_static_kernel_needs_no_extent(loaded):
     np.testing.assert_array_equal(out, x + np.arange(4)[:, None] * 10.0 + np.arange(8)[None, :])
 
 
-def test_a_static_first_axis_runs_every_lane_with_no_plane_to_read_it_from(loaded):
+def test_a_static_first_axis_runs_every_sample_with_no_plane_to_read_it_from(loaded):
     acc = np.zeros(4)
     hawk.run(loaded["fixed_count"], th=np.arange(8.0), acc=acc)
-    np.testing.assert_array_equal(acc, np.full(4, 28.0))          # 4 x 8 lanes, not the last 8
+    np.testing.assert_array_equal(acc, np.full(4, 28.0))          # 4 x 8 samples, not the last 8
 
 
-def test_an_all_static_cube_runs_every_lane(loaded):
+def test_an_all_static_cube_runs_every_sample(loaded):
     acc = np.zeros(2)
     hawk.run(loaded["cube_count"], th=np.arange(4.0), acc=acc)
-    np.testing.assert_array_equal(acc, np.full(2, 18.0))          # 2 x 3 x 4 lanes
+    np.testing.assert_array_equal(acc, np.full(2, 18.0))          # 2 x 3 x 4 samples
 
 
 def test_a_static_kernel_given_an_extent_is_refused(loaded):
@@ -241,7 +241,7 @@ def test_a_tables_only_flat_kernel_without_an_extent_is_refused(loaded):
     assert acc[0] == 6.0
 
 
-def test_a_per_lane_plane_is_read_at_another_lane_by_axis_or_flat_index(loaded):
+def test_a_per_sample_plane_is_read_at_another_sample_by_axis_or_flat_index(loaded):
     k = loaded["lap"]
     u = np.random.default_rng(2).random((10, 16))
     out = np.zeros_like(u)
@@ -259,7 +259,7 @@ def test_the_sidecar_carries_the_declared_shape(loaded):
 
 
 @pytest.mark.gpu
-def test_a_static_first_axis_runs_every_lane_on_the_device(cache_dir):
+def test_a_static_first_axis_runs_every_sample_on_the_device(cache_dir):
     cp = pytest.importorskip("cupy")
     plan = hawk.deploy(fixed_count, cache_dir=cache_dir)
     acc = cp.zeros(4)

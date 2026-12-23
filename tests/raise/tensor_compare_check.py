@@ -17,7 +17,7 @@ from hawk import Mutable, Tensor, _ir
 from hawk.diff import jvp, vjp
 
 SHAPE = (3,)
-LANES = 6
+SAMPLES = 6
 
 
 @hawk.kernel
@@ -35,8 +35,8 @@ def raised_again(text: str, name: str, folder: pathlib.Path) -> hawk.Kernel:
 
 def main() -> int:
     rng = np.random.default_rng(20261209)
-    a = rng.uniform(0.5, 2.0, (*SHAPE, LANES))
-    b = rng.choice([0.0, 1.0, 2.0, 2.5], (*SHAPE, LANES))
+    a = rng.uniform(0.5, 2.0, (*SHAPE, SAMPLES))
+    b = rng.choice([0.0, 1.0, 2.0, 2.5], (*SHAPE, SAMPLES))
     a[:, 0], a[:, 1] = 0.0, -0.0
     b[:, 0] = [0.0, 1.0, 2.0]
     b[:, 1] = 0.0

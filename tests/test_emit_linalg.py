@@ -4,8 +4,8 @@
 """The linear-algebra kinds lowered through ``aether::linalg`` and run on the host.
 
 Every kind is read back against NumPy (and LAPACK's ``info`` for the failing
-lanes), at sizes 1, 5, 22 and 32 in both scalar modes. A lane that fails to
-factor must come back as zeros with ``info`` set; the neighbouring lanes must
+samples), at sizes 1, 5, 22 and 32 in both scalar modes. A sample that fails to
+factor must come back as zeros with ``info`` set; the neighbouring samples must
 not feel it. The tolerances are ``K n eps cond`` for solves and determinants,
 ``K n eps ||A||`` for factors and eigenvalues, with ``K = 100``.
 """
@@ -35,10 +35,10 @@ from hawk.trace.kernel import Kernel
 
 SIZES = (1, 5, 22, 32)
 MODES = ("float64", "float32")
-LANES = 8
+SAMPLES = 8
 #: The context of the shared kernel builders.
 CTX = _ir.new_context()
-#: The lane every kernel is given a failing input in.
+#: The sample every kernel is given a failing input in.
 BAD = 3
 FACTOR = 100.0
 
@@ -69,15 +69,15 @@ def _rng(n, mode):
 
 
 def _plane(a):
-    """``(LANES, width)`` as the plane the kernel binds: ``(width, LANES)``, flat for width 1."""
+    """``(SAMPLES, width)`` as the plane the kernel binds: ``(width, SAMPLES)``, flat for width 1."""
     plane = np.ascontiguousarray(a.T)
     return plane[0] if plane.shape[0] == 1 else plane
 
 
 def _planes(mats, vecs, rhs, mode):
-    """Per-lane arrays ``(LANES, ...)`` as the sample-minor planes the kernels read."""
+    """Per-sample arrays ``(SAMPLES, ...)`` as the sample-minor planes the kernels read."""
     dt = _DTYPE[mode]
-    flat = lambda a: _plane(a.reshape(LANES, -1).astype(dt))  # noqa: E731
+    flat = lambda a: _plane(a.reshape(SAMPLES, -1).astype(dt))  # noqa: E731
     return {"A": flat(mats), "b": flat(vecs), "B": flat(rhs)}, mats.shape[-1]
 
 
@@ -85,24 +85,24 @@ def _run(kernel, planes, outs, mode):
     dt = _DTYPE[mode]
     sink = {
         name: np.zeros(
-            LANES if width == 1 else (width, LANES),
+            SAMPLES if width == 1 else (width, SAMPLES),
             dtype=np.int32 if name == "info" else dt,
         )
         for name, width in outs.items()
     }
     declared = {name for _, name in kernel.arg_spec}
     hawk.run(kernel, **{k: v for k, v in planes.items() if k in declared}, **sink)
-    return {name: plane.reshape(outs[name], LANES).T for name, plane in sink.items()}
+    return {name: plane.reshape(outs[name], SAMPLES).T for name, plane in sink.items()}
 
 
 def _inputs(n, mode, matrices):
     rng = _rng(n, mode)
-    mats = np.stack([matrices(rng, n, lane) for lane in range(LANES)])
+    mats = np.stack([matrices(rng, n, sample) for sample in range(SAMPLES)])
     dt = _DTYPE[mode]
     return (
         mats.astype(dt).astype(np.float64),
-        rng.standard_normal((LANES, n)).astype(dt).astype(np.float64),
-        rng.standard_normal((LANES, n, RHS_COLUMNS)).astype(dt).astype(np.float64),
+        rng.standard_normal((SAMPLES, n)).astype(dt).astype(np.float64),
+        rng.standard_normal((SAMPLES, n, RHS_COLUMNS)).astype(dt).astype(np.float64),
     )
 
 
@@ -110,47 +110,47 @@ def _tol(mode, n, scale):
     return FACTOR * n * _EPS[mode] * scale
 
 
-def _general(rng, n, lane):
+def _general(rng, n, sample):
     a = rng.standard_normal((n, n))
-    if lane == BAD:
+    if sample == BAD:
         a[min(1, n - 1)] = 0.0  # an exactly zero row: singular
     return a
 
 
-def _spd(rng, n, lane):
+def _spd(rng, n, sample):
     g = rng.standard_normal((n, n))
     a = g @ g.T + n * np.eye(n)
-    if lane == BAD:
+    if sample == BAD:
         a[n // 2, n // 2] = -1.0
-    if lane == BAD + 1 and n > 1:
+    if sample == BAD + 1 and n > 1:
         a[np.tril_indices(n, -1)] += 0.3 * rng.standard_normal(
             n * (n - 1) // 2
         )  # not symmetric
     return a
 
 
-def _built_factor(rng, n, lane):
-    """A lower triangular factor with garbage above the diagonal; lanes ``BAD`` to ``BAD + 3``
+def _built_factor(rng, n, sample):
+    """A lower triangular factor with garbage above the diagonal; samples ``BAD`` to ``BAD + 3``
     carry a negative, a zero, an infinite and a NaN diagonal entry."""
     a = (
         np.tril(rng.standard_normal((n, n)), -1)
         + np.diag(1.0 + rng.random(n))
         + 0.5 * np.triu(rng.standard_normal((n, n)), 1)
     )
-    if lane == BAD:
+    if sample == BAD:
         a[n // 2, n // 2] = -1.0
-    elif lane == BAD + 1:
+    elif sample == BAD + 1:
         a[0, 0] = 0.0
-    elif lane == BAD + 2:
+    elif sample == BAD + 2:
         a[n - 1, n - 1] = np.inf
-    elif lane == BAD + 3:
+    elif sample == BAD + 3:
         a[n - 1, n - 1] = np.nan
     return a
 
 
-def _symmetric(rng, n, lane):
+def _symmetric(rng, n, sample):
     g = rng.standard_normal((n, n))
-    return g if lane == BAD else (g + g.T) / 2  # lane BAD is not symmetric
+    return g if sample == BAD else (g + g.T) / 2  # sample BAD is not symmetric
 
 
 # --- LU ---------------------------------------------------------------------
@@ -167,34 +167,34 @@ def test_lu_solve_det_and_info_match_numpy_and_lapack(build, n, mode):
         {"x": n, "X": n * RHS_COLUMNS, "det": 1, "info": 1},
         mode,
     )
-    for lane in range(LANES):
-        a = mats[lane]
-        if lane == BAD:
+    for sample in range(SAMPLES):
+        a = mats[sample]
+        if sample == BAD:
             _, _, info = lapack.dgetrf(a)
-            assert out["info"][lane, 0] == info > 0
+            assert out["info"][sample, 0] == info > 0
             for name in ("x", "X", "det"):
-                assert np.all(out[name][lane] == 0) and not np.any(
-                    np.signbit(out[name][lane])
+                assert np.all(out[name][sample] == 0) and not np.any(
+                    np.signbit(out[name][sample])
                 )
             continue
-        assert out["info"][lane, 0] == 0
+        assert out["info"][sample, 0] == 0
         cond = np.linalg.cond(a)
-        x = np.linalg.solve(a, vecs[lane])
-        X = np.linalg.solve(a, rhs[lane])
+        x = np.linalg.solve(a, vecs[sample])
+        X = np.linalg.solve(a, rhs[sample])
         np.testing.assert_allclose(
-            out["x"][lane],
+            out["x"][sample],
             x,
             rtol=0,
             atol=_tol(mode, n, cond * max(1.0, np.abs(x).max())),
         )
         np.testing.assert_allclose(
-            out["X"][lane].reshape(n, RHS_COLUMNS),
+            out["X"][sample].reshape(n, RHS_COLUMNS),
             X,
             rtol=0,
             atol=_tol(mode, n, cond * max(1.0, np.abs(X).max())),
         )
         det = np.linalg.det(a)
-        assert abs(out["det"][lane, 0] - det) <= _tol(mode, n, cond) * abs(det)
+        assert abs(out["det"][sample, 0] - det) <= _tol(mode, n, cond) * abs(det)
 
 
 # --- Cholesky ---------------------------------------------------------------
@@ -211,40 +211,40 @@ def test_cholesky_factor_solve_and_info_match_numpy_and_lapack(build, n, mode):
         {"x": n, "X": n * RHS_COLUMNS, "L": n * n, "info": 1},
         mode,
     )
-    for lane in range(LANES):
-        a = mats[lane]
-        if lane == BAD:
+    for sample in range(SAMPLES):
+        a = mats[sample]
+        if sample == BAD:
             _, info = lapack.dpotrf(a, lower=1, clean=1)
-            assert out["info"][lane, 0] == info > 0
+            assert out["info"][sample, 0] == info > 0
             for name in ("x", "X", "L"):
-                assert np.all(out[name][lane] == 0) and not np.any(
-                    np.signbit(out[name][lane])
+                assert np.all(out[name][sample] == 0) and not np.any(
+                    np.signbit(out[name][sample])
                 )
             continue
-        assert out["info"][lane, 0] == 0
+        assert out["info"][sample, 0] == 0
         s = (a + a.T) / 2
         cond = np.linalg.cond(s)
         np.testing.assert_allclose(
-            out["L"][lane].reshape(n, n),
+            out["L"][sample].reshape(n, n),
             np.linalg.cholesky(s),
             rtol=0,
             atol=_tol(mode, n, np.abs(s).max()),
         )
-        x = np.linalg.solve(s, vecs[lane])
-        X = np.linalg.solve(s, rhs[lane])
+        x = np.linalg.solve(s, vecs[sample])
+        X = np.linalg.solve(s, rhs[sample])
         np.testing.assert_allclose(
-            out["x"][lane],
+            out["x"][sample],
             x,
             rtol=0,
             atol=_tol(mode, n, cond * max(1.0, np.abs(x).max())),
         )
         np.testing.assert_allclose(
-            out["X"][lane].reshape(n, RHS_COLUMNS),
+            out["X"][sample].reshape(n, RHS_COLUMNS),
             X,
             rtol=0,
             atol=_tol(mode, n, cond * max(1.0, np.abs(X).max())),
         )
-        assert np.all(np.triu(out["L"][lane].reshape(n, n), 1) == 0)
+        assert np.all(np.triu(out["L"][sample].reshape(n, n), 1) == 0)
 
 
 # --- the Cholesky factor of a lower triangular matrix ----------------------------
@@ -262,29 +262,29 @@ def test_a_built_factor_solves_and_fails_on_its_diagonal(build, n, mode):
         mode,
     )
     first_bad = {BAD: n // 2 + 1, BAD + 1: 1, BAD + 2: n, BAD + 3: n}
-    for lane in range(LANES):
-        a = mats[lane]
-        if lane in first_bad:
-            assert out["info"][lane, 0] == first_bad[lane]
+    for sample in range(SAMPLES):
+        a = mats[sample]
+        if sample in first_bad:
+            assert out["info"][sample, 0] == first_bad[sample]
             for name in ("x", "X", "L"):
-                assert np.all(out[name][lane] == 0) and not np.any(
-                    np.signbit(out[name][lane])
+                assert np.all(out[name][sample] == 0) and not np.any(
+                    np.signbit(out[name][sample])
                 )
             continue
         low = np.tril(a)
         s = low @ low.T
         cond = np.linalg.cond(s)
-        assert out["info"][lane, 0] == 0
-        np.testing.assert_array_equal(out["L"][lane].reshape(n, n), low)
-        x, big = np.linalg.solve(s, vecs[lane]), np.linalg.solve(s, rhs[lane])
+        assert out["info"][sample, 0] == 0
+        np.testing.assert_array_equal(out["L"][sample].reshape(n, n), low)
+        x, big = np.linalg.solve(s, vecs[sample]), np.linalg.solve(s, rhs[sample])
         np.testing.assert_allclose(
-            out["x"][lane],
+            out["x"][sample],
             x,
             rtol=0,
             atol=_tol(mode, n, cond * max(1.0, np.abs(x).max())),
         )
         np.testing.assert_allclose(
-            out["X"][lane].reshape(n, RHS_COLUMNS),
+            out["X"][sample].reshape(n, RHS_COLUMNS),
             big,
             rtol=0,
             atol=_tol(mode, n, cond * max(1.0, np.abs(big).max())),
@@ -302,13 +302,13 @@ def test_eigh_values_vectors_and_info_match_numpy(build, n, mode):
     out = _run(
         build(eigh_kernel(CTX, n), mode), planes, {"w": n, "V": n * n, "info": 1}, mode
     )
-    for lane in range(LANES):
-        s = (mats[lane] + mats[lane].T) / 2  # what eigh reads, whatever the input
+    for sample in range(SAMPLES):
+        s = (mats[sample] + mats[sample].T) / 2  # what eigh reads, whatever the input
         w, v = (
-            out["w"][lane].astype(np.float64),
-            out["V"][lane].reshape(n, n).astype(np.float64),
+            out["w"][sample].astype(np.float64),
+            out["V"][sample].reshape(n, n).astype(np.float64),
         )
-        assert out["info"][lane, 0] & 1 == 0
+        assert out["info"][sample, 0] & 1 == 0
         ref_w, ref_v = np.linalg.eigh(s)
         norm = np.abs(s).max() * n
         tol = _tol(mode, n, norm)
@@ -385,14 +385,14 @@ def test_factorisations_inside_the_arms_of_a_dispatch_run_per_case(build, strate
         (_ir.make_node("Assign", vector, (chosen,), name="x"),),
     )
     rng = np.random.default_rng(7)
-    g = rng.standard_normal((LANES, n, n))
+    g = rng.standard_normal((SAMPLES, n, n))
     mats = np.einsum("lij,lkj->lik", g, g) + n * np.eye(n)
-    vecs = rng.standard_normal((LANES, n))
-    kinds = np.arange(LANES, dtype=np.int32) % 3
-    x = np.zeros((n, LANES))
+    vecs = rng.standard_normal((SAMPLES, n))
+    kinds = np.arange(SAMPLES, dtype=np.int32) % 3
+    x = np.zeros((n, SAMPLES))
     hawk.run(
         build(kernel, "float64"),
-        A=_plane(mats.reshape(LANES, -1)),
+        A=_plane(mats.reshape(SAMPLES, -1)),
         b=_plane(vecs),
         k=kinds,
         x=x,
@@ -402,7 +402,7 @@ def test_factorisations_inside_the_arms_of_a_dispatch_run_per_case(build, strate
             np.linalg.solve(mats[i], vecs[i])
             if kinds[i] < 2
             else vecs[i] * np.linalg.det(mats[i])
-            for i in range(LANES)
+            for i in range(SAMPLES)
         ]
     )
     np.testing.assert_allclose(x.T, want, rtol=1e-12, atol=0)

@@ -66,14 +66,14 @@ def ticket(key: Index, x: Scalar, y: Mutable[Scalar], seen: Mutable[Scalar]):
 @pytest.mark.parametrize(
     "primal, reason",
     [
-        (racing_store, r"stores by key under conflict='any': the lane that wins a shared key differs between runs"),
+        (racing_store, r"stores by key under conflict='any': the sample that wins a shared key differs between runs"),
         (minimum, r'is a keyed minimum.*write it as `hawk.scatter\(y, contract="ordered"\)\[k\].min\(v\)`'),
         (maximum, r'is a keyed maximum.*write it as `hawk.scatter\(y, contract="ordered"\)\[k\].max\(v\)`'),
         (conjunction, r"is a bitwise and by key.*an integer mask has no derivative"),
         (parity, r"is a bitwise xor by key.*an integer mask has no derivative"),
-        (swap, r"exchanges by key.*the old value it returns depends on the order lanes arrive in"),
-        (claim, r"compare-exchanges by key.*the old value it returns depends on the order lanes arrive in"),
-        (ticket, r"adds by key and returns the old value.*depends on the order lanes arrive in"),
+        (swap, r"exchanges by key.*the old value it returns depends on the order samples arrive in"),
+        (claim, r"compare-exchanges by key.*the old value it returns depends on the order samples arrive in"),
+        (ticket, r"adds by key and returns the old value.*depends on the order samples arrive in"),
     ],
     ids=["store_any", "min", "max", "and", "xor", "exchange", "compare_exchange", "add_old"],
 )
@@ -88,8 +88,8 @@ def bundle(tmp_path_factory, cache_dir):
                         targets=("cuda", "host"), cache_dir=cache_dir)
 
 
-def test_a_store_under_any_leaves_one_lanes_whole_value_in_each_cell(bundle):
-    # oracle: the set of values the lanes of each cell offered; a lane's value is a distinct float with many mantissa bits,
+def test_a_store_under_any_leaves_one_samples_whole_value_in_each_cell(bundle):
+    # oracle: the set of values the samples of each cell offered; a sample's value is a distinct float with many mantissa bits,
     # so a torn value would not be in the set
     rng = np.random.default_rng(5)
     key = rng.integers(0, CELLS - 1, N).astype(np.int32)        # the last cell is never hit
