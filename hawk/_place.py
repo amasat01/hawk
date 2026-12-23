@@ -422,7 +422,8 @@ class Maker:
             return array
         stated = layout(self.door, array)
         source = wrap(self.door, array)
-        made = self.door.plane_new(
+        made = _new_plane(
+            self.door,
             list(stated["shape"]),
             *stated["dtype"][:2],
             kind=_aerie.EG_MEM_DEVICE,
@@ -439,7 +440,8 @@ class Maker:
     def pinned(self, shape, dtype: str):
         """A zeroed array of ``shape`` and ``dtype`` in page-locked host memory of this device's context, as a NumPy array. A
         host-only context refuses it by the library's reason."""
-        plane = self.door.plane_new(
+        plane = _new_plane(
+            self.door,
             [int(n) for n in shape],
             *dlpack_dtype(dtype),
             kind=_aerie.EG_MEM_PINNED,
@@ -484,6 +486,15 @@ class Maker:
         return read(self.door, plane, self.device, self._like if converted else None)
 
 
+def _new_plane(door, shape, code, bits, **request):
+    """The plane ``door`` makes for ``shape`` and the DLPack ``code`` and ``bits``; a refusal by the runtime (the size, the
+    memory left, a stream that cannot take work) is hawk's error with the runtime's sentence."""
+    try:
+        return door.plane_new(shape, code, bits, **request)
+    except (_aerie.NotWritten, _aerie.BadRequest, _aerie.Fault) as refusal:
+        raise HawkError(str(refusal)) from refusal
+
+
 def zeroed(door, device: tuple, shape, dtype: tuple):
     """A zeroed plane of ``shape`` and DLPack ``dtype`` (:func:`dlpack_dtype`) that ``door`` makes in the memory of ``device``,
     as the runtime's handle, which frees itself."""
@@ -491,7 +502,8 @@ def zeroed(door, device: tuple, shape, dtype: tuple):
         kind, member = _aerie.EG_MEM_HOST, _aerie.EG_DEVICE_DEFAULT
     else:
         kind, member = _aerie.EG_MEM_DEVICE, device[1]
-    return door.plane_new(
+    return _new_plane(
+        door,
         [int(n) for n in shape],
         *dtype,
         kind=kind,
@@ -531,7 +543,9 @@ def to_host(array):
     stated = layout(door, array)
     code, bits, _lanes = stated["dtype"]
     source = wrap(door, array)
-    target = door.plane_new(list(stated["shape"]), code, bits, kind=_aerie.EG_MEM_HOST)
+    target = _new_plane(
+        door, list(stated["shape"]), code, bits, kind=_aerie.EG_MEM_HOST
+    )
     # the copy is ordered behind its own stream only: a writer on another of the library's streams is waited for first
     door.sync()
     door.copy(source, target)
