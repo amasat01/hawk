@@ -1,6 +1,6 @@
-# Solve a small system in every lane
+# Solve a small system in every sample
 
-Give each lane its own matrix and call `m.solve`. The result is a tuple with the status last, so a singular matrix is a value you test, not an exception.
+Give each sample its own matrix and call `m.solve`. The result is a tuple with the status last, so a singular matrix is a value you test, not an exception.
 
 ```python
 import hawk
@@ -14,6 +14,6 @@ def newton_step(J: Matrix[3, 3], f: Vector[3], x: Vector[3],
     y = x - dx
 ```
 
-To solve several right-hand sides against one matrix, factor once with `m.lu(A)` and call `m.lu_solve(lu, b)`. For a symmetric positive matrix use `m.cholesky(A)` and `m.cho_solve(L, b)`.
+To solve several right-hand sides against one matrix, factor once with `m.lu_factor(A)` and call `m.lu_solve(lu, b)`. For a symmetric positive matrix use `m.cholesky(A)` and `m.cho_solve(L, b)`.
 
-The full list of names, their limits and the lanes they run on is the [linear algebra reference](linear_algebra).
+The full list of names, their limits and the samples they run on is the [linear algebra reference](linear_algebra).

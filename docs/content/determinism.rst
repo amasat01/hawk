@@ -94,8 +94,8 @@ In a graph: ``hawk.reduce``
 ----------------------------
 
 From Python the canonical tree is a node of :class:`hawk.Graph`.
-``hawk.reduce(x, "sum")`` reads the plane ``x`` and gives one value per column
-(a ``(n,)`` plane is one column; ``out=`` passes your own result plane); ``op`` is
+``hawk.reduce(x, "sum")`` reads the array ``x`` and gives one value per column
+(a ``(n,)`` array is one column; ``out=`` passes your own result array); ``op`` is
 ``"sum"``, ``"max"``, ``"min"``, ``"all"`` or ``"any"`` (numpy's names). Inside a
 graph builder it is recorded as a node. Because the node declares what it reads and writes, hawk derives its
 place in the graph for you: after the nodes that produce ``x``, before the
@@ -158,8 +158,8 @@ kernel does not write that value itself. It writes **rows**, one partial per 32 
 A vector or matrix cell is one such row per entry.
 
 hawk turns rows into the cell with ``hawk.reduce``, taking the rows as ``x`` and, for
-``"max"``/``"min"``, the operation as ``op``; there is no companion plane of corrections. Every
-door that launches such a kernel does this for you: ``hawk.deploy(...).run`` and
+``"max"``/``"min"``, the operation as ``op``; there is no companion array of corrections. Every
+runtime call that launches such a kernel does this for you: ``hawk.deploy(...)(...)`` and
 ``hawk.simulate`` return the cell finished, as a one-element array (a vector cell is one
 element per column). The scratch for the rows is made once per kernel and sample count, never
 per launch, so it is safe inside a captured graph. Calling the compiled kernel with
@@ -173,11 +173,11 @@ Reading a total later in the same kernel
 
 A kernel that reads a reduced value after computing it, such as
 ``z = x / hawk.sum(x)``, is built as stages: one launch, the finish of its
-cells, then the next launch, with the sidecar listing them under ``stages``.
-``Plan.run`` and ``Plan.bind`` run the stages in sequence, and so does every door built on
+cells, then the next launch, with the description listing them under ``stages``.
+``plan(...)`` and ``Plan.bind`` run the stages in sequence, and so does every runtime call built on
 them: a ``Graph``, the reverse, and the torch, JAX and Warp bridges. ``hawk.until_done``
 and ``hawk.simulate`` launch one kernel per step and cannot run the finish between stages,
-so they refuse a split kernel by name (``'<kernel>' runs in N stages; <door> runs single-stage kernels in this release``); use ``hawk.deploy(kernel).run`` or ``.bind``.
+so they refuse a split kernel by name (``'<kernel>' runs in N stages; <runtime call> runs single-stage kernels in this release``); use ``hawk.deploy(kernel)(...)`` or ``.bind``.
 
 Limits
 ~~~~~~
@@ -187,7 +187,7 @@ Limits
 .. _determinism-contract:
 
 What each contract promises
--------------------------
+---------------------------
 
 One table for every sum hawk finish: ``hawk.reduce``, a hawk ``hawk.sum`` stored to a cell, a keyed
 ``hawk.sum(x, over=...)`` and a ``hawk.scatter``. ``contract=`` picks the row (a ``hawk.reduce`` takes ``"compensated"`` or ``"fixed"``; a ``hawk.scatter``, ``"auto"``, ``"compensated"``, ``"ordered"`` or ``"plain"``).
@@ -201,15 +201,15 @@ One table for every sum hawk finish: ``hawk.reduce``, a hawk ``hawk.sum`` stored
      - Error of the sum
    * - ``"fixed"`` (reduce), ``"ordered"`` (scatter)
      - **Yes**: every run, every thread count, CPU and GPU. No atomics anywhere. A scatter adds each key's lanes
-       in fixed chunks of lane order, so the same lane count and target size give the same bits; a different
-       lane count or target size can differ from ``np.add.at`` in the last bits.
+       in fixed chunks of sample order, so the same sample count and target size give the same bits; a different
+       sample count or target size can differ from ``np.add.at`` in the last bits.
      - Plain floating-point addition in that fixed order. It grows with the number of terms.
    * - ``"compensated"``
      - CPU: yes (it runs the fixed order). GPU: no, the leaves commit with two-sum atomics, so the last bits can
-       change from run to run. A scatter keeps its correction in a companion plane hawk owns.
+       change from run to run. A scatter keeps its correction in a companion array hawk owns.
      - The tightest: a correction term is kept.
    * - ``"auto"`` (default)
-     - As ``"compensated"`` in this release for ``hawk.reduce``. For a hawk sum over lanes, the fast form
+     - As ``"compensated"`` in this release for ``hawk.reduce``. For a hawk sum over samples, the fast form
        (atomics or a segmented sum).
      - Bound grows with the number of terms for the fast form.
    * - ``"plain"`` (scatter only)
@@ -219,9 +219,9 @@ One table for every sum hawk finish: ``hawk.reduce``, a hawk ``hawk.sum`` stored
 Things that are not a contract:
 
 * ``"max"``, ``"min"``, ``"all"`` and integer sums are exact. Any order gives the same value.
-* A keyed sum under an index set (``lanes=IndexSet()``) adds in the order the lanes arrive. It matches a dense
+* A keyed sum under an index set (``samples=IndexSet()``) adds in the order the samples arrive. It matches a dense
   launch to the ULP contract, not bit for bit. Use ``"ordered"`` when the bits must not move.
-* A bound lane-set map or count rewritten in place is the caller's own responsibility until it is bound again.
+* A bound index-set map or count rewritten in place is the caller's own responsibility until it is bound again.
 * ``hawk.fft`` runs pocketfft on the CPU (bit-identical for any thread count) and cuFFT on the GPU. The two
   agree to rounding, not bit for bit.
 * A ``float32`` sum is not the same number as the ``float64`` one under any contract; compare within a tolerance.

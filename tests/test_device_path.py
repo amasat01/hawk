@@ -18,7 +18,7 @@ import pytest
 import hawk
 from hawk import HawkError, Mutable, Param, Scalar
 from hawk import _place as place
-from hawk import backends
+from hawk import backends, host_steps, runtime
 from hawk.targets import TARGETS, runs_here
 
 N = 16
@@ -139,6 +139,135 @@ def test_while_a_capture_holds_the_doors_stream_no_producer_is_asked_to_order_ag
     place.wrap(door, producer)
     place.order_behind(door, (producer,))
     assert door.wrapped == [{"stream": -1}] and producer.streams == []
+
+
+#: The stream states the door answers (``stream_blocked()``), with the bool an older binding answers for the first two.
+_STATES = {
+    "free": place.STREAM_FREE,
+    "blocked": place.STREAM_BLOCKED,
+    "captured": place.STREAM_CAPTURED,
+    "beside a capture": place.STREAM_BESIDE_CAPTURE,
+    "free, as a bool": False,
+    "blocked, as a bool": True,
+}
+
+#: What a hand-over (a wrap, a bind) asks a device producer for in each state: the door's stream only while no capture is near.
+_HANDED_OVER = {
+    "free": 7,
+    "blocked": -1,
+    "captured": -1,
+    "beside a capture": -1,
+    "free, as a bool": 7,
+    "blocked, as a bool": -1,
+}
+
+#: How state 3's refusal of a launch with another library's producers begins.
+_BESIDE_REFUSAL = "a launch over another library's device arrays is refused while a stream capture holds the default stream"
+
+
+class _LayoutDoor(_StreamDoor):
+    """A stream door whose ``array_layout`` exports its argument as the binding does: no stream, the newest capsule form."""
+
+    def array_layout(self, array):
+        array.__dlpack__(max_version=(1, 0))
+        return {}
+
+
+class _Stepped(host_steps.BoundHostStep):
+    """A host step bound on a device ``door`` with no function: only its hand-back after the function runs is asked."""
+
+    def __init__(self, door):
+        self._door, self._device = door, (2, 0)
+
+
+@pytest.mark.parametrize("state", _STATES)
+def test_a_wrap_asks_a_device_producer_for_the_doors_stream_only_while_no_capture_is_near(
+    state,
+):
+    door = _StreamDoor(blocked=_STATES[state])
+    place.wrap(door, _Asked(np.zeros(3)))
+    assert door.wrapped == [{"stream": _HANDED_OVER[state]}]
+
+
+@pytest.mark.parametrize("state", _STATES)
+def test_a_bind_hands_the_runtime_the_stream_a_wrap_asks_for(state):
+    # the runtime's plan_bind and bind_arrays export each array with the stream they are given
+    _, stream = runtime._offered(
+        _StreamDoor(blocked=_STATES[state]), [_Asked(np.zeros(3))], (2, 0)
+    )
+    assert stream == _HANDED_OVER[state]
+
+
+@pytest.mark.parametrize("state", _STATES)
+def test_a_look_at_a_device_arrays_layout_asks_for_no_ordering_in_every_state(state):
+    producer = _Asked(np.zeros(3))
+    place.layout(_LayoutDoor(blocked=_STATES[state]), producer)
+    assert producer.streams == [-1]
+
+
+@pytest.mark.parametrize("state", _STATES)
+def test_host_memory_is_asked_no_stream_by_a_look_a_wrap_or_a_bind(state):
+    door, host = _LayoutDoor(blocked=_STATES[state]), _Asked(np.zeros(3))
+    host._device = place.HOST
+    place.layout(door, host)
+    place.wrap(door, host)
+    assert host.streams == [None] and door.wrapped == [{}]
+    assert runtime._offered(door, [host], place.HOST)[1] is None
+
+
+#: What an ordering before a launch, or after a host step, asks a device producer for in each state; no stream: it is not asked.
+_ORDERED = {
+    "free": [7],
+    "blocked": [],
+    "captured": [],
+    "free, as a bool": [7],
+    "blocked, as a bool": [],
+}
+
+
+@pytest.mark.parametrize("state", _ORDERED)
+def test_a_launch_orders_behind_its_producers_only_while_no_capture_is_near(state):
+    # blocked: the door refuses the launch with its own sentence; captured: the capture records the launch and orders it
+    producer = _Asked(np.zeros(3))
+    place.order_behind(_StreamDoor(blocked=_STATES[state]), (producer,))
+    assert producer.streams == _ORDERED[state]
+
+
+@pytest.mark.parametrize("state", _ORDERED)
+def test_a_host_steps_hand_back_orders_as_a_launch_does(state):
+    producer = _Asked(np.zeros(3))
+    _Stepped(_StreamDoor(blocked=_STATES[state]))._hand_back({"x": producer})
+    assert producer.streams == _ORDERED[state]
+
+
+def test_beside_a_capture_a_launch_with_another_librarys_producers_is_refused_before_any_export():
+    producer = _Asked(np.zeros(3))
+    with pytest.raises(HawkError, match=re.escape(_BESIDE_REFUSAL)) as refusal:
+        place.order_behind(
+            _StreamDoor(blocked=place.STREAM_BESIDE_CAPTURE), (producer,)
+        )
+    assert (
+        "captured stream in scope (hawk.Stream), or end the capture first"
+        in str(refusal.value)
+    )
+    assert producer.streams == []
+    with pytest.raises(HawkError, match=re.escape(_BESIDE_REFUSAL)):
+        _Stepped(_StreamDoor(blocked=place.STREAM_BESIDE_CAPTURE))._hand_back(
+            {"x": producer}
+        )
+    assert producer.streams == []
+
+
+def test_beside_a_capture_a_launch_with_no_foreign_producer_goes_on():
+    place.order_behind(_StreamDoor(blocked=place.STREAM_BESIDE_CAPTURE), ())
+
+
+def test_a_stream_state_the_runtime_answers_that_hawk_does_not_know_is_refused_by_name():
+    with pytest.raises(
+        HawkError,
+        match="the runtime answered the stream state 4, which this hawk does not know",
+    ):
+        place.wrap(_StreamDoor(blocked=4), _Asked(np.zeros(3)))
 
 
 def test_an_array_on_a_device_no_library_runs_on_is_refused_with_each_librarys_reason(plan):

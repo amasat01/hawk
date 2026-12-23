@@ -44,7 +44,7 @@ dependencies = ["numpy>=2.2.5", "packaging>=22", "raptor-backend>=0.8.0.dev0,<0.
 embedded-c = ["raptor-backend-embedded-c>=0.8.0.dev0,<0.9"]
 # numpy is a TEST dependency only: the finite-difference row evaluates a
 # primal and its derivative IR with the scratch interpreter in tests/_eval.py.
-test = ["pytest", "pytest-xdist", "numpy", "scipy"]
+test = ["pytest", "pytest-xdist", "numpy", "scipy", "jsonschema"]
 # `make gate-gpu`: the rows marked gpu run on a card through cupy (CUDA 12 build; CUDA 13 swaps in cupy-cuda13x).
 test-gpu = ["raptor-hawk[test,cuda12]", "cupy-cuda12x>=14"]
 lint = ["ruff"]
@@ -142,7 +142,7 @@ ignore = ["F841"]
 "tests/test_reduce_samples.py" = ["F821"]
 "tests/test_refusal_pins.py" = ["F821"]
 "tests/test_runtime_first_axis.py" = ["F821"]
-"tests/test_sidecar_schema.py" = ["F821"]
+"tests/test_description_schema.py" = ["F821"]
 "tests/test_sorted_index.py" = ["F821"]
 "tests/test_sum_readback.py" = ["F821"]
 "tests/test_table_positional.py" = ["F821"]

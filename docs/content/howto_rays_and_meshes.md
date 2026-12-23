@@ -44,7 +44,7 @@ def nearest(o: Vector[3], d: Vector[3], tmax: Scalar, y: Mutable[Vector[5]],
     y = closest_hit(bvh.tables(lo, hi, left, right, first, size, tri), o, d, tmax)
 ```
 
-Bind `**bvh.arrays()` next to your own planes (`bvh.arrays(np.float32)` for a single-precision kernel):
+Bind `**bvh.arrays()` next to your own arrays (`bvh.arrays(np.float32)` for a single-precision kernel):
 
 ```python
 hawk.run(kernel, o=o, d=d, tmax=tmax, y=y, **bvh.arrays())
@@ -55,4 +55,4 @@ The result `y` is `[hit, t, u, v, leaf_position]`, with zeros when nothing is hi
 - **Depth.** The traversal stack holds `depth=32` levels. A deeper tree (`bvh.depth`) is refused with the depth to pass, never walked with a short stack.
 - **Same tree, same answer.** `build_bvh` is deterministic. The hit equals a brute-force test of every triangle.
 
-The names and signatures are on the [API reference](api/index).
+The names and signatures are on the [API reference](reference/api-reference).

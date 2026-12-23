@@ -5,14 +5,14 @@ Interoperability contract
 
    New here? :doc:`/content/interop` walks through numpy, cupy, torch, NVIDIA
    Warp and JAX crossing the same launcher, worked in a notebook, before this page's
-   contract and refusal rules. hawk's `planes and roles
+   contract and refusal rules. hawk's `arrays and roles
    <https://amasat01.github.io/hawk/content/vocabulary.html>`__ vocabulary
    (``Mutable``, ``Scalar``, ``Vector``) is what the shapes below are shapes
    *of*.
 
 Any array that speaks DLPack (NumPy, CuPy, PyTorch, NVIDIA Warp or JAX) is
 taken by hawk with no copy, with correct stream ordering and lifetime.
-:func:`hawk.import_buffer` is the explicit door: it checks an array against what
+:func:`hawk.import_buffer` is the explicit way in: it checks an array against what
 the consumer needs and returns it.
 
 .. code-block:: python
@@ -37,7 +37,7 @@ at its default is not checked. A read-only kernel input accepts any buffer; a
 writable one (``Mutable``) needs ``writable=True``, which a read-only array
 does not meet.
 
-A failure raises :class:`hawk.BufferRefused` (a :class:`hawk.HawkError`) naming
+A failure raises :class:`hawk.errors.BufferRequirementError` (a :class:`hawk.HawkError`) naming
 every check that failed, one clause each:
 
 .. code-block:: text
@@ -60,8 +60,8 @@ has ended, work queued on your stream is yours to wait for before reading.
 A raw int handle is your contract: hawk does not check that it is a live stream,
 or that it belongs to the right device. Pass a stream object when you have one.
 
-**Results.** :meth:`hawk.plans.Plan.run` returns arrays in the memory the
-inputs were in: NumPy arrays for host inputs, and for a device plane an object
+**Results.** :class:`hawk.plans.Plan` called with arrays returns arrays in the memory the
+inputs were in: NumPy arrays for host inputs, and for a device array an object
 that exports DLPack, which your array library reads with its ``from_dlpack``.
 :func:`hawk.to_numpy` converts a whole result to NumPy, and
 ``hawk.asarray(x, device="cuda:0")`` puts an array in the memory of a device. A
@@ -87,12 +87,12 @@ newer, and no 3.13 free-threaded build; its CUDA 12 build supports Pascal
 and newer, and its CUDA 13 build supports newer GPUs only. JAX arrays are
 immutable, so the rules differ from the writable frameworks:
 
-* A JAX array in a read-only role (state vectors, per-sample planes, tables,
+* A JAX array in a read-only role (state vectors, per-sample arrays, tables,
   uniforms) is imported without a copy on CUDA (``JX-IN-CUDA-ALIAS``) and
   uploaded on the CPU (``JX-IN-CPU-COPY``). JAX speaks legacy DLPack, so its
   access flag reports ``"unknown"``.
 * A JAX array in a role the kernel writes (``out=``, ``terminated``, a
-  ``Mutable`` plane, a written host buffer) is refused by name and left
+  ``Mutable`` array, a written host buffer) is refused by name and left
   unchanged (``JX-IN-WRITE-REFUSED``), because a copy would drop the kernel's
   update.
 * The JAX result on CUDA is hawk's own result buffer; hawk never writes it
@@ -137,10 +137,10 @@ Three more rows cover JAX code inside an hawk graph:
 Layouts
 -------
 
-A per-sample vector plane is **component-major**: a ``Vector[3]`` plane over
+A per-sample vector array is **component-major**: a ``Vector[3]`` array over
 ``N`` samples is shaped ``(3, N)``, one contiguous row per component, so a
 per-component access is coalesced. Most NumPy, PyTorch and JAX code stores
-per-sample vectors **sample-major**, ``(N, 3)``. hawk's launch door binds by
+per-sample vectors **sample-major**, ``(N, 3)``. hawk's runtime binds by
 address and never copies, so it accepts:
 
 - An array whose shape is the declared component-major one, as given.
@@ -154,40 +154,40 @@ address and never copies, so it accepts:
 
 Any other sample-major array is refused, naming the argument, its shape and the
 fixes: pass ``np.ascontiguousarray(x.T)``, allocate it as ``(3, N)``, or mark a
-free view. A square ``(3, 3)`` plane at ``N == 3`` reads both ways, so hawk will
+free view. A square ``(3, 3)`` array at ``N == 3`` reads both ways, so hawk will
 not guess: say which with ``layout="samples_first"`` / ``layout="samples_last"``
 or a marker. ``layout=`` says which axis holds the samples; it does not make a
-copy, so a plane that is not a zero-copy view is refused either way.
+copy, so an array that is not a zero-copy view is refused either way.
 
 The framework bridges (``hawk.frameworks.torch``, ``jax``, ``warp``) take
 sample-major arrays and copy them to fit the kernel, a copy per call. Each such
-copy (a sample-major plane made component-major, a non-contiguous plane made
-contiguous, a float plane cast up to the call's precision) issues a
-:class:`hawk.frameworks.LayoutWarning`, a ``UserWarning`` subclass. To make every
+copy (a sample-major array made component-major, a non-contiguous array made
+contiguous, a float array cast up to the call's precision) issues a
+:class:`hawk.errors.LayoutWarning`, a ``UserWarning`` subclass. To make every
 copy an error instead, raised before anything is copied:
 
 .. code-block:: python
 
    import warnings
 
-   import hawk.frameworks
-   warnings.filterwarnings("error", category=hawk.frameworks.LayoutWarning)
+   import hawk.errors
+   warnings.filterwarnings("error", category=hawk.errors.LayoutWarning)
 
 One sample
 ~~~~~~~~~~
 
-A one-dimensional value given for a ``Vector[3]`` plane is one sample: it runs
-through the same kernel as a batch of one, and ``Plan.run`` returns each output
+A one-dimensional value given for a ``Vector[3]`` array is one sample: it runs
+through the same kernel as a batch of one, and a plan call returns each output
 with the batch axis of length 1 (a ``Vector[3]`` output has shape ``(3, 1)``). A
 sample given for a ``Mutable`` is bound as an array, written in place; a Python
 number for a ``Mutable`` is refused.
 
-The lane count of a ``Grid`` kernel
------------------------------------
+The sample count of a ``Grid`` kernel
+-------------------------------------
 
-A hawk kernel can declare the shape of its lanes, ``lane: Grid["channel", "sample":50]``
-(see hawk's *Across lanes*). The plan reads that declaration from the kernel's sidecar
-(``launch.sample_space``) when it binds, so the caller gives the lane count in the kernel's own
+A hawk kernel can declare the shape of its samples, ``sample: Grid["channel", "sample":50]``
+(see hawk's *Across lanes*). The plan reads that declaration from the kernel's description
+(``launch.sample_space``) when it binds, so the caller gives the sample count in the kernel's own
 terms:
 
 .. code-block:: python
@@ -198,7 +198,7 @@ terms:
 
 
    @hawk.kernel
-   def per_channel(lane: Grid["channel", "sample":50], x: Scalar) -> Scalar:
+   def per_channel(sample: Grid["channel", "sample":50], x: Scalar) -> Scalar:
        return hawk.sum(x * x, over="sample")
 
 
@@ -210,20 +210,20 @@ terms:
 
    (4,) (4,)
 
-- The runtime extent is the first axis's label (``channel=4``), or comes from a lane-shaped
-  plane: ``x`` of shape ``(4, 50)``, or ``(w, 4, 50)`` for a vector plane. The plane is used as
+- The runtime extent is the first axis's label (``channel=4``), or comes from a sample-shaped
+  array: ``x`` of shape ``(4, 50)``, or ``(w, 4, 50)`` for a vector array. The array is used as
   a flat view; nothing is copied.
-- ``n=`` is refused on such a kernel and names the label to pass instead. A plane whose
+- ``n=`` is refused on such a kernel and names the label to pass instead. An array whose
   static axes differ from the declaration is refused by name.
-- Outputs come back lane-shaped. A reduced output (``hawk.sum(..., over=)``) or a
+- Outputs come back sample-shaped. A reduced output (``hawk.sum(..., over=)``) or a
   ``Mutable["bin":256]`` sink is allocated in its own shape and zeroed; one you pass must match
   that shape, and keeps its contents.
-- A launch that binds only ``Table`` planes has no lane count to read, since a table's length is
-  never the lane count; it is refused, for every kernel. Pass a per-sample plane or the extent.
-- An ``Index`` plane has the width the kernel declares (``int32`` unless declared ``Index[int64]``). ``bind``
+- A launch that binds only ``Table`` arrays has no sample count to read, since a table's length is
+  never the sample count; it is refused, for every kernel. Pass a per-sample array or the extent.
+- An ``Index`` array has the width the kernel declares (``int32`` unless declared ``Index[int64]``). ``bind``
   and ``rebind`` refuse another width by name and say which type to pass; ``run`` converts per call and
   ``hawk.simulate`` once at entry, so nothing is copied at a launch.
-- ``Plan.bind`` and ``hawk.until_done`` take lane-shaped planes the same way. A kernel
+- ``Plan.bind`` and ``hawk.until_done`` take sample-shaped arrays the same way. A kernel
   with a ``group`` compacts by group: see :doc:`/content/runners/scan_and_compaction`.
 
 
@@ -238,8 +238,5 @@ supported; this page makes no claim beyond them.
 API
 ---
 
-.. autofunction:: hawk.import_buffer
-
-.. autoclass:: hawk.Requirements
-
-.. autoclass:: hawk.BufferRefused
+:func:`hawk.import_buffer`, :class:`hawk.Requirements` and :class:`hawk.errors.BufferRequirementError` are
+described on the :doc:`API reference </content/reference/api-reference>`.

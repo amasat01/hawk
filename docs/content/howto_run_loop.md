@@ -17,7 +17,7 @@ result = hawk.simulate(step, max_steps=10_000, x=x)     # result.x, result.repor
 
 ## A state after every step
 
-`history=True`, or a step interval `k`, keeps the state planes after every step, or every `k`-th, as `(rows, ...)` arrays: row 0 is the start, row `i` the state after `i * k` steps, and a finished sample repeats its final state.
+`history=True`, or a step interval `k`, keeps the state arrays after every step, or every `k`-th, as `(rows, ...)` arrays: row 0 is the start, row `i` the state after `i * k` steps, and a finished sample repeats its final state.
 
 ```python
 res = hawk.simulate(step, max_steps=100, history=True, x=x0, v=v0)
@@ -36,15 +36,15 @@ res.t_stop, res.event_status          # located time; 1 inside the step, 2 at it
 g = hawk.reverse(res.record, {"x": seed_x, "t": seed_t})
 ```
 
-The time plane of a finished sample holds the located time, so a seed on `t` is a seed on the stop time, and `g["t"]` is the gradient with respect to the start time. A sample with no crossing in its stop step refuses the run by name; `on_no_event="zero"` keeps its stepped stop with no event sensitivity. A grazing crossing and two stop rules crossing in one step are refused by name.
+The time array of a finished sample holds the located time, so a seed on `t` is a seed on the stop time, and `g["t"]` is the gradient with respect to the start time. A sample with no crossing in its stop step refuses the run by name; `on_no_event="zero"` keeps its stepped stop with no event sensitivity. A grazing crossing and two stop rules crossing in one step are refused by name.
 
 ## Reading back after a reorder
 
-A runner with `ActiveSet(every=..., reorder=...)` moves the samples while it runs to keep the live ones together. After the run every plane is back in the order you bound it, so nothing has to be read back or restored. To compact or sort by hand, use `hawk.compact`, `hawk.sort` and `hawk.reorder` (see [Whole-plane calls](howto_whole_plane)); a runner has no verbs of its own for them.
+A runner with `ActiveSet(every=..., reorder=...)` moves the samples while it runs to keep the live ones together. After the run every array is back in the order you bound it, so nothing has to be read back or restored. To compact or sort by hand, use `hawk.compact`, `hawk.sort` and `hawk.reorder` (see [Whole-array calls](howto_whole_plane)); a runner has no verbs of its own for them.
 
 ## A map you made yourself
 
-To run chosen samples for a fixed number of launches, with no finish, bind the two planes of an active-set kernel yourself: `active_map` (the ids, each listed once) and `active_count` (a one-element `uint32`), or let `ActiveSet(mask=...).arrays(plan)` make them from a mask. Both bind through `plan.bind`:
+To run chosen samples for a fixed number of launches, with no finish, bind the two arrays of an active-set kernel yourself: `active_map` (the ids, each listed once) and `active_count` (a one-element `uint32`), or let `ActiveSet(mask=...).arrays(plan)` make them from a mask. Both bind through `plan.bind`:
 
 ```python
 plan = hawk.deploy(step)

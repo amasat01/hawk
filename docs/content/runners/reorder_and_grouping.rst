@@ -6,8 +6,8 @@ The occasional physical reorder
 
 A compaction keeps the live samples' warps full, but as the batch thins out its
 gathers touch memory further and further apart. The reorder restores
-contiguity without changing any address: it permutes every per-sample plane
-the runner binds **in place**, so the kept samples fill the front of each plane
+contiguity without changing any address: it permutes every per-sample array
+the runner binds **in place**, so the kept samples fill the front of each array
 in ascending sample order and the finished ones follow them. Pointers baked
 into a captured loop stay valid.
 
@@ -27,7 +27,7 @@ From Python the reorder is an explicit opt-in on the runner:
                             active=hawk.ActiveSet(every=16, reorder=0.5), **planes)
 
 ``reorder=theta`` is the threshold above; ``ActiveSet(every=N)`` alone
-compacts and never reorders. After the run every plane is back in the order it
+compacts and never reorders. After the run every array is back in the order it
 was bound, so the caller sees sample ``i`` at position ``i``.
 :attr:`hawk.runner.RunReport.reorders` counts the reorders the run made.
 
@@ -42,8 +42,8 @@ batches, and for compute-bound steps, where the map is already close to the
 dense ideal. The reorder pays on memory-bound kernels, where gathers through a
 thin map dominate.
 
-**Planes in pinned host memory.** A plane may live in mapped pinned host memory
+**Arrays in pinned host memory.** An array may live in mapped pinned host memory
 (for example ``cupyx.empty_pinned``): the device reads and writes it over the
 bus, and the result is byte-identical to the device-memory path. The host must
-not touch a plane between a launch and the stream's synchronisation. Pageable
+not touch an array between a launch and the stream's synchronisation. Pageable
 memory is not addressable by the device and is refused by the library.

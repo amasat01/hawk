@@ -50,11 +50,11 @@ def scale(x: Scalar, a: Param, b: Param, y: Mutable[Scalar]):
     y = a * x + b
 ```
 
-That is the whole authoring surface: a declared vocabulary of planes — a
-plane is the role one argument plays for every sample, such as a per-sample
+That is the whole authoring surface: a declared vocabulary of arrays — a
+array is the role one argument plays for every sample, such as a per-sample
 input, a shared constant, or an output — and each parameter's type says
-which plane it fills (`Scalar` a per-sample input, `Param` a uniform
-constant, `Mutable[...]` an output plane; defined in full in the first
+which array it fills (`Scalar` a per-sample input, `Param` a uniform
+constant, `Mutable[...]` an output array; defined in full in the first
 tutorial, next), plus an ordinary arithmetic body.
 `hawk.build` compiles it for host and device in one call —
 `pip install raptor-hawk` (the CPU route; for a GPU add the `[cuda12]` or `[cuda13]` extra, see the
@@ -85,7 +85,7 @@ forward, lookups and sums.
 :::
 
 :::{grid-item-card} Reference
-:link: content/api/index
+:link: content/reference/api-reference
 :link-type: doc
 Every public name in `hawk`, `hawk.math`, `hawk.ext`, `hawk.diff`,
 `hawk.backends`, `hawk.targets` and `hawk.runtime`.
@@ -191,9 +191,13 @@ content/explanation
 :maxdepth: 1
 :hidden:
 
-content/api/index
+content/reference/api-reference
+content/reference/errors-and-refusals
+content/reference/environment-variables
+content/reference/command-line
 content/broadcasting
 content/derivatives
+content/concepts/derivatives
 content/linear_algebra
 content/emit_form
 content/embedded
@@ -207,4 +211,5 @@ content/glossary
 :hidden:
 
 content/contributing
+content/upgrading-and-contributing/contributing-to-hawk
 ```

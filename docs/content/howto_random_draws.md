@@ -1,6 +1,6 @@
 # Draw random numbers in a kernel
 
-`hawk.math.random` draws are counter-based: a draw is a function of `(seed, lane, counter)` and nothing else, so there is no generator state to carry. Pass an integer `seed` and a `counter` (both `Index` values, or Python integers in the body); every lane is its own stream.
+`hawk.math.random` draws are counter-based: a draw is a function of `(seed, lane, counter)` and nothing else, so there is no generator state to carry. Pass an integer `seed` and a `counter` (both `Index` values, or Python integers in the body); every sample is its own stream.
 
 ```python
 import hawk
@@ -36,9 +36,9 @@ The vector draw uses sub-counters `counter * D + k`, and `poisson1` uses `counte
 
 ## What stays the same
 
-- **Lanes.** Lane `t` draws from its own position in the launch, so the same `(seed, counter)` gives a different value in each lane, and the same value in the same lane on every run.
+- **Lamples.** Lample `t` draws from its own position in the launch, so the same `(seed, counter)` gives a different value in each sample, and the same value in the same sample on every run.
 - **Kinds.** A uniform and a normal on the same `(seed, counter)` are unrelated: each kind keys its own stream.
-- **Slices.** Running part of a launch (`hawk.run(..., base=2, count=3)`) gives the lane values the whole launch gives.
+- **Slices.** Running part of a launch (`hawk.run(..., base=2, count=3)`) gives the sample values the whole launch gives.
 - **Host and device.** `uniform` is bit-identical on the CPU and on the GPU, on every run and every replay of a captured graph. The other draws go through the math library and agree to the ULP contract.
 - **Seeds.** A new `seed` is a new set of streams. To step through a simulation, keep the seed and raise the counter.
 

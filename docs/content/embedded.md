@@ -5,7 +5,7 @@ only `<math.h>`, `<stdint.h>`, `<stddef.h>` and `<stdbool.h>`. The text is seria
 and is bit-identical to the host build of the same kernel under its exact profile: it is compiled without floating-point
 contraction, every fold and product follows the evaluation order of the numerics contract, and the scalar math is libm.
 
-The target id is `embedded-c`. It is served by its own backend library (`pip install 'raptor-hawk[embedded-c]'`), installed beside the host and GPU ones; without it every door
+The target id is `embedded-c`. It is served by its own backend library (`pip install 'raptor-hawk[embedded-c]'`), installed beside the host and GPU ones; without it every runtime call
 below says that no backend serves `embedded-c`. The old word `c` is refused by name. A C unit is source for your build, not something eagle loads, so a build that names no
 target never makes one.
 
@@ -26,7 +26,7 @@ art = hawk.embedded.export(drag, "out/")
 art.c_path, art.h_path, art.report_path   # drag.c, drag.h, drag.embedded.json
 ```
 
-or through the build door, alone or beside the native target:
+or through the build call, alone or beside the native target:
 
 ```python
 hawk.build([drag], "out/", targets=("embedded-c",))
@@ -44,28 +44,28 @@ Compile the output with any C99 compiler, with contraction off:
 cc -std=c99 -ffp-contract=off -O2 -c out/drag.c -o drag.o
 ```
 
-The entry is `<name>_c(args, base, count, n_samples)`; it returns `HAWK_OK` (0), `HAWK_E_NULL` (1: the args or a plane pointer
+The entry is `<name>_c(args, base, count, n_samples)`; it returns `HAWK_OK` (0), `HAWK_E_NULL` (1: the args or an array pointer
 is null) or `HAWK_E_RANGE` (2: `0 <= base <= n_samples` or `0 <= count <= n_samples - base` failed). On an error it returns
-before it touches any plane.
+before it touches any array.
 
 ## The interface
 
-Every plane is structure-of-arrays: component `c` of sample `i` of a vector plane is `base[(c * n_samples) + i]`, a scalar
-plane's is `base[i]`, and the pitch is always `n_samples`, also when the call covers only the partition `[base, base + count)`.
+Every array is structure-of-arrays: component `c` of sample `i` of a vector array is `base[(c * n_samples) + i]`, a scalar
+array's is `base[i]`, and the pitch is always `n_samples`, also when the call covers only the partition `[base, base + count)`.
 This is the layout of a NumPy array of shape `(width, n)` in C order. A uniform is passed by value. The args struct has one field
 per argument, named as the host text names it (`mut_out`, `vin_state`, `uni_rho`); the header lists them, and the report's
 `interface` rows state each field's role, direction, element and shape.
 
 ## What is written
 
-The target writes a kernel in either scalar mode (`mode="float32"`: `float` throughout, the `f`-suffixed libm, nothing promoted),
+The target writes a kernel in either scalar mode (`precision="float32"`: `float` throughout, the `f`-suffixed libm, nothing promoted),
 by family:
 
-- **Elementwise arithmetic.** Plane and uniform inputs (scalar and vector), constants, `+ - * /`, negation, `abs`, `sign`, `rsqrt`,
+- **Elementwise arithmetic.** Array and uniform inputs (scalar and vector), constants, `+ - * /`, negation, `abs`, `sign`, `rsqrt`,
   `min`, `max`, `pow`, `atan2`, `hypot`, `copysign`, `fmod`, `fma`, the libm functions of one argument, comparisons and logic,
   `where`, `dot`, `norm`, `sum`, `vec`, `splat`, a component of a vector, `cross`, the quaternion product, conjugate, reciprocal and
-  rotation, matrix products, transpose and outer products, and stores into planes and mutables.
-- **Integers.** `Int32` and `UInt32` planes with wrapping arithmetic, floor division, remainder, bit operations, shifts and the
+  rotation, matrix products, transpose and outer products, and stores into arrays and mutables.
+- **Integers.** `Int32` and `UInt32` arrays with wrapping arithmetic, floor division, remainder, bit operations, shifts and the
   saturating conversions to and from reals, as NumPy computes them.
 - **Loops.** Loops with a static trip count, loops counted at run time under a stated maximum, early exits, finishing kernels (the
   mask and the finished counter) and steps.

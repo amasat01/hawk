@@ -534,13 +534,14 @@ def _cell_columns(
 def _offered(door, views: list, device: tuple) -> tuple:
     """``(arrays, stream)`` of the runtime call that binds ``views``, the caller's memory on ``device``: a NumPy array as it
     is, another library's through hawk's stand-in (:func:`~hawk._place.offered`), which makes its device current for the one
-    export the runtime asks of it; the runtime's stream for device memory, none for host memory (DLPack takes none there)."""
+    export the runtime asks of it; the stream is the one :func:`~hawk._place.asked_stream` states for a hand-over."""
+    stream = _place.asked_stream(door, device, _place.Export.HAND_OVER)
     if device == _place.HOST:
         ndarray = getattr(sys.modules.get("numpy"), "ndarray", None)
         return [
             view if type(view) is ndarray else _place.offered(view) for view in views
-        ], None
-    return [_place.offered(view) for view in views], _place.stream_of(door)
+        ], stream
+    return [_place.offered(view) for view in views], stream
 
 
 #: what the door's one call of a bind raises when it refuses the call: its own sentences, and the call's own refusals
@@ -2437,6 +2438,22 @@ def _cells_hawk_fills(sidecar: dict) -> set:
     }
 
 
+def _require_description(sidecar: dict) -> None:
+    """Refuse by name a ``sidecar=`` dict that is not a unit description: one that states ``schema_version`` is a sidecar of the
+    0.7 line, any other lacking ``loads`` is missing that member."""
+    if "loads" in sidecar:
+        return
+    if "schema_version" in sidecar:
+        raise HawkError(
+            "sidecar= is a sidecar of the 0.7 line: it states schema_version "
+            f"{sidecar['schema_version']} and a unit description of this release has no such member; build the unit again with "
+            "this release and pass the description it publishes"
+        )
+    raise HawkError(
+        "sidecar= is not a unit description: it has no member 'loads'; pass the description that hawk.build publishes for the unit"
+    )
+
+
 def load(directory, kernel: str, sidecar: dict | None = None) -> LoadedKernel:
     """Load the unit ``kernel`` from ``directory``: a work folder, where the build that last published ``kernel`` is read, or a
     build's place. The record of the build is the one the binding answers after checking every file against its digest, read
@@ -2446,6 +2463,8 @@ def load(directory, kernel: str, sidecar: dict | None = None) -> LoadedKernel:
     described = {unit["name"]: unit["description"] for unit in record["units"]}
     if sidecar is None:
         sidecar = described[kernel]
+    else:
+        _require_description(sidecar)
     return LoadedKernel(Path(record["place"]) / record["library"], sidecar, described)
 
 

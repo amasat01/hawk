@@ -15,6 +15,7 @@ caller's arrays through their own library runs with their device current, whatev
 from __future__ import annotations
 
 import contextlib
+import enum
 import re
 import sys
 from types import MappingProxyType
@@ -137,9 +138,21 @@ def offered(array, name=None):
     return _Checked(array, name) if hasattr(array, "__dlpack__") else array
 
 
+class _Looked(_Checked):
+    """Another library's array in device memory as a look at its layout takes it: its export is asked for no ordering, whatever
+    the reader asks, since reading shape, dtype and device waits for no value and an ordering could end a caller's capture."""
+
+    def __dlpack__(self, **kwargs):
+        """The exporter's capsule, asked with the stream :func:`asked_stream` states for a look."""
+        return super().__dlpack__(**{**kwargs, "stream": NO_ORDERING})
+
+
 def layout(door, array, name=None) -> dict:
-    """What the DLPack tensor of ``array`` states, as ``door`` reads it; no value is read, so nothing is waited for."""
-    return door.array_layout(offered(array, name))
+    """What the DLPack tensor of ``array`` states, as ``door`` reads it; no value is read, so nothing is waited for, and a
+    device array is asked for no ordering (:func:`asked_stream`)."""
+    if asked_stream(door, device_of(array), Export.LOOK) is None:
+        return door.array_layout(offered(array, name))
+    return door.array_layout(_Looked(array, name))
 
 
 def unmarked(value):
@@ -269,18 +282,69 @@ def stream_of(door) -> int | None:
     return stream if stream >= 0 else None
 
 
-def wrap(door, array, device: tuple | None = None):
-    """The plane over ``array``, the caller's memory, made by ``door`` and ordered behind the producer's pending work.
-    ``device`` is where ``array`` lives when the caller knows it (a bind does: :class:`Asked`), else the array is asked.
+#: The states ``door.stream_blocked()`` answers for the calling thread's stream: free; the default stream in scope and a capture
+#: blocks it; the stream in scope itself under capture (work given to it is recorded); another stream in scope while a capture
+#: blocks the default stream. The binding names them from its 0.8.0 release on; an older binding answers a bool, which is the
+#: first two.
+STREAM_FREE = getattr(_aerie, "EG_STREAM_FREE", 0)
+STREAM_BLOCKED = getattr(_aerie, "EG_STREAM_BLOCKED", 1)
+STREAM_CAPTURED = getattr(_aerie, "EG_STREAM_CAPTURED", 2)
+STREAM_BESIDE_CAPTURE = getattr(_aerie, "EG_STREAM_BESIDE_CAPTURE", 3)
 
-    Only an array in device memory has pending work on a stream: the DLPack protocol takes no stream for host memory.
-    """
+#: The DLPack stream code that asks a producer for no ordering: the consumer orders its read itself.
+NO_ORDERING = -1
+
+
+class Export(enum.Enum):
+    """Why hawk asks a caller's array to export itself: to HAND its memory OVER to the runtime (a wrap, a bind), to LOOK at what
+    it states (shape, dtype, device), or to ORDER the runtime's stream behind the producer's pending work (before a launch, after
+    a host step); the export of an ordering is dropped unused."""
+
+    HAND_OVER = "hand over"
+    LOOK = "look"
+    ORDER = "order"
+
+
+def asked_stream(door, device: tuple, export: Export) -> int | None:
+    """The DLPack stream code hawk asks the producer of an array in ``device`` for, in an export for ``export`` read by ``door``;
+    ``None``: no stream is stated (host memory, which the protocol asks none, or an object that states no DLPack device), and
+    for an ordering no export is made.
+
+    While no capture is near, a hand-over and an ordering order against the runtime's stream. While a capture blocks the
+    default stream in scope, or records the stream in scope, an export that orders against it would end the caller's capture,
+    so a hand-over asks for no ordering and an ordering asks nothing: the runtime then refuses the launch with its own sentence
+    or records it into the capture, which orders it. With another stream in scope beside a capture of the default stream a
+    hand-over asks for no ordering and an ordering is refused by name, since no export can order it without ending the
+    capture. A look never orders anything."""
+    if device is None or device == HOST:
+        return None
+    if export is Export.LOOK:
+        return NO_ORDERING
+    state = int(door.stream_blocked())
+    if state == STREAM_FREE:
+        return stream_of(door)
+    if state not in (STREAM_BLOCKED, STREAM_CAPTURED, STREAM_BESIDE_CAPTURE):
+        raise HawkError(
+            f"the runtime answered the stream state {state}, which this hawk does not know; install the hawk release "
+            "that matches the installed backend"
+        )
+    if export is Export.HAND_OVER:
+        return NO_ORDERING
+    if state == STREAM_BESIDE_CAPTURE:
+        raise HawkError(
+            "a launch over another library's device arrays is refused while a stream capture holds the default stream and "
+            "another stream is in scope: ordering it behind their pending work would end the capture; launch it with the "
+            "captured stream in scope (hawk.Stream), or end the capture first"
+        )
+    return None
+
+
+def wrap(door, array, device: tuple | None = None):
+    """The plane over ``array``, the caller's memory, made by ``door`` and ordered behind the producer's pending work as
+    :func:`asked_stream` states for a hand-over. ``device`` is where ``array`` lives when the caller knows it (a bind does:
+    :class:`Asked`), else the array is asked."""
     device = device_of(array) if device is None else device
-    stream = None if device == HOST else stream_of(door)
-    if stream is not None and door.stream_blocked():
-        # a capture holds the runtime's stream: asking the producer to order against it would end the capture, so no
-        # ordering is asked here (the DLPack code -1); every launch orders itself behind its producers (order_behind)
-        stream = -1
+    stream = asked_stream(door, device, Export.HAND_OVER)
     theirs = offered(array)
     return (
         door.plane_wrap(theirs)
@@ -312,10 +376,11 @@ def order_behind(door, producers: tuple) -> None:
     arrays it wraps: a DLPack export on the runtime's stream makes the stream wait for the producer's own, and the capsule is
     dropped unused. The producers live in the runtime's one place, so their device is made current once for all of them
     (:func:`card_current`) and each export finds it current. With no producers (every array hawk's own, or on the host)
-    nothing is asked; nor while a capture holds the runtime's stream, where the export would end the caller's capture and
-    the launch that follows is refused by the runtime with its own sentence."""
-    if producers and not door.stream_blocked():
-        stream = stream_of(door)
+    nothing is asked; near a capture :func:`asked_stream` states whether an ordering is asked or refused."""
+    if not producers:
+        return
+    stream = asked_stream(door, device_of(producers[0]), Export.ORDER)
+    if stream is not None:
         with card_current(producers[0]):
             for array in producers:
                 offered(array).__dlpack__(stream=stream)

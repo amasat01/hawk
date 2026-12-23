@@ -1,6 +1,6 @@
 # Bind a map you made yourself
 
-A kernel built under `Guard(active_set=True)` reads two planes that say which samples a launch visits: `active_map` (the sample ids) and `active_count` (a one-element `uint32`, how many map entries run). A runner makes and compacts them for you (see [Run a loop until every sample is done](howto_run_loop)). When you want a fixed set of samples stepped a fixed number of times, with no finish test, make the two planes yourself and bind them to the launch.
+A kernel built under `Guard(active_set=True)` reads two arrays that say which samples a launch visits: `active_map` (the sample ids) and `active_count` (a one-element `uint32`, how many map entries run). A runner makes and compacts them for you (see [Run a loop until every sample is done](howto_run_loop)). When you want a fixed set of samples stepped a fixed number of times, with no finish test, make the two arrays yourself and bind them to the launch.
 
 ```python
 import numpy as np
@@ -33,16 +33,16 @@ print(planes["x"])      # [ 0.  0. 15.  0. 25.  0. 35.  0.]
 
 Only samples 6, 2 and 4 stepped, five times each; the others kept their values.
 
-## What the planes mean
+## What the arrays mean
 
 - The map lists each sample at most once, in the order the launch runs them.
 - The count is read at every launch. Writing `count[0] = 1` and launching again runs only the first listed sample; a larger count runs more of the map, up to its length.
 - The map names the samples a launch visits; the finished mask still decides whether one steps. A listed sample whose `terminated` is set rests.
 - A map made from a mask and the same map written by hand give the same result.
 
-## Make the planes from a mask
+## Make the arrays from a mask
 
-`hawk.ActiveSet(mask).arrays(plan)` returns the two planes for a mask (set means finished), named and typed as the kernel reads them. `ActiveSet(positions=...)` states the map directly. Calling `planes` again writes the mask as it is then into the same arrays, so a bound plan sees the change.
+`hawk.ActiveSet(mask).arrays(plan)` returns the two arrays for a mask (set means finished), named and typed as the kernel reads them. `ActiveSet(positions=...)` states the map directly. Calling `arrays` again writes the mask as it is then into the same arrays, so a bound plan sees the change.
 
 ```python
 done = np.zeros(n, dtype=bool)

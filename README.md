@@ -19,8 +19,9 @@ hawk compiles it for the GPU or the CPU and derives its gradient (reverse mode) 
 <p align="center">
   <a href="https://amasat01.github.io/"><b>The RAPTOR family</b></a><br>
   <a href="https://amasat01.github.io/hawk/"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/amasat01/hawk/main/docs/_static/ecosystem/ecosystem_card_hawk_hawk_dark.svg"><img src="https://raw.githubusercontent.com/amasat01/hawk/main/docs/_static/ecosystem/ecosystem_card_hawk_hawk_light.svg" alt="hawk" width="430"></picture></a>
-  <a href="https://amasat01.github.io/eagle/"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/amasat01/hawk/main/docs/_static/ecosystem/ecosystem_card_eagle_hawk_dark.svg"><img src="https://raw.githubusercontent.com/amasat01/hawk/main/docs/_static/ecosystem/ecosystem_card_eagle_hawk_light.svg" alt="eagle" width="430"></picture></a><br>
-  <a href="https://amasat01.github.io/aether/"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/amasat01/hawk/main/docs/_static/ecosystem/ecosystem_card_aether_hawk_dark.svg"><img src="https://raw.githubusercontent.com/amasat01/hawk/main/docs/_static/ecosystem/ecosystem_card_aether_hawk_light.svg" alt="aether" width="430"></picture></a>
+  <a href="https://amasat01.github.io/aerie/"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/amasat01/hawk/main/docs/_static/ecosystem/ecosystem_card_aerie_hawk_dark.svg"><img src="https://raw.githubusercontent.com/amasat01/hawk/main/docs/_static/ecosystem/ecosystem_card_aerie_hawk_light.svg" alt="aerie" width="430"></picture></a><br>
+  <a href="https://amasat01.github.io/eagle/"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/amasat01/hawk/main/docs/_static/ecosystem/ecosystem_card_eagle_hawk_dark.svg"><img src="https://raw.githubusercontent.com/amasat01/hawk/main/docs/_static/ecosystem/ecosystem_card_eagle_hawk_light.svg" alt="eagle" width="430"></picture></a>
+  <a href="https://amasat01.github.io/aether/"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/amasat01/hawk/main/docs/_static/ecosystem/ecosystem_card_aether_hawk_dark.svg"><img src="https://raw.githubusercontent.com/amasat01/hawk/main/docs/_static/ecosystem/ecosystem_card_aether_hawk_light.svg" alt="aether" width="430"></picture></a><br>
   <a href="https://amasat01.github.io/raptor/"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/amasat01/hawk/main/docs/_static/ecosystem/ecosystem_card_raptor_hawk_dark.svg"><img src="https://raw.githubusercontent.com/amasat01/hawk/main/docs/_static/ecosystem/ecosystem_card_raptor_hawk_light.svg" alt="raptor" width="430"></picture></a>
 </p>
 
@@ -106,7 +107,7 @@ is the notebook's own: [`docs/content/tutorials/04_gradients_backward.ipynb`](ht
 ## Writing kernels
 
 A kernel is a plain Python function decorated `@hawk.kernel`, one sample at a
-time; its parameters are its declared planes (`Scalar`, `Vector[3]`, `Mutable`,
+time; its parameters are its declared arrays (`Scalar`, `Vector[3]`, `Mutable`,
 ...) and its body writes ordinary arithmetic:
 
 ```python
@@ -129,7 +130,7 @@ began, which is how a running statistic is written — a launch reads what
 an earlier launch left behind, and writes a new value on top of it. Your
 buffer remembers; the kernel reads what it remembered. The host owns that
 memory: it must initialise `r_max` before the first launch and preserve it
-between launches — hawk never zeroes or scratch-allocates a plane a kernel
+between launches — hawk never zeroes or scratch-allocates an array a kernel
 reads from. That memory is not differentiable: a launch-start read is a
 recurrence across launches, and hawk keeps no tape across them, so
 `hawk.diff.vjp`/`jvp` refuse a kernel that reads one — differentiate the
@@ -240,7 +241,7 @@ RK7(8) orbits in <!--c wall card=ensemble dev=h100 arm=eagle_simulate n=1000000-
 compaction targets (many samples stopping at different times); in other regimes the other tools hold their own. On a
 dense batch where every sample runs the same orbit, at N = 1,000,000 `hawk.simulate` takes
 <!--c wall card=ensemble dev=h100 n=1000000 dist=uniform arm=eagle_simulate-->40.8 ms<!--/c--> and NVIDIA Warp
-<!--c wall card=ensemble dev=h100 n=1000000 dist=uniform arm=warp_kernel-->55.1 ms<!--/c-->. The development card the tutorials teach on is the Quadro P2000; its numbers are on the performance page next to every other device. See
+<!--c wall card=ensemble dev=h100 n=1000000 dist=uniform arm=warp_kernel-->55.1 ms<!--/c-->. The development device the tutorials teach on is the Quadro P2000; its numbers are on the performance page next to every other device. See
 [eagle's performance page](https://amasat01.github.io/eagle/content/performance.html) for every number, every arm,
 including the ones where it doesn't win.
 

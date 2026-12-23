@@ -8,9 +8,9 @@ In order: `$HAWK_CXX` (if set it must resolve: a value that does not is an error
 
 ## Which compiler vectorises
 
-A build asks the backend for a host profile. On x86-64 the default is `native-vector-math` with a GCC compiler and `native` with any other; on arm64 it is `native-vector-math` with any compiler. `native-vector-math` vectorises the lane loop and the math calls in it; `native` compiles for the machine it runs on and keeps results bit-identical to the scalar math library.
+A build asks the backend for a host profile. On x86-64 the default is `native-vector-math` with a GCC compiler and `native` with any other; on arm64 it is `native-vector-math` with any compiler. `native-vector-math` vectorises the sample loop and the math calls in it; `native` compiles for the machine it runs on and keeps results bit-identical to the scalar math library.
 
-Not every GCC vectorises a lane loop that holds a masked branch. Measured: g++ 11.5 does not vectorise the masked lane loop and g++ 14.2 does; a kernel built with the older compiler is correct and runs the lanes one at a time. Use a recent g++ (14 or newer) for a host build whose speed matters, and point hawk at it with `HAWK_CXX`:
+Not every GCC vectorises a sample loop that holds a masked branch. Measured: g++ 11.5 does not vectorise the masked sample loop and g++ 14.2 does; a kernel built with the older compiler is correct and runs the samples one at a time. Use a recent g++ (14 or newer) for a host build whose speed matters, and point hawk at it with `HAWK_CXX`:
 
 ```
 export HAWK_CXX=/usr/bin/g++-14

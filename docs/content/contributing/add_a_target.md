@@ -12,7 +12,6 @@ A backend is a folder `aerie_<name>/` holding the library `libaerie_<name>` and 
 | Member | States |
 |---|---|
 | `name`, `version` | the library's name and version |
-| `door` | the version of the door the library speaks |
 | `targets` | one row per target the library serves |
 
 A row of `targets` states `request` (the id users write: `host`, `cuda`), `target` (the library's own name for it, the
@@ -26,19 +25,19 @@ its folder and the entry point, and no importable module.
 
 A folder is refused, by name and with the reason, when:
 
-- its manifest is missing or unreadable, or lacks `name`, `version`, `door` or `targets`;
+- its manifest is missing or unreadable, or lacks `name`, `version` or `targets`;
 - its manifest has any other key (a misspelt key is refused, never ignored), including `wings`: a backend keeps its wings
   inside its library;
 - a target row lacks one of its members, or its `request` is not a target id. An id is spelled one way: lowercased, with whitespace, dashes and underscores removed (`Cu-Da` is `cuda`), and what is left must be a letter followed by letters and digits. The same spelling applies to every target name you pass to hawk.
 
 A refused folder does not stop the others: the rest load. A library that is found but cannot be opened (its file is
-missing, or it speaks another door) is refused by name when a call first needs it. Two libraries that serve one target (ids compared by their one spelling) stop the search with an error that names both, since a target has one library. `hawk.backends.refused()` returns `{folder: reason}` for every folder that could not
+missing, or it speaks another runtime) is refused by name when a call first needs it. Two libraries that serve one target (ids compared by their one spelling) stop the search with an error that names both, since a target has one library. `hawk.backends.refused()` returns `{folder: reason}` for every folder that could not
 be used, and a build that asks for a target only such a folder would serve says which folder and why. Call
 `hawk.backends.forget()` after you change the environment or install a distribution, and the next call searches again.
 
 ## What the library answers
 
-hawk calls the library's door and nothing else: the machine, the lowering of a kernel's request, one unit's build, the
+hawk calls the library's runtime and nothing else: the machine, the lowering of a kernel's request, one unit's build, the
 link and the state of the store. The facts a number comes from (a fold threshold, a maximum dimension, a warp size), the
 flags and the compilers all live inside the library; a missing one is refused by the library with its own code, and
 hawk relays the refusal. The options a target takes (`options={"<target id>.<key>": value}` on a build) are declared by

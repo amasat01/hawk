@@ -261,7 +261,7 @@ Your first hand-made graph
 
 ``add`` takes a node; a plan launch is added with ``add(bound_plan)``
 (a :class:`~hawk.runtime.BoundPlan` from ``plan.bind(...)``). ``build()``
-looks at where the planes live (host memory means the CPU, a CUDA array means the GPU),
+looks at where the arrays live (host memory means the CPU, a CUDA array means the GPU),
 derives the edges, refuses anything unsafe and lowers the graph.
 ``launch()`` runs it, ``launch(n)`` runs it ``n`` times. Every method returns
 the graph, so a build reads as one chain.
@@ -272,24 +272,24 @@ Nodes
 Plan launches
 ^^^^^^^^^^^^^
 
-``Graph.add(bound, name=...)`` appends one :class:`~hawk.plan.BoundPlan`.
-Its planes are the arrays you bound it over, and each plane's role in the
-kernel (read, write, or both) tells hawk how the node touches it. A plane
+``Graph.add(bound, name=...)`` appends one :class:`~hawk.runtime.BoundPlan`.
+Its arrays are the arrays you bound it over, and each array's role in the
+kernel (read, write, or both) tells hawk how the node touches it. An array
 that would have to be *copied* before the launch (a non-contiguous or
 sample-major array) is refused: a graph needs to see the very array you
 hold, so pass a contiguous one.
 
 To start a new epoch or replay with an empty sink, call
 ``bound.clear("acc")`` rather than zeroing ``acc`` yourself: it also zeroes
-the compensation plane hawk keeps for a keyed sum, which you cannot reach.
+the compensation array hawk keeps for a keyed sum, which you cannot reach.
 Call it between launches or replays, not inside a captured graph.
 
 ``Graph.add(bound, grad=False)`` marks the launch as not differentiated, for
 a node such as a controller that writes a step size. A recorded run and
 :func:`hawk.reverse` skip it: it needs no vjp, nothing it reads is
 saved, and no gradient goes back through its outputs. A differentiated node
-may read what it writes only through a one-cell parameter plane; any other
-plane is refused by name when the graph is built with ``record=True``.
+may read what it writes only through a one-cell parameter array; any other
+array is refused by name when the graph is built with ``record=True``.
 
 A loop body holds as many steps as you write in it, an ``if`` among them: a
 loop can hold a step, a guarded check and a controller. A loop inside a loop is
@@ -344,9 +344,9 @@ Reductions
 ^^^^^^^^^^
 
 ``hawk.reduce(x, "sum")`` is a node that adds up (or takes the ``"max"`` or
-``"min"`` of, or the ``"all"`` or ``"any"`` of) the samples of a plane: a plane
+``"min"`` of, or the ``"all"`` or ``"any"`` of) the samples of an array: an array
 of shape ``(columns, n)`` gives one value per column. Inside a builder it is
-recorded and returns the result plane, which ``out=`` replaces by your own. It
+recorded and returns the result array, which ``out=`` replaces by your own. It
 reads ``x`` and writes the result, so a node that produced ``x`` is ordered
 before it and a node that reads the result after it, with nothing for you to
 declare. A floating-point ``"sum"`` always adds in the same fixed order, so
@@ -392,42 +392,42 @@ finished sample (pass ``terminated=`` and read it).
 ``HostStep.reverse`` in place of the node; your model's own parameter gradients
 are yours to accumulate.
 
-**Weights.** Bind a ``Table`` plane to ``hawk.import_buffer(param)``: one
+**Weights.** Bind a ``Table`` array to ``hawk.import_buffer(param)``: one
 zero-copy buffer, so the optimizer's in-place step is the refresh. Update
 weights after ``launch()`` returns (or ``synchronize()`` first), never between
 launches that are still running. A launch after ``param.data = ...`` is
 refused by name: bind the tensor the optimizer updates.
 
 
-Run some of the lanes
-^^^^^^^^^^^^^^^^^^^^^
+Run some of the samples
+^^^^^^^^^^^^^^^^^^^^^^^
 
-A hawk kernel declared with ``lanes=IndexSet()`` runs only the lanes in a map you bind, as the planes
+A hawk kernel declared with ``samples=IndexSet()`` runs only the samples in a map you bind, as the arrays
 ``active_map`` and ``active_count``. Build them on the host with ``hawk.ActiveSet(positions=ids).arrays(plan)``
-(or ``hawk.ActiveSet(mask=mask).arrays(plan)`` for a mask) and pass them to ``plan.run`` or ``bind``:
+(or ``hawk.ActiveSet(mask=mask).arrays(plan)`` for a mask) and pass them to ``plan(...)`` or ``bind``:
 
 .. code-block:: python
 
-   planes = hawk.ActiveSet(positions=close_pairs).arrays(plan)   # the lane ids
+   planes = hawk.ActiveSet(positions=close_pairs).arrays(plan)   # the sample ids
    plan(pos=pos, d=d, **planes)
 
-``plan.run`` and ``bind`` check the map when they bind it (every id inside ``[0, extent)``, none twice) and name the
+``plan(...)`` and ``bind`` check the map when they bind it (every id inside ``[0, extent)``, none twice) and name the
 first bad position. A captured graph replays *without* that check. If you rewrite a bound map or its count in
 place between replays, the contents are yours until you bind them again.
 
 For a batch whose size changes from launch to launch, build the kernel with ``IndexSet(prefix=True)`` and bind with a
-capacity. ``bind(..., capacity=n_max)`` makes the count plane, and ``set_count(m)`` runs the first ``m`` lanes of the
+capacity. ``bind(..., capacity=n_max)`` makes the count array, and ``set_count(m)`` runs the first ``m`` samples of the
 same bind and the same captured graph:
 
 .. code-block:: python
 
-   bound = plan.bind(x=x, y=y, capacity=8192)   # planes hold 8192 lanes
-   bound.set_count(1000); bound.launch()        # 1000 lanes
+   bound = plan.bind(x=x, y=y, capacity=8192)   # arrays hold 8192 samples
+   bound.set_count(1000); bound.launch()        # 1000 samples
    bound.set_count(8192); bound.launch()        # all of them
 
-Inside a builder block, pass the count plane by name like any other plane, ``kernel(x=x, y=y, active_count=count)``
+Inside a builder block, pass the count array by name like any other array, ``kernel(x=x, y=y, active_count=count)``
 (a one-cell ``uint32`` array; ``active_map`` the same way for ``IndexSet()``): the graph reads the count at each
-launch. A count above the capacity is refused by name; bind again with a larger capacity. Writing the count plane yourself,
+launch. A count above the capacity is refused by name; bind again with a larger capacity. Writing the count array yourself,
 without ``set_count``, is your contract: nothing then checks the count.
 
 Large matrices and keyed sums
@@ -436,7 +436,7 @@ Large matrices and keyed sums
 hawk splits a kernel into stages when a launch cannot do the job in one: a solve of a matrix past 32 by 32 (a team
 of threads per matrix), a least-squares fit, a keyed block sum such as ``J^T J``, or an ordered ``hawk.scatter``.
 hawk launches the stages in order inside the plan's graph, so they are captured and replayed like any other
-node, and the answer is the same bits on every replay. ``Plan.run`` works on these kernels; a keyed output comes
+node, and the answer is the same bits on every replay. ``plan(...)`` works on these kernels; a keyed output comes
 back as ``(*payload, keys)``.
 
 The stages need scratch (the matrices, a key log). hawk sizes it at bind and keeps it with the bound plan. A bind
@@ -469,7 +469,7 @@ float array whose last axis has extent 2, ``(re, im)``; hawk has no complex dtyp
    g = spectrum(x)
    g.launch()                                     # g.X holds the result
 
-On the GPU pass cupy arrays the same way (``x = cupy.zeros((64, 1024, 2))``). Any array ``plan.run`` takes works, and ``out=``
+On the GPU pass cupy arrays the same way (``x = cupy.zeros((64, 1024, 2))``). Any array ``plan(...)`` takes works, and ``out=``
 passes the caller's own buffer: a read-only one is refused.
 
 The transform runs on the stream the graph is built on, allocates nothing when it runs, and is legal inside a
@@ -485,7 +485,7 @@ When a launch fails
 
 hawk reads the launch status after every device launch (eager, graph instantiate and graph replay) and raises an
 error naming the kernel. A bind whose per-thread local memory cannot fit the device is refused by name, before any
-launch; hawk records the figure in the sidecar (``launch.local_bytes``).
+launch; hawk records the figure in the description (``launch.local_bytes``).
 
 How the edges are found
 -----------------------
@@ -525,13 +525,13 @@ What is refused
 Each of these is a message that names what to change:
 
 - **Siblings that race.** Two branches of one group where one writes what the
-  other touches. The message names both nodes and both planes, so you can give
-  each branch its own plane or put them in one branch.
-- **Copy-bound planes** (see above), at ``add``.
+  other touches. The message names both nodes and both arrays, so you can give
+  each branch its own array or put them in one branch.
+- **Copy-bound arrays** (see above), at ``add``.
 - **Derivative kernels.** A ``vjp``/``jvp`` kernel enters a graph only through
   ``hawk.diff``, never directly.
-- **A node whose planes are on both the host and the device,** or a
-  ``backend=`` that disagrees with where the planes live. A graph may hold
+- **A node whose arrays are on both the host and the device,** or a
+  ``backend=`` that disagrees with where the arrays live. A graph may hold
   host nodes and GPU nodes side by side; a transfer is a node of its own,
   ``hawk.copy`` (see :doc:`/content/graphs/graph_across_devices`).
 - **An empty graph, a second build, adding to a built graph.**
@@ -540,7 +540,7 @@ Each of these is a message that names what to change:
 Build, launch, and what you get
 -------------------------------
 
-``build(backend=None)`` infers the backend from the planes (``backend="cpu"``
+``build(backend=None)`` infers the backend from the arrays (``backend="cpu"``
 or ``"gpu"`` states it). On the GPU it captures once (the ``captures`` counter
 moves by one, so does ``graph_builds``); ``launch(n)`` then replays.
 ``enqueue(n)`` replays without waiting and ``synchronize()`` waits, exactly as on
@@ -591,16 +591,16 @@ handed a half-built state. Looking at a graph (below) takes no guard and never g
 Choosing fused or split kernels: ``dispatch=``
 ----------------------------------------------
 
-A hawk kernel can declare a dispatch group with ``policy="auto"``: a
+A hawk kernel can declare a dispatch group with ``strategy="auto"``: a
 ``switch`` over a per-sample selector. ``dispatch=`` on :meth:`hawk.Graph.build`
 and :func:`hawk.simulate` says how those groups run. ``None`` (the default)
 keeps every group the author declared and decides the ``"auto"`` ones by
 measurement: the model starts fused, counts how many samples take each branch
 and, every 16 steps, splits the group into one kernel per branch when that is
 predicted to be at least 15 % faster (and fuses it again when the gain falls
-under 5 %). A policy name (``"switch"``, ``"segmented"``, ``"predicated"``) or
-a ``{group: policy}`` dict forces the ``"auto"`` groups; a group the author
-gave a policy is never overridden. A built graph is one fixed structure, so
+under 5 %). A strategy name (``"switch"``, ``"segmented"``, ``"predicated"``) or
+a ``{group: strategy}`` dict forces the ``"auto"`` groups; a group the author
+gave a strategy is never overridden. A built graph is one fixed structure, so
 ``Graph.build`` takes ``"switch"`` and ``"predicated"`` only; the split is
 decided as a run goes, in :func:`hawk.simulate`. What was chosen is in
 ``graph.dispatch`` and ``result.report.dispatch``.
@@ -634,7 +634,7 @@ Print it:
                              │ └─────────────┘ │
                              └─────────────────┘
 
-Each node is a box on its stage, the plane names sit under the node that
+Each node is a box on its stage, the array names sit under the node that
 writes them, a conditional is a frame carrying its label (``skip if guard``,
 ``repeat ≤ N``), a host-step node's name is wrapped in ``<>``, and after ``build()``
 each stage shows how it runs. The header line says what the graph is so far
@@ -654,7 +654,7 @@ Draw it, with matplotlib (installed separately: ``pip install matplotlib``):
    :align: center
 
    ``g.plot()`` on the graph above. Dashed boxes are host-step nodes, the dashed
-   frame is the conditional, the labels on the arrows are the planes.
+   frame is the conditional, the labels on the arrows are the arrays.
 
 ``plot(ax=None, edge_labels=True, show_schedule=True)`` draws into your own
 axes if you pass one. The figure it makes is a plain ``matplotlib.figure.Figure``

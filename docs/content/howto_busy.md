@@ -42,7 +42,7 @@ for t in threads:
 print(len(seen), all(np.array_equal(s, want) for s in seen))   # 160 True
 ```
 
-Eight threads launched 160 times and every launch left the closed-form values. Two threads may also call one plan over their own arrays (`plan(x=..., y=...)`); each waits its turn and each result is right. Planes the threads share are theirs to order: the wait serialises the launches, not what you read between them.
+Eight threads launched 160 times and every launch left the closed-form values. Two threads may also call one plan over their own arrays (`plan(x=..., y=...)`); each waits its turn and each result is right. Arrays the threads share are theirs to order: the wait serialises the launches, not what you read between them.
 
 ## A launch over device memory is queued
 
@@ -67,7 +67,7 @@ The plain `bound.launch()` still runs. The values of a device launch with a bloc
 
 ## `device_capacity()`
 
-`bound.device_capacity()` returns `(resident, wave)` for a device plan: the samples the card keeps resident at the plan's register count, and the samples one run launches at once. A host plan is refused by name; it is sized by the samples it was bound over, its partitions and the tiles one launch runs (`bound.n`, `bound.partitions`, `bound.tile_count()`):
+`bound.device_capacity()` returns `(resident, wave)` for a device plan: the samples the device keeps resident at the plan's register count, and the samples one run launches at once. A host plan is refused by name; it is sized by the samples it was bound over, its partitions and the tiles one launch runs (`bound.n`, `bound.partitions`, `bound.tile_count()`):
 
 ```python
 try:

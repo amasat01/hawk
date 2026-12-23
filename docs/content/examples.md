@@ -30,7 +30,7 @@ examples/two_body_hybrid
 
 ## Linear algebra
 
-Solve, factor and decompose a small matrix in every lane.
+Solve, factor and decompose a small matrix in every sample.
 
 ```{toctree}
 :maxdepth: 1
@@ -38,9 +38,9 @@ Solve, factor and decompose a small matrix in every lane.
 howto_linear_algebra
 ```
 
-## Sparse lanes
+## Sparse samples
 
-Run a list of lanes you built, and loops whose length is known at run time.
+Run a list of samples you built, and loops whose length is known at run time.
 
 ```{toctree}
 :maxdepth: 1
@@ -85,7 +85,7 @@ howto_busy
 
 ## Wide values
 
-Vectors with hundreds of components, and wide input and output planes.
+Vectors with hundreds of components, and wide input and output arrays.
 
 ```{toctree}
 :maxdepth: 1

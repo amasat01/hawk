@@ -2,7 +2,7 @@
 
 A new problem should usually need a new composition of the vocabulary, not new machinery in hawk.
 
-You write one sample's step in the names the vocabulary gives you: planes, `Matrix` and `Vector` values, loops, `dispatch`,
+You write one sample's step in the names the vocabulary gives you: arrays, `Matrix` and `Vector` values, loops, `dispatch`,
 reductions, `m.solve`. hawk traces it, differentiates it and writes code for the host, CUDA and C from the same source.
 None of that knows what your problem is about.
 
@@ -36,7 +36,7 @@ def push(v: hawk.Vector[3], rho: hawk.Scalar, out: hawk.Mutable[hawk.Vector[3]])
 
 A function body may read only its parameters; it may call another function, but not itself. A wrong number or type of arguments is refused by the function's name. A compiler that keeps the call may fuse multiply-adds differently from the inlined text, so under the default host profile the two agree to rounding, and under the `native` profile (no fusing) they agree bit for bit. The device text does not write functions yet and refuses a kernel that calls one.
 
-A function can instead be your own text per target: `hawk.native(name, reads={...}, returns=T, text={target: body})` declares it, and a call in a kernel body records one call, like a `@hawk.function`. The text is the BODY of the function and sees only its parameters, so it cannot name a plane or a lane index of the kernel; a name it uses that is not a parameter fails the compile, and the failure names the function. A target the function has no text for is refused by the function's and the target's names. A native function can be called from a `@hawk.function` and the other way round. The device text does not write it yet.
+A function can instead be your own text per target: `hawk.native(name, reads={...}, returns=T, text={target: body})` declares it, and a call in a kernel body records one call, like a `@hawk.function`. The text is the BODY of the function and sees only its parameters, so it cannot name an array or a sample index of the kernel; a name it uses that is not a parameter fails the compile, and the failure names the function. A target the function has no text for is refused by the function's and the target's names. A native function can be called from a `@hawk.function` and the other way round. The device text does not write it yet.
 
 ```python
 fma_sq = hawk.native("fma_sq", reads={"x": hawk.Scalar, "y": hawk.Scalar}, returns=hawk.Scalar,
@@ -73,18 +73,18 @@ A sum that skips some terms (a masked sum) writes each term as `m.dispatch(live,
 
 ## Kernels in sequence: `hawk.chain`
 
-Several kernels that run one after another on the same lanes can be one kernel:
+Several kernels that run one after another on the same samples can be one kernel:
 
 ```python
 step = hawk.chain(predict, correct, finish, name="step")
 ```
 
 A member reads a value an earlier member wrote by using the same name; any other input is the chain's. A name no later
-member reads is an output. The values passed between members are not planes of yours: they stay in the kernel.
+member reads is an output. The values passed between members are not arrays of yours: they stay in the kernel.
 
-Fusing saves the launches and the plane traffic between members. Fusing everything is not always faster, so the build
+Fusing saves the launches and the array traffic between members. Fusing everything is not always faster, so the build
 decides from a per-device row (`fusion.json`): it cuts where a body would spill registers. A cut is an ordinary launch
-with the crossing values in planes the runtime makes; you see no difference in the answer. Members must agree on
+with the crossing values in arrays the runtime makes; you see no difference in the answer. Members must agree on
 kind, launch grid, compaction group and jump width. A member that reads another lane's element of a chained value is
 refused, with the name of the member and the value.
 

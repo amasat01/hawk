@@ -1,6 +1,6 @@
 # Glossary
 
-hawk's own terms. For words shared across the family (manifest, sample,
+hawk's own terms. For words shared across the family (manifest,
 DLPack, certification row, ...) see the
 [family glossary](https://amasat01.github.io/raptor/content/glossary.html).
 
@@ -10,23 +10,29 @@ vocabulary
   reads them by name. See {doc}`hawk in your domain <vocabulary>`.
 
 shared parameter
-  A `Param` of any type: one value that every lane reads, passed as an array of its own shape. See {doc}`broadcasting`.
+  A `Param` of any type: one value that every sample reads, passed as an array of its own shape. See {doc}`broadcasting`.
+
+sample
+  One row of the batch. A kernel body is written for one sample, and hawk runs it over all N samples at once, the way a
+  NumPy array of shape `(N, ...)` holds N rows, `jax.vmap` maps over one batch axis, or a PyTorch batch holds N items.
+  The samples are independent of each other unless the kernel says how they meet, with `hawk.sum`, `hawk.scatter` or a
+  `hawk.group`. This is the one place the word is defined; other pages link here.
 
 lane
-  One work item: one sample, seen through the shape the kernel declares for
-  that axis. A kernel body is one lane's code. See [Across lanes](across_lanes).
+  One sample as execution sees it: the word is used where the run is sized (`hawk.group(lanes=N)`), or where the shape a kernel
+  declares for the sample axis is meant. See {term}`sample` and [Across lanes](across_lanes).
 
-lane space
+sample space
   The shape a kernel gives its flat sample axis, as an ordered list of axes.
-  Memory stays flat; the shape only says how the lanes are grouped.
+  Memory stays flat; the shape only says how the samples are grouped.
 
 Grid
-  The parameter type that declares the lane space:
-  `lane: Grid["channel", "sample":8192]`. A bare label has its extent given
+  The parameter type that declares the sample space:
+  `sample: Grid["channel", "sample":8192]`. A bare label has its extent given
   at run time (first axis only); `"sample":8192` fixes it.
 
 fastest axis
-  The last axis a lane space declares. Consecutive lanes along it are
+  The last axis a sample space declares. Consecutive samples along it are
   consecutive threads or SIMD lanes.
 
 group
@@ -34,19 +40,19 @@ group
   (`@hawk.kernel(group=32)`, default 1).
 
 cell
-  One value for the whole run, made by storing a reduction over lanes
+  One value for the whole run, made by storing a reduction over samples
   (`total = hawk.sum(x)`) to a `Mutable` output. A vector or
   matrix cell comes back as one array per entry (`total_0`, `total_1`, ...).
   A kind may state an output per sample (`Output.named("total", broadcast=("total",))`); the sum is then repeated in
-  every lane of that plane instead of stored as a cell.
-  `low, at = hawk.min(x, with_index=True)` (also `hawk.max`) stores the minimum and the lane that won it: the lowest lane
-  among equals, a NaN never wins, and `at` is the lane count when no lane did. `at` is a real holding a whole number, exact up
-  to 2**24 lanes in float32 and 2**53 in float64. A minimum or maximum over lanes has a derivative: `jvp` gives the tangent
-  of the winning lane and `vjp` gives the adjoint to that lane alone.
+  every sample of that array instead of stored as a cell.
+  `low, at = hawk.min(x, with_index=True)` (also `hawk.max`) stores the minimum and the sample that won it: the lowest sample
+  among equals, a NaN never wins, and `at` is the sample count when no sample did. `at` is a real holding a whole number, exact up
+  to 2**24 samples in float32 and 2**53 in float64. A minimum or maximum over samples has a derivative: `jvp` gives the tangent
+  of the winning sample and `vjp` gives the adjoint to that sample alone.
 
 Sorted
-  `Sorted[Index]`: an index plane whose values never decrease along the
-  lanes. A promise that lets hawk add each run of equal keys once.
+  `Sorted[Index]`: an index array whose values never decrease along the
+  samples. A promise that lets hawk add each run of equal keys once.
 
 target
   What a backend library serves: one thing `hawk.build(targets=...)` builds
@@ -64,16 +70,16 @@ jump width
   See [Gradients through branches and stops](tutorials/07_gradients_through_branches_and_stops).
 
 extent
-  How many values a plane holds: one per sample, one per key (a by-key
+  How many values an array holds: one per sample, one per key (a by-key
   store), or one for the whole run (a cell).
 
 contract
-  How a sum over lanes is added up: `contract="auto"` (default),
+  How a sum over samples is added up: `contract="auto"` (default),
   `"compensated"` (tightest) or `"ordered"` (the same bits on every run).
   `hawk.reduce` takes `"compensated"` or `"fixed"`. Every sum is within k ULP of the
   exactly rounded sum.
 
-plane
+array
   The role one argument plays for every sample: a per-sample input
   (`Scalar`), a shared constant (`Param`) or an output (`Mutable[...]`).
 
@@ -104,10 +110,10 @@ vjp
   Reverse-mode derivative: how a change of the output maps back to the inputs.
 
 step vjp
-  The vjp of one step of a kernel that updates its planes in place
-  (`hawk.diff.step_vjp`). It reads each plane's value before the step, takes
-  `bar_<plane>_next` (the gradient with respect to the value after the step)
-  and returns `bar_<plane>` (the gradient with respect to the value before it).
+  The vjp of one step of a kernel that updates its arrays in place
+  (`hawk.diff.step_vjp`). It reads each array's value before the step, takes
+  `bar_<array>_next` (the gradient with respect to the value after the step)
+  and returns `bar_<array>` (the gradient with respect to the value before it).
 
 derived
   A kernel that hawk builds from another one, such as its `jvp`, `vjp` or
@@ -121,17 +127,17 @@ device image
   The compiled GPU code (`DeviceImage`, PTX or SASS) hawk produces for a
   kernel; hawk launches it.
 
-integer plane
-  A per-sample plane of 32-bit integers, declared `Int32` (`np.int32`) or
+integer array
+  A per-sample array of 32-bit integers, declared `Int32` (`np.int32`) or
   `UInt32` (`np.uint32`); `Param[Int32]` declares an integer parameter.
   `+ - *` wrap modulo 2^32, `//` and `%` follow Python's sign rules (a
   zero divisor gives 0), `& | ^ ~ << >>` act on the bits (a shift count
   outside `[0, 32)` gives 0, or -1 for a negative value shifted right), as
   NumPy does. An integer never mixes with a float without a cast:
-  `hawk.math.real(n)` gives the float, `hawk.math.int32(x)` /
+  `hawk.math.floating(n)` gives the float, `hawk.math.int32(x)` /
   `hawk.math.uint32(x)` the integer (truncating toward zero, saturating at
-  the type's range, NaN to 0). An integer plane is never differentiated.
-  `Index` is the separate index type for addresses and selectors: an `Index` plane is bound as an `int32`
-  column (an `int64` array whose values fit is converted; one that does not is refused) and the body computes with it in 64 bits; `Index[int64]` is the plane bound as `int64`, for an extent
+  the type's range, NaN to 0). An integer array is never differentiated.
+  `Index` is the separate index type for addresses and selectors: an `Index` array is bound as an `int32`
+  column (an `int64` array whose values fit is converted; one that does not is refused) and the body computes with it in 64 bits; `Index[int64]` is the array bound as `int64`, for an extent
   past `2**31 - 1`.
 ```

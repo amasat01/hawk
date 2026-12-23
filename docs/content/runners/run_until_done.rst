@@ -14,7 +14,7 @@ until every sample is done:
 
 The first argument is a plan, a kernel, a bound :func:`hawk.host_step` or a
 built :class:`hawk.Graph` (or an iterable of them, run as one step in the
-order written). The call binds the planes once: the caller passes every plane
+order written). The call binds the arrays once: the caller passes every array
 but the finished counter, which the runner owns, and, optionally, the
 ``terminated`` mask (an omitted mask starts all-false, an omitted output is
 made, zeroed). It builds a loop guarded by the count of finished samples and,
@@ -22,7 +22,7 @@ for a kernel built with ``Guard(active_set=True)``, the compaction cadence of
 the :class:`hawk.ActiveSet` given as ``active=`` (``every=`` steps,
 ``reorder=theta`` for the physical reorder). Whether it compacts is read off
 the kernel, never a flag. On a device the loop is captured once on the first
-run and replayed after; a reordering run ends with the planes back in the
+run and replayed after; a reordering run ends with the arrays back in the
 order they were bound.
 
 :func:`hawk.until_done` returns a :class:`hawk.runner.Runner`:

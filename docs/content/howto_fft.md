@@ -19,7 +19,7 @@ y = hawk.fft.c2c(x, axes=(1,))     # same as np.fft.fft(x[..., 0] + 1j * x[..., 
 back = hawk.fft.c2c(y, axes=(1,), inverse=True)           # equals x
 ```
 
-The leading axis is the batch: every row is its own transform. `out=` passes your plane instead of a new one. Pass an array in device memory (`hawk.asarray(x, device="cuda:0")`, or a CuPy, torch or DLPack array) to run on the GPU; `x` and `out` must be on the same device.
+The leading axis is the batch: every row is its own transform. `out=` passes your array instead of a new one. Pass an array in device memory (`hawk.asarray(x, device="cuda:0")`, or a CuPy, torch or DLPack array) to run on the GPU; `x` and `out` must be on the same device.
 
 ## Real signals
 

@@ -12,7 +12,7 @@ Written for the GPU, this class tends to lose efficiency in four places:
   to decide whether to continue;
 - **finished samples**, when samples that have stopped keep occupying the
   batch and keep being computed;
-- **idle lanes**, when a launch is too small to fill the device.
+- **idle samples**, when a launch is too small to fill the device.
 
 The benchmark is built to exercise all four. It integrates a batch of damped
 harmonic oscillators, each with its own frequency, damping ratio and initial
@@ -67,9 +67,9 @@ N. One graph launch runs the whole integration; the host does not read
 anything until it is done.
 
 ```python
-st.runner = hawk.until_done(hawk.deploy(rkf78_attempt, scalar_type=SCALAR), max_steps=MAX_ATTEMPTS,
+st.runner = hawk.until_done(hawk.deploy(rkf78_attempt, precision=SCALAR), max_steps=MAX_ATTEMPTS,
                              t_final=T_FINAL, terminated=st.terminated,
-                             **st.planes, **options)
+                             **st.arrays, **options)
 ```
 
 The plain `@hawk.kernel` decorator builds the automatic kernel. By default
@@ -92,7 +92,7 @@ other hawk + hawk arms vary one thing at a time:
   recomputes the map on the device, inside the same graph, so the launch
   covers only the samples still running;
 - **compaction + reorder**: the same loop, plus an occasional physical
-  reorder of every per-sample plane once the live samples spread thin over
+  reorder of every per-sample array once the live samples spread thin over
   their warps (`hawk.ActiveSet(mask, reorder=theta)`), restored to sample
   order at the end;
 - **K fused steps per launch**: `@hawk.kernel(steps=16)`, with and without
@@ -105,7 +105,7 @@ other hawk + hawk arms vary one thing at a time:
   the card records which one each run actually took;
 - **hawk + hawk persistent**: the plain automatic kernel forced through
   hawk's persist entry -- one launch, no graph, no map, no policy kernel, a
-  grid sized from the SM count in which each lane takes the next unfinished
+  grid sized from the SM count in which each sample takes the next unfinished
   sample off a counter whenever its own finishes;
 - **hawk.simulate**: the same automatic kernel run by {func}`hawk.simulate`
   (its bound form, `hawk.until_done`, so the repetitions reuse one build),
@@ -116,8 +116,8 @@ other hawk + hawk arms vary one thing at a time:
   away.
 
 ```python
-    st.runner = hawk.until_done(hawk.deploy(rkf78_attempt, scalar_type=SCALAR), t_final=T_FINAL,
-                                max_steps=MAX_ATTEMPTS, **st.planes)
+    st.runner = hawk.until_done(hawk.deploy(rkf78_attempt, precision=SCALAR), t_final=T_FINAL,
+                                max_steps=MAX_ATTEMPTS, **st.arrays)
 ```
 
 **CuPy and PyTorch, masked.** The same arithmetic as array expressions over
@@ -132,7 +132,7 @@ samples are still computed and then discarded.
 `vmap`, into one executable; Warp runs an explicit per-thread kernel, one
 thread per sample, each stopping at its own step.
 
-**CPU OpenMP.** The same hawk kernel: its planes on the host select the host
+**CPU OpenMP.** The same hawk kernel: its arrays on the host select the host
 side of the same `hawk.deploy`, run by hawk + hawk's OpenMP host team on at most
 8 threads. It needs no device and no transfers, and it is the correctness
 reference the other arms are checked against.

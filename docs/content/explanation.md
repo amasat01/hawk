@@ -4,7 +4,7 @@ How hawk works and why. Read these when you want the model behind the pages that
 
 ## How kernels run
 
-What a kernel becomes, how it is compiled and cached, and how its samples spread over lanes.
+What a kernel becomes, how it is compiled and cached, and how its samples spread over the hardware.
 
 ```{toctree}
 :maxdepth: 1

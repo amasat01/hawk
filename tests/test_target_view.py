@@ -160,6 +160,27 @@ def test_a_description_whose_loading_backend_serves_none_of_its_targets_is_refus
         hawk.load(bundle.directory, "standard", sidecar=elsewhere)
 
 
+def test_a_dict_of_the_old_sidecar_line_passed_as_sidecar_is_refused_by_name(tmp_path):
+    """A dict that states ``schema_version`` and has no ``loads`` member is a sidecar of the earlier line; the refusal names
+    the argument, what the dict is and the way out."""
+    bundle = hawk.build([standard], tmp_path, targets=("host",))
+    old = {"schema_version": 3, "format": "host", "pattern": "pure"}
+    with pytest.raises(
+        hawk.HawkError,
+        match=r"sidecar=.*a sidecar of the 0\.7 line: it states schema_version 3.*build the unit again with this release",
+    ):
+        hawk.load(bundle.directory, "standard", sidecar=old)
+
+
+def test_a_dict_missing_a_member_of_a_unit_description_is_refused_naming_it(tmp_path):
+    """A dict with neither ``schema_version`` nor ``loads`` is refused for the member ``loads`` it lacks, not by a KeyError."""
+    bundle = hawk.build([standard], tmp_path, targets=("host",))
+    published = next(a.description for a in bundle.artifacts if a.name == "standard")
+    incomplete = {k: v for k, v in published.items() if k != "loads"}
+    with pytest.raises(hawk.HawkError, match=r"sidecar=.*no member 'loads'"):
+        hawk.load(bundle.directory, "standard", sidecar=incomplete)
+
+
 def test_the_target_of_a_backend_is_none_in_a_build_with_no_target_of_that_backend():
     from hawk import _place, backends
 

@@ -52,7 +52,7 @@ nbclear:
 	  | xargs -0 -r jupyter nbconvert --clear-output --inplace
 
 clean:
-	rm -rf $(BUILDDIR) content/generated content/api/generated
+	rm -rf $(BUILDDIR) content/generated content/reference/generated
 
 # Watch for changes and auto-recompile (requires watchdog: pip install watchdog)
 livehtml: Makefile

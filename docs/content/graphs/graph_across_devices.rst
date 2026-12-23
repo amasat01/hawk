@@ -11,15 +11,15 @@ a result copied home while the GPU carries on. This page shows how to put
 that in the same :class:`hawk.Graph` as your GPU kernels, so the whole step
 is one object that is captured once and replayed.
 
-Two words first. A *plane* is any array you pass to a node: a NumPy array, a
+Two words first. A *array* is any array you pass to a node: a NumPy array, a
 CuPy array, a torch tensor. An *opaque* node is a node made of your own
 Python function, ``hawk.host_step(fn, reads=..., writes=...)``, where you name the
-planes it reads and writes so hawk can order it.
+arrays it reads and writes so hawk can order it.
 
 The one rule
 ------------
 
-**A node runs where its planes live.** Device arrays make a GPU node. Host
+**A node runs where its arrays live.** Device arrays make a GPU node. Host
 arrays make a host node. One node may not mix the two, and a host node may not
 touch a device array: its function runs on a helper thread of the CUDA
 runtime, which cannot call back into the device.
@@ -39,10 +39,10 @@ device to device, or host to host. You never write the direction.
    @hawk.Graph.builder
    def propagate_with_events(state, h_probe, h_flags, flags):
        g = hawk.Graph()
-       state = propagate(state)                    # device planes: a GPU node
+       state = propagate(state)                    # device arrays: a GPU node
        probe = sample(state)                       # a few values per sample, on the device
        hawk.copy(probe, into=h_probe)             # device -> host
-       check_events(h_probe, buffer=h_flags)       # the same @hawk.kernel; host planes: a host node
+       check_events(h_probe, buffer=h_flags)       # the same @hawk.kernel; host arrays: a host node
        hawk.copy(h_flags, into=flags)             # host -> device
        g.result = propagate(state, flags)
        return g
@@ -142,7 +142,7 @@ What is refused
 
 Each message names the fix.
 
-- **A node with planes on both sides.** ``layer(h_batch, w)`` with ``h_batch``
+- **A node with arrays on both sides.** ``layer(h_batch, w)`` with ``h_batch``
   on the host and ``w`` on the device: add ``hawk.copy(h_batch, into=<a device
   array>)`` before it.
 - **A host node inside a device ``if`` or ``for`` body.** CUDA does not allow
@@ -156,7 +156,7 @@ Each message names the fix.
 Without a GPU
 -------------
 
-Make every plane a NumPy array and call the builder the same way. A copy is an
+Make every array a NumPy array and call the builder the same way. A copy is an
 assignment, ``copy(x, into=x)`` does nothing, and the host nodes run in a plain
 host schedule. Page-locked memory is a GPU matter: where there is no GPU, an
 ordinary NumPy array does the same job as ``hawk.pinned``.

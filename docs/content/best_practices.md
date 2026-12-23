@@ -5,7 +5,7 @@ The short list of habits that keep hawk kernels fast and builds quiet. Each poin
 ## Constants and lookup tables: `Table` and `.at()`
 
 - Put a constant or a lookup table in a `Table` and read it with `.at()`.
-- Do not pass it as a `Vector` plane that holds the same numbers for every sample.
+- Do not pass it as a `Vector` array that holds the same numbers for every sample.
 - Index with the value you have; `.at()` clamps the index to the table, so a read can never leave it.
 
 ```python
@@ -33,11 +33,11 @@ def pick(i: Index, tab: Table["j": 8], y: Mutable[Scalar]):
 
 See [gradients through branches](tutorials/07_gradients_through_branches_and_stops) and [dispatch strategies](tutorials/08_choosing_a_dispatch_strategy).
 
-## Wide values: placed, or per lane
+## Wide values: placed, or per sample
 
 - Write a wide vector the natural way and let hawk place it. Do not split it by hand to avoid spills.
 - Read a wide value with a loop index (`bf[j]`) when you need one component at a time: it is read from memory where it is indexed.
-- Keep a `Mutable[Vector[W]]` for an output of several components per lane; use `WideOut` only when the length is set at run time.
+- Keep a `Mutable[Vector[W]]` for an output of several components per sample; use `WideOut` only when the length is set at run time.
 
 See [wide values](howto_wide_values).
 

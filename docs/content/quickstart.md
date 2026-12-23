@@ -1,7 +1,7 @@
 # Quickstart
 
 The shortest path from install to a first answer: one kernel, built for
-the CPU, run, and read back. New words (plane, kernel kind, ...) are in the
+the CPU, run, and read back. New words (array, kernel kind, ...) are in the
 [glossary](glossary).
 
 Install first (`pip install raptor-hawk matplotlib` for the CPU route; see [installation](installation)).

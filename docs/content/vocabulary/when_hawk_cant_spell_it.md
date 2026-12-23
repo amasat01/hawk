@@ -57,7 +57,7 @@ def combine(a: Scalar, b: Scalar, y: Mutable[Scalar]):
     y = fma_sq(a, b)
 ```
 
-The text sees its parameters and nothing else: a name of a plane or of anything in the kernel is a compile error
+The text sees its parameters and nothing else: a name of an array or of anything in the kernel is a compile error
 that names the function. A target the function has no text for is refused by the function's and the target's names. It is
 written once per unit and called, like [a function](../composition). Two points, today:
 

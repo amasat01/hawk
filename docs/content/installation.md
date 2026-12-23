@@ -209,14 +209,14 @@ other map runs the map loop, whose loads are gathers that the compiler may
 leave scalar.
 
 A `for` loop in a `sample_local` kernel runs interchanged: its trips on the
-outside, a tile of samples on the inside, each carried value held in a lane
+outside, a tile of samples on the inside, each carried value held in a sample
 array with one slot per sample. The tile spans eight vector registers of the
 kernel's float type (64 float64 or 128 float32 samples under AVX-512, half that
 under AVX2, a quarter on SSE2 or NEON), so eight independent chains of a
 dependent loop body are in flight at each trip, whatever the trip count. A
 sample that leaves at its own `break`, or runs its own trip count, stops in its
-lane and keeps its values; the trips end once every lane has stopped. A nested
-`for` stays each lane's own loop. Every sample runs the same operations in the
+sample and keeps its values; the trips end once every sample has stopped. A nested
+`for` stays each sample's own loop. Every sample runs the same operations in the
 same order as the per-sample loop, so `native` and `portable` keep their bits;
 the same source built with `-DHAWK_HOST_INTERCHANGE=0` runs the per-sample loop.
 A kernel whose loop pair reads a tape or another loop's count (a derived

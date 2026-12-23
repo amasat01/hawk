@@ -28,8 +28,8 @@ keeps. It works on ``cpu::Graph``, ``cuda::Graph`` (in a CUDA build),
 What it printed
 ^^^^^^^^^^^^^^^
 
-Native nodes carry no plane names, so they are labelled ``native<i>`` and
-each edge is a completion edge (``RAW``, no plane). A composer is described
+Native nodes carry no array names, so they are labelled ``native<i>`` and
+each edge is a completion edge (``RAW``, no array). A composer is described
 one node per member (its name, or ``member<i>`` when unnamed), chained in
 registration order under ``mode="sequenced"``.
 
@@ -44,7 +44,7 @@ for anything that is not a native graph:
   empty), ``frame`` (``-1`` for none) and ``host_step``.
 
 ``Edge``
-  ``src``, ``dst``, ``plane`` and ``kind``: ``RAW``, ``WAR`` or ``WAW``.
+  ``src``, ``dst``, ``array`` and ``kind``: ``RAW``, ``WAR`` or ``WAW``.
 
 ``Frame``
   A region around nodes: ``kind`` (``"if"``, ``"while"``, ``"stage"``),
@@ -76,7 +76,7 @@ Print it
    std::cout << hawk::graph::dot(d);               // Graphviz
 
 The box diagram draws one box per node on its stage, routes the edges with the
-plane names under the source, carries an edge that skips a stage as a vertical
+array names under the source, carries an edge that skips a stage as a vertical
 line through the stages in between, draws a frame around the nodes of a
 conditional with its label, and wraps a host-step node's name in ``<>``. Only ASCII and the light
 box-drawing glyphs are drawn, so it lines up in a browser or a log as in a terminal. A
@@ -97,9 +97,9 @@ works the dependencies out the way ``hawk.Graph`` does: from the bytes.
    };
    auto edges = hawk::graph::deriveEdges(refs);          // one RAW edge, 0 -> 1
 
-A ``PlaneRef`` is the plane's name, the node that touches it, its base address,
+A ``PlaneRef`` is the array's name, the node that touches it, its base address,
 shape, byte strides (they may be negative), item size, and how it is touched
-(0 read, 1 write, 2 in place). Two planes overlap when they share a byte; the
+(0 read, 1 write, 2 in place). Two arrays overlap when they share a byte; the
 test is exact for strided views up to ``kOverlapMaxWork`` search steps (so
 column views of one matrix do not overlap) and reports an overlap past it.
 ``siblingConflicts`` takes the same references plus the branches of each

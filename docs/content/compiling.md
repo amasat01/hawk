@@ -5,7 +5,7 @@ How hawk turns a kernel into something that runs.
 Building is done by the backend libraries you installed (one for the host, one for the GPU): they lower the kernel,
 run the compiler and keep the result in a cache. hawk asks them and hands you the files.
 
-A kernel can also be written as freestanding C source for a build of your own: ask for the `c` target, see [Embedded C target](embedded).
+A kernel can also be written as freestanding C source for a build of your own: ask for the `c` target, see [Embedded C target](embedded.md).
 
 ## The compile guard
 
@@ -40,39 +40,39 @@ Which variables a library reads is in [Installation](installation): `HAWK_CXX`, 
 
 ## Asking before you build
 
-`hawk.artifact.describe(kernels, targets=None, ...)` returns, for each kernel by name, the sidecar a build would write, with
+`hawk.artifact.describe(kernels, targets=None, ...)` returns, for each kernel by name, the description a build would write, with
 no compiler run, so it answers on a machine with no tools. It leaves out what exists only after a compile (the unit files,
-each tool's figures, the measured launch figures); the rest has the sidecar's own shape, so one reader serves a kernel
+each tool's figures, the measured launch figures); the rest has the description's own shape, so one reader serves a kernel
 before and after its build. It refuses what `build` refuses.
 
-Among its members:
+Among its members (a key of a description that says `plane`, such as `plane_names` or `param_planes`, means what the pages call an array):
 
 - `arg_dtypes` has the dtype of every slot, uniform and lookup slots included, and `slot_shapes` the static shape of each.
 - `digest` identifies the lowered unit: it covers what a kind adds when the unit is lowered (an active-set kind's two
   lookup reads, for one). The identity of the traced body alone is `Kernel.body_digest`, which two kernels with the same
   body share whatever their names and kinds.
-- `planes_written` lists the planes the kernel writes, sorted.
+- `planes_written` lists the arrays the kernel writes, sorted.
 - For an `auto` dispatch, `dispatches[].cost` states the operation counts of each branch.
-- `plane_names` gives the `group` and `wire` name of every plane whose name joins the two, so you never split a name
+- `plane_names` gives the `group` and `wire` name of every array whose name joins the two, so you never split a name
   yourself.
 - `index_bytes` is the width in bytes of the index type of a host unit. Only a build states it, the width it compiled with;
   `describe` runs no build and leaves it out.
 - `contractions` lists each dense contraction a unit is: the `unit`, the `route` the library chose (`gemm` for matrix
   products beside the kernel, `direct` for the kernel's own loop) and the `products` with their shapes. A kernel that is
   none has no such member.
-- A reverse derivative (`hawk.diff.vjp`) states `gradient_of`, which maps each gradient plane to the input it is the
-  gradient of, e.g. `{"bar_x": "x"}`; `adjoint_like`, the part of it whose planes are accumulated at lookup indices (each
-  is the size of its lookup plane, not the lane count); and `cotangent_of`, which maps each cotangent (seed) plane to the
+- A reverse derivative (`hawk.diff.vjp`) states `gradient_of`, which maps each gradient array to the input it is the
+  gradient of, e.g. `{"bar_x": "x"}`; `adjoint_like`, the part of it whose arrays are accumulated at lookup indices (each
+  is the size of its lookup array, not the sample count); and `cotangent_of`, which maps each cotangent (seed) array to the
   forward output it seeds, e.g. `{"bar_out": "out"}`. None is stated for a kernel that is not a derivative.
 - A step as a pure map (`hawk.diff.step_function`) and the derivative of one (`hawk.diff.step_vjp`) state `next_of`, which
-  maps each plane that holds a carried plane's value after the step to that carried plane, e.g. `{"x_next": "x"}`. With
-  `cotangent_of`, `{"bar_x_next": "x_next"}`, a reader reaches the carried plane `x` of a seed without reading a name.
-- A forward derivative (`hawk.diff.jvp`, `step_jvp`, `with_derivative`) states `tangent_of`, which maps each tangent plane, inputs
-  and outputs alike, to the plane it is the tangent of, e.g. `{"dot_x": "x", "dot_y": "y"}`.
-- A kernel declaring `time_step=` has `refine_planes`: `{"t0": ..., "tau": ...}`, the names of the two extra planes its
-  refine entry reads, and `time_planes`: `{"plane": ..., "step": ...}`, its time plane and step size.
+  maps each array that holds a carried array's value after the step to that carried array, e.g. `{"x_next": "x"}`. With
+  `cotangent_of`, `{"bar_x_next": "x_next"}`, a reader reaches the carried array `x` of a seed without reading a name.
+- A forward derivative (`hawk.diff.jvp`, `step_jvp`, `with_derivative`) states `tangent_of`, which maps each tangent array, inputs
+  and outputs alike, to the array it is the tangent of, e.g. `{"dot_x": "x", "dot_y": "y"}`.
+- A kernel declaring `time_step=` has `refine_planes`: `{"t0": ..., "tau": ...}`, the names of the two extra arrays its
+  refine entry reads, and `time_planes`: `{"plane": ..., "step": ...}`, its time array and step size.
 - A kernel that runs as several units answers with its first unit. Its `stages` list the others, and each stage
-  carries `sidecar`: the document of its own unit.
+  carries `description`: the document of its own unit.
 
 ## The cache
 
@@ -97,11 +97,11 @@ folder; a build the cache answers logs nothing.
 
 A wide kernel is placed by the device it is built for; see [wide values](howto_wide_values).
 
-## Banded scalar mode
+## Emulated precision
 
-`mode="banded"` builds a kernel whose real values carry about double precision on hardware with little or no
-FP64: each value is stored as an 8-byte cell and computed as three single-precision parts. Pack your float64 planes
-with `hawk.banded_pack` before a run and read the results back with `hawk.banded_unpack`. Banded is a device
+`precision="emulated"` builds a kernel whose real values carry about double precision on hardware with little or no
+FP64: each value is stored as an 8-byte cell and computed as three single-precision parts. Pack your float64 arrays
+with `hawk.emulated_pack` before a run and read the results back with `hawk.emulated_unpack`. Emulated precision is a device
 feature for GPUs with weak or no FP64; on a CPU use float64. A build with a CPU target is refused.
 
 Values live in the FP32 exponent envelope: a stored value's magnitude is in [2^-94, 2^126). A result outside it is
@@ -109,14 +109,14 @@ stored as ±Inf (too large) or ±0 (too small), so `isfinite` on the unpacked re
 the envelope. −0 is stored as +0. Each operation keeps the accuracy aether states for it, and a chain of operations
 stays within the sum of those bounds. Host and GPU results are bit-identical.
 
-Every sum in a banded build runs through aether's compensated accumulator: `hawk.sum` over the samples of a warp row,
-over lane axes (both contracts), the ordered stages, a keyed `hawk.scatter` with the default or compensated contract, and
+Every sum in an emulated build runs through aether's compensated accumulator: `hawk.sum` over the samples of a warp row,
+over sample axes (both contracts), the ordered stages, a keyed `hawk.scatter` with the default or compensated contract, and
 the sum across the lanes of a warp. The accumulate always takes the ordered stages, so it gives the same bits on every
 run; a packed cell has no atomic add, so `hawk.scatter(..., contract="plain")` is refused. The accumulator's own figure,
 within 0.01 ULP of the exact sum on a series that cancels by 2^30, is a figure for the carrier. The cell a sum delivers
 adds one rounding of at most 0.5 ULP to it. `hawk.max` and `hawk.min` over a warp row are built too (the fold is exact,
-so they match NumPy's bit for bit). A banded build refuses, by name, a block sum over matrices and the functions
-whose banded versions have not landed yet (`erf`, `erfc`, `rint`, `remainder`, `fdim`, `isnan`/`isinf`/`isfinite` inside a
+so they match NumPy's bit for bit). An emulated build refuses, by name, a block sum over matrices and the functions
+whose emulated versions have not landed yet (`erf`, `erfc`, `rint`, `remainder`, `fdim`, `isnan`/`isinf`/`isfinite` inside a
 kernel, and the random draws). Arithmetic, roots, `exp`, `log`, `pow`, `expm1`, `log1p`, `exp2`, `log2`, `log10`, the trigonometric and
 hyperbolic functions and their inverses, rounding, `fmod`, `fma`, `abs`, `min`/`max`, `copysign` and comparisons all build.
 
@@ -124,7 +124,7 @@ hyperbolic functions and their inverses, rounding, `fmod`, `fma`, `abs`, `min`/`
 
 A thread on the GPU can hold only so much local memory (spilled registers, arrays and matrices it indexes at run
 time): 512 KB. A kernel past that would fail at launch, so `hawk.build` refuses it by name, with the number and the
-way out: hold fewer live matrices per lane, build with `linalg_form="team"` (see
-[small linear algebra](linear_algebra)), or use a smaller `n`. The sidecar records the figure as
+way out: hold fewer live matrices per sample, build with `settings=hawk.build_settings.BuildSettings(linalg_form="team")` (see
+[small linear algebra](linear_algebra)), or use a smaller `n`. The description records the figure as
 `launch.local_bytes`, with `local_source` (how it was measured) and `local_limit`. A launch of `n` threads needs about
-`n * local_bytes` of device memory beside your planes, and the bind is refused when the device cannot fit it; it that cannot fit it.
+`n * local_bytes` of device memory beside your arrays, and the bind is refused when the device cannot fit it; it that cannot fit it.

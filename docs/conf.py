@@ -75,6 +75,9 @@ nb_output_stderr = "show"
 autosummary_generate = True
 autosummary_imported_members = False
 autosummary_ignore_module_all = False
+# `hawk.kernel` (the decorator) and `hawk.Kernel` (the class) differ only by case; on a
+# case-insensitive file system their pages would be one file.
+autosummary_filename_map = {"hawk.kernel": "hawk.kernel_decorator"}
 napoleon_google_docstring = True
 napoleon_include_special_with_doc = True
 autodoc_member_order = "bysource"

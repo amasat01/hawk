@@ -4,7 +4,7 @@ Short notebooks that build on each other, grouped by topic. Within a topic they 
 
 ## Write kernels
 
-Write, build and run a kernel; pick the plane types; stop a sample when it is done; reach neighbouring samples.
+Write, build and run a kernel; pick the array types; stop a sample when it is done; reach neighbouring samples.
 
 ```{toctree}
 :maxdepth: 1

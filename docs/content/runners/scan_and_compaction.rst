@@ -5,7 +5,7 @@ Scan and compaction
 ---------------------------
 
 :func:`hawk.scan` computes an inclusive or exclusive prefix fold (``"sum"``,
-``"min"`` or ``"max"``) of a one-axis plane, in parallel. It is the foundation
+``"min"`` or ``"max"``) of a one-axis array, in parallel. It is the foundation
 for array compaction: scanning a 0/1 selection mask yields the scatter offsets
 of the selected elements.
 
@@ -20,12 +20,12 @@ of the selected elements.
 An integer sum is exact; a real sum has the same bits on every run but is not
 the bits of a left-to-right loop.
 
-``hawk.compact`` — the kept lanes
----------------------------------
+``hawk.compact`` — the kept samples
+-----------------------------------
 
-:func:`hawk.compact` takes a bool plane and returns ``(kept, count)``:
-``kept[:count]`` holds the indices of the set lanes in ascending order and
-``count`` is a one-element ``uint32`` plane with their number. Nothing is
+:func:`hawk.compact` takes a bool array and returns ``(kept, count)``:
+``kept[:count]`` holds the indices of the set samples in ascending order and
+``count`` is a one-element ``uint32`` array with their number. Nothing is
 moved: a per-sample kernel that reads the index map (thread ``t`` takes sample
 ``kept[t]``, exiting at ``count``) packs the live samples into full warps while
 every sample's data stays in its own slot.
@@ -47,7 +47,7 @@ A runner compacts every few steps when it is given
 launch, :class:`hawk.ActiveSet` states the set: ``hawk.ActiveSet(mask=done)``
 (set = finished) or ``hawk.ActiveSet(positions=...)`` (the entries of the map,
 in the order the launch runs them), and ``active.arrays(plan)`` returns the map
-and count planes to bind with ``plan.bind(**active.arrays(plan))``. A kernel
+and count arrays to bind with ``plan.bind(**active.arrays(plan))``. A kernel
 emitted for groups of lanes reads group indices: a mask is compacted by group,
 so a group with one live lane runs in full, and ``positions`` are group
 indices. A set that compacts at another group than the kernel declares is

@@ -69,11 +69,11 @@ def seed_states(batch: int, seed: int) -> np.ndarray:
 def step_kernel():
     """Trace the gated RK4 step.
 
-    ``alive``/``alive_next`` are explicit 0/1 planes (``T.Terminated`` is
+    ``alive``/``alive_next`` are explicit 0/1 arrays (``T.Terminated`` is
     read-only, so a terminated sample's own flag has to be carried this way).
     ``age``/``age_next`` ping-pong an increment-while-alive counter
     (``age_next = age + alive``): once a sample's ``alive`` reaches 0, its age
-    stops advancing, so the age plane read back at the end IS that sample's
+    stops advancing, so the age array read back at the end IS that sample's
     termination step -- there is no per-replay step-number parameter to read
     it from, because a captured graph replay cannot see a scalar that varies
     per replay (a ``Param`` freezes at capture time).
@@ -82,7 +82,7 @@ def step_kernel():
     caller and never re-zeroed: every launch subtracts exactly the number of
     samples that terminate on THIS step (``still - alive``, zero for a sample
     that stays alive or was already dead), so it decays monotonically to zero
-    as the batch finishes. A by-key plane must be a float type (there is
+    as the batch finishes. A by-key array must be a float type (there is
     no integer atomic accumulate), so the caller views this float32 cell as
     uint32 to build the graph's skip guard -- exact for batches under 2**24
     samples, comfortably above anything this demo runs.
