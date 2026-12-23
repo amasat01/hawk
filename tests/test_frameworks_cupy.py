@@ -10,6 +10,7 @@ import importlib
 import os
 import subprocess
 import sys
+import threading
 import types
 
 import numpy as np
@@ -473,3 +474,74 @@ def test_a_look_at_a_cupy_array_leaves_an_open_capture_whole(scaled_on_card, ins
     captured = Captured(cupy, lambda: hawk.import_buffer(x), inside)
     assert captured.answer is x, repr(captured.answer)
     np.testing.assert_array_equal(captured.values(), TRIPLED)
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("inside", [True, False], ids=["inside-the-stream-block", "after-it"])
+def test_a_copy_to_numpy_on_a_third_stream_is_refused_beside_an_open_capture_which_stays_whole(scaled_on_card, inside):
+    """The copy cannot wait for CuPy's pending work, so it is refused and never reads too early. Oracle: as above."""
+    cupy, _, x, _ = scaled_on_card
+    copy = _beside(lambda: hawk.to_numpy(x))
+    captured = Captured(cupy, copy, inside)
+    assert captured.refused(), repr(captured.answer)
+    np.testing.assert_array_equal(captured.values(), TRIPLED)
+    np.testing.assert_array_equal(copy(), np.arange(16.0))
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("non_blocking", [True, False])
+def test_a_recorded_launch_does_not_wait_for_work_its_producer_has_pending_on_another_stream(
+    scaled_on_card, non_blocking
+):
+    """The stated limit of a launch recorded into the caller's graph: the producer's write of ``x`` is held back by a host
+    callback, and the graph launched meanwhile reads the values before it. Oracle: NumPy's values of both, the second once
+    the caller has waited for the producer."""
+    cupy, plan, x, w = scaled_on_card
+    y, later = cupy.zeros(16), x + 1.0
+    bound = plan.bind(x=x, w=w, y=y)
+    cupy.cuda.Device().synchronize()
+    producer, stream = cupy.cuda.Stream(non_blocking=True), cupy.cuda.Stream(non_blocking=non_blocking)
+    finish = threading.Event()
+    producer.launch_host_func(lambda event: event.wait(60), finish)
+    try:
+        with producer:
+            cupy.copyto(x, later)
+        stream.begin_capture()
+        try:
+            with hawk.Stream(stream):
+                bound.launch()
+        finally:  # a capture left open would refuse every later test's work
+            graph = stream.end_capture()
+        graph.launch(stream=stream)
+        early = y.get(stream=stream)
+    finally:  # a producer left waiting would hold the card for every later test
+        finish.set()
+        producer.synchronize()
+    np.testing.assert_array_equal(early, SCALED)
+    graph.launch(stream=stream)
+    np.testing.assert_array_equal(y.get(stream=stream), SCALED + 2.0)
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize(("library", "code"), [("cupy", -1), ("torch", -1), ("jax", None)])
+def test_the_binding_reads_the_layout_of_each_librarys_array_with_its_own_ask_for_no_ordering(library, code):
+    """The code each library takes for no ordering, as the binding hands it on. Oracle: the shape and dtype given."""
+    from hawk import backends
+
+    module = pytest.importorskip(library)
+    if library == "cupy":
+        array = module.zeros((3, 5), dtype=np.float32)
+    elif library == "torch":
+        if not module.cuda.is_available():
+            pytest.skip("this torch is built without CUDA")
+        array = module.zeros((3, 5), dtype=module.float32, device="cuda:0")
+    else:
+        try:
+            card = module.devices("cuda")[0]
+        except RuntimeError as absent:
+            pytest.skip(f"this jax has no CUDA device: {absent}")
+        array = module.device_put(np.zeros((3, 5), np.float32), card)
+    door = backends.host()._runtime_door()
+    stated = door.array_layout(array) if code is None else door.array_layout(array, code)
+    assert tuple(stated["shape"]) == (3, 5)
+    assert tuple(stated["dtype"][:2]) == (2, 32)

@@ -316,9 +316,9 @@ def asked_stream(door, device: tuple, export: Export) -> int | None:
     default stream in scope, or records the stream in scope, an export that orders against it would end the caller's capture,
     so a hand-over asks for no ordering and an ordering asks nothing: the runtime then refuses the launch with its own sentence
     or records it into the capture, where it runs in the capture's order. Nothing then waits for work a producer still has
-    pending on another stream: that is the caller's to finish before the capture begins. With another stream in scope beside a capture of the default stream a
-    hand-over asks for no ordering and an ordering is refused by name, since no export can order it without ending the
-    capture. A look never orders anything."""
+    pending on another stream: that is the caller's to finish before the capture begins. With another stream in scope
+    beside a capture of the default stream a hand-over asks for no ordering and an ordering is refused by name, since no
+    export can order it without ending the capture. A look never orders anything."""
     if device is None or device == HOST:
         return None
     if export is Export.LOOK:
