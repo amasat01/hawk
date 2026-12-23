@@ -277,6 +277,10 @@ def wrap(door, array, device: tuple | None = None):
     """
     device = device_of(array) if device is None else device
     stream = None if device == HOST else stream_of(door)
+    if stream is not None and door.stream_blocked():
+        # a capture holds the runtime's stream: asking the producer to order against it would end the capture, so no
+        # ordering is asked here (the DLPack code -1); every launch orders itself behind its producers (order_behind)
+        stream = -1
     theirs = offered(array)
     return (
         door.plane_wrap(theirs)
@@ -308,8 +312,9 @@ def order_behind(door, producers: tuple) -> None:
     arrays it wraps: a DLPack export on the runtime's stream makes the stream wait for the producer's own, and the capsule is
     dropped unused. The producers live in the runtime's one place, so their device is made current once for all of them
     (:func:`card_current`) and each export finds it current. With no producers (every array hawk's own, or on the host)
-    nothing is asked."""
-    if producers:
+    nothing is asked; nor while a capture holds the runtime's stream, where the export would end the caller's capture and
+    the launch that follows is refused by the runtime with its own sentence."""
+    if producers and not door.stream_blocked():
         stream = stream_of(door)
         with card_current(producers[0]):
             for array in producers:

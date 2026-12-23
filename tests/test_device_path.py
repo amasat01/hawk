@@ -92,13 +92,16 @@ def test_the_place_of_a_launch_is_its_device_and_the_first_array_there():
 
 
 class _StreamDoor:
-    """A door that states a stream and keeps what ``plane_wrap`` was given."""
+    """A door that states a stream, answers whether a capture holds it, and keeps what ``plane_wrap`` was given."""
 
-    def __init__(self):
-        self.wrapped = []
+    def __init__(self, blocked=False):
+        self.wrapped, self._blocked = [], blocked
 
     def ctx_info(self):
         return {"stream": 7}
+
+    def stream_blocked(self):
+        return self._blocked
 
     def plane_wrap(self, array, **keywords):
         self.wrapped.append(keywords)
@@ -109,6 +112,33 @@ def test_only_an_array_in_device_memory_is_wrapped_behind_the_doors_stream():
     place.wrap(door, np.zeros(3))
     place.wrap(door, _Elsewhere(np.zeros(3)))
     assert door.wrapped == [{}, {"stream": 7}]
+
+
+class _Asked(_Elsewhere):
+    """A device array that keeps the stream each export was asked to order against."""
+
+    def __init__(self, array):
+        super().__init__(array)
+        self.streams = []
+
+    def __dlpack__(self, *, stream=None, **kwargs):
+        self.streams.append(stream)
+        return self._array.__dlpack__(**kwargs)
+
+
+def test_a_launch_orders_itself_behind_its_producers_on_the_doors_stream():
+    producer = _Asked(np.zeros(3))
+    place.order_behind(_StreamDoor(), (producer,))
+    assert producer.streams == [7]
+
+
+def test_while_a_capture_holds_the_doors_stream_no_producer_is_asked_to_order_against_it():
+    # ordering against a stream under capture would end the caller's capture: a wrap asks for no ordering and a launch asks no
+    # producer at all, so the door's own refusal of the launch is the one the caller reads
+    door, producer = _StreamDoor(blocked=True), _Asked(np.zeros(3))
+    place.wrap(door, producer)
+    place.order_behind(door, (producer,))
+    assert door.wrapped == [{"stream": -1}] and producer.streams == []
 
 
 def test_an_array_on_a_device_no_library_runs_on_is_refused_with_each_librarys_reason(plan):
