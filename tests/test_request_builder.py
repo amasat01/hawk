@@ -34,7 +34,7 @@ from hawk.artifact import request
 from hawk.build_settings import default_settings
 from hawk.ext import Guard, Kind
 
-KIND = {"active_set": False, "guard": "Default", "lanes": None, "sink": "Plain"}
+KIND = {"active_set": False, "guard": "Default", "samples": None, "sink": "Plain"}
 BODY = {"exempt": ["fused_steps"]}
 TERMINATED = {"dtype": "Bool", "name": "terminated", "role": "Terminated", "shape": []}
 
@@ -209,7 +209,7 @@ def test_an_active_set_kind_names_its_masks_and_the_map():
     assert got["kind"] == {
         "active_set": True,
         "guard": {"Masks": ["terminated"]},
-        "lanes": None,
+        "samples": None,
         "sink": "Plain",
     }
     assert got["body"] == plain("masked", [3], [TERMINATED])

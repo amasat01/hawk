@@ -271,7 +271,7 @@ def _kind(kind) -> dict:
         "guard": out,
         "active_set": bool(guard.active_set),
         "sink": sink,
-        "lanes": None
+        "samples": None
         if kind.samples is None
         else {"bits": kind.samples.bits, "prefix": kind.samples.prefix},
     }

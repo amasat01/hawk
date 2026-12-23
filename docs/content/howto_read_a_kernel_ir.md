@@ -63,7 +63,7 @@ A chain prints its composed body; its first line names the stages, and `chain.me
 ## The exact text
 
 `kernel.ir.as_text()` is the exact text of the same graph: the text a build hands the backend, one line per node with
-every field. Its first line names the format and its version (`raptor.ir.dump/2`); `%k` in the printed form is the
+every field. Its first line names the format and its version (`raptor.ir.dump/3`); `%k` in the printed form is the
 node on line `k` of the exact text, counted from 0 after that first line.
 
 Use the exact text to record or compare a body. The printed form is for reading: it may change in any release, so do

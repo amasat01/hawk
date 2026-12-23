@@ -50,7 +50,7 @@ def groupRing(x: Scalar, y: Mutable[Scalar]):
 
 
 @hawk.kernel
-def groupRows(lane: Grid["row", "col":4], x: Scalar, y: Mutable[Scalar]):  # noqa: F821 axis labels
+def groupRows(sample: Grid["row", "col":4], x: Scalar, y: Mutable[Scalar]):  # noqa: F821 axis labels
     with hawk.group(over=("col",)) as g:
         y = m.where(g.any(x > 0.5), g.max(x), 0.0)
 
@@ -103,7 +103,7 @@ def raised(name: str) -> Kernel:
         else:
             planes[plane] = declaration(role, plane, rest[0])
     if axes:
-        planes = {"lane": grid(axes), **planes}
+        planes = {"sample": grid(axes), **planes}
     return Kernel(f"{name}_raised", tuple(roots), with_corrections((out / f"physics_{name}.planes"), planes))
 
 

@@ -5,7 +5,7 @@
 
 Every value is checked against a reference written here from the contract, never against the kernel's own output: the sum in
 the ``tree`` order is the halving tree of the runtime's in-leaf reduction (slots of 256, then the width halving; an absent partner
-is carried) written out in NumPy scalars, and also stays within ``(n - 1) * eps * sum(|x|)`` of ``math.fsum``; the ``lane`` order
+is carried) written out in NumPy scalars, and also stays within ``(n - 1) * eps * sum(|x|)`` of ``math.fsum``; the ``sample`` order
 is a serial loop; a minimum or maximum is ``numpy.nanmin`` / ``numpy.nanmax`` (a NaN term is ignored); ``any`` and ``all`` are
 NumPy's; the scan is ``numpy.cumsum`` per group.
 """
@@ -135,7 +135,7 @@ def over_cols(lane: Grid["row", "col":4], x: Scalar, y: Mutable[Scalar]):  # noq
 @hawk.kernel
 def over_rows(lane: Grid["row":3, "col":5], x: Scalar, y: Mutable[Scalar]):  # noqa: F821 axis labels
     with hawk.group(over="row") as g:
-        y = g.sum(x, order="lane")
+        y = g.sum(x, order="sample")
 
 
 BIG = (300, 1000, 4096)
@@ -205,7 +205,7 @@ def scratch_over_max(x: Scalar, y: Mutable[Scalar]):
 
 
 KERNELS = (
-    [_sum_kernel(n, order) for n in SIZES for order in ("tree", "lane", "any")]
+    [_sum_kernel(n, order) for n in SIZES for order in ("tree", "sample", "any")]
     + [_scan_kernel(n) for n in (1, 3, 8, 100)]
     + [_scan_kernel(n, exclusive=True) for n in (1, 3, 8, 100)]
     + [
@@ -254,7 +254,7 @@ def big_bundle(tmp_path_factory, cache_dir):
 def bundle32(tmp_path_factory, cache_dir):
     """The sums built for the host in 32-bit floats."""
     return hawk.build(
-        [_sum_kernel(n, order) for n in SIZES for order in ("tree", "lane")],
+        [_sum_kernel(n, order) for n in SIZES for order in ("tree", "sample")],
         tmp_path_factory.mktemp("group_reduce32"),
         precision="float32",
         targets=("host",),
@@ -328,7 +328,7 @@ def test_a_sum_in_the_any_order_is_the_tree(bundle, lanes):
 def test_a_sum_in_the_lane_order_is_the_serial_loop_in_float64(bundle, lanes):
     x = RNG.normal(size=100) * 10.0 ** RNG.integers(-3, 4, size=100)
     y = np.zeros(100)
-    _run(bundle, f"sum_lane_{lanes}", x=x, y=y)
+    _run(bundle, f"sum_sample_{lanes}", x=x, y=y)
     np.testing.assert_array_equal(
         y, _expected(x, lanes, lambda g: _lane_sum(g, np.float64), np.float64)
     )
@@ -340,7 +340,7 @@ def test_a_sum_in_the_lane_order_is_the_serial_loop_in_float32(bundle32, lanes):
         np.float32
     )
     y = np.zeros(100, dtype=np.float32)
-    _run(bundle32, f"sum_lane_{lanes}", x=x, y=y)
+    _run(bundle32, f"sum_sample_{lanes}", x=x, y=y)
     np.testing.assert_array_equal(
         y, _expected(x, lanes, lambda g: _lane_sum(g, np.float32), np.float32)
     )
@@ -353,7 +353,7 @@ def test_the_tree_and_the_lane_order_differ_where_the_terms_do_not_commute_in_ro
     x = np.array([1.0, 1e-16, 1e-16, 1e-16, 1e-16, 1e-16, 1e-16, 1e-16] * 4)
     tree, lane = np.zeros(32), np.zeros(32)
     _run(bundle, "sum_tree_8", x=x, y=tree)
-    _run(bundle, "sum_lane_8", x=x, y=lane)
+    _run(bundle, "sum_sample_8", x=x, y=lane)
     assert tree[0] != lane[0]
 
 
@@ -569,7 +569,7 @@ def test_a_sum_over_more_lanes_than_the_slots_folds_the_extra_lanes_into_the_slo
 
 
 def test_a_lane_order_sum_is_one_serial_loop_in_rank_order():
-    text = _host_text(_sum_kernel(8, "lane"))
+    text = _host_text(_sum_kernel(8, "sample"))
     assert re.search(r"hawk_acc = hawk_acc \+ hawk_work_\d+\[hawk_k\];", text)
     assert "hawk_m" not in text
 

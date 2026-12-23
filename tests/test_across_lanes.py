@@ -673,12 +673,12 @@ def test_ordered_over_some_axes_is_a_block_sum_and_an_ordered_scatter_is_a_keyed
     def k2(x: Scalar, key: Index, acc: Mutable[Scalar]):
         hawk.scatter(acc, contract="ordered")[key] += x
 
-    assert [(s.field_text("name"), s.field_text("op"), s.field_text("order")) for s in k2.sinks] == [("acc", "add", "lane")]
+    assert [(s.field_text("name"), s.field_text("op"), s.field_text("order")) for s in k2.sinks] == [("acc", "add", "sample")]
     @kernel
     def k3(x: Vector[3], key: Index, acc: Mutable[Vector[3], "bin":4]):
         hawk.scatter(acc, contract="ordered")[key] += x
 
-    assert {s.field_text("order") for s in k3.sinks} == {"lane"} and len(k3.sinks) == 1
+    assert {s.field_text("order") for s in k3.sinks} == {"sample"} and len(k3.sinks) == 1
 
 
 def test_refuses_a_contract_on_a_store():

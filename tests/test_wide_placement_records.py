@@ -47,9 +47,9 @@ def _sidecar(
 
 
 def _placed(entry, **given) -> dict:
-    """``{plane name: per-lane width}`` of the scratch planes the build names."""
+    """``{plane name: size}`` of the scratch planes the build names: the elements of one slice."""
     return {
-        name: row["per_lane"]
+        name: row["size"]
         for name, row in (_sidecar(entry, **given).get("team_planes") or {}).items()
     }
 
@@ -57,7 +57,7 @@ def _placed(entry, **given) -> dict:
 def test_a_runtime_index_over_a_wide_value_places_it_in_a_scratch_plane_and_the_mask_lands_in_the_output_plane():
     side = _sidecar(W.CORPUS["fill_mask"], mode="float32")
     assert side["launch"]["wide"] == {"hwd0": {"layout": "warp_tiled"}}
-    assert side["team_planes"] == {"hwd0": {"dtype": "real", "per_lane": W.W}}
+    assert side["team_planes"] == {"hwd0": {"dtype": "real", "size": W.W}}
     assert "bf" not in side["team_planes"]  # a Mutable output is its own plane
     assert "bf" in [name for _, name in side["arg_spec"]]
 
@@ -157,7 +157,7 @@ def test_a_step_loop_carries_a_wide_mutable_in_its_own_plane_and_places_what_it_
     side = _sidecar(W.CORPUS["steps_fill_k8"])
     assert (
         sorted(side["team_planes"]) == ["hwd0"]
-        and side["team_planes"]["hwd0"]["per_lane"] == W.W
+        and side["team_planes"]["hwd0"]["size"] == W.W
     )
     assert "bf" in [n for _, n in side["arg_spec"]] and "bf" not in side["team_planes"]
 

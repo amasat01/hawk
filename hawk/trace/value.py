@@ -367,7 +367,7 @@ class Value:
         if not self.ttype.shape and isinstance(k, Value):
             raise HawkError(
                 "x[key] indexes a component and a rank-0 value has none; another "
-                "lane's input is read with x.at(key)"
+                "sample's input is read with x.at(key)"
             )
         return Value(_ir.make("component_at", (self.node, *element_indices(k))))
 
@@ -1374,7 +1374,7 @@ def by_key(
         if returns_old:
             fields["summation"] = "plain"
     elif op in ("min", "max") and contract == "ordered":
-        fields["order"] = "lane"
+        fields["order"] = "sample"
     operands = [
         typed,
         *([ref._typed(expected)] if op == "compare_exchange" else []),
@@ -1487,7 +1487,7 @@ class _SinkRef:
         self.axes = axes
         #: The name of the appended plane this one counts (``hawk.append`` makes it), else empty.
         self.counts = counts
-        #: The name of the plane this one ranks (a minimum or maximum in lane order makes it), else empty.
+        #: The name of the plane this one ranks (a minimum or maximum in sample order makes it), else empty.
         self.winner_of = winner_of
         self.sinks: list[Any] = []
         self.by_key_kind: str | None = None

@@ -494,7 +494,7 @@ def test_the_reverse_of_any_and_all_is_the_reverse_of_the_values_they_choose_bet
     )
 
 
-@pytest.mark.parametrize("order", ("tree", "lane"))
+@pytest.mark.parametrize("order", ("tree", "sample"))
 def test_the_reverse_of_a_normalisation_by_the_group_sum_is_the_quotient_rule_transposed(
     blocked_bundle, order
 ):

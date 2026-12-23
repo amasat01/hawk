@@ -270,7 +270,7 @@ def _primal_name(primal: Any) -> str | None:
 
 
 #: Node kinds a transform never pushes through: a bound plane, a literal,
-#: a sink (seeded, not traversed), and the lane index (an address, not a
+#: a sink (seeded, not traversed), and the sample index (an address, not a
 #: differentiable quantity). The loop-body walk keeps its own list (``loops._TERMINALS``): it has no
 #: ``plane_extent`` and it stops at a nested loop, which this transform handles itself.
 _TERMINALS = (
@@ -1605,8 +1605,23 @@ def _is_ordered_fold(node: Any) -> bool:
     return (
         _ir.is_a(node, "update")
         and node.field_text("op") in ("min", "max")
-        and node.field_text("order") == "lane"
+        and _takes_sample_order(node)
         and bool(_indices_of(node))
+    )
+
+
+def _takes_sample_order(update: Any) -> bool:
+    """Whether the update ``update`` states the sample order. Every order the library allows (``UPDATE_ORDERS``) has its own
+    arm: an order no arm names is refused by name, never read as unordered."""
+    order = update.field_text("order")
+    match order:
+        case "sample":
+            return True
+        case "any":
+            return False
+    raise HawkError(
+        f"update {update.field_text('name')!r}: its order {order!r} is not one of {_ir.UPDATE_ORDERS}, the orders a "
+        "derivative reads"
     )
 
 
@@ -2068,7 +2083,7 @@ def _seed(sink: Any, name: _Namer) -> Any:
         seed = _ir.leaf(context, "uniform", "uniform", derived, t)
         if sink.field_text("op") == "sum":
             return seed
-        # a minimum or maximum gives its adjoint to the winning lane and nothing to the others
+        # a minimum or maximum gives its adjoint to the winning sample and nothing to the others
         return _ir.make_node(
             "Select",
             t,
@@ -2091,7 +2106,7 @@ def _seed(sink: Any, name: _Namer) -> Any:
         if _is_ordered_fold(sink) or (
             _ir.is_store(sink) and sink.field_text("name") in name.winners
         ):
-            # only the winning lane of an element receives its adjoint
+            # only the winning sample of an element receives its adjoint
             mine, _ = _winner_mask(sink, name)
             return _ir.make_node(
                 "Select", t, [mine, gathered, _ir.zero_like(context, t)]
@@ -2121,7 +2136,7 @@ def _tangent_sink(sink: Any, tangent: Any, name: _Namer, indices: Any = None) ->
     if _is_ordered_fold(sink) or (
         _ir.is_store(sink) and sink.field_text("name") in name.winners
     ):
-        # the tangent of an element is the tangent of its winning lane: a unique store that only that lane makes
+        # the tangent of an element is the tangent of its winning sample: a unique store that only that sample makes
         _, places = _winner_mask(sink, name)
         return _ir.make_node(
             "Update",
@@ -2154,7 +2169,7 @@ def _tangent_sink(sink: Any, tangent: Any, name: _Namer, indices: Any = None) ->
         )
     if _ir.is_a(sink, "sample_sum"):
         if sink.field_text("op") != "sum":
-            # the tangent of a minimum or maximum is the tangent of its winning lane
+            # the tangent of a minimum or maximum is the tangent of its winning sample
             value = _ir.make_node(
                 "Select",
                 ttype,

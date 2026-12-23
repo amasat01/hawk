@@ -106,18 +106,18 @@ def _planes(report: str) -> dict:
     """The declarations of the planes a plane report states, one line each.
 
     The axis lines of a group along an axis state the launch shape, which is one ``Grid`` declaration, held under the
-    plane name ``lane`` ahead of the others.
+    plane name ``sample`` ahead of the others.
     """
     lines = report.splitlines()
     axes = tuple(_axis(line) for line in lines if line.startswith("axis "))
     planes = dict(_declaration(line) for line in lines if not line.startswith("axis "))
     if not axes:
         return planes
-    if "lane" in planes:
+    if "sample" in planes:
         raise HawkError(
-            "raise_kernel: a kernel with launch axes cannot also have an array named 'lane'"
+            "raise_kernel: a kernel with launch axes cannot also have an array named 'sample'"
         )
-    return {"lane": decl.Grid[axes], **planes}
+    return {"sample": decl.Grid[axes], **planes}
 
 
 def _raise(

@@ -160,7 +160,7 @@ def reduce_adjoint(node: Any, adjoint: Any) -> list[tuple[Any, Any]]:
             raise HawkError(
                 f"a group scan of {op!r} has no reverse derivative; only the running sum is linear"
             )
-        total = _ir.group_reduce("sum", adjoint, "lane")
+        total = _ir.group_reduce("sum", adjoint, "sample")
         through = _ir.group_scan("sum", adjoint, True)
         # the sum of the adjoints of the lanes past ``s``; a scan that includes its own lane sends ``s`` the lane ``s`` too
         past = _ir.make("sub", (total, through))
@@ -177,7 +177,7 @@ def reduce_adjoint(node: Any, adjoint: Any) -> list[tuple[Any, Any]]:
     if op not in ("min", "max"):
         return []
     ttype = _ir.type_of(adjoint)
-    summed = _ir.group_reduce("sum", adjoint, "lane")
+    summed = _ir.group_reduce("sum", adjoint, "sample")
     won = _ir.make_node(
         "Select", ttype, [winner_lane(node), summed, _ir.zero_like(node.ctx, ttype)]
     )
@@ -271,7 +271,7 @@ def gather_contributions(sent: Any, offset: int, edge: str) -> Any:
     return _ir.make_node(
         "Select",
         _ir.type_of(own),
-        [end, _ir.group_reduce("sum", masked, "lane"), interior],
+        [end, _ir.group_reduce("sum", masked, "sample"), interior],
     )
 
 

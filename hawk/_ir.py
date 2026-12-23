@@ -55,6 +55,9 @@ INT_BINARY = _CONTEXT_OF_CONSTANTS.const_names("INT_BINARY")
 INT_UNARY = _CONTEXT_OF_CONSTANTS.const_names("INT_UNARY")
 MINTED_OPS = _CONTEXT_OF_CONSTANTS.const_names("MINTED_OPS")
 RANDOM_OPS = _CONTEXT_OF_CONSTANTS.const_names("RANDOM_OPS")
+#: The orders an ``Update`` and a ``GroupReduce`` may state; a reader of either matches the whole set.
+UPDATE_ORDERS = _CONTEXT_OF_CONSTANTS.const_names("UPDATE_ORDERS")
+GROUP_REDUCE_ORDERS = _CONTEXT_OF_CONSTANTS.const_names("GROUP_REDUCE_ORDERS")
 #: Names the dialects state: the op kinds that are costly to compute, and the two reserved planes the runtime fills.
 SPECIAL_KINDS = _CONTEXT_OF_CONSTANTS.wing_names("SPECIAL_KINDS")
 FUSED_STEPS_PLANE = _CONTEXT_OF_CONSTANTS.wing_names("FUSED_STEPS_PLANE")[0]
@@ -426,7 +429,7 @@ _CONTRACT_FIELDS = MappingProxyType(
     {
         "auto": {"op": "add"},
         "compensated": {"op": "add", "summation": "compensated"},
-        "ordered": {"op": "add", "order": "lane"},
+        "ordered": {"op": "add", "order": "sample"},
         "plain": {"op": "add", "summation": "plain"},
         "or": {"op": "or"},
     }
@@ -520,7 +523,7 @@ def function(
     reverse = "".join(f"#{len(operands) + k}, " for k in range(len(vjp)))
     operands.extend(vjp)
     fields = (
-        f"(('name', {name!r}), ('scope', 'lane'), ('params', ({leaves})), ('body', {held}), "
+        f"(('name', {name!r}), ('scope', 'sample'), ('params', ({leaves})), ('body', {held}), "
         f"('natives', {_text(tuple(natives))}), ('jvp', {forward}), ('vjp', ({reverse})), ('returns', {_text(result)}))"
     )
     return context.new("Function", fields, operands)
@@ -1481,7 +1484,7 @@ def key_run(
     ``run_max`` and ``block_run`` are the target's lane numbers (``lanes.run_max``, ``lanes.block_run``).
     """
     sinks = list(sinks)
-    found = sinks[0].ctx.lanes_key_run_in_kernel(sinks, sink, run_max, block_run)
+    found = sinks[0].ctx.key_run_in_kernel(sinks, sink, run_max, block_run)
     return None if found is None else KeyRun(*found)
 
 

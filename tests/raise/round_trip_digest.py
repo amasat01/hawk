@@ -23,7 +23,7 @@ def digest_of(document: pathlib.Path) -> str:
         else:
             planes[plane] = ops_common.declaration(role, plane, dtype)
     if axes:
-        planes = {"lane": Grid[tuple(axes)], **planes}
+        planes = {"sample": Grid[tuple(axes)], **planes}
     return _ir.digest(Kernel("round_trip", tuple(roots), with_corrections(document.with_suffix(".planes"), planes)).walk)
 
 

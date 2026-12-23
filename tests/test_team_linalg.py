@@ -416,7 +416,7 @@ def test_a_team_matrix_makes_a_store_stage_a_team_stage_and_a_read_stage(cache):
     side = as_target(sidecar_of(_build(chol_kernel(CTX, 40), cache / "team40", "host", "auto"), chol_kernel(CTX, 40).name), "host")
     assert ["team" in s for s in side["stages"]] == [True, True, False]       # a matrix of 1024 or more elements is copied by a team
     assert side["stages"][1]["team"]["threads"] == 128
-    assert side["team_planes"]["tm0_a"] == {"dtype": "real", "per_lane": 40 * 40}
+    assert side["team_planes"]["tm0_a"] == {"dtype": "real", "size": 40 * 40}
     big = chol_kernel(CTX, 200)
     assert as_target(sidecar_of(_build(big, cache / "team200", "host", "auto"), big.name), "host")["stages"][1]["team"]["threads"] == 256
 
@@ -430,9 +430,9 @@ def test_the_sidecar_names_the_team_stage_and_its_scratch(cache):
     first, *team = [s for s in side["stages"] if "team" in s]
     assert first["team"] == {"threads": 256} and len(team) == 1 and team[0]["team"] == {"threads": 128}
     planes = side["team_planes"]
-    assert planes["tm0_a"] == {"dtype": "real", "per_lane": 1600}
-    assert planes["tm0_piv"] == {"dtype": "int32", "per_lane": 40}
-    assert planes["tm0_info"] == {"dtype": "int32", "per_lane": 1}
+    assert planes["tm0_a"] == {"dtype": "real", "size": 1600}
+    assert planes["tm0_piv"] == {"dtype": "int32", "size": 40}
+    assert planes["tm0_info"] == {"dtype": "int32", "size": 1}
 
 
 def test_a_thread_form_matrix_above_32_is_refused_by_name(cache):
@@ -728,10 +728,10 @@ def test_the_sidecar_names_the_block_sum_stage_its_keys_and_its_scratch(cache):
     (team,) = [s["team"] for s in side["stages"] if "team" in s]
     keys = {"width": 1600, "axes": [["key", None]], "payload": [40, 40]}
     assert team == {"threads": 128, "grid": "keys", "keyed": keys}
-    assert side["team_planes"] == {"tmb0_u": {"dtype": "real", "per_lane": 40}}      # stored only: no block scratch
+    assert side["team_planes"] == {"tmb0_u": {"dtype": "real", "size": 40}}      # stored only: no block scratch
     read = stored_and_read_kernel(40, ROWS)
     both = as_target(sidecar_of(_build_sum(read, cache / "blk_sidecar_read", "host"), read.name), "host")["team_planes"]
-    assert both["tmb0_g"] == {"dtype": "real", "per_lane": 1600, "keys": keys}
+    assert both["tmb0_g"] == {"dtype": "real", "size": 1600, "keys": keys}
 
 
 def test_a_block_sum_is_built_per_entry_under_the_thread_form(cache):

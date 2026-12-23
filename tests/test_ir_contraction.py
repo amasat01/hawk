@@ -294,12 +294,12 @@ def test_the_dense_sum_of_products_states_a_matrix_product_route_and_its_shapes(
     assert _shape(call) == (ROWS, BATCH, ROWS, N_OUT, BATCH, N_OUT)     # the reduce extent is the shared row count
 
 
-def test_a_staged_buffer_counted_by_the_launch_states_run_time_extents_and_the_lane_fan_in():
+def test_a_staged_buffer_counted_by_the_launch_states_run_time_extents_and_the_sample_fan_in():
     [found] = _stated(spline_contract_n)
     [call] = found["products"]["calls"]
     assert found["route"] == "gemm"
     assert _shape(call) == (ROWS, -1, ROWS, N_OUT, -1, N_OUT)           # -1: counted by the launch
-    assert found["products"]["lane_fanin"] == N_OUT
+    assert found["products"]["sample_fanin"] == N_OUT
 
 
 def test_a_second_basis_family_states_the_same_route_and_products():

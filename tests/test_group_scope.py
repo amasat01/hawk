@@ -51,7 +51,7 @@ def rows(
     place: Mutable[Index],
 ):
     with hawk.group(over=("col",)) as g:
-        total = g.sum(x, order="lane")
+        total = g.sum(x, order="sample")
         least = g.min(x)
         place = g.rank
 

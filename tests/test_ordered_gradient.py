@@ -117,7 +117,7 @@ def test_the_gradient_is_one_stage_of_the_kernel_and_one_keyed_fold_stage_over_t
     values = {n: s for n, s in side["team_planes"].items() if "keys" not in s}
     cells = {n: s for n, s in side["team_planes"].items() if "keys" in s}
     assert len(values) == len(cells) == 1 == len(side["team_planes"]) - 1
-    assert next(iter(values.values()))["per_lane"] == next(iter(cells.values()))["per_lane"]
+    assert next(iter(values.values()))["size"] == next(iter(cells.values()))["size"]
 
 
 def test_the_reverse_inside_a_loop_adds_each_cell_in_sample_order_bit_for_bit(built_loop):
@@ -142,4 +142,4 @@ def test_the_reverse_inside_a_loop_has_one_slot_per_site_and_trip_and_one_keyed_
     assert first["kernel"] == grad.name and not first.get("team") and len(side["stages"]) == 2
     assert fold["team"]["grid"] == "keys" and fold["team"]["keyed"]["axes"] == [["net", None]]
     sites, trips = 1, PARAMS
-    assert sorted(s["per_lane"] for s in side["team_planes"].values()) == [sites * trips] * 2
+    assert sorted(s["size"] for s in side["team_planes"].values()) == [sites * trips] * 2

@@ -20,27 +20,27 @@ ROWS, COLUMNS = 5, 4
 
 
 @hawk.kernel
-def rowShares(lane: Grid["row", "col":4], x: Scalar, y: Mutable[Scalar]):  # noqa: F821 axis labels
+def rowShares(sample: Grid["row", "col":4], x: Scalar, y: Mutable[Scalar]):  # noqa: F821 axis labels
     y = x / hawk.sum(x, over="col")
 
 
 @hawk.kernel
-def rowCentred(lane: Grid["row", "col":4], x: Scalar, y: Mutable[Scalar]):  # noqa: F821 axis labels
+def rowCentred(sample: Grid["row", "col":4], x: Scalar, y: Mutable[Scalar]):  # noqa: F821 axis labels
     y = x - hawk.mean(x, over="col")
 
 
 @hawk.kernel
-def rowCompensated(lane: Grid["row", "col":4], x: Scalar, y: Mutable[Scalar]):  # noqa: F821 axis labels
+def rowCompensated(sample: Grid["row", "col":4], x: Scalar, y: Mutable[Scalar]):  # noqa: F821 axis labels
     y = x / hawk.sum(x, over="col", contract="compensated")
 
 
 @hawk.kernel
-def columnShares(lane: Grid["row", "col":4], x: Scalar, y: Mutable[Scalar]):  # noqa: F821 axis labels
+def columnShares(sample: Grid["row", "col":4], x: Scalar, y: Mutable[Scalar]):  # noqa: F821 axis labels
     y = x / hawk.sum(x, over="row")
 
 
 @hawk.kernel
-def columnOrdered(lane: Grid["row", "col":4], x: Scalar, y: Mutable[Scalar]):  # noqa: F821 axis labels
+def columnOrdered(sample: Grid["row", "col":4], x: Scalar, y: Mutable[Scalar]):  # noqa: F821 axis labels
     y = x / hawk.sum(x, over="row", contract="ordered")
 
 
@@ -57,7 +57,7 @@ def raised(name: str) -> Kernel:
             axes.append(slice(plane, int(kind)) if kind != "dyn" else plane)
         else:
             planes[plane] = decl.Plane("in", Scalar) if role == "plane_in" else Mutable[Scalar]
-    return Kernel(f"{name}_raised", tuple(roots), {"lane": Grid[tuple(axes)], **planes})
+    return Kernel(f"{name}_raised", tuple(roots), {"sample": Grid[tuple(axes)], **planes})
 
 
 def grids(kernel: Kernel) -> list:

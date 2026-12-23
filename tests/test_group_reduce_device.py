@@ -4,7 +4,7 @@
 """A group-wide reduce and scan run on the card.
 
 The kernels and the references are those of ``test_group_reduce_host``, which writes each reference from the contract in NumPy:
-the halving tree of the runtime, the serial loop of the ``lane`` order, ``numpy.nanmin`` / ``nanmax``, ``any`` / ``all`` and
+the halving tree of the runtime, the serial loop of the ``sample`` order, ``numpy.nanmin`` / ``nanmax``, ``any`` / ``all`` and
 ``numpy.cumsum`` per group. A block serves a group, so a group of more lanes than a block has threads is covered too.
 """
 
@@ -46,9 +46,9 @@ pytestmark = pytest.mark.gpu
 
 LONG = 1000  # more lanes than a block has threads
 KERNELS = (
-    [_sum_kernel(n, order) for n in SIZES for order in ("tree", "lane", "any")]
+    [_sum_kernel(n, order) for n in SIZES for order in ("tree", "sample", "any")]
     + [_sum_kernel(n, "tree") for n in BIG]
-    + [_sum_kernel(LONG, "lane")]
+    + [_sum_kernel(LONG, "sample")]
     + [_scan_kernel(n) for n in (1, 3, 8, 100, LONG)]
     + [group_min, group_max, group_any, group_all, share, share_twice, sum_of_sums, over_cols, over_rows]
     + [three_sums, third_sum_alone, many_maxima, scratch_over_max]
@@ -71,7 +71,7 @@ def bundle(tmp_path_factory, cache_dir):
 def bundle32(tmp_path_factory, cache_dir):
     """The sums built for the card and the host in 32-bit floats."""
     return hawk.build(
-        [_sum_kernel(n, order) for n in SIZES for order in ("tree", "lane")],
+        [_sum_kernel(n, order) for n in SIZES for order in ("tree", "sample")],
         tmp_path_factory.mktemp("group_reduce_device32"),
         precision="float32",
         targets=("cuda", "host"),
@@ -99,20 +99,20 @@ def _summed(bundle, name, x, lanes, one):
 
 
 @pytest.mark.parametrize("lanes", SIZES)
-@pytest.mark.parametrize("order, one", [("tree", _tree_sum), ("any", _tree_sum), ("lane", _lane_sum)])
+@pytest.mark.parametrize("order, one", [("tree", _tree_sum), ("any", _tree_sum), ("sample", _lane_sum)])
 def test_a_group_sum_adds_in_its_stated_order_with_a_short_last_group(bundle, lanes, order, one):
     x = RNG.normal(size=107) * 10.0 ** RNG.integers(-3, 4, size=107)
     _summed(bundle, f"sum_{order}_{lanes}", x, lanes, one)
 
 
 @pytest.mark.parametrize("lanes", SIZES)
-@pytest.mark.parametrize("order, one", [("tree", _tree_sum), ("lane", _lane_sum)])
+@pytest.mark.parametrize("order, one", [("tree", _tree_sum), ("sample", _lane_sum)])
 def test_a_single_precision_group_sum_adds_in_its_stated_order(bundle32, lanes, order, one):
     x = (RNG.normal(size=107) * 10.0 ** RNG.integers(-2, 3, size=107)).astype(np.float32)
     _summed(bundle32, f"sum_{order}_{lanes}", x, lanes, one)
 
 
-@pytest.mark.parametrize("name, lanes, one", [(f"sum_tree_{n}", n, _tree_sum) for n in BIG] + [(f"sum_lane_{LONG}", LONG, _lane_sum)])
+@pytest.mark.parametrize("name, lanes, one", [(f"sum_tree_{n}", n, _tree_sum) for n in BIG] + [(f"sum_sample_{LONG}", LONG, _lane_sum)])
 def test_a_sum_over_a_group_of_more_lanes_than_a_block_has_threads(bundle, name, lanes, one):
     x = RNG.normal(size=3 * lanes + 11) * 10.0 ** RNG.integers(-3, 4, size=3 * lanes + 11)
     _summed(bundle, name, x, lanes, one)

@@ -21,7 +21,9 @@ from ..errors import HawkError
 from .lane_axes import EDGES, _trace, current_context
 from .value import Value, index_node, node_of, vec
 
-_REDUCE_ORDERS = ("tree", "lane", "any")
+#: The order word a group sum no longer takes, and the one that took its place: the order is of samples, not of the lanes
+#: that hold them.
+_RETIRED_ORDER = ("lane", "sample")
 
 
 def open_scope() -> GroupScope | None:
@@ -196,7 +198,7 @@ class GroupScope:
 
     @staticmethod
     def _lane_axes() -> tuple:
-        """The lane axes of the traced kernel, ``((label|None, extent|None), ...)``."""
+        """The sample axes of the traced kernel, ``((label|None, extent|None), ...)``."""
         return getattr(_trace, "axes", ((None, None),))
 
     def _live(self, what: str) -> None:
@@ -311,13 +313,18 @@ class GroupScope:
 
     def sum(self, value: Any, order: str = "tree") -> Value:
         """The sum of ``value`` over the lanes of the group, the same value on every lane, added in ``order``: ``"tree"``
-        (a fixed tree, the same bits on every run), ``"lane"`` (one by one in rank order) or ``"any"`` (the library's choice).
+        (a fixed tree, the same bits on every run), ``"sample"`` (one by one in sample order) or ``"any"`` (the library's choice).
         A vector value is summed component by component. The result is available after the end of the phase that evaluates
         ``value``."""
-        if order not in _REDUCE_ORDERS:
+        retired, now = _RETIRED_ORDER
+        if order == retired:
+            raise _named(
+                HawkError(f"g.sum(order={order!r}): the order {retired!r} is now {now!r}")
+            )
+        if order not in _ir.GROUP_REDUCE_ORDERS:
             raise _named(
                 HawkError(
-                    f"g.sum(order={order!r}): the order is one of {_REDUCE_ORDERS}"
+                    f"g.sum(order={order!r}): the order is one of {_ir.GROUP_REDUCE_ORDERS}"
                 )
             )
         return self._reduce("sum", value, order)

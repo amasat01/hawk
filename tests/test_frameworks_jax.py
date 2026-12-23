@@ -34,6 +34,7 @@ import sys
 import textwrap
 import threading
 import warnings
+import weakref
 
 os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
 
@@ -1530,17 +1531,22 @@ def test_a_jax_node_refuses_arrays_on_two_devices():
 @pytest.mark.gpu
 def test_a_node_on_device_arrays_is_done_when_the_graph_moves_on(monkeypatch):
     """The ordering and retention of a device node, with CuPy standing in for JAX (the
-    two JAX calls that cross arrays are the identity): ``fn`` leaves work queued, the
-    kernel after the node reads the finished values and no copy is pending."""
+    two JAX calls that cross arrays are the identity): ``fn`` leaves work queued, and
+    when the node drops the result, whose memory JAX may then reuse, CuPy's stream is
+    idle: no copy of it is pending. The kernel after the node reads the finished values."""
     cupy = pytest.importorskip("cupy")
     monkeypatch.setattr(jax.dlpack, "from_dlpack", lambda array: array)
     monkeypatch.setattr(jax, "block_until_ready", lambda results: results)
     n, busy = 4096, cupy.ones(1 << 22)
+    idle_at_drop = []
 
     def slow(w):
         for _ in range(60):
             cupy.sin(busy, out=busy)
-        return w * 5.0 + 0.0 * busy[: w.size]
+        result = w * 5.0 + 0.0 * busy[: w.size]
+        stream = cupy.cuda.get_current_stream()
+        weakref.finalize(result, lambda: idle_at_drop.append(stream.done))
+        return result
 
     x = cupy.linspace(0.1, 1.3, n)
     w, y, z = cupy.zeros(n), cupy.full(n, -7.0), cupy.zeros(n)
@@ -1550,9 +1556,9 @@ def test_a_node_on_device_arrays_is_done_when_the_graph_moves_on(monkeypatch):
         y.fill(-7.0)
         cupy.cuda.Device().synchronize()
         graph.launch()
-        assert cupy.cuda.get_current_stream().done
         graph.synchronize()
         cupy.testing.assert_allclose(z, 10.0 * x + 1.0, rtol=1e-14)
+    assert idle_at_drop == [True] * 3
 
 
 @pytest.mark.gpu

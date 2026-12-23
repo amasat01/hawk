@@ -135,7 +135,7 @@ def test_the_sidecar_names_every_plane_and_the_runtime_makes_the_scratch_ones(
     assert side["launch"]["wide"] == {
         "hwd0": {"layout": "warp_tiled"}
     }  # the one fact a run reads: which scratch plane is tiled by warp
-    assert side["team_planes"] == {"hwd0": {"dtype": "real", "per_lane": W.W}}
+    assert side["team_planes"] == {"hwd0": {"dtype": "real", "size": W.W}}
     assert [st["kernel"] for st in side["stages"]] == ["fill_mask"] and (
         "wide_in",
         "hwd0",
@@ -216,7 +216,7 @@ def test_the_host_arm_of_the_warp_form_corpus_is_exact(name, mode, tmp_path, cac
 )
 @pytest.mark.parametrize("mode", ["float32", "float64"])
 def test_a_placed_corpus_kernel_holds_no_local_memory(entry, mode, tmp_path, cache_dir):
-    # with a host target in the bundle ``auto`` keeps the placed form (the host has no warp)
+    # each target has its own plan: the device unit is the one of a cuda-only build, whatever the host's is
     refuse_device_row()
     _, bundle = _build(
         entry,
@@ -237,15 +237,16 @@ def test_a_placed_corpus_kernel_holds_no_local_memory(entry, mode, tmp_path, cac
 def test_the_device_text_writes_the_plane_in_a_loop_and_reads_it_back_by_the_rolled_sum(
     tmp_path, cache_dir
 ):
+    """A grouped kernel is not a warp per lane, so its device unit keeps the wide value in a tiled plane."""
     refuse_device_row()
     _, bundle = _build(
-        "matvec_in",
+        "matvec_in_grp",
         tmp_path,
         cache_dir,
         targets=TARGETS_BOTH,
         options={"host.profile": "native"},
     )
-    text = _unit(bundle, "matvec_in")
+    text = _unit(bundle, "matvec_in_grp")
     assert (
         "hawk_abi::tiled<Real, 512>" in text and "aether::rt::sum(win_hwd0_i)" in text
     )
@@ -333,6 +334,7 @@ def test_the_device_text_of_a_wide_row_of_a_two_axis_table_beside_a_host_is_a_wa
     assert "hawk_wl = static_cast<std::int32_t>(threadIdx.x & 31)" in text
     assert "Item<Real, 16>" in text and "hawk_abi::warp_sum<Real>(" in text
     assert "Item<Real, 512>" not in text and "AETHER_NO_UNROLL()" not in text
+    assert "hawk_abi::tiled<" not in text and "aether::rt::sum(" not in text
 
 
 def test_the_host_text_renders_a_placement_as_its_value(tmp_path, cache_dir):

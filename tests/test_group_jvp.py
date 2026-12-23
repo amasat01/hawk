@@ -136,7 +136,7 @@ def over_rows(lane: Grid["row":3, "col":5], x: Scalar, y: Mutable[Scalar]):  # n
         y = t.at(g.rank + 1, edge="wrap") * x + g.sum(x * x)
 
 
-SHARES = [_share("tree"), _share("lane")]
+SHARES = [_share("tree"), _share("sample")]
 PRIMALS = [
     *(_ring(edge) for edge in EDGES),
     two_planes,
@@ -247,7 +247,7 @@ def test_the_tangent_of_two_scratch_planes_one_a_vector_is_read_at_the_next_lane
     _check(bundle, "two_planes", {"x": x, "u": u}, closed)
 
 
-@pytest.mark.parametrize("order", ("tree", "lane"))
+@pytest.mark.parametrize("order", ("tree", "sample"))
 def test_the_tangent_of_a_normalisation_by_the_group_sum_is_the_quotient_rule_over_the_group(
     share_bundle, order
 ):
