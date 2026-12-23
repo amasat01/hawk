@@ -1,0 +1,21 @@
+# The interpreters and platforms raptor-hawk supports, one wheel tag per line: interpreter, ABI, platform.
+# raptor-hawk itself is one pure-Python wheel and names no platform, so the release check of the backends
+# (tools/backend_range.py) asks, for each tag here, which backend wheel an installer on it would take.
+cp312-cp312-manylinux_2_28_x86_64
+cp313-cp313-manylinux_2_28_x86_64
+cp314-cp314-manylinux_2_28_x86_64
+cp315-cp315-manylinux_2_28_x86_64
+cp314-cp314t-manylinux_2_28_x86_64
+cp315-cp315t-manylinux_2_28_x86_64
+cp312-cp312-manylinux_2_28_aarch64
+cp313-cp313-manylinux_2_28_aarch64
+cp314-cp314-manylinux_2_28_aarch64
+cp315-cp315-manylinux_2_28_aarch64
+cp314-cp314t-manylinux_2_28_aarch64
+cp315-cp315t-manylinux_2_28_aarch64
+cp312-cp312-macosx_15_0_arm64
+cp313-cp313-macosx_15_0_arm64
+cp314-cp314-macosx_15_0_arm64
+cp315-cp315-macosx_15_0_arm64
+cp314-cp314t-macosx_15_0_arm64
+cp315-cp315t-macosx_15_0_arm64

@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
-"""Fail unless PyPI holds the backends a built hawk wheel requires, for the tag of every wheel.
+"""Fail unless PyPI holds the backends a built hawk wheel requires, for every tag hawk supports.
 
 usage: python3 backend_range.py DIST_DIR [--find-links FOLDER]
 
 The requirement is read from the wheel itself: every unconditional ``Requires-Dist`` line of its METADATA whose
 project name starts with ``raptor-backend`` (the binding and the CPU backend, whatever range the wheel states; no copy of
-the range lives anywhere else). For each hawk wheel in DIST_DIR and each such requirement, pip is asked, as an installer
-on that wheel's interpreter and platform tag, which wheel it would take from PyPI (``pip install --dry-run`` with the
+the range lives anywhere else). The hawk wheel is pure Python and names no platform, so the tags are the ones hawk states it
+supports (``ci/supported_tags.txt``, one ``interpreter-abi-platform`` per line). For each hawk wheel in DIST_DIR, each such
+requirement and each supported tag, pip is asked, as an installer on that tag, which wheel it would take from PyPI (``pip install --dry-run`` with the
 tag's ``--python-version``, ``--abi`` and ``--platform``; pip alone decides what fits a tag, abi3 and manylinux
 included). No version equality is asked: any release inside the range does. With ``--find-links`` the wheels of that folder
 stand in for PyPI (a probe of the workflow before the first release): pip then reads that folder alone.
@@ -39,6 +40,10 @@ BACKEND_PREFIX = "raptor-backend"
 #: A requirement line of the METADATA, name first: ``raptor-backend<0.9,>=0.8.0.dev0``.
 REQUIREMENT = re.compile(r"^(?P<name>[A-Za-z0-9][A-Za-z0-9._-]*)")
 CPYTHON_TAG = re.compile(r"^cp(?P<major>\d)(?P<minor>\d+)t?$")
+#: The tag of the one wheel raptor-hawk is.
+PURE = ["py3", "none", "any"]
+#: The tags raptor-hawk states it supports.
+SUPPORTED = Path(__file__).resolve().parent.parent / "ci" / "supported_tags.txt"
 
 
 def backend_requirements(wheel):
@@ -67,12 +72,21 @@ def backend_requirements(wheel):
     return found, extras
 
 
-def tag_arguments(wheel):
-    """The pip options that make pip choose as an installer of ``wheel``'s interpreter and platform would."""
-    python, abi, platform = wheel.stem.rsplit("-", 3)[1:]
+def supported_tags():
+    """The ``[interpreter, abi, platform]`` tags hawk states it supports, in the file's order."""
+    tags = [line.split("-") for line in SUPPORTED.read_text().split("\n") if line and not line.startswith("#")]
+    for tag in tags:
+        if len(tag) != 3 or CPYTHON_TAG.match(tag[0]) is None:
+            raise SystemExit(f"{SUPPORTED.name}: '{'-'.join(tag)}' is not a tag of the form cp312-cp312-<platform>")
+    if not tags:
+        raise SystemExit(f"{SUPPORTED.name} states no tag")
+    return tags
+
+
+def tag_arguments(tag):
+    """The pip options that make pip choose as an installer on ``tag`` (interpreter, abi, platform) would."""
+    python, abi, platform = tag
     cpython = CPYTHON_TAG.match(python)
-    if cpython is None:
-        raise SystemExit(f"{wheel.name}: the interpreter tag '{python}' is not a CPython one")
     arguments = ["--python-version", f"{cpython['major']}.{cpython['minor']}", "--implementation", "cp", "--abi", abi]
     for each in platform.split("."):
         arguments += ["--platform", each]
@@ -116,14 +130,15 @@ def main():
         raise SystemExit("no wheel in the folder")
     pins, extra_pins, findings, missing, reached = set(), set(), [], set(), set()
     with tempfile.TemporaryDirectory() as scratch:
-        for wheel in wheels:
-            tag = wheel.stem.rsplit("-", 3)[1:]
+        for wheel, tag in ((wheel, tag) for wheel in wheels for tag in supported_tags()):
+            if wheel.stem.rsplit("-", 3)[1:] != PURE:
+                raise SystemExit(f"{wheel.name}: raptor-hawk is one pure-Python wheel ({'-'.join(PURE)}); this one names another tag")
             required, extras = backend_requirements(wheel)
             for is_extra, pairs in ((False, required), (True, extras)):
                 for name, requirement in pairs:
                     if name in missing:
                         continue
-                    found = resolved(requirement, tag_arguments(wheel), scratch, arguments.find_links)
+                    found = resolved(requirement, tag_arguments(tag), scratch, arguments.find_links)
                     if found is not None:
                         (extra_pins if is_extra else pins).add(f"{found[0]}=={found[1]}")
                         reached.add(name)

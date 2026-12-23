@@ -60,7 +60,7 @@ jobs:
           path: dist/
 
   # Before anything is uploaded: PyPI must hold the backends these wheels require, in the range their own METADATA states and
-  # for the tag of every wheel (tools/backend_range.py; no version equality, no copy of the range here). The backends are
+  # for every tag hawk supports (ci/supported_tags.txt, read by tools/backend_range.py; no version equality, no copy of the range here). The backends are
   # released first, from their own repository; a missing one stops this release and the log names it.
   upstream:
     needs: fetch

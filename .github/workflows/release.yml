@@ -11,7 +11,7 @@
 #
 # Release order: the backends first (the backends repository's own release), then hawk. The backends are never
 # built here: the `backends` job reads the range the built wheels require (tools/backend_range.py), refuses unless PyPI holds
-# a release in that range for the tag of every wheel, and the tests install exactly those releases. Before the first backend
+# a release in that range for every tag hawk supports (ci/supported_tags.txt), and the tests install exactly those releases. Before the first backend
 # release, a dispatch on a branch other than main may take them from the artifact of a named run of the backends repository's
 # Release workflow instead (input `aerie_run`); a pull request or a tag cannot reach that path.
 
@@ -105,7 +105,7 @@ jobs:
         run: echo "shards=$(python3 -c 'import json, os; print(json.dumps(list(range(int(os.environ["SHARDS"])))))')" >> "$GITHUB_OUTPUT"
 
   # backends: the backends this gate tests the built wheels against. The range is the one the wheels state (their METADATA);
-  # tools/backend_range.py fails, naming what is missing, unless PyPI holds a release in it for the tag of every wheel (so
+  # tools/backend_range.py fails, naming what is missing, unless PyPI holds a release in it for every tag hawk supports (so
   # it fails today, with no backend released yet). `pins` are the releases pip resolved, for the digests and the installs below.
   # A dispatch on a branch other than main may name a run of the backends repository's Release workflow (`aerie_run`): its
   # wheels are read instead of PyPI, through the same tool, for probing this workflow before the first backend release.
