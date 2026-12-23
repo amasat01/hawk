@@ -284,12 +284,11 @@ def test_beside_a_capture_a_launch_with_no_foreign_producer_goes_on():
     place.order_behind(_StreamDoor(blocked=place.STREAM_BESIDE_CAPTURE), ())
 
 
-def test_a_stream_state_the_runtime_answers_that_hawk_does_not_know_is_refused_by_name():
-    with pytest.raises(
-        HawkError,
-        match="the runtime answered the stream state 4, which this hawk does not know",
-    ):
-        place.wrap(_StreamDoor(blocked=4), _Asked(np.zeros(3)))
+@pytest.mark.parametrize("answer", [4, -1, None, "1", 2.0])
+def test_a_stream_state_the_runtime_answers_that_hawk_does_not_know_is_refused_by_name(answer):
+    said = re.escape(f"the runtime answered the stream state {answer!r}, which this hawk does not know")
+    with pytest.raises(HawkError, match=said):
+        place.wrap(_StreamDoor(blocked=answer), _Asked(np.zeros(3)))
 
 
 def test_an_array_on_a_device_no_library_runs_on_is_refused_with_each_librarys_reason(plan):
