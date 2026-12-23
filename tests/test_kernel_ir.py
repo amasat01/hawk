@@ -116,8 +116,8 @@ def k_sum():
 
 def k_scatter():
     @hawk.kernel
-    def histogram(x: Scalar, lane: Index, acc: Mutable[Scalar]):
-        hawk.scatter(acc)[lane] += x * x
+    def histogram(x: Scalar, sample: Index, acc: Mutable[Scalar]):
+        hawk.scatter(acc)[sample] += x * x
 
     return histogram
 

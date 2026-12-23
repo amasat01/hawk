@@ -744,11 +744,11 @@ def test_one_array_bound_to_two_read_planes_of_a_group_kernel_runs(bundle):
     np.testing.assert_array_equal(y, a + a)
 
 
-def test_an_ordinary_kernel_with_one_array_as_input_and_output_still_runs_lane_by_lane(
+def test_an_ordinary_kernel_with_one_array_as_input_and_output_still_runs_sample_by_sample(
     bundle,
 ):
-    """Without a group the unit assumes no distinct planes: each lane reads its own element and writes it, so the result
-    does not depend on the order of the lanes."""
+    """Without a group the unit assumes no distinct planes: each sample reads its own element and writes it, so the result
+    does not depend on the order of the samples."""
     x = RNG.normal(size=100)
     plane = x.copy()
     _run(bundle, "doubled", x=plane, y=plane)
@@ -891,7 +891,7 @@ def test_a_group_by_key_is_written_on_the_host_over_the_runs_of_the_order_of_its
     assert "hawk_key_order[hawk_base + hawk_rank]" in text
 
 
-def test_two_run_time_lane_axes_cannot_be_authored_so_a_group_over_them_is_not_asked_for():
+def test_two_run_time_sample_axes_cannot_be_authored_so_a_group_over_them_is_not_asked_for():
     """A grid states one run-time axis, its first: the group over two run-time axes the writer refuses by name has no author."""
     with pytest.raises(HawkError, match=r"only the FIRST axis may be bare"):
         Grid["row", "col"]

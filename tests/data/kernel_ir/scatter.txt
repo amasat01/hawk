@@ -1,7 +1,7 @@
 kernel histogram, shapes per sample, types as traced (before a build's precision=)
     x: array float64
-    lane: Index int32
-    %2: index32 = astype(lane, index32)
+    sample: Index int32
+    %2: index32 = astype(sample, index32)
     %3: float64 = x * x
     acc[%2] += %3; summation='compensated', edge='zero'   # Mutable
     acc_c[%2] += 0.0; edge='zero'                         # Mutable

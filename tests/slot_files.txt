@@ -16,7 +16,7 @@ tests/test_group_reduce_host.py	group	bare lane or lanes name the lanes of a gro
 tests/test_group_scope.py	group	bare lane or lanes name the lanes of a group, hawk.group(lanes=N)
 tests/test_group_vector_local.py	group	bare lane or lanes name the lanes of a group, hawk.group(lanes=N)
 tests/test_group_vjp.py	group	bare lane or lanes name the lanes of a group, hawk.group(lanes=N)
-tests/test_kernel_ir.py	third	the kernel `lane` of the pinned reading text data/kernel_ir/scatter.txt, and a group of lanes
+tests/test_kernel_ir.py	group	bare lane or lanes name the lanes of a group, hawk.group(lanes=N)
 tests/test_sample_words.py	group	bare lane or lanes name the lanes of a group, hawk.group(lanes=N)
 tests/test_surface_names.py	third	the retired Kind keyword lanes=, refused by name
 tests/test_write_kernel.py	group	bare lane or lanes name the lanes of a group, hawk.group(lanes=N)
