@@ -166,10 +166,11 @@ _BESIDE_REFUSAL = "a launch over another library's device arrays is refused whil
 
 
 class _LayoutDoor(_StreamDoor):
-    """A stream door whose ``array_layout`` exports its argument as the binding does: no stream, the newest capsule form."""
+    """A stream door whose ``array_layout`` exports its argument as the binding does: the stream it is given, the newest capsule form."""
 
-    def array_layout(self, array):
-        array.__dlpack__(max_version=(1, 0))
+    def array_layout(self, array, stream=None):
+        stated = {} if stream is None else {"stream": stream}
+        array.__dlpack__(max_version=(1, 0), **stated)
         return {}
 
 

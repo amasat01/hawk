@@ -138,21 +138,13 @@ def offered(array, name=None):
     return _Checked(array, name) if hasattr(array, "__dlpack__") else array
 
 
-class _Looked(_Checked):
-    """Another library's array in device memory as a look at its layout takes it: its export is asked for no ordering, whatever
-    the reader asks, since reading shape, dtype and device waits for no value and an ordering could end a caller's capture."""
-
-    def __dlpack__(self, **kwargs):
-        """The exporter's capsule, asked with the stream :func:`asked_stream` states for a look."""
-        return super().__dlpack__(**{**kwargs, "stream": NO_ORDERING})
-
-
 def layout(door, array, name=None) -> dict:
     """What the DLPack tensor of ``array`` states, as ``door`` reads it; no value is read, so nothing is waited for, and a
     device array is asked for no ordering (:func:`asked_stream`)."""
-    if asked_stream(door, device_of(array), Export.LOOK) is None:
+    stream = asked_stream(door, device_of(array), Export.LOOK)
+    if stream is None:
         return door.array_layout(offered(array, name))
-    return door.array_layout(_Looked(array, name))
+    return door.array_layout(offered(array, name), stream)
 
 
 def unmarked(value):

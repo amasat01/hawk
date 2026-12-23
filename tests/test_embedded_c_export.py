@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 
@@ -35,8 +36,11 @@ def test_the_report_states_the_interface_the_header_declares(tmp_path, cache_dir
 
 
 def test_the_report_names_the_audit_and_the_check_the_build_ran(tmp_path, cache_dir):
-    report = export(K.drag, tmp_path, cache_dir=cache_dir).report
-    assert report["audit"] == {"hits": []}
+    art = export(K.drag, tmp_path, cache_dir=cache_dir)
+    report = art.report
+    written = {"c": art.c_path, "h": art.h_path}
+    assert report["audit"]["hits"] == []
+    assert report["audit"]["sha256"] == {k: hashlib.sha256(p.read_bytes()).hexdigest() for k, p in written.items()}
     assert report["checks"]["cc"][0]["std"] == "c99" and report["checks"]["cc"][0]["diagnostics"] == 0
     assert report["libm"] == ["sqrt"] and report["budgets"]["ops"]["stores"] == 3
 

@@ -142,6 +142,29 @@ def test_a_kernel_after_a_device_step_reads_what_the_step_wrote():
 
 
 @pytest.mark.gpu
+def test_a_kernel_after_a_device_step_that_queued_on_a_stream_of_its_own_reads_what_the_step_wrote():
+    """The step's work is on a CuPy stream the default stream does not wait for by itself, so only the step's hand-back orders
+    the kernel behind it. Oracle: the value written, which the first replay's old one is not."""
+    cupy = pytest.importorskip("cupy")
+    n = 1 << 22
+    x, y, z = cupy.zeros(n), cupy.zeros(n), cupy.zeros(n)
+    apart = cupy.cuda.Stream(non_blocking=True)
+
+    @hawk.host_step
+    def late(x, y: Mutable):
+        y[...] = slowly(cupy, x)
+
+    graph = hawk.Graph().add(late(x=x, y=y)).add(hawk.deploy(grow).bind(x=y, y=z)).build()
+    for value in (1.0, 2.0, 3.0):
+        x[:], z[:] = value, 0.0
+        cupy.cuda.get_current_stream().synchronize()
+        with apart:
+            graph.launch()
+        hawk.synchronize()
+        cupy.testing.assert_array_equal(z, cupy.full(n, value))
+
+
+@pytest.mark.gpu
 def test_a_reverse_kernel_after_a_device_reverse_step_reads_what_it_wrote():
     cupy = pytest.importorskip("cupy")
     n = 1 << 22

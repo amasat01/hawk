@@ -11,6 +11,7 @@ a guarded store keeps the prior value of a masked sample.
 
 from __future__ import annotations
 
+import hashlib
 import re
 
 import _embedded as E
@@ -34,10 +35,13 @@ N = 13
 
 @pytest.mark.parametrize("name, mode", CORPUS)
 def test_a_corpus_unit_compiles_strictly_under_c99_and_c11_and_passes_the_audit(tmp_path, cache_dir, name, mode):
-    report = export(K.CORPUS[name], tmp_path, precision=mode, cache_dir=cache_dir).report
+    art = export(K.CORPUS[name], tmp_path, precision=mode, cache_dir=cache_dir)
+    report = art.report
+    written = {"c": art.c_path, "h": art.h_path}
     assert [run["std"] for run in report["checks"]["cc"]] == ["c99", "c11"]
     assert [run["diagnostics"] for run in report["checks"]["cc"]] == [0, 0]
-    assert report["audit"] == {"hits": []}
+    assert report["audit"]["hits"] == []
+    assert report["audit"]["sha256"] == {k: hashlib.sha256(p.read_bytes()).hexdigest() for k, p in written.items()}
     assert report["scalar_mode"] == mode
 
 
