@@ -40,9 +40,13 @@ def test_a_team_form_matrix_holds_no_per_thread_frame_and_the_sidecar_states_the
 
 
 def test_a_wide_value_placed_in_a_plane_holds_no_local_frame_and_the_thread_form_keeps_it(
-    tmp_path, cache_dir
+    tmp_path, cache_dir, monkeypatch
 ):
     from _wide_kernels import fill_mask
+
+    # The frame is the assembler's: the front end keeps a wide value in virtual registers and only the assembler
+    # spills it, so the builds name a real architecture and the record must come from the assembler.
+    monkeypatch.setenv("HAWK_CUDA_ARCH", "sm_70")
 
     placed = hawk.build(
         [fill_mask], tmp_path / "auto", targets=("cuda",), cache_dir=cache_dir
@@ -55,6 +59,6 @@ def test_a_wide_value_placed_in_a_plane_holds_no_local_frame_and_the_thread_form
         settings=BuildSettings(wide_form="thread"),
     )
     assert cuda_target(sidecar_of(placed, "fill_mask"))["measured"]["local_bytes"] == 0
-    assert (
-        cuda_target(sidecar_of(pinned, "fill_mask"))["measured"]["local_bytes"] > 0
-    )  # the 512-wide value in one thread
+    kept = cuda_target(sidecar_of(pinned, "fill_mask"))["measured"]
+    assert kept["local_source"] == "ptxas"
+    assert kept["local_bytes"] > 0  # the 512-wide value in one thread

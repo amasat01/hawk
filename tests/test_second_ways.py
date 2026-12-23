@@ -43,7 +43,12 @@ _APPROVED_SECOND_WAYS = {
 
 #: Public submodules whose import needs a framework this machine may not have; each is a bridge to that framework, read
 #: only when it imports.
-_NEEDS_A_FRAMEWORK = {"hawk.frameworks.cupy": "cupy", "hawk.frameworks.warp": "warp"}
+_NEEDS_A_FRAMEWORK = {
+    "hawk.frameworks.cupy": "cupy",
+    "hawk.frameworks.jax": "jax",
+    "hawk.frameworks.torch": "torch",
+    "hawk.frameworks.warp": "warp",
+}
 
 
 def _public_modules() -> dict[str, ModuleType]:

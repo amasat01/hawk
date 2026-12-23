@@ -775,7 +775,7 @@ jobs:
           bar_v = np.zeros((3, 4))
           hawk.run(hawk.load(work, "energy_vjp"), v=v, bar_out=np.ones(4), bar_v=bar_v)
           assert np.allclose(bar_v, v), bar_v
-          assert "site-packages" in hawk._core.__file__, hawk._core.__file__
+          assert "site-packages" in hawk.__file__, hawk.__file__
           print(f"OK on {platform.machine()}: energy {e}")
           PY
           python readme_example.py

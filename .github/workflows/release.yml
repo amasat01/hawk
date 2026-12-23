@@ -5,12 +5,9 @@
 # artifacts are named by git tree hash, so publish.yml and docs.yml can find
 # and upload exactly what was tested here instead of rebuilding it.
 #
-# hawk._core is a HOST-ONLY nanobind extension (no CUDA language, no arch
-# list, no nvcc), so cibuildwheel is needed only for the per-Python/ABI tag.
-# The build DOES need the aether and eagle C++ HEADER TREES on disk
-# (`_build_roots.py` resolves $HAWK_AETHER_INCLUDE / $HAWK_EAGLE_INCLUDE
-# against source checkouts), so the manylinux container is given the two
-# sibling checkouts as extra bind mounts (`CIBW_CONTAINER_ENGINE` create_args).
+# hawk is one pure-Python wheel (its compiled code ships in the separate backend wheels), so it is built once, on one
+# runner, and tested on every Python. The `build` job makes that wheel and the sdist; the test jobs install the wheel
+# next to the backend wheels of the `backends` job.
 #
 # Release order: the backends first (the backends repository's own release), then hawk. The backends are never
 # built here: the `backends` job reads the range the built wheels require (tools/backend_range.py), refuses unless PyPI holds
@@ -47,140 +44,8 @@ env:
   SHARDS: "5"
 
 jobs:
-  # One leg per architecture; `build` below assembles them. The extension is host-only C++, so both legs are the same
-  # build: native runners, no emulation, same Python versions, manylinux_2_28.
-  wheels:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: x86_64
-            runner: ubuntu-24.04
-            plat: manylinux_x86_64
-          - arch: aarch64
-            runner: ubuntu-24.04-arm
-            plat: manylinux_aarch64
-          - arch: macos-arm64
-            runner: macos-15
-            plat: macosx_arm64
-    name: wheels (${{ matrix.arch }})
-    runs-on: ${{ matrix.runner }}
-    env:
-      CIBW_MANYLINUX_X86_64_IMAGE: manylinux_2_28
-      CIBW_MANYLINUX_AARCH64_IMAGE: manylinux_2_28
-      # no isolation, deps installed per Python first: an isolated build env sits at a random
-      # /tmp path that lands in every compile line, so ccache could never hit across runs
-      CIBW_BUILD_FRONTEND: "build; args: --no-isolation"
-      CIBW_BEFORE_BUILD: >-
-        python -m pip install 'scikit-build-core>=0.10' 'setuptools-scm>=8' 'ninja>=1.5'
-        'nanobind>=3.1,<4'
-      # Extra bind mounts: the sibling header trees are not inside
-      # package-dir, so cibuildwheel's default per-package-dir copy
-      # never sees them without this.
-      CIBW_CONTAINER_ENGINE: "docker; create_args: --volume ${{ github.workspace }}/aether:/sib/aether:ro --volume ${{ github.workspace }}/eagle:/sib/eagle:ro --volume ${{ github.workspace }}/.ccache-cibw:/ccache"
-      CIBW_ENVIRONMENT_LINUX: "HAWK_AETHER_INCLUDE=/sib/aether HAWK_EAGLE_INCLUDE=/sib/eagle CMAKE_BUILD_PARALLEL_LEVEL=2 CCACHE_DIR=/ccache CCACHE_MAXSIZE=500M CCACHE_COMPILERCHECK=content CMAKE_C_COMPILER_LAUNCHER=ccache CMAKE_CXX_COMPILER_LAUNCHER=ccache"
-      # macOS builds on the runner itself: the header trees are read in place
-      # MACOSX_DEPLOYMENT_TARGET: the oldest macOS the wheel is tagged for and runs on (the backends it requires state the same)
-      CIBW_ENVIRONMENT_MACOS: "MACOSX_DEPLOYMENT_TARGET=15.0 HAWK_AETHER_INCLUDE=${{ github.workspace }}/aether HAWK_EAGLE_INCLUDE=${{ github.workspace }}/eagle CCACHE_DIR=${{ github.workspace }}/.ccache-cibw CCACHE_MAXSIZE=500M CCACHE_COMPILERCHECK=content CMAKE_C_COMPILER_LAUNCHER=ccache CMAKE_CXX_COMPILER_LAUNCHER=ccache"
-      # ccache from EPEL (AlmaLinux 8); stats zeroed per run, printed before each repair
-      # EPEL mirrors fail often on aarch64: retry, then run uncached through a pass-through ccache stand-in;
-      # a stalled mirror never fails by itself, so each dnf call has a time limit
-      CIBW_BEFORE_ALL_LINUX: >-
-        git config --global --add safe.directory '*';
-        for i in 1 2 3; do timeout 120 dnf install -y epel-release && timeout 120 dnf install -y ccache && break; dnf clean all; done;
-        command -v ccache >/dev/null || { printf '%s\n' '#!/bin/sh' 'case $1 in -*) exit 0;; esac' 'exec "$@"' > /usr/local/bin/ccache;
-        chmod +x /usr/local/bin/ccache; };
-        CCACHE_DIR=/ccache ccache -z
-      CIBW_REPAIR_WHEEL_COMMAND_LINUX: "ccache -s; auditwheel repair -w {dest_dir} {wheel}"
-      # The dedicated test-wheel job below (with the AERIE
-      # wheels + the repo's own test suite) replaces cibuildwheel's
-      # built-in --test-command; skip it here to avoid solving sibling
-      # install twice.
-      CIBW_TEST_SKIP: "*"
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          path: hawk
-          fetch-depth: 0
-      - uses: ./hawk/.github/actions/tag-version
-        with:
-          path: hawk
-
-      - uses: ./hawk/.github/actions/companion
-        with: {repo: aether, path: aether, pins: hawk/.github/companions, token: "${{ secrets.SIBLING_READ_TOKEN || github.token }}"}
-
-      - uses: ./hawk/.github/actions/companion
-        with: {repo: eagle, path: eagle, pins: hawk/.github/companions, token: "${{ secrets.SIBLING_READ_TOKEN || github.token }}"}
-
-      # The finished wheels are remembered under a digest of everything that goes into them: the three header trees, the
-      # version, this workflow (cibuildwheel pins) and the platform. A hit skips the build; the checks downstream run on
-      # what is restored.
-      - id: wk
-        env:
-          PLAT: ${{ matrix.plat }}
-        run: |
-          args=(--tree hawk --skip docs/ --skip .github/ --tree aether --skip docs/ --skip tests/ --skip ci/ --skip CHANGELOG.md --skip README.md --skip CONTRIBUTING.md --skip CITATION.cff --skip Makefile --skip ruff.toml --skip .github/ --tree eagle --skip docs/ --skip tests/ --skip benchmarks/ --skip examples/ --skip ci/ --skip tools/ --skip CHANGELOG.md --skip README.md --skip CONTRIBUTING.md --skip CITATION.cff --skip Makefile --skip ruff.toml --skip environment-light.yml --skip .github/
-                --version hawk --file hawk/.github/workflows/release.yml --str "$PLAT $RUNNER_OS $RUNNER_ARCH")
-          if [ "$RUNNER_OS" = Linux ]; then
-            args+=(--str "manylinux_2_28 $(docker buildx imagetools inspect "quay.io/pypa/manylinux_2_28_$(uname -m)" --format '{{.Manifest.Digest}}' 2>/dev/null || true)")
-          fi
-          digest=$(hawk/.github/ci_digest.sh "${args[@]}") || exit 1
-          [ -n "$digest" ] || { echo "::error::empty digest"; exit 1; }
-          echo "key=wheels-v2-$PLAT-$digest" >> "$GITHUB_OUTPUT"
-      - id: wh
-        uses: actions/cache@v6
-        with:
-          path: dist
-          key: ${{ steps.wk.outputs.key }}
-      - if: steps.wh.outputs.cache-hit == 'true'
-        run: ls -l dist
-
-      # ccache inside the manylinux container: the runner directory is bind-mounted at /ccache; on macOS the build reads it in place
-      - if: steps.wh.outputs.cache-hit != 'true'
-        run: mkdir -p .ccache-cibw
-      - if: steps.wh.outputs.cache-hit != 'true' && runner.os == 'macOS'
-        run: brew install ccache
-      - uses: actions/cache@v6
-        if: steps.wh.outputs.cache-hit != 'true'
-        with:
-          path: ${{ github.workspace }}/.ccache-cibw
-          key: ccache-v2-${{ runner.os }}-${{ runner.arch }}-cibw-${{ hashFiles('**/*.h', '**/*.hpp', '**/*.cpp', '**/*.cu', '**/*.cuh', '**/CMakeLists.txt') }}
-          restore-keys: |
-            ccache-v2-${{ runner.os }}-${{ runner.arch }}-cibw-
-
-      - name: Build wheels (cibuildwheel 3.x; CPython 3.12-3.14 plus free-threaded 3.14t)
-        if: steps.wh.outputs.cache-hit != 'true'
-        uses: pypa/cibuildwheel@v3.4.1
-        with:
-          package-dir: hawk
-          output-dir: dist
-        env:
-          CIBW_BUILD: "cp312-${{ matrix.plat }} cp313-${{ matrix.plat }} cp314-${{ matrix.plat }} cp314t-${{ matrix.plat }}"
-      # 3.15 needs cibuildwheel 4.x: a second pass for the 3.15 tags only
-      - name: Build the CPython 3.15 and 3.15t wheels (cibuildwheel 4.x)
-        if: steps.wh.outputs.cache-hit != 'true'
-        uses: pypa/cibuildwheel@v4.3.3
-        with:
-          package-dir: hawk
-          output-dir: dist
-        env:
-          CIBW_ENABLE: ""
-          CIBW_BUILD: "cp315-${{ matrix.plat }} cp315t-${{ matrix.plat }}"
-      # on Linux the stats are printed inside the container, before each repair
-      - if: always() && steps.wh.outputs.cache-hit != 'true' && runner.os == 'macOS'
-        env:
-          CCACHE_DIR: ${{ github.workspace }}/.ccache-cibw
-        run: ccache -s
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: wheels-${{ matrix.arch }}
-          retention-days: 7
-          path: dist/
-
-  # Assembles what `wheels` built into the one artifact the rest of the workflow and publish.yml use.
+  # Builds the one wheel and the sdist: the artifact the rest of the workflow and publish.yml use.
   build:
-    needs: wheels
     outputs:
       tree: ${{ steps.tree.outputs.tree }}
     runs-on: ubuntu-24.04
@@ -193,12 +58,6 @@ jobs:
         with:
           path: hawk
 
-      - uses: ./hawk/.github/actions/companion
-        with: {repo: aether, path: aether, pins: hawk/.github/companions, token: "${{ secrets.SIBLING_READ_TOKEN || github.token }}"}
-
-      - uses: ./hawk/.github/actions/companion
-        with: {repo: eagle, path: eagle, pins: hawk/.github/companions, token: "${{ secrets.SIBLING_READ_TOKEN || github.token }}"}
-
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
@@ -210,28 +69,17 @@ jobs:
       - name: publish and deploy workflows only download, verify and upload
         run: python hawk/tools/ci_publish_subset.py
 
-      # sdist: scikit-build-core's sdist still needs the two header roots to stamp hawk's build digest
-      # at configure time (CMakeLists.txt point 3).
-      - name: Build the sdist
-        env:
-          HAWK_AETHER_INCLUDE: ${{ github.workspace }}/aether
-          HAWK_EAGLE_INCLUDE: ${{ github.workspace }}/eagle
-        run: cd hawk && python -m build --sdist --outdir ../dist
+      - name: Build the wheel and the sdist
+        run: python -m build --wheel --sdist --outdir dist hawk
 
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: wheels-*
-          merge-multiple: true
-          path: dist
-
-      - name: Six wheels per platform (3.12-3.15 plus 3.14t, 3.15t), none unrepaired
+      - name: Exactly one wheel, tagged py3-none-any
         run: |
-          for plat in manylinux*_x86_64 manylinux*_aarch64 macosx_*_arm64; do
-            n=$(find dist -name "*-${plat}.whl" | wc -l)
-            [ "$n" -eq 6 ] || { echo "::error::$n wheels for $plat, expected 6"; exit 1; }
-          done
-          [ "$(find dist -name '*.whl' | wc -l)" -eq 18 ] || { echo "::error::unexpected wheel in dist"; ls dist; exit 1; }
-          echo "OK: 6 wheels each for x86_64, aarch64 and macOS arm64"
+          n=$(find dist -name '*.whl' | wc -l)
+          [ "$n" -eq 1 ] || { echo "::error::$n wheels were built, expected exactly one"; ls dist; exit 1; }
+          case "$(basename dist/*.whl)" in
+            *-py3-none-any.whl) echo "OK: $(basename dist/*.whl)" ;;
+            *) echo "::error::the wheel is not tagged py3-none-any: $(basename dist/*.whl)"; exit 1 ;;
+          esac
 
       - run: python -m twine check --strict dist/*
 
@@ -508,7 +356,7 @@ jobs:
         with:
           name: test-wheel-${{ matrix.python-version }}
 
-  # The aarch64 and macOS arm64 wheels, installed and run on native runners: host build and run of the README example,
+  # The wheel installed and run on the aarch64 and macOS arm64 native runners: host build and run of the README example,
   # forward and vjp, and the Arm-only host loop rows. Not the whole suite: that needs the compile-only CUDA toolchain
   # (nvcc), which is x86_64 only, so test-wheel-shard above runs it.
   test-wheel-cpu:
@@ -564,7 +412,7 @@ jobs:
           probe: ${{ needs.backends.outputs.probe }}
         if: steps.memo.outputs.run == 'true'
 
-      - name: Fresh venv, install the backends and the arm wheel, pip check
+      - name: Fresh venv, install the backends and the wheel, pip check
         run: |
           set -euo pipefail
           python -m venv venv
@@ -610,7 +458,7 @@ jobs:
           hawk.run(hawk.load(work, "energy_vjp"), v=v, bar_out=np.ones(4), bar_v=bar_v)
           assert np.allclose(bar_v, v), bar_v
           assert platform.machine() in ("aarch64", "arm64"), platform.machine()
-          assert "site-packages" in hawk._core.__file__, hawk._core.__file__
+          assert "site-packages" in hawk.__file__, hawk.__file__
           print(f"OK on {platform.machine()}: energy {e}")
           PY
           HAWK_WORK="$RUNNER_TEMP/hawk_work" python readme_example.py
