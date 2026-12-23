@@ -56,6 +56,7 @@ Releases after 0.6.5 are on [GitHub](https://github.com/amasat01/hawk/releases):
 - A strided array bound to a `hawk.host_step` is refused when the step is called, naming the step and the argument, as a kernel's strided argument is: pass a contiguous copy.
 - A read-only array is accepted for an input of `hawk.run` (the kernel never writes it); a read-only array bound to a written plane is still refused by name.
 - The sidecar of a split kernel states `source` (the name, digest and slot names of the unit that lists its stages) and every sidecar states `slots`, the unit's slot table in the order a run binds by.
+- A host table runs a sample range again: the backend decides it from each launch's compiled unit.
 
 ### Added
 
