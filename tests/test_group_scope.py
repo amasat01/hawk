@@ -273,7 +273,7 @@ def test_a_lane_count_of_zero_is_refused_by_the_library():
 def test_over_an_axis_the_kernel_does_not_have_is_refused_by_the_library():
     with pytest.raises(
         HawkError,
-        match=r"membership 'axes' names the axis 'depth', which the lanes do not have",
+        match=r"membership 'axes' names the axis 'depth', which the kernel does not have \(sample axes: ",
     ):
 
         @hawk.kernel

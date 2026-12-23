@@ -62,7 +62,7 @@ def _build(entry, tmp_path, cache_dir, **options):
 
 
 def test_launch_bounds_are_refused_on_a_warp_per_sample_kernel(tmp_path, cache_dir):
-    with pytest.raises(HawkError, match=r"launch_bounds.*fill_mask.*warp per lane"):
+    with pytest.raises(HawkError, match=r"launch_bounds.*fill_mask.*warp per sample"):
         hawk.build(
             [W.fill_mask],
             tmp_path,
@@ -237,7 +237,7 @@ def test_a_placed_corpus_kernel_holds_no_local_memory(entry, mode, tmp_path, cac
 def test_the_device_text_writes_the_plane_in_a_loop_and_reads_it_back_by_the_rolled_sum(
     tmp_path, cache_dir
 ):
-    """A grouped kernel is not a warp per lane, so its device unit keeps the wide value in a tiled plane."""
+    """A grouped kernel is not a warp per sample, so its device unit keeps the wide value in a tiled plane."""
     refuse_device_row()
     _, bundle = _build(
         "matvec_in_grp",

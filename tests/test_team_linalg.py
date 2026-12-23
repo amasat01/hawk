@@ -436,7 +436,7 @@ def test_the_sidecar_names_the_team_stage_and_its_scratch(cache):
 
 
 def test_a_thread_form_matrix_above_32_is_refused_by_name(cache):
-    with pytest.raises(HawkError, match=r"linalg_form='thread' keeps the matrix in one lane"):
+    with pytest.raises(HawkError, match=r"linalg_form='thread' keeps the matrix in one sample"):
         _build(chol_kernel(CTX, 64), cache / "thread64", "host", "thread")
 
 

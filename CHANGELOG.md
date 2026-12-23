@@ -137,7 +137,7 @@ Releases after 0.6.5 are on [GitHub](https://github.com/amasat01/hawk/releases):
 
 ### Fixed
 
-- `hawk.sum` and `hawk.mean` with `policy="ordered"` over lane axes that are not the trailing ones returned wrong values; that call is now refused by name when the kernel is traced. The ordered sum over the trailing axes or over every axis, and the `auto` and `compensated` policies over any axes, are unchanged.
+- `hawk.sum` and `hawk.mean` with `policy="ordered"` over sample axes that are not the trailing ones returned wrong values; that call is now refused by name when the kernel is traced. The ordered sum over the trailing axes or over every axis, and the `auto` and `compensated` policies over any axes, are unchanged.
 
 ## 0.7.6 (2026-11-10)
 
