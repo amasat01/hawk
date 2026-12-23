@@ -2439,13 +2439,13 @@ def _cells_hawk_fills(sidecar: dict) -> set:
 
 
 def _require_description(sidecar: dict) -> None:
-    """Refuse by name a ``sidecar=`` dict that is not a unit description: one that states ``schema_version`` is a sidecar of the
-    0.7 line, any other lacking ``loads`` is missing that member."""
+    """Refuse by name a ``sidecar=`` dict that is not a unit description: one that states ``schema_version`` is the document of a
+    build of the 0.7 line, any other lacking ``loads`` is missing that member."""
     if "loads" in sidecar:
         return
     if "schema_version" in sidecar:
         raise HawkError(
-            "sidecar= is a sidecar of the 0.7 line: it states schema_version "
+            "sidecar= is the document of a build of the 0.7 line: it states schema_version "
             f"{sidecar['schema_version']} and a unit description of this release has no such member; build the unit again with "
             "this release and pass the description it publishes"
         )

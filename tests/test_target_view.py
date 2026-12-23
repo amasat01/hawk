@@ -167,7 +167,7 @@ def test_a_dict_of_the_old_sidecar_line_passed_as_sidecar_is_refused_by_name(tmp
     old = {"schema_version": 3, "format": "host", "pattern": "pure"}
     with pytest.raises(
         hawk.HawkError,
-        match=r"sidecar=.*a sidecar of the 0\.7 line: it states schema_version 3.*build the unit again with this release",
+        match=r"sidecar= is the document of a build of the 0\.7 line: it states schema_version 3.*build the unit again with this release",
     ):
         hawk.load(bundle.directory, "standard", sidecar=old)
 

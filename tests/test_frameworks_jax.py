@@ -1363,6 +1363,37 @@ def test_a_launch_waits_for_the_producers_pending_work_on_the_device(tmp_path):
         np.testing.assert_array_equal(np.asarray(result), want)
 
 
+@pytest.mark.gpu
+@pytest.mark.parametrize("non_blocking", [False, True])
+def test_a_jax_card_array_is_described_and_bound_beside_a_capture_that_stays_whole(
+    tmp_path, non_blocking
+):
+    """jax takes no stream code that asks for no ordering, it is asked with none stated. Oracle: the caller's graph ends
+    whole and triples its array, and the launch after it leaves ``2 v``."""
+    import cupy as cp
+
+    v = jax.device_put(np.arange(15.0).reshape(3, 5), _device("cuda"))
+    v.block_until_ready()
+    out, filled = cp.zeros((3, 5)), cp.ones(4)
+    plan = _vec_plan(tmp_path)
+    plan.bind(v=v, w=v, a=out).close()  # the unit is loaded before the capture
+    stream = cp.cuda.Stream(non_blocking=non_blocking)
+    cp.cuda.Device().synchronize()
+    stream.begin_capture()
+    try:
+        with stream:
+            cp.multiply(filled, 3.0, out=filled)
+        bound = plan.bind(v=v, w=v, a=out)
+    finally:  # raises when the bind ended the capture
+        graph = stream.end_capture()
+    graph.launch(stream=stream)
+    stream.synchronize()
+    np.testing.assert_array_equal(cp.asnumpy(filled), np.full(4, 3.0))
+    bound.launch()
+    bound.close()
+    np.testing.assert_array_equal(cp.asnumpy(out), np.asarray(v) * 2.0)
+
+
 def test_a_promotion_copy_can_be_made_an_error_by_a_filter(ops):
     """A promotion warning is a filterable warning of its own class: an error filter makes
     the copy an error before anything runs."""

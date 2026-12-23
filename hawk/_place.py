@@ -110,7 +110,12 @@ class _Checked:
 
     def __dlpack__(self, **kwargs):
         """The exporter's capsule, made with the array's device current (:func:`card_current`), refused by name when it is not
-        one."""
+        one. An ask for no ordering is put as the array's library spells it (:data:`_UNSTATED_ORDERING`)."""
+        if (
+            kwargs.get("stream") == NO_ORDERING
+            and _library_name(self._array) in _UNSTATED_ORDERING
+        ):
+            kwargs["stream"] = None
         card = self._card
         if card is None or card[1]() == card[0]:
             capsule = self._array.__dlpack__(**kwargs)
@@ -286,6 +291,11 @@ STREAM_BESIDE_CAPTURE = getattr(_aerie, "EG_STREAM_BESIDE_CAPTURE", 3)
 #: The DLPack stream code that asks a producer for no ordering: the consumer orders its read itself.
 NO_ORDERING = -1
 
+#: The array libraries whose exporter reads :data:`NO_ORDERING` as the handle of a stream and fails on it: asked with no stream
+#: stated, they order nothing. Other libraries order an export with no stream stated on the default stream, which ends a
+#: capture that holds it, so neither form serves all.
+_UNSTATED_ORDERING = frozenset({"jax"})
+
 
 class Export(enum.Enum):
     """Why hawk asks a caller's array to export itself: to HAND its memory OVER to the runtime (a wrap, a bind), to LOOK at what
@@ -398,6 +408,11 @@ def _library(like):
     )
 
 
+def _library_name(like) -> str:
+    """The top-level name of the array library ``like`` comes from (:func:`_library`); empty when it states none."""
+    return getattr(_library(like), "__name__", "").partition(".")[0]
+
+
 #: For an array library that keeps a current device: its cheapest ask of the calling thread's current device, and how it makes
 #: device ``ordinal`` current for a block and puts the caller's back after it. The calling thread has one current device, which
 #: every CUDA library in the process reads, so the library of the caller's own arrays sets it for all of them.
@@ -429,7 +444,7 @@ def _card_calls(value):
     calls = _CARD_CALLS.get(type(value), False)
     if calls is False:
         library = _library(unmarked(value))
-        made = _CARD_LIBRARIES.get(getattr(library, "__name__", "").partition(".")[0])
+        made = _CARD_LIBRARIES.get(_library_name(unmarked(value)))
         calls = None if made is None else (made[0](library), made[1](library))
         _CARD_CALLS[type(value)] = calls
     return calls
