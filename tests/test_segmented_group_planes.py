@@ -13,7 +13,9 @@ import numpy as np
 import pytest
 
 import hawk
-from hawk import backends, runtime
+import hawk.math as m
+from hawk import Index, Mutable, Scalar, Terminated, backends, runtime
+from hawk.ext import Guard, Kind
 
 
 def test_the_source_unit_of_a_staged_group_branch_names_the_other_branches_in_its_deps(monkeypatch):
@@ -79,3 +81,39 @@ def test_deploy_dispatch_refuses_a_word_that_is_no_strategy(cache_dir):
 def test_deploy_dispatch_is_refused_on_a_kernel_with_no_dispatch_group(cache_dir):
     with pytest.raises(hawk.HawkError, match=r"'fill_mask'.*no dispatch group"):
         hawk.deploy(W.CORPUS["fill_mask"].kernel, dispatch="segmented", targets=("host",), cache_dir=cache_dir)
+
+
+TWO_MASKS = Kind("segmented_two_masks", guard=Guard(masks=("terminated", "rejected")))
+
+
+def over_a_written_selector(k: Mutable[Index], x: Scalar, terminated: Terminated, rejected: Terminated, y: Mutable[Scalar]):
+    y = y + x + m.dispatch(k, [0.0, 100.0, 200.0], strategy="auto")
+    k = m.where(k > 99, k - 1, k)
+
+
+def over_a_read_selector(k: Index, x: Scalar, terminated: Terminated, rejected: Terminated, y: Mutable[Scalar]):
+    y = y + x + m.dispatch(k, [0.0, 100.0, 200.0], strategy="auto")
+
+
+@pytest.mark.parametrize("target", ["host", pytest.param("cuda", marks=pytest.mark.gpu)])
+@pytest.mark.parametrize("kind, guarding", [(None, ("terminated",)), (TWO_MASKS, ("terminated", "rejected"))])
+@pytest.mark.parametrize("selector", [over_a_written_selector, over_a_read_selector])
+def test_a_segmented_group_leaves_alone_a_sample_set_in_a_mask_its_kernel_only_reads(
+    selector, kind, guarding, target, cache_dir
+):
+    """Oracle: the closed form of one launch, over a selector the kernel writes (a sweep unit) and one it only reads."""
+    n = 12
+    xp = np if target == "host" else pytest.importorskip("cupy")
+    k = np.array([2, 0, 1] * 4, dtype=np.int32)
+    x = np.arange(n, dtype=np.float64)
+    masks = {"terminated": np.arange(n) % 5 == 3, "rejected": np.arange(n) % 4 == 1}
+    kernel = hawk.kernel(selector) if kind is None else hawk.kernel(selector, kind=kind)
+    plan = hawk.deploy(kernel, dispatch="segmented", targets=(target,), precision="float64", cache_dir=cache_dir)
+    planes = {name: xp.asarray(plane) for name, plane in {"k": k, "x": x, "y": np.zeros(n), **masks}.items()}
+    plan(**planes)
+    hawk.synchronize()
+    got = {name: np.asarray(plane if xp is np else plane.get()) for name, plane in planes.items()}
+    left = np.logical_or.reduce([masks[name] for name in guarding])
+    np.testing.assert_array_equal(got["y"], np.where(left, 0.0, x + 100.0 * k))
+    for name, mask in masks.items():
+        np.testing.assert_array_equal(got[name], mask)

@@ -24,6 +24,7 @@ import warnings
 import _wide_kernels as W
 import numpy as np
 import pytest
+from _ptx_live import live_words
 from conftest import cuda_target, refuse_device_row, sidecar_of
 
 import hawk
@@ -682,6 +683,26 @@ def _set_registers(root: pathlib.Path, cache: pathlib.Path, arch: str) -> dict:
     return out
 
 
+def _set_live(root: pathlib.Path) -> dict:
+    """``{bits: (words live at most, words live at most in its loop)}`` of the emitted code of the kernel over a set of samples
+    of 32 and of 64 bits. With no card in sight and no architecture stated the build leaves the text it emitted (PTX)."""
+    out = {}
+    for bits in (32, 64):
+        kind = Kind(f"gate_set{bits}", samples=IndexSet(width=bits))
+        where = root / f"c8_text_{bits}"
+        hawk.build(
+            [W.sample_set_kernel(kind)],
+            where,
+            precision="float32",
+            targets=("cuda",),
+            cache_dir=where / "cache",
+            kind=kind,
+        )
+        (text,) = where.rglob("*.ptx")
+        out[bits] = live_words(text.read_text())
+    return out
+
+
 def _gate_arch() -> str:
     """The architecture A1 and C8 compile for: the stated one (``HAWK_GATE_ARCH``), else the card's."""
     if ARCH:
@@ -694,16 +715,23 @@ def _figures(root: pathlib.Path, arch: str) -> None:
     """Build what A1 and C8 read, launching nothing, and write its resources to ``root/figures.json``."""
     builds = _resources(root / "tree", CACHE / "tree", arch)
     regs = _set_registers(root, CACHE / "tree", arch)
+    live = _set_live(root)
     for resources in builds.values():
         del resources["text"]
     (root / "figures.json").write_text(
-        json.dumps({"builds": [*builds.items()], "regs": [*regs.items()]})
+        json.dumps(
+            {
+                "builds": [*builds.items()],
+                "regs": [*regs.items()],
+                "live": [*live.items()],
+            }
+        )
     )
 
 
 def _figures_with_no_card(root: pathlib.Path, arch: str) -> dict:
-    """``{"builds": {(entry, mode): resources}, "regs": {(arch, bits): resources}}`` of :func:`_figures`, from a process that sees no
-    card."""
+    """``{"builds": {(entry, mode): resources}, "regs": {(arch, bits): resources}, "live": {bits: words}}`` of :func:`_figures`,
+    from a process that sees no card."""
     # Only a compiled image has register and spill figures. The backend writes PTX, which has none, when the card's driver can
     # load what the compiler writes, and compiles the image itself when it knows no driver: so the card is hidden here. With
     # no card to ask, the architecture has to be stated, or the backend builds for a virtual one, which is PTX again.
@@ -722,7 +750,10 @@ def _figures_with_no_card(root: pathlib.Path, arch: str) -> dict:
     if done.returncode:
         raise SystemExit(f"FAIL  A1, C8  the builds failed:\n{done.stderr[-2000:]}")
     figures = json.loads((root / "figures.json").read_text())
-    return {part: {tuple(k): v for k, v in rows} for part, rows in figures.items()}
+    return {
+        part: {tuple(k) if isinstance(k, list) else k: v for k, v in rows}
+        for part, rows in figures.items()
+    }
 
 
 def _no_figures(made: set) -> str:
@@ -802,13 +833,15 @@ def _gate(root: pathlib.Path) -> int:
     if unstated:
         not_run.append(_not_run("C8", _no_figures(unstated)))
     else:
-        regs = {k: v["regs"] for k, v in regs.items()}
+        # what the code needs is counted in the emitted text; ptxas's own count is what it chose to use, held to the bound alone
+        regs = {f"{at} {bits} bits": v["regs"] for (at, bits), v in regs.items()}
+        live = figures["live"]
         ok &= _line(
             "C8",
-            regs[arch, 32] <= 124
-            and regs[arch, 32] <= regs[arch, 64]
-            and regs["sm_80", 32] <= regs["sm_80", 64],
-            f"index set regs {arch} {regs[arch, 64]} -> {regs[arch, 32]} (<= 124), sm_80 {regs['sm_80', 64]} -> {regs['sm_80', 32]} (no increase)",
+            max(regs.values()) <= 124
+            and all(narrow <= wide for narrow, wide in zip(live[32], live[64])),
+            f"index set: words live at most (anywhere, in the loop) {tuple(live[32])} with 32-bit indices, "
+            f"{tuple(live[64])} with 64-bit ones (no more); registers {regs} (<= 124)",
         )
     # A3: the corpus against NumPy's bits
     values = []
@@ -974,6 +1007,50 @@ def test_the_gate_build_states_the_architecture_only_when_one_is_given(
     monkeypatch.setattr(hawk, "build", lambda *args, **kwargs: asked.update(kwargs))
     W.build(next(iter(W.CORPUS)), "float64", arch, tmp_path, tmp_path / "cache")
     assert asked["options"] == stated
+
+
+#: A sum over a table with a 64-bit counter, as a hand-written entry.
+_LOOP_TEXT = """
+.visible .entry loop(.param .u64 loop_param_0)
+{
+\t.reg .pred \t%p<3>;
+\t.reg .f32 \t%f<4>;
+\t.reg .b32 \t%r<2>;
+\t.reg .b64 \t%rd<5>;
+
+\tld.param.u64 \t%rd1, [loop_param_0];
+\tld.global.u32 \t%r1, [%rd1];
+\tmov.f32 \t%f1, 0f00000000;
+\tmov.u64 \t%rd2, 0;
+$L__BB0_1:
+\tadd.s64 \t%rd3, %rd1, %rd2;
+\tld.global.f32 \t%f2, [%rd3];
+\tadd.f32 \t%f1, %f1, %f2;
+\tadd.s64 \t%rd2, %rd2, 4;
+\tcvt.u32.u64 \t%r1, %rd2;
+\tsetp.lt.u32 \t%p1, %r1, 64;
+\t@%p1 bra \t$L__BB0_1;
+\tst.global.f32 \t[%rd1], %f1;
+\tret;
+}
+"""
+
+
+def test_the_live_words_of_a_text_are_the_values_a_later_instruction_reads():
+    start = "mov.u64 \t%rd2, 0;"
+    # at the load: the base, the counter and the address read through (two words each) and the sum
+    assert live_words(_LOOP_TEXT) == (7, 7)
+    # a value the loop reads and never writes is live all through it
+    step = _LOOP_TEXT.replace(start, start + "\n\tmov.u64 \t%rd4, 4;")
+    assert live_words(step.replace("%rd2, %rd2, 4", "%rd2, %rd2, %rd4")) == (9, 9)
+    # a value written again before it is read is dead until then, but a guarded write may not happen
+    early = _LOOP_TEXT.replace(start, start + "\n\tmov.f32 \t%f3, 0f00000000;")
+    for guard, words in (("", 7), ("@%p1 ", 8)):
+        late = f"{guard}mov.f32 \t%f3, %f1;\n\tst.global.f32 \t[%rd1], %f3;\n\tret;"
+        assert live_words(early.replace("ret;", late)) == (words, words)
+    assert live_words(_LOOP_TEXT.replace("@%p1 bra \t$L__BB0_1;", "")) == (7, 0)
+    with pytest.raises(ValueError, match="does not follow 'call"):
+        live_words(_LOOP_TEXT.replace("ret;", "call.uni f;\n\tret;"))
 
 
 #: Builds one corpus kernel for the architecture given (or none) and prints its form of image and its register count.
