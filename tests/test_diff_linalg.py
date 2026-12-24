@@ -173,7 +173,9 @@ def test_the_cholesky_factor_jvp_matches_the_closed_form_where_it_is_hard(n, nam
     got = evaluate(jvp(_factor_kernel(n)), {"A": a, "dot_A": e})["dot_L"]
     expect = _cholesky_jvp_closed_form(a, e)
     assert np.isfinite(got).all()
-    assert np.abs(got - expect).max() <= 1e-9 * np.abs(expect).max()
+    # the rounding of A is amplified by its condition number in both computations
+    cond = eigs(n).max() / eigs(n).min()
+    assert np.abs(got - expect).max() <= max(1e-9, 10 * np.finfo(float).eps * cond) * np.abs(expect).max()
 
 
 @pytest.mark.parametrize("n", [3, 8])

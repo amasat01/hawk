@@ -562,11 +562,7 @@ def test_training_switch_rewrites_the_kind_plane_without_rebuild_or_retrace(
 
     bound = p.bind(k=kind_dev, bs=bs_dev, y=y_dev)
 
-    stream = cupy.cuda.Stream(non_blocking=True)
-    with stream, hawk.Stream(stream.ptr):
-        stream.begin_capture()
-        bound.launch()
-        graph = stream.end_capture()
+    graph = hawk.Graph().add(bound).build()
     graph_id = id(graph)
 
     digest_before = dispatch_bundle.key
@@ -583,8 +579,8 @@ def test_training_switch_rewrites_the_kind_plane_without_rebuild_or_retrace(
 
     _build.build_bundle = _spy
     try:
-        graph.launch(stream=stream)
-        stream.synchronize()
+        graph.launch()
+        graph.synchronize()
         out1 = cupy.asnumpy(y_dev)
 
         # REWRITE the kind plane IN PLACE — a plane WRITE, cupy, no rebuild —
@@ -593,8 +589,8 @@ def test_training_switch_rewrites_the_kind_plane_without_rebuild_or_retrace(
         kind_dev[...] = cupy.asarray(kind_second)
         assert id(graph) == graph_id
 
-        graph.launch(stream=stream)
-        stream.synchronize()
+        graph.launch()
+        graph.synchronize()
         out2 = cupy.asnumpy(y_dev)
     finally:
         _build.build_bundle = real_build_bundle
@@ -766,16 +762,7 @@ def test_a_kernel_written_kind_plane_is_consumed_in_the_same_captured_graph(
     bound_router = router.bind(logits=logits_dev, kind=kind_dev)
     bound_consumer = consumer.bind(x=x_dev, kind=kind_dev, y=y_dev)
 
-    # The seeds above (cp.asarray / cp.zeros) ran on the legacy stream, which
-    # a non-blocking stream is NOT ordered after: under GPU load the zero
-    # fill of kind_dev can land after the graph's own write.
-    cp.cuda.Stream.null.synchronize()
-    stream = cp.cuda.Stream(non_blocking=True)
-    with stream, hawk.Stream(stream.ptr):
-        stream.begin_capture()
-        bound_router.launch()
-        bound_consumer.launch()
-        graph = stream.end_capture()
+    graph = hawk.Graph().add(bound_router).add(bound_consumer).build()
 
     _build = sys.modules["hawk.artifact.build"]
     calls = {"n": 0}
@@ -787,15 +774,14 @@ def test_a_kernel_written_kind_plane_is_consumed_in_the_same_captured_graph(
 
     _build.build_bundle = _spy
     try:
-        graph.launch(stream=stream)
-        stream.synchronize()
+        graph.launch()
+        graph.synchronize()
         kind_first = cp.asnumpy(kind_dev)
         y_first = cp.asnumpy(y_dev)
         # EVIDENCE rewrite only -- the kind plane is the graph's own to write.
         logits_dev[...] = cp.asarray(-logits)
-        cp.cuda.Stream.null.synchronize()  # same legacy-stream seed, same order
-        graph.launch(stream=stream)
-        stream.synchronize()
+        graph.launch()
+        graph.synchronize()
         kind_second = cp.asnumpy(kind_dev)
         y_second = cp.asnumpy(y_dev)
     finally:
