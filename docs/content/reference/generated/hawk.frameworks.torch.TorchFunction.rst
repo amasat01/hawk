@@ -17,9 +17,6 @@
    
       ~TorchFunction.__init__
    
-   
-      ~TorchFunction.prepare
-   
 
    
    

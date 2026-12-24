@@ -23,7 +23,7 @@ from hawk.runner import ActiveSet
 
 from ._layout import ShapeError, is_vector, sample_shape, scalar_plane
 
-#: The bound argument sets kept for a function beside the pinned ones.
+#: The bound argument sets kept for a function.
 KEPT = 16
 
 
@@ -155,12 +155,12 @@ def bind(level, mode, planes, stream) -> BoundSet:
     return BoundSet(bound, planes, stream)
 
 
-def refuse_in_capture(entry: BoundSet) -> None:
-    """Refuse by name while a stream capture is open, before the bridge writes a plane of ``entry``: the library's own writes
-    would be recorded into the caller's graph though the launch after them is refused."""
-    if entry.stream is not None:
-        device = _place.device_of(next(iter(entry.planes.values())))
-        _place.refuse_open_capture(_place.door_of(device))
+def refuse_in_capture(stream, array) -> None:
+    """Refuse by name while a stream capture is open, before the bridge makes, binds or writes anything for a launch of
+    ``array``'s place on ``stream`` (``None`` on the host): the bridge's own writes would be recorded into the caller's graph
+    though the launch after them is refused."""
+    if stream is not None:
+        _place.refuse_open_capture(_place.door_of(_place.device_of(array)))
 
 
 def launch(entry: BoundSet) -> None:
@@ -170,33 +170,22 @@ def launch(entry: BoundSet) -> None:
 
 
 class BoundSets:
-    """The bound sets of one function: the most recently used ones, and the pinned
-    ones, which live as long as the function."""
+    """The bound sets of one function: the :data:`KEPT` most recently used ones."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._recent: OrderedDict = OrderedDict()
-        self._pinned: dict = {}
 
-    def get(self, key, make, *, pin) -> BoundSet | None:
-        """The set of ``key``, made by ``make`` on the first ask (``None``: never make);
-        ``pin`` keeps it as long as the function."""
+    def get(self, key, make) -> BoundSet:
+        """The set of ``key``, made by ``make`` on the first ask."""
         with self._lock:
-            entry = self._pinned.get(key)
-            if entry is not None:
-                return entry
             entry = self._recent.pop(key, None)
             if entry is None:
-                if make is None:
-                    return None
                 entry = make()
-            if pin:
-                self._pinned[key] = entry
-            else:
-                self._recent[key] = entry
-                while len(self._recent) > KEPT:
-                    # dropped, not closed: a launch on another thread may still hold it
-                    self._recent.popitem(last=False)
+            self._recent[key] = entry
+            while len(self._recent) > KEPT:
+                # dropped, not closed: a launch on another thread may still hold it
+                self._recent.popitem(last=False)
             return entry
 
 

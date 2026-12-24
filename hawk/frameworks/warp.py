@@ -39,11 +39,8 @@ kernel finishes comes back as the last output, a copy of the input mask.
 
 Bound plans are kept, one for each set of arrays (address, shape and dtype of every
 array, and the stream), and each holds its arrays, so an address is not reused while
-its plan lives. Outside captures the sixteen most recently used sets are kept; a loop
-that makes new arrays on every call would otherwise grow without bound. A set made by
-:meth:`WarpFunction.prepare` or launched inside a capture is kept as long as the
-function, because a captured graph replays the plan's own memory: keep the function
-alive as long as its graphs.
+its plan lives. The sixteen most recently used sets are kept; a loop that makes new
+arrays on every call would otherwise grow without bound.
 
 Capture: a call or a ``tape.backward()`` while a graph capture is open is refused by
 name and writes nothing into the captured graph. Capture Warp's own launches with
@@ -221,7 +218,7 @@ class WarpFunction:
         self, kernel, *, wrt=None, cache_dir=None, options=None, layout="auto"
     ):
         """Read ``kernel`` as a bridge binds it; nothing is deployed until the first
-        call or :meth:`prepare`."""
+        call."""
         with LOCK:
             self._root = Level(
                 promote(kernel),
@@ -259,8 +256,9 @@ class WarpFunction:
         """
         given = given_out(self.name, self.outputs, out)
         values, device, n, layout = self._values(args, kwargs, given)
-        capturing = device.is_capturing
-        if capturing and not device.is_cuda:
+        stream = _stream_of(device)
+        refuse_in_capture(stream, next(iter(values.values())))
+        if device.is_capturing and not device.is_cuda:
             raise HawkError(
                 f"{_WHO}: {self.name!r} runs on the host, which a Warp CPU graph capture "
                 "does not record (its replay would skip it); call it outside the capture, "
@@ -278,20 +276,13 @@ class WarpFunction:
         if asks and not self.wrt:
             self._refuse_forward_only()
         recording = asks and any(values[k].requires_grad for k in self.wrt)
-        if capturing and set(given) != set(self.outputs):
-            raise HawkError(
-                f"{_WHO}: {self.name!r}: a Warp graph capture is open, so pass out= with "
-                "the arrays that fn.prepare(...) returned (or an earlier call used)"
-            )
         outs, reordered = self._outputs(
             values, given, device, n, mode, layout, recording
         )
         copies_on = tape if asks else None
-        values = self._dense(values, layout, copies_on, may_copy=not capturing)
-        values = self._promoted(values, mode, copies_on, may_copy=not capturing)
-        stream = _stream_of(device)
-        entry = self._forward(values, outs, device, mode, stream, pin=capturing)
-        refuse_in_capture(entry)
+        values = self._dense(values, layout, copies_on)
+        values = self._promoted(values, mode, copies_on)
+        entry = self._forward(values, outs, device, mode, stream)
         self._reset(values, outs)
         launch(entry)
         made = dict(zip(self.outputs, outs))
@@ -302,40 +293,6 @@ class WarpFunction:
                 wp.copy(target, made[name].transpose())
         result = tuple(reordered.get(name, array) for name, array in made.items())
         return result[0] if len(result) == 1 else result
-
-    def prepare(self, *args, out=None, backward=False, **kwargs):
-        """Deploy the kernel and bind it to these arrays before a graph capture, without
-        launching, and keep the bound plan as long as the function. ``args``, ``kwargs``
-        and ``out`` are those of the call; ``backward=True`` also binds the reverse
-        kernel for a ``tape.backward()`` inside the capture. The plan is bound for the
-        stream that is current now.
-
-        :returns: the output arrays, as the call returns them: pass them as ``out=``.
-        """
-        given = given_out(self.name, self.outputs, out)
-        values, device, n, layout = self._values(args, kwargs, given)
-        if device.is_capturing:
-            raise HawkError(
-                f"{_WHO}: {self.name!r}: prepare() binds a plan, which cannot be done "
-                "while a graph capture is open; call it before wp.capture_begin"
-            )
-        if backward and not self.wrt:
-            self._refuse_forward_only()
-        mode = self._mode(values)
-        outs, reordered = self._outputs(
-            values, given, device, n, mode, layout, backward
-        )
-        if reordered:
-            name = next(iter(reordered))
-            self._refuse_copy(f"{name!r} is returned sample-major", "(width, n)")
-        values = self._dense(values, layout, None, may_copy=False)
-        values = self._promoted(values, mode, None, may_copy=False)
-        stream = _stream_of(device)
-        self._forward(values, outs, device, mode, stream, pin=True)
-        if backward:
-            outputs = dict(zip(self.outputs, outs))
-            self._adjoint_bound(values, outputs, device, n, mode, stream, pin=True)
-        return outs[0] if len(outs) == 1 else tuple(outs)
 
     def _refuse_forward_only(self):
         raise HawkError(
@@ -393,13 +350,7 @@ class WarpFunction:
         floats = [(k, _np_dtype(v)) for k, v in values.items() if sig.is_float(k)]
         return call_mode(f"{_WHO} {self.name}", floats, promote=True)
 
-    def _refuse_copy(self, what, wanted, copy="a copy"):
-        raise HawkError(
-            f"{_WHO}: {self.name!r}: {what}, and {copy} makes a new array that a "
-            f"capture cannot have bound; pass it {wanted}"
-        )
-
-    def _dense(self, values, layout, tape, *, may_copy) -> dict:
+    def _dense(self, values, layout, tape) -> dict:
         """``values`` component-major and contiguous: a sample-major plane transposed, a
         copy made where the view is not contiguous."""
         sig = self._root.sig
@@ -409,16 +360,12 @@ class WarpFunction:
             view = array.transpose() if reorder else array
             if not view.is_contiguous:
                 if not array.is_contiguous:
-                    if not may_copy:
-                        self._refuse_copy(f"{name!r} is not contiguous", "contiguous")
                     warn_noncontiguous(name, stacklevel=3)
-                elif not may_copy:
-                    self._refuse_copy(f"{name!r} is sample-major", "(width, n)")
                 view = _copied(view, tape)
             made[name] = view
         return made
 
-    def _promoted(self, values, mode, tape, *, may_copy) -> dict:
+    def _promoted(self, values, mode, tape) -> dict:
         """``values`` with every narrower float plane cast up to ``mode`` on its device,
         by a Warp launch a tape records."""
         sig = self._root.sig
@@ -427,12 +374,6 @@ class WarpFunction:
             if not sig.is_float(name) or _np_dtype(array) == sig.dtype(name, mode):
                 continue
             want = sig.dtype(name, mode)
-            if not may_copy:
-                self._refuse_copy(
-                    f"array {name!r} is {_np_dtype(array).name} in a {mode} call",
-                    f"as {want.name}",
-                    "a cast",
-                )
             warn_promoted(name, _np_dtype(array).name, want.name, stacklevel=3)
             wide = wp.empty(
                 array.shape,
@@ -504,23 +445,12 @@ class WarpFunction:
                 _copy_values(array, values[name])
 
     # -- the bound sets ----------------------------------------------------------------
-    def _bound(self, level, device, stream, arrays, make, *, pin) -> BoundSet:
+    def _bound(self, level, device, stream, arrays, make) -> BoundSet:
         """The bound set of ``level`` over ``arrays`` (:func:`_key`), made by ``make`` on
-        the first ask; inside a capture it must exist already."""
-        capturing = device.is_capturing
-        key = _key(level, device, stream, arrays)
-        entry = self._plans.get(key, None if capturing else make, pin=pin or capturing)
-        if entry is None:
-            raise HawkError(
-                f"{_WHO}: {level.label!r} has no plan bound to these arrays on this "
-                "stream, and a Warp graph capture is open (a plan cannot be bound inside "
-                "one); call fn.prepare(...) with the same arrays (backward=True for a "
-                "tape.backward() inside the capture), or run the call once, before "
-                "wp.capture_begin"
-            )
-        return entry
+        the first ask."""
+        return self._plans.get(_key(level, device, stream, arrays), make)
 
-    def _forward(self, values, outs, device, mode, stream, *, pin) -> BoundSet:
+    def _forward(self, values, outs, device, mode, stream) -> BoundSet:
         """The bound kernel over the inputs ``values`` and the outputs ``outs``. A
         carried plane is both, so the key holds the two arrays."""
         made = dict(zip(self.outputs, outs))
@@ -532,13 +462,10 @@ class WarpFunction:
             stream,
             arrays,
             lambda: bind(self._root, mode, planes, stream),
-            pin=pin,
         )
 
     # -- the backward ------------------------------------------------------------------
-    def _adjoint_bound(
-        self, values, outputs, device, n, mode, stream, *, pin=False
-    ) -> BoundSet:
+    def _adjoint_bound(self, values, outputs, device, n, mode, stream) -> BoundSet:
         """The bound reverse kernel for the primal ``values`` and the gradient arrays of
         ``outputs``, with the bridge's own gradient, zero-seed and masked-seed planes."""
         level, _names, seeds = reverse_of(self._root, self.outputs)
@@ -566,7 +493,7 @@ class WarpFunction:
             return bind(level, mode, planes, stream)
 
         arrays = {**values, **grads}
-        return self._bound(level, device, stream, arrays, make, pin=pin)
+        return self._bound(level, device, stream, arrays, make)
 
     def _record(self, tape, values, outputs, device, n, mode) -> None:
         """Record the backward of one forward call on ``tape``."""
@@ -579,10 +506,9 @@ class WarpFunction:
 
         def backward():
             level, names, seeds = reverse_of(self._root, self.outputs)
-            entry = self._adjoint_bound(
-                values, outputs, device, n, mode, _stream_of(device)
-            )
-            refuse_in_capture(entry)
+            stream = _stream_of(device)
+            refuse_in_capture(stream, next(iter(values.values())))
+            entry = self._adjoint_bound(values, outputs, device, n, mode, stream)
             mask = values[sig.terminated] if sig.state and sig.terminated else None
             for seed, output in seeds.items():
                 grad, bound = outputs[output].grad, entry.planes[seed]

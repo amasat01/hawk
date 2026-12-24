@@ -375,7 +375,7 @@ def _cupy_captures(cupy, card: int) -> bool:
 
 
 def _warp_captures(warp, card: int) -> bool:
-    """Whether Warp's device ``card`` captures (any thread's capture); a Warp whose runtime is not initialised is asked nothing."""
+    """Whether Warp captures on the device asked about (any thread's capture); a Warp whose runtime is not initialised is asked nothing."""
     started = getattr(getattr(warp, "_src", None), "context", None)
     return getattr(started, "runtime", None) is not None and bool(
         warp.get_cuda_device(card).is_capturing
@@ -402,7 +402,7 @@ class _Answer(enum.Enum):
 
 def _answered(question, library, card: int) -> _Answer:
     """The answer of ``question``: a raise carrying 906 is a capture of another party, any other raise (a missing attribute, a
-    library with no card) is no answer, which is not capturing."""
+    library with no device) is no answer, which is not capturing."""
     try:
         return _Answer.CAPTURES if question(library, card) else _Answer.NO
     except Exception as error:
@@ -413,7 +413,7 @@ def _answered(question, library, card: int) -> _Answer:
 def refuse_open_capture(door) -> None:
     """Refuse by name when a stream capture is open that an array library already imported opened or runs into, before ``door``
     queues work: that work would run outside the capture or end it. The refusal names the library that says it captures.
-    Libraries are never imported to ask; none loaded asks nothing. The door's own stream state is the door's to answer; a door
+    Libraries are never imported to ask; none loaded asks nothing. The runtime's own stream state is its own to answer; one
     with no stream, or with a recording of its own, queues nothing."""
     loaded = [
         (sys.modules[module], label, question)

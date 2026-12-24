@@ -502,13 +502,6 @@ def test_a_free_transposed_view_is_bound_without_a_copy(cache):
     np.testing.assert_allclose(_numpy(a).T, v * u[0] + u[1], rtol=1e-15, atol=1e-15)
 
 
-def test_prepare_refuses_a_sample_major_call(cache):
-    v, u, *_ = _pair_case("cpu", 7)
-    fn = _wrap(pair, cache, layout="sample")
-    with pytest.raises(HawkError, match="'v' is sample-major"):
-        fn.prepare(_as("sample", v, "cpu"), _as("sample", u, "cpu"))
-
-
 # -- carried state -------------------------------------------------------------------------
 
 _N, _STEPS, _RATE, _NSTOP = 6, 6, 0.1, 4.0
@@ -1066,16 +1059,6 @@ def test_planes_of_one_call_on_two_devices_are_refused(drag_fn):
         drag_fn(c["v"], c["cd"], c["t"].cpu())
 
 
-def test_prepare_refuses_an_input_it_would_have_to_make(drag_fn):
-    c = _case("cpu", grad=False)
-    for v, cd, match in (
-        (c["v"], 0.3, "'cd' is a number"),
-        (c["v"].float(), c["cd"], "'v' is float32"),
-    ):
-        with pytest.raises(HawkError, match=match):
-            drag_fn.prepare(v, cd, c["t"])
-
-
 #: two kernels of one name and different bodies; argv states what the process does first, in order
 #: (``wrap:<kernel>`` wraps one more function, ``compiled:<kernel>`` takes the gradient of a
 #: compiled call of it), then the gradient of a compiled call of ``tripled`` is printed
@@ -1180,23 +1163,6 @@ def test_a_call_that_makes_its_outputs_keeps_no_tensor(square_fn, dev):
     assert [ref() for ref in kept] == [None, None]
 
 
-def test_a_prepared_set_is_kept_and_used_by_a_later_call(cache):
-    fn = _wrap(square, cache)
-    x = _tensor(np.arange(5.0), "cpu")
-    y = fn.prepare(x)
-    pointer = x.data_ptr()
-    del x
-    for _ in range(20):
-        fn(
-            torch.zeros(5, dtype=torch.float64),
-            out=(torch.empty(5, dtype=torch.float64),),
-        )
-    gc.collect()
-    # the kept set holds the input's memory, so a new tensor cannot take its address
-    assert torch.zeros(5, dtype=torch.float64).data_ptr() != pointer
-    assert not y.requires_grad
-
-
 # -- CUDA: stream order and graph capture -------------------------------------------------
 
 
@@ -1244,7 +1210,7 @@ def _refused_in_a_capture(call):
 
 
 @pytest.mark.gpu
-def test_a_prepared_call_is_refused_in_a_capture_and_the_captured_graph_joins_a_hawk_graph(totals_fn, cache):
+def test_a_call_is_refused_in_a_capture_and_the_captured_graph_joins_a_hawk_graph(totals_fn, cache):
     """The capture holds torch's own product alone and replays right after the refusal. A hawk graph of the kernel, then the
     captured graph, replays on new values. Oracle: NumPy and ``math.fsum``."""
     dev = _device(CUDA)
@@ -1252,7 +1218,7 @@ def test_a_prepared_call_is_refused_in_a_capture_and_the_captured_graph_joins_a_
     mask = torch.zeros(500, dtype=torch.bool, device=dev)
     stream = torch.cuda.Stream(dev)
     with torch.cuda.stream(stream):
-        y, s = totals_fn.prepare(x, c, mask)
+        y, s = totals_fn(x, c, mask)
         y.fill_(3.0)
         s.fill_(5.0)
     torch.cuda.synchronize()
@@ -1285,7 +1251,7 @@ def test_a_forward_and_a_backward_are_refused_in_a_capture_and_the_captured_weig
     weighted = torch.zeros_like(c["w"])
     stream = torch.cuda.Stream(CUDA)
     with torch.cuda.stream(stream):
-        out = drag_fn.prepare(c["v"], c["cd"], c["t"], backward=True)
+        out = drag_fn(c["v"].detach(), c["cd"].detach(), c["t"])
         loss = (drag_fn(c["v"], c["cd"], c["t"]) * c["w"]).sum()
         out.fill_(1.0)
     torch.cuda.synchronize()
@@ -1333,7 +1299,7 @@ def test_a_refused_call_adds_no_node_to_the_callers_capture(drag_fn, which):
     c = _case(_device(CUDA))
     side, stream = torch.zeros(4, device=CUDA), torch.cuda.Stream(CUDA)
     with torch.cuda.stream(stream):
-        out = drag_fn.prepare(c["v"], c["cd"], c["t"], backward=True)
+        out = drag_fn(c["v"].detach(), c["cd"].detach(), c["t"])
         a = drag_fn(c["v"], c["cd"], c["t"])
 
     def call():
@@ -1369,29 +1335,25 @@ def test_a_reverse_of_a_graph_over_torch_card_tensors_gives_torch_gradients(cach
 
 
 @pytest.mark.gpu
-def test_what_a_capture_cannot_bind_is_refused_by_name(cache):
+def test_every_call_is_refused_in_a_capture_the_same_way(cache):
+    """A call that would also have to make an output, a cast or a plan is told of the capture, as any other."""
     dev = _device(CUDA)
     fn = _wrap(square, cache)
     x = _tensor(np.arange(5.0), dev)
     y = fn(x)
-    stream = torch.cuda.Stream(dev)
-    for kwargs, match in (({}, "pass out="), ({"out": (y,)}, "no plan bound")):
-        with pytest.raises(HawkError, match=match):
-            with torch.cuda.graph(torch.cuda.CUDAGraph(), stream=stream):
-                fn(x, **kwargs)
     total = _wrap(totals, cache)
     mask = torch.zeros(5, dtype=torch.bool, device=dev)
     c = _tensor([2.0], dev)
-    for args, match in (
-        ((x, 2.0, mask), "'c' is a number"),
-        ((x.float(), c, mask), "'x' is float32"),
+    stream = torch.cuda.Stream(dev)
+    for call in (
+        lambda: fn(x),
+        lambda: fn(x, out=(y,)),
+        lambda: total(x, 2.0, mask),
+        lambda: total(x.float(), c, mask),
     ):
-        with pytest.raises(HawkError, match=match):
-            with torch.cuda.graph(torch.cuda.CUDAGraph(), stream=stream):
-                total(*args)
-    with pytest.raises(HawkError, match="prepare.. binds a plan"):
         with torch.cuda.graph(torch.cuda.CUDAGraph(), stream=stream):
-            fn.prepare(x)
+            c.fill_(2.0)
+            _refused_in_a_capture(call)
 
 
 # -- CUDA: another card current --------------------------------------------------------
@@ -1430,10 +1392,10 @@ def test_a_call_runs_on_the_card_of_its_tensors_and_leaves_the_callers_current(
 
 
 @pytest.mark.gpu
-def test_a_prepared_call_binds_on_the_card_of_its_tensors(cache, card_1_current):
+def test_a_call_with_out_binds_on_the_card_of_its_tensors(cache, card_1_current):
     c = _case(CUDA, grad=False)
     fn = _wrap(drag, cache)
-    out = fn.prepare(c["v"], c["cd"], c["t"])
+    out = fn(c["v"], c["cd"], c["t"])
     assert torch.cuda.current_device() == 1
     a = fn(c["v"], c["cd"], c["t"], out=(out,))
     assert a is out and torch.cuda.current_device() == 1

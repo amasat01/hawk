@@ -769,13 +769,6 @@ def test_a_sample_major_state_plane_steps_in_place(cache, dev):
     np.testing.assert_array_equal(p.numpy(), want)
 
 
-def test_prepare_refuses_a_sample_major_call(cache):
-    v, u, *_ = _pair_case(7)
-    fn = _pair_fn(cache, layout="sample")
-    with pytest.raises(HawkError, match="'a' is returned sample-major"):
-        fn.prepare(_as("sample", v, "cpu"), _as("sample", u, "cpu"))
-
-
 # -- refusals -----------------------------------------------------------------------
 
 
@@ -841,20 +834,6 @@ def test_a_new_array_never_runs_a_plan_bound_to_an_old_one(cache):
     assert alive == [False] * 24 + [True] * 16
 
 
-def test_a_prepared_set_is_kept_whatever_is_called_after_it(cache):
-    fn = hawk_warp.function(twice, cache_dir=cache)
-    x = wp.array(np.arange(5.0), dtype=wp.float64, device="cpu")
-    y = fn.prepare(x)
-    kept = weakref.ref(x)
-    for _ in range(20):
-        fn(wp.zeros(5, dtype=wp.float64, device="cpu"))
-    del x
-    gc.collect()
-    assert kept() is not None
-    fn(kept(), out=(y,))
-    np.testing.assert_array_equal(y.numpy(), 2 * np.arange(5.0))
-
-
 # -- CUDA graph capture -------------------------------------------------------------
 
 
@@ -877,15 +856,14 @@ def _refused_in_a_capture(call):
 
 
 @pytest.mark.gpu
-@pytest.mark.parametrize("how", ["prepare", "run once"])
-def test_a_call_inside_a_capture_is_refused_and_the_captured_graph_joins_a_hawk_graph(cache, how):
+def test_a_call_inside_a_capture_is_refused_and_the_captured_graph_joins_a_hawk_graph(cache):
     """The capture holds Warp's own launch alone and replays right after the refusal. A hawk graph of the kernel, then the
     captured graph, replays on new values. Oracle: NumPy, by hand."""
     dev, n = _device(CUDA), 500
     fn = hawk_warp.function(twice, cache_dir=cache)
     first = _replay_values(0, n)
     x, w = (wp.array(v, dtype=wp.float64, device=dev) for v in (first, np.arange(float(n))))
-    y = fn.prepare(x) if how == "prepare" else fn(x)
+    y = fn(x)
     y.fill_(-1.0)
     z = wp.zeros(n, dtype=wp.float64, device=dev)
     with wp.ScopedCapture(device=dev) as capture:
@@ -933,9 +911,9 @@ def test_a_sum_is_refused_while_a_stream_is_captured_and_its_captured_reader_joi
     x = wp.array(_replay_values(0, n), dtype=wp.float64, device=dev)
     c = wp.array([2.0], dtype=wp.float64, device=dev)
     term = wp.zeros(n, dtype=wp.bool, device=dev)
-    y, s = totals_fn.prepare(x, c, term)
+    y, s = totals_fn(x, c, term)
     with wp.ScopedStream(stream):
-        totals_fn.prepare(x, c, term, out=(y, s))
+        totals_fn(x, c, term, out=(y, s))
     y.fill_(3.0)
     s.fill_(5.0)
     z = wp.zeros(n, dtype=wp.float64, device=dev)
@@ -973,7 +951,8 @@ def test_a_forward_and_a_backward_are_refused_in_a_capture_and_the_captured_loss
     dev = _device(CUDA)
     wdt, ndt = MODES[mode]
     c = _case(dev, mode)
-    a = drag_fn.prepare(c["v"], c["cd"], c["t"], backward=True)
+    a = drag_fn(c["v"], c["cd"], c["t"])
+    a.requires_grad = True
     loss = wp.zeros(1, dtype=wdt, device=dev, requires_grad=True)
     with wp.Tape() as tape:
         drag_fn(c["v"], c["cd"], c["t"], out=(a,))
@@ -1045,7 +1024,10 @@ def test_a_state_loop_is_refused_in_a_capture_and_runs_in_a_hawk_graph_between_t
     start, c = _grow_arrays(dev, mode, grad=False), _grow_arrays(dev, mode)
     w = np.random.default_rng(2).normal(size=_N).astype(ndt)
     warr, loss = wp.array(w, dtype=wdt, device=dev), wp.zeros(1, dtype=wdt, device=dev)
-    outs = grow_fn.prepare(c["rate"], c["nstop"], c["m"], c["k"], c["n"], backward=True)
+    outs = grow_fn(c["rate"], c["nstop"], c["m"], c["k"], c["n"])
+    for made in outs:
+        if made.dtype is wdt:
+            made.requires_grad = True
     with wp.Tape() as tape:
         grow_fn(c["rate"], c["nstop"], c["m"], c["k"], c["n"], out=outs)
     state = {name: c[name] for name in ("k", "n", "m")}
@@ -1078,33 +1060,29 @@ def test_a_state_loop_is_refused_in_a_capture_and_runs_in_a_hawk_graph_between_t
 
 
 @pytest.mark.gpu
-def test_what_a_capture_cannot_bind_is_refused_by_name(cache):
-    """What the call itself lacks is said first; a call that lacks nothing but the capture's end, or its reverse, is told of
-    the capture."""
+def test_every_call_is_refused_in_a_capture_the_same_way(cache):
+    """A call that would also have to make an output, a cast or a plan is told of the capture, as any other."""
     dev = _device(CUDA)
     fn = hawk_warp.function(drag, cache_dir=cache)
     c = _case(dev, "float64", grad=False)
     spare = wp.zeros((3, 7), dtype=wp.float64, device=dev)
     narrow = wp.zeros((3, 7), dtype=wp.float32, device=dev)
-    with pytest.raises(HawkError, match="no plan bound.*prepare.*capture_begin"):
-        with wp.ScopedCapture(device=dev):
-            fn(c["v"], c["cd"], c["t"], out=(spare,))
-    with pytest.raises(HawkError, match="pass out="):
-        with wp.ScopedCapture(device=dev):
-            fn(c["v"], c["cd"], c["t"])
-    with pytest.raises(HawkError, match="cannot be done while a graph capture"):
-        with wp.ScopedCapture(device=dev):
-            fn.prepare(c["v"], c["cd"], c["t"])
-    with pytest.raises(HawkError, match="a cast makes a new array"):
-        with wp.ScopedCapture(device=dev):
-            fn(narrow, c["cd"], c["t"], out=(spare,))
     asking = _case(dev, "float64")
-    a = fn.prepare(asking["v"], asking["cd"], asking["t"])  # binds no reverse
+    a = fn(asking["v"], asking["cd"], asking["t"])
     a.requires_grad = True
-    with pytest.raises(HawkError, match=CAPTURE_OPEN):
+
+    def taped():
+        with wp.Tape():
+            fn(asking["v"], asking["cd"], asking["t"], out=(a,))
+
+    for call in (
+        lambda: fn(c["v"], c["cd"], c["t"], out=(spare,)),
+        lambda: fn(c["v"], c["cd"], c["t"]),
+        lambda: fn(narrow, c["cd"], c["t"], out=(spare,)),
+        taped,
+    ):
         with wp.ScopedCapture(device=dev):
-            with wp.Tape():
-                fn(asking["v"], asking["cd"], asking["t"], out=(a,))
+            _refused_in_a_capture(call)
 
 
 @pytest.mark.gpu
@@ -1113,7 +1091,8 @@ def test_a_refused_call_adds_no_node_to_the_callers_capture(drag_fn, which):
     """Oracle: the driver's node count of the same capture without the call."""
     dev = _device(CUDA)
     c, side = _case(dev, "float64"), wp.zeros(4, dtype=wp.float64, device=dev)
-    a = drag_fn.prepare(c["v"], c["cd"], c["t"], backward=True)
+    a = drag_fn(c["v"], c["cd"], c["t"])
+    a.requires_grad = True
     with wp.Tape() as tape:
         drag_fn(c["v"], c["cd"], c["t"], out=(a,))
     call = tape.backward if which == "backward" else lambda: drag_fn(c["v"], c["cd"], c["t"], out=(a,))
@@ -1175,7 +1154,7 @@ def test_a_call_rides_warps_stream_and_never_waits_on_the_host(cache, which):
     # input before the spin has written it
     other = wp.Stream(dev)
     with wp.ScopedStream(other):
-        fn.prepare(x, out=(y,))
+        fn(x, out=(y,))
     x.zero_()
     wp.synchronize()
     with wp.ScopedStream(stream):

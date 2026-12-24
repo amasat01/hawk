@@ -17,9 +17,6 @@
    
       ~WarpFunction.__init__
    
-   
-      ~WarpFunction.prepare
-   
 
    
    

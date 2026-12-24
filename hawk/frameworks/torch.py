@@ -46,8 +46,7 @@ Arrays are ``(n,)`` for a scalar, ``(width, n)`` (component-major) or ``(n, widt
 ``layout=`` of :func:`function` reads or states which of the two a call is in; results,
 gradients and ``out=`` are in it. A sample-major or non-contiguous input is copied with
 a :class:`~hawk.errors.LayoutWarning` where no contiguous view of it exists (a
-gradient comes back through the copy), ``out=`` is contiguous, and a capture takes no
-call that copies. The build follows the call's
+gradient comes back through the copy), and ``out=`` is contiguous. The build follows the call's
 dtype, float32 or float64; a narrower float array is cast up on the device with a
 :class:`~hawk.errors.LayoutWarning`, and the gradient comes back through the cast.
 Outputs are zeroed before the launch (a terminated sample stays zero); a ``Terminated``
@@ -60,10 +59,7 @@ Bound plans: a call that passes every output in ``out=`` keeps its plans, one fo
 set of tensors (address, shape and dtype of every array, and the stream), the sixteen
 most recently used; each holds its tensors. A call that leaves an output to be made,
 or for which the bridge makes an input (a ``Param`` given as a number, a cast, a move),
-binds, launches and drops its plan, so no tensor outlives the caller's references. A
-set made by :meth:`TorchFunction.prepare` or launched inside a CUDA graph capture is
-kept as long as the function, because the captured graph replays the plan's own
-memory: keep the function alive as long as its graphs.
+binds, launches and drops its plan, so no tensor outlives the caller's references.
 
 Capture: a call or a backward while a stream capture is open is refused by name and
 writes nothing into the captured graph. Capture torch's own work with
@@ -143,11 +139,6 @@ def _on_card(device) -> bool:
 def _stream_of(device):
     """torch's current stream of ``device``, or ``None`` on the CPU."""
     return torch.cuda.current_stream(device) if _on_card(device) else None
-
-
-def _capturing(device) -> bool:
-    """Whether a CUDA graph capture records torch's current stream."""
-    return _on_card(device) and torch.cuda.is_current_stream_capturing()
 
 
 def _tangents(tensors) -> list:
@@ -396,7 +387,7 @@ class TorchFunction:
         self, kernel, *, wrt=None, cache_dir=None, options=None, layout="auto"
     ):
         """Read ``kernel`` as a bridge binds it; nothing is deployed until the first
-        call or :meth:`prepare`."""
+        call."""
         with LOCK:
             root = Level(
                 promote(kernel),
@@ -509,9 +500,7 @@ class TorchFunction:
     def _eager(self, args, kwargs, out):
         """The call as eager code, which a compiled region breaks its graph for."""
         given = given_out(self.name, self.outputs, out)
-        values, device, n, mode, made, layout = self._values(
-            args, kwargs, given, may_make=lambda device: not _capturing(device)
-        )
+        values, device, n, mode, made, layout = self._values(args, kwargs, given)
         asks = torch.is_grad_enabled() and any(
             v.requires_grad
             for k, v in values.items()
@@ -522,11 +511,6 @@ class TorchFunction:
         recording = asks and any(values[k].requires_grad for k in self.wrt)
         self._check_out(given, values, device, n, mode, layout, recording)
         reordered = self._reordered(given, layout)
-        if _capturing(device) and len(given) != len(self.outputs):
-            raise HawkError(
-                f"{_WHO}: {self.name!r}: a CUDA graph capture is open, so pass out= with "
-                "the tensors that fn.prepare(...) returned"
-            )
         direct = {k: v for k, v in given.items() if k not in reordered}
         call = _Call(self, mode, device, n, direct, recording, made)
         with torch.set_grad_enabled(recording):
@@ -535,39 +519,6 @@ class TorchFunction:
         with torch.set_grad_enabled(recording):
             for name in reordered:
                 outputs[name] = given[name].copy_(outputs[name])
-        result = tuple(outputs.values())
-        return result[0] if len(result) == 1 else result
-
-    def prepare(self, *args, out=None, backward=False, **kwargs):
-        """Deploy the kernel and bind it to these tensors before a graph capture, without
-        launching, and keep the bound plan as long as the function. ``args``, ``kwargs``
-        and ``out`` are those of the call; ``backward=True`` also binds the reverse
-        kernel for a backward inside the capture. The plan is bound for the stream that
-        is current now.
-
-        :returns: the output tensors, as the call returns them: pass them as ``out=``.
-        """
-        given = given_out(self.name, self.outputs, out)
-        values, device, n, mode, _made, layout = self._values(
-            args, kwargs, given, may_make=lambda device: False
-        )
-        if _capturing(device):
-            raise HawkError(
-                f"{_WHO}: {self.name!r}: prepare() binds a plan, which cannot be done "
-                "while a graph capture is open; call it before the capture"
-            )
-        if backward and not self.wrt:
-            self._refuse_forward_only()
-        self._check_out(given, values, device, n, mode, layout, backward)
-        for name in self._reordered(self.outputs, layout):
-            self._allow(False, name, "is returned sample-major", "(width, n)")
-        outputs = self._outputs(given, values, device, n, mode)
-        stream = _stream_of(device)
-        plain = {k: v.detach() for k, v in values.items()}
-        made = {k: v.detach() for k, v in outputs.items()}
-        self._forward_set(plain, made, mode, device, stream, keep=True, pin=True)
-        if backward:
-            self._reverse_set(plain, mode, device, n, stream, keep=True, pin=True)
         result = tuple(outputs.values())
         return result[0] if len(result) == 1 else result
 
@@ -591,12 +542,12 @@ class TorchFunction:
             )
 
     # -- the arguments ---------------------------------------------------------------
-    def _values(self, args, kwargs, given, *, may_make) -> tuple:
+    def _values(self, args, kwargs, given) -> tuple:
         """``({input: tensor}, device, sample count, float mode, made, layout)`` of a
         call, each input given once, checked against what the kernel declares and made
         component-major and contiguous. ``given`` are the ``out=`` tensors, which help
-        to read the layout. ``made`` says whether the bridge made a tensor for an input,
-        which ``may_make(device)`` has to allow."""
+        to read the layout. ``made`` says whether the bridge made a tensor for an input.
+        A stream capture that is open is refused here, before any tensor is made."""
         values = arguments(self.name, self.inputs, args, kwargs)
         sig = self._root.sig
         planes = {k: v for k, v in values.items() if not sig.is_cell(k)}
@@ -616,21 +567,19 @@ class TorchFunction:
             stacklevel=5,
         )
         n = sample_count(self.name, sig, planes, layout)
-        device = next(iter(planes.values())).device
+        first = next(iter(planes.values()))
+        device = first.device
+        refuse_in_capture(_stream_of(device), first)
         for name, value in values.items():
             if sig.is_cell(name) and not isinstance(value, numbers.Real):
                 self._check_param(name, value)
         mode = self._mode(values)
         made = []
-        allowed = may_make(device)
         for name, value in planes.items():
             reorder = layout == "sample" and is_vector(sig, name)
             dense = value.T if reorder else value
             if not dense.is_contiguous():
-                if value.is_contiguous():
-                    self._allow(allowed, name, "is sample-major", "(width, n)")
-                else:
-                    self._allow(allowed, name, "is not contiguous", "a contiguous one")
+                if not value.is_contiguous():
                     warn_noncontiguous(name, stacklevel=5)
                 dense = dense.contiguous()
                 made.append(name)
@@ -638,7 +587,6 @@ class TorchFunction:
         for name, value in values.items():
             want = _dtype(sig, name, mode)
             if not isinstance(value, torch.Tensor):
-                self._allow(allowed, name, "is a number", "a one-element tensor")
                 if not (sig.is_float(name) or isinstance(value, numbers.Integral)):
                     raise TypeError(f"{self.name}: {name!r} is an integer Param")
                 values[name] = torch.full((1,), value, dtype=want, device=device)
@@ -647,7 +595,6 @@ class TorchFunction:
             if sig.is_cell(name):
                 value = value if value.shape == (1,) else value.reshape(1)
                 if value.device != device:
-                    self._allow(allowed, name, f"is on {value.device}", str(device))
                     value = value.to(device)
                     made.append(name)
             if value.dtype != want:
@@ -658,7 +605,6 @@ class TorchFunction:
                 have, wide = (
                     str(d).removeprefix("torch.") for d in (value.dtype, want)
                 )
-                self._allow(allowed, name, f"is {have}", wide)
                 # past _eager, the frame torch.compiler.disable puts around it and
                 # __call__
                 warn_promoted(name, have, wide, stacklevel=5)
@@ -676,15 +622,6 @@ class TorchFunction:
             if sig.is_float(k) and isinstance(v, torch.Tensor)
         ]
         return call_mode(f"{_WHO} {self.name}", floats, promote=True)
-
-    def _allow(self, allowed, name, found, wanted) -> None:
-        """Refuse the tensor the bridge would have to make for input ``name`` where a
-        plan is bound ahead of its launch."""
-        if not allowed:
-            raise HawkError(
-                f"{_WHO}: {self.name!r}: {name!r} {found}, and the tensor made from it "
-                "cannot be bound ahead of a graph capture; pass it as " + wanted
-            )
 
     def _check_tensor(self, name, tensor) -> None:
         if not isinstance(tensor, torch.Tensor):
@@ -780,24 +717,15 @@ class TorchFunction:
         return outputs
 
     # -- the bound sets ----------------------------------------------------------------
-    def _bound(self, level, device, stream, arrays, make, *, keep, pin):
+    def _bound(self, level, device, stream, arrays, make, *, keep):
         """The bound set of ``level`` over ``arrays``: a new one that is dropped after
-        its launch unless ``keep``; inside a capture it must exist already."""
-        capturing = _capturing(device)
-        if not (keep or capturing):
+        its launch unless ``keep``."""
+        if not keep:
             return make()
         key = set_key(level, device, stream, arrays, torch.Tensor.data_ptr)
-        entry = self._plans.get(key, None if capturing else make, pin=pin or capturing)
-        if entry is None:
-            raise HawkError(
-                f"{_WHO}: {level.label!r} has no plan bound to these tensors on this "
-                "stream, and a CUDA graph capture is open (a plan cannot be bound inside "
-                "one); call fn.prepare(...) with the same tensors on the captured stream "
-                "(backward=True for a backward inside the capture) before it"
-            )
-        return entry
+        return self._plans.get(key, make)
 
-    def _forward_set(self, values, outputs, mode, device, stream, *, keep, pin=False):
+    def _forward_set(self, values, outputs, mode, device, stream, *, keep):
         """The bound kernel over the inputs ``values`` and the outputs ``outputs``. A
         carried plane is both, so the key holds the two tensors."""
         arrays = {**values, **{f"out {name}": a for name, a in outputs.items()}}
@@ -809,10 +737,9 @@ class TorchFunction:
             arrays,
             lambda: bind(self._root, mode, planes, stream),
             keep=keep,
-            pin=pin,
         )
 
-    def _reverse_set(self, values, mode, device, n, stream, *, keep, pin=False):
+    def _reverse_set(self, values, mode, device, n, stream, *, keep):
         """The bound reverse kernel over the primal ``values``; its cotangent and
         gradient planes are the bridge's own."""
         level = reverse_of(self._root, self.outputs)[0]
@@ -830,7 +757,7 @@ class TorchFunction:
                     )
             return bind(level, mode, planes, stream)
 
-        return self._bound(level, device, stream, primals, make, keep=keep, pin=pin)
+        return self._bound(level, device, stream, primals, make, keep=keep)
 
     # -- the passes --------------------------------------------------------------------
     def _run(self, call, values, given) -> dict:
@@ -843,7 +770,6 @@ class TorchFunction:
         entry = self._forward_set(
             plain, made, call.mode, call.device, stream, keep=call.keep
         )
-        refuse_in_capture(entry)
         # a carried plane and the finished mask start as a copy of their input
         for name, tensor in made.items():
             if name not in sig.state and name != sig.terminated:
@@ -960,10 +886,10 @@ class TorchFunction:
         over the bridge's own planes: values torch does not differentiate."""
         stream = _stream_of(call.device)
         values = {k: v.detach() for k, v in values.items()}
+        refuse_in_capture(stream, next(iter(values.values())))
         entry = self._reverse_set(
             values, call.mode, call.device, call.n, stream, keep=call.keep
         )
-        refuse_in_capture(entry)
         with entry.lock:
             for name, seed in seeds.items():
                 plane = entry.planes[name]
@@ -977,7 +903,7 @@ class TorchFunction:
                 entry.planes[name].zero_()
             launch(entry)
             planes = {name: entry.planes[name] for name in level.sig.outputs}
-            if call.keep or _capturing(call.device):
+            if call.keep:
                 planes = {name: plane.clone() for name, plane in planes.items()}
         return planes
 
