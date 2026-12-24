@@ -104,7 +104,9 @@ def test_a_runtime_holds_one_kernel_per_form_and_a_form_asked_twice_is_one_kerne
 def test_a_kernel_bound_over_host_arrays_keeps_its_host_form_through_every_stage_when_made_again_through_a_device_runtime():
     """Oracle: the same kernel launched by the host runtime alone, bit for bit (one compiled code). The device form of every unit
     is one the stand-in's library cannot load, so a stage made in the device's form would be refused at its load."""
-    chained = hawk.deploy(hawk.chain(*fan_in(10), name="fan")).kernel
+    chained = hawk.deploy(
+        hawk.chain(*fan_in(10), name="fan"), targets=("host",)
+    ).kernel  # a build for a device too is one unit
     assert [stage["kernel"] for stage in chained.sidecar["stages"]] == ["fan", "fan_2"]
     two = _with_device_form(chained, _unloadable_form)
     x, out, alone = np.linspace(0.1, 1.0, N), np.zeros((8, N)), np.zeros((8, N))
@@ -392,15 +394,26 @@ def _pinned_like(array):
 
 
 def _equal_in_a_device_graph(
-    kernel, planes: dict, out: str, shape, want, tmp_path, **kind
+    kernel,
+    planes: dict,
+    out: str,
+    shape,
+    want,
+    tmp_path,
+    *,
+    unit: str | None = None,
+    targets: tuple = ("host", "cuda"),
+    before: float = np.nan,
+    launches: int = 1,
+    **kind,
 ):
-    """``kernel`` built for the host and the device, bound over pinned host arrays, between a copy of every input from the
-    card and a copy of its output to the card, in one graph of the device: three replays, each equal to ``want``."""
+    """``kernel`` built for ``targets``, bound over pinned host arrays, between a copy of every input from the card and a copy
+    of its output to the card, in one graph of the device: three replays, each equal to ``want``. ``unit`` is the name it is
+    loaded by (its own), ``before`` what the output holds when a replay starts (a kernel that adds to its output or skips
+    samples is asked over zeros) and ``launches`` how often the graph launches it."""
     cupy = _cupy()
-    bundle = hawk.build(
-        [kernel], tmp_path / kernel.name, targets=("host", "cuda"), **kind
-    )
-    loaded = hawk.load(bundle.directory, kernel.name)
+    bundle = hawk.build([kernel], tmp_path / kernel.name, targets=targets, **kind)
+    loaded = hawk.load(bundle.directory, unit or kernel.name)
     on_card = {
         name: cupy.asarray(np.ascontiguousarray(value))
         for name, value in planes.items()
@@ -408,27 +421,29 @@ def _equal_in_a_device_graph(
     staged = {
         name: _pinned_like(np.zeros_like(value)) for name, value in planes.items()
     }
-    result = hawk.pinned(shape, str(next(iter(planes.values())).dtype), device="cuda:0")
+    result = hawk.pinned(shape, str(want.dtype), device="cuda:0")
     back = cupy.zeros(shape, dtype=result.dtype)
     bound = hawk.plan(loaded).bind(**staged, **{out: result})
-    graph = _staged_graph(on_card, staged, bound, result, back)
+    graph = _staged_graph(on_card, staged, bound, result, back, launches)
     for _ in range(3):
-        result[...] = np.nan
+        result[...] = before
         graph.launch()
         graph.synchronize()
         np.testing.assert_array_equal(cupy.asnumpy(back), want)
     return bound
 
 
-def _staged_graph(on_card, staged, bound, result, back):
-    """The built graph: a copy of each array of ``on_card`` into its pinned twin, ``bound``, a copy of ``result`` to ``back``."""
+def _staged_graph(on_card, staged, bound, result, back, launches: int):
+    """The built graph: a copy of each array of ``on_card`` into its pinned twin, ``launches`` launches of ``bound``, a copy of
+    ``result`` to ``back``."""
 
     @hawk.Graph.builder
     def chain() -> hawk.Graph:
         g = hawk.Graph()
         for name, array in on_card.items():
             hawk.copy(array, staged[name])
-        g.add(bound)
+        for _ in range(launches):
+            g.add(bound)
         hawk.copy(result, back)
         return g
 
@@ -482,6 +497,7 @@ def test_a_corpus_kernel_built_for_the_host_and_the_device_runs_over_pinned_arra
         corpus.shape(n),
         corpus.want(np.float64, planes, n),
         tmp_path,
+        before=0.0 if entry == "steps_acc_jvp_k8" else np.nan,
     )
 
 
@@ -489,16 +505,19 @@ def test_a_corpus_kernel_built_for_the_host_and_the_device_runs_over_pinned_arra
 def test_a_kernel_in_two_stages_over_pinned_arrays_in_a_device_graph_runs_its_host_stages_from_the_loaded_library(
     tmp_path,
 ):
-    """Oracle: the same build launched by the host runtime alone. The stage units of the host form are the ones the device's
+    """Oracle: the same build launched by the host runtime alone; it is for the host only, a build for a device too being one
+    unit. The stage units of the host form are the ones the device's
     runtime loads, from the one library of the bundle."""
     chained = hawk.chain(*fan_in(10), name="fan")
     x = np.linspace(0.1, 1.0, 64)
-    bundle = hawk.build([chained], tmp_path / "fan", targets=("host", "cuda"))
+    bundle = hawk.build([chained], tmp_path / "alone", targets=("host",))
     loaded = hawk.load(bundle.directory, "fan")
     alone = np.zeros((8, 64))
     hawk.plan(loaded).bind(x=x, out=alone).launch()
     hawk.synchronize()
-    bound = _equal_in_a_device_graph(chained, {"x": x}, "out", (8, 64), alone, tmp_path)
+    bound = _equal_in_a_device_graph(
+        chained, {"x": x}, "out", (8, 64), alone, tmp_path, targets=("host",)
+    )
     assert bound.kernel.target == "host" and bound.kernel._stages
     assert all(
         stage.target == "host" and stage.path == bound.kernel.path
@@ -515,9 +534,14 @@ def test_a_segmented_kernel_and_one_on_a_sample_set_run_over_pinned_arrays_in_a_
 ):
     W = _corpus()
     corpus, n = W.CORPUS[entry], W.SAMPLES_HOST
-    kernel = W.segmented_units(corpus.kernel)[0] if corpus.segmented else corpus.kernel
+    kernel, unit, launches = corpus.kernel, None, 1
+    if corpus.segmented:  # the group is loaded by its first unit, and the values are those of a run of its steps
+        kernel, units = W.segmented_units(corpus.kernel)
+        unit, launches = units[0], int(W.SEG_STEPS)
     kind = {} if corpus.kind is None else {"kind": corpus.kind}
     planes = corpus.planes(np.random.default_rng(7), np.float64, n, True)
+    if corpus.segmented:
+        planes["terminated"] = np.zeros(n, dtype=bool)
     _equal_in_a_device_graph(
         kernel,
         planes,
@@ -525,6 +549,9 @@ def test_a_segmented_kernel_and_one_on_a_sample_set_run_over_pinned_arrays_in_a_
         corpus.shape(n),
         corpus.want(np.float64, planes, n),
         tmp_path,
+        unit=unit,
+        before=0.0,
+        launches=launches,
         **kind,
     )
 
@@ -677,7 +704,9 @@ def test_a_copy_to_pinned_memory_in_a_device_loop_equals_numpy():
         total[:] = 0.0
 
     _replays(
-        graph, inputs, lambda s: np.testing.assert_array_equal(staged, 3.0 * s * X)
+        graph,
+        inputs,
+        lambda s: np.testing.assert_array_equal(staged, s * X + s * X + s * X),
     )
 
 
@@ -778,7 +807,16 @@ def test_a_host_kernel_in_a_device_loop_is_refused_by_the_door_by_name():
 @pytest.mark.gpu
 def test_a_graph_holding_a_staged_copy_is_refused_as_the_step_graph_of_a_device_runner_by_name():
     """A staged copy holds a host node, which a device runner's step graph cannot hold."""
-    from test_graph_mixed_memory import ramp
+
+    @hawk.kernel(steps=1)
+    def ramp(
+        rate: hawk.Scalar,
+        goal: hawk.Param,
+        terminated: hawk.Terminated,
+        x: hawk.Mutable[hawk.Scalar],
+    ):
+        x = x + rate
+        terminated = x >= goal
 
     cupy = _cupy()
     x, plain = cupy.zeros(N), np.zeros(N)
