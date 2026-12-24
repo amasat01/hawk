@@ -124,10 +124,39 @@ _DERIVED_ROLE_CODES = MappingProxyType(
 )
 
 
+#: The calls of a door that queue device work, by name. ``Graph.launch`` and :meth:`BoundPlan.launch` ask before they order
+#: their stream, so a capture another library holds is not ended by the ordering.
+_QUEUING_CALLS = frozenset(
+    (
+        "launch",
+        "launch_block",
+        "clear",
+        "set_count",
+        "copy",
+        "compact",
+        "scan",
+        "reduce",
+        "reorder",
+        "order_by_key",
+        "fft_run",
+        "gemm_run",
+        "run",
+        "run_events",
+        "reverse",
+        "graph_reverse",
+    )
+)
+
+
 def _through_door(call, *args, **kwargs):
     """Return ``call(*args, **kwargs)``; a refusal of the runtime (its own exception types) is raised as
     :class:`~hawk.errors.HawkError`, its reason as given. Any other exception, one a step of the user's raised included, passes
-    unchanged."""
+    unchanged. A call that queues device work is refused by name while another library's stream capture is open
+    (:func:`~hawk._place.refuse_open_capture`)."""
+    if getattr(call, "__name__", None) in _QUEUING_CALLS:
+        door = getattr(call, "__self__", None)
+        if door is not None:
+            _place.refuse_open_capture(door)
     try:
         return call(*args, **kwargs)
     except (_aerie.NotWritten, _aerie.BadRequest, _aerie.Fault) as refusal:
@@ -644,26 +673,32 @@ class LoadedKernel:
 
     _FINISHED = _ir.FINISHED_PLANE
 
-    def __init__(self, so_path, sidecar: dict, described: dict, door=None) -> None:
+    def __init__(
+        self, so_path, sidecar: dict, described: dict, door=None, target=None
+    ) -> None:
         """Load the unit the description ``sidecar`` names from the library at ``so_path`` through ``door``, with the units of
         its stages; ``door`` defaults to the runtime of the backend the description says loads it. ``described`` is ``{unit
         name: description}`` of every unit of the build, from which the stages, the other units of a dispatch group and the
-        derived units are read. Every fact the kernel holds is the unit as the target ``door`` serves describes it; the
-        kernel on another runtime is :meth:`_on_runtime` that runtime."""
+        derived units are read. Every fact the kernel holds is the unit as ``target`` describes it, by default the target
+        ``door`` serves: a kernel bound over host arrays that a device's runtime makes again keeps its host form. The kernel
+        on another runtime is :meth:`_on_runtime` that runtime."""
         self.path = Path(so_path)
         if door is None:
             door, target = _load_door(self.path, sidecar)
-        else:
+        elif target is None:
             target = _place.target_of(door.backend, sidecar["targets"])
         #: the one runtime this kernel talks to
         self._door = door
+        #: the target whose form of the unit this kernel holds; ``None`` for a build with no target of the runtime's backend
+        self.target = target
         #: the description as the build states it: its top level is the caller surface every target shares
         self._stated = sidecar
-        #: ``{door: this kernel on that runtime}``, shared by the kernels :meth:`_on_runtime` makes of one load
-        self._by_runtime = {door: self}
-        #: the unit as the target of ``door`` sees it (:func:`hawk._place.as_target`): its slots, stages, scratch and digest
-        #: are the ones that target's library runs. A build with no target of that backend leaves the top level, whose unit
-        #: the runtime refuses by name when a plan is made of it there.
+        #: ``{(door, target): this kernel on that runtime in that form}``, shared by the kernels :meth:`_on_runtime` makes of
+        #: one load
+        self._by_runtime = {(door, target): self}
+        #: the unit as ``target`` sees it (:func:`hawk._place.as_target`): its slots, stages, scratch and digest are the ones
+        #: that target's library runs. A build with no target of that backend leaves the top level, whose unit the runtime
+        #: refuses by name when a plan is made of it there.
         self.sidecar = sidecar = (
             sidecar if target is None else _place.as_target(sidecar, target)
         )
@@ -678,7 +713,9 @@ class LoadedKernel:
             for member in self._group_members(sidecar)
         ]
         #: the later stages of a split kernel, each on this kernel's door, which runs as the unit that lists its stages
-        later = self._stages = _later_stages(self.path, sidecar, described, door)
+        later = self._stages = _later_stages(
+            self.path, sidecar, described, door, target
+        )
         sidecars = [sidecar, *members, *(stage.sidecar for stage in later)]
         self.declared = (
             sidecar if source is None and not members else declared_over(sidecars)
@@ -755,14 +792,21 @@ class LoadedKernel:
         may state is read from the kernel on the runtime a call lands on, never from here."""
         return MappingProxyType(self._stated)
 
-    def _on_runtime(self, door) -> LoadedKernel:
-        """This kernel on ``door``: the same unit loaded through that runtime, every fact read as the target it serves
-        describes the unit. Made once per runtime; ``self`` on its own."""
-        held = self._by_runtime.get(door)
+    def _on_runtime(self, door, target=None) -> LoadedKernel:
+        """This kernel on ``door`` in the form of ``target``: the same unit loaded through that runtime, every fact read as that
+        target describes the unit. ``target`` defaults to this kernel's own form on its own runtime and to the target ``door``
+        serves on any other. Made once per runtime and form; ``self`` on its own."""
+        if target is None:
+            target = (
+                self.target
+                if door is self._door
+                else _place.target_of(door.backend, self._stated["targets"])
+            )
+        held = self._by_runtime.get((door, target))
         if held is None:
-            held = LoadedKernel(self.path, self._stated, self._described, door)
+            held = LoadedKernel(self.path, self._stated, self._described, door, target)
             held._by_runtime = self._by_runtime
-            self._by_runtime[door] = held
+            self._by_runtime[(door, target)] = held
         return held
 
     def _loaded_unit(self):
@@ -878,7 +922,9 @@ class LoadedKernel:
             return None
         # a vjp of several units (cut into stages, or one per branch of a dispatch group) is loaded with the units it names
         vjp = self._described[records[0]["kernel"]]
-        return LoadedKernel(self.path, vjp, self._described, self._door).unit
+        return LoadedKernel(
+            self.path, vjp, self._described, self._door, self.target
+        ).unit
 
     def gradient_names(self, events: str = "step") -> tuple:
         """The arrays a recorded run's reverse differentiates with respect to: the ``wrt`` of the step vjp's own description that are
@@ -1943,8 +1989,11 @@ class BoundPlan:
 
     def _open_on(self, door) -> None:
         """Make this plan again through ``door``: the kernel on that runtime checks the arrays again by name, through its own
-        slots, and binds them in its target's slot order."""
-        kernel = self._kernel._on_runtime(door)
+        slots, and binds them in its target's slot order. A plan over host arrays keeps the form of the target it was bound
+        for, whose units the bundle's library holds beside the device's."""
+        kernel = self._kernel._on_runtime(
+            door, self._kernel.target if self.in_host_memory else None
+        )
         self._open(kernel, self._checked_by(kernel, {}))
 
     @property
@@ -2116,6 +2165,7 @@ class BoundPlan:
             isinstance(block, bool) or not isinstance(block, int) or block < 1
         ):
             raise HawkError(f"block must be a positive integer, got {block!r}")
+        _place.refuse_open_capture(self._door)
         if _streams.in_scope():
             _streams.apply(self._door)
         if self._producers:
@@ -2367,13 +2417,13 @@ def _load_door(path: Path, sidecar: dict) -> tuple:
         ) from refusal
 
 
-def _later_stages(path: Path, seen: dict, described: dict, door) -> list:
-    """The stages after the first of the split kernel whose unit a target sees as ``seen``, each loaded through ``door`` as a
-    kernel of its own from ``described``; none when that target runs the kernel as one unit."""
+def _later_stages(path: Path, seen: dict, described: dict, door, target) -> list:
+    """The stages after the first of the split kernel whose unit ``target`` sees as ``seen``, each loaded through ``door`` as a
+    kernel of its own from ``described``, in the form of that same target; none when that target runs the kernel as one unit."""
     if seen.get("source") is None:
         return []
     return [
-        LoadedKernel(path, described[record["kernel"]], described, door)
+        LoadedKernel(path, described[record["kernel"]], described, door, target)
         for record in seen["stages"][1:]
     ]
 

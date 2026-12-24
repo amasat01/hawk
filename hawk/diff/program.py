@@ -261,7 +261,7 @@ def _items(items: list, tangents: _Tangents, cache: dict, capture: Any) -> list:
     """``items`` re-recorded with tangents: the same structure, each launch the tangent-carrying launch, each node followed by
     its tangent nodes."""
     from ..collectives import Collective
-    from ..graph import _Cond, _Fork, _HostCall, _Launch, _Run, _Wait
+    from ..graph import _Child, _Cond, _Fork, _HostCall, _Launch, _Run, _Wait
 
     out: list = []
     for item in items:
@@ -292,6 +292,10 @@ def _items(items: list, tangents: _Tangents, cache: dict, capture: Any) -> list:
         elif isinstance(item, _HostCall):
             raise HawkError(
                 f"hawk.diff.jvp: the host step {item.name!r} has no tangent; write it as a kernel"
+            )
+        elif isinstance(item, _Child):
+            raise HawkError(
+                f"hawk.diff.jvp: subgraph {item.name!r} of another library has no tangent; write it as a kernel"
             )
         elif isinstance(item, _Run):
             raise HawkError(

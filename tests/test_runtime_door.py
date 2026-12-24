@@ -157,20 +157,27 @@ def _view(description: dict, target: str) -> dict:
 
 
 class _Library:
-    """A runtime of the backend serving ``target``, answering as that target's library registers each unit of ``described``:
-    by the digest its view states, with its view's slot table and the slots it makes itself."""
+    """A runtime of the backend serving ``target``, answering as a library registers each unit of ``described`` in each of the
+    ``forms`` it holds (``target``'s own by default; a bundle's library holds the host form beside the device's): by the digest
+    the form's view states, with that view's slot table and the slots it makes itself."""
 
-    def __init__(self, target: str, described: dict, hands: bool = True) -> None:
+    def __init__(
+        self, target: str, described: dict, hands: bool = True, forms: tuple = ()
+    ) -> None:
         self.backend, self.target = backends.serving(target).name, target
         self._described = described
+        self._forms = forms or (target,)
         #: whether a bind raises what it was handed; otherwise it is taken and the plan made
         self._hands = hands
 
+    def _views(self, name: str) -> list:
+        return [_view(self._described[name], form) for form in self._forms]
+
     def _seen(self, unit) -> dict:
-        return _view(self._described[unit[0]], self.target)
+        return next(view for view in self._views(unit[0]) if view["digest"] == unit[1])
 
     def unit_load(self, path, name, digest, deps=()):
-        if self._seen((name,))["digest"] != digest.hex():
+        if all(view["digest"] != digest.hex() for view in self._views(name)):
             raise HawkError(
                 f"{self.target}: the library holds no unit {name!r} of digest {digest.hex()[:12]}"
             )
@@ -333,17 +340,15 @@ def test_the_two_target_rows_hold_views_that_differ_by_slots_and_by_digest():
     assert sum(host["digest"] != cuda["digest"] for host, cuda in views) >= 26
 
 
-@pytest.mark.parametrize(("name", "mode"), _two_target_rows())
-def test_a_plan_bound_on_the_host_that_joins_a_device_store_is_checked_and_bound_by_the_devices_slots(
-    name, mode, monkeypatch
-):
-    """A plan over host arrays that joins the store of a device graph is made again through the device's runtime: its arrays
-    are checked again by the device kernel and bound by name in the slots the device's target states."""
+def _joined(name: str, mode: str, monkeypatch) -> tuple:
+    """``(unit, slots, arrays, planes, top)``: what the device's runtime is handed when a plan of corpus row ``(name, mode)``
+    bound over host arrays joins the store of a device graph, the device's library holding the host form beside its own."""
     import _wide_kernels as W
 
     described = _described(name, mode)
     top = next(iter(described.values()))
-    host, cuda = _Library("host", described, hands=False), _Library("cuda", described)
+    host = _Library("host", described, hands=False)
+    cuda = _Library("cuda", described, forms=("host", "cuda"))
     monkeypatch.setattr(runtime, "_load_door", lambda path, sidecar: (host, "host"))
     monkeypatch.setattr(
         runtime, "_offered", lambda door, views, device: (list(views), None)
@@ -357,15 +362,51 @@ def test_a_plan_bound_on_the_host_that_joins_a_device_store_is_checked_and_bound
     bound = hawk.plan(loaded).bind(
         layout="samples_last", **planes
     )  # the arguments a bind checks, cells included
-    with pytest.raises(_Handed) as handed:
+    with pytest.raises(
+        _Handed
+    ) as handed:  # only the device's runtime hands what it is given
         bound.join(runtime.PlaneStore(cuda))
-    unit, slots, arrays = handed.value.args
-    seen = _view(top, "cuda")
-    assert unit == (seen["kernel"], seen["digest"])
-    assert slots == [
+    return (*handed.value.args, planes, top)
+
+
+def _slot_of_each(planes: dict, arrays: list) -> list:
+    """The name of the caller's array each bound array is."""
+    return [
         next(n for n, a in planes.items() if np.shares_memory(a, array))
         for array in arrays
     ]
+
+
+@pytest.mark.parametrize(("name", "mode"), _two_target_rows())
+def test_a_plan_bound_on_the_host_that_joins_a_device_store_is_made_again_through_the_device_in_the_host_form_and_bound_by_its_slots(
+    name, mode, monkeypatch
+):
+    """A plan over host arrays that joins the store of a device graph is made again through the device's runtime, in the form of
+    the target it was bound for: its arrays are checked again by that kernel and bound by name in the slots the host's target
+    states, from the units the bundle's library holds for the host."""
+    unit, slots, arrays, planes, top = _joined(name, mode, monkeypatch)
+    seen = _view(top, "host")
+    assert unit == (seen["kernel"], seen["digest"])
+    assert slots == _slot_of_each(planes, arrays)
+
+
+def test_a_joined_plan_of_a_kernel_whose_two_forms_differ_in_slots_and_digest_takes_the_host_forms():
+    """Oracle: the host view the description states. The forms differ, so a plan made in the device's form would be handed the
+    device's unit and slot table."""
+    row = next(row for row in _two_target_rows() if _forms_differ(row))
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        unit, slots, arrays, planes, top = _joined(*row, monkeypatch)
+    host, cuda = _view(top, "host"), _view(top, "cuda")
+    assert unit == (host["kernel"], host["digest"])
+    assert unit != (cuda["kernel"], cuda["digest"])
+    assert slots == _slot_of_each(planes, arrays)
+
+
+def _forms_differ(row: tuple) -> bool:
+    """Whether the host and device views of corpus row ``row`` differ both in their slot tables and in their digests."""
+    top = next(iter(_described(*row).values()))
+    host, cuda = _view(top, "host"), _view(top, "cuda")
+    return host["slots"] != cuda["slots"] and host["digest"] != cuda["digest"]
 
 
 def test_a_device_call_that_leaves_out_an_array_the_device_reads_first_is_refused_naming_it(

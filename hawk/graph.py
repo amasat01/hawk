@@ -17,6 +17,8 @@ the way out). Or by :meth:`Graph.builder`, which runs a function once and record
 
 from __future__ import annotations
 
+import re
+import sys
 import weakref
 from dataclasses import dataclass, field
 from math import prod
@@ -26,7 +28,7 @@ from typing import NamedTuple, NoReturn
 import _aerie
 
 from . import _place, graph_builder, streams
-from ._plane_layout import describe
+from ._plane_layout import describe, is_ndarray
 from .errors import HawkError, refuse_moved_keywords
 from .retired import RETIRED, refuse_retired
 from .collectives import Collective
@@ -78,6 +80,54 @@ class _HostCall:
     def name(self) -> str:
         """The label the caller gave, else the step's own name; it is also the library's name for the node."""
         return self.label or self.bound.step.name
+
+
+@dataclass
+class _Child:
+    """One graph another library captured, recorded as one node over the arrays the caller declared its kernels read
+    (``reads``) and write (``writes``), each ``{name: array}``. ``owner`` keeps the captured graph alive and ``handle`` is the
+    driver graph it held when it was added: a graph captured again is another one."""
+
+    owner: object
+    handle: int
+    name: str
+    reads: dict
+    writes: dict
+    grad: bool = True
+
+    def check_owner(self) -> None:
+        """Refuse by name when the owner now holds another graph than the one added: it was reset or captured again."""
+        if _captured_handle(self.owner) != self.handle:
+            raise HawkError(
+                f"Graph.launch: the graph the owner of {self.name!r} holds changed since it was added (reset or captured "
+                "again); build the hawk graph again"
+            )
+
+    def declared(self) -> list:
+        """``[(array, access)]`` of the declared arrays, one entry per memory region: reads first, then writes, an array in both
+        read and written."""
+        held: dict = {}
+        for access, arrays in (
+            (_ACCESS_READ, self.reads),
+            (_ACCESS_WRITE, self.writes),
+        ):
+            for array in arrays.values():
+                key = PlaneStore.region(array)
+                held[key] = (array, held[key][1] | access if key in held else access)
+        return list(held.values())
+
+    def record(self, door, store: PlaneStore) -> None:
+        """Record the node into the open recording of ``door`` over the arrays of ``store``."""
+        self.check_owner()
+        declared = self.declared()
+        _through_door(
+            door.record_child_graph,
+            self.name,
+            self.handle,
+            [store.plane(array) for array, _access in declared],
+            [access for _array, access in declared],
+            self.owner,
+        )
 
 
 @dataclass
@@ -147,6 +197,10 @@ class _Wait:
     arrays: tuple = field(default_factory=tuple)
 
 
+#: The library's access codes of a declared array, and its node kind of a graph another library captured: a binding older than
+#: the form does not state the kind, and then no node is described by it.
+_ACCESS_READ, _ACCESS_WRITE = _aerie.EG_ACCESS_READ, _aerie.EG_ACCESS_WRITE
+_CHILD_KIND = getattr(_aerie, "EG_GNODE_CHILD", None)
 #: The words of the library's node and edge kinds, by their codes.
 _NODE_WORDS = MappingProxyType(
     {
@@ -166,6 +220,7 @@ _NODE_WORDS = MappingProxyType(
         _aerie.EG_GNODE_JOIN: "join",
         _aerie.EG_GNODE_WAIT: "wait",
         _aerie.EG_GNODE_HOST: "host_step",
+        **({} if _CHILD_KIND is None else {_CHILD_KIND: "subgraph"}),
     }
 )
 _EDGE_WORDS = MappingProxyType(
@@ -276,6 +331,9 @@ class GraphPipeline:
         """Make an empty pipeline."""
         self._items: list = []
         self._scopes: list = [self._items]
+        #: the plain host arrays a copy to or from a device reaches, and the arrays of the host steps, in the order added
+        self._staged_arrays: list = []
+        self._step_arrays: list = []
         #: the door and the plane store of the graph: those of the memory its first launch's planes live in
         self._door = None
         self._store: PlaneStore | None = None
@@ -286,6 +344,8 @@ class GraphPipeline:
         self._recorded: list = []
         #: every whole-plane node, in recording order
         self._collectives: list = []
+        #: every graph another library captured that the recording holds, whose owner a replay asks again
+        self._children: list = []
         self._counting: list[BoundPlan] = []
         self._params: dict | None = None
         #: the library's handle of the built graph; ``None`` before :meth:`build`
@@ -326,8 +386,29 @@ class GraphPipeline:
             )
 
     def _append(self, item) -> None:
-        """Put ``item`` at the end of the scope being recorded."""
+        """Put ``item`` at the end of the scope being recorded, once :meth:`_check_plain_memory` passes it."""
+        self._check_plain_memory(item)
         self._scopes[-1].append(item)
+
+    def _check_plain_memory(self, item) -> None:
+        """Refuse by name, as ``item`` is added, the two shapes in which plain host memory that a copy to or from a device
+        reaches (which a graph of the device stages through pinned memory) takes no part: such a copy in a conditional arm or a
+        loop body, where the driver takes no host node, and a host step over memory such a copy reaches, in either order. The
+        copies and steps nested in ``item`` (the forks and loops of a built graph added whole) are checked as well."""
+        for leaf, in_body in _nested_leaves(item):
+            if isinstance(leaf, Collective) and leaf.staged is not None:
+                if in_body:
+                    raise HawkError(_COPY_IN_BODY)
+                _refuse_shared(leaf.staged, self._step_arrays)
+                self._staged_arrays.append(leaf.staged)
+            elif isinstance(leaf, _HostCall):
+                arrays = [
+                    leaf.bound.arrays[argument.name]
+                    for argument in leaf.bound.step.arguments
+                ]
+                for array in arrays:
+                    _refuse_shared(array, self._staged_arrays)
+                self._step_arrays.extend(arrays)
 
     def add(self, step) -> GraphPipeline:
         """Append the launch of ``step``, a :class:`~hawk.runtime.BoundPlan`, and return the pipeline.
@@ -358,6 +439,9 @@ class GraphPipeline:
             elif isinstance(item, _HostCall):
                 for argument in item.bound.step.arguments:
                     self._store.plane(item.bound.arrays[argument.name])
+            elif isinstance(item, _Child):
+                for array, _access in item.declared():
+                    self._store.plane(array)
             elif isinstance(item, Collective):
                 for array in item.arrays:
                     self._store.plane(array)
@@ -404,6 +488,9 @@ class GraphPipeline:
             elif isinstance(item, Collective):
                 item.record(door, self._store)
                 self._collectives.append(item)
+            elif isinstance(item, _Child):
+                item.record(door, self._store)
+                self._children.append(item)
             elif isinstance(item, _Cond):
                 self._emit_cond(item)
             elif isinstance(item, _Fork):
@@ -454,15 +541,17 @@ class GraphPipeline:
     def _plane_of(self, array):
         """The plane the graph holds over the caller's ``array``: the one a launch bound it with, else one made for it."""
         for launch in self._leaves_everywhere():
+            if isinstance(launch, _Child):
+                continue
             for name, given in launch.bound.arrays.items():
                 if given is array and name in launch.bound.views:
                     return self._store.plane(launch.bound.views[name])
         return self._store.plane(array)
 
     def _leaves_everywhere(self, items: list | None = None):
-        """Every launch and host step of the tree, in recording order."""
+        """Every launch, host step and graph of another library of the tree, in recording order."""
         for item in self._items if items is None else items:
-            if isinstance(item, (_Launch, _HostCall)):
+            if isinstance(item, (_Launch, _HostCall, _Child)):
                 yield item
             elif isinstance(item, _Cond):
                 for arm in item.arms:
@@ -778,6 +867,7 @@ class GraphPipeline:
         self._launches.clear()
         self._recorded.clear()
         self._collectives.clear()
+        self._children.clear()
         self._counting.clear()
 
     def build(self, **options) -> GraphPipeline:
@@ -806,6 +896,9 @@ class GraphPipeline:
         """Replay the graph ``n`` times and return the pipeline. A host replay has finished when this returns; a replay over device
         memory is queued, and :meth:`synchronize` (or :func:`hawk.synchronize`) returns when it has run."""
         self._check_built("launch")
+        for child in self._children:
+            child.check_owner()
+        _place.refuse_open_capture(self._door)
         self._launch_calls += 1
         for _ in range(n):
             streams.apply(self._door)
@@ -887,7 +980,7 @@ def _node_label(node: dict, names: list, labels: list, nodes: list) -> str:
     ]  # the kind of a conditional, or the place of an arm in its conditional
     if kind == _aerie.EG_GNODE_LAUNCH:
         return labels[node["launch"]]
-    if kind == _aerie.EG_GNODE_HOST:
+    if kind in (_aerie.EG_GNODE_HOST, _CHILD_KIND):
         return node["unit"]
     touched = [names[plane] for plane in node["planes"] if plane >= 0]
     if kind == _aerie.EG_GNODE_COND:
@@ -983,10 +1076,19 @@ class _Branch:
         self._fork = fork
         self._items: list = []
 
-    def add(self, step, *, name: str | None = None, grad: bool = True) -> _Branch:
-        """Append ``step`` (see :meth:`Graph.add`) to this branch and return it."""
+    def add(
+        self,
+        step=None,
+        *,
+        subgraph=None,
+        reads: dict | None = None,
+        writes: dict | None = None,
+        name: str | None = None,
+        grad: bool = True,
+    ) -> _Branch:
+        """Append ``step`` or ``subgraph`` (see :meth:`Graph.add`) to this branch and return it."""
         self._graph._check_handle(self, "add")
-        self._graph._add_step(step, name, grad)
+        self._graph._add_step(step, subgraph, reads, writes, name, grad)
         return self
 
     def parallel(self) -> _Region:
@@ -1042,8 +1144,17 @@ class Graph(GraphPipeline):
                 f"Graph.{verb}: inside a branch, use the branch handle (`with p.branch() as b: b.{verb}(...)`)"
             )
 
-    def add(self, step, *, name: str | None = None, grad: bool = True) -> Graph:
-        """Append ``step`` and return the graph. A step is a :class:`~hawk.runtime.BoundPlan`, a built :class:`Graph` (its
+    def add(
+        self,
+        step=None,
+        *,
+        subgraph=None,
+        reads: dict | None = None,
+        writes: dict | None = None,
+        name: str | None = None,
+        grad: bool = True,
+    ) -> Graph:
+        """Append ``step`` or ``subgraph`` (one of the two) and return the graph. A step is a :class:`~hawk.runtime.BoundPlan`, a built :class:`Graph` (its
         launches run here, as they were recorded), a bound :func:`hawk.host_step`, a :class:`~hawk.runner.Runner` (:func:`hawk.until_done`: a phase, run to completion
         at every replay), or a list of these in order. Inside a builder, a function with no arguments whose kernel calls are recorded
         is a step too. ``name`` labels the launch of a bound plan, or names a bound host step in place of its function's name; a runner takes no name and is refused one. Any other function is refused: the library records
@@ -1052,15 +1163,69 @@ class Graph(GraphPipeline):
         ``grad=False`` holds the launches of a bound plan (or of a list of them) constant in a reverse: they run at every replay
         and :func:`hawk.reverse` passes no gradient through them (a controller that picks a step size, say). What they read gets
         nothing from them; the gradient at what they write is dropped, and an overwrite ends it. Any other step is refused with
-        ``grad=False``."""
+        ``grad=False``.
+
+        ``subgraph`` is a built :class:`Graph`, whose steps are recorded again where it stands (``g.add(inner)`` says the same), or
+        the object that owns a graph another library captured (a ``wp.Graph``, a ``torch.cuda.CUDAGraph`` made with
+        ``keep_graph=True``, any object whose ``raw_cuda_graph()`` returns the driver graph handle). The second runs as one node, and
+        ``reads`` and ``writes``, each ``{name: array}``, declare the arrays its captured kernels use: the captured kernels keep the
+        addresses they were captured with, and an array in both is read and written. ``name`` labels the node (default ``"graph"``).
+        A built graph states its own arrays, so it takes neither."""
         self._check_handle(self, "add")
-        self._add_step(step, name, grad)
+        self._add_step(step, subgraph, reads, writes, name, grad)
         return self
 
-    def _add_step(self, step, name: str | None, grad: bool = True) -> None:
-        """Append the items of ``step`` to the scope being recorded."""
-        for item in self._items_of(step, name, grad):
+    def _add_step(
+        self, step, subgraph, reads, writes, name: str | None, grad: bool
+    ) -> None:
+        """Append the items of ``step`` or of ``subgraph`` to the scope being recorded."""
+        for item in self._items_given(step, subgraph, reads, writes, name, grad):
             self._append(item)
+
+    def _items_given(self, step, subgraph, reads, writes, name, grad) -> list:
+        """The items the arguments of one ``add`` stand for: the form is checked before anything is recorded."""
+        if step is not None:
+            _refuse_foreign_step(step)
+        if (step is None) == (subgraph is None):
+            raise HawkError("Graph.add: give one step or one subgraph=")
+        if subgraph is not None:
+            return self._items_of_subgraph(subgraph, reads, writes, name, grad)
+        if reads is not None or writes is not None:
+            raise HawkError(
+                "Graph.add: reads= and writes= declare the arrays of subgraph=; a step states its own arrays"
+            )
+        return self._items_of(step, name, grad)
+
+    def _items_of_subgraph(self, subgraph, reads, writes, name, grad) -> list:
+        """The items of ``subgraph``: a built hawk graph's own, else one :class:`_Child` over the declared arrays."""
+        if isinstance(subgraph, int):
+            raise HawkError(
+                "Graph.add: subgraph= takes the object that owns the captured graph (a wp.Graph, a torch CUDAGraph made "
+                "with keep_graph=True), not its handle: hawk keeps that object alive while the graph holds it; the arrays its "
+                "kernels use and you do not declare stay yours to keep alive"
+            )
+        if isinstance(
+            subgraph, (DriverGraph, GraphPipeline, Runner, HostTable)
+        ) and not isinstance(subgraph, Graph):
+            raise HawkError(
+                "Graph.add: subgraph= takes a built hawk.Graph or a graph another library captured; got "
+                f"{type(subgraph).__name__}"
+            )
+        if isinstance(subgraph, Graph):
+            if subgraph._graph is not None and (
+                reads is not None or writes is not None
+            ):
+                raise HawkError(
+                    "Graph.add: a hawk subgraph states its own arrays and reverse; give subgraph=graph alone"
+                )
+            return self._items_of(subgraph, name, grad)
+        handle = _owned_handle(subgraph)
+        declared = _declared_arrays(name or _CHILD_NAME, reads, writes)
+        door = _place.door_of(
+            _place.place_of({**declared[0], **declared[1]}, "Graph.add")[0]
+        )
+        self._store_over(door)
+        return [_Child(subgraph, handle, name or _CHILD_NAME, *declared, grad)]
 
     def _add_if(self, step, cell, index: int) -> None:
         """Append ``step`` as one IF of the graph over ``cell[index]``: it runs at the replays that find the element nonzero."""
@@ -1229,6 +1394,14 @@ class Graph(GraphPipeline):
                 raise HawkError(
                     f"Graph.bind: {name!r} is a condition cell, recorded at build: call the builder again"
                 )
+            for leaf in self._leaves_everywhere():
+                if isinstance(leaf, _Child) and any(
+                    old is array for array, _access in leaf.declared()
+                ):
+                    raise HawkError(
+                        f"Graph.bind: {name!r} is an array of subgraph {leaf.name!r}, whose captured kernels keep the array "
+                        "they were captured with; capture again and build the graph again"
+                    )
             if any(
                 isinstance(leaf, _HostCall)
                 and any(old is array for array in leaf.bound.arrays.values())
@@ -1239,6 +1412,8 @@ class Graph(GraphPipeline):
                 )
         for old, new in swaps.values():
             for launch in self._leaves_everywhere():
+                if isinstance(launch, _Child):
+                    continue
                 held = {
                     key: new
                     for key, value in launch.bound.arrays.items()
@@ -1319,6 +1494,161 @@ class Graph(GraphPipeline):
         value, decided once at build.
         """
         return graph_builder._make_builder(function)
+
+
+#: The label of a graph another library captured when the caller gives none.
+_CHILD_NAME = "graph"
+#: The first Warp whose ``wp.Graph.graph`` is the captured graph.
+_WARP_FLOOR = (1, 20, 1)
+
+
+def _is_warp_graph(owner) -> bool:
+    """Whether ``owner`` is an object of Warp that holds a captured graph in its ``graph`` member."""
+    return type(owner).__module__.partition(".")[0] == "warp" and hasattr(
+        owner, "graph"
+    )
+
+
+def _is_graph_owner(step) -> bool:
+    """Whether ``step`` is an object a captured graph of another library is read from."""
+    return callable(getattr(step, "raw_cuda_graph", None)) or _is_warp_graph(step)
+
+
+def _refuse_foreign_step(step) -> None:
+    """Refuse a graph another library captured given as a step, alone or in a list: it needs the arrays it uses declared."""
+    if isinstance(step, (list, tuple)):
+        for part in step:
+            _refuse_foreign_step(part)
+    elif _is_graph_owner(step):
+        raise HawkError(
+            "Graph.add: a graph another library captured is added as a subgraph with the arrays it reads and writes: "
+            "g.add(subgraph=graph, reads={name: array}, writes={name: array})"
+        )
+
+
+def _captured_handle(owner) -> int:
+    """The driver graph handle ``owner`` holds now: ``raw_cuda_graph()``, else the ``graph`` member of a Warp graph (an integer, or
+    a pointer with a ``value``); ``0`` when the owner raises, holds none or gives anything else."""
+    try:
+        reader = getattr(owner, "raw_cuda_graph", None)
+        handle = reader() if callable(reader) else owner.graph
+    except Exception:
+        return 0
+    handle = getattr(handle, "value", handle)
+    return handle if isinstance(handle, int) else 0
+
+
+def _owned_handle(owner) -> int:
+    """The handle ``owner`` holds, or a refusal by name when no reader applies, Warp is too old for its reader or the owner holds
+    no captured graph."""
+    if not _is_graph_owner(owner):
+        raise HawkError(
+            "Graph.add: subgraph= takes a hawk.Graph, a wp.Graph, a torch CUDAGraph (keep_graph=True), or an object whose "
+            f"raw_cuda_graph() returns its driver graph handle; got {type(owner).__name__}"
+        )
+    warp = sys.modules.get("warp")
+    version = getattr(warp, "__version__", "")
+    if _is_warp_graph(owner) and version and _version_of(version) < _WARP_FLOOR:
+        raise HawkError(
+            f"Graph.add: Warp {version} is older than {'.'.join(map(str, _WARP_FLOOR))}, whose wp.Graph.graph is the captured graph"
+        )
+    handle = _captured_handle(owner)
+    if not handle:
+        raise HawkError(
+            f"Graph.add: the {type(owner).__name__} holds no captured graph; capture it first (torch: CUDAGraph(keep_graph=True))"
+        )
+    return handle
+
+
+def _version_of(version: str) -> tuple:
+    """The leading numbers of a version string, as a tuple to compare."""
+    return tuple(int(number) for number in re.findall(r"\d+", version)[:3])
+
+
+def _declared_arrays(name: str, reads, writes) -> tuple:
+    """``(reads, writes)`` as ``{name: array}`` dicts of contiguous arrays, one array to a name, or a refusal by name."""
+    if not reads and not writes:
+        raise HawkError(
+            f"Graph.add: subgraph {name!r} of another library declares the arrays its captured kernels read and write: "
+            "reads={name: array}, writes={name: array}"
+        )
+    declared = tuple({} if given is None else given for given in (reads, writes))
+    for given in declared:
+        if not isinstance(given, dict):
+            raise HawkError(
+                f"Graph.add: reads= and writes= are {{name: array}} dicts, got {type(given).__name__}"
+            )
+    asked = _place.Asked()
+    for key, array in {**declared[0], **declared[1]}.items():
+        if _place.device_of(array) is None:
+            raise HawkError(
+                f"Graph.add: subgraph {name!r}: {key!r} must be an array (anything that exports DLPack), got "
+                f"{type(array).__name__}"
+            )
+        if not asked.view(array, key).c_contiguous:
+            raise HawkError(
+                f"Graph.add: subgraph {name!r}: {key!r} is a strided array; declare the contiguous array the captured kernels use"
+            )
+    for key in declared[0].keys() & declared[1].keys():
+        if declared[0][key] is not declared[1][key]:
+            raise HawkError(
+                f"Graph.add: subgraph {name!r} declares {key!r} as two different arrays; a name is one array"
+            )
+    return declared
+
+
+#: the refusal of a host step over plain host memory a copy to or from a device reaches
+_STEP_OVER_STAGED = (
+    "hawk.host_step: inside a device graph a step's array that a copy to or from a device reaches is pinned memory; make it "
+    "with hawk.pinned(shape, dtype)"
+)
+#: the refusal of a copy of plain host memory in a conditional arm or a loop body of a device graph
+_COPY_IN_BODY = (
+    "hawk.copy: inside a conditional arm or a loop body of a device graph, the host side of a copy to or from a device is "
+    "pinned memory; make it with hawk.pinned(shape, dtype)"
+)
+
+
+def _nested_leaves(item, in_body: bool = False):
+    """``(leaf, in_body)`` for ``item`` and every item its conditional arms, loop bodies and fork branches hold, at any depth;
+    ``in_body`` says whether the leaf is in a conditional arm or a loop body."""
+    if isinstance(item, _Cond):
+        for arm in item.arms:
+            for nested in arm:
+                yield from _nested_leaves(nested, True)
+    elif isinstance(item, _Fork):
+        for branch in item.branches:
+            for nested in branch:
+                yield from _nested_leaves(nested, in_body)
+    else:
+        yield item, in_body
+
+
+def _host_view(array):
+    """``array`` as NumPy over the same memory when it is plain host memory another object exports by DLPack; a NumPy array,
+    an array of any other memory and an object that exports none, as it is."""
+    import numpy
+
+    array = _place.unmarked(array)
+    exported = getattr(array, "__dlpack_device__", None)
+    if is_ndarray(array) or exported is None or exported()[0] != _place.HOST[0]:
+        return array
+    return numpy.from_dlpack(array)
+
+
+def _refuse_shared(array, others: list) -> None:
+    """Refuse a host step by name when ``array`` and one of ``others`` may share memory: host memory by its bounds, seen as
+    NumPy, any other array by being one object."""
+    import numpy
+
+    array = _host_view(array)
+    for other in map(_host_view, others):
+        if (
+            numpy.may_share_memory(array, other)
+            if is_ndarray(array) and is_ndarray(other)
+            else array is other
+        ):
+            raise HawkError(_STEP_OVER_STAGED)
 
 
 def _is_host_door(door) -> bool:

@@ -360,6 +360,68 @@ def asked_stream(door, device: tuple, export: Export) -> int | None:
     return None
 
 
+#: The error a library raises when it is asked about a stream another capture holds: the driver's implicit-capture status.
+_IMPLICIT_CAPTURE = re.compile(r"\b906\b|StreamCaptureImplicit")
+
+
+def _torch_captures(torch, card: int) -> bool:
+    """Whether torch's current stream captures; a torch whose runtime never started is asked nothing, which starts nothing."""
+    return torch.cuda.is_initialized() and torch.cuda.is_current_stream_capturing()
+
+
+def _cupy_captures(cupy, card: int) -> bool:
+    """Whether CuPy's current stream captures."""
+    return cupy.cuda.get_current_stream().is_capturing()
+
+
+def _warp_captures(warp, card: int) -> bool:
+    """Whether Warp's device ``card`` captures (any thread's capture); a Warp whose runtime is not initialised is asked nothing."""
+    started = getattr(getattr(warp, "_src", None), "context", None)
+    return getattr(started, "runtime", None) is not None and bool(
+        warp.get_cuda_device(card).is_capturing
+    )
+
+
+#: ``(module name, the name a refusal gives, the question)`` of each array library that is asked, in the order it is asked.
+_CAPTURE_QUESTIONS = (
+    ("torch", "torch", _torch_captures),
+    ("cupy", "CuPy", _cupy_captures),
+    ("warp", "Warp", _warp_captures),
+)
+
+
+def _answers_capturing(question, library, card: int) -> bool:
+    """The answer of ``question``: a raise carrying 906 is a capture, any other raise (a missing attribute, a library with no
+    card) is no answer, which is not capturing."""
+    try:
+        return bool(question(library, card))
+    except Exception as error:
+        return (
+            _IMPLICIT_CAPTURE.search(f"{getattr(error, 'status', '')} {error}")
+            is not None
+        )
+
+
+def refuse_open_capture(door) -> None:
+    """Refuse by name when an array library already imported has a stream capture open, before ``door`` queues work: that work
+    would run outside the capture or end it. Libraries are never imported to ask; none loaded asks nothing. The door's own
+    stream state is the door's to answer; a door with no stream, or with a recording of its own, queues nothing."""
+    info = None
+    for module, label, question in _CAPTURE_QUESTIONS:
+        library = sys.modules.get(module)
+        if library is None:
+            continue
+        if info is None:
+            info = door.ctx_info()
+            if info["stream"] < 0 or getattr(door, "recording", None) is not False:
+                return
+        if _answers_capturing(question, library, info["device"]):
+            raise HawkError(
+                f"hawk: a stream capture is open ({label}), and work hawk queued now would run outside it or end it; nothing "
+                "is launched while a capture is open: end the capture first, or add g.driver_graph() to it as a child graph"
+            )
+
+
 def wrap(door, array, device: tuple | None = None):
     """The plane over ``array``, the caller's memory, made by ``door`` and ordered behind the producer's pending work as
     :func:`asked_stream` states for a hand-over. ``device`` is where ``array`` lives when the caller knows it (a bind does:
@@ -523,6 +585,7 @@ class Maker:
         """The NumPy array ``array`` in this place's memory, copied through the runtime; on the host the array itself."""
         if self.device == HOST:
             return array
+        refuse_open_capture(self.door)
         stated = layout(self.door, array)
         source = wrap(self.door, array)
         made = _new_plane(

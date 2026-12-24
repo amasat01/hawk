@@ -20,7 +20,7 @@ import numpy as np
 import pytest
 
 import hawk
-from hawk import HawkError, Mutable, Param, Scalar, Terminated, backends
+from hawk import HawkError, Mutable, Param, Scalar, Terminated, _place, backends
 from hawk.runtime import PlaneStore
 
 N = 13
@@ -66,7 +66,8 @@ class _Array:
         self._array = np.zeros(4) if array is None else array
         self._kind = kind
 
-    def __dlpack__(self, **kwargs):
+    def __dlpack__(self, stream=None, **kwargs):
+        # the bytes are host memory, which no stream orders: the stream a consumer names for its kind is not passed on
         return self._array.__dlpack__(**kwargs)
 
     def __dlpack_device__(self):
@@ -148,20 +149,42 @@ def test_a_launch_with_planes_in_host_and_device_memory_is_refused_naming_the_co
         TWICE.bind(x=np.zeros(4), y=_Array(2))
 
 
-def test_a_copy_between_host_and_device_in_a_graph_refuses_a_pageable_host_array_by_name():
-    pageable, device = np.zeros(4), _Array(2)
+@pytest.fixture
+def device_memory(monkeypatch, device):
+    """The stand-in as the runtime of every device's memory: an ``_Array`` of a device kind is a plane of the stand-in."""
+    host_door = _place.door_of
+    monkeypatch.setattr(
+        _place,
+        "door_of",
+        lambda where: host_door(where) if where == _place.HOST else device,
+    )
+    return device
+
+
+@pytest.mark.parametrize("toward", ["device", "host"])
+def test_a_copy_between_a_device_and_plain_host_memory_in_a_graph_of_a_device_is_recorded(
+    device_memory, toward
+):
+    """Oracle: the copy itself, read back at three replays on a changing source. The library of a card stages such a copy through
+    pinned memory the graph owns; the stand-in shows that hawk records it as the one copy node of the graph."""
+    plain, on_device = np.zeros(N), _Array(2, np.zeros(N))
+    src, dst = (plain, on_device) if toward == "device" else (on_device, plain)
+    source = src if src is plain else on_device._array
 
     @hawk.Graph.builder
-    def to_device() -> hawk.Graph:
+    def moved(src, dst) -> hawk.Graph:
         g = hawk.Graph()
-        hawk.copy(pageable, device)
+        hawk.copy(src, dst)
         return g
 
-    with pytest.raises(
-        HawkError,
-        match=r"hawk.copy: inside a graph, the host side .* pinned memory; make it with hawk.pinned",
-    ):
-        to_device()
+    graph = moved(src, dst)
+    assert graph._door is device_memory and graph.node_kinds() == ["copy"]
+    target = dst if dst is plain else on_device._array
+    for scale in (1.0, -3.0, 0.25):
+        source[:] = scale * X
+        graph.launch()
+        graph.synchronize()
+        np.testing.assert_array_equal(target, scale * X)
 
 
 def test_a_copy_between_two_arrays_of_one_memory_in_a_graph_needs_no_pinned_memory(

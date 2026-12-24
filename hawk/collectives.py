@@ -67,7 +67,9 @@ class Collective:
     a matrix product (``None`` for the others), freed with the node. ``kind`` is the operation (``"reduce"``, ``"scan"``,
     ``"reorder"``, ``"copy"``, ``"matmul"``, ``"fft"``, ``"compact"``, ``"sort"``) and ``op`` its fold where it has one;
     ``redo(arrays)`` calls the same operation over other ``arrays`` of the same roles (the derivative of a program calls it
-    over tangent arrays), and is ``None`` where that has no meaning. ``exclusive`` is the form of a scan.
+    over tangent arrays), and is ``None`` where that has no meaning. ``exclusive`` is the form of a scan. ``staged`` is the
+    plain (not page-locked) host array of a copy between it and a device, which a graph of the device stages through pinned
+    memory of its own; ``None`` for every other node.
     """
 
     def __init__(
@@ -82,11 +84,13 @@ class Collective:
         op: str | None = None,
         redo: Callable | None = None,
         exclusive: bool = False,
+        staged: Any = None,
     ) -> None:
         """Make the node ``label`` over ``arrays`` held by ``door``; ``run(door, planes)`` calls the runtime with ``plan``, the library's handle of the operation (``None`` for one that has
         none), which frees itself with this node."""
         self.label, self.arrays, self.run, self.plan = label, arrays, run, plan
         self.kind, self.op, self.redo, self.exclusive = kind, op, redo, exclusive
+        self.staged = staged
         self._door = door
 
     def record(self, door: Any, store: Any) -> None:
@@ -95,13 +99,17 @@ class Collective:
 
 
 def _door_of(array: Any, label: str) -> Any:
-    """The runtime of the memory ``array`` lives in."""
+    """The runtime of the memory ``array`` lives in. A call that runs now (no graph is being written) is refused by name while
+    another library's stream capture is open, before anything is made or planned through that runtime."""
     device = _place.device_of(array)
     if device is None:
         raise HawkError(
             f"hawk.{label}: {type(array).__name__} is not an array hawk can read; pass a NumPy array or one that exports DLPack"
         )
-    return _place.door_of(device)
+    door = _place.door_of(device)
+    if graph_builder.current() is None:
+        _place.refuse_open_capture(door)
+    return door
 
 
 def _call(node: Collective) -> None:
@@ -327,24 +335,26 @@ def reorder(arrays: Any = None, order: Any = None, **moved: Any) -> None:
     )
 
 
+def _plain_host_side(*sides: tuple) -> Any:
+    """The array of ``sides`` (``(array, place)`` of each side of a copy) that is host memory and not page-locked, else ``None``."""
+    for array, place in sides:
+        if (
+            place == _place.HOST
+            and _place.unmarked(array).__dlpack_device__()[0] != _PINNED_HOST
+        ):
+            return array
+    return None
+
+
 def copy(src: Any, dst: Any) -> Any:
     """Copy the array ``src`` into the array ``dst`` (the same shape and dtype, in any memory); returns ``dst``.
 
-    Between host and device memory the copy runs on the device's runtime. Inside a graph it is one copy node, and the host side
-    must be pinned memory (:func:`hawk.pinned`): a pageable host array is refused by name.
+    Between host and device memory the copy runs on the device's runtime. Inside a graph it is one copy node; plain host memory
+    there is staged through pinned memory the graph owns, so a host kernel after the copy reads what it copied. A host step over
+    an array such a copy reaches, and such a copy in a conditional arm or a loop body, take :func:`hawk.pinned` memory instead.
     """
     here, there = _place.device_of(src), _place.device_of(dst)
-    if graph_builder.current() is not None:
-        for array, device in ((src, here), (dst, there)):
-            if (
-                device == _place.HOST
-                and (here != there)
-                and _place.unmarked(array).__dlpack_device__()[0] != _PINNED_HOST
-            ):
-                raise HawkError(
-                    "hawk.copy: inside a graph, the host side of a copy to or from a device is pinned memory; make it with "
-                    "hawk.pinned(shape, dtype)"
-                )
+    staged = _plain_host_side((src, here), (dst, there)) if here != there else None
     on = src if here != _place.HOST or there == _place.HOST else dst
 
     def run(door: Any, planes: list) -> None:
@@ -358,6 +368,7 @@ def copy(src: Any, dst: Any) -> Any:
             run,
             kind="copy",
             redo=lambda a: copy(a[0], a[1]),
+            staged=staged,
         )
     )
     return dst
