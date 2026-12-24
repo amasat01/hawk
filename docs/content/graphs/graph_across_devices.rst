@@ -11,10 +11,10 @@ a result copied home while the GPU carries on. This page shows how to put
 that in the same :class:`hawk.Graph` as your GPU kernels, so the whole step
 is one object that is captured once and replayed.
 
-Two words first. A *array* is any array you pass to a node: a NumPy array, a
-CuPy array, a torch tensor. An *opaque* node is a node made of your own
-Python function, ``hawk.host_step(fn, reads=..., writes=...)``, where you name the
-arrays it reads and writes so hawk can order it.
+Two words first. An *array* is any array you pass to a node: a NumPy array, a
+CuPy array, a torch tensor. A *host step* is a node made of your own
+Python function, ``@hawk.host_step``, which you bind to the arrays it reads and
+writes so hawk can order it.
 
 The one rule
 ------------
@@ -24,7 +24,8 @@ arrays make a host node. One node may not mix the two, and a host node may not
 touch a device array: its function runs on a helper thread of the CUDA
 runtime, which cannot call back into the device.
 
-Moving data is a node of its own, ``hawk.copy(src, into=dst)``. Its direction
+A kernel over host arrays is a host node too (see "A kernel over host arrays inside a device graph" below). Moving data is a
+node of its own, ``hawk.copy(src, into=dst)``. Its direction
 follows from where ``src`` and ``dst`` live: host to device, device to host,
 device to device, or host to host. You never write the direction.
 
@@ -80,9 +81,60 @@ overlap with kernels. An ordinary (pageable) array is staged through a hidden
 buffer first, so the copy is slower and waits for it.
 
 Pinning is yours to decide. hawk never pins or allocates a host array behind
-your back: ``into=`` always names an array you made. A pageable array still
-works for a one-off copy. A copy in a loop or a branch body needs a pinned
-one, and the error says so.
+your back: ``into=`` always names an array you made. Inside a device graph a
+copy to or from a pageable (plain NumPy) array runs too: the graph stages it
+through pinned memory of its own, one extra host copy of the array's bytes per
+replay, in stream order, so a host kernel after the copy reads what landed. Pinned memory is
+required in two places, and the error says so: a ``host_step`` over an array
+such a copy reaches, and such a copy inside a conditional arm or a loop body.
+
+.. code-block:: python
+
+   plain = np.zeros(n)                      # an ordinary NumPy array
+
+   @hawk.Graph.builder
+   def to_host_and_back(x, y):
+       g = hawk.Graph()
+       hawk.copy(x, into=plain)             # device -> plain host memory: staged by the graph
+       host_kernel(plain, buffer=out)       # a kernel over host arrays reads the landed values
+       hawk.copy(out, into=y)               # plain host memory -> device
+       return g
+
+   # a host_step over `plain` is refused: make it with hawk.pinned(n) instead
+   # hawk.copy: inside a conditional arm or a loop body of a device graph, the host side of a copy to or from a device is
+   # pinned memory; make it with hawk.pinned(shape, dtype)
+
+A graph that holds such a staged copy holds a host node, so a runner on a device refuses it as a step graph, by name.
+
+A kernel over host arrays inside a device graph
+-----------------------------------------------
+
+A kernel bound over host arrays runs inside a graph of a device, between device kernels, first, or in a branch of a fork. It
+runs on the host in its own form, in graph order, and its results equal what NumPy computes:
+
+.. code-block:: python
+
+   @hawk.Graph.builder
+   def between(x, staged, y):
+       g = hawk.Graph()
+       a = device_kernel(x)                   # device arrays: a GPU node
+       hawk.copy(a, into=staged)              # device -> pinned (or plain) host memory
+       b = host_kernel(staged)                # host arrays: a host node, the kernel's host form
+       hawk.copy(b, into=y)                   # host -> device
+       return g
+
+The kernel must have been built for the host target as well as the device: a bundle built for the device alone has no host
+form, and is refused when it is bound over host arrays, naming the missing host entry. What is refused, each by a sentence that
+names the way out:
+
+- one kernel over host and device arrays together: put a ``hawk.copy`` before it, so that its arrays are in one memory;
+- a ``host_step`` in a branch of a fork, in a conditional arm or in a ``while`` body of a device graph, and a kernel over host
+  arrays in a conditional arm or a ``while`` body: the driver takes no host node there, so record it outside (a branch of a
+  fork takes a kernel over host arrays), and give a loop device or pinned memory for its copies;
+- a gradient through a kernel over host arrays in a device graph: building the graph with ``record=True`` refuses it by name.
+
+A runner whose arrays are host memory, inside a device graph, is refused by name too: keep the runner's arrays and the graph's
+in one memory.
 
 If you reach for torch's ``x.cpu()``: ``hawk.copy(x, into=hawk.pinned(...))``
 is the same move with the buffer in your hands. It is the same buffer on every

@@ -368,6 +368,11 @@ GPU agree bit for bit; ``contract=`` chooses ``"compensated"`` (the default) or
 Your own code in the graph
 ^^^^^^^^^^^^^^^^^^^^^^^^^^
 
+Code of your own sits in a graph in three ways. ``hawk.host_step`` runs YOUR PYTHON where a launch would run, between two
+captures with a sync. A graph another library captured (a Warp ``wp.Graph``, a torch ``CUDAGraph``) runs as one node inside
+hawk's own capture, with no host step, through ``g.add(subgraph=...)``. A graph hawk built goes in by the same call, and runs
+its own steps again where it stands. The next two sections give the first and the others.
+
 ``hawk.host_step`` wraps a function that takes arrays: a cupy elementwise
 kernel, a torch op, a host closure. An argument annotated ``hawk.Mutable`` may
 be written; an unmarked one is read-only. Calling the step with arrays binds it,
@@ -397,6 +402,77 @@ zero-copy buffer, so the optimizer's in-place step is the refresh. Update
 weights after ``launch()`` returns (or ``synchronize()`` first), never between
 launches that are still running. A launch after ``param.data = ...`` is
 refused by name: bind the tensor the optimizer updates.
+
+.. _graph-model-subgraph:
+
+A graph in the graph
+^^^^^^^^^^^^^^^^^^^^
+
+``g.add(subgraph=...)`` runs a graph where it stands. It takes two kinds of graph, and the same call works on a graph, on a
+branch handle (``b.add(subgraph=...)``) and inside a builder, in an ``if``, ``while``, ``for`` or ``match`` arm or a branch,
+where the line stands.
+
+**A graph hawk built.** ``g.add(inner)`` and ``g.add(subgraph=inner)`` of a built ``hawk.Graph`` mean the same: its launches are
+recorded again where it stands, so they stay visible, reversible, race-checked and switchable by member. It states its own
+arrays and its own reverse, so ``subgraph=inner`` takes no ``reads=``, ``writes=``, ``vjp=`` or buffer keywords. A graph that is
+not built yet is refused.
+
+**A graph another library captured.** A Warp ``wp.Graph``, a torch ``CUDAGraph`` made with ``keep_graph=True``, or any object
+whose ``raw_cuda_graph()`` returns its driver graph handle goes in as ONE node, between the nodes before it and after it, in
+every replay, with no host step. Give the object that owns the graph, never its handle, and declare the arrays its captured
+kernels use:
+
+.. code-block:: python
+
+   g.add(subgraph=cap.graph, reads={"y": y}, writes={"u": u}, name="damp")
+
+``reads`` and ``writes`` are ``{name: array}`` of contiguous arrays; an array in both is read and written. They are the
+declaration hawk orders the node by and checks a fork's branches by, and the captured kernels keep the arrays they were
+captured with, so the same captured graph added again over other arrays is refused, and so is ``Graph.bind`` of an array the
+node declares: capture again and build the graph again. ``name`` labels the node (default ``"graph"``), and a described graph
+shows it as ``subgraph``. The node runs on the card its arrays are on; a graph that holds a memory allocation or a conditional
+node is refused by the library when the graph is built, so capture without them.
+
+**Its reverse.** For ``hawk.reverse`` a captured graph takes its own captured reverse, with the buffers that reverse was
+captured over named on the same call, keyed by the names of ``reads`` and ``writes``:
+
+.. code-block:: python
+
+   g.add(subgraph=forward.graph, reads={"y": y}, writes={"u": u}, name="damp",
+         vjp=backward.graph, value={"y": y_seen}, cotangent={"u": u_bar}, gradient={"y": y_bar})
+
+At each reverse the library fills every ``value`` buffer with the array as the node read it, every ``cotangent`` buffer with
+the gradient of the array it wrote (a float array of ``writes``), zeroes every ``gradient`` buffer, replays the reverse
+graph, and adds each ``gradient`` buffer into the gradient of its array (a float array of ``reads``); an array in both has its
+running gradient replaced, as a host step's does. A read array with no ``gradient`` buffer gets nothing. A ``value`` buffer may
+be its own array only when the node only reads it and no later node writes it; any other reverse buffer is its own array, and
+none of them is an array of the graph. ``grad=False`` holds the node constant (no ``vjp=``). With neither, a gradient that
+flows through it is refused by the library, naming the node, and none is asked for when none flows. A reverse of a captured
+graph is reported not bit-reproducible, so ``strict=True`` refuses it. A tangent (``hawk.diff.jvp``) through a captured graph
+is refused: write it as a kernel.
+
+**What you keep.** hawk cannot see into another library's kernels, so these are yours:
+
+- the arrays the captured kernels use and you do not declare, which stay yours to keep alive;
+- a reset or a new capture of the owner: hawk reads the handle again at every build and every ``launch`` and refuses a changed
+  one, but a new graph at the same address is not seen;
+- a wrong declaration: in a parallel branch it races;
+- a partial write is declared in both ``reads`` and ``writes``, because a write-only declaration ends the gradient of the whole
+  array;
+- two graphs that share one reverse graph, reversed at once on two threads with two streams in scope, race on its buffers;
+- a Warp reverse is captured with ``tape.zero()`` before ``tape.backward``, or the second replay adds into the stale
+  gradients;
+- the owner is not used on another thread while hawk builds, and the graph was captured on the card its arrays are on.
+
+**Nothing is launched while a capture is open.** Every hawk call that queues device work (an eager launch, a copy or other
+whole-array operation, a runner's run, a graph's ``launch``) is refused by name while a stream capture is open, because the
+work would run outside the capture or end it. Capture your own work and add it with ``subgraph=`` instead, or add
+``g.driver_graph()`` to your capture (see below). hawk asks the libraries you have already imported, never importing one: torch
+(once its CUDA runtime is up), CuPy and Warp (once initialised), through each one's own query of its current stream, and the
+stream in scope through the library. It does not see: a torch or CuPy capture on another thread; a capture on a non-blocking
+stream that is neither the stream in scope nor a library's current stream; a library hawk does not ask (JAX, Numba,
+cuda-python, a C++ extension, a raw driver call); a capture that opens between the check and the queuing. These are stated, not
+refused.
 
 
 Run some of the samples
@@ -679,7 +755,8 @@ On the GPU
 ^^^^^^^^^^
 
 A runtime that builds its own CUDA graph (a C++ propagator, say) can run a built hawk graph as one child node of
-it. ``g.driver_graph()`` returns a ``DriverGraph``; its ``.handle`` is the integer value of the graph's ``cudaGraph_t``:
+it; this is the way round when a capture is open, since hawk launches nothing inside one (see "A graph in the graph" above for the other
+direction). ``g.driver_graph()`` returns a ``DriverGraph``; its ``.handle`` is the integer value of the graph's ``cudaGraph_t``:
 
 .. code-block:: python
 

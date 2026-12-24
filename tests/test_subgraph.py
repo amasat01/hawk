@@ -308,11 +308,16 @@ def test_a_step_and_a_subgraph_together_or_neither_is_refused(door):
 
 def test_reads_or_writes_given_with_a_step_are_refused_rather_than_ignored(door):
     graph = _graph(door)
-    for keywords in ({"reads": {"x": X.copy()}}, {"writes": {"y": np.zeros(N)}}):
+    for keywords in (
+        {"reads": {"x": X.copy()}},
+        {"writes": {"y": np.zeros(N)}},
+        {"vjp": Owner()},
+    ):
         with pytest.raises(HawkError) as refusal:
             graph.add(_launch(X.copy(), np.zeros(N)), **keywords)
         assert str(refusal.value) == (
-            "Graph.add: reads= and writes= declare the arrays of subgraph=; a step states its own arrays"
+            "Graph.add: reads=, writes=, vjp=, value=, cotangent= and gradient= belong to subgraph=; a step states its own "
+            "arrays and reverse"
         )
     assert graph._items == []
 

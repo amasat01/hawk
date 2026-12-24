@@ -79,8 +79,8 @@ tests pin, so its access flag reports ``"unknown"`` — and exports back zero-co
 honoured end to end, producer side (``STREAM-WARP-PRODUCER-ORDER``). ``hawk.frameworks.BRIDGES`` states
 which bridges are certified, with the test files that are their evidence.
 
-``hawk.frameworks.warp`` runs a hawk kernel on Warp arrays directly, with ``wp.Tape`` gradients and
-CUDA graph capture; the Warp page walks through it.
+``hawk.frameworks.warp`` runs a hawk kernel on Warp arrays directly, with ``wp.Tape`` gradients; the Warp page walks through
+it. A Warp capture is a graph you add to a hawk graph with ``g.add(subgraph=...)``, never a place a hawk call is made.
 
 JAX is certified the same way. JAX publishes wheels for Python 3.12 and
 newer, and no 3.13 free-threaded build; its CUDA 12 build supports Pascal

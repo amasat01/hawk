@@ -156,19 +156,15 @@ A kernel that carries state returns the stepped arrays as new tensors, so the
 inputs keep the values before the step. `out=` writes into your own tensors; pass
 `buffer.detach()` for a buffer you reuse across recorded calls.
 
-To record a call in `torch.cuda.graph`, bind it first on the stream you capture,
-with every `Param` as a tensor and no array to cast or copy:
+A call is not recorded inside `torch.cuda.graph`: nothing hawk queues is launched while a stream capture is open, so the call
+is refused by name there. Capture your torch work with `keep_graph=True` and add the graph to a hawk graph, which runs it as
+one node next to hawk's own steps:
 
 ```python
-stream = torch.cuda.Stream()
-with torch.cuda.stream(stream):
-    a = fn.prepare(v, cd, terminated, backward=True)
-
-graph = torch.cuda.CUDAGraph()
-with torch.cuda.graph(graph, stream=stream):
-    out = fn(v, cd, terminated, out=(a,))
-    grads = torch.autograd.grad((out * weights).sum(), (v, cd))
-graph.replay()
+graph = torch.cuda.CUDAGraph(keep_graph=True)
+with torch.cuda.graph(graph):
+    out = model(x)
+g.add(subgraph=graph, reads={"x": x}, writes={"out": out}, name="model")
 ```
 
 ## The device crossing

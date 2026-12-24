@@ -94,14 +94,33 @@ class _Child:
     reads: dict
     writes: dict
     grad: bool = True
+    #: its captured reverse: the owner, the handle it held when added, and the buffers by role (``{forward name: array}``)
+    vjp: _Reverse = field(default_factory=lambda: _Reverse())
+
+    @property
+    def views(self) -> dict:
+        """The arrays the node declares, by name."""
+        return {**self.reads, **self.writes}
 
     def check_owner(self) -> None:
-        """Refuse by name when the owner now holds another graph than the one added: it was reset or captured again."""
-        if _captured_handle(self.owner) != self.handle:
-            raise HawkError(
-                f"Graph.launch: the graph the owner of {self.name!r} holds changed since it was added (reset or captured "
-                "again); build the hawk graph again"
-            )
+        """Refuse by name when an owner now holds another graph than the one added: it was reset or captured again."""
+        for owner, handle, whose in (
+            (self.owner, self.handle, self.name),
+            (self.vjp.owner, self.vjp.handle, f"the reverse of {self.name}"),
+        ):
+            if owner is not None and _captured_handle(owner) != handle:
+                raise HawkError(
+                    f"Graph.launch: the graph the owner of {whose!r} holds changed since it was added (reset or captured "
+                    "again); build the hawk graph again"
+                )
+
+    def buffers(self) -> list:
+        """``[(role, forward name, buffer)]`` of the reverse graph's buffers, in the order they are recorded."""
+        return [
+            (role, key, buffer)
+            for role, given in zip(_CHILD_ROLES, self.vjp.roles())
+            for key, buffer in given.items()
+        ]
 
     def declared(self) -> list:
         """``[(array, access)]`` of the declared arrays, one entry per memory region: reads first, then writes, an array in both
@@ -120,6 +139,24 @@ class _Child:
         """Record the node into the open recording of ``door`` over the arrays of ``store``."""
         self.check_owner()
         declared = self.declared()
+        at = {
+            PlaneStore.region(array): index for index, (array, _) in enumerate(declared)
+        }
+        buffers = self.buffers()
+        reverse = {}
+        if self.vjp.owner is not None:
+            reverse = {
+                "vjp": self.vjp.handle,
+                "vjp_planes": [store.plane(buffer) for _role, _key, buffer in buffers],
+                "vjp_of": [
+                    at[PlaneStore.region(self.views[key])] for _role, key, _b in buffers
+                ],
+                "vjp_role": [_CHILD_ROLES[role] for role, _key, _b in buffers],
+                "vjp_owner": self.vjp.owner,
+                "flags": _CHILD_NOT_BITWISE,
+            }
+        elif not self.grad:
+            reverse = {"flags": _CHILD_CONSTANT}
         _through_door(
             door.record_child_graph,
             self.name,
@@ -127,7 +164,23 @@ class _Child:
             [store.plane(array) for array, _access in declared],
             [access for _array, access in declared],
             self.owner,
+            **reverse,
         )
+
+
+class _Reverse(NamedTuple):
+    """The reverse of a captured graph as the caller gave it on one ``add``: ``owner`` of the reverse graph (``None``: none),
+    the ``handle`` it held, and the buffers by role, each ``{forward name: array}``."""
+
+    owner: object = None
+    handle: int = 0
+    value: dict = MappingProxyType({})
+    cotangent: dict = MappingProxyType({})
+    gradient: dict = MappingProxyType({})
+
+    def roles(self) -> tuple:
+        """The three buffer dicts in the order of :data:`_CHILD_ROLES`."""
+        return self.value, self.cotangent, self.gradient
 
 
 @dataclass
@@ -201,6 +254,18 @@ class _Wait:
 #: the form does not state the kind, and then no node is described by it.
 _ACCESS_READ, _ACCESS_WRITE = _aerie.EG_ACCESS_READ, _aerie.EG_ACCESS_WRITE
 _CHILD_KIND = getattr(_aerie, "EG_GNODE_CHILD", None)
+#: What the library's door does with a reverse buffer, by the keyword that names it, and the flag every captured reverse is
+#: recorded with (another library's sums are not known to be reproducible).
+_CHILD_ROLES = MappingProxyType(
+    {
+        "value": getattr(_aerie, "EG_CHILD_VALUE", 1),
+        "cotangent": getattr(_aerie, "EG_CHILD_COTANGENT", 2),
+        "gradient": getattr(_aerie, "EG_CHILD_GRADIENT", 3),
+    }
+)
+_CHILD_NOT_BITWISE = getattr(_aerie, "EG_CHILD_NOT_BITWISE", 1)
+#: The flag of a subgraph held constant in a reverse: the library passes no gradient through it.
+_CHILD_CONSTANT = getattr(_aerie, "EG_CHILD_CONSTANT", 2)
 #: The words of the library's node and edge kinds, by their codes.
 _NODE_WORDS = MappingProxyType(
     {
@@ -440,7 +505,10 @@ class GraphPipeline:
                 for argument in item.bound.step.arguments:
                     self._store.plane(item.bound.arrays[argument.name])
             elif isinstance(item, _Child):
-                for array, _access in item.declared():
+                for array in (
+                    *item.views.values(),
+                    *(b for _r, _k, b in item.buffers()),
+                ):
                     self._store.plane(array)
             elif isinstance(item, Collective):
                 for array in item.arrays:
@@ -491,6 +559,7 @@ class GraphPipeline:
             elif isinstance(item, _Child):
                 item.record(door, self._store)
                 self._children.append(item)
+                self._recorded.append(item)
             elif isinstance(item, _Cond):
                 self._emit_cond(item)
             elif isinstance(item, _Fork):
@@ -579,7 +648,7 @@ class GraphPipeline:
         entries = self._store.entries()
         first = {}
         for launch in self._recorded:
-            for name, view in launch.bound.views.items():
+            for name, view in _views_of(launch).items():
                 first.setdefault(PlaneStore.region(view), name)
         for name, array in (self._params or {}).items():
             if hasattr(array, "shape"):
@@ -595,6 +664,7 @@ class GraphPipeline:
     def _emit_recording(self) -> None:
         """Open a recording in the library and emit every added item into it, which a refusal discards."""
         self._make_planes(self._items)
+        self._refuse_overwritten_values()
         self._forget_emission()
         _through_door(self._door.record_begin)
         try:
@@ -602,6 +672,23 @@ class GraphPipeline:
         except BaseException:
             self._abandon()
             raise
+
+    def _refuse_overwritten_values(self) -> None:
+        """Refuse a ``value`` buffer that is its own forward array when a node after the subgraph writes that array: the reverse
+        would be handed what the forward last stored, not what the subgraph read."""
+        leaves = list(self._leaves_everywhere())
+        for at, leaf in enumerate(leaves):
+            if not isinstance(leaf, _Child):
+                continue
+            for key, buffer in leaf.vjp.value.items():
+                if buffer is not leaf.reads[key]:
+                    continue
+                region = PlaneStore.region(buffer)
+                if any(region in _written_regions(later) for later in leaves[at + 1 :]):
+                    raise HawkError(
+                        f"Graph.build: subgraph {leaf.name!r} value {key!r}: a later node writes the array the buffer is; "
+                        "give the reverse a buffer of its own"
+                    )
 
     def _describe_recording(self) -> dict:
         """The library's description of the recording the added items make: the items are emitted into a recording that is
@@ -1085,10 +1172,22 @@ class _Branch:
         writes: dict | None = None,
         name: str | None = None,
         grad: bool = True,
+        vjp=None,
+        value: dict | None = None,
+        cotangent: dict | None = None,
+        gradient: dict | None = None,
     ) -> _Branch:
         """Append ``step`` or ``subgraph`` (see :meth:`Graph.add`) to this branch and return it."""
         self._graph._check_handle(self, "add")
-        self._graph._add_step(step, subgraph, reads, writes, name, grad)
+        self._graph._add_step(
+            step,
+            subgraph,
+            reads,
+            writes,
+            name,
+            grad,
+            (vjp, value, cotangent, gradient),
+        )
         return self
 
     def parallel(self) -> _Region:
@@ -1153,6 +1252,10 @@ class Graph(GraphPipeline):
         writes: dict | None = None,
         name: str | None = None,
         grad: bool = True,
+        vjp=None,
+        value: dict | None = None,
+        cotangent: dict | None = None,
+        gradient: dict | None = None,
     ) -> Graph:
         """Append ``step`` or ``subgraph`` (one of the two) and return the graph. A step is a :class:`~hawk.runtime.BoundPlan`, a built :class:`Graph` (its
         launches run here, as they were recorded), a bound :func:`hawk.host_step`, a :class:`~hawk.runner.Runner` (:func:`hawk.until_done`: a phase, run to completion
@@ -1170,33 +1273,59 @@ class Graph(GraphPipeline):
         ``keep_graph=True``, any object whose ``raw_cuda_graph()`` returns the driver graph handle). The second runs as one node, and
         ``reads`` and ``writes``, each ``{name: array}``, declare the arrays its captured kernels use: the captured kernels keep the
         addresses they were captured with, and an array in both is read and written. ``name`` labels the node (default ``"graph"``).
-        A built graph states its own arrays, so it takes neither."""
+        A built graph states its own arrays and reverse, so it takes none of these.
+
+        ``vjp`` is the object that owns the reverse graph the same library captured for a foreign ``subgraph``, and ``value``,
+        ``cotangent`` and ``gradient`` name its buffers by the forward's names (``{name: buffer}``): at each :func:`hawk.reverse` the
+        buffers of ``value`` are filled with the array as the subgraph read it, those of ``cotangent`` with the gradient of the
+        array it wrote (a float array of ``writes``), and those of ``gradient`` are zeroed, the reverse graph replayed and each added
+        into the gradient of its array (a float array of ``reads``). With ``grad=False`` the subgraph is held constant and takes no
+        ``vjp``; with neither, a gradient that flows through it is refused by the library when it is asked."""
         self._check_handle(self, "add")
-        self._add_step(step, subgraph, reads, writes, name, grad)
+        self._add_step(
+            step,
+            subgraph,
+            reads,
+            writes,
+            name,
+            grad,
+            (vjp, value, cotangent, gradient),
+        )
         return self
 
     def _add_step(
-        self, step, subgraph, reads, writes, name: str | None, grad: bool
+        self,
+        step,
+        subgraph,
+        reads,
+        writes,
+        name: str | None,
+        grad: bool,
+        reverse: tuple,
     ) -> None:
-        """Append the items of ``step`` or of ``subgraph`` to the scope being recorded."""
-        for item in self._items_given(step, subgraph, reads, writes, name, grad):
+        """Append the items of ``step`` or of ``subgraph`` to the scope being recorded; ``reverse`` is the ``(vjp, value,
+        cotangent, gradient)`` of the call."""
+        for item in self._items_given(
+            step, subgraph, reads, writes, name, grad, reverse
+        ):
             self._append(item)
 
-    def _items_given(self, step, subgraph, reads, writes, name, grad) -> list:
+    def _items_given(self, step, subgraph, reads, writes, name, grad, reverse) -> list:
         """The items the arguments of one ``add`` stand for: the form is checked before anything is recorded."""
         if step is not None:
             _refuse_foreign_step(step)
         if (step is None) == (subgraph is None):
             raise HawkError("Graph.add: give one step or one subgraph=")
         if subgraph is not None:
-            return self._items_of_subgraph(subgraph, reads, writes, name, grad)
-        if reads is not None or writes is not None:
+            return self._items_of_subgraph(subgraph, reads, writes, name, grad, reverse)
+        if any(given is not None for given in (reads, writes, *reverse)):
             raise HawkError(
-                "Graph.add: reads= and writes= declare the arrays of subgraph=; a step states its own arrays"
+                "Graph.add: reads=, writes=, vjp=, value=, cotangent= and gradient= belong to subgraph=; a step states its own "
+                "arrays and reverse"
             )
         return self._items_of(step, name, grad)
 
-    def _items_of_subgraph(self, subgraph, reads, writes, name, grad) -> list:
+    def _items_of_subgraph(self, subgraph, reads, writes, name, grad, reverse) -> list:
         """The items of ``subgraph``: a built hawk graph's own, else one :class:`_Child` over the declared arrays."""
         if isinstance(subgraph, int):
             raise HawkError(
@@ -1212,20 +1341,35 @@ class Graph(GraphPipeline):
                 f"{type(subgraph).__name__}"
             )
         if isinstance(subgraph, Graph):
-            if subgraph._graph is not None and (
-                reads is not None or writes is not None
+            if subgraph._graph is not None and any(
+                given is not None for given in (reads, writes, *reverse)
             ):
                 raise HawkError(
                     "Graph.add: a hawk subgraph states its own arrays and reverse; give subgraph=graph alone"
                 )
             return self._items_of(subgraph, name, grad)
         handle = _owned_handle(subgraph)
-        declared = _declared_arrays(name or _CHILD_NAME, reads, writes)
+        label = name or _CHILD_NAME
+        declared = _declared_arrays(label, reads, writes)
         door = _place.door_of(
             _place.place_of({**declared[0], **declared[1]}, "Graph.add")[0]
         )
+        captured = _captured_reverse(
+            label, declared, grad, reverse, self._arrays_held(), door
+        )
         self._store_over(door)
-        return [_Child(subgraph, handle, name or _CHILD_NAME, *declared, grad)]
+        return [_Child(subgraph, handle, label, *declared, grad, captured)]
+
+    def _arrays_held(self) -> set:
+        """The memory regions of every array the graph records so far, the scopes still open included: what a reverse buffer may
+        not be."""
+        held = set()
+        for scope in self._scopes:
+            for leaf in self._leaves_everywhere(scope):
+                held |= {PlaneStore.region(a) for a in _views_of(leaf).values()}
+                if isinstance(leaf, _Child):
+                    held |= {PlaneStore.region(b) for _r, _k, b in leaf.buffers()}
+        return held
 
     def _add_if(self, step, cell, index: int) -> None:
         """Append ``step`` as one IF of the graph over ``cell[index]``: it runs at the replays that find the element nonzero."""
@@ -1651,6 +1795,94 @@ def _refuse_shared(array, others: list) -> None:
             raise HawkError(_STEP_OVER_STAGED)
 
 
+def _written_regions(leaf) -> set:
+    """The memory regions a launch, host step or foreign subgraph writes."""
+    if isinstance(leaf, _Child):
+        written = leaf.writes.values()
+    elif isinstance(leaf, _HostCall):
+        written = [
+            leaf.bound.arrays[a.name] for a in leaf.bound.step.arguments if a.writes
+        ]
+    else:
+        outputs = leaf.bound.kernel.output_names()
+        written = [view for name, view in leaf.bound.views.items() if name in outputs]
+    return {PlaneStore.region(array) for array in written}
+
+
+def _views_of(leaf) -> dict:
+    """The arrays a launch, host step or foreign subgraph is bound over, by name."""
+    return leaf.views if isinstance(leaf, _Child) else leaf.bound.views
+
+
+def _captured_reverse(
+    name: str, declared: tuple, grad: bool, given: tuple, held: set, door
+) -> _Reverse:
+    """The :class:`_Reverse` of a foreign subgraph from the ``(vjp, value, cotangent, gradient)`` of its ``add``, or a refusal by
+    name: the buffers are arrays the forward declares, floats where the library adds or fills a gradient, and no array of the
+    graph (a ``value`` buffer may be its own array when that array is only read)."""
+    owner, *roles = given
+    reads, writes = declared
+    if owner is None:
+        if any(role is not None for role in roles):
+            raise HawkError(
+                "Graph.add: value=, cotangent= and gradient= name the buffers of vjp=; give vjp="
+            )
+        return _Reverse()
+    if isinstance(owner, GraphPipeline) or not _is_graph_owner(owner):
+        raise HawkError(
+            "Graph.add: vjp= takes the reverse graph another library captured"
+        )
+    if not grad:
+        raise HawkError(
+            "Graph.add: grad=False holds the subgraph constant; it takes no vjp="
+        )
+    handle = _captured_handle(owner)
+    if not handle:
+        raise HawkError(
+            f"Graph.add: the {type(owner).__name__} holds no captured graph; capture it first (torch: CUDAGraph(keep_graph=True))"
+        )
+    mine = {PlaneStore.region(array) for array in {**reads, **writes}.values()}
+    checked = []
+    for role, buffers in zip(_CHILD_ROLES, roles):
+        buffers = {} if buffers is None else buffers
+        for key, buffer in buffers.items():
+            _check_buffer(name, role, key, buffer, (reads, writes, mine, held), door)
+        checked.append(dict(buffers))
+    return _Reverse(owner, handle, *checked)
+
+
+def _check_buffer(name, role, key, buffer, memory: tuple, door) -> None:
+    """Refuse by name a reverse ``buffer`` of ``role`` for the forward array ``key``, or return. ``memory`` is the subgraph's
+    ``reads`` and ``writes``, the regions it declares and the regions the graph holds."""
+    reads, writes, mine, held = memory
+    sources = {"value": reads, "cotangent": writes, "gradient": reads}[role]
+    where = f"Graph.add: subgraph {name!r} {role} {key!r}: "
+    if key not in sources:
+        side = "reads" if sources is reads else "writes"
+        raise HawkError(f"{where}not a name of {side}=; they are {sorted(sources)}")
+    if role != "value" and not _place.dtype_and_shape(door, sources[key])[0].startswith(
+        "float"
+    ):
+        raise HawkError(f"{where}the array is not a float array, so it has no gradient")
+    if _place.device_of(buffer) is None:
+        raise HawkError(f"{where}the buffer is a {type(buffer).__name__}, not an array")
+    region = PlaneStore.region(buffer)
+    own = role == "value" and buffer is sources[key] and key not in writes
+    if region in mine and not own:
+        raise HawkError(
+            f"{where}the buffer is an array the subgraph declares; a reverse buffer is its own array"
+            + (
+                ""
+                if role != "value"
+                else ", unless it is the value itself and the subgraph only reads it"
+            )
+        )
+    if region in held and not own:
+        raise HawkError(
+            f"{where}the buffer is an array of the graph; a reverse buffer is its own array"
+        )
+
+
 def _is_host_door(door) -> bool:
     """Whether ``door`` is the host library's, which has no stream."""
     return _place.stream_of(door) is None
@@ -1714,6 +1946,12 @@ def _planes_of(graph: Graph) -> tuple:
     launch_labels = iter(graph._labels())
     kernel_launches = iter(range(len(graph._launches)))
     for ordinal, launch in enumerate(graph._recorded):
+        if isinstance(launch, _Child):
+            planes += [
+                _Plane(ordinal, launch.name, key, array, array)
+                for key, array in launch.views.items()
+            ]
+            continue
         on_door = not isinstance(launch, (_HostCall, _RunPhase))
         label = next(launch_labels) if on_door else launch.name
         at = next(kernel_launches) if on_door else None
@@ -1898,6 +2136,9 @@ def _inputs(graph: Graph, planes: list) -> tuple:
                 else []
             )
             writes = [argument.name for argument in step.arguments if argument.writes]
+        elif isinstance(launch, _Child):
+            # the library adds a gradient only into the arrays given a gradient buffer; a launch of it with no reverse reads none
+            reads, writes = list(launch.vjp.gradient), list(launch.writes)
         elif isinstance(launch, _RunPhase):
             reads, writes = launch.reads, launch.bound.kernel.output_names()
         else:
@@ -1938,7 +2179,7 @@ def _gradient_keys(inputs: dict, planes: list) -> dict:
 def _array_layout(door, launch, plane: _Plane) -> tuple:
     """``(dtype word, per-sample shape)`` of ``plane``, bound by ``launch``: as its kernel declares it for a launch, else as the
     array is."""
-    if isinstance(launch, _HostCall):
+    if isinstance(launch, (_HostCall, _Child)):
         return _place.dtype_and_shape(door, plane.view)
     kernel = launch.bound.kernel
     width = int(kernel.sidecar.get("arg_shapes", {}).get(plane.name) or 1)
