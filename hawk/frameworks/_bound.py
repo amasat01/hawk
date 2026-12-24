@@ -155,6 +155,14 @@ def bind(level, mode, planes, stream) -> BoundSet:
     return BoundSet(bound, planes, stream)
 
 
+def refuse_in_capture(entry: BoundSet) -> None:
+    """Refuse by name while a stream capture is open, before the bridge writes a plane of ``entry``: the library's own writes
+    would be recorded into the caller's graph though the launch after them is refused."""
+    if entry.stream is not None:
+        device = _place.device_of(next(iter(entry.planes.values())))
+        _place.refuse_open_capture(_place.door_of(device))
+
+
 def launch(entry: BoundSet) -> None:
     """Queue one launch of ``entry`` on its stream (run it now on the host)."""
     with _scope(entry.stream):

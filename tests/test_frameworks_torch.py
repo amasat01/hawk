@@ -7,8 +7,9 @@ CPU tensors run on the host and CUDA tensors on torch's current stream. Every va
 is held against NumPy computed by hand, ``math.fsum``, the same law written in torch ops
 and differentiated by torch's own autograd, or ``torch.autograd.gradcheck`` (finite
 differences). The other rows pin what the bridge decides: carried state and the finished
-mask, in-place outputs, which bound plans are kept, what a CUDA graph capture records,
-stream order and refusals. CUDA rows carry the ``gpu`` marker.
+mask, in-place outputs, which bound plans are kept, that nothing is launched while a CUDA
+graph capture is open and that the captured graph joins a hawk graph, stream order and
+refusals. CUDA rows carry the ``gpu`` marker.
 """
 
 from __future__ import annotations
@@ -31,6 +32,7 @@ torch = pytest.importorskip(
 )
 
 import hawk  # noqa: E402
+from _captured_nodes import node_count  # noqa: E402
 from hawk import Int32, Mutable, Param, Scalar, Terminated, Vector  # noqa: E402
 from hawk.errors import HawkError  # noqa: E402
 from hawk.ext import Guard, Kind  # noqa: E402
@@ -1231,45 +1233,124 @@ def test_a_call_and_its_backward_ride_torchs_stream_and_never_wait(square_fn, wh
     np.testing.assert_array_equal(_numpy(read), np.outer([9.0, 9.0, 6.0], np.ones(8)))
 
 
+#: what a call that would queue work is told while another library's capture is open
+CAPTURE_OPEN = r"a stream capture is open \(torch\).*nothing is launched while a capture is open"
+
+
+def _refused_in_a_capture(call):
+    """``call``, made while the caller's capture is open, is refused by name; the caller goes on with the capture."""
+    with pytest.raises(HawkError, match=CAPTURE_OPEN):
+        call()
+
+
 @pytest.mark.gpu
-def test_a_capture_replays_a_prepared_call_and_a_sum(totals_fn):
+def test_a_prepared_call_is_refused_in_a_capture_and_the_captured_graph_joins_a_hawk_graph(totals_fn, cache):
+    """The capture holds torch's own product alone and replays right after the refusal. A hawk graph of the kernel, then the
+    captured graph, replays on new values. Oracle: NumPy and ``math.fsum``."""
     dev = _device(CUDA)
-    x = _tensor(np.zeros(500), dev)
-    c = _tensor([2.0], dev)
+    x, c, z = _tensor(np.zeros(500), dev), _tensor([2.0], dev), _tensor(np.zeros(500), dev)
     mask = torch.zeros(500, dtype=torch.bool, device=dev)
     stream = torch.cuda.Stream(dev)
     with torch.cuda.stream(stream):
-        out = totals_fn.prepare(x, c, mask)
-    graph = torch.cuda.CUDAGraph()
-    with torch.cuda.graph(graph, stream=stream):
-        totals_fn(x, c, mask, out=out)
+        y, s = totals_fn.prepare(x, c, mask)
+        y.fill_(3.0)
+        s.fill_(5.0)
+    torch.cuda.synchronize()
+    captured = torch.cuda.CUDAGraph(keep_graph=True)
+    with torch.cuda.graph(captured, stream=stream):
+        _refused_in_a_capture(lambda: totals_fn(x, c, mask, out=(y, s)))
+        torch.mul(y, s, out=z)
+    captured.replay()
+    torch.cuda.synchronize()
+    np.testing.assert_array_equal(_numpy(z), np.full(500, 15.0))
+    plan = hawk.deploy(totals, targets=("cuda",), cache_dir=cache)
+    graph = hawk.Graph().add(plan.bind(x=x, c=2.0, terminated=mask, y=y, s=s))
+    graph.add(subgraph=captured, reads={"y": y, "s": s}, writes={"z": z}, name="product").build()
     for seed in (1, 2):
         values = np.random.default_rng(seed).uniform(-1, 1, 500)
         x.copy_(_tensor(values, dev))
         torch.cuda.synchronize()
-        graph.replay()
-        torch.cuda.synchronize()
-        np.testing.assert_array_equal(_numpy(out[0]), 2 * values)
-        assert float(out[1][0]) == pytest.approx(math.fsum(2 * values), rel=4e-16)
+        graph.launch()
+        graph.synchronize()
+        np.testing.assert_array_equal(_numpy(y), 2 * values)
+        assert float(s[0]) == pytest.approx(math.fsum(2 * values), rel=4e-16)
+        np.testing.assert_array_equal(_numpy(z), 2 * values * float(s[0]))
 
 
 @pytest.mark.gpu
-def test_a_capture_replays_a_forward_and_its_backward(drag_fn):
+def test_a_forward_and_a_backward_are_refused_in_a_capture_and_the_captured_weights_join_a_hawk_graph(drag_fn, cache):
+    """The loss is computed before the capture, on its stream, so the backward reaches hawk's reverse inside it. The
+    weights join with a captured reverse, a product too. Oracle: the law in torch ops, differentiated by torch's autograd."""
     c = _case(_device(CUDA), n=200)
+    weighted = torch.zeros_like(c["w"])
     stream = torch.cuda.Stream(CUDA)
     with torch.cuda.stream(stream):
         out = drag_fn.prepare(c["v"], c["cd"], c["t"], backward=True)
-    graph = torch.cuda.CUDAGraph()
-    with torch.cuda.graph(graph, stream=stream):
-        a = drag_fn(c["v"], c["cd"], c["t"], out=(out,))
-        grads = torch.autograd.grad((a * c["w"]).sum(), (c["v"], c["cd"]))
+        loss = (drag_fn(c["v"], c["cd"], c["t"]) * c["w"]).sum()
+        out.fill_(1.0)
+    torch.cuda.synchronize()
+    captured = torch.cuda.CUDAGraph(keep_graph=True)
+    with torch.cuda.graph(captured, stream=stream):
+        _refused_in_a_capture(lambda: drag_fn(c["v"].detach(), c["cd"].detach(), c["t"], out=(out,)))
+        _refused_in_a_capture(lambda: torch.autograd.grad(loss, (c["v"], c["cd"])))
+        torch.mul(out.detach(), c["w"], out=weighted)
+    captured.replay()
+    torch.cuda.synchronize()
+    np.testing.assert_array_equal(_numpy(weighted), _numpy(c["w"]))
+    v, cd, a = (tensor.detach() for tensor in (c["v"], c["cd"], out))
+    a.zero_()  # a launch leaves the output of a finished sample as it is
+    seeds, back = torch.zeros_like(weighted), torch.zeros_like(a)
+    reverse = torch.cuda.CUDAGraph(keep_graph=True)
+    with torch.cuda.graph(reverse, stream=stream):
+        torch.mul(seeds, c["w"], out=back)
+    plan = hawk.deploy(drag, targets=("cuda",), cache_dir=cache, reverse=True)
+    graph = hawk.Graph(record=True).add(plan.bind(v=v, cd=0.3, terminated=c["t"], a=a), name="drag")
+    graph.add(
+        subgraph=captured,
+        reads={"a": a, "w": c["w"]},
+        writes={"weighted": weighted},
+        name="weights",
+        vjp=reverse,
+        cotangent={"weighted": seeds},
+        gradient={"a": back},
+    )
+    graph.build()
     for seed in (3, 4):
-        with torch.no_grad():
-            c["v"].copy_(_case(CUDA, n=200, seed=seed, grad=False)["v"])
+        v.copy_(_case(CUDA, n=200, seed=seed, grad=False)["v"])
         torch.cuda.synchronize()
-        graph.replay()
-        torch.cuda.synchronize()
-        _check_grads(c, grads, "float64")
+        graph.launch()
+        graph.synchronize()
+        np.testing.assert_allclose(_numpy(a), _numpy(_law(v, cd, c["t"])), rtol=8 * _eps("float64"), atol=0)
+        np.testing.assert_array_equal(_numpy(weighted), _numpy(a) * _numpy(c["w"]))
+        grads = hawk.reverse(graph.record, {"weighted": torch.ones_like(weighted)}, wrt=["v"])
+        _check_grads(c, (grads["v"],), "float64")
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("which", ["forward", "backward"])
+def test_a_refused_call_adds_no_node_to_the_callers_capture(drag_fn, which):
+    """Oracle: the driver's node count of the same capture without the call."""
+    c = _case(_device(CUDA))
+    side, stream = torch.zeros(4, device=CUDA), torch.cuda.Stream(CUDA)
+    with torch.cuda.stream(stream):
+        out = drag_fn.prepare(c["v"], c["cd"], c["t"], backward=True)
+        a = drag_fn(c["v"], c["cd"], c["t"])
+
+    def call():
+        if which == "backward":
+            torch.autograd.grad(a, (c["v"], c["cd"]), grad_outputs=c["w"], retain_graph=True)
+        else:
+            drag_fn(c["v"].detach(), c["cd"].detach(), c["t"], out=(out,))
+
+    counts = []
+    for asked in (False, True):
+        captured = torch.cuda.CUDAGraph(keep_graph=True)
+        with torch.cuda.graph(captured, stream=stream):
+            side.fill_(2.0)
+            if asked:
+                _refused_in_a_capture(call)
+        counts.append(node_count(captured.raw_cuda_graph()))
+    assert counts[0] > 0 and counts[1] == counts[0]
 
 
 @pytest.mark.gpu

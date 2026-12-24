@@ -406,7 +406,7 @@ def test_hawk_reverse_through_a_captured_reverse_equals_the_host_step_route_and_
         seed = np.full(n, 3.0)
         gradients = hawk.reverse(graph.record, {"u": seed})
         np.testing.assert_allclose(
-            np.asarray(gradients["y"]), 2.0 * seed * y.numpy(), rtol=1e-12
+            gradients["y"].numpy(), 2.0 * seed * y.numpy(), rtol=1e-12
         )
 
 
@@ -418,7 +418,7 @@ def test_a_subgraph_with_no_reverse_is_refused_by_the_library_only_when_a_gradie
     @wp.kernel
     def twice(y: wp.array(dtype=wp.float64), u: wp.array(dtype=wp.float64)):
         i = wp.tid()
-        u[i] = 2.0 * y[i]
+        u[i] = wp.float64(2.0) * y[i]
 
     y, u = (wp.ones(8, dtype=wp.float64, device="cuda:0") for _ in range(2))
     with wp.ScopedCapture(device="cuda:0") as capture:

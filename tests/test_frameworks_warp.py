@@ -7,8 +7,8 @@ Warp CPU arrays run on the host and Warp CUDA arrays on Warp's current stream, i
 float32 and float64. Every value row is held against NumPy computed by hand,
 ``math.fsum``, a hand-written reverse sweep or central finite differences. The other
 rows pin what the bridge decides: carried state and the finished mask, gradients on a
-``wp.Tape``, what a CUDA graph capture records and refuses, which bound plans are
-kept, and stream order. CUDA rows carry the ``gpu`` marker.
+``wp.Tape``, that nothing is launched while a CUDA graph capture is open and that the
+captured graph joins a hawk graph, which bound plans are kept, and stream order. CUDA rows carry the ``gpu`` marker.
 """
 
 from __future__ import annotations
@@ -30,6 +30,7 @@ wp = pytest.importorskip(
 )
 
 import hawk  # noqa: E402
+from _captured_nodes import node_count  # noqa: E402
 from hawk import Mutable, Param, Scalar, Terminated, Vector  # noqa: E402
 from hawk.errors import HawkError  # noqa: E402
 from hawk.ext import Guard, Kind  # noqa: E402
@@ -127,6 +128,26 @@ def weighted_1d(
 ):
     i = wp.tid()
     wp.atomic_add(loss, 0, a[i] * w[i])
+
+
+@wp.kernel
+def scaled_by(
+    y: wp.array(dtype=wp.float64),
+    w: wp.array(dtype=wp.float64),
+    z: wp.array(dtype=wp.float64),
+):
+    i = wp.tid()
+    z[i] = y[i] * w[i]
+
+
+@wp.kernel
+def scaled_by_cell(
+    y: wp.array(dtype=wp.float64),
+    s: wp.array(dtype=wp.float64),
+    z: wp.array(dtype=wp.float64),
+):
+    i = wp.tid()
+    z[i] = y[i] * s[0]
 
 
 @wp.kernel
@@ -845,22 +866,44 @@ def _assign(array, values):
     array.assign(wp.array(values, dtype=array.dtype, device="cpu"))
 
 
+#: what a call that would queue work is told while another library's capture is open
+CAPTURE_OPEN = r"a stream capture is open \(.*nothing is launched while a capture is open"
+
+
+def _refused_in_a_capture(call):
+    """``call``, made while the caller's capture is open, is refused by name; the caller goes on with the capture."""
+    with pytest.raises(HawkError, match=CAPTURE_OPEN):
+        call()
+
+
 @pytest.mark.gpu
 @pytest.mark.parametrize("how", ["prepare", "run once"])
-def test_a_capture_records_a_launch_and_replays_it_on_new_values(cache, how):
+def test_a_call_inside_a_capture_is_refused_and_the_captured_graph_joins_a_hawk_graph(cache, how):
+    """The capture holds Warp's own launch alone and replays right after the refusal. A hawk graph of the kernel, then the
+    captured graph, replays on new values. Oracle: NumPy, by hand."""
+    dev, n = _device(CUDA), 500
     fn = hawk_warp.function(twice, cache_dir=cache)
-    x = wp.array(_replay_values(0, 500), dtype=wp.float64, device=_device(CUDA))
-    if how == "prepare":
-        y = fn.prepare(x)
-    else:
-        y = fn(x)
-    with wp.ScopedCapture(device=CUDA) as capture:
-        fn(x, out=(y,))
+    first = _replay_values(0, n)
+    x, w = (wp.array(v, dtype=wp.float64, device=dev) for v in (first, np.arange(float(n))))
+    y = fn.prepare(x) if how == "prepare" else fn(x)
+    y.fill_(-1.0)
+    z = wp.zeros(n, dtype=wp.float64, device=dev)
+    with wp.ScopedCapture(device=dev) as capture:
+        _refused_in_a_capture(lambda: fn(x, out=(y,)))
+        wp.launch(scaled_by, dim=n, inputs=[y, w], outputs=[z], device=dev)
+    wp.capture_launch(capture.graph)
+    np.testing.assert_array_equal(y.numpy(), np.full(n, -1.0))
+    np.testing.assert_array_equal(z.numpy(), -np.arange(float(n)))
+    plan = hawk.deploy(twice, targets=("cuda",), cache_dir=cache)
+    graph = hawk.Graph().add(plan.bind(x=x, y=y))
+    graph.add(subgraph=capture.graph, reads={"y": y, "w": w}, writes={"z": z}, name="scaled_by").build()
     for i in (1, 2):
-        _assign(x, _replay_values(i, 500))
-        wp.capture_launch(capture.graph)
-        wp.synchronize()
-        np.testing.assert_array_equal(y.numpy(), 2 * _replay_values(i, 500))
+        values = _replay_values(i, n)
+        _assign(x, values)
+        graph.launch()
+        graph.synchronize()
+        np.testing.assert_array_equal(y.numpy(), 2 * values)
+        np.testing.assert_array_equal(z.numpy(), 2 * values * np.arange(float(n)))
 
 
 @pytest.mark.gpu
@@ -879,97 +922,165 @@ def test_a_reverse_of_a_graph_over_warp_card_arrays_gives_warp_gradients(cache, 
 
 
 @pytest.mark.gpu
-def test_a_capture_records_a_sum_over_samples_on_its_own_stream(totals_fn):
-    n = 5000
-    stream = wp.Stream(_device(CUDA))
-    x = wp.array(_replay_values(0, n), dtype=wp.float64, device=CUDA)
-    c = wp.array([2.0], dtype=wp.float64, device=CUDA)
-    term = wp.zeros(n, dtype=wp.bool, device=CUDA)
+@pytest.mark.parametrize("current", [True, False], ids=["the current stream", "another stream"])
+def test_a_sum_is_refused_while_a_stream_is_captured_and_its_captured_reader_joins_a_hawk_graph(
+    totals_fn, cache, current
+):
+    """The capture is of a stream of its own, which Warp has current or not. Oracle: ``math.fsum``, and NumPy's product of
+    the two outputs the captured kernel read."""
+    dev, n = _device(CUDA), 5000
+    stream = wp.Stream(dev)
+    x = wp.array(_replay_values(0, n), dtype=wp.float64, device=dev)
+    c = wp.array([2.0], dtype=wp.float64, device=dev)
+    term = wp.zeros(n, dtype=wp.bool, device=dev)
+    y, s = totals_fn.prepare(x, c, term)
     with wp.ScopedStream(stream):
-        y, s = totals_fn.prepare(x, c, term)
+        totals_fn.prepare(x, c, term, out=(y, s))
+    y.fill_(3.0)
+    s.fill_(5.0)
+    z = wp.zeros(n, dtype=wp.float64, device=dev)
+    wp.synchronize()
+    with wp.ScopedStream(stream if current else wp.get_device(dev).stream):
         with wp.ScopedCapture(stream=stream) as capture:
-            totals_fn(x, c, term, out=(y, s))
-    # a capture on a stream that is not the current one finds no plan bound for it
-    with pytest.raises(HawkError, match="no plan bound to these arrays on this stream"):
-        with wp.ScopedCapture(stream=stream):
-            totals_fn(x, c, term, out=(y, s))
+            _refused_in_a_capture(lambda: totals_fn(x, c, term, out=(y, s)))
+            wp.launch(scaled_by_cell, dim=n, inputs=[y, s], outputs=[z], stream=stream)
+    wp.capture_launch(capture.graph, stream=stream)
+    wp.synchronize()
+    np.testing.assert_array_equal(z.numpy(), np.full(n, 15.0))
+    plan = hawk.deploy(totals, targets=("cuda",), cache_dir=cache)
+    graph = hawk.Graph().add(plan.bind(x=x, c=2.0, terminated=term, y=y, s=s))
+    graph.add(subgraph=capture.graph, reads={"y": y, "s": s}, writes={"z": z}, name="scaled_by_cell").build()
     for i in (1, 2):
         values = _replay_values(i, n)
         _assign(x, values)
         wp.synchronize()
-        wp.capture_launch(capture.graph, stream=stream)
-        wp.synchronize()
+        graph.launch()
+        graph.synchronize()
         np.testing.assert_array_equal(y.numpy(), 2 * values)
-        exact = math.fsum(2 * values)
+        exact, total = math.fsum(2 * values), float(s.numpy()[0])
         eps = _eps("float64")
-        assert abs(float(s.numpy()[0]) - exact) <= (
-            2 * eps * abs(exact) + n * eps**2 * np.abs(2 * values).sum()
-        )
+        assert abs(total - exact) <= 2 * eps * abs(exact) + n * eps**2 * np.abs(2 * values).sum()
+        np.testing.assert_array_equal(z.numpy(), 2 * values * total)
 
 
 @pytest.mark.gpu
 @pytest.mark.parametrize("mode", MODES)
-def test_a_capture_replays_a_forward_and_its_backward(drag_fn, mode):
+def test_a_forward_and_a_backward_are_refused_in_a_capture_and_the_captured_loss_joins_a_hawk_graph(
+    drag_fn, cache, mode
+):
+    """The tape is recorded before the capture, so its backward reaches hawk's reverse inside it. The loss joins with its own
+    captured reverse. Oracles: the law in NumPy, and its reverse by hand."""
     dev = _device(CUDA)
-    wdt = MODES[mode][0]
+    wdt, ndt = MODES[mode]
     c = _case(dev, mode)
     a = drag_fn.prepare(c["v"], c["cd"], c["t"], backward=True)
     loss = wp.zeros(1, dtype=wdt, device=dev, requires_grad=True)
+    with wp.Tape() as tape:
+        drag_fn(c["v"], c["cd"], c["t"], out=(a,))
+    kept = a.numpy()
     with wp.ScopedCapture(device=dev) as capture:
-        with wp.Tape() as tape:
-            drag_fn(c["v"], c["cd"], c["t"], out=(a,))
-            wp.launch(
-                weighted_2d, dim=a.shape, inputs=[a, c["w"]], outputs=[loss], device=dev
-            )
-        tape.zero()
-        loss.grad.fill_(1.0)
-        tape.backward()
+        _refused_in_a_capture(lambda: drag_fn(c["v"], c["cd"], c["t"], out=(a,)))
+        _refused_in_a_capture(lambda: tape.backward(grads={a: c["w"]}))
+        loss.zero_()
+        wp.launch(weighted_2d, dim=a.shape, inputs=[a, c["w"]], outputs=[loss], device=dev)
+    wp.capture_launch(capture.graph)
+    np.testing.assert_array_equal(a.numpy(), kept)
+    assert not c["v"].grad.numpy().any() and not c["cd"].grad.numpy().any()
+    _is_weighted_sum(loss, kept, c["w_np"], mode)
+    backward = _captured_backward(
+        lambda: wp.launch(weighted_2d, dim=a.shape, inputs=[a, c["w"]], outputs=[loss], device=dev), loss
+    )
+    plan = hawk.deploy(drag, targets=("cuda",), precision=mode, cache_dir=cache, reverse=True)
+    graph = hawk.Graph(record=True).add(plan.bind(v=c["v"], cd=c["cd_np"], terminated=c["t"], a=a), name="drag")
+    graph.add(
+        subgraph=capture.graph,
+        reads={"a": a, "w": c["w"]},
+        writes={"loss": loss},
+        name="loss",
+        vjp=backward,
+        cotangent={"loss": loss.grad},
+        gradient={"a": a.grad},
+    )
+    graph.build()
     for scale in (1.0, 2.5):
-        values = (c["v_np"] * scale).astype(MODES[mode][1])
+        values = (c["v_np"] * scale).astype(ndt)
         _assign(c["v"], values)
-        wp.capture_launch(capture.graph)
-        wp.synchronize()
-        v = values.astype(np.float64)
-        want = _law(v, c["cd_np"], c["term_np"])
+        graph.launch()
+        graph.synchronize()
+        want = _law(values.astype(np.float64), c["cd_np"], c["term_np"])
         np.testing.assert_allclose(a.numpy(), want, rtol=8 * _eps(mode), atol=0)
-        _check_grads(c, mode, v)
+        _is_weighted_sum(loss, a.numpy(), c["w_np"], mode)
+        grads = hawk.reverse(graph.record, {"loss": wp.ones(1, dtype=wdt, device=dev)}, wrt=["v"])
+        want, _, size, _ = _hand_grads(c, values.astype(np.float64))
+        assert np.all(np.abs(grads["v"].numpy() - want) <= 16 * _eps(mode) * size)
+
+
+def _captured_backward(launch, *outputs):
+    """The captured graph of the backward of ``launch``, a Warp program: from the gradient arrays of ``outputs`` into those of
+    its inputs, which it adds to."""
+    with wp.Tape() as tape:
+        launch()
+    with wp.ScopedCapture(device=CUDA) as capture:
+        tape.backward(grads={output: output.grad for output in outputs})
+    return capture.graph
+
+
+def _is_weighted_sum(loss, a, w, mode):
+    """``loss`` is the sum of ``a * w`` in some order: within one rounding per term of the size of the terms."""
+    terms = a.astype(np.float64) * w
+    assert abs(float(loss.numpy()[0]) - math.fsum(terms.ravel())) <= (
+        (terms.size + 1) * _eps(mode) * np.abs(terms).sum()
+    )
 
 
 @pytest.mark.gpu
 @pytest.mark.parametrize("mode", MODES)
-def test_a_capture_replays_a_state_loop_and_its_backward(grow_fn, mode):
+def test_a_state_loop_is_refused_in_a_capture_and_runs_in_a_hawk_graph_between_two_captured_ones(
+    grow_fn, cache, mode
+):
+    """One captured graph sets the state back, hawk's launches step it in place, another reads it: every launch of the hawk
+    graph gives the same final state. Oracle: the loop in NumPy."""
     dev = _device(CUDA)
     wdt, ndt = MODES[mode]
-    c = _grow_arrays(dev, mode)
+    start, c = _grow_arrays(dev, mode, grad=False), _grow_arrays(dev, mode)
     w = np.random.default_rng(2).normal(size=_N).astype(ndt)
-    warr = wp.array(w, dtype=wdt, device=dev)
-    loss = wp.zeros(1, dtype=wdt, device=dev, requires_grad=True)
-    outs, k, n, m = [], c["k"], c["n"], c["m"]
+    warr, loss = wp.array(w, dtype=wdt, device=dev), wp.zeros(1, dtype=wdt, device=dev)
+    outs = grow_fn.prepare(c["rate"], c["nstop"], c["m"], c["k"], c["n"], backward=True)
+    with wp.Tape() as tape:
+        grow_fn(c["rate"], c["nstop"], c["m"], c["k"], c["n"], out=outs)
+    state = {name: c[name] for name in ("k", "n", "m")}
+    with wp.ScopedCapture(device=dev) as reset:
+        for name, array in state.items():
+            wp.copy(array, start[name])
+    with wp.ScopedCapture(device=dev) as reader:
+        _refused_in_a_capture(lambda: _loop(grow_fn, c, [outs] * _STEPS))
+        _refused_in_a_capture(lambda: tape.backward(grads={outs[0]: warr}))
+        loss.zero_()
+        wp.launch(weighted_1d, dim=_N, inputs=[c["k"], warr], outputs=[loss], device=dev)
+    wp.capture_launch(reader.graph)
+    np.testing.assert_array_equal(c["k"].numpy(), _K0.astype(ndt))
+    _is_weighted_sum(loss, c["k"].numpy(), w.astype(np.float64), mode)
+    plan = hawk.deploy(grow, targets=("cuda",), precision=mode, cache_dir=cache)
+    step = plan.bind(rate=_RATE, nstop=_NSTOP, terminated=c["m"], k=c["k"], n=c["n"])
+    graph = hawk.Graph()
+    graph.add(subgraph=reset.graph, reads={f"{name}0": start[name] for name in state}, writes=state, name="reset")
     for _ in range(_STEPS):
-        k, n, m = grow_fn.prepare(c["rate"], c["nstop"], m, k, n, backward=True)
-        outs.append((k, n, m))
-    with wp.ScopedCapture(device=dev) as capture:
-        with wp.Tape() as tape:
-            k, _, _ = _loop(grow_fn, c, outs)
-            wp.launch(weighted_1d, dim=_N, inputs=[k, warr], outputs=[loss], device=dev)
-        tape.zero()
-        loss.grad.fill_(1.0)
-        tape.backward()
-    gk, gr = _grow_reverse(w.astype(np.float64))
-    tol = 64 * _eps(mode)
+        graph.add(step)
+    graph.add(subgraph=reader.graph, reads={"k": c["k"], "w": warr}, writes={"loss": loss}, name="reader").build()
+    want_k, want_n, want_m, _ = _grow_np(_K0, _RATE)
     for _ in range(2):
-        wp.capture_launch(capture.graph)
-        wp.synchronize()
-        want = _grow_np(_K0, _RATE)[0]
-        np.testing.assert_allclose(outs[-1][0].numpy(), want, rtol=tol, atol=0)
-        np.testing.assert_allclose(
-            c["k"].grad.numpy(), gk, rtol=0, atol=tol * np.abs(gk).max()
-        )
-        assert abs(float(c["rate"].grad.numpy()[0]) - gr) <= tol * abs(gr)
+        graph.launch()
+        graph.synchronize()
+        np.testing.assert_allclose(c["k"].numpy(), want_k, rtol=64 * _eps(mode), atol=0)
+        np.testing.assert_array_equal(c["n"].numpy(), want_n)
+        np.testing.assert_array_equal(c["m"].numpy(), want_m)
+        _is_weighted_sum(loss, c["k"].numpy(), w.astype(np.float64), mode)
 
 
 @pytest.mark.gpu
 def test_what_a_capture_cannot_bind_is_refused_by_name(cache):
+    """What the call itself lacks is said first; a call that lacks nothing but the capture's end, or its reverse, is told of
+    the capture."""
     dev = _device(CUDA)
     fn = hawk_warp.function(drag, cache_dir=cache)
     c = _case(dev, "float64", grad=False)
@@ -988,13 +1099,32 @@ def test_what_a_capture_cannot_bind_is_refused_by_name(cache):
         with wp.ScopedCapture(device=dev):
             fn(narrow, c["cd"], c["t"], out=(spare,))
     asking = _case(dev, "float64")
-    a = fn.prepare(asking["v"], asking["cd"], asking["t"])
+    a = fn.prepare(asking["v"], asking["cd"], asking["t"])  # binds no reverse
     a.requires_grad = True
-    with pytest.raises(HawkError, match="drag.*vjp.*no plan bound.*backward=True"):
+    with pytest.raises(HawkError, match=CAPTURE_OPEN):
         with wp.ScopedCapture(device=dev):
-            with wp.Tape() as tape:
+            with wp.Tape():
                 fn(asking["v"], asking["cd"], asking["t"], out=(a,))
-            tape.backward(grads={a: asking["w"]})
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("which", ["forward", "backward"])
+def test_a_refused_call_adds_no_node_to_the_callers_capture(drag_fn, which):
+    """Oracle: the driver's node count of the same capture without the call."""
+    dev = _device(CUDA)
+    c, side = _case(dev, "float64"), wp.zeros(4, dtype=wp.float64, device=dev)
+    a = drag_fn.prepare(c["v"], c["cd"], c["t"], backward=True)
+    with wp.Tape() as tape:
+        drag_fn(c["v"], c["cd"], c["t"], out=(a,))
+    call = tape.backward if which == "backward" else lambda: drag_fn(c["v"], c["cd"], c["t"], out=(a,))
+    counts = []
+    for asked in (False, True):
+        with wp.ScopedCapture(device=dev) as capture:
+            side.fill_(2.0)
+            if asked:
+                _refused_in_a_capture(call)
+        counts.append(node_count(capture.graph.graph.value))
+    assert counts[0] > 0 and counts[1] == counts[0]
 
 
 # -- stream order -------------------------------------------------------------------

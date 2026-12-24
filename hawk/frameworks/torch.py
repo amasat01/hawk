@@ -65,11 +65,11 @@ set made by :meth:`TorchFunction.prepare` or launched inside a CUDA graph captur
 kept as long as the function, because the captured graph replays the plan's own
 memory: keep the function alive as long as its graphs.
 
-Capture: inside ``torch.cuda.graph`` a call needs its plans bound beforehand and its
-outputs in ``out=``, and every input as a tensor the call can bind as it is (a
-``Param`` as a one-element tensor, no cast). Call :meth:`TorchFunction.prepare`
-(``backward=True`` for a backward inside the capture) with the same tensors on the
-stream you capture, and give that stream to ``torch.cuda.graph(graph, stream=...)``.
+Capture: a call or a backward while a stream capture is open is refused by name and
+writes nothing into the captured graph. Capture torch's own work with
+``torch.cuda.CUDAGraph(keep_graph=True)``, build the hawk part as a
+:class:`hawk.Graph`, and join the two with ``g.add(subgraph=captured, reads=...,
+writes=...)``.
 
 torch is imported by this submodule only: ``import hawk`` stays torch-free.
 """
@@ -93,6 +93,7 @@ from ._bound import (
     bind,
     given_out,
     launch,
+    refuse_in_capture,
     reverse_of,
     sample_count,
     set_key,
@@ -842,6 +843,7 @@ class TorchFunction:
         entry = self._forward_set(
             plain, made, call.mode, call.device, stream, keep=call.keep
         )
+        refuse_in_capture(entry)
         # a carried plane and the finished mask start as a copy of their input
         for name, tensor in made.items():
             if name not in sig.state and name != sig.terminated:
@@ -961,6 +963,7 @@ class TorchFunction:
         entry = self._reverse_set(
             values, call.mode, call.device, call.n, stream, keep=call.keep
         )
+        refuse_in_capture(entry)
         with entry.lock:
             for name, seed in seeds.items():
                 plane = entry.planes[name]

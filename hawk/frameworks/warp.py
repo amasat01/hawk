@@ -45,13 +45,10 @@ that makes new arrays on every call would otherwise grow without bound. A set ma
 function, because a captured graph replays the plan's own memory: keep the function
 alive as long as its graphs.
 
-Capture: a plan cannot be bound while a graph capture is open, so call
-:meth:`WarpFunction.prepare` with the arrays (or run the call once on them) before
-``wp.capture_begin``, and pass the same ``out=`` arrays inside. A call is bound and
-launched on the device's current stream, so a capture on a stream of your own needs
-that stream current (``wp.ScopedStream``) around the preparation and the capture. A CPU
-graph capture records Warp's own launches only, so a call on CPU arrays inside one is
-refused.
+Capture: a call or a ``tape.backward()`` while a graph capture is open is refused by
+name and writes nothing into the captured graph. Capture Warp's own launches with
+``wp.ScopedCapture``, build the hawk part as a :class:`hawk.Graph`, and join the two
+with ``g.add(subgraph=capture.graph, reads=..., writes=...)``.
 
 warp is imported by this submodule only: ``import hawk`` stays warp-free.
 """
@@ -73,6 +70,7 @@ from ._bound import (
     bind,
     given_out,
     launch,
+    refuse_in_capture,
     reverse_of,
     sample_count,
     set_key,
@@ -293,6 +291,7 @@ class WarpFunction:
         values = self._promoted(values, mode, copies_on, may_copy=not capturing)
         stream = _stream_of(device)
         entry = self._forward(values, outs, device, mode, stream, pin=capturing)
+        refuse_in_capture(entry)
         self._reset(values, outs)
         launch(entry)
         made = dict(zip(self.outputs, outs))
@@ -583,6 +582,7 @@ class WarpFunction:
             entry = self._adjoint_bound(
                 values, outputs, device, n, mode, _stream_of(device)
             )
+            refuse_in_capture(entry)
             mask = values[sig.terminated] if sig.state and sig.terminated else None
             for seed, output in seeds.items():
                 grad, bound = outputs[output].grad, entry.planes[seed]

@@ -11,6 +11,7 @@ hawk graph, a capture another library really opened) carries the ``gpu`` marker.
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import sys
 import types
@@ -48,7 +49,7 @@ QUEUING = (
 
 #: refusal 12, with the library that answered
 CAPTURE_OPEN = (
-    "hawk: a stream capture is open ({who}), and work hawk queued now would run outside it or end it; nothing is launched while "
+    "hawk: a stream capture is open{who}, and work hawk queued now would run outside it or end it; nothing is launched while "
     "a capture is open: end the capture first, or add g.driver_graph() to it as a child graph"
 )
 
@@ -612,7 +613,7 @@ def test_a_queuing_call_is_refused_while_a_loaded_library_captures(
     queue = _Queue()
     with pytest.raises(HawkError) as refusal:
         _through_door(getattr(queue, name), 1, 2)
-    assert str(refusal.value) == CAPTURE_OPEN.format(who=who)
+    assert str(refusal.value) == CAPTURE_OPEN.format(who=f" ({who})")
     assert queue.queued == []
 
 
@@ -641,7 +642,7 @@ def test_a_door_with_no_stream_or_with_a_recording_of_its_own_is_not_asked(
     assert queue.queued == ["launch"]
 
 
-def test_a_torch_query_that_raises_906_counts_as_capturing(libraries):
+def test_a_torch_query_that_raises_906_is_a_capture_of_nobody_named(libraries):
     libraries(
         torch=_torch(
             RuntimeError(
@@ -651,7 +652,7 @@ def test_a_torch_query_that_raises_906_counts_as_capturing(libraries):
     )
     with pytest.raises(HawkError) as refusal:
         _through_door(_Queue().launch, 1)
-    assert str(refusal.value) == CAPTURE_OPEN.format(who="torch")
+    assert str(refusal.value) == CAPTURE_OPEN.format(who="")
 
 
 @pytest.mark.parametrize(
@@ -682,11 +683,24 @@ def test_a_torch_not_initialised_is_not_asked_whether_it_captures(libraries):
     assert asked == []
 
 
+def test_the_library_that_says_it_captures_is_named_though_another_asked_first_raises_906(
+    libraries,
+):
+    """CuPy holds a blocking capture and torch, asked first, only runs into it."""
+    libraries(
+        torch=_torch(RuntimeError("cudaErrorStreamCaptureImplicit: 906")),
+        cupy=_cupy(True),
+    )
+    with pytest.raises(HawkError) as refusal:
+        _through_door(_Queue().launch, 1)
+    assert str(refusal.value) == CAPTURE_OPEN.format(who=" (CuPy)")
+
+
 def test_cupy_that_raises_906_counts_as_capturing_and_any_other_error_does_not(
     libraries,
 ):
     libraries(cupy=_cupy(RuntimeError("cudaErrorStreamCaptureImplicit: 906")))
-    with pytest.raises(HawkError, match="a stream capture is open .CuPy."):
+    with pytest.raises(HawkError, match="a stream capture is open, and work"):
         _through_door(_Queue().launch, 1)
     libraries(cupy=_cupy(RuntimeError("driver not found")))
     _through_door(_Queue().launch, 1)
@@ -735,7 +749,7 @@ def test_a_graph_launch_is_refused_while_a_capture_is_open_and_replays_after_it(
     libraries(torch=_torch(True))
     with pytest.raises(HawkError) as refusal:
         graph.launch()
-    assert str(refusal.value) == CAPTURE_OPEN.format(who="torch")
+    assert str(refusal.value) == CAPTURE_OPEN.format(who=" (torch)")
     assert not y.any()
     libraries(torch=_torch(False))
     graph.launch()
@@ -765,13 +779,14 @@ def test_a_captured_warp_graph_added_by_keyword_equals_the_host_step_route_over_
     where,
 ):
     wp = pytest.importorskip("warp")
+    pytest.importorskip("torch")
     wp.init()
     n = 64
 
     @wp.kernel
     def twice(y: wp.array(dtype=wp.float64), u: wp.array(dtype=wp.float64)):
         i = wp.tid()
-        u[i] = 2.0 * y[i]
+        u[i] = wp.float64(2.0) * y[i]
 
     y, u, v = (wp.zeros(n, dtype=wp.float64, device="cuda:0") for _ in range(3))
     with wp.ScopedCapture(device="cuda:0") as capture:
@@ -802,7 +817,8 @@ def test_a_captured_warp_graph_added_by_keyword_equals_the_host_step_route_over_
     else:
         subgraph(graph)
         graph.build()
-    route = hawk.Graph().add(by_step(y, v)).build()
+    # the step reads the same memory as torch tensors: Warp takes no view a host step is handed
+    route = hawk.Graph().add(by_step(wp.to_torch(y), wp.to_torch(v))).build()
     for scale in (1.0, -3.0, 0.25):
         y.assign(scale * np.arange(n, dtype=np.float64))
         graph.launch()
@@ -840,6 +856,29 @@ def test_a_launch_inside_a_warp_capture_is_refused_by_name():
     with wp.ScopedCapture(device="cuda:0"):
         with pytest.raises(HawkError, match=r"a stream capture is open \(Warp\)"):
             graph.launch()
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("current", [True, False], ids=["current", "not_current"])
+def test_a_blocking_cupy_capture_is_never_said_to_be_torchs(current):
+    """torch is asked first and its default stream answers 906. CuPy is named while the captured stream is its current one,
+    nobody while it is not."""
+    cupy, torch = pytest.importorskip("cupy"), pytest.importorskip("torch")
+    if not torch.cuda.is_available():
+        pytest.skip("no card")
+    torch.cuda.init()
+    x, y = cupy.arange(8.0), cupy.zeros(8)
+    graph = hawk.Graph().add(_launch_on(x, y)).build()
+    cupy.cuda.Device().synchronize()
+    stream = cupy.cuda.Stream()
+    stream.begin_capture()
+    try:
+        with stream if current else contextlib.nullcontext():
+            with pytest.raises(HawkError) as refusal:
+                graph.launch()
+    finally:
+        stream.end_capture()
+    assert str(refusal.value) == CAPTURE_OPEN.format(who=" (CuPy)" if current else "")
 
 
 @pytest.mark.gpu

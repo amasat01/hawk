@@ -10,7 +10,6 @@ import importlib
 import os
 import subprocess
 import sys
-import threading
 import types
 
 import numpy as np
@@ -290,8 +289,12 @@ def test_a_default_stream_word_runs_in_a_process_that_has_not_started_cuda(word)
 
 # -- a CUDA graph the caller captures with CuPy beside hawk's calls --------------------
 
-#: How the runtime's refusal begins while a capture of a blocking stream is open.
+#: How the runtime's refusal begins while a capture of a blocking stream is open, for a call that makes or reads an array.
 CAPTURE_REFUSAL = "a CUDA stream capture is open and the driver's default stream"
+#: How a launch is refused while a library already loaded has a capture open.
+LAUNCH_REFUSAL = "hawk: a stream capture is open"
+#: How the runtime refuses a launch onto a captured stream no library has current, which none of them reports.
+SCOPE_REFUSAL = "eg_launch: the stream in scope is being captured"
 
 
 @hawk.kernel
@@ -325,9 +328,9 @@ class Captured:
         except Exception as refusal:  # the kind of a refusal is part of the answer
             return refusal
 
-    def refused(self) -> bool:
-        """Whether the call was refused as hawk refuses, in the runtime's sentence."""
-        return isinstance(self.answer, HawkError) and str(self.answer).startswith(CAPTURE_REFUSAL)
+    def refused(self, sentence: str = CAPTURE_REFUSAL) -> bool:
+        """Whether the call was refused as hawk refuses, in a text that begins with ``sentence``."""
+        return isinstance(self.answer, HawkError) and str(self.answer).startswith(sentence)
 
     def values(self) -> np.ndarray:
         """What one launch of the captured graph leaves: three times the numbers 1 to 8, and nothing else in the graph."""
@@ -371,7 +374,7 @@ def test_a_launch_over_cupy_arrays_is_refused_beside_an_open_capture_which_stays
     y = cupy.zeros(16)
     bound = plan.bind(x=x, w=w, y=y)
     captured = Captured(cupy, bound.launch, inside)
-    assert captured.refused(), repr(captured.answer)
+    assert captured.refused(LAUNCH_REFUSAL), repr(captured.answer)
     np.testing.assert_array_equal(captured.values(), TRIPLED)
     bound.launch()
     np.testing.assert_array_equal(cupy.asnumpy(y), SCALED)
@@ -400,24 +403,52 @@ def test_an_array_a_call_made_is_dropped_beside_an_open_capture_which_stays_whol
     np.testing.assert_array_equal(captured.values(), TRIPLED)
 
 
+class CupyGraph:
+    """A captured CuPy graph as ``hawk.Graph.add(subgraph=)`` reads one: an object that says its driver graph's handle."""
+
+    def __init__(self, graph) -> None:
+        """Keep CuPy's graph alive."""
+        self._graph = graph
+
+    def raw_cuda_graph(self) -> int:
+        """The handle of the captured graph."""
+        return int(self._graph.graph)
+
+
 @pytest.mark.gpu
-def test_a_launch_with_the_captured_stream_in_scope_is_recorded_into_the_callers_graph(scaled_on_card):
-    """Oracle: the output is still zero when the capture ends, and NumPy's values after the caller launches the graph."""
+@pytest.mark.parametrize(("non_blocking", "sentence"), [(False, LAUNCH_REFUSAL), (True, SCOPE_REFUSAL)])
+def test_a_launch_on_a_captured_stream_is_refused_and_the_captured_graph_joins_a_hawk_graph(
+    scaled_on_card, non_blocking, sentence
+):
+    """A capture of a non-blocking stream shows on that stream alone. The capture holds CuPy's product alone and replays right
+    after the refusal; in a hawk graph it follows the launch that was refused. Oracle: NumPy's values."""
     cupy, plan, x, w = scaled_on_card
-    y = cupy.zeros(16)
+    y, z = cupy.ones(16), cupy.zeros(16)
     bound = plan.bind(x=x, w=w, y=y)
-    hawk.synchronize()
-    stream = cupy.cuda.Stream()
+    cupy.cuda.Device().synchronize()
+    stream = cupy.cuda.Stream(non_blocking=non_blocking)
     stream.begin_capture()
     try:
-        with hawk.Stream(stream):
-            bound.launch()
+        with pytest.raises(HawkError) as refusal:
+            with hawk.Stream(stream):
+                bound.launch()
+        with stream:
+            cupy.multiply(y, 3.0, out=z)
     finally:  # a capture left open would refuse every later test's work
-        graph = stream.end_capture()
-    np.testing.assert_array_equal(cupy.asnumpy(y), np.zeros(16))
-    graph.launch(stream=stream)
+        captured = stream.end_capture()
+    assert str(refusal.value).startswith(sentence)
+    captured.launch(stream=stream)
     stream.synchronize()
-    np.testing.assert_array_equal(cupy.asnumpy(y), SCALED)
+    np.testing.assert_array_equal(cupy.asnumpy(z), np.full(16, 3.0))
+    graph = hawk.Graph().add(bound)
+    graph.add(subgraph=CupyGraph(captured), reads={"y": y}, writes={"z": z}, name="product").build()
+    for scale in (1.0, -2.0):
+        x[:] = scale * cupy.arange(16.0)
+        graph.launch()
+        graph.synchronize()
+        want = 2.0 * scale * np.arange(16.0) + np.arange(16.0)[::-1]
+        np.testing.assert_array_equal(cupy.asnumpy(y), want)
+        np.testing.assert_array_equal(cupy.asnumpy(z), 3.0 * want)
 
 
 def _beside(launch):
@@ -436,16 +467,12 @@ def _beside(launch):
 def test_a_launch_over_cupy_arrays_on_a_third_stream_is_refused_beside_an_open_capture_which_stays_whole(
     scaled_on_card, inside
 ):
-    """Its order behind CuPy's pending work cannot be had without ending the capture. Oracle: as above."""
+    """Nothing is launched while a capture is open, whatever stream is in scope. Oracle: as above."""
     cupy, plan, x, w = scaled_on_card
     y = cupy.zeros(16)
     launch = _beside(plan.bind(x=x, w=w, y=y).launch)
     captured = Captured(cupy, launch, inside)
-    assert isinstance(captured.answer, HawkError), repr(captured.answer)
-    assert str(captured.answer).startswith(
-        "a launch over another library's device arrays is refused while a stream capture holds the default stream "
-        "and another stream is in scope"
-    )
+    assert captured.refused(LAUNCH_REFUSAL), repr(captured.answer)
     np.testing.assert_array_equal(captured.values(), TRIPLED)
     launch()
     hawk.synchronize()
@@ -454,14 +481,19 @@ def test_a_launch_over_cupy_arrays_on_a_third_stream_is_refused_beside_an_open_c
 
 @pytest.mark.gpu
 @pytest.mark.parametrize("inside", [True, False], ids=["inside-the-stream-block", "after-it"])
-def test_a_launch_over_hawks_own_arrays_on_a_third_stream_runs_beside_an_open_capture(scaled_on_card, inside):
-    """The runtime orders its own arrays, so nothing stands in the way. Oracle: NumPy's values, and the captured graph's."""
+def test_a_launch_over_hawks_own_arrays_on_a_third_stream_is_refused_beside_an_open_capture_which_stays_whole(
+    scaled_on_card, inside
+):
+    """The rule holds for arrays the runtime orders itself too. Oracle: as above; the same launch runs afterwards."""
     cupy, plan, x, w = scaled_on_card
     own = {name: hawk.asarray(cupy.asnumpy(array), device="cuda:0") for name, array in (("x", x), ("w", w))}
     y = hawk.asarray(np.zeros(16), device="cuda:0")
-    captured = Captured(cupy, _beside(plan.bind(**own, y=y).launch), inside)
-    assert not isinstance(captured.answer, Exception), repr(captured.answer)
+    launch = _beside(plan.bind(**own, y=y).launch)
+    captured = Captured(cupy, launch, inside)
+    assert captured.refused(LAUNCH_REFUSAL), repr(captured.answer)
     np.testing.assert_array_equal(captured.values(), TRIPLED)
+    np.testing.assert_array_equal(hawk.to_numpy(y), np.zeros(16))
+    launch()
     hawk.synchronize()
     np.testing.assert_array_equal(hawk.to_numpy(y), SCALED)
 
@@ -486,40 +518,6 @@ def test_a_copy_to_numpy_on_a_third_stream_is_refused_beside_an_open_capture_whi
     assert captured.refused(), repr(captured.answer)
     np.testing.assert_array_equal(captured.values(), TRIPLED)
     np.testing.assert_array_equal(copy(), np.arange(16.0))
-
-
-@pytest.mark.gpu
-@pytest.mark.parametrize("non_blocking", [True, False])
-def test_a_recorded_launch_does_not_wait_for_work_its_producer_has_pending_on_another_stream(
-    scaled_on_card, non_blocking
-):
-    """The stated limit of a launch recorded into the caller's graph: the producer's write of ``x`` is held back by a host
-    callback, and the graph launched meanwhile reads the values before it. Oracle: NumPy's values of both, the second once
-    the caller has waited for the producer."""
-    cupy, plan, x, w = scaled_on_card
-    y, later = cupy.zeros(16), x + 1.0
-    bound = plan.bind(x=x, w=w, y=y)
-    cupy.cuda.Device().synchronize()
-    producer, stream = cupy.cuda.Stream(non_blocking=True), cupy.cuda.Stream(non_blocking=non_blocking)
-    finish = threading.Event()
-    producer.launch_host_func(lambda event: event.wait(60), finish)
-    try:
-        with producer:
-            cupy.copyto(x, later)
-        stream.begin_capture()
-        try:
-            with hawk.Stream(stream):
-                bound.launch()
-        finally:  # a capture left open would refuse every later test's work
-            graph = stream.end_capture()
-        graph.launch(stream=stream)
-        early = y.get(stream=stream)
-    finally:  # a producer left waiting would hold the card for every later test
-        finish.set()
-        producer.synchronize()
-    np.testing.assert_array_equal(early, SCALED)
-    graph.launch(stream=stream)
-    np.testing.assert_array_equal(y.get(stream=stream), SCALED + 2.0)
 
 
 @pytest.mark.gpu
