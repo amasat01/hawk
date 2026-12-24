@@ -23,7 +23,7 @@ from types import MappingProxyType
 import _aerie
 
 from . import backends
-from ._plane_layout import MARK_ATTR, describe
+from ._plane_layout import MARK_ATTR, describe, is_ndarray
 from .errors import HawkError
 from .targets import runs_here
 
@@ -42,6 +42,14 @@ def dlpack_dtype(name: str) -> tuple:
     if parsed is None:
         raise HawkError(f"the dtype {name!r} has no DLPack form")
     return _KINDS[parsed[1]], int(parsed[2])
+
+
+def dtype_word(dtype: tuple) -> str:
+    """The description word of the DLPack ``(code, bits, lanes)`` dtype: :func:`dlpack_dtype` read backwards."""
+    code, bits = dtype[0], dtype[1]
+    if code == 6:
+        return "bool"
+    return f"{next(kind for kind, known in _KINDS.items() if known == code)}{bits}"
 
 
 class _Exported:
@@ -150,6 +158,15 @@ def layout(door, array, name=None) -> dict:
     if stream is None:
         return door.array_layout(offered(array, name))
     return door.array_layout(offered(array, name), stream)
+
+
+def dtype_and_shape(door, array) -> tuple:
+    """``(dtype word, shape)`` of ``array``, of whatever library: a NumPy array states them, and any other is read from its DLPack
+    (:func:`layout`), because a library's own dtype object is spelled as that library likes."""
+    if is_ndarray(array):
+        return str(array.dtype), tuple(array.shape)
+    stated = layout(door, array)
+    return dtype_word(stated["dtype"]), tuple(stated["shape"])
 
 
 def unmarked(value):

@@ -583,7 +583,7 @@ class GraphPipeline:
                 else f"{plane.label}.{plane.name}"
             )
             seen[region] = ArrayInfo(
-                name, *_array_layout(self._recorded[plane.launch], plane)
+                name, *_array_layout(self._door, self._recorded[plane.launch], plane)
             )
         return tuple(seen.values())
 
@@ -1543,6 +1543,11 @@ def _is_float(value: _Value) -> bool:
     ).kind == "f"
 
 
+def _holds_floats(door, plane: _Plane) -> bool:
+    """Whether ``plane`` holds floats, and so can have a gradient."""
+    return _place.dtype_and_shape(door, plane.view)[0].startswith("float")
+
+
 def _inputs(graph: Graph, planes: list) -> tuple:
     """``(inputs, written)``: ``{memory key: plane}`` of the planes the graph reads before it writes them and differentiates (the
     inputs a gradient can be asked of, by the first launch that reads each), and of every plane it writes, by the last launch
@@ -1554,7 +1559,11 @@ def _inputs(graph: Graph, planes: list) -> tuple:
             step = launch.bound.step
             # a step with a reverse may read every float argument, and may write the Mutable ones
             reads = (
-                [name for name, plane in mine.items() if plane.view.dtype.kind == "f"]
+                [
+                    name
+                    for name, plane in mine.items()
+                    if _holds_floats(graph._door, plane)
+                ]
                 if step.reverses
                 else []
             )
@@ -1596,11 +1605,11 @@ def _gradient_keys(inputs: dict, planes: list) -> dict:
     }
 
 
-def _array_layout(launch, plane: _Plane) -> tuple:
+def _array_layout(door, launch, plane: _Plane) -> tuple:
     """``(dtype word, per-sample shape)`` of ``plane``, bound by ``launch``: as its kernel declares it for a launch, else as the
     array is."""
     if isinstance(launch, _HostCall):
-        return str(plane.view.dtype), tuple(plane.view.shape)
+        return _place.dtype_and_shape(door, plane.view)
     kernel = launch.bound.kernel
     width = int(kernel.sidecar.get("arg_shapes", {}).get(plane.name) or 1)
     return kernel.declared["arg_dtypes"][plane.name], () if width == 1 else (width,)
@@ -1646,7 +1655,7 @@ def _reverse_graph(
                     parameters[key] = entries
                 continue
             plane = _resolve(key, planes, values, "wrt")
-            if plane.view.dtype.kind != "f":
+            if not _holds_floats(graph._door, plane):
                 continue  # an integer plane has no gradient and is left out
             memory = PlaneStore.region(plane.view)
             if memory in inputs:
@@ -1683,7 +1692,8 @@ def _reverse_graph(
         seeds.append((store.plane(array), seed))
     gradients, pairs = {}, []
     for memory, plane in wanted.items():
-        grad = maker.zeros(plane.view.shape, str(plane.view.dtype))
+        word, shape = _place.dtype_and_shape(door, plane.view)
+        grad = maker.zeros(shape, word)
         handle = _place.wrap(door, grad)
         pairs.append((store.plane(plane.view), handle))
         gradients[names[memory]] = (grad, plane)

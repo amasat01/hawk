@@ -71,8 +71,8 @@ class ActiveSet:
     set itself, so ``mask`` and ``positions`` are not given. For a plain launch, ``mask`` (a one-dimensional bool or
     ``uint8`` array, set = finished, read where it is every time :meth:`arrays` is called) or ``positions`` (the entries of
     the map, in the order the launch runs them, each at most once) state the set, and :meth:`arrays` returns the arrays to
-    bind. A kernel emitted for groups of ``G`` samples reads group indices: a mask is compacted by group, and ``positions``
-    are group indices.
+    bind, in the memory the mask is in. A kernel emitted for groups of ``G`` samples reads group indices: a mask is compacted
+    by group, and ``positions`` are group indices.
     """
 
     def __init__(
@@ -112,6 +112,8 @@ class ActiveSet:
             reorder,
         )
         self._planes: dict | None = None
+        #: the same arrays as the ones :meth:`arrays` writes: hawk's own writable objects, whatever library the caller reads them by
+        self._writable: dict = {}
 
     @property
     def planes(self) -> NoReturn:
@@ -123,7 +125,8 @@ class ActiveSet:
         loaded kernel), to bind with :meth:`hawk.plans.Plan.bind`. The names and the map's dtype are the kernel's.
 
         The arrays are made on the first call; a later call writes the set again into the same arrays from the mask as it
-        is then, so a plan bound earlier sees it. The map is as long as the samples (rounded up to whole groups) and the
+        is then, so a plan bound earlier sees it. They are of the mask's library and in its memory, a card's included; a set stated
+        by ``positions`` is made in host memory. The map is as long as the samples (rounded up to whole groups) and the
         count says how many samples the launch runs.
         """
         import numpy as np
@@ -146,24 +149,51 @@ class ActiveSet:
         entries = self._entries(group)
         capacity = max(entries.size * group, self._capacity(group))
         if self._planes is None:
-            dtype = surface["arg_dtypes"][map_name]
+            maker = self._maker()
+            self._writable = {
+                map_name: maker.owned(
+                    (max(capacity, 1),), surface["arg_dtypes"][map_name]
+                ),
+                count_name: maker.owned((1,), "uint32"),
+            }
             self._planes = {
-                map_name: np.zeros(max(capacity, 1), dtype=dtype),
-                count_name: np.zeros(1, dtype=np.uint32),
+                name: maker.returned(array) for name, array in self._writable.items()
             }
         elif set(self._planes) != {map_name, count_name}:
             raise HawkError(
                 f"ActiveSet.arrays: the arrays were made for a kernel reading {sorted(self._planes)}, "
                 f"this one reads {[map_name, count_name]}"
             )
-        made_map, made_count = self._planes[map_name], self._planes[count_name]
-        if entries.size > made_map.size:
+        dtype, (length,) = _place.dtype_and_shape(
+            self._maker().door, self._writable[map_name]
+        )
+        if entries.size > length:
             raise HawkError(
-                f"ActiveSet.arrays: {entries.size} entries do not fit the {made_map.size} the map was made for"
+                f"ActiveSet.arrays: {entries.size} entries do not fit the {length} the map was made for"
             )
-        made_map[: entries.size] = entries
-        made_count[0] = entries.size * group
+        listed = np.zeros(length, dtype=dtype)
+        listed[: entries.size] = entries
+        self._write(map_name, listed)
+        self._write(count_name, np.array([entries.size * group], dtype=np.uint32))
         return dict(self._planes)
+
+    def _maker(self) -> _place.Maker:
+        """What makes the arrays of the set: of the mask's library in the mask's memory, else NumPy's."""
+        device = None if self.mask is None else _place.device_of(self.mask)
+        if device is None or _place.host_type(device[0]):
+            return _place.Maker.at(_place.HOST)
+        return _place.Maker.at(device, like=self.mask)
+
+    def _write(self, name: str, values) -> None:
+        """Write the NumPy array ``values`` into the made array ``name``: in place on the host, by the card's runtime on a card, after
+        the launches already queued there, which may still read it."""
+        maker, array = self._maker(), self._writable[name]
+        if maker.device == _place.HOST:
+            array[...] = values
+            return
+        maker.door.sync()
+        maker.door.copy(_place.wrap(maker.door, values), _place.wrap(maker.door, array))
+        maker.door.sync()
 
     def _entries(self, group: int):
         """The map's entries: the live positions of the mask in ascending order (their groups, for a group kernel), or the
@@ -172,7 +202,7 @@ class ActiveSet:
 
         if self.positions is not None:
             return np.asarray(self.positions).reshape(-1)
-        live = np.flatnonzero(~np.asarray(self.mask, dtype=bool).reshape(-1))
+        live = np.flatnonzero(~np.asarray(to_numpy(self.mask), dtype=bool).reshape(-1))
         return np.unique(live // group) if group > 1 else live
 
     def _capacity(self, group: int) -> int:
@@ -182,7 +212,7 @@ class ActiveSet:
 
         if self.mask is None:
             return 0
-        return -(-np.asarray(self.mask).size // group) * group
+        return -(-np.asarray(to_numpy(self.mask)).size // group) * group
 
     def __repr__(self) -> str:
         """The set as stated."""

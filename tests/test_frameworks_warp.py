@@ -864,6 +864,21 @@ def test_a_capture_records_a_launch_and_replays_it_on_new_values(cache, how):
 
 
 @pytest.mark.gpu
+@pytest.mark.parametrize("wrt", [None, ["x"]], ids=["every input", "by name"])
+def test_a_reverse_of_a_graph_over_warp_card_arrays_gives_warp_gradients(cache, wrt):
+    """The dtype of an array of another library is read from its DLPack, not from the library's own dtype object. The
+    reference is the derivative of the kernel, 2 times the cotangent."""
+    dev, seed = _device(CUDA), np.arange(5.0)
+    x, y, back = (wp.array(v, dtype=wp.float64, device=dev) for v in (seed, 0 * seed, seed))
+    plan = hawk.deploy(twice, targets=("cuda",), cache_dir=cache, reverse=True)
+    graph = hawk.Graph(record=True).add(plan.bind(x=x, y=y), name="twice").build()
+    graph.launch()
+    grads = hawk.reverse(graph.record, {"y": back}, wrt=wrt)
+    assert isinstance(grads["x"], wp.array) and grads["x"].dtype is wp.float64
+    np.testing.assert_array_equal(grads["x"].numpy(), 2 * seed)
+
+
+@pytest.mark.gpu
 def test_a_capture_records_a_sum_over_samples_on_its_own_stream(totals_fn):
     n = 5000
     stream = wp.Stream(_device(CUDA))

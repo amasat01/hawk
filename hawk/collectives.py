@@ -58,8 +58,6 @@ _NORMS = MappingProxyType(
 #: The DLPack device type of pinned host memory (the page-locked memory a device copies to and from inside a recording).
 _PINNED_HOST = 3
 
-_KIND_WORDS = MappingProxyType({0: "int", 1: "uint", 2: "float"})
-
 
 class Collective:
     """One whole-array node: what it is called, the runtime of the memory it runs in, the arrays it touches and the runtime call that
@@ -121,15 +119,11 @@ def _call(node: Collective) -> None:
     _through_door(door.sync)
 
 
-def _word(dtype: tuple) -> str:
-    """The description word of the DLPack ``(code, bits, samples)`` dtype."""
-    code, bits = dtype[0], dtype[1]
-    return "bool" if code == 6 else f"{_KIND_WORDS[code]}{bits}"
-
-
 def _made(like: Any, shape: tuple, dtype: tuple) -> Any:
     """A zeroed array of ``shape`` and the DLPack ``dtype`` in the memory of ``like``."""
-    return _place.Maker.at(_place.device_of(like), like=like).zeros(shape, _word(dtype))
+    return _place.Maker.at(_place.device_of(like), like=like).zeros(
+        shape, _place.dtype_word(dtype)
+    )
 
 
 def _layout(door: Any, array: Any) -> dict:

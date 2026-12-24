@@ -7,6 +7,7 @@ fixed number of times without a finish, give what a NumPy loop over the listed s
 from __future__ import annotations
 
 import numpy as np
+import pytest
 
 import hawk
 from hawk import Mutable, Param, Scalar, Terminated
@@ -69,6 +70,32 @@ def test_a_map_made_from_a_mask_and_the_same_map_by_hand_run_alike():
     np.testing.assert_allclose(by_hand["x"], _loop_over(live, STEPS), rtol=1e-15)
     from_mask.close()
     from_hand.close()
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("kernel", [ramp, grouped], ids=["samples", "groups"])
+def test_a_mask_in_card_memory_gives_card_arrays_that_follow_the_mask(kernel):
+    """The set of a mask on a card binds beside the card's other arrays, and asking again writes the mask as it is then into the
+    same arrays. A sample of a live group that the mask marks finished rests, so the live samples step in both kernels."""
+    cupy = pytest.importorskip("cupy")
+    done = np.zeros(N, dtype=bool)
+    done[: N // 2] = True
+    planes = {name: cupy.asarray(v) if isinstance(v, np.ndarray) else v for name, v in _planes().items()}
+    planes["terminated"][:] = cupy.asarray(done)
+    plan = hawk.deploy(kernel, targets=("cuda",))
+    stated = hawk.ActiveSet(planes["terminated"])
+    made = stated.arrays(plan)
+    assert all(isinstance(array, cupy.ndarray) for array in made.values())
+    bound = plan.bind(**planes, **made)
+    bound.launch()
+    np.testing.assert_allclose(hawk.to_numpy(planes["x"]), _loop_over(np.flatnonzero(~done), 1), rtol=1e-15)
+    planes["terminated"][:] = cupy.asarray(~done)
+    planes["x"][:] = 0.0
+    again = stated.arrays(plan)
+    assert all(again[name] is made[name] for name in made)
+    bound.launch()
+    np.testing.assert_allclose(hawk.to_numpy(planes["x"]), _loop_over(np.flatnonzero(done), 1), rtol=1e-15)
+    bound.close()
 
 
 def test_a_count_below_the_map_runs_its_first_entries_and_a_larger_count_runs_more():

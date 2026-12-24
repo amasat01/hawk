@@ -1273,6 +1273,21 @@ def test_a_capture_replays_a_forward_and_its_backward(drag_fn):
 
 
 @pytest.mark.gpu
+@pytest.mark.parametrize("wrt", [None, ["x"]], ids=["every input", "by name"])
+def test_a_reverse_of_a_graph_over_torch_card_tensors_gives_torch_gradients(cache, wrt):
+    """The dtype of an array of another library is read from its DLPack, not from the library's own dtype object. The
+    reference is the derivative of the kernel, ``2 * x`` for ``x * x``."""
+    dev = _device(CUDA)
+    x, y = _tensor(np.arange(5.0), dev), _tensor(np.zeros(5), dev)
+    plan = hawk.deploy(square, targets=("cuda",), cache_dir=cache, reverse=True)
+    graph = hawk.Graph(record=True).add(plan.bind(x=x, y=y), name="square").build()
+    graph.launch()
+    grads = hawk.reverse(graph.record, {"y": _tensor(np.ones(5), dev)}, wrt=wrt)
+    assert isinstance(grads["x"], torch.Tensor) and grads["x"].dtype == torch.float64
+    np.testing.assert_array_equal(_numpy(grads["x"]), 2 * np.arange(5.0))
+
+
+@pytest.mark.gpu
 def test_what_a_capture_cannot_bind_is_refused_by_name(cache):
     dev = _device(CUDA)
     fn = _wrap(square, cache)
