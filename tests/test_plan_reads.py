@@ -317,6 +317,41 @@ def test_a_second_thread_on_a_busy_plan_waits_and_both_results_are_right(loaded)
         np.testing.assert_array_equal(seen, want)
 
 
+def test_a_thread_that_reads_a_plans_arrays_while_another_makes_them_waits_for_them(loaded, monkeypatch):
+    """A bound plan makes the state its reads need when first read. A second thread that reads while the first is still
+    making it gets the arrays, not a missing attribute. The first thread is held inside the making until the second asked."""
+    from hawk import runtime
+
+    bound = hawk.plan(loaded).bind(**_planes())
+    inside, asked = threading.Event(), threading.Event()
+    made = runtime._Arguments
+
+    def held(*args, **kwargs):
+        inside.set()
+        asked.wait(5)
+        return made(*args, **kwargs)
+
+    monkeypatch.setattr(runtime, "_Arguments", held)
+    seen, errors = [], []
+
+    def read():
+        try:
+            seen.append(sorted(bound.arrays))
+        except Exception as error:  # noqa: BLE001 - any refusal is the failure under test
+            errors.append(error)
+
+    first = threading.Thread(target=read)
+    first.start()
+    assert inside.wait(5)
+    second = threading.Thread(target=read)
+    second.start()
+    time.sleep(0.2)  # the second thread reaches the read while the first is inside the making
+    asked.set()
+    first.join()
+    second.join()
+    assert errors == [] and seen == [sorted(_planes())] * 2
+
+
 def test_two_threads_run_one_plan_over_their_own_arrays_and_each_result_is_right(
     loaded,
 ):

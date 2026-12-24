@@ -61,6 +61,7 @@ import functools
 import json
 import math
 import sys
+import threading
 from pathlib import Path
 from types import MappingProxyType
 from typing import NamedTuple, NoReturn
@@ -1722,6 +1723,11 @@ class PlaneStore:
         return held[0]
 
 
+#: Held while a bound plan makes the state its reads need (:meth:`BoundPlan.__getattr__`); re-entrant, since making it reads
+#: the plan.
+_UNREAD = threading.RLock()
+
+
 class BoundPlan:
     """A plan over one kernel with its arrays bound: launch it as often as needed, rebind arrays between launches.
 
@@ -1846,26 +1852,30 @@ class BoundPlan:
 
     def __getattr__(self, name: str):
         """The state a plan :meth:`of_program` made holds as the bind kept it, made when first read: its arguments and what
-        the caller stated. A launch reads none of it."""
-        unread = self.__dict__.pop("_unread", None)
-        if unread is None:
-            raise AttributeError(
-                f"{type(self).__name__!r} object has no attribute {name!r}"
-            )
-        call, given, n, structure, ranges, kept = unread
-        stated, extents, self._broadcast, self._settings = kept
-        self._structure, self._ranges, self._stated = structure, ranges, stated
-        self._held = {}
-        names = self._kernel.program.slot_names
-        self._arguments = _Arguments(
-            n,
-            given,
-            dict(zip(names, call.views)),
-            call.uniforms,
-            call.counters,
-            extents,
-        )
-        return getattr(self, name)
+        the caller stated. A launch reads none of it. One thread makes it; a thread that reads meanwhile waits for it."""
+        with _UNREAD:
+            unread = self.__dict__.get("_unread")
+            if unread is not None:
+                call, given, n, structure, ranges, kept = unread
+                stated, extents, self._broadcast, self._settings = kept
+                self._structure, self._ranges, self._stated = structure, ranges, stated
+                self._held = {}
+                names = self._kernel.program.slot_names
+                self._arguments = _Arguments(
+                    n,
+                    given,
+                    dict(zip(names, call.views)),
+                    call.uniforms,
+                    call.counters,
+                    extents,
+                )
+                # last, so that a thread that finds it gone finds everything above made
+                del self.__dict__["_unread"]
+                return getattr(self, name)
+        if name in self.__dict__ or isinstance(getattr(type(self), name, None), property):
+            # another thread made the state while this one waited
+            return object.__getattribute__(self, name)
+        raise AttributeError(f"{type(self).__name__!r} object has no attribute {name!r}")
 
     def _open(self, kernel: LoadedKernel, arguments: _Arguments) -> None:
         """Make the library's plan of ``kernel`` through its runtime and bind ``arguments``' planes, by name through that kernel's

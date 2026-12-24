@@ -8,7 +8,7 @@
   },
   "cards": {
     "benchmarks/perf_card/card_nvidia-h100-nvl.json": "475f0ffc8464c6d5fb1458f9f49af18c",
-    "benchmarks/perf_card/cpu_card_amd-epyc-9b45.json": "c64d1a5e4eee4923e73e309efce50709"
+    "benchmarks/perf_card/cpu_card_amd-epyc-9b45.json": "74f3b0b8db9ce766b9c763faa3605e6b"
   },
   "spans": {
     "spec card=ensemble dev=h100 field=device.name": "NVIDIA H100 NVL",
