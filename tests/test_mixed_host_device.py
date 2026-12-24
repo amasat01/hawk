@@ -362,7 +362,7 @@ def test_an_eager_whole_array_operation_is_refused_while_a_capture_is_open_befor
     libraries(torch=_torch(True))
     with pytest.raises(HawkError) as refusal:
         EAGER[name]()
-    assert str(refusal.value) == CAPTURE_OPEN.format(who="torch")
+    assert str(refusal.value) == CAPTURE_OPEN.format(who=" (torch)")
     assert captured_door.called == []
     libraries(torch=_torch(False))
     EAGER[name]()
@@ -375,7 +375,7 @@ def test_an_array_copied_into_device_memory_is_refused_while_a_capture_is_open_b
     libraries(torch=_torch(True))
     with pytest.raises(HawkError) as refusal:
         hawk._place.Maker(door, (2, 0), None).copy_of(np.arange(4.0))
-    assert str(refusal.value) == CAPTURE_OPEN.format(who="torch")
+    assert str(refusal.value) == CAPTURE_OPEN.format(who=" (torch)")
     assert door.called == []
 
 
