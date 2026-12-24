@@ -1085,21 +1085,25 @@ def unit_text(bundle, name: str) -> str:
 
 
 def resources(bundle, name: str) -> dict:
-    """``{regs, stack_B, spill_store_B, spill_load_B, local_bytes, compiler}`` of corpus entry ``name``: the largest of its
-    units' :func:`unit_resources`, and the device compilers that built them."""
+    """``{regs, stack_B, spill_store_B, spill_load_B, local_bytes, compiler, image}`` of corpus entry ``name``: the largest of its
+    units' :func:`unit_resources`, the device compilers that built them and the forms of image they made."""
     rows = [unit_resources(bundle, unit) for unit in unit_names(name)]
     return {
-        **{k: _largest(r[k] for r in rows) for k in rows[0] if k != "compiler"},
-        "compiler": ", ".join(sorted({r["compiler"] for r in rows})),
+        **{
+            k: _largest(r[k] for r in rows)
+            for k in rows[0]
+            if k not in ("compiler", "image")
+        },
+        **{k: ", ".join(sorted({r[k] for r in rows})) for k in ("compiler", "image")},
     }
 
 
 def unit_resources(bundle, unit: str) -> dict:
-    """``{regs, stack_B, spill_store_B, spill_load_B, local_bytes, compiler}`` of the unit ``unit`` of ``bundle`` as its
+    """``{regs, stack_B, spill_store_B, spill_load_B, local_bytes, compiler, image}`` of the unit ``unit`` of ``bundle`` as its
     sidecar records them (the ptxas frame itself, not the ``spills`` flag, which a frame with no spill store leaves false);
     the largest of its entries. A figure the build does not state is ``None``: the spill figures come from ptxas, so a build
     by the runtime compiler (nvrtc) states none of them, and a PTX image states no figure at all. ``compiler`` is the
-    device compiler that built it."""
+    device compiler that built it and ``image`` the form it made (``ptx`` or ``cubin``)."""
     t = cuda_target(sidecar_at(bundle.directory, unit))
     figures = list(t["figures"].values())
     return {
@@ -1109,6 +1113,7 @@ def unit_resources(bundle, unit: str) -> dict:
         },
         "local_bytes": t["measured"]["local_bytes"],
         "compiler": t["facts"]["compiler"],
+        "image": t["format"],
     }
 
 

@@ -568,12 +568,16 @@ def _set_text(tmp_path, cache_dir, kind, name):
     )
 
 
-def test_a_sample_set_of_32_bit_width_computes_its_sample_in_32_bits(tmp_path, cache_dir):
+def test_a_sample_set_of_32_bit_width_computes_its_sample_in_32_bits(
+    tmp_path, cache_dir
+):
     text = _set_text(tmp_path, cache_dir, Kind("s32", samples=IndexSet(width=32)), "a")
     assert "using Int" not in text and "std::int32_t" in text
 
 
-def test_a_sample_set_of_64_bit_width_computes_its_sample_in_64_bits(tmp_path, cache_dir):
+def test_a_sample_set_of_64_bit_width_computes_its_sample_in_64_bits(
+    tmp_path, cache_dir
+):
     text = _set_text(tmp_path, cache_dir, Kind("s64", samples=IndexSet(width=64)), "b")
     assert "using Int" not in text and "std::int64_t" in text
 
@@ -658,6 +662,78 @@ def _resources(root: pathlib.Path, cache: pathlib.Path, arch: str = ARCH) -> dic
     return out
 
 
+def _set_registers(root: pathlib.Path, cache: pathlib.Path, arch: str) -> dict:
+    """``{(arch, bits): resources}`` of the kernel over a set of samples at ``arch`` and at sm_80, for sets of 32 and 64 bits."""
+    out = {}
+    for at in dict.fromkeys((arch, "sm_80")):
+        for bits in (32, 64):
+            kind = Kind(f"gate_set{bits}", samples=IndexSet(width=bits))
+            kernel = W.sample_set_kernel(kind)
+            bundle = hawk.build(
+                [kernel],
+                root / f"c8_{bits}_{at}",
+                precision="float32",
+                targets=("cuda",),
+                options=W.arch_options(at),
+                cache_dir=cache,
+                kind=kind,
+            )
+            out[at, bits] = W.unit_resources(bundle, kernel.name)
+    return out
+
+
+def _gate_arch() -> str:
+    """The architecture A1 and C8 compile for: the stated one (``HAWK_GATE_ARCH``), else the card's."""
+    if ARCH:
+        return ARCH
+    card = hawk.device_props("cuda:0")
+    return f"sm_{card['cc_major']}{card['cc_minor']}"
+
+
+def _figures(root: pathlib.Path, arch: str) -> None:
+    """Build what A1 and C8 read, launching nothing, and write its resources to ``root/figures.json``."""
+    builds = _resources(root / "tree", CACHE / "tree", arch)
+    regs = _set_registers(root, CACHE / "tree", arch)
+    for resources in builds.values():
+        del resources["text"]
+    (root / "figures.json").write_text(
+        json.dumps({"builds": [*builds.items()], "regs": [*regs.items()]})
+    )
+
+
+def _figures_with_no_card(root: pathlib.Path, arch: str) -> dict:
+    """``{"builds": {(entry, mode): resources}, "regs": {(arch, bits): resources}}`` of :func:`_figures`, from a process that sees no
+    card."""
+    # Only a compiled image has register and spill figures. The backend writes PTX, which has none, when the card's driver can
+    # load what the compiler writes, and compiles the image itself when it knows no driver: so the card is hidden here. With
+    # no card to ask, the architecture has to be stated, or the backend builds for a virtual one, which is PTX again.
+    done = subprocess.run(
+        [
+            sys.executable,
+            str(HERE / "test_wide_placement.py"),
+            "figures",
+            str(root),
+            arch,
+        ],
+        env={**os.environ, "CUDA_VISIBLE_DEVICES": ""},
+        capture_output=True,
+        text=True,
+    )
+    if done.returncode:
+        raise SystemExit(f"FAIL  A1, C8  the builds failed:\n{done.stderr[-2000:]}")
+    figures = json.loads((root / "figures.json").read_text())
+    return {part: {tuple(k): v for k, v in rows} for part, rows in figures.items()}
+
+
+def _no_figures(made: set) -> str:
+    """Why a check of figures did not run: ``made`` are the ``(form of image, compiler)`` of the builds that state none."""
+    return (
+        "no figures: this build made "
+        + ", ".join(f"{image} with {compiler}" for image, compiler in sorted(made))
+        + ", and only an image compiled offline (a cubin made by nvcc) states them all"
+    )
+
+
 def _run_memory(python: str, mode: str) -> subprocess.CompletedProcess:
     """The memory row of the corpus script under ``python``, in a process of its own: a first launch is measured only in a
     process that has made no other."""
@@ -698,22 +774,16 @@ def _gate(root: pathlib.Path) -> int:
     fails, and 2 when none fails but one did not run (a check whose figures the device compiler does not state)."""
     ok, not_run = True, []
     # A1 and C8: ptxas, from the build
-    mine = _resources(root / "tree", CACHE / "tree")
-    unstated = sorted(
-        {
-            v["compiler"]
-            for v in mine.values()
-            if None in (v["spill_store_B"], v["stack_B"], v["local_bytes"])
-        }
-    )
+    arch = _gate_arch()
+    figures = _figures_with_no_card(root, arch)
+    mine, regs = figures["builds"], figures["regs"]
+    unstated = {
+        (v["image"], v["compiler"])
+        for v in mine.values()
+        if None in (v["spill_store_B"], v["stack_B"], v["local_bytes"])
+    }
     if unstated:
-        not_run.append(
-            _not_run(
-                "A1",
-                f"the device compiler ({', '.join(unstated)}) states no spill figures: ptxas gives them, and this build "
-                "ran none (a runtime-compiler build; put nvcc on PATH or set HAWK_NVCC)",
-            )
-        )
+        not_run.append(_not_run("A1", _no_figures(unstated)))
     else:
         bad = {
             k: v
@@ -724,39 +794,21 @@ def _gate(root: pathlib.Path) -> int:
         ok &= _line(
             "A1",
             not bad,
-            f"{len(mine)} builds at {ARCH}: no spill, stack or local bytes but in the rows the register form wins (W.LOCAL_OK)"
+            f"{len(mine)} builds at {arch}: no spill, stack or local bytes but in the rows the register form wins (W.LOCAL_OK)"
             if not bad
             else f"nonzero: { {f'{k[0]}/{k[1]}': (v['stack_B'], v['spill_store_B'], v['local_bytes']) for k, v in bad.items()} }",
         )
-    regs = {}
-    for arch in dict.fromkeys((ARCH, "sm_80")):
-        for bits in (32, 64):
-            kind = Kind(f"gate_set{bits}", samples=IndexSet(width=bits))
-            kernel = W.sample_set_kernel(kind)
-            bundle = hawk.build(
-                [kernel],
-                root / f"c8_{bits}_{arch}",
-                precision="float32",
-                targets=("cuda",),
-                options=W.arch_options(arch),
-                cache_dir=CACHE / "tree",
-                kind=kind,
-            )
-            regs[arch, bits] = W.unit_resources(bundle, kernel.name)["regs"]
-    if None in regs.values():
-        not_run.append(
-            _not_run(
-                "C8",
-                "the device compiler states no register count for an image it built (a PTX image states none)",
-            )
-        )
+    unstated = {(v["image"], v["compiler"]) for v in regs.values() if v["regs"] is None}
+    if unstated:
+        not_run.append(_not_run("C8", _no_figures(unstated)))
     else:
+        regs = {k: v["regs"] for k, v in regs.items()}
         ok &= _line(
             "C8",
-            regs[ARCH, 32] <= 124
-            and regs[ARCH, 32] <= regs[ARCH, 64]
+            regs[arch, 32] <= 124
+            and regs[arch, 32] <= regs[arch, 64]
             and regs["sm_80", 32] <= regs["sm_80", 64],
-            f"index set regs {ARCH} {regs[ARCH, 64]} -> {regs[ARCH, 32]} (<= 124), sm_80 {regs['sm_80', 64]} -> {regs['sm_80', 32]} (no increase)",
+            f"index set regs {arch} {regs[arch, 64]} -> {regs[arch, 32]} (<= 124), sm_80 {regs['sm_80', 64]} -> {regs['sm_80', 32]} (no increase)",
         )
     # A3: the corpus against NumPy's bits
     values = []
@@ -908,6 +960,8 @@ def _compare(root: pathlib.Path) -> int:
 
 
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["figures"]:
+        raise SystemExit(_figures(pathlib.Path(sys.argv[2]), sys.argv[3]))
     raise SystemExit(gate(sys.argv[1] if len(sys.argv) > 1 else "gpu"))
 
 
@@ -917,8 +971,68 @@ def test_the_gate_build_states_the_architecture_only_when_one_is_given(
 ):
     """The device gate's build leaves ``cuda.arch`` out when no architecture is given, so the backend picks its own."""
     asked = {}
-    monkeypatch.setattr(
-        hawk, "build", lambda *args, **kwargs: asked.update(kwargs)
-    )
+    monkeypatch.setattr(hawk, "build", lambda *args, **kwargs: asked.update(kwargs))
     W.build(next(iter(W.CORPUS)), "float64", arch, tmp_path, tmp_path / "cache")
     assert asked["options"] == stated
+
+
+#: Builds one corpus kernel for the architecture given (or none) and prints its form of image and its register count.
+_ONE_BUILD = """
+import pathlib, sys
+import _wide_kernels as W
+where, arch = pathlib.Path(sys.argv[1]), sys.argv[2]
+made = W.resources(W.build("fill_mask", "float32", arch, where, where / "cache"), "fill_mask")
+print(made["image"], made["regs"])
+"""
+
+
+@pytest.mark.gpu
+def test_a_build_that_sees_no_card_states_figures_for_a_stated_architecture(tmp_path):
+    """What the gate's A1 and C8 rest on. With the card in sight the form of image follows the compiler's release against the
+    driver's: PTX, with no figures, unless the compiler is newer. With no card in sight a stated architecture is compiled to an
+    image, with figures, whatever the releases are, and no stated architecture is PTX again."""
+    machine = hawk.targets.machine("cuda")
+    compiler = machine["tools"].get("compiler")
+    if compiler is None:
+        pytest.skip(
+            "no offline device compiler: the runtime one states no spill figures in any form"
+        )
+
+    def release(text):
+        return tuple(int(part) for part in text.split("."))
+
+    newer = release(compiler["release"]) > release(machine["device"]["driver_release"])
+    seen = {}
+    for folder, (case, hidden, arch) in enumerate(
+        (
+            ("card", False, machine["device"]["gpu_arch"]),
+            ("no card", True, machine["device"]["gpu_arch"]),
+            ("no card, no arch", True, ""),
+        )
+    ):
+        env = {
+            **os.environ,
+            "PYTHONPATH": os.pathsep.join([str(HERE), str(HERE.parent)]),
+        }
+        if hidden:
+            env["CUDA_VISIBLE_DEVICES"] = ""
+        done = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                _ONE_BUILD,
+                str(tmp_path / str(folder)),
+                arch,
+            ],
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        assert done.returncode == 0, done.stderr[-2000:]
+        image, regs = done.stdout.split()
+        seen[case] = image, regs != "None"
+    assert seen == {
+        "card": ("cubin", True) if newer else ("ptx", False),
+        "no card": ("cubin", True),
+        "no card, no arch": ("ptx", False),
+    }
