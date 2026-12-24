@@ -99,16 +99,17 @@ class _Door:
     asked, as the binding's method will be."""
 
     def __init__(self):
-        self.device = _StandInDevice()
+        self._under = _StandInDevice()
         self.asked = []
 
     def __getattr__(self, name):
-        return getattr(self.device, name)
+        return getattr(self._under, name)
 
     recording = False
+    device = _StandInDevice.device
 
     def ctx_info(self):
-        return self.device.ctx_info()
+        return self._under.ctx_info()
 
     def record_child_graph(self, name, graph, planes, access, owner, **keywords):
         self.asked.append((name, graph, list(planes), list(access), owner, keywords))
@@ -191,14 +192,11 @@ def _warp(answer, initialised=True, version="1.20.1"):
 
 
 class _Queue:
-    """A door that states a stream and queues, by name, every call of ``QUEUING`` it is given."""
+    """A door that states its device (``-1``: a host door) and queues, by name, every call of ``QUEUING`` it is given."""
 
-    def __init__(self, stream=7, recording=False, card=0):
-        self._stream, self.recording, self._card = stream, recording, card
+    def __init__(self, recording=False, card=0):
+        self.recording, self.device = recording, card
         self.queued = []
-
-    def ctx_info(self):
-        return {"stream": self._stream, "device": self._card}
 
     def sync(self):
         self.queued.append("sync")
@@ -632,7 +630,7 @@ def test_a_call_that_queues_nothing_is_never_refused(libraries):
 
 
 @pytest.mark.parametrize(
-    "queue", [_Queue(stream=-1), _Queue(recording=True)], ids=["no_stream", "recording"]
+    "queue", [_Queue(card=-1), _Queue(recording=True)], ids=["host", "recording"]
 )
 def test_a_door_with_no_stream_or_with_a_recording_of_its_own_is_not_asked(
     libraries, queue

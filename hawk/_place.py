@@ -414,20 +414,16 @@ def refuse_open_capture(door) -> None:
     """Refuse by name when a stream capture is open that an array library already imported opened or runs into, before ``door``
     queues work: that work would run outside the capture or end it. The refusal names the library that says it captures.
     Libraries are never imported to ask; none loaded asks nothing. The runtime's own stream state is its own to answer; one
-    with no stream, or with a recording of its own, queues nothing."""
-    loaded = [
-        (sys.modules[module], label, question)
-        for module, label, question in _CAPTURE_QUESTIONS
-        if sys.modules.get(module) is not None
-    ]
-    if not loaded:
-        return
-    info = door.ctx_info()
-    if info["stream"] < 0 or getattr(door, "recording", None) is not False:
+    with a recording of its own queues nothing, and a host runtime has no stream: neither is asked anything more, since this
+    runs before every launch."""
+    if getattr(door, "recording", None) is not False or door.device < 0:
         return
     who = None
-    for library, label, question in loaded:
-        answer = _answered(question, library, info["device"])
+    for module, label, question in _CAPTURE_QUESTIONS:
+        library = sys.modules.get(module)
+        if library is None:
+            continue
+        answer = _answered(question, library, door.device)
         if answer is _Answer.CAPTURES:
             who = f" ({label})"
             break

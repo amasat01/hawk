@@ -78,6 +78,9 @@ class _StandInDevice:
     """A second context over the host library, whose door states a stream: to the graph it is a device's door, to the library
     a door like any other. It is the one door of the graph a row moves to, so a kernel made through it is a kernel made again."""
 
+    #: the ordinal a device's door states of itself
+    device = 0
+
     def __init__(self):
         host = backends.host()
         manifest = next(

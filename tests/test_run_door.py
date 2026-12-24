@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import ast
 import re
+import sys
+import types
 from pathlib import Path
 
 import numpy as np
@@ -103,7 +105,13 @@ def test_a_whole_real_for_an_integer_uniform_crosses_and_a_fraction_is_refused_b
         bound.rebind(s=2.0**70)
 
 
-def test_a_launch_makes_one_binding_call(plans):
+def test_a_launch_makes_one_binding_call(plans, monkeypatch):
+    """Also with a device array library loaded that has a capture open: a launch on the host queues no device work, so nothing is
+    asked about captures."""
+    capturing = types.SimpleNamespace(
+        is_initialized=lambda: True, is_current_stream_capturing=lambda: True
+    )
+    monkeypatch.setitem(sys.modules, "torch", types.SimpleNamespace(cuda=capturing))
     bound = plans["axpb"].bind(
         x=np.arange(N, dtype=np.float64), a=2.0, b=1.0, y=np.zeros(N)
     )
