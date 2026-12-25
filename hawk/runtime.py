@@ -990,7 +990,7 @@ class LoadedKernel:
         sidecar = self.declared
         spec = self.bind_spec
         asked = _place.Asked() if asked is None else asked
-        arrays = self._numbers_as_cells(arrays)
+        arrays = self._numbers_as_cells(arrays, make)
         arrays = _shared_shapes_checked(sidecar, arrays, asked)
         stated = _sample_bind.stated_extents(self.program.samples, arrays)
         given = {
@@ -1301,10 +1301,10 @@ class LoadedKernel:
             slot.role, slot.name, value, _NO_CHOICE, asked
         ), _native_extent(view, slot.width, kind)
 
-    def _numbers_as_cells(self, arrays: dict) -> dict:
+    def _numbers_as_cells(self, arrays: dict, make: Maker) -> dict:
         """``arrays`` with each Python number bound to a plane the kernel only reads, and whose slot is one cell, made a 0-d
-        array of the slot's dtype. A number for any other plane (one the kernel writes, or a vector or per-sample slot) is
-        left for the bind checks to refuse."""
+        array of the slot's dtype in the memory of ``make``, where the call's arrays live. A number for any other plane (one
+        the kernel writes, or a vector or per-sample slot) is left for the bind checks to refuse."""
         sidecar = self.declared
         widths, payloads = (
             sidecar.get("arg_shapes") or {},
@@ -1315,8 +1315,8 @@ class LoadedKernel:
         for name, value in arrays.items():
             one_cell = int(widths.get(name) or 1) == 1 and not payloads.get(name)
             if name in read_only and one_cell and is_real_number(value):
-                converted[name] = number_as_cell(
-                    name, value, sidecar["arg_dtypes"][name]
+                converted[name] = make.copy_of(
+                    number_as_cell(name, value, sidecar["arg_dtypes"][name])
                 )
             else:
                 converted[name] = value
@@ -2297,7 +2297,13 @@ class BoundPlan:
         if self._broadcast is not None:
             traced, patterns = self._broadcast
             shown, merged = _broadcast.rebound(
-                traced, patterns, held.given, planes, self._n, traced.name
+                traced,
+                patterns,
+                held.given,
+                planes,
+                self._n,
+                traced.name,
+                self._place,
             )
         arguments = kernel.arguments(
             {**held.extents, **merged},

@@ -266,7 +266,7 @@ class Plan:
             plan, patterns, shown = self, {}, None
             if deployed is not None:
                 patterns, shown, planes = _broadcast.routed(
-                    deployed.kernel, planes, deployed.kernel.name
+                    deployed.kernel, planes, deployed.kernel.name, make=place
                 )
                 if patterns:
                     plan = self._twin(patterns)
@@ -318,7 +318,8 @@ class Plan:
             route = None if deployed is None else (deployed.kernel, {})
             return self._program_bound(planes, planes, n_samples, keep, outputs, span, asked, route, device)
         try:
-            patterns, shown, planes = _broadcast.routed(deployed.kernel, planes, deployed.kernel.name, self._routes)
+            patterns, shown, planes = _broadcast.routed(deployed.kernel, planes, deployed.kernel.name, self._routes,
+                                                         self._place_at(device).maker)
         except HawkError:
             return None
         if not patterns:

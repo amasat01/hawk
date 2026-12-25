@@ -459,11 +459,13 @@ def _followers(kernel, patterns: dict) -> dict:
 
 
 def _compacted(
-    planes: dict, patterns: dict, heads: dict, owner: dict, where: str
+    planes: dict, patterns: dict, heads: dict, owner: dict, where: str, make=None
 ) -> dict:
-    """``planes`` with each broadcast input, tangent and gradient compacted to the buffer the twin binds."""
+    """``planes`` with each broadcast input, tangent and gradient compacted to the buffer the twin binds (:func:`compact`)."""
     return {
-        name: compact(name, value, patterns[owner[name]], heads[owner[name]], where)
+        name: compact(
+            name, value, patterns[owner[name]], heads[owner[name]], where, make
+        )
         if name in owner
         else value
         for name, value in planes.items()
@@ -480,7 +482,9 @@ def _shapes_key(kernel, given: dict) -> tuple:
     )
 
 
-def routed(kernel, given: dict, where: str, known: dict | None = None) -> tuple:
+def routed(
+    kernel, given: dict, where: str, known: dict | None = None, make=None
+) -> tuple:
     """``(patterns, shown, planes)`` for a call of ``kernel`` over ``given``: ``({}, given, given)`` when every per-sample input
     has the exact shape, else the broadcast patterns, the caller's own planes (``given`` and the gradients made) and the
     planes the twin of the patterns binds, each broadcast input, tangent and gradient compacted to the caller's buffer.
@@ -488,7 +492,8 @@ def routed(kernel, given: dict, where: str, known: dict | None = None) -> tuple:
     ``known`` is a plan's ``{shapes: classification}`` of the calls it routed before (:func:`classify` reads only the names,
     types and shapes of the values and the label's extent), so a call of shapes seen before is not classified again; a
     refused call is never held. A reverse derivative's omitted gradient of a broadcast input is made, zeroed, in the input's
-    own shape. The gradient of a Python number, which the twin reads by value, is refused."""
+    own shape. The gradient of a Python number, which the twin reads by value, is refused. ``make`` is the maker of the place
+    the arrays live in, as :func:`compact` takes it."""
     if known is None:
         patterns, heads, extent = classify(kernel, given, where)
     else:
@@ -514,7 +519,7 @@ def routed(kernel, given: dict, where: str, known: dict | None = None) -> tuple:
     return (
         patterns,
         shown,
-        _compacted(shown, patterns, heads, _followers(kernel, patterns), where),
+        _compacted(shown, patterns, heads, _followers(kernel, patterns), where, make),
     )
 
 
@@ -528,14 +533,21 @@ def _zeros_like(value):
 
 
 def rebound(
-    kernel, patterns: dict, held: dict, planes: dict, samples: int, where: str
+    kernel,
+    patterns: dict,
+    held: dict,
+    planes: dict,
+    samples: int,
+    where: str,
+    make=None,
 ) -> tuple:
     """``(shown, planes)`` of a bound plan's rebind of ``planes`` over ``held``, the planes it has bound as the caller gave
     them: ``shown`` is ``held`` with the new values in, ``planes`` the same compacted as the twin binds them.
 
     A plane bound broadcast (and the tangent or gradient of one) keeps its pattern and is accepted as any shape of it or as the
     compact buffer it holds; a plane bound in the exact shape stays exact; another pattern is refused by name. ``samples`` is
-    the sample count of the plan, which settles the runtime extent."""
+    the sample count of the plan, which settles the runtime extent, and ``make`` the maker of the place the arrays live in, as
+    :func:`compact` takes it."""
     shown = {**held, **planes}
     axes = kernel.sample_space
     if axes[0][0] is None:
@@ -562,13 +574,14 @@ def rebound(
     for name in changed:
         if name in patterns or name in fresh:
             check_rebind(name, patterns.get(owner.get(name)), fresh.get(name), axes)
-    return shown, _compacted(shown, patterns, heads, owner, where)
+    return shown, _compacted(shown, patterns, heads, owner, where, make)
 
 
-def compact(name: str, value, pattern, head: tuple, where: str):
+def compact(name: str, value, pattern, head: tuple, where: str, make=None):
     """The caller's buffer as the twin binds it: the number itself for a uniform (:data:`BY_VALUE`), else the same memory with
     the size-1 axes dropped (flat when it varies along the runtime axis; a one-cell array when it varies along none). A buffer
-    that is not C-contiguous would need a copy: refused."""
+    that is not C-contiguous would need a copy: refused. A number that becomes a one-cell array is made in the memory of
+    ``make`` (a :class:`~hawk._place.Maker`), the host's when there is none."""
     if pattern is BY_VALUE:
         return value
     if isinstance(
@@ -576,7 +589,8 @@ def compact(name: str, value, pattern, head: tuple, where: str):
     ):  # a Python number beside a runtime axis of one sample: the 0-d array's path
         import numpy
 
-        value = numpy.asarray(value)
+        value = numpy.asarray(value).reshape(-1)
+        return value if make is None else make.copy_of(value)
     flags = getattr(value, "flags", None)
     contiguous = (
         flags.c_contiguous

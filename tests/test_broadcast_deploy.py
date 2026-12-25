@@ -393,3 +393,17 @@ def test_deploy_run_broadcast_on_the_device(cache_dir, rng):
     bound.launch()
     bound.wait()
     np.testing.assert_array_equal(cp.asnumpy(out), 2.0 * _full(x) + 1.0)
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("extent", [1, A])
+def test_a_number_is_placed_on_the_device_beside_a_runtime_axis_of_any_size(cache_dir, extent):
+    cp = pytest.importorskip("cupy")
+    out = cp.zeros((extent, NB, NC))
+    bound = hawk.deploy(daffine, cache_dir=cache_dir).bind(x=0.5, out=out, a=extent)
+    bound.launch()
+    bound.wait()
+    np.testing.assert_array_equal(cp.asnumpy(out), np.full(out.shape, 2.0))
+    bound.rebind(x=1.5).launch()
+    bound.wait()
+    np.testing.assert_array_equal(cp.asnumpy(out), np.full(out.shape, 4.0))

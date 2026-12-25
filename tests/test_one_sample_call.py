@@ -160,6 +160,39 @@ def test_a_number_for_a_read_plane_runs_a_runner_and_a_graph_as_a_0d_array_does(
     assert y == 1.5 * 2 + 1.0
 
 
+@pytest.mark.gpu
+@pytest.mark.parametrize("number", [2.0, np.float64(2.0)], ids=["python", "numpy"])
+def test_a_number_beside_device_arrays_is_placed_where_they_live(number):
+    cupy = pytest.importorskip("cupy")
+    state = {"x": 1.0, "v": 0.0, "k": 0.0}
+    runs = [hawk.simulate(oscillator, max_steps=500, dt=1e-2, omega=omega, nstop=nstop,
+                          **{k: cupy.array(v) for k, v in state.items()})
+            for omega, nstop in ((number, 5.0), (cupy.array(2.0), cupy.array(5.0)))]
+    assert all(isinstance(run.x, cupy.ndarray) for run in runs)
+    for name in state:
+        assert runs[0].state[name].get().tobytes() == runs[1].state[name].get().tobytes(), name
+    assert runs[0].k.get() == 5.0
+    y = cupy.zeros(())
+    bound = hawk.deploy(counted).bind(n=3, s=number, y=y)
+    bound.launch()
+    assert y.get() == 2.0 * 3 + 1.0
+    bound.rebind(s=5.0, n=np.int32(4))
+    bound.launch()
+    assert y.get() == 5.0 * 4 + 1.0
+
+
+@pytest.mark.gpu
+def test_a_number_beside_a_device_batch_is_refused_as_beside_a_host_batch():
+    cupy = pytest.importorskip("cupy")
+    said = []
+    for xp in (np, cupy):
+        with pytest.raises(HawkError, match=r"'omega' is one sample \(shape \(\)\) but 'k' is a batch of 8 .*np\.full\(8, omega\)") as refusal:
+            hawk.simulate(oscillator, max_steps=5, dt=1e-2, omega=2.0, nstop=xp.full(8, 5.0),
+                          x=xp.ones(8), v=xp.zeros(8), k=xp.zeros(8))
+        said.append(str(refusal.value))
+    assert said[0] == said[1]
+
+
 def _oscillator_inputs():
     rng = np.random.default_rng(5)
     return {"omega": rng.uniform(1.0, 5.0, N), "nstop": np.arange(3.0, 3.0 + 4 * N, 4.0),
