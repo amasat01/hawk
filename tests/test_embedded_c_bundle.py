@@ -62,8 +62,6 @@ def test_the_plan_of_a_source_build_states_its_steps_and_linker_and_no_stored_bu
                 "target": "embedded-c",
                 "aerie": "embedded_c",
                 "backend": "embedded-c",
-                "companions": [],
-                "follows": None,
             }
         ],
         "linker": "embedded_c",

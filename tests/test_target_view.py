@@ -199,3 +199,68 @@ def test_no_target_of_a_build_is_found_by_a_next_with_no_default():
         if "next(" in line and "targets" in line and "None)" not in line
     ]
     assert found == []
+
+
+def test_a_member_a_targets_plan_states_as_null_is_absent_from_that_targets_view():
+    """A plan states ``null`` for a member the target's own description does not hold: its view holds no such key, and the
+    other target's view keeps the top-level member."""
+    description = {
+        "kernel": "k",
+        "stages": ["k_a", "k_b"],
+        "source": {"name": "k_a"},
+        "targets": {
+            "cuda": {"plan": {}},
+            "host": {"plan": {"stages": None, "source": None}},
+        },
+    }
+    host = as_target(description, "host")
+    assert "stages" not in host and "source" not in host and host["kernel"] == "k"
+    assert as_target(description, "cuda")["stages"] == ["k_a", "k_b"]
+    assert description["stages"] == [
+        "k_a",
+        "k_b",
+    ]  # the description itself is not changed
+
+
+#: The members a description states of the whole build, which the merge states once: the library that loads the build and the
+#: costs of a dispatch. A target's own build states its own; they are no member of a target's view.
+_OF_THE_BUILD = ("loads", "dispatch_costs")
+
+
+def _of_the_target(description: dict) -> dict:
+    """``description`` without the members of the build, in it and in the description of each of its stages, and without the
+    target records, whose own members are compared apart."""
+    return {
+        **{
+            k: v for k, v in description.items() if k not in (*_OF_THE_BUILD, "targets")
+        },
+        "stages": [
+            {**stage, "description": _of_the_target(stage["description"])}
+            for stage in description.get("stages") or ()
+        ],
+    }
+
+
+def _record(view: dict, target: str) -> dict:
+    """The record ``view`` states for ``target``, without the plan its view has read."""
+    return {k: v for k, v in view["targets"][target].items() if k != "plan"}
+
+
+def test_each_targets_view_of_a_kernel_with_a_textless_source_unit_is_its_view_built_alone():
+    """Oracle: the target's view of the description the target states built alone, which states the entry unit's members in
+    its own plan too. The view of each target of a build for the host and the device holds exactly the members, and the values,
+    of that view, key for key, but the members of the build."""
+    from test_unit_sidecar import ordered_sum
+
+    both = describe(
+        [ordered_sum], targets=("host", "cuda"), options=arch_options("sm_61")
+    )[ordered_sum.name]
+    for target in ("host", "cuda"):
+        alone = describe(
+            [ordered_sum],
+            targets=(target,),
+            options=arch_options("sm_61") if target == "cuda" else None,
+        )[ordered_sum.name]
+        view, own = as_target(both, target), as_target(alone, target)
+        assert _of_the_target(view) == _of_the_target(own)
+        assert _record(view, target) == _record(own, target)

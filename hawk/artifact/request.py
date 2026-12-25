@@ -504,17 +504,15 @@ def request(
     return out
 
 
-def for_step(request: dict, step: dict, machines: dict, peer=None) -> dict:
-    """``request`` as the backend of the plan step ``step`` is asked it: the step's target id, the machine answer of that target
-    (``machines`` is ``{target id: answer}``, handed on unread but for the names it reserves), and, for a step that follows,
-    ``peer`` (the leader's answer's peer member) under the leader's id."""
+def for_step(request: dict, step: dict, machines: dict) -> dict:
+    """``request`` as the backend of the plan step ``step`` is asked it: the step's target id and the machine answer of that
+    target (``machines`` is ``{target id: answer}``, handed on unread but for the names it reserves). Every step is asked the
+    same request: no step's answer reaches another step."""
     machine = machines[step["target"]]
     mine = {**request, "target": step["target"], "machine": machine}
     stated = machine.get("stated")
     if isinstance(stated, dict) and "reserved_names" in stated:
         mine["reserved_names"] = stated["reserved_names"]
-    if step["follows"] is not None:
-        mine["peer"] = {step["follows"]: peer}
     return mine
 
 

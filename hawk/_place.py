@@ -278,9 +278,15 @@ def door_of(device: tuple):
 def as_target(description: dict, target: str) -> dict:
     """The unit of ``description`` as ``target`` sees it: the caller surface (the top level, equal for every target of the
     build) with each member the target's own ``plan`` states in place of the top-level one (its stages, its source unit, its
-    cells, its digest, the slots of its entry unit). The description itself when the target states no plan."""
+    cells, its digest, the slots of its entry unit), and every member the plan states as ``None`` taken away: that target's
+    description holds no such member. The description itself when the target states no plan."""
     plan = description["targets"][target].get("plan")
-    return {**description, **plan} if plan else description
+    if not plan:
+        return description
+    view = {**description, **plan}
+    for member in [m for m, value in plan.items() if value is None]:
+        del view[member]
+    return view
 
 
 def target_of(backend: str, targets) -> str | None:

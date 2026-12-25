@@ -19,14 +19,13 @@ from ..errors import HawkError
 @dataclass(frozen=True)
 class Target:
     """One served target: ``id`` (how users and requests spell it), ``backend`` (the name of the backend that serves it, as a user reads it),
-    ``about`` (what it builds, in words), ``cut`` (``"leads"`` or ``"follows"``: how a build with other targets is cut),
+    ``about`` (what it builds, in words),
     ``entry`` (``"host"``, ``"device"`` or ``"source"``: how the library enters it, shown as the manifest states it) and ``format`` (the manifest's word for its
     compiled object)."""
 
     id: str
     backend: str
     about: str
-    cut: str
     entry: str
     format: str
 
@@ -45,8 +44,7 @@ class _Targets(Mapping):
                     key,
                     backend.name,
                     **{
-                        k: backend.targets[key][k]
-                        for k in ("about", "cut", "entry", "format")
+                        k: backend.targets[key][k] for k in ("about", "entry", "format")
                     },
                 )
         raise KeyError(key)

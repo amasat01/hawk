@@ -30,7 +30,6 @@ SUFFIX = "dylib" if sys.platform == "darwin" else "so"
 TPU_ROW = {
     "request": "tpu",
     "about": "a third-party accelerator",
-    "cut": "follows",
     "entry": "device",
     "format": "host",
 }
@@ -138,7 +137,7 @@ def test_a_folder_without_a_manifest_is_refused_naming_the_file(tmp_path, search
     )
 
 
-@pytest.mark.parametrize("drop", ["request", "about", "cut", "entry", "format"])
+@pytest.mark.parametrize("drop", ["request", "about", "entry", "format"])
 def test_a_target_row_missing_a_member_is_refused_naming_the_folder_and_the_member(
     tmp_path, searched, drop
 ):
@@ -290,6 +289,21 @@ def test_a_broken_folder_in_the_search_list_never_breaks_a_call_for_a_library_th
     (tmp_path / "broken" / "aerie.json").write_text("{not json")
     searched(real_folders()["cpu"], tmp_path / "broken")
     assert ask(backends.serving("host"), tmp_path)["stated"]
+
+
+def test_a_target_row_that_states_a_cut_is_refused_naming_the_member(
+    tmp_path, searched
+):
+    """No target leads or follows another in a build of several: a row stating ``cut`` states a member no row has."""
+    folder = copied(tmp_path, "cutting")
+    manifest = json.loads((folder / "aerie.json").read_text())
+    manifest["targets"][0]["cut"] = "leads"
+    (folder / "aerie.json").write_text(json.dumps(manifest))
+    searched(folder)
+    assert re.search(
+        r"cutting/aerie\.json: a target row states 'cut' \(the members are",
+        next(iter(backends.refused().values()), ""),
+    )
 
 
 def test_an_unknown_manifest_key_is_refused_naming_the_key_and_the_file(

@@ -488,16 +488,8 @@ def _job(
     if tools_needed:
         _require_tools(machines)
     # the level is the machine's to state, resolved: a request that repeated the asked one would key a default stated and
-    # a default left out apart
-    block = None if cfg.launch_bounds is None else cfg.launch_bounds[0]
-    build = {
-        key: value
-        for key, value in (
-            ("defines", list(defines)),
-            ("block", block),
-        )
-        if value
-    }
+    # a default left out apart; a launch's block is its target's, read from the settings by the library that lowers it
+    build = {"defines": list(defines)} if defines else {}
     bases = _base_requests(
         kernels,
         names,
@@ -513,15 +505,12 @@ def _job(
 
 
 def _lower(job: _Job, request: dict, dump: str) -> dict:
-    """The merged answer to one kernel's request: each step's backend lowers its own target, the leader first, whose ``peer`` is
-    handed on, unread, to every step that follows it; the linking backend merges the answers by the plan."""
-    answers, peer = [], None
-    for step in job.plan["steps"]:
-        mine = _request.for_step(request, step, job.machines, peer)
-        answer = backends.found()[step["backend"]].lower(mine, dump, "")
-        if step["follows"] is None:
-            peer = answer.get("peer")
-        answers.append(answer)
+    """The merged answer to one kernel's request: each step's backend lowers its own target from the same request, none
+    reading another's answer; the linking backend merges the answers by the plan."""
+    answers = [
+        backends.found()[step["backend"]].lower(_request.for_step(request, step, job.machines), dump, "")
+        for step in job.plan["steps"]
+    ]
     return backends.found()[job.plan["linker_backend"]].merge(job.plan, answers)
 
 

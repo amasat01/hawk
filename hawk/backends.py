@@ -5,8 +5,7 @@
 
 A backend is a folder ``aerie_<name>/`` holding ``aerie.json``, its facts and one compiled library
 ``libaerie_<name>``. The manifest states ``name``, ``version`` and ``targets``, a list of rows. Each row states ``request``
-(the target's id as users write it: host, cuda, embedded-c), ``about`` (a phrase), ``cut`` (whether the target ``leads`` the
-lowering of a build or ``follows`` the one that does), ``entry`` (how the target's build is entered: ``host``, ``device`` or
+(the target's id as users write it: host, cuda, embedded-c), ``about`` (a phrase), ``entry`` (how the target's build is entered: ``host``, ``device`` or
 ``source``) and ``format`` (the manifest's word for its object), and may state ``retired`` (the request words the target
 was once asked by, which a request may no longer use). Which manifests are valid and how a target id is spelled are decided by the binding; hawk passes it folder paths
 and raw names and takes its checked answers and refusals as they are.

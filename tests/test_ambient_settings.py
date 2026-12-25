@@ -3,7 +3,7 @@
 
 """``hawk.build`` takes its build settings as ONE explicit value (``settings=``, :class:`hawk.build_settings.BuildSettings`), never from
 an ambient block: an explicit keyword wins over the settings, an unset one is the settings's value, and the build's spec carries every
-setting forward as plain values. A key no target declares in its manifest is refused by name."""
+setting forward as plain values. A key no target's card declares is refused by name."""
 
 from __future__ import annotations
 
@@ -36,7 +36,7 @@ def test_settings_launch_bounds_reach_the_build(tmp_path_factory, cache_dir):
 
 
 def test_a_key_no_target_declares_is_refused_by_name(tmp_path, cache_dir):
-    with pytest.raises(HawkError, match="fold_rows"):
+    with pytest.raises(HawkError, match=r'build settings key "fold_rows" is declared by none of the targets \["host"\]'):
         hawk.build([_kernel()], tmp_path, targets=("host",), cache_dir=cache_dir, settings=BuildSettings(fold_rows=2))
 
 

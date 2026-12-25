@@ -11,6 +11,8 @@ checks that the handles a request states are lines of that dump.
 from __future__ import annotations
 
 import dataclasses
+import importlib
+import inspect
 
 import pytest
 
@@ -31,8 +33,10 @@ from hawk import (
 from hawk.diff import jvp, vjp
 from hawk.trace.kernel import Kernel
 from hawk.artifact import request
-from hawk.build_settings import default_settings
+from hawk.build_settings import BuildSettings, default_settings
 from hawk.ext import Guard, Kind
+
+build = importlib.import_module("hawk.artifact.build")
 
 KIND = {"active_set": False, "guard": "Default", "samples": None, "sink": "Plain"}
 BODY = {"exempt": ["fused_steps"]}
@@ -236,25 +240,14 @@ MACHINES = {
     "host": {"key": "M-host"},
     "cuda": {"key": "M-cuda", "stated": {"reserved_names": ["warpSize"]}},
 }
-LEADER = {
-    "target": "cuda",
-    "aerie": "cuda",
-    "backend": "cuda",
-    "follows": None,
-    "companions": ["host"],
-}
-FOLLOWER = {
-    "target": "host",
-    "aerie": "cpu",
-    "backend": "cpu",
-    "follows": "cuda",
-    "companions": ["cuda"],
-}
+#: The two steps of a plan for the device and the host, in target-id order.
+DEVICE_STEP = {"target": "cuda", "aerie": "cuda", "backend": "cuda"}
+HOST_STEP = {"target": "host", "aerie": "cpu", "backend": "cpu"}
 
 
 def test_each_step_states_its_target_id_and_its_own_machine_answer():
     base = built(axpb)
-    for step in (LEADER, FOLLOWER):
+    for step in (DEVICE_STEP, HOST_STEP):
         got = request.for_step(base, step, MACHINES)
         assert (got["target"], got["machine"]) == (
             step["target"],
@@ -270,23 +263,55 @@ def test_each_step_states_its_target_id_and_its_own_machine_answer():
 def test_no_step_states_the_targets_beside_it_or_their_writer_records():
     """The backend of a step reads only its own target: the request names no companion step and carries no writer record."""
     base = built(axpb)
-    for step in (LEADER, FOLLOWER):
+    for step in (DEVICE_STEP, HOST_STEP):
         got = request.for_step(base, step, MACHINES)
         assert "companions" not in got and "writers" not in got
 
 
-def test_a_follower_states_the_leaders_peer_record_under_the_leaders_id():
-    got = request.for_step(built(axpb), FOLLOWER, MACHINES, peer={"lanes": 32})
-    assert got["peer"] == {"cuda": {"lanes": 32}}
-    assert "peer" not in request.for_step(
-        built(axpb), LEADER, MACHINES, peer={"lanes": 32}
+def test_every_step_is_asked_the_same_request_and_none_states_a_peer():
+    """No step's answer reaches another: the two requests differ only in the target, its machine and the names it reserves."""
+    base = built(axpb)
+    device, host = (
+        request.for_step(base, step, MACHINES) for step in (DEVICE_STEP, HOST_STEP)
     )
+    assert "peer" not in device and "peer" not in host
+    own = ("target", "machine", "reserved_names")
+    assert {k: v for k, v in device.items() if k not in own} == {
+        k: v for k, v in host.items() if k not in own
+    }
+    assert "peer" not in inspect.signature(request.for_step).parameters
+
+
+def test_the_build_member_states_no_block_whatever_the_launch_bounds(tmp_path):
+    """A launch's block is its target's own: the device library reads the launch bounds from the settings, so the build member
+    holds the defines alone."""
+    ids = build._target_ids(("cuda",))
+    job = build._job(
+        [axpb],
+        [axpb.name],
+        targets=ids,
+        precision="float64",
+        kind=axpb.kind,
+        options={},
+        opt_level="",
+        defines=("USER=1",),
+        cfg=build._resolved_settings(BuildSettings(launch_bounds=(128, 2)), ids),
+        recordings=[()],
+        derivatives=[None],
+        root=tmp_path,
+        exports_block=False,
+        tools_needed=False,
+    )
+    [(asked, _dump)] = job.bases
+    assert asked["build"] == {"defines": ["USER=1"]}
 
 
 def test_a_step_states_the_reserved_names_its_machine_answer_states():
     base = built(axpb)
-    assert request.for_step(base, LEADER, MACHINES)["reserved_names"] == ["warpSize"]
-    assert "reserved_names" not in request.for_step(base, FOLLOWER, MACHINES)
+    assert request.for_step(base, DEVICE_STEP, MACHINES)["reserved_names"] == [
+        "warpSize"
+    ]
+    assert "reserved_names" not in request.for_step(base, HOST_STEP, MACHINES)
 
 
 SAMPLES = Grid["a", "b":4, "c":6]

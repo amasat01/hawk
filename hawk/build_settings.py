@@ -3,8 +3,8 @@
 
 """BUILD SETTINGS: the knobs that steer code generation and compilation, as ONE explicit value (never ambient).
 
-A :class:`BuildSettings` is passed as ``settings=`` to a public build entry (``hawk.build``, ``emit_source``). The entry validates it here, checks that every key it sets is DECLARED by a backend of
-the build (a backend's manifest lists the setting keys it accepts under ``"settings"``; an undeclared key is refused by name), and
+A :class:`BuildSettings` is passed as ``settings=`` to a public build entry (``hawk.build``, ``emit_source``). The entry validates it here, hands it unread to every target's library
+(each library's card names the setting keys it accepts; a key no target of the build declares is refused by name), and
 turns it into the plain named values of the build spec's :class:`Settings`. This type, its validation and its
 defaults live in hawk only: below hawk only the plain values travel."""
 
