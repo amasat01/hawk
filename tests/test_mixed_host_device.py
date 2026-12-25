@@ -104,9 +104,7 @@ def test_a_runtime_holds_one_kernel_per_form_and_a_form_asked_twice_is_one_kerne
 def test_a_kernel_bound_over_host_arrays_keeps_its_host_form_through_every_stage_when_made_again_through_a_device_runtime():
     """Oracle: the same kernel launched by the host runtime alone, bit for bit (one compiled code). The device form of every unit
     is one the stand-in's library cannot load, so a stage made in the device's form would be refused at its load."""
-    chained = hawk.deploy(
-        hawk.chain(*fan_in(10), name="fan"), targets=("host",)
-    ).kernel  # a build for a device too is one unit
+    chained = hawk.deploy(hawk.chain(*fan_in(10), name="fan"), targets=("host",)).kernel
     assert [stage["kernel"] for stage in chained.sidecar["stages"]] == ["fan", "fan_2"]
     two = _with_device_form(chained, _unloadable_form)
     x, out, alone = np.linspace(0.1, 1.0, N), np.zeros((8, N)), np.zeros((8, N))
@@ -505,8 +503,7 @@ def test_a_corpus_kernel_built_for_the_host_and_the_device_runs_over_pinned_arra
 def test_a_kernel_in_two_stages_over_pinned_arrays_in_a_device_graph_runs_its_host_stages_from_the_loaded_library(
     tmp_path,
 ):
-    """Oracle: the same build launched by the host runtime alone; it is for the host only, a build for a device too being one
-    unit. The stage units of the host form are the ones the device's
+    """Oracle: the same build launched by the host runtime alone. The stage units of the host form are the ones the device's
     runtime loads, from the one library of the bundle."""
     chained = hawk.chain(*fan_in(10), name="fan")
     x = np.linspace(0.1, 1.0, 64)
