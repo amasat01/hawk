@@ -290,7 +290,7 @@ EXPECTED = {
         ],
         "arg_widths": {"bs": 3, "terminated": 1, "x": 1},
         "buffers": [],
-        "digest": "c5ddf7219b53de9f1fb9db998fe97f775e224f772495ddaf0331fcb2b14efaec",
+        "digest": "210cf99fac80fa49d5db9f54e37a8df08d28c40c4e4f072425fc85605d5fb94e",
         "planes_written": ["terminated", "x"],
         "slot_shapes": {
             "x": [],
@@ -304,15 +304,15 @@ EXPECTED = {
                 "group_units": [
                     {
                         "name": "walker__k0",
-                        "digest": "c5ddf7219b53de9f1fb9db998fe97f775e224f772495ddaf0331fcb2b14efaec",
+                        "digest": "210cf99fac80fa49d5db9f54e37a8df08d28c40c4e4f072425fc85605d5fb94e",
                     },
                     {
                         "name": "walker__k1",
-                        "digest": "ea6bc2020b2d0c24dd7ace8f61c39e534dd49c77c8ff449f4850376a8e671fe6",
+                        "digest": "042a4ee4b8e1c970edc526834b39de0baa3347ca766f78dc08c4abba39282ccb",
                     },
                     {
                         "name": "walker__k2",
-                        "digest": "c992a01001bbc27a4567f63bcb7e51c00c1e7beb02739716211bf1e336c92091",
+                        "digest": "5f30f1d7612d49027823b9611dc83b4ec5ddae121800f89936ebc9e40e136963",
                     },
                     {
                         "name": "walker__cls",
@@ -389,7 +389,7 @@ EXPECTED = {
     },
     "split_stage": {
         "source": {
-            "digest": "6523bcc17be09679aef9d218031dbdcea25384208dfb427782ac01019cdc2640",
+            "digest": "c77ada426b1e3df507131df3767b96bf2dda078e76ec956f5ec85cdf5e3fb02e",
             "name": "standard_source",
             "slots": ["z", "mu", "mu_comp", "t", "t_comp", "x", "n_samples"],
         },
