@@ -94,6 +94,8 @@ SAMPLES = 100
 STEPS = 4
 #: clock cycles the holding kernel spins: a launch that is not ordered behind the caller's stream runs long before it ends
 HOLD_CYCLES = 1_000_000_000
+#: streams the ``set_count`` and ``clear`` rows enter on, one after the other
+STREAMS = 4
 
 _SPIN = r"""
 extern "C" __global__ void hold(long long cycles) {
@@ -161,13 +163,33 @@ def test_a_runner_reset_and_run_read_a_write_queued_after_the_reset(cupy):
     _settled(cupy, xx, STEPS)
 
 
+def _after_a_held_write(cupy, array, value: float, enter) -> list:
+    """What ``array`` holds after ``enter()`` was called behind a held write of ``value``, on each of ``STREAMS`` streams that live
+    together. The driver maps streams to a few hardware queues, and work of two streams on one queue runs in order by luck; the
+    streams of this many cannot all share the queue of the library's own."""
+    streams = [cupy.cuda.Stream(non_blocking=True) for _ in range(STREAMS)]
+    found = []
+    for stream in streams:
+        with stream:
+            _held_write(cupy, array, value)
+            enter()
+        cupy.cuda.Device().synchronize()
+        found.append(float(array[0]))
+    return found
+
+
 def test_set_count_lands_after_a_write_queued_to_the_count_plane(cupy):
     x, y = cupy.arange(SAMPLES, dtype=cupy.float64), cupy.zeros(SAMPLES)
     count = cupy.full(1, SAMPLES, dtype=cupy.uint32)
     plan = hawk.deploy(counted).bind(x=x, y=y, active_count=count)
     cupy.cuda.Device().synchronize()
-    with cupy.cuda.Stream(non_blocking=True):
-        _held_write(cupy, count, SAMPLES)
-        plan.set_count(4)
+    found = _after_a_held_write(cupy, count, SAMPLES, lambda: plan.set_count(4))
+    assert found == [4.0] * STREAMS
+
+
+def test_clear_lands_after_a_write_queued_to_the_plane_it_zeroes(cupy):
+    x, y = cupy.zeros(SAMPLES), cupy.zeros(SAMPLES)
+    plan = hawk.deploy(copy).bind(x=x, y=y)
     cupy.cuda.Device().synchronize()
-    assert int(count[0]) == 4
+    found = _after_a_held_write(cupy, y, 7.0, lambda: plan.clear("y"))
+    assert found == [0.0] * STREAMS

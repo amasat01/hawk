@@ -2153,6 +2153,15 @@ class BoundPlan:
                 self._closed() if not self._plan.live else HawkError(str(refusal))
             ) from refusal
 
+    def _place_in_order(self) -> None:
+        """Place the work this plan queues next: on the stream in scope, and behind the writes other libraries have pending on the
+        bound arrays. Refused while a stream capture is open."""
+        _place.refuse_open_capture(self._door)
+        if _streams.in_scope():
+            _streams.apply(self._door)
+        if self._producers:
+            _place.order_behind(self._door, self._producers)
+
     def launch(self, *, block: int | None = None) -> int:
         """Run the plan once over the bound arrays and return the host tiles the library ran (0 on a device). A launch over device
         memory is queued: :meth:`wait` or :func:`hawk.synchronize` returns when it has run. A counter array the caller bound
@@ -2165,11 +2174,7 @@ class BoundPlan:
             isinstance(block, bool) or not isinstance(block, int) or block < 1
         ):
             raise HawkError(f"block must be a positive integer, got {block!r}")
-        _place.refuse_open_capture(self._door)
-        if _streams.in_scope():
-            _streams.apply(self._door)
-        if self._producers:
-            _place.order_behind(self._door, self._producers)
+        self._place_in_order()
         try:
             if block is None:
                 tiles = self._door.launch(self._plan)
@@ -2205,7 +2210,8 @@ class BoundPlan:
     def set_count(self, count: int) -> None:
         """Run ``count`` samples from the next launch on: write it into the count array of the kernel's prefix index set
         (``IndexSet(prefix=True)``), bound by you or made by ``bind(capacity=...)``. The write is ordered with the launches
-        of this plan, so it is legal between replays of a recorded graph, which runs at the count last written.
+        of this plan and behind the writes another library has queued on its arrays, so it is legal between replays of a
+        recorded graph, which runs at the count last written.
 
         ``0`` is legal and runs nothing. A count above the plan's sample count, a kernel with no prefix index set and a call
         made while a graph is being recorded are refused by the library's reason.
@@ -2214,14 +2220,15 @@ class BoundPlan:
             raise HawkError(
                 f"{self._kernel.path.name}: set_count takes a whole number of samples, got {count!r}"
             )
-        _streams.apply(self._door)
+        self._place_in_order()
         self._call(self._door.set_count, self._plan, count)
 
     def clear(self, *names: str) -> None:
         """Zero each named output array in place, and the compensation array the library keeps for it, so that the next launch
         starts from an empty sink: the call for a caller who begins a new epoch, or a new replay, over arrays that accumulate
         (a scatter, a sum over samples). Zeroing only the array would leave the old error terms to be folded into the next
-        launch. A device plan queues the zeroing on the current stream; a host plan has done it when the call returns.
+        launch. A device plan queues the zeroing on the current stream, behind the writes another library has queued on
+        its arrays; a host plan has done it when the call returns.
 
         Call it between launches or replays, never while a graph is being recorded. A name that is not an output array of the
         kernel, a name given twice and a call that names nothing are refused by name; an array the caller bound is theirs, and
@@ -2241,7 +2248,7 @@ class BoundPlan:
             raise HawkError(
                 f"{self._kernel.path.name}: clear names an array twice: {list(names)}"
             )
-        _streams.apply(self._door)
+        self._place_in_order()
         self._call(
             self._door.clear, self._plan, [self._kernel.slot(name) for name in names]
         )
