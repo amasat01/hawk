@@ -9,6 +9,8 @@ caller's writable array is the plane the kernel writes, with no copy in between.
 
 from __future__ import annotations
 
+from functools import partial
+
 import numpy as np
 import pytest
 
@@ -31,13 +33,18 @@ def twice(y: Scalar, w: Mutable[Scalar]):
     w = y * 2.0
 
 
+def _jax_on_the_host():
+    """The function making a JAX array in host memory, stated because JAX places an array on a device where it has one."""
+    jax = pytest.importorskip("jax")
+    jax.config.update("jax_enable_x64", True)
+    return partial(jax.numpy.asarray, device=jax.devices("cpu")[0])
+
+
 @pytest.fixture(params=["jax", "torch"])
 def library(request):
-    """The function making the caller's array of ``X``-like values in the library under test."""
+    """The function making the caller's array of ``X``-like values in host memory in the library under test."""
     if request.param == "jax":
-        jax = pytest.importorskip("jax")
-        jax.config.update("jax_enable_x64", True)
-        return jax.numpy.asarray
+        return _jax_on_the_host()
     return pytest.importorskip("torch").from_numpy
 
 
@@ -101,10 +108,10 @@ def test_a_bound_launch_reads_the_memory_of_the_callers_tensor_as_it_is_then(cac
 
 
 def test_a_jax_array_is_not_written_and_the_refusal_names_the_way_out(cache_dir):
-    jnp = pytest.importorskip("jax.numpy")
+    on_the_host = _jax_on_the_host()
     deployed = hawk.deploy(axpb, targets=("host",), cache_dir=cache_dir)
     with pytest.raises(hawk.HawkError, match="must be writable.*pass a writable array"):
-        deployed(x=jnp.asarray(X), a=3.0, b=-2.0, y=jnp.zeros(N))
+        deployed(x=on_the_host(X), a=3.0, b=-2.0, y=on_the_host(np.zeros(N)))
 
 
 def _warp_on_the_host(values):
