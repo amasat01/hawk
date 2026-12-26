@@ -8,7 +8,7 @@ kernel is run three ways and the three are compared under the table — three
 DISTINCT comparisons, only one of them bit-exact:
 
 * ``eagle.exec.HostTeam`` (whole, and over k partitions) against
-  ``hawk._core``'s serial run — **BIT-identical**. Both arms execute the SAME
+  the serial run of ``hawk.runtime`` — **BIT-identical**. Both arms execute the SAME
   compiled host object on the SAME bytes; the only difference is how many times
   eagle calls it and with which triple. A single bit of difference here is a
   body that read ``count`` where it should have read ``nSamples``, or a
@@ -25,9 +25,9 @@ eagle's own rank bed states, restated here rather than imported so the two beds
 cannot silently diverge, and NOT widened to whatever the first run happened to
 show. A band fitted to an observation is a description nothing maintains.
 
-WHY THE ORACLE IS THE ONE THAT RUNS SERIALLY. ``hawk._core.HostEntry.run``
+WHY THE ORACLE IS THE ONE THAT RUNS SERIALLY. ``hawk.run`` on the whole range
 issues ONE call over ``[0, n)`` with the true ``nSamples``: no tiles, no
-threads, no schedule (audited by row). eagle's ``HostTeam`` is the
+threads, no schedule. eagle's ``HostTeam`` is the
 structure — it tiles — and ``DeviceKernel`` is another. Comparing a structure
 against itself certifies nothing, which is why the reference arm is the one that
 has no structure at all.
@@ -55,13 +55,14 @@ its own arm, and a defect in it is visible everywhere.
 
 from __future__ import annotations
 
-import _deploy as L
 import _deployable as D
 import _oracle as O
-import _planted as PL
 import numpy as np
 import pytest
+from _planted import build_planted, count_reading
 from conftest import sidecar_of
+
+import hawk
 
 N = 96
 
@@ -84,7 +85,7 @@ def band(s: int, a, b, scalar_type: str) -> float:
 
 
 def _tuple(value):
-    # eagle.plan.Plan.run returns a dict keyed by plane name for several
+    # Plan.run returns a dict keyed by plane name for several
     # outputs; its insertion order follows arg_spec's own order, the same
     # order a plain tuple (the serial oracle's own shape) already carries,
     # so unwrapping it to a tuple of values lines the two zips up correctly.
@@ -120,26 +121,22 @@ def _assert_banded(got, want, scalar_type: str, what: str) -> None:
 
 def _oracle_run(bundle, kernel, kw):
     """The reference arm: one serial call over the whole range through
-    ``hawk._core``."""
+    ``hawk.runtime``."""
     return O.run(bundle.directory, kernel, N, sidecar_of(bundle, kernel), **kw)
 
 
-def _eagle_host(bundle, kernel, kw, npartitions: int):
-    import eagle.exec as eexec
-    from eagle import plan as eplan
-
-    plugin = L.host_plugin(bundle.directory, kernel, sidecar_of(bundle, kernel))
-    return eplan.plan(plugin, structure=eexec.HostTeam,
-                      npartitions=npartitions).run(**kw)
+def _host_plan(bundle, kernel, kw, npartitions: int):
+    """The kernel run by a host team plan over ``npartitions`` partitions."""
+    return hawk.plan(hawk.load(bundle.directory, kernel), npartitions=npartitions)(**kw)
 
 
-def _eagle_device(bundle, kernel, kw, npartitions: int):
-    import eagle.exec as eexec
-    from eagle import plan as eplan
+def _device_plan(bundle, kernel, kw, npartitions: int):
+    """The kernel run by a device plan over ``npartitions`` partitions, its outputs back on the host."""
+    import cupy as cp
 
-    plugin = L.device_plugin(bundle.directory, kernel, sidecar_of(bundle, kernel))
-    return eplan.plan(plugin, structure=eexec.DeviceKernel,
-                      npartitions=npartitions).run(**kw)
+    on_card = {k: cp.asarray(v) if isinstance(v, np.ndarray) else v for k, v in kw.items()}
+    plan = hawk.plan(hawk.load(bundle.directory, kernel), hawk.DeviceKernel, npartitions=npartitions)
+    return hawk.to_numpy(plan(**on_card))
 
 
 def _partitions_for(bundle, kernel) -> tuple:
@@ -161,7 +158,7 @@ def test_the_host_structure_is_bit_identical_to_the_serial_oracle(
     bundle = built[bundle_name]
     oracle = _oracle_run(bundle, kernel, kw)
     for npartitions in _partitions_for(bundle, kernel):
-        got = _eagle_host(bundle, kernel, kw, npartitions)
+        got = _host_plan(bundle, kernel, kw, npartitions)
         _assert_bit_identical(got, oracle,
                               f"{kernel} under HostTeam({npartitions})")
 
@@ -171,10 +168,10 @@ def test_the_host_structure_is_bit_identical_to_the_serial_oracle(
 def test_the_device_structure_is_within_the_ruled_band_of_the_oracle(
         built, bundle_name, kernel, kw, _want):
     bundle = built[bundle_name]
-    scalar_type = sidecar_of(bundle, kernel)["scalar_type"]
+    scalar_type = sidecar_of(bundle, kernel)["precision"]
     oracle = _oracle_run(bundle, kernel, kw)
     for npartitions in _partitions_for(bundle, kernel):
-        got = _eagle_device(bundle, kernel, kw, npartitions)
+        got = _device_plan(bundle, kernel, kw, npartitions)
         _assert_banded(got, oracle, scalar_type,
                        f"{kernel} under DeviceKernel({npartitions})")
 
@@ -188,7 +185,7 @@ def test_the_oracle_agrees_with_the_numpy_reference(built, bundle_name, kernel,
     contraction, the fourth row by analogy) — never bit-gated, which the
     contract does not ask for and this file does not invent."""
     bundle = built[bundle_name]
-    scalar_type = sidecar_of(bundle, kernel)["scalar_type"]
+    scalar_type = sidecar_of(bundle, kernel)["precision"]
     got = _oracle_run(bundle, kernel, kw)
     for g, w in zip(_tuple(got), _tuple(want)):
         g, w = np.asarray(g, dtype=float), np.asarray(w, dtype=float)
@@ -200,6 +197,25 @@ def test_the_oracle_agrees_with_the_numpy_reference(built, bundle_name, kernel,
         )
 
 
+def test_the_comparison_can_detect_a_body_that_is_not_partition_invariant(built, tmp_path, cache_dir, monkeypatch):
+    """NON-VACUITY (a gate builds its own inputs). The planted unit divides by the partition's own ``count`` instead of
+    the number of samples - the failure verbatim - and the SAME comparison the rows above run must catch it.
+
+    Whole-view the plant AGREES (one partition's count IS the total), which is what makes it the right plant: it is
+    invisible to any check that only ever runs the whole view."""
+    planted = build_planted(monkeypatch, [D.fraction], tmp_path / "planted", count_reading, cache_dir=cache_dir,
+                            options={"host.profile": "native"})
+    kw = {"x": D.plane(N, w=1)[0]}
+    oracle = _oracle_run(planted, "fraction", kw)
+    _assert_bit_identical(_host_plan(planted, "fraction", kw, 1), oracle, "the plant, whole-view")
+    split = _host_plan(planted, "fraction", kw, K)
+    assert np.asarray(split).tobytes() != np.asarray(oracle).tobytes(), (
+        "the planted count-reading body agreed with the oracle under "
+        f"{K} partitions; this row cannot detect a body that is not "
+        "partition-invariant, and every bit-identity assertion above is vacuous"
+    )
+
+
 def test_the_oracle_runs_a_sub_range_when_asked(built):
     """The oracle takes a TRIPLE, not just a length: given ``[base, base+count)``
     it must write exactly that window and leave the rest of the plane untouched.
@@ -209,7 +225,7 @@ def test_the_oracle_runs_a_sub_range_when_asked(built):
     kernel = O.load(bundle.directory, "axpb", sidecar_of(bundle, "axpb"))
     x = D.plane(N, w=1)[0]
     y = np.full(N, -7.5)
-    O.runtime.run(kernel, base=10, count=20, n_samples=N, x=x, y=y, a=2.0, b=-1.0)
+    hawk.run(kernel, base=10, count=20, n_samples=N, x=x, y=y, a=2.0, b=-1.0)
     want = D.ref_axpb(x, 2.0, -1.0)
     assert y[10:30].tobytes() == want[10:30].tobytes()
     assert np.all(y[:10] == -7.5) and np.all(y[30:] == -7.5), (
@@ -218,32 +234,38 @@ def test_the_oracle_runs_a_sub_range_when_asked(built):
     )
 
 
-def test_the_comparison_can_detect_a_body_that_is_not_partition_invariant(
-        built, tmp_path, cache_dir):
-    """NON-VACUITY (a gate builds its own inputs). The planted artifact divides
-    by the partition's own ``count`` instead of the ``nsamples`` role — the
-    failure verbatim — and the SAME comparison the rows above run must catch it.
+@pytest.mark.parametrize("mode", ("float64", "float32"))
+@pytest.mark.parametrize("name", ["drag", "scatter"])
+def test_a_partition_writes_its_window_alone_on_the_host(name, mode, tmp_path, cache_dir):
+    """Host arm of the old two-sided row: a call over ``[base, base+count)`` writes that window and
+    no sample outside it (``drag``: per-sample output; ``scatter``: only the samples the window's
+    samples target)."""
+    import _kernels as KK
 
-    Whole-view the plant AGREES (one partition's count IS the total), which is
-    what makes it the right plant: it is invisible to any check that only ever
-    runs the whole view."""
-    import eagle.exec as eexec
-    from eagle import plan as eplan
+    n, base, count = 8, 2, 3
+    kernel = {"drag": KK.drag, "scatter": D.scatter}[name]
+    bundle = hawk.build([kernel], tmp_path / name, precision=mode, targets=("host",),
+                          options={"host.profile": "native"}, cache_dir=cache_dir)
+    real = np.float64 if mode == "float64" else np.float32
+    rng = np.random.default_rng(20261016)
+    loaded = O.load(bundle.directory, name, sidecar_of(bundle, name))
+    if name == "drag":
+        values = {"state": rng.uniform(-2.0, 2.0, (3, n)).astype(real),
+                  "rho": float(real(rng.uniform(-2.0, 2.0))), "out": np.zeros((3, n), dtype=real)}
+    else:
+        values = {"x": rng.uniform(-2.0, 2.0, n).astype(real),
+                  "sample": rng.integers(0, n, n).astype(np.int32), "acc": np.zeros(n, dtype=real)}
+    hawk.run(loaded, base=base, count=count, n_samples=n, **values)
+    if name == "drag":
+        out = values["out"]
+        assert not out[:, :base].any() and not out[:, base + count:].any(), (
+            f"drag [{mode}]: a sample outside [{base}, {base + count}) was written")
+        assert out[:, base:base + count].all()
+    else:
+        hit = set(values["sample"][base:base + count].tolist())
+        idle = [j for j in range(n) if j not in hit]
+        assert not values["acc"][idle].any(), (
+            f"scatter [{mode}]: a lane no sample of [{base}, {base + count}) targets was written")
+        assert values["acc"][sorted(hit)].any()
 
-    sidecar = sidecar_of(built["fraction"], "fraction")
-    directory = PL.with_sidecar(
-        PL.count_reading_bundle(D.fraction, tmp_path / "planted",
-                                cache_dir=cache_dir), sidecar)
-    kw = {"x": D.plane(N, w=1)[0]}
-    oracle = O.run(directory, "fraction", N, sidecar, **kw)
-    plugin = L.host_plugin(directory, "fraction", sidecar)
 
-    whole = eplan.plan(plugin, structure=eexec.HostTeam, npartitions=1).run(**kw)
-    _assert_bit_identical(whole, oracle, "the plant, whole-view")
-
-    split = eplan.plan(plugin, structure=eexec.HostTeam, npartitions=K).run(**kw)
-    assert np.asarray(split).tobytes() != np.asarray(oracle).tobytes(), (
-        "the planted count-reading body agreed with the oracle under "
-        f"{K} partitions; this row cannot detect a body that is not "
-        "partition-invariant, and every bit-identity assertion above is vacuous"
-    )

@@ -3,36 +3,35 @@
 
 """The extension protocol: the seams a kind DECLARES.
 
+Two words meet here, and hawk keeps them apart: a SAMPLE is one of the independent inputs in the caller's data (an index
+along its batch axes), and a LANE is one execution slot of a launch, the thread or warp place that runs a sample. A plain
+launch runs sample ``t`` on lane ``t``; the seams below change which sample a lane runs.
+
 Each seam is a declaration consumed by the walk and the emitter, never a
 post-hoc edit of generated text. This module lands two seams:
 
-* **Sink policy** — how an accumulate sink commits. Built: ``plain``,
+* **Sink contract** — how an accumulate sink commits. Built: ``plain``,
   ``atomic`` and ``compensated`` (Neumaier, correction committed to a
-  companion plane the declaration names). A scattered accumulate commits
-  through the target's atomic add under ``plain``/``atomic`` alike
-  (``hawk_abi::accum_add``) — a scattered read-modify-write has no correct
+  companion array the declaration names). A scattered accumulate commits
+  through the target's atomic add under ``plain``/``atomic`` alike — a
+  scattered read-modify-write has no correct
   use under any parallel launch; ``atomic`` just names that commit
   explicitly. An own-column write is a store under ``plain``/``atomic``,
-  but an accumulate into the plane's prior value under ``compensated``
-  (see :func:`compensated` for the host-side zeroing contract). ``banded``
+  but an accumulate into the array's prior value under ``compensated``
+  (see :func:`compensated` for the host-side zeroing contract). ``emulated``
   is a named, unbuilt slot that refuses with its own message.
 * **Guard policy** — which mask gates the sample, and whether one is
   present at all. A set mask skips the sample's whole body. The default
   gates on a bound ``terminated`` slot; ``Guard(mask=None)`` is the
   data-only seam, for a kind that must run every sample.
   ``Guard(active_set=True)`` additionally reads an active-set index map
-  (eagle's ``ActiveSet``): the index prologue maps launch position ``t``
+  (``hawk.ActiveSet``): the index prologue maps launch position ``t``
   to sample ``active_map[t]`` and stops at ``active_count``, so live
   samples share warps; the body is unchanged.
-* **Lane set** — ``Kind(..., lanes=IndexSet())`` runs a caller-built list of
-  lanes of the kernel's own space: launch lane ``t < count`` is lane
+* **Sample set** — ``Kind(..., samples=IndexSet())`` runs a caller-built list of
+  samples of the kernel's own space: launch lane ``t`` runs sample
   ``map[t]``. It is the active-set prologue without the mask, so a kernel
   may accumulate or reduce under it (see :class:`IndexSet`).
-
-The custom-primitive seam (:mod:`hawk.ext.primitive`) adds a forward the
-author writes as an ordinary Python function of traced values, inlined at
-every call, plus the VJP/JVP rules that replace the table's rule for that
-subgraph.
 
 A :class:`Kind` carries all of these plus its compile hook. A vocabulary is
 extended by INHERITANCE: a :class:`KernelKind` subclass, or :meth:`Kind.extend`
@@ -42,52 +41,98 @@ merging rather than shadowing — see :class:`KernelKind` for the rules.
 
 from __future__ import annotations
 
+import inspect
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, fields
+from types import MappingProxyType
 from typing import Any
 
-from ..ir import HawkError
-from ..types import TensorType
-from .primitive import PrimitiveDef, primitive, primitives
+from .. import _ir
+from ..errors import HawkError
+from ..retired import RETIRED_EXT_NAMES, refuse_retired
 
 __all__ = ["Guard", "IndexSet", "Kind", "Output", "PLAIN", "ATOMIC", "DEFAULT_GUARD",
-           "sink_policy", "compensated", "PrimitiveDef", "primitive", "primitives"]
+           "PlaneType", "sink_contract", "compensated", "operation", "operands"]
+
+#: The type of a plane or a traced value: ``PlaneType(shape, dtype, tag=None)``, read as ``.shape``, ``.dtype`` and
+#: ``.tag`` (``None`` for a plain number, the tag a quaternion or an index declares otherwise). It is the type
+#: :meth:`Output.returned` takes and ``Value.ttype`` returns: one class.
+PlaneType = _ir.TensorType
+
+
+def _traced(value: Any, caller: str) -> Any:
+    """The node behind a traced value; any other argument, a Python number included, is refused by name."""
+    from ..trace.value import Value
+
+    if not isinstance(value, Value):
+        raise HawkError(f"{caller}: {value!r} is not a traced value; pass a value a kernel body computed")
+    return value.node
+
+
+#: The contract words a user would have to look up, and the plain word :func:`operation` answers for each.
+_PLAIN_WORDS = MappingProxyType({"vocab_read": "input", "at": "table_read", "table_read": "table"})
+
+
+def operation(value: Any) -> str:
+    """The operation that computed a traced value, as one word.
+
+    The words are stable for the comparisons ``lt le gt ge eq ne``, ``abs``, ``add sub mul div neg``, an input read
+    (``input``), a table read (``table_read``, over the table itself, whose word is ``table``) and a constant
+    (``constant``); any other value answers the contract's own word for it (what the graph text prints).
+
+    A host that lets its users write a condition (``r < r_min``, ``abs(x) < tol``) takes it apart with this and
+    :func:`operands` into a signed function for its own root finder or constraint handler, for example::
+
+        lhs, rhs = hawk.ext.operands(condition)   # condition = r < r_min
+        residual = lhs - rhs                      # zero where the condition changes
+
+    and, for ``abs(x) < tol``, the ``x`` of the ``abs`` side is ``operands(lhs)[0]`` when ``operation(lhs)`` is
+    ``"abs"``.
+    """
+    word = _traced(value, "operation").field_text("kind")
+    return _PLAIN_WORDS.get(word, word)
+
+
+def operands(value: Any) -> tuple:
+    """The values a traced value was computed from, in order, as traced values (``()`` for an input or a constant).
+
+    The operands of a table read are the table itself (``operation`` of it is ``table``) and its index.
+    Read-only: nothing is rebuilt."""
+    from ..trace.value import Value
+
+    return tuple(Value(operand) for operand in _traced(value, "operands").operands)
 
 
 @dataclass(frozen=True)
-class SinkPolicy:
+class SinkContract:
     """How a sink commits, plus the accumulate target's companion role.
     ``id`` is the declared vocabulary value; ``compensation`` names the
-    ``accum_out`` slot a ``compensated`` commit writes its correction to."""
+    zeroed ``plane_out`` slot a ``compensated`` commit writes its correction to."""
 
     id: str
     compensation: str | None = None
 
 
 #: The default. An own-column accumulate is a store; a scattered one
-#: commits through the target's atomic add (``hawk_abi::accum_add``, see
-#: the module docstring).
-PLAIN = SinkPolicy("plain")
+#: commits through the target's atomic add (see the module docstring).
+PLAIN = SinkContract("plain")
 #: The scattered commit ``plain`` already makes, named out loud.
-ATOMIC = SinkPolicy("atomic")
+ATOMIC = SinkContract("atomic")
 
-SINK_POLICIES = {"plain": PLAIN, "atomic": ATOMIC}
+SINK_CONTRACTS = {"plain": PLAIN, "atomic": ATOMIC}
 
 #: The seam's NAMED unbuilt slot (the shape, applied to).
-_UNBUILT_SINKS = {
-    "banded": ("emulated double precision",
-               "aether/banded/ (Band / BandCell8) and aether/accum/AccumPlane.h"),
-}
+_UNBUILT_SINKS = {"emulated": "a kernel sums in the emulated precision when it is built with precision='emulated'"}
 
 
-def compensated(into: str) -> SinkPolicy:
+def compensated(into: str) -> SinkContract:
     """A Neumaier-compensated accumulate whose correction lands in ``into``.
     The total is always ``target + into``, but what's committed depends
     on the kernel's output: a scattered write commits through the
-    target's atomic add, with ``into`` an ``accum_out`` plane the kernel
+    target's atomic add, with ``into`` a zeroed ``plane_out`` array the kernel
     declares beside it. An own-column write stops being a store and
-    becomes an accumulate into the plane's prior value — each launch adds
+    becomes an accumulate into the array's prior value — each launch adds
     one more term on top of whatever it already held. The host must zero
     both the target and ``into`` before the first launch, or a leftover
     value silently adds onto this run's answer. ``into`` is a ``Mutable``
@@ -95,29 +140,37 @@ def compensated(into: str) -> SinkPolicy:
     if not into:
         raise HawkError(
             "compensated(): a compensated commit needs the NAME of the companion "
-            "accum plane its correction term is committed to; declare it beside "
+            "accum array its correction term is committed to; declare it beside "
             "the target"
         )
-    return SinkPolicy("compensated", into)
+    return SinkContract("compensated", into)
 
 
-def sink_policy(name: str, **kw) -> SinkPolicy:
-    """Resolve an value by name. ``banded`` names what builds it."""
+def sink_contract(name: str, **kw) -> SinkContract:
+    """Resolve a sink contract by name. ``emulated`` is reserved and not built; ``banded``, its earlier spelling, is refused by name."""
     if name == "compensated":
         return compensated(kw.get("into", ""))
-    if name in SINK_POLICIES:
-        return SINK_POLICIES[name]
+    if name in SINK_CONTRACTS:
+        return SINK_CONTRACTS[name]
+    if name == "banded":
+        refuse_retired("sink banded")
     if name in _UNBUILT_SINKS:
-        description, why = _UNBUILT_SINKS[name]
         raise HawkError(
-            f"sink policy {name!r} is a reserved sink policy name and is not built "
-            f"yet ({description}); it will live in {why}. "
-            f"Built policies are {('plain', 'atomic', 'compensated')}"
+            f"sink contract {name!r} is a reserved sink contract name and is not built "
+            f"yet ({_UNBUILT_SINKS[name]}). "
+            f"Built contracts are {('plain', 'atomic', 'compensated')}"
         )
     raise HawkError(
-        f"unknown sink policy {name!r}; the known policies are "
-        f"{tuple(SINK_POLICIES) + ('compensated',) + tuple(_UNBUILT_SINKS)}"
+        f"unknown sink contract {name!r}; the known contracts are "
+        f"{tuple(SINK_CONTRACTS) + ('compensated',) + tuple(_UNBUILT_SINKS)}"
     )
+
+
+def __getattr__(name: str):
+    """Refuse, by name, an earlier spelling of an ``ext`` name; any other missing name is an ``AttributeError``."""
+    if name in RETIRED_EXT_NAMES:
+        refuse_retired(f"ext.{name}")
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 @dataclass(frozen=True)
@@ -132,7 +185,7 @@ class Guard:
     build binds ``active_map`` (``int32``, ascending live indices) and
     ``active_count`` (``uint32``), and the index prologue maps launch
     position ``t`` to sample ``active_map[t]``, exiting past
-    ``active_count[0]`` (:class:`eagle.ActiveSet` fills both). Only the
+    ``active_count[0]`` (:class:`hawk.ActiveSet` fills both). Only the
     prologue changes, so a stale map is safe. It needs a mask, so
     ``Guard(mask=None, active_set=True)`` is refused; a kernel that
     accumulates or reduces across samples, and a segmented unit, are
@@ -180,29 +233,35 @@ class Guard:
 
 @dataclass(frozen=True)
 class IndexSet:
-    """A caller-built set of lanes: launch lane ``t < count`` runs lane
+    """A caller-built set of samples: launch lane ``t`` runs sample
     ``map[t]`` of the kernel's own space (a flat grid, a ``Grid`` or a pair
-    grid), and ``hawk.lane_position()`` reads ``t``.
+    grid), and ``hawk.sample_position()`` reads ``t``.
 
-    The build binds two ``lookup`` planes, ``active_map`` (ascending or not,
-    in range, each lane at most once) and ``active_count`` (``uint32``), the
-    names :class:`eagle.ActiveSet` already fills. Unlike
+    The build binds two ``lookup`` arrays, ``active_map`` (ascending or not,
+    in range, each sample at most once) and ``active_count`` (``uint32``), the
+    names :class:`hawk.ActiveSet` already fills. Unlike
     ``Guard(active_set=True)`` it needs no mask, and a kernel may commit keyed
-    sums under it; those sums are rounded in the order the lanes arrive, so
+    sums under it; those sums are rounded in the order the samples arrive, so
     they match a dense launch to the ULP contract, not bit for bit.
 
     ``width`` is the map word: ``"auto"`` (the default) is 32-bit, and the
     caller picks the 64-bit unit when the dense extent is past ``2**31 - 1``
-    (:func:`hawk._lane_bind.index_width` makes the choice from the extent);
+    (:func:`hawk._sample_bind.index_width` makes the choice from the extent);
     ``32`` and ``64`` force it. Only the 64-bit unit's key differs.
 
-    ``IndexSet(prefix=True)`` is the run-time sample count: launch lane ``t < count`` runs lane
-    ``t``, no map is read, and the build binds the one-element ``uint32`` plane ``active_count``
-    alone, so a captured graph stays valid when only that plane changes. One build bound at ``n``
-    lanes runs any count ``m <= n``; a count above ``n`` is refused at bind. Lanes ``>= count`` are
+    ``IndexSet(prefix=True)`` is the run-time sample count: launch lane ``t < count`` runs sample
+    ``t``, no map is read, and the build binds the one-element ``uint32`` array ``active_count``
+    alone, so a captured graph stays valid when only that array changes. One build bound at ``n``
+    samples runs any count ``m <= n``; a count above ``n`` is refused at bind. Samples ``>= count`` are
     not touched: their outputs keep the values they held. A ``sample_sum`` (and ``hawk.sum`` of a
-    value) and a keyed sum add the live lanes only, and ``vjp`` of such a kernel under the same kind
-    does too."""
+    value) and a keyed sum add the live samples only.
+
+    A derivative (:func:`hawk.diff.vjp`, :func:`hawk.diff.jvp`, :func:`hawk.diff.step_vjp`) of a kernel
+    with a sample set, or built under ``Guard(active_set=True)``, runs the same set, so its kernel binds the same
+    ``active_map`` / ``active_count``.
+    A sample outside the set does not run and writes nothing: a derivative output hawk makes holds zero
+    there, one the caller binds keeps what it held, and it adds nothing to a keyed or summed gradient.
+    A kind given for the derivative's kernel must declare samples of the same form."""
 
     width: int | str = "auto"
     prefix: bool = False
@@ -223,6 +282,26 @@ class IndexSet:
         # 32-bit key is the same whether the width was left to "auto" or forced
         return ("IndexSet(prefix=True)" if self.prefix
                 else "IndexSet(width=64)" if self.width == 64 else "IndexSet()")
+
+
+def _index_set_of(kind: Kind) -> IndexSet | None:
+    """The samples a unit of ``kind`` runs when a caller lists them: the kind's own set, else, for a kind reading an active-set
+    map, the map form (the same ``active_map`` and ``active_count`` planes, with no mask to follow). ``None``: it runs every sample.
+    A derivative of a kernel over a set runs the samples of this set."""
+    if kind.samples is not None:
+        return kind.samples
+    return IndexSet() if kind.guard.active_set else None
+
+
+def _check_index_set(name: str, samples: IndexSet, kind: Kind) -> None:
+    """Refuse, for the kernel ``name`` that runs the samples of ``samples`` as the kernel it differentiates does, a ``kind``
+    that runs every sample or the other form of set: its derivatives would be those of another function. The map word may
+    differ, the bind checks the map against it."""
+    held = _index_set_of(kind)
+    if held is None or held.prefix != samples.prefix:
+        raise HawkError(
+            f"{name!r} runs the samples of {samples!r}, as the kernel it differentiates does, and kind {kind.slug!r} "
+            f"declares samples={kind.samples!r}; drop kind=, or give a kind with samples={samples!r}")
 
 
 #: What a kind declaring no guard gets: gate on a bound ``terminated``
@@ -254,32 +333,49 @@ class Output:
             return (-k * norm(velocity)) * velocity  # then the returned slot
 
     A ``compensated`` sink's target then resolves from the ``returned``
-    slot alone."""
+    slot alone.
+
+    ``broadcast`` names the outputs the kind keeps per sample: a kernel that
+    writes a whole reduction over the samples into one (``value = hawk.sum(x)``,
+    or ``return hawk.sum(x)`` into the returned slot) gets the total in every
+    sample, as an array the caller binds, where a standalone kernel stores it as
+    a cell. A name that is no ``Mutable`` parameter of the kernel is refused
+    at trace by name, and so is a reduction kept per key (``over=``)::
+
+        Kind("action", output=Output.named("value", broadcast=("value",)))
+        Kind("total", output=Output.returned(Scalar, slot="value", broadcast=True))"""
 
     names: tuple[str, ...] = ()
     #: The synthesised slot's ttype, or ``None`` for the ordinary
     #: ``Output.named`` form. Named ``returned_ttype`` rather than
     #: ``returned`` — the FIELD may not share the classmethod's own name, or
     #: the method definition below would overwrite the field's default.
-    returned_ttype: TensorType | None = None
+    returned_ttype: _ir.TensorType | None = None
     slot: str | None = None
+    #: The outputs kept per sample (see the class docstring).
+    broadcast: tuple[str, ...] = ()
 
     @classmethod
-    def named(cls, *names: str) -> Output:
+    def named(cls, *names: str, broadcast: tuple[str, ...] = ()) -> Output:
         """Every name given is a Mutable/WideOut parameter the
-        body commits; no names (the default) means every sink parameter."""
-        return cls(names=tuple(names))
+        body commits; no names (the default) means every sink parameter.
+        ``broadcast`` names the outputs kept per sample; with names given,
+        each must be one of them."""
+        if names and not set(broadcast) <= set(names):
+            raise HawkError(
+                f"Output.named(): broadcast {tuple(broadcast)} names outputs that are not among {names}")
+        return cls(names=tuple(names), broadcast=tuple(broadcast))
 
     @classmethod
-    def returned(cls, ttype: TensorType, *, slot: str) -> Output:
+    def returned(cls, ttype: _ir.TensorType, *, slot: str, broadcast: bool = False) -> Output:
         """The body ends ``return <expr>``; ``slot`` names the synthesised
-        Mutable the returned value commits to."""
+        Mutable the returned value commits to, kept per sample when ``broadcast``."""
         if not slot:
             raise HawkError(
                 "Output.returned(): `slot` names the synthesised Mutable the "
                 "returned value commits to — it cannot be empty"
             )
-        return cls(returned_ttype=ttype, slot=slot)
+        return cls(returned_ttype=ttype, slot=slot, broadcast=(slot,) if broadcast else ())
 
 
 @dataclass(frozen=True)
@@ -294,22 +390,24 @@ class Kind:
     kernel ever sees it. Calling a ``Kind`` instance is the decorator
     form: ``@Kind(...)`` == ``hawk.kernel(fn, kind=that Kind)``.
 
-    ``compile_hook(options) -> options`` returns the
-    :class:`hawk.compile.CompileOptions` to use."""
+    ``compile_hook(request) -> request`` returns the build request of one unit (plain data: the text, the options, the
+    defines) a backend is asked to build."""
 
     slug: str
     vocabulary: Mapping[str, Any] | tuple = field(default_factory=dict)
     output: Output = field(default_factory=Output.named)
-    sink: SinkPolicy = PLAIN
+    sink: SinkContract = PLAIN
     guard: Guard = DEFAULT_GUARD
     quantities: Sequence[object] = field(default=())
     compile_hook: Callable | None = None
-    lanes: IndexSet | None = None
+    samples: IndexSet | None = None
+    #: the spelling of ``samples`` before 0.8: accepted as a keyword only so that it is refused by name
+    lanes: Any = field(default=None, repr=False, compare=False)
 
     def __repr__(self) -> str:
-        # the dataclass spelling for every kind without a lane set, so a kind's
+        # the dataclass spelling for every kind without an index set, so a kind's
         # repr (part of a unit's key) is unchanged for every existing kernel
-        shown = [f for f in fields(self) if f.name != "lanes" or self.lanes is not None]
+        shown = [f for f in fields(self) if f.name != "lanes" and (f.name != "samples" or self.samples is not None)]
         return (f"{type(self).__name__}("
                 + ", ".join(f"{f.name}={getattr(self, f.name)!r}" for f in shown) + ")")
 
@@ -317,11 +415,13 @@ class Kind:
         from ..trace.decl import Plane, resolve
 
         if self.lanes is not None:
-            if not isinstance(self.lanes, IndexSet):
-                raise HawkError(f"Kind({self.slug!r}): lanes= is an IndexSet, got {self.lanes!r}")
+            refuse_retired("Kind lanes=", slug=self.slug)
+        if self.samples is not None:
+            if not isinstance(self.samples, IndexSet):
+                raise HawkError(f"Kind({self.slug!r}): samples= is an IndexSet, got {self.samples!r}")
             if self.guard.active_set:
                 raise HawkError(
-                    f"Kind({self.slug!r}): lanes=IndexSet() and Guard(active_set=True) both "
+                    f"Kind({self.slug!r}): samples=IndexSet() and Guard(active_set=True) both "
                     "read active_map/active_count; declare one of them")
 
         resolved: dict[str, Any] = {}
@@ -422,7 +522,7 @@ def _merge_vocabulary(layers: Sequence[tuple[str, Mapping[str, Any]]],
 #: (``output = ...``), by plain assignment — every field except ``slug``
 #: (the class-statement keyword) and ``vocabulary`` (built from the class
 #: body's own annotations instead).
-_KIND_SEAM_FIELDS = ("output", "sink", "guard", "quantities", "compile_hook", "lanes")
+_KIND_SEAM_FIELDS = ("output", "sink", "guard", "quantities", "compile_hook", "samples")
 
 
 def _class_scope() -> dict[str, Any]:
@@ -494,7 +594,7 @@ class KernelKind:
                 "form needs slug=..., the same NAME the instance form's "
                 "Kind(slug=...) takes"
             )
-        own_annotations = cls.__dict__.get("__annotations__", {})
+        own_annotations = inspect.get_annotations(cls)   # the class's own; Python 3.14 evaluates them lazily, not in its __dict__
         scope = _class_scope()
         own_vocabulary = {name: _resolve_annotation(cls, name, ann, scope)
                          for name, ann in own_annotations.items()
@@ -543,42 +643,16 @@ __all__.append("KernelKind")
 
 
 def compensated_target(kind: Kind, sinks: Sequence[Any]) -> tuple[str, bool] | None:
-    """The compensated sink's resolved target, out of ``kind.output`` and
-    the kernel's own committed ``sinks`` — shared by the tracer and the
-    renderer so the two never resolve a different target for the same
-    kernel.
+    """The compensated sink's resolved target, out of ``kind.output`` and the kernel's committed ``sinks``.
 
-    ``None`` when this kind's sink policy is not ``compensated``.
-    Otherwise ``(name, own_column)``: ``own_column`` is ``True`` for an
-    ``Assign`` or an ``AccumWrite`` with ``index=None``, ``False`` for a
-    scattered ``AccumWrite``. The companion (``kind.sink.compensation``)
-    is excluded from the candidate pool before counting."""
-    if getattr(kind.sink, "id", None) != "compensated":
-        return None
-    from ..ir.nodes import AccumWrite, Assign, WideWrite
-
-    comp = kind.sink.compensation
-    all_names = tuple(dict.fromkeys(s.name for s in sinks))
-    pool = (
-        (kind.output.slot,) if kind.output.returned_ttype is not None
-        else kind.output.names if kind.output.names else all_names
+    ``None`` when the kind's sink contract is not ``compensated``; otherwise ``(name, own_column)``
+    (the library's rule, shared by the tracer and the writer).
+    """
+    output = kind.output
+    return _ir.compensated_target(
+        kind.sink.id,
+        kind.sink.compensation,
+        output.slot if output.returned_ttype is not None else None,
+        output.names,
+        sinks,
     )
-    candidates = [n for n in pool if n != comp]
-    if len(candidates) != 1:
-        source = ("Output.named" + repr(tuple(pool)) if kind.output.names
-                 else "the committed sinks " + repr(pool))
-        raise HawkError(
-            f"Kind({kind.slug!r}): a compensated sink needs exactly ONE output "
-            f"target (excluding the companion {comp!r}); resolved {candidates} "
-            f"from {source}"
-        )
-    name = candidates[0]
-    matches = [s for s in sinks if s.name == name]
-    if any(isinstance(s, WideWrite) for s in matches):
-        raise HawkError(
-            f"Kind({kind.slug!r}): compensated target {name!r} is a WideOut "
-            "sink; a compensated commit targets a Mutable only"
-        )
-    own_column = any(isinstance(s, Assign) for s in matches) or any(
-        isinstance(s, AccumWrite) and s.index is None for s in matches)
-    return name, own_column

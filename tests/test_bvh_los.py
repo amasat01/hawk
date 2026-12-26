@@ -21,13 +21,12 @@ import _eval as E
 import _oracle as O
 import numpy as np
 import pytest
-from conftest import sidecar_of
+from conftest import device_spill_stores, sidecar_of
 from test_ir_rays import _device
 
 import hawk
 from hawk import HawkError, Index, Mutable, Scalar, Table, Vector
-from hawk.artifact import build_bundle
-from hawk.geometry import PLANES, build_bvh, closest_hit
+from hawk.geometry import ARRAYS, build_bvh, closest_hit
 
 RNG = np.random.default_rng(29)
 N_TRI, N_RAY, RANGE = 10_000, 512, 40.0
@@ -73,7 +72,7 @@ def test_the_tables_cover_every_triangle_once_and_are_deterministic():
     tris = _scene(300)
     a, b = build_bvh(tris, leaf=4), build_bvh(tris, leaf=4)
     assert sorted(a.order.tolist()) == list(range(300))
-    for name in PLANES:
+    for name in ARRAYS:
         assert np.array_equal(getattr(a, name), getattr(b, name))
     leaves = a.size > 0
     assert a.size[leaves].sum() == 300 and a.size.max() <= 4
@@ -126,8 +125,8 @@ def world(tmp_path_factory, cache_dir):
     units = {}
     for mode, dtype in (("float64", np.float64), ("float32", np.float32)):
         k = _kernel(bvh)
-        b = build_bundle([k], pathlib.Path(root) / mode, targets=("host",), cache_dir=cache_dir,
-                         host_profile="native", mode=mode)
+        b = hawk.build([k], pathlib.Path(root) / mode, targets=("host",), cache_dir=cache_dir,
+                         options={"host.profile": "native"}, precision=mode)
         units[dtype] = (b, k)
     return tris, o, d, bvh, units
 
@@ -136,7 +135,7 @@ def _host(world, dtype):
     tris, o, d, bvh, units = world
     bundle, _k = units[dtype]
     return O.run(bundle.directory, "nearest", len(o), sidecar_of(bundle, "nearest"),
-                 o=o.T.copy(), d=d.T.copy(), tmax=np.full(len(o), RANGE), **bvh.planes(dtype))
+                 o=o.T.copy(), d=d.T.copy(), tmax=np.full(len(o), RANGE), **bvh.arrays(dtype))
 
 
 def test_host_nearest_hit_equals_numpy_brute_force_in_f64(world):
@@ -163,7 +162,7 @@ def test_host_nearest_hit_equals_numpy_brute_force_in_f32(world):
 def test_device_traversal_equals_host_and_brute_force(world, cache_dir, tmp_path):
     tris, o, d, bvh, _ = world
     n = len(o)
-    arrays = dict(o=o.T.copy(), d=d.T.copy(), tmax=np.full(n, RANGE), y=np.zeros((5, n)), **bvh.planes())
+    arrays = dict(o=o.T.copy(), d=d.T.copy(), tmax=np.full(n, RANGE), y=np.zeros((5, n)), **bvh.arrays())
     _bundle, got = _device(_kernel(bvh), "nearest", arrays, n, cache_dir, tmp_path / "dev")
     hit, t, where = _brute(tris, o, d, RANGE)
     host = _host(world, np.float64)
@@ -173,26 +172,10 @@ def test_device_traversal_equals_host_and_brute_force(world, cache_dir, tmp_path
 
 
 @pytest.mark.gpu
-def test_the_f32_traversal_at_depth_32_has_no_spills(world, tmp_path):
-    """ptxas on the device unit at the real arch: the stack lives in a local frame by
-    design, and nothing is spilled."""
-    import subprocess
-
-    from hawk.artifact.layout import exports
-    from hawk.compile import device_compiler
-    from hawk.compile.drivers import parse_ptxas_info
-    from hawk.compile.toolchain import device_flags, resolve_arch
-    from hawk.emit import FLOAT32, render_source
-    from hawk.targets import TARGETS
-
-    _t, _o, _d, bvh, _ = world
+def test_the_f32_traversal_at_depth_32_has_no_spills(world, cache_dir, tmp_path):
+    """The stack lives in a local frame by design, and the device build of the f32 traversal at depth 32 spills nothing."""
+    bvh = world[3]
     k = _kernel(bvh, depth=32)
-    src = tmp_path / "nearest.cu"
-    src.write_text(render_source(k.name, k.sinks, k.walk, TARGETS["cuda"], mode=FLOAT32,
-                                 exports=exports("cuda")).text)
-    done = subprocess.run([device_compiler(), *device_flags(arch=resolve_arch(), target="cubin"),
-                           str(src), "-o", str(tmp_path / "nearest.cubin")],
-                          capture_output=True, text=True, check=False)
-    assert done.returncode == 0, done.stderr[-2000:]
-    figures = parse_ptxas_info(done.stderr)["nearest"]
-    assert figures["spill_store_B"] == figures["spill_load_B"] == 0, figures
+    bundle = hawk.build([k], tmp_path, targets=("cuda",), cache_dir=cache_dir, precision="float32")
+    stores = device_spill_stores(bundle, k.name, tmp_path)
+    assert stores and set(stores) == {0}, stores

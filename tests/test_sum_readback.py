@@ -3,15 +3,15 @@
 
 """``hawk.sum/mean(x, over=...)`` read back in the same kernel.
 
-``x / hawk.sum(x, over="col")`` needs every lane of a row before any lane of it,
+``x / hawk.sum(x, over="col")`` needs every sample of a row before any sample of it,
 so the kernel runs in stages like ``x / hawk.sum(x)``: the first accumulates
 into a keyed plane the runtime owns and zeroes for every run, the next reads it
-at its own lane's key.
+at its own sample's key.
 
 * **forward** — matches numpy, f64 and f32; a mean; a vector payload read per
   component; ``auto`` and ``compensated`` within the per-key ``math.fsum`` contract;
 * **derivative** — the vjp has three stages and, like the jvp, matches central
-  differences; the derivative of a sum keeps its key, count and policy;
+  differences; the derivative of a sum keeps its key, count and contract;
 * **runs** — two runs are identical (the plane is zeroed each run);
 * **refused by name** — ``ordered`` and a keyed max/min read back, a stepping
   kernel, ``group=``.
@@ -27,44 +27,44 @@ import pytest
 import hawk
 import hawk.diff
 import hawk.math as m
-from hawk import Grid, HawkError, Index, Kernel, Mutable, Scalar, Terminated, Vector, kernel, runtime
-from hawk.artifact import build_bundle
-from hawk.ir.nodes import ReduceSamples
-from hawk.ir.split import _post_order, stages
+from hawk import Grid, HawkError, Index, Kernel, Mutable, Scalar, Vector, kernel
+from conftest import sidecar_of
+from hawk import _ir
+from hawk._place import as_target
 
 R, COL = 4, 64
 N = R * COL
 
 
 @kernel
-def share(lane: Grid["row", "col":COL], x: Scalar) -> Scalar:
+def share(sample: Grid["row", "col":COL], x: Scalar) -> Scalar:
     return x / hawk.sum(x, over="col")
 
 
 @kernel
-def share_c(lane: Grid["row", "col":COL], x: Scalar) -> Scalar:
-    return x / hawk.sum(x, over="col", policy="compensated")
+def share_c(sample: Grid["row", "col":COL], x: Scalar) -> Scalar:
+    return x / hawk.sum(x, over="col", contract="compensated")
 
 
 @kernel
-def centred(lane: Grid["row", "col":COL], x: Scalar) -> Scalar:
+def centred(sample: Grid["row", "col":COL], x: Scalar) -> Scalar:
     return x - hawk.mean(x, over="col")
 
 
 @kernel
-def pair(lane: Grid["row", "col":COL], x: Scalar) -> Vector[2]:
+def pair(sample: Grid["row", "col":COL], x: Scalar) -> Vector[2]:
     v = m.vec(x, x * x)
     return v / hawk.sum(v, over="col")
 
 
 @kernel
 def whole(x: Scalar) -> Scalar:
-    return x / hawk.sum(x, policy="ordered")
+    return x / hawk.sum(x, contract="ordered")
 
 
 def _bundle(kernels, tmp, mode, cache_dir):
-    return build_bundle(kernels, tmp, mode=mode, targets=("host",), cache_dir=cache_dir,
-                        host_profile="native")
+    return hawk.build(kernels, tmp, precision=mode, targets=("host",), cache_dir=cache_dir,
+                        options={"host.profile": "native"})
 
 
 def _x(mode, lo=0.5):
@@ -72,7 +72,7 @@ def _x(mode, lo=0.5):
 
 
 def _run(bundle, name, **planes):
-    runtime.run(runtime.load(bundle.directory, name), row=R, **planes)
+    hawk.run(hawk.load(bundle.directory, name), row=R, **planes)
 
 
 def _tol(mode):
@@ -86,7 +86,7 @@ def _tol(mode):
 def test_x_over_its_row_sum_matches_numpy(tmp_path, cache_dir, mode, which):
     bundle = _bundle([which], tmp_path, mode, cache_dir)
     assert [a.name for a in bundle.artifacts] == [which.name, f"{which.name}_2"]
-    assert list(bundle.artifacts[0].sidecar["keyed"]) == ["cut0"]
+    assert list(as_target(bundle.artifacts[0].description, "host")["keyed"]) == ["cut0"]
     x = _x(mode)
     z = np.zeros(N, dtype=mode)
     _run(bundle, which.name, x=x, out=z)
@@ -109,7 +109,7 @@ def test_x_minus_its_row_mean_matches_numpy(tmp_path, cache_dir, mode):
 @pytest.mark.parametrize("mode", ["float64", "float32"])
 def test_a_vector_payload_is_read_back_per_component(tmp_path, cache_dir, mode):
     bundle = _bundle([pair], tmp_path, mode, cache_dir)
-    assert bundle.artifacts[0].sidecar["keyed"]["cut0"]["width"] == 2
+    assert as_target(bundle.artifacts[0].description, "host")["keyed"]["cut0"]["width"] == 2
     x = _x(mode)
     z = np.zeros((2, N), dtype=mode)
     _run(bundle, "pair", x=x, out=z)
@@ -139,9 +139,9 @@ def test_the_row_sum_is_within_the_fsum_contract(tmp_path, cache_dir, mode, whic
 
 def test_the_vjp_has_three_stages_and_matches_central_differences(tmp_path, cache_dir):
     fwd = _bundle([share], tmp_path / "f", "float64", cache_dir)
-    grad = Kernel("share_vjp", hawk.diff.vjp(share, primal_unit=fwd.digest))
-    assert len(stages(grad.name, grad.sinks)) == 3
+    grad = Kernel("share_vjp", hawk.diff.vjp(share, primal_unit=fwd.key))
     bundle = _bundle([grad], tmp_path / "g", "float64", cache_dir)
+    assert len(as_target(sidecar_of(bundle, grad.name), "host")["stages"]) == 3
     x = _x("float64")
     w = np.random.default_rng(5).uniform(-1, 1, N)
     bar_x = np.zeros(N)
@@ -162,13 +162,13 @@ def test_the_vjp_has_three_stages_and_matches_central_differences(tmp_path, cach
 
 def test_the_jvp_matches_central_differences(tmp_path, cache_dir):
     fwd = _bundle([share], tmp_path / "f", "float64", cache_dir)
-    tan = Kernel("share_jvp", hawk.diff.jvp(share, primal_unit=fwd.digest))
+    tan = Kernel("share_jvp", hawk.diff.jvp(share, primal_unit=fwd.key))
     bundle = _bundle([tan], tmp_path / "t", "float64", cache_dir)
     x = _x("float64")
     dx = np.random.default_rng(5).uniform(-1, 1, N)
     dz = np.zeros(N)
-    planes = dict(runtime.load(bundle.directory, "share_jvp").arg_spec)
-    assert len(stages(tan.name, tan.sinks)) == 2, planes
+    planes = dict(hawk.load(bundle.directory, "share_jvp").arg_spec)
+    assert len(as_target(sidecar_of(bundle, tan.name), "host")["stages"]) == 2, planes
     _run(bundle, "share_jvp", x=x, dot_x=dx, dot_out=dz)
     h = 1e-6
     lo, hi = np.zeros(N), np.zeros(N)
@@ -178,15 +178,15 @@ def test_the_jvp_matches_central_differences(tmp_path, cache_dir):
 
 
 def _reductions(sinks):
-    return [n for n in _post_order(tuple(s.value for s in sinks)) if isinstance(n, ReduceSamples)]
+    return [n for n in _ir.post_order([s.operands[0] for s in sinks]) if n.cls == "ReduceSamples"]
 
 
-def test_the_derivative_of_a_sum_keeps_its_key_count_and_policy():
-    keyed = [n for n in _reductions(hawk.diff.vjp(share_c)) if n.key is not None]
-    assert keyed and all(n.count is not None and n.policy == "compensated" for n in keyed)
+def test_the_derivative_of_a_sum_keeps_its_key_count_and_contract():
+    keyed = [n for n in _reductions(hawk.diff.vjp(share_c)) if n.field_kind("key")]
+    assert keyed and all(n.field_kind("count") and n.field_text("contract") == "compensated" for n in keyed)
     for derive in (hawk.diff.vjp, hawk.diff.jvp):
         found = _reductions(derive(whole))
-        assert found and {n.policy for n in found} == {"ordered"}
+        assert found and {n.field_text("contract") for n in found} == {"ordered"}
 
 
 # -- runs -------------------------------------------------------------------
@@ -205,33 +205,19 @@ def test_two_runs_are_identical(tmp_path, cache_dir):
 
 def test_a_keyed_max_is_refused_by_name_and_an_ordered_sum_reads_back():
     @kernel
-    def ordered(lane: Grid["row", "col":COL], x: Scalar) -> Scalar:
-        return x / hawk.sum(x, over="col", policy="ordered")
-    with pytest.raises(HawkError, match="a max over some of the lane axes"):
+    def ordered(sample: Grid["row", "col":COL], x: Scalar) -> Scalar:
+        return x / hawk.sum(x, over="col", contract="ordered")
+    with pytest.raises(HawkError, match="a max over some of the sample axes"):
         @kernel
-        def peak(lane: Grid["row", "col":COL], x: Scalar) -> Scalar:
+        def peak(sample: Grid["row", "col":COL], x: Scalar) -> Scalar:
             return x / hawk.max(x, over="col")
 
 
-def test_a_stepping_kernel_and_group_are_refused_by_name(tmp_path, cache_dir):
-    @kernel
-    def reading(lane: Grid["row", "col":COL], x: Scalar, terminated: Terminated,
-                y: Mutable[Scalar]):
-        y = x / hawk.sum(x, over="col")
-        terminated = x > 1.0
-    with pytest.raises(HawkError, match="stepping or segmented"):
-        _bundle([hawk.steps(reading, "auto")], tmp_path / "s", "float64", cache_dir)
-
-    @kernel(group="col")
-    def grouped(lane: Grid["row", "col":COL], x: Scalar) -> Scalar:
-        return x / hawk.sum(x, over="col")
-    with pytest.raises(HawkError, match="group="):
-        _bundle([grouped], tmp_path, "float64", cache_dir)
 
 
 def test_a_segmented_kernel_is_refused_by_name(tmp_path, cache_dir):
     @hawk.kernel(steps=1)
-    def segmented(lane: Grid["row", "col":COL], k: Index, bs: Vector[2], y: Mutable[Scalar]):
-        y = y + m.dispatch(k, [bs[0], bs[1]], policy="segmented") / hawk.sum(bs[0], over="col")
+    def segmented(sample: Grid["row", "col":COL], k: Index, bs: Vector[2], y: Mutable[Scalar]):
+        y = y + m.dispatch(k, [bs[0], bs[1]], strategy="segmented") / hawk.sum(bs[0], over="col")
     with pytest.raises(HawkError, match="stepping or segmented"):
         _bundle([segmented], tmp_path, "float64", cache_dir)

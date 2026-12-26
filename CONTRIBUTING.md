@@ -15,26 +15,31 @@ Simplicity enables discovery.
 Read [How we build](https://amasat01.github.io/raptor/content/principles.html) first: the twelve rules every pull request in the
 family is read against, plus the style, release and license terms.
 
-**This repo:** turns your Python into fast kernels. It traces a function, emits C++ built on aether, compiles it, and differentiates it.
-Running a device artifact is eagle's job.
+**This repo:** turns your Python into fast kernels. It traces a function, emits C++, and differentiates it; the compiled backend libraries compile and run it. hawk is the only Python package.
 
 ## Build and run the gate
 
-hawk has a compiled half (`hawk._core`) and builds against two sibling checkouts. Clone `aether`, `eagle` and `hawk` side by side, then:
+hawk is pure Python. Clone `aether`, `eagle` and `hawk` side by side where a test reads a sibling checkout. The compiled backend libraries come as four wheels (`raptor-backend`, `raptor-backend-cpu`, `raptor-backend-cuda`, `raptor-backend-embedded-c`), built by the backends repository's `ci/wheels.py build`; install them first, then:
 
 ```bash
-pip install ../aether/dsc               # aether's sealed header payload, first
-pip install -e .[test]                  # builds hawk._core; $HAWK_AETHER_INCLUDE / $HAWK_EAGLE_INCLUDE override the sibling paths
+pip install <wheels>/*.whl              # the backend wheels, first
+pip install -e .[test]                  # a pure-Python install; $HAWK_AETHER_INCLUDE / $HAWK_EAGLE_INCLUDE name the sibling checkouts some tests read
 python -m pytest tests -q -m "not gpu"  # the gate (.github/workflows/ci.yml)
+python -m pytest tests -q -m "not gpu" --host-only  # the same on a machine with no device toolchain: see below
 ```
 
-Most tests also need `eagle` installed as a Python package to run traced kernels. Without it, host artifacts still run through
-`hawk.load` and `hawk.run`. The free-threading rows run with `python -m pytest tests -m ft -W error::RuntimeWarning`.
+The three rows that load a deliberately wrong library need `AERIE_FIXTURES`, the library repository's `binding/build` folder; without it they are skipped, and `make gate-test` refuses to start.
+
+Traced kernels run through the compiled backend libraries (`hawk.load`, `hawk.run`). The free-threading rows run with `python -m pytest tests -m ft -W error::RuntimeWarning`.
+
+`--host-only` (an option of `tests/conftest.py`) builds only the host targets of every fixture and test that also builds for a device, so a machine without a device toolchain runs their host rows instead of reporting the whole row `toolchain-absent`. A row that needs a device array or a device build is skipped with the reason `--host-only: this row needs a device`. Without the option, every build is what the test asks.
 
 The embedded-C rows (`tests/test_embedded_*.py`) compile the emitted C and run cppcheck's MISRA addon over it, so they need a C
 compiler and cppcheck (`brew install cppcheck`, or `apt-get install cppcheck`). Without them the rows fail rather than skip: a
 skipped check certifies nothing. `$HAWK_CC` names the C compiler and `$HAWK_CPPCHECK` the cppcheck binary when they are not on
 `PATH`.
+
+The framework bridges (`hawk.frameworks.jax`, `.warp`, `.torch`) have their own legs, run under an interpreter that holds the frameworks: `make gate-bridges BRIDGE_PYTHON=<python>` for the rows without a card and `make gate-bridges-gpu` for those with one, beside the variables of the other legs. `BRIDGES` (default `jax warp torch`) names the frameworks asked and `BRIDGE_PATH` extra module directories. A framework that does not import stops the leg, and its last line says which bridges ran.
 
 Docs (`cd docs`): `pip install -r requirements.txt` (it pulls the shared `raptor-docs` package; offline, `pip install ./site` from a
 checkout of the landing site). `make strict` (zero warnings), `make linkcheck`, and for notebooks `make nbexec` then `make nbcheck`.

@@ -4,9 +4,9 @@
 """The authoring surface: Python -> IR by operator-overload tracing.
 
 ``@kernel`` traces a decorated function whose PARAMETERS are its declared
-vocabulary and whose body is rewritten by the ``ast`` pass into ``select``
-nodes; ``@raw_device`` is the bounded escape hatch for opaque text.
-Importing this package imports :mod:`hawk.ir`, so :mod:`hawk` itself binds
+vocabulary and whose body is rewritten by the ``ast`` pass into ``where``
+nodes.
+Importing this package loads the binding (:mod:`hawk._ir`), so :mod:`hawk` itself binds
 these names LAZILY and a light consumer keeps paying only for
 :mod:`hawk.types`.
 
@@ -16,7 +16,7 @@ statement, keeping the values its carried names held at the break, as in
 Python. ``if cond: S; break`` also works: ``S`` is plain assignments (names,
 scalars, vectors, augmented assignment), run on the exiting trip after
 ``cond`` was read. ``while`` is refused — write
-``for _ in range(CAP): if lnot(cond): break`` instead. ``continue``, a
+``for _ in range(CAP): if logical_not(cond): break`` instead. ``continue``, a
 nested ``break``, and a second ``break`` in one loop are refused too.
 
 The ``break`` is a real per-sample exit:
@@ -51,7 +51,7 @@ launch — see :mod:`hawk.trace.steps` for the loop, bit-identity and
 # path is the top level, never `hawk.trace.<name>` (hence absent from
 # `__all__`). The self-alias is the standard "yes, this is unused by this
 # file, on purpose" static-analysis idiom.
-from ..ir import Quantity as Quantity
+from .. import _ir
 from .decl import Grid as Grid
 from .decl import Index as Index
 from .decl import Int32 as Int32
@@ -65,25 +65,30 @@ from .decl import Scalar as Scalar
 from .decl import Sorted as Sorted
 from .decl import Staged as Staged
 from .decl import Table as Table
+from .decl import Fields as Fields
+from .decl import Rows as Rows
+from .decl import Tensor as Tensor
 from .decl import Terminated as Terminated
 from .decl import Vector as Vector
 from .decl import Wide as Wide
 from .decl import WideOut as WideOut
+from .group import group as group
 from .kernel import Kernel as Kernel
-from .kernel import kernel as kernel
+from .sample_axes import current_context as current_context
 from .kernel import resolve_dispatch as resolve_dispatch
 from .kernel import trace_value as trace_value
-from .raw import RawBlock as RawBlock
 from .reduce import max as max
 from .reduce import mean as mean
 from .reduce import min as min
+from .reduce import append as append
 from .reduce import scatter as scatter
 from .reduce import sum as sum
-from .raw import raw_device as raw_device
 from .value import Value as Value
 from .value import random_normal as random_normal
 from .value import random_uniform as random_uniform
 from .value import vec as vec
+
+Quantity = _ir.Quantity
 
 # Nothing here is public: the authoring names live at the top level
 # (`hawk.<name>`) and the math functions at `hawk.math`.

@@ -24,54 +24,57 @@ per function, and the call is inlined. `vjp` and `jvp` go through its body, so i
 (hawk, installed packages, the standard library) are never rewritten. Reach for this before anything below, and
 factor repeated blocks of a kernel this way.
 
-## 1. A custom primitive
+## 1. A function with your own rules
 
 If the function is a **composition of ops hawk already has** — `log`,
 `exp`, `norm`, `dot`, the arithmetic operators — and you know its
-derivative in closed form, `@hawk.primitive` ([`hawk.ext.primitive`](03_your_own_derivative))
+derivative in closed form, `@hawk.function(jvp=, vjp=)` ([`hawk.function`](03_your_own_derivative))
 is the seam — the extension point where your own code plugs into hawk's:
-register the forward, supply `vjp=`/`jvp=`, done. Bare `@hawk.primitive` names it after the function; with no
-rules it differentiates through its own body, like a plain function; running a notebook cell twice registers the
-same function again without an error. The forward is inlined
-(no function call, no separate compiled translation unit), and the
-supplied rule replaces
-the table's for that subgraph. This covers almost everything a kernel
+declare the forward, supply `jvp=`/`vjp=`, done. `name=` names it when that is not the name of the `def`; a
+direction you give no rule for is derived from the body, so one rule is enough; a parameter without a type takes
+the type of its argument at each call. The function is written once and called, and the supplied rule replaces the
+derived one. This covers almost everything a kernel
 author reaches for: a smoothed activation, a regularised norm, a custom
 loss term.
 
-## 2. `hawk.raw_device` (concept only — not a runnable cell here)
+## 2. `hawk.native` (a function written as text)
 
-`hawk.raw_device(text, access=..., reads=..., writes=..., returns=...)`
-splices literal C++ text into the generated kernel body, with the access
-class (`sample_local`, `cross_sample_write`, …) declared explicitly — never
-inferred, because spliced text is opaque to the walk (the pass that
-inspects a kernel's IR to infer things like this automatically). It
-exists for
-arithmetic hawk's vocabulary cannot express at all: a hand-tuned numerical
-trick, a call into a library hawk has no binding for.
+`hawk.native(name, reads=..., returns=..., text=...)` declares a function whose body is your own text for each
+target. `reads` names the parameters and their types, `returns` is the type of the one result, and `text` maps a
+target name to the body of the function. It exists for arithmetic hawk's vocabulary cannot express at all: a
+hand-tuned numerical trick, a call into a library hawk has no binding for.
 
-Two honest limits, today:
+```python
+fma_sq = hawk.native(
+    "fma_sq",
+    reads={"x": hawk.Scalar, "y": hawk.Scalar},
+    returns=hawk.Scalar,
+    text={"host": "return std::fma(x, x, y);"},
+)
 
-- **It is not differentiable.** `hawk.diff.vjp`/`jvp` refuse a kernel that
-  calls a `raw_device` block, by name — there is no rule for opaque text,
-  and there will not be one (the point of the seam is that the text is
-  outside hawk's own IR).
-- **Little of it is tested end to end.** Its own test suite
-  (`tests/test_trace_raw_device.py`) stops at the trace and IR
-  level: it checks that an unannotated block is refused and that a
-  declared access class folds into the walk's inferred class. The only
-  place a compiled kernel that calls one runs is the multi-process (MPI)
-  rank test bed. This page shows no runnable example because none is
-  tested in the regular suite.
+@hawk.kernel
+def combine(a: Scalar, b: Scalar, y: Mutable[Scalar]):
+    y = fma_sq(a, b)
+```
 
-Reach for `raw_device` only when a primitive genuinely cannot express what
-you need, and expect to lose autodiff on that kernel.
+The text sees its parameters and nothing else: a name of an array or of anything in the kernel is a compile error
+that names the function. A target the function has no text for is refused by the function's and the target's names. It is
+written once per unit and called, like [a function](../composition). Two points, today:
+
+- **Its derivative is yours.** The text is opaque, so pass `jvp=` and `vjp=` rules
+  ([how they read](../composition)); differentiating a kernel that calls one without the rule for that direction is
+  refused by name.
+- **The device text does not write functions yet.** A kernel that calls one is refused by name when it is built for
+  the device.
+
+Reach for `hawk.native` only when a function with rules genuinely cannot express what you need, and expect to write its
+derivative rules yourself.
 
 ## 3. Contribute a native op (the two-repo path)
 
 If the function is not a composition of existing ops at all — it needs a
 new `aether::math` call, with its own host and device implementation — a
-primitive cannot help: there is nothing to compose it from. This is a
+function with rules cannot help: there is nothing to compose it from. This is a
 **contributor** change, not an authoring one: a new name across `aether`
 and `hawk`, six files, two repositories. See
 [Add a native function end to end](../contributing/add_a_native_function) for the exact
@@ -90,10 +93,9 @@ steps.
         /            \                              (3. above --
      yes              no                             two repos, six files)
       |                |
-  hawk.ext.primitive   hawk.raw_device
-  (1. above --         (2. above -- concept only,
-   the common case)     not differentiable, no
-                         runnable cell here)
+  hawk.function        hawk.native
+  (1. above --         (2. above --
+   the common case)     not differentiable)
 ```
 
 ## Next

@@ -13,6 +13,7 @@ examples/06_every_form_of_a_kernel
 examples/03_kernelkind_reuse
 vocabulary/when_hawk_cant_spell_it
 examples/01_ensemble_drag_throughput
+examples/05_embedded_c_target
 ```
 
 ## Derivatives
@@ -29,7 +30,7 @@ examples/two_body_hybrid
 
 ## Linear algebra
 
-Solve, factor and decompose a small matrix in every lane.
+Solve, factor and decompose a small matrix in every sample.
 
 ```{toctree}
 :maxdepth: 1
@@ -37,9 +38,9 @@ Solve, factor and decompose a small matrix in every lane.
 howto_linear_algebra
 ```
 
-## Sparse lanes
+## Sparse samples
 
-Run a list of lanes you built, and loops whose length is known at run time.
+Run a list of samples you built, and loops whose length is known at run time.
 
 ```{toctree}
 :maxdepth: 1
@@ -67,9 +68,24 @@ Test a ray against a sphere, a box or a triangle, and find the nearest hit in a 
 howto_rays_and_meshes
 ```
 
+## Your own Python step
+
+Run a Python function inside a graph, give it a gradient, and run a stepping loop to the end.
+
+```{toctree}
+:maxdepth: 1
+
+howto_host_step
+howto_graph_composer
+howto_whole_plane
+howto_run_loop
+howto_hand_made_map
+howto_busy
+```
+
 ## Wide values
 
-Vectors with hundreds of components, and wide input and output planes.
+Vectors with hundreds of components, and wide input and output arrays.
 
 ```{toctree}
 :maxdepth: 1
@@ -78,12 +94,3 @@ howto_wide_values
 best_practices
 ```
 
-## Embedded C
-
-Emit a kernel as standalone C for a target without a runtime.
-
-```{toctree}
-:maxdepth: 1
-
-examples/05_embedded_c_target
-```

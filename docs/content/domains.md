@@ -75,4 +75,4 @@ Rays against a mesh: eclipse shadows and satellite-to-satellite line of sight.
 vocabulary/24_line_of_sight
 ```
 
-eagle has short pages on how it launches and graphs the same kinds of case; they link back here for the domain.
+The runner and graph pages show how hawk launches and graphs the same kinds of case; they link back here for the domain.

@@ -35,7 +35,7 @@ import hawk
 import hawk.math as M
 from hawk import Mutable, Param, Scalar, Terminated, kernel
 from hawk.diff import jvp, tape
-from hawk.ir import HawkError
+from hawk.errors import HawkError
 
 
 @kernel(steps=1)
@@ -81,17 +81,11 @@ def test_spacing_is_np_spacing_compiled_on_the_host(built):
 
 @pytest.mark.gpu
 def test_spacing_is_np_spacing_compiled_on_the_device(built):
-    import json
-
-    import _deploy as L
     import cupy as cp
-    import eagle.exec as eexec
-    from eagle import plan as eplan
 
-    sidecar = json.loads((built / "spaced.json").read_text())
     x, y = cp.asarray(_VALUES), cp.zeros(len(_VALUES))
-    eplan.plan(L.device_plugin(built, "spaced", sidecar),
-               structure=eexec.DeviceKernel).bind(x=x, y=y).launch()
+    hawk.plan(hawk.load(built, "spaced"), hawk.DeviceKernel).bind(x=x, y=y).launch()
+    hawk.synchronize()
     np.testing.assert_array_equal(cp.asnumpy(y), np.spacing(_VALUES))
 
 
@@ -103,7 +97,7 @@ def test_spacing_carries_a_zero_derivative():
 def _stops(twin, x_next, a):
     """The twin's stop test at a state whose post-step ``x`` is ``x_next``
     and post-step time 1.5 (``t_0 = 1``, ``k = 0``, ``dt = 0.5``, ``v = 0``)."""
-    finish = next(s for s in twin.sinks if type(s).__name__ == "Finish")
+    finish = next(s for s in twin.sinks if s.cls == "Finish")
     env = {"x": x_next, "v": 0.0, "t": 1.0, "dt": 0.5, "t_0": 1.0,
            "applied_steps": 0, "a": a, "terminated": False}
     return bool(evaluate((finish,), env)["terminated"])
@@ -133,7 +127,7 @@ def _grid():
 def _run(root, name, h, T):
     n = len(h)
     p = dict(t=np.zeros(n), terminated=np.zeros(n, dtype=bool),
-             applied_steps=np.zeros(n, dtype=np.int64), tape=np.zeros((4, n)),
+             applied_steps=np.zeros(n, dtype=np.int32), tape=np.zeros((4, n)),
              tape_on=0, dt=h, t_0=np.zeros(n), T=T)
     k = hawk.load(root, name)
     for _ in range(205):
@@ -147,7 +141,7 @@ def test_a_horizon_on_the_grid_stops_at_its_step(built):
     h, m = _grid()
     assert len(h) == 1194
     T = m * h
-    refine = _run(built, "horizon_tape", h, T)
+    refine = _run(built, "horizon_tape_refine", h, T)
     np.testing.assert_array_equal(refine, m)
     # the same twin build under events="step": the kernel's own strict test
     step_root = built.parent / "closed_stop_step"

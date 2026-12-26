@@ -14,23 +14,24 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+from conftest import _xp
 
 import hawk
 import hawk.math as m
 
-LANES, STEPS = 12, 4
+SAMPLES, STEPS = 12, 4
 RNG = np.random.default_rng(17)
 
 
 def _hoisted_arm():
     @hawk.kernel
-    def chain(lane: hawk.Index, taus: hawk.Table[hawk.Scalar], kind: hawk.Table[hawk.Scalar],
+    def chain(sample: hawk.Index, taus: hawk.Table[hawk.Scalar], kind: hawk.Table[hawk.Scalar],
               a: hawk.Table[hawk.Scalar], out: hawk.Mutable[hawk.Vector[3]]):
-        st = m.vec(a.at(lane), 0.0, 0.0)
+        st = m.vec(a.at(sample), 0.0, 0.0)
         for j in range(2):
-            tau = taus.at(lane * 2 + j)
+            tau = taus.at(sample * 2 + j)
             for i in range(STEPS):
-                which = m.int32(kind.at(lane * STEPS + i) + 0.5)
+                which = m.int32(kind.at(sample * STEPS + i) + 0.5)
                 if which == 0:
                     st = m.vec(st[0] + m.exp(tau * st[0]), st[1], st[2])
                 elif which == 1:
@@ -42,36 +43,35 @@ def _hoisted_arm():
 
 
 def _planes():
-    return {"lane": np.arange(LANES, dtype=np.int32), "taus": RNG.random(LANES * 2) * 0.1,
-            "kind": RNG.integers(0, 3, LANES * STEPS).astype(float), "a": RNG.random(LANES) + 1.0}
+    return {"sample": np.arange(SAMPLES, dtype=np.int32), "taus": RNG.random(SAMPLES * 2) * 0.1,
+            "kind": RNG.integers(0, 3, SAMPLES * STEPS).astype(float), "a": RNG.random(SAMPLES) + 1.0}
 
 
 def _hoisted_want(p):
-    out = np.zeros((3, LANES))
-    for lane in range(LANES):
-        s = [p["a"][lane], 0.0, 0.0]
+    out = np.zeros((3, SAMPLES))
+    for sample in range(SAMPLES):
+        s = [p["a"][sample], 0.0, 0.0]
         for j in range(2):
-            tau = p["taus"][lane * 2 + j]
+            tau = p["taus"][sample * 2 + j]
             for i in range(STEPS):
-                w = int(p["kind"][lane * STEPS + i])
+                w = int(p["kind"][sample * STEPS + i])
                 s = ([s[0] + np.exp(tau * s[0]), s[1], s[2]] if w == 0 else
                      [s[0] * 0.5, s[1] + np.sin(s[0]), s[2]] if w == 1 else [s[0], s[1], s[2] + np.cos(s[0])])
-        out[:, lane] = s
+        out[:, sample] = s
     return out
 
 
 def _run(kernel, planes, out_shape, cache_dir, target):
-    import eagle.plan
+    """``kernel`` deployed for ``target`` and run over ``planes`` in that target's memory; its ``out`` plane, read after the run."""
+    xp = _xp(target)
     sink = np.zeros(out_shape)
     args = {**{k: v for k, v in planes.items() if k in {n for _, n in kernel.arg_spec}}, "out": sink}
-    if target == "cuda":
-        import cupy as cp
-
-        dev = {k: cp.asarray(v) for k, v in args.items()}
-        eagle.plan.auto([kernel], targets=("cuda",), cache_dir=cache_dir, scalar_type="float64")[0].run(**dev)
-        return dev["out"].get()
-    eagle.plan.auto([kernel], targets=("host",), cache_dir=cache_dir, scalar_type="float64")[0].run(**args)
-    return sink
+    args = {k: xp.asarray(v) for k, v in args.items()}
+    # a device row builds the host part too: the unit's record lives in the library that the host part makes
+    targets = ("host",) if target == "host" else (target, "host")
+    hawk.deploy(kernel, targets=targets, cache_dir=cache_dir)(**args)
+    hawk.synchronize()                  # a run over device memory is queued: the plane is read after the wait
+    return np.array(args["out"].get() if hasattr(args["out"], "get") else args["out"])
 
 
 TARGETS = [pytest.param("host", id="host"), pytest.param("cuda", marks=pytest.mark.gpu, id="cuda")]
@@ -79,9 +79,8 @@ TARGETS = [pytest.param("host", id="host"), pytest.param("cuda", marks=pytest.ma
 
 @pytest.mark.parametrize("target", TARGETS)
 def test_a_hoisted_value_read_in_one_arm_of_a_loop_switch_builds_and_agrees(cache_dir, target):
-    pytest.importorskip("eagle")
     p = _planes()
-    got = _run(_hoisted_arm(), p, (3, LANES), cache_dir, target)
+    got = _run(_hoisted_arm(), p, (3, SAMPLES), cache_dir, target)
     np.testing.assert_allclose(got, _hoisted_want(p), rtol=1e-12)
 
 
@@ -120,7 +119,6 @@ def _helper_condition():
 
 @pytest.mark.parametrize("target", TARGETS)
 def test_a_branch_condition_calling_a_plain_helper_that_branches_builds_and_agrees(cache_dir, target):
-    pytest.importorskip("eagle")
     x = np.linspace(-2.0, 2.5, 41)
     got = _run(_helper_condition(), {"x": x}, (41,), cache_dir, target)
     want = np.where(x > 1.0, np.exp(x), np.where(x > 0.0, np.sin(x), np.cos(x)))
@@ -144,23 +142,10 @@ def _two_names():
     return two
 
 
-def test_a_scalar_chain_evaluates_each_arms_transcendental_only_under_its_arm():
-    """Both names read each arm's transcendental, which a ``?:`` would name ahead of the chain and
-    evaluate on every path: every call sits in a case of a switch."""
-    from hawk.emit import render_body
-    from hawk.ir import canonical
-
-    kernel = _two_names()
-    text = render_body(kernel.sinks, canonical(kernel.sinks)).text
-    assert text.count("switch (") == 2
-    outside = text.split("switch (")[0]
-    assert not any(f"math::{fn}(" in outside for fn in ("exp", "sin", "cos"))
-    assert all(text.count(f"math::{fn}(") == 2 for fn in ("exp", "sin", "cos"))    # once per name, in its case
 
 
 @pytest.mark.parametrize("target", TARGETS)
 def test_a_scalar_chain_over_two_names_keeps_its_values(cache_dir, target):
-    pytest.importorskip("eagle")
     x = np.linspace(-2.0, 2.5, 41)
     got = _run(_two_names(), {"x": x}, (2, 41), cache_dir, target)
     a = np.where(x > 1.0, np.exp(x), np.where(x > 0.0, np.sin(x), np.cos(x)))

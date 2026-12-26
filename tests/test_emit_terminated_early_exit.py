@@ -27,8 +27,8 @@ Three observations:
   the batch's stop steps sorted (whole warps finish together), the 22 %-active
   batch's time over the all-active batch's fell from 0.56 to 0.30. With the
   card's own random interleaving the GPU ratio moves only from 0.90 to 0.86:
-  88 % of 32-lane warps still hold at least one live sample on an average
-  step, and a warp runs the body if any lane does.
+  88 % of 32-sample warps still hold at least one live sample on an average
+  step, and a warp runs the body if any sample does.
 
 RED: run against the commit-only guard, the four wrap rows and the reverse-loop
 row fail (the first body line is a load, not the guard; the loop re-tests the
@@ -39,43 +39,37 @@ outputs are the same before and after, which is the point.
 
 from __future__ import annotations
 
-import _deploy as L
 import _deployable as D
-import _kernels as K
 import numpy as np
 import pytest
-from conftest import sidecar_of
 
 import hawk
 from hawk import Index, Kernel, Mutable, Scalar, Table, Terminated, kernel
-from hawk.artifact import build_bundle
 from hawk.diff import jvp, vjp
-from hawk.emit import render_body
-from hawk.ext import Guard, Kind
-from hawk.ir import canonical
+from hawk import _ir
 
 N = 16
 GUARD = "if (!trm_terminated[i].eval()) {"
 
 
 @kernel
-def _busy(x: Scalar, lane: Index, terminated: Terminated, y: Mutable[Scalar],
+def _busy(x: Scalar, sample: Index, terminated: Terminated, y: Mutable[Scalar],
           acc: Mutable[Scalar]):
     s = x * x + 0.25
     for _ in range(5):
         s = s * 0.5 + x
-    hawk.scatter(acc)[lane] += s
+    hawk.scatter(acc)[sample] += s
     y = y + s * x
 
 
 @kernel
-def _busy_d(x: Scalar, lane: Index, terminated: Terminated, y: Mutable[Scalar],
+def _busy_d(x: Scalar, sample: Index, terminated: Terminated, y: Mutable[Scalar],
             acc: Mutable[Scalar]):
     """:func:`_busy` without a launch-start read a derivative refuses."""
     s = x * x + 0.25
     for _ in range(5):
         s = s * 0.5 + x
-    hawk.scatter(acc)[lane] += s
+    hawk.scatter(acc)[sample] += s
     y = s * x
 
 
@@ -102,73 +96,13 @@ def _derived(primal, transform, wrt, name):
     return Kernel(name, transform(primal, wrt=wrt))
 
 
-def _subjects():
-    return {
-        "busy": (_busy.sinks, _busy.walk),
-        "busy_d_vjp": _sinks_walk(vjp(_busy_d, wrt=("x",))),
-        "busy_d_jvp": _sinks_walk(jvp(_busy_d, wrt=("x",))),
-        "loop_gather_vjp": _sinks_walk(vjp(_loop_gather, wrt=("theta",))),
-    }
-
-
 def _sinks_walk(sinks):
-    return sinks, canonical(sinks)
-
-
-def _unindent(lines):
-    assert all(line.startswith("    ") for line in lines if line.strip()), lines
-    return [line[4:] for line in lines]
+    return sinks, _ir.canonical(sinks)
 
 
 # --------------------------------------------------------------------------- #
 # -- structure.
 # --------------------------------------------------------------------------- #
-@pytest.mark.parametrize("name", sorted(_subjects()))
-def test_the_guard_wraps_the_whole_body_before_the_first_load(name):
-    sinks, walk = _subjects()[name]
-    guarded = render_body(sinks, walk).text.splitlines()
-    free = render_body(sinks, walk, kind=D.MASK_FREE).text.splitlines()
-    assert guarded[0].strip() == GUARD, (
-        f"{name}: the mask test must be the body's FIRST line, ahead of every "
-        "load:\n" + "\n".join(guarded))
-    assert guarded[-1].strip() == "}"
-    assert _unindent(guarded[1:-1]) == free, (
-        f"{name}: inside the guard the body must be exactly the mask-free body")
-    assert sum(GUARD in line for line in guarded) == 1, (
-        f"{name}: the mask is tested once per sample, never again inside")
-
-
-def test_a_reverse_loop_scatter_is_not_re_guarded_per_iteration():
-    """The shape that used to re-test the mask on EVERY iteration: a reverse
-    loop's own scatter commit (``hawk.diff.transform._masked_sink``'s Loop)."""
-    sinks, walk = _subjects()["loop_gather_vjp"]
-    text = render_body(sinks, walk).text
-    assert "for (" in text, "the fixture must lower a loop or the row tests nothing"
-    assert text.count("trm_terminated[i].eval()") >= 1
-    loop_at = text.index("for (")
-    assert GUARD not in text[loop_at:], text
-
-
-def test_a_two_mask_guard_wraps_the_whole_body():
-    two = Kind("two_mask", guard=Guard(masks=("terminated", "rejected")))
-    walk = D.diagnostic_two.walk
-    lines = render_body(D.diagnostic_two.sinks, walk, kind=two).text.splitlines()
-    free = render_body(D.diagnostic_two.sinks, walk, kind=D.MASK_FREE).text
-    assert lines[0].strip() == (
-        "if (!(trm_terminated[i].eval() || trm_rejected[i].eval())) {")
-    assert _unindent(lines[1:-1]) == free.splitlines()
-
-
-def test_a_guard_free_kernel_renders_exactly_as_the_mask_free_kind():
-    """No bound mask, no scope: not one character of the body moves."""
-    checked = 0
-    for name, k in K.CORPUS.items():
-        if any(role == "terminated" for role, _ in k.walk.arg_spec):
-            continue
-        assert render_body(k.sinks, k.walk).text == render_body(
-            k.sinks, k.walk, kind=D.MASK_FREE).text, name
-        checked += 1
-    assert checked, "the corpus must hold guard-free kernels or the row is empty"
 
 
 # --------------------------------------------------------------------------- #
@@ -180,7 +114,7 @@ def bundles(tmp_path_factory, cache_dir):
              "derived": [_smooth, _derived(_smooth, vjp, ("x",), "smooth_vjp"),
                          _derived(_smooth, jvp, ("x",), "smooth_jvp")]}
     root = tmp_path_factory.mktemp("h36")
-    return {(unit, tag): build_bundle(kernels, root / f"{unit}_{tag}",
+    return {(unit, tag): hawk.build(kernels, root / f"{unit}_{tag}",
                                       targets=("cuda", "host"),
                                       cache_dir=cache_dir, **kw)
             for unit, kernels in units.items()
@@ -190,32 +124,23 @@ def bundles(tmp_path_factory, cache_dir):
 def _inputs():
     rng = np.random.default_rng(36)
     x = rng.uniform(-1.0, 1.0, N)
-    lane = (np.arange(N) % 4).astype(np.int32)
+    sample = (np.arange(N) % 4).astype(np.int32)
     terminated = np.zeros(N, dtype=bool)
     terminated[[1, 2, 5, 8, 9, 10, 15]] = True
-    return x, lane, terminated
+    return x, sample, terminated
 
 
 def _host(bundle, name, **kw):
-    import eagle.exec as eexec
-    from eagle import plan as eplan
-
-    assert eexec.HostTeam.tile_count(eexec.Partition.whole(N), 0) == 1, (
-        "one tile: the scattered accumulate shares lanes across samples")
-    plugin = L.host_plugin(bundle.directory, name, sidecar_of(bundle, name))
-    return eplan.plan(plugin, structure=eexec.HostTeam).run(**kw)
+    return hawk.plan(hawk.load(bundle.directory, name))(**kw)
 
 
 def _device(bundle, name, **kw):
-    import eagle.exec as eexec
-    from eagle import plan as eplan
-
-    plugin = L.device_plugin(bundle.directory, name, sidecar_of(bundle, name))
-    return eplan.plan(plugin, structure=eexec.DeviceKernel).run(**kw)
+    placed = {k: hawk.asarray(v, device="cuda:0") for k, v in kw.items()}
+    return hawk.plan(hawk.load(bundle.directory, name), hawk.DeviceKernel)(**placed)
 
 
 def _np(a):
-    return np.asarray(a.get() if hasattr(a, "get") else a)
+    return hawk.to_numpy(a)
 
 
 def _outputs(got):
@@ -228,21 +153,21 @@ def _outputs(got):
 
 
 def _check(run, bundles):
-    x, lane, terminated = _inputs()
+    x, sample, terminated = _inputs()
     live = ~terminated
     prior = np.linspace(3.0, 4.0, N)
 
-    y_g, acc_g = _outputs(run(bundles["primal", "guarded"], "_busy", x=x, lane=lane,
+    y_g, acc_g = _outputs(run(bundles["primal", "guarded"], "_busy", x=x, sample=sample,
                               terminated=terminated, y=prior.copy()))
-    y_f, acc_f = _outputs(run(bundles["primal", "free"], "_busy", x=x, lane=lane,
+    y_f, acc_f = _outputs(run(bundles["primal", "free"], "_busy", x=x, sample=sample,
                               terminated=terminated, y=prior.copy()))
     np.testing.assert_array_equal(y_g[live], y_f[live])
     np.testing.assert_array_equal(y_g[terminated], prior[terminated])
-    # what the mask-free kind adds per lane, re-derived from its live samples
+    # what the mask-free kind adds per sample, re-derived from its live samples
     # alone: y = prior + s*x, so s = (y - prior) / x for the free run.
     s = (y_f - prior) / x
     want = np.zeros_like(acc_g)
-    np.add.at(want, lane[live], s[live])
+    np.add.at(want, sample[live], s[live])
     np.testing.assert_allclose(acc_g[:4], want[:4], rtol=1e-12, atol=0)
     assert not np.array_equal(acc_g[:4], acc_f[:4]), (
         "the mask-free run must differ, or the mask selects nothing")

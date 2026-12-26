@@ -4,7 +4,7 @@
 """``v[k]`` and ``v[k] = …`` at a lowered loop's own index.
 
 Lowering a bounded ``for`` to a real loop makes the author's ``k`` a
-symbolic :class:`~hawk.ir.loop_nodes.LoopIndex` instead of a Python integer, so
+symbolic :class:`~raptor.ir.nodes.LoopIndex` instead of a Python integer, so
 every way of touching a rank-1 value one component at a time needs its own
 spelling: ``v[k]`` (a static-integer-component read only), ``v[k] = …`` (not
 a form on its own), and a comprehension over a symbolic index (banned
@@ -51,20 +51,15 @@ Three mechanisms, each with its own refusal:
 
 from __future__ import annotations
 
-import pathlib
 
-import _toolchain as TC
 import numpy as np
 import pytest
 from _eval import evaluate
 
 import hawk
 import hawk.math as m
-from hawk.artifact.layout import exports
 from hawk.diff import jvp, vjp
-from hawk.emit import FLOAT64, render_body, render_source
-from hawk.ir import HawkError, canonical
-from hawk.targets import TARGETS
+from hawk import HawkError
 
 #: Classical RK4 (Kutta 1901), the stage and combine weights
 #: a downstream rollout kernel carries as structural constants.
@@ -137,93 +132,9 @@ ENV = {"v": np.array([0.3, -0.7, 1.1]), "k1": np.array([0.5, 0.25, -0.4]),
        "dt": 0.1}
 
 
-@pytest.fixture(autouse=True)
-def _card_free_select_weight(monkeypatch):
-    """The emitted text must not depend on the device the tests run on."""
-    from hawk.emit import rtstore
-
-    monkeypatch.setattr(rtstore, "_select_weight", lambda dtype: 1.0)
-
-
 # --------------------------------------------------------------------------- #
 # The IR and the emission.
 # --------------------------------------------------------------------------- #
-def test_a_read_at_the_loop_index_of_an_input_plane_reads_the_view_in_place():
-    """A runtime read of a read-only INPUT plane is aether's ``at()`` on the
-    plane's own sample proxy, at the loop's own index: no ``Item`` of the row
-    is built for it (a wide row would be one register per element)."""
-    text = render_body(rollout_read.sinks, rollout_read.walk).text
-    index = [ln for ln in text.splitlines() if "for (Int hawk_k" in ln]
-    assert len(index) == 1, text
-    variable = index[0].split("Int ")[1].split(" ")[0]
-    assert f"vin_v[i].at({variable})" in text, text
-    assert f"vin_k1[i].at({variable})" in text, text
-    assert "hawk_it" not in text and "[3];" not in text, text
-
-
-def test_a_runtime_read_of_a_computed_vector_keeps_the_item():
-    """What ``at()`` does not apply to keeps aether's ``Item::operator()``: a vector that is not element-wise
-    (a cross product) has no plane to read from and no per-element form."""
-    text = render_body(*_computed_runtime_read()).text
-    assert "const aether::Item<Real, 3> hawk_it" in text, text
-    assert ".at(" not in text, text
-
-
-def _computed_runtime_read():
-    from hawk.ir import Assign, Leaf
-    from hawk.ir import make as mk
-    from hawk.types import TensorType
-
-    s, v = TensorType((), "f64"), TensorType((3,), "f64")
-    x = Leaf("vocab_read", "vec_in", "x", v)
-    k = Leaf("vocab_read", "per_sample", "k", TensorType((), "i32"))
-    sinks = (Assign("y", mk("component_at", (mk("cross", (x, x)), k)), s),)
-    return sinks, canonical(sinks)
-
-
-def test_a_write_at_the_loop_index_is_a_carried_Item_the_body_reassigns():
-    """The WRITE half's emission. The carried vector is an ``aether::Item``
-    declared before the loop; each iteration writes the next value into it
-    (the loop's own index is uniform over the warp, so the indexed write is cheap). The node produces a new value and leaves its operand alone."""
-    text = render_body(rollout_write.sinks, rollout_write.walk).text
-    assert "aether::Item<Real, 3> hawk_v" in text, text
-    # the index is the loop's own, the same for every lane of a warp: one indexed
-    # write into the carried local
-    assert " == " not in text and "(hawk_k" in text, text
-    assert "aether::Item<Real, 3> hawk_sv" not in text, text
-    assert "mut_out[i] = hawk_v" in text, text
-
-
-def test_both_backends_wrap_the_same_body():
-    """ONE renderer, and a runtime component access is not a host
-    construct the device path re-derives."""
-    for kernel in (rollout_read, rollout_write):
-        host = render_source("k", kernel.sinks, kernel.walk, TARGETS["host"])
-        device = render_source("k", kernel.sinks, kernel.walk, TARGETS["cuda"])
-        assert host.body == device.body
-        assert "for (" in host.body
-
-
-@pytest.mark.parametrize("target", ["host", "cuda"])
-@pytest.mark.parametrize("case", ["read", "write", "read_vjp", "write_vjp"],
-                         ids=["read", "write", "read_vjp", "write_vjp"])
-def test_the_emitted_translation_unit_compiles(target, case, tmp_path):
-    """The compiler is the judge of whether ``Item::operator()`` was spelled
-    correctly, at the right constness, on a value of the right type — including
-    in the DERIVED kernels, whose loops carry rank-1 ``Item`` locals. Never
-    skipped: an unresolvable toolchain FAILS (``tests/_toolchain.py``)."""
-    primal = rollout_read if case.startswith("read") else rollout_write
-    if case.endswith("vjp"):
-        sinks = vjp(primal, wrt=("v", "k1", "dt"))
-        walk = canonical(sinks)
-    else:
-        sinks, walk = primal.sinks, primal.walk
-    src = render_source("k", sinks, walk, TARGETS[target], mode=FLOAT64,
-                        exports=exports(target))
-    path = pathlib.Path(tmp_path) / ("k.cpp" if target == "host" else "k.cu")
-    path.write_text(src.text)
-    rc, err, argv = TC.compile_check(path, target)
-    assert rc == 0, f"$ {' '.join(argv)}\n{err[-4000:]}"
 
 
 # --------------------------------------------------------------------------- #
@@ -250,7 +161,7 @@ def test_the_reverse_matches_a_central_difference(name):
     neighbouring component and still look plausible), so the rules are
     EVALUATED against the primal rather than inspected."""
     kernel = {"rollout_read": rollout_read, "rollout_write": rollout_write}[name]
-    sink = kernel.sinks[0].name
+    sink = kernel.sinks[0].field_text("name")
     seed = (1.0 if sink == "y" else np.array([1.0, -0.5, 0.25]))
     derived = vjp(kernel, wrt=("v", "k1", "dt"))
     got = evaluate(derived, {**ENV, f"bar_{sink}": seed})
@@ -280,7 +191,7 @@ def test_the_forward_matches_a_central_difference(name):
     read is the same component of the tangent, and the tangent of a replacement
     is the replacement of the tangents."""
     kernel = {"rollout_read": rollout_read, "rollout_write": rollout_write}[name]
-    sink = kernel.sinks[0].name
+    sink = kernel.sinks[0].field_text("name")
     tangent = {"v": np.array([1.0, -0.5, 0.25]),
                "k1": np.array([0.2, 0.7, -1.0]), "dt": 0.3}
     derived = jvp(kernel, wrt=("v", "k1", "dt"))
@@ -318,35 +229,38 @@ def test_the_accumulate_spelling_writes_the_same_component():
 
 
 def _mutate_in_a_helper(v):
-    """A plain-python helper that tries to write a component. Module level, so
-    it is a genuine helper and not a closure the ``ast`` pass could reach."""
+    """A helper without a branch that writes a component of its parameter. Module level, so it is a genuine helper and
+    not a closure the ``ast`` pass could reach."""
     v[0] = 1.0
     return v
 
 
-def test_a_component_store_in_a_plain_helper_names_the_kernel_body():
-    """The ``ast`` pass rewrites a kernel BODY; a plain-python helper's body it
-    never sees. So ``v[k] = …`` in a helper reaches ``Value.__setitem__``, which
-    refuses by name instead of letting Python say "object does not support item
-    assignment" — a message that would send the author looking for a bug in
-    their own code rather than at the one rule that applies."""
-    with pytest.raises(HawkError, match="only works inside a KERNEL body"):
-        @hawk.kernel
-        def host(v: hawk.Vector[W], out: hawk.Mutable[hawk.Vector[W]]):
-            out = _mutate_in_a_helper(v)
+def test_a_component_store_in_a_helper_without_a_branch_reaches_the_caller_as_in_numpy():
+    """A store into a parameter makes the helper rewritten like a kernel body, so the caller's ``v`` sees it, as a
+    NumPy array passed to the same function would (the reference: the helper run on a copy of the input)."""
+    @hawk.kernel
+    def host(v: hawk.Vector[W], out: hawk.Mutable[hawk.Vector[W]]):
+        w = _mutate_in_a_helper(v)
+        out = v + 10.0 * w
+
+    value = np.array([1.0, 2.0, 4.0])
+    held = value.copy()
+    want = held + 10.0 * _mutate_in_a_helper(held)
+    np.testing.assert_allclose(np.asarray(evaluate(host.sinks, {"v": value})["out"], dtype=float), want, rtol=1e-14)
 
 
 def test_a_write_leaves_the_value_it_was_given_alone():
     """``set_component_at`` is a VALUE, not a mutation: a body that reads ``v``
     after writing a component of a copy must read the value ``v`` had. If the
     emitter had written through the operand instead of through a copy, this
-    kernel would read back the WRITTEN vector and the row would say so."""
+    kernel would read back the WRITTEN vector and the row would say so. (``held = v``
+    alone would make ``held`` the same value as ``v``, which a store changes too, as in NumPy.)"""
     @hawk.kernel
     def both(v: hawk.Vector[W], out: hawk.Mutable[hawk.Scalar]):
-        held = v
+        held = v * 1.0
         for c in range(W):
             held[c] = v[c] * 10.0
-        out = m.vsum(held) + m.vsum(v)
+        out = m.sum(held) + m.sum(v)
 
     value = np.array([1.0, 2.0, 4.0])
     got = float(evaluate(both.sinks, {"v": value})["out"])

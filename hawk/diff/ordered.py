@@ -1,96 +1,80 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-"""The ordered gradient: ``vjp`` of a kernel whose keyed sum is ``policy="ordered"``.
+"""The ordered gradient: ``vjp`` of a kernel whose keyed sum is ``contract="ordered"``.
 
 The reverse of an ordered sum accumulates the gradient of each table it reads by key, a scatter-add
 whose atomic order varies between launches. Here every such accumulate (at the top level or in the
-body of a loop) is instead a store of the lane's own contribution, and of the cell it adds to, into a
-log plane (``lanes * E`` elements for ``E`` contributions per lane); a stage of its own then adds
-each key's contributions per cell in lane order (:func:`hawk.ir.team.fold_spec`). The result is the
-same bits on every launch and for any number of samples per key. The log is ``lanes * E`` values
-and ``lanes * E`` cell numbers (``int32``) of scratch; the gradient plane is stored, not
-accumulated into."""
+body of a loop) is stated as an ordered accumulate write: the sample's contribution into the
+cell, applied in sample order. That is the math; how a backend keeps the order is its own lowering of the node."""
 
 from __future__ import annotations
 
-from ..ir import Const, HawkError, SampleIndex, build_loop
-from ..ir import make as _mk
-from ..ir.loops import exit_kwargs
-from ..ir.loop_nodes import Loop
-from ..ir.nodes import AccumWrite
-from ..ir.team import BlockSumWrite, LogStore, log_names
-from ..types import TensorType
+from typing import Any
 
-_INT = TensorType((), "i32")
+from .. import _ir
+from ..errors import HawkError
+from .loops import with_body_sinks
 
 
 def kept_of(primal_sinks) -> tuple | None:
-    """``(kept lane axes, key)`` of the ordered keyed sum the primal stores, else ``None``."""
-    found = [(s.block.kept, s.block.key) for s in primal_sinks
-             if isinstance(s, BlockSumWrite) and s.block.policy == "ordered"]
+    """``(kept sample axes, key)`` of the ordered keyed sum the primal stores, else ``None``."""
+    # a block write commits one block (operand 0); the block's operands are payload, key, count
+    blocks = (s.operands[0] for s in primal_sinks if _ir.is_a(s, "block_sum_write"))
+    found = [
+        (_ir.field_pairs(b, "kept"), b.operands[1])
+        for b in blocks
+        if b.field_text("contract") == "ordered"
+    ]
     return found[0] if found else None
 
 
-def _sites(sinks) -> dict:
-    """``{target: entries per lane}``: each accumulate counts once, a loop body's once per iteration."""
-    count: dict = {}
-    for sink in sinks:
-        if isinstance(sink, AccumWrite):
-            count[sink.name] = count.get(sink.name, 0) + 1
-        elif isinstance(sink, Loop):
-            for body in sink.body_sinks:
-                if isinstance(body, Loop):
-                    raise HawkError("an ordered gradient inside nested loops is not built")
-                if isinstance(body, AccumWrite):
-                    count[body.name] = count.get(body.name, 0) + sink.trip
-    return count
+def _is_scatter(sink: Any) -> bool:
+    """Whether ``sink`` is an accumulate (a scatter-add into a plane)."""
+    return _ir.is_accumulate(sink)
 
 
 def order(sinks, held) -> tuple:
-    """``sinks`` with each accumulate replaced by the stores of its log (see the module text)."""
+    """``sinks`` with each accumulate stated as an ordered accumulate of the keyed sum ``held`` (``(kept, key)``)."""
     kept, key = held
-    width = _sites(sinks)
-    if not width:
-        return tuple(sinks)
     for sink in sinks:
-        if isinstance(sink, AccumWrite) and (sink.ttype.shape or sink.policy == "or"):
-            raise HawkError(f"an ordered gradient accumulates scalars; {sink.name!r} is not one")
-    used: dict = {}
+        if _is_scatter(sink) and (_ir.type_of(sink).shape or _ir.sets_bits(sink)):
+            raise HawkError(
+                f"an ordered gradient accumulates scalars; {sink.field_text('name')!r} is not one"
+            )
 
-    def stores(sink, slot):
-        values, cells = log_names(sink.name)
-        w = width[sink.name]
-        at = _mk("add", (_mk("mul", (_mk("cast", (SampleIndex(TensorType((), "i64")),), literal="i32"), Const(w, _INT))), slot))
-        where = _mk("add", (_mk("mul", (key if key.ttype.dtype == "i32" else _mk("cast", (key,), literal="i32"),
-                                        Const(w, _INT))), slot))
-        return (LogStore(values, sink.value, at, sink.name, w, kept),
-                LogStore(cells, _mk("cast", (sink.index,), literal="f64"), where, sink.name, w, kept))
+    def stated(sink):
+        # a scatter commits its value, then one index per axis of its plane
+        value, *row = sink.operands
+        return _ir.make_node(
+            "OrderedAccumWrite",
+            _ir.type_of(value),
+            [value, *row, key],
+            name=sink.field_text("name"),
+            role="plane_out",
+            kept=tuple(kept),
+            edge=sink.field_text("edge"),
+            axes=_ir.field_pairs(sink, "axes"),
+        )
 
     out: list = []
     for sink in sinks:
-        if isinstance(sink, AccumWrite):
-            slot = used.get(sink.name, 0)
-            used[sink.name] = slot + 1
-            out.extend(stores(sink, Const(slot, _INT)))
-        elif isinstance(sink, Loop):
+        if _is_scatter(sink):
+            out.append(stated(sink))
+        elif _ir.is_a(sink, "loop"):
             body: list = []
-            for inner in sink.body_sinks:
-                if not isinstance(inner, AccumWrite):
+            for inner in sink.field_nodes("body_sinks"):
+                if _ir.is_a(inner, "loop"):
+                    raise HawkError("an ordered gradient inside nested loops is not built")
+                if not _is_scatter(inner):
                     body.append(inner)
                     continue
-                if abs(sink.step) != 1:
-                    raise HawkError("an ordered gradient inside a loop of step other than 1 is not built")
-                base = used.get(inner.name, 0)
-                used[inner.name] = base + sink.trip
-                turn = _mk("mul", (_mk("sub", (sink.index, Const(sink.start, sink.index.ttype))),
-                                   Const(sink.step, sink.index.ttype)))
-                slot = _mk("add", (Const(base, _INT), turn if turn.ttype.dtype == "i32"
-                                   else _mk("cast", (turn,), literal="i32")))
-                body.extend(stores(inner, slot))
-            out.append(build_loop(sink.index, sink.carries, sink.inits, sink.nexts, start=sink.start,
-                                  stop=sink.stop, step=sink.step, body_sinks=tuple(body),
-                                  **exit_kwargs(sink)))
+                if abs(sink.field_int("step")) != 1:
+                    raise HawkError(
+                        "an ordered gradient inside a loop of step other than 1 is not built"
+                    )
+                body.append(stated(inner))
+            out.append(with_body_sinks(sink, body))
         else:
             out.append(sink)
     return tuple(out)

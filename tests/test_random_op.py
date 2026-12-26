@@ -5,7 +5,7 @@
 counter-based Philox draw, ``(seed, counter)`` -> a rank-0 real, lowered to
 ``aether::random::detail::{uniform01,standardNormal}<Real>(seed, global,
 counter)`` with ``global`` the kernel's own flattened sample index — never a
-third IR operand, so every lane is its own stream by construction.
+third IR operand, so every sample is its own stream by construction.
 
 Related coverage lives beside the harness it extends: the NVRTC route in
 ``test_compile_nvrtc.py``, the static no-include row in
@@ -13,7 +13,7 @@ Related coverage lives beside the harness it extends: the NVRTC route in
 ``test_math_namespace.py``.
 
 The device rows bind ``seed``/``counter`` as per-sample i32 planes (bound as
-int64 arrays -- `hawk.emit.render.element_spelling` collapses BOTH i32 and
+int64 arrays -- `aether.wings.base.render.element_spelling` collapses BOTH i32 and
 i64 to the SAME C++ ``Int`` = ``long long``); the by-value ``uniform`` form is
 covered separately
 (``test_uniform_by_value_integer_seed_crosses_the_launch_intact``). That
@@ -21,38 +21,49 @@ row found and pinned an eagle defect: ``eagle/plan.py``'s
 ``_uniform_box`` packed every uniform-role scalar as a C double, ignoring the
 sidecar's ``params`` ``dtype: "int"`` declaration, so an integer uniform
 crossed the launch as the double's bit pattern; fixed promptly in eagle.
-The plane form stays the other rows' shape because per-lane counters are
+The plane form stays the other rows' shape because per-sample counters are
 what the bootstrap needs.
 """
 
 from __future__ import annotations
 
-import os
 
+import os
 import numpy as np
 import pytest
-from _deploy import device_plugin
 from _eval import evaluate
 from conftest import sidecar_of
 
 import hawk
-import hawk.ir
+import hawk.graph as _graph
 import hawk.math as m
 import hawk.trace.decl as _decl
-from hawk.artifact import build, build_bundle
 from hawk.diff import jvp, vjp
-from hawk.ir import Assign, HawkError, Leaf
-from hawk.ir import make as mk
-from hawk.ir.ops import OP_KINDS, RANDOM_OPS
-from hawk.ir.walk import canonical_nodes
-from hawk.types import TensorType
+from hawk import _ir
+from hawk.errors import HawkError
+
+OP_KINDS, RANDOM_OPS = _ir.OP_KINDS, _ir.RANDOM_OPS
+#: One context holds every node these rows build.
+CTX = _ir.new_context()
+TensorType = _ir.TensorType
+mk = _ir.make
+canonical_nodes = _ir.canonical_nodes
 
 F64 = TensorType((), "f64")
 I32 = TensorType((), "i32")
 I64 = TensorType((), "i64")
 V3 = TensorType((3,), "f64")
 
-_AETHER_ROOT = os.environ.get("HAWK_AETHER_SOURCE", "")
+
+def Leaf(kind, role, name, ttype):
+    """Make a leaf in this module's context."""
+    return _ir.leaf(CTX, kind, role, name, ttype)
+
+
+def Assign(name, value, ttype):
+    """Make an assign of ``value`` to the plane ``name``."""
+    return _ir.make_node("Assign", ttype, (value,), name=name)
+
 
 
 @hawk.kernel
@@ -109,8 +120,8 @@ def draw_poisson1(seed: hawk.Index[np.int64], counter: hawk.Index[np.int64], y: 
 #: role=uniform (a by-value scalar), dtype=i32 -- the ONE way to declare
 #: an integer "uniform" wire (``hawk.Param`` is fixed to f64 ``Scalar``). One
 #: by-value row binds the seed through it; the other kernels bind seed/counter
-#: as per-sample PLANES (a bare ``hawk.Index``/``hawk.ir.TensorType((), "i32")``
-#: annotation) because per-lane counters are the bootstrap's own shape.
+#: as per-sample PLANES (a bare ``hawk.Index``/``raptor.ir.TensorType((), "i32")``
+#: annotation) because per-sample counters are the bootstrap's own shape.
 _UniformIndex = _decl.Plane("uniform", hawk.Index)
 
 
@@ -128,62 +139,67 @@ def test_random_ops_are_in_the_closed_world():
 
 
 def test_an_unknown_random_kind_still_refuses():
-    seed = Leaf("vocab_read", "per_sample", "seed", I32)
-    counter = Leaf("vocab_read", "per_sample", "counter", I32)
+    seed = Leaf("vocab_read", "plane_in", "seed", I32)
+    counter = Leaf("vocab_read", "plane_in", "counter", I32)
     with pytest.raises(HawkError, match="unknown op kind"):
         mk("random_geometric", (seed, counter))
 
 
 @pytest.mark.parametrize("kind", RANDOM_OPS)
 def test_a_rank1_seed_is_refused_by_name(kind):
-    bad = Leaf("vocab_read", "vec_in", "seed", TensorType((3,), "i32"))
-    counter = Leaf("vocab_read", "per_sample", "counter", I32)
+    bad = Leaf("vocab_read", "plane_in", "seed", TensorType((3,), "i32"))
+    counter = Leaf("vocab_read", "plane_in", "counter", I32)
     with pytest.raises(HawkError, match=f"{kind}: seed"):
         mk(kind, (bad, counter))
 
 
 @pytest.mark.parametrize("kind", RANDOM_OPS)
 def test_a_real_typed_seed_is_refused_by_name(kind):
-    bad = Leaf("vocab_read", "per_sample", "seed", F64)
-    counter = Leaf("vocab_read", "per_sample", "counter", I32)
+    bad = Leaf("vocab_read", "plane_in", "seed", F64)
+    counter = Leaf("vocab_read", "plane_in", "counter", I32)
     with pytest.raises(HawkError, match=f"{kind}: seed"):
         mk(kind, (bad, counter))
 
 
 @pytest.mark.parametrize("kind", RANDOM_OPS)
 def test_a_real_typed_counter_is_refused_by_name(kind):
-    seed = Leaf("vocab_read", "per_sample", "seed", I32)
-    bad = Leaf("vocab_read", "per_sample", "counter", F64)
+    seed = Leaf("vocab_read", "plane_in", "seed", I32)
+    bad = Leaf("vocab_read", "plane_in", "counter", F64)
     with pytest.raises(HawkError, match=f"{kind}: counter"):
         mk(kind, (seed, bad))
 
 
 @pytest.mark.parametrize("kind", RANDOM_OPS)
 def test_arity_is_exactly_two(kind):
-    seed = Leaf("vocab_read", "per_sample", "seed", I32)
+    seed = Leaf("vocab_read", "plane_in", "seed", I32)
     with pytest.raises(HawkError, match="takes 2 operand"):
         mk(kind, (seed,))
 
 
 @pytest.mark.parametrize("kind", RANDOM_OPS)
 def test_i64_operands_are_accepted_and_the_result_is_rank0_f64(kind):
-    seed = Leaf("vocab_read", "per_sample", "seed", I64)
-    counter = Leaf("vocab_read", "per_sample", "counter", I64)
+    seed = Leaf("vocab_read", "plane_in", "seed", I64)
+    counter = Leaf("vocab_read", "plane_in", "counter", I64)
     node = mk(kind, (seed, counter))
-    assert node.ttype == F64, (
+    assert _ir.type_of(node) == F64, (
         "a random draw is typed the way a float literal is, so it "
         "composes with the rest of the promotion ladder")
 
 
 def test_math_random_uniform_refuses_a_literal_float_seed_by_name():
     with pytest.raises(HawkError, match="random_uniform: seed"):
-        m.random_uniform(1.5, 0)
+
+        @hawk.kernel
+        def literal_seed(y: hawk.Mutable[hawk.Scalar]):
+            y = m.random.uniform(1.5, 0)
+
+        literal_seed.sinks
 
 
 # --------------------------------------------------------------------------- #
 # helpers shared below: bind seed/counter as per-sample INT64 planes
 # (the C++ side is `Int` = `long long` regardless of the IR's i32/i64 dtype,
-# `hawk.emit.render.element_spelling`) and run the compiled artifact.
+# `aether.wings.base.render.element_spelling`) and run the compiled artifact.
 # --------------------------------------------------------------------------- #
 def _plane(n: int, value) -> np.ndarray:
     if np.ndim(value) == 0:
@@ -192,25 +208,21 @@ def _plane(n: int, value) -> np.ndarray:
 
 
 def _host_run(loaded, n: int, seed, counter) -> np.ndarray:
-    import hawk.runtime as RT
 
     y = np.zeros(n, dtype=np.float64)
-    RT.run(loaded, base=0, count=n, n_samples=n, y=y,
+    hawk.run(loaded, base=0, count=n, n_samples=n, y=y,
           seed=_plane(n, seed), counter=_plane(n, counter))
     return y
 
 
-def _device_run(bundle, name, sidecar, n: int, seed, counter) -> np.ndarray:
+def _device_run(bundle, name, n: int, seed, counter) -> np.ndarray:
     import cupy as cp
-    import eagle.exec as eexec
-    from eagle import plan as eplan
 
-    plugin = device_plugin(bundle.directory, name, sidecar)
     y = cp.empty(n, dtype=np.float64)
-    got = eplan.plan(plugin, structure=eexec.DeviceKernel).run(
-        seed=_plane(n, seed), counter=_plane(n, counter), y=y)
+    got = hawk.plan(hawk.load(bundle.directory, name), hawk.DeviceKernel)(
+        seed=cp.asarray(_plane(n, seed)), counter=cp.asarray(_plane(n, counter)), y=y)
     cp.cuda.get_current_stream().synchronize()
-    return cp.asnumpy(got.get() if hasattr(got, "get") else got)
+    return cp.asnumpy(got)
 
 
 # --------------------------------------------------------------------------- #
@@ -218,16 +230,15 @@ def _device_run(bundle, name, sidecar, n: int, seed, counter) -> np.ndarray:
 # --------------------------------------------------------------------------- #
 @pytest.mark.gpu
 def test_device_replay_and_host_device_twin(tmp_path, cache_dir):
-    import hawk.runtime as RT
 
     n = 65536
-    bundle = build_bundle([draw_uniform], tmp_path / "r2", targets=("cuda", "host"),
+    bundle = hawk.build([draw_uniform], tmp_path / "r2", targets=("cuda", "host"),
                           cache_dir=cache_dir)
     sc = sidecar_of(bundle, "draw_uniform")
-    hloaded = RT.load(bundle.directory, "draw_uniform", sc)
+    hloaded = hawk.load(bundle.directory, "draw_uniform", sc)
 
-    dev1 = _device_run(bundle, "draw_uniform", sc, n, 7, 0)
-    dev2 = _device_run(bundle, "draw_uniform", sc, n, 7, 0)
+    dev1 = _device_run(bundle, "draw_uniform", n, 7, 0)
+    dev2 = _device_run(bundle, "draw_uniform", n, 7, 0)
     assert np.array_equal(dev1, dev2), (
         "R2: two device launches of plane(seed=7, counter=0) must be bit-equal")
 
@@ -236,10 +247,10 @@ def test_device_replay_and_host_device_twin(tmp_path, cache_dir):
         "R2: host and device must be bit-equal (aether's own host==device "
         "contract, exercised through HAWK for the first time here)")
 
-    dev_seed8 = _device_run(bundle, "draw_uniform", sc, n, 8, 0)
+    dev_seed8 = _device_run(bundle, "draw_uniform", n, 8, 0)
     assert not np.array_equal(dev1, dev_seed8), "R2: seed 8 must differ"
 
-    dev_c1 = _device_run(bundle, "draw_uniform", sc, n, 7, 1)
+    dev_c1 = _device_run(bundle, "draw_uniform", n, 7, 1)
     assert not np.array_equal(dev1, dev_c1), "R2: counter 1 must differ"
 
     assert not np.all(dev1[1:] == dev1[:-1]), (
@@ -261,7 +272,7 @@ def _bands(n: int):
     with ``true_var=1/12``: ``sqrt(2/n)/12 = sqrt(1/(180n))`` less a factor);
     ``normal`` mean band ``3/sqrt(n)``, var band ``3*sqrt(2/n)`` (the same
     3-sigma rule at ``true_var=1``); both KS bands are the same asymptotic
-    Kolmogorov bound ``1.63/sqrt(n)``."""
+    KS bound ``1.63/sqrt(n)``."""
     ks = 1.63 / np.sqrt(n)
     return (3.0 / np.sqrt(12 * n), 3.0 * np.sqrt(1.0 / (180 * n)), ks,
            3.0 / np.sqrt(n), 3.0 * np.sqrt(2.0 / n), ks)
@@ -295,7 +306,7 @@ def test_uniform_distribution_bands(tmp_path, cache_dir):
 
     import _oracle as O
 
-    build(draw_uniform, tmp_path / "r3u", targets=("host",), cache_dir=cache_dir)
+    hawk.build(draw_uniform, tmp_path / "r3u", targets=("host",), cache_dir=cache_dir)
     loaded = O.load(tmp_path / "r3u", "draw_uniform")
     planes = O.planes(loaded, n, {"seed": _plane(n, 7), "counter": _plane(n, 0)})
     y = np.asarray(O.run_kernel(loaded, n, **planes))
@@ -314,7 +325,7 @@ def test_normal_distribution_bands(tmp_path, cache_dir):
 
     import _oracle as O
 
-    build(draw_normal, tmp_path / "r3n", targets=("host",), cache_dir=cache_dir)
+    hawk.build(draw_normal, tmp_path / "r3n", targets=("host",), cache_dir=cache_dir)
     loaded = O.load(tmp_path / "r3n", "draw_normal")
     planes = O.planes(loaded, n, {"seed": _plane(n, 7), "counter": _plane(n, 0)})
     y = np.asarray(O.run_kernel(loaded, n, **planes))
@@ -327,7 +338,7 @@ def test_normal_distribution_bands(tmp_path, cache_dir):
 
 # --------------------------------------------------------------------------- #
 # Oracle: aether's own golden header, aether/tests/random/
-# golden_random.h (CoreRow rows, all at global=0 so a 1-lane HOST run's own
+# golden_random.h (CoreRow rows, all at global=0 so a 1-sample HOST run's own
 # sample_index()==0 reproduces the same `global`). uniformDoubleBits is EXACT
 # (bit-for-bit); normalDouble is TIER-TOL per the header's own documented
 # `kNormalDoubleTol = 1e-12` (aether's Box-Muller routes through
@@ -365,29 +376,6 @@ def _bits_to_double(bits: int) -> float:
     return struct.unpack("<d", struct.pack("<Q", bits))[0]
 
 
-@pytest.mark.skipif(not os.path.isdir(_AETHER_ROOT + "/tests/random"),
-                    reason="aether/tests/random/golden_random.h not on this box")
-def test_matches_the_aether_golden_oracle(tmp_path, cache_dir):
-    import _oracle as O
-
-    build(draw_uniform, tmp_path / "r4u", targets=("host",), cache_dir=cache_dir)
-    build(draw_normal, tmp_path / "r4n", targets=("host",), cache_dir=cache_dir)
-    u_loaded = O.load(tmp_path / "r4u", "draw_uniform")
-    n_loaded = O.load(tmp_path / "r4n", "draw_normal")
-
-    for seed, counter, u_bits, n_val in _GOLDEN_ROWS:
-        u_planes = O.planes(u_loaded, 1, {"seed": _plane(1, _hawk_seed(seed, _SALT_UNIFORM)), "counter": _plane(1, counter)})
-        u = float(np.asarray(O.run_kernel(u_loaded, 1, **u_planes))[0])
-        want_u = _bits_to_double(u_bits)
-        assert u == want_u, (
-            f"R4 uniform: seed={seed:#x} counter={counter}: got {u!r}, golden "
-            f"{want_u!r} (bits {u_bits:#018x})")
-
-        n_planes = O.planes(n_loaded, 1, {"seed": _plane(1, _hawk_seed(seed, _SALT_NORMAL)), "counter": _plane(1, counter)})
-        got_n = float(np.asarray(O.run_kernel(n_loaded, 1, **n_planes))[0])
-        assert abs(got_n - n_val) <= 1e-12, (
-            f"R4 normal: seed={seed:#x} counter={counter}: got {got_n!r}, golden "
-            f"{n_val!r} (TIER-TOL 1e-12)")
 
 
 # --------------------------------------------------------------------------- #
@@ -396,10 +384,10 @@ def test_matches_the_aether_golden_oracle(tmp_path, cache_dir):
 # card is re-minted by test_diff_rule_card.py's own run (not here).
 # --------------------------------------------------------------------------- #
 def test_diff_no_adjoint_term_for_seed_or_counter_and_matches_fd():
-    seed = Leaf("vocab_read", "per_sample", "seed", I32)
-    counter = Leaf("vocab_read", "per_sample", "counter", I32)
-    x = Leaf("vocab_read", "per_sample", "x", F64)
-    y = Leaf("vocab_read", "per_sample", "y", F64)
+    seed = Leaf("vocab_read", "plane_in", "seed", I32)
+    counter = Leaf("vocab_read", "plane_in", "counter", I32)
+    x = Leaf("vocab_read", "plane_in", "x", F64)
+    y = Leaf("vocab_read", "plane_in", "y", F64)
     draw = mk("random_normal", (seed, counter))
     f = mk("add", (mk("mul", (x, draw)), y))
     sinks = (Assign("out", f, F64),)
@@ -415,7 +403,7 @@ def test_diff_no_adjoint_term_for_seed_or_counter_and_matches_fd():
     # them (the closed world, read honestly rather than merely absent).
     seq, _ = canonical_nodes(tuple(derived))
     touching = [n for n in seq
-               if any(o is seed or o is counter for o in getattr(n, "operands", ()))]
+               if any(o == seed or o == counter for o in n.operands)]
     assert touching == [draw], (
         f"R5: something besides the draw itself depends on seed/counter in "
         f"the derived IR: {touching}")
@@ -442,90 +430,132 @@ def test_diff_no_adjoint_term_for_seed_or_counter_and_matches_fd():
 
 
 # --------------------------------------------------------------------------- #
-# Capture (eagle, device): a graph built ONCE, replayed after WRITING
+# Capture (device): a graph built ONCE, replayed after WRITING
 # the seed/counter wire in place -- draws change, no re-capture (asserted on
-# the captured-graph handle's identity, GraphPipeline._graph). Counter as a
-# per-lane PLANE reproduces the two literal-counter lanes (already proven
+# the recording calls the door sees). Counter as a
+# per-sample PLANE reproduces the two literal-counter samples (already proven
 # at n=65536 above; here it is re-checked inside the SAME captured graph).
 # --------------------------------------------------------------------------- #
 @pytest.mark.gpu
-def test_capture_replay_write_wire_no_recapture(tmp_path, cache_dir):
+def test_capture_replay_write_wire_no_recapture(tmp_path, cache_dir, monkeypatch):
     import cupy as cp
-    import eagle.exec as eexec
-    from eagle import plan as eplan
-    from eagle.pipeline import GraphPipeline
 
     n = 4096
-    bundle = build_bundle([draw_uniform], tmp_path / "r6", targets=("cuda",),
-                          cache_dir=cache_dir)
-    sc = sidecar_of(bundle, "draw_uniform")
-    plugin = device_plugin(bundle.directory, "draw_uniform", sc)
+    hawk.build([draw_uniform], tmp_path / "r6", targets=("cuda",), cache_dir=cache_dir)
+    loaded = hawk.load(tmp_path / "r6", "draw_uniform")
 
     seed_dev = cp.full(n, 7, dtype=cp.int64)
     counter_dev = cp.zeros(n, dtype=cp.int64)
     y_dev = cp.empty(n, dtype=cp.float64)
-    bound = eplan.plan(plugin, structure=eexec.DeviceKernel).bind(
-        seed=seed_dev, counter=counter_dev, y=y_dev)
+    bound = hawk.plan(loaded, hawk.DeviceKernel).bind(seed=seed_dev, counter=counter_dev, y=y_dev)
 
-    pipe = GraphPipeline()
-    pipe.add(lambda: bound.launch())
-    pipe.build()
-    graph_id = id(pipe._graph)
+    calls = []
+    real = _graph._through_door
 
-    pipe.launch()
-    cp.cuda.get_current_stream().synchronize()
-    first = cp.asnumpy(y_dev).copy()
+    def counting(call, *args, **kwargs):
+        calls.append(call.__name__)
+        return real(call, *args, **kwargs)
 
+    monkeypatch.setattr(_graph, "_through_door", counting)
+    pipe = hawk.GraphPipeline().add(bound).build()
+    recorded = [c for c in calls if c.startswith("record_")]
+    assert recorded.count("record_begin") == 1 and recorded.count("record_end") == 1, recorded
+
+    def replay():
+        pipe.launch()
+        hawk.synchronize()
+        return cp.asnumpy(y_dev).copy()
+
+    first = replay()
     seed_dev.fill(8)
-    pipe.launch()
-    cp.cuda.get_current_stream().synchronize()
-    second = cp.asnumpy(y_dev).copy()
-    assert id(pipe._graph) == graph_id, "R6: writing the seed wire must not re-capture"
+    second = replay()
+    assert [c for c in calls if c.startswith("record_")] == recorded, "R6: writing the seed wire must not re-capture"
     assert not np.array_equal(first, second), "R6: draws must change after the write"
 
     counter_dev[:] = cp.asarray(np.array([0, 1] * (n // 2), dtype=np.int64))
-    pipe.launch()
-    cp.cuda.get_current_stream().synchronize()
-    third = cp.asnumpy(y_dev).copy()
-    assert id(pipe._graph) == graph_id, "R6: writing the counter wire must not re-capture"
+    third = replay()
+    assert [c for c in calls if c.startswith("record_")] == recorded, "R6: writing the counter wire must not re-capture"
 
     seed_dev.fill(8)
     counter_dev.fill(0)
-    pipe.launch()
-    cp.cuda.get_current_stream().synchronize()
-    ref0 = cp.asnumpy(y_dev).copy()
+    ref0 = replay()
     counter_dev.fill(1)
-    pipe.launch()
-    cp.cuda.get_current_stream().synchronize()
-    ref1 = cp.asnumpy(y_dev).copy()
+    ref1 = replay()
     assert np.array_equal(third[0::2], ref0[0::2]), (
         "R6: lane-varying counter 0 must reproduce the literal-counter-0 lanes")
     assert np.array_equal(third[1::2], ref1[1::2]), (
         "R6: lane-varying counter 1 must reproduce the literal-counter-1 lanes")
+    pipe.close()
+
+
+def test_a_replay_after_writing_the_wire_records_nothing_again(tmp_path, cache_dir, monkeypatch):
+    """A graph is recorded ONCE: writing the seed or counter plane in place changes the draws of the next replay and starts
+    no new recording. Watched at the binding (the door calls ``record_begin`` and ``record_end``, counted while the graph is
+    built and replayed); each replay is held against an eager run of the same planes."""
+    n = 4096
+    hawk.build(draw_uniform, tmp_path / "r6_replay", targets=("host",), cache_dir=cache_dir)
+    loaded = hawk.load(tmp_path / "r6_replay", "draw_uniform")
+    seed, counter, y = _plane(n, 7), _plane(n, 0), np.zeros(n)
+
+    calls = []
+    real = _graph._through_door
+
+    def counting(call, *args, **kwargs):
+        calls.append(call.__name__)
+        return real(call, *args, **kwargs)
+
+    monkeypatch.setattr(_graph, "_through_door", counting)
+    pipe = hawk.GraphPipeline().add(hawk.plan(loaded).bind(seed=seed, counter=counter, y=y)).build()
+    recorded = [c for c in calls if c.startswith("record_")]
+    assert recorded.count("record_begin") == 1 and recorded.count("record_end") == 1, recorded
+
+    pipe.launch()
+    first = y.copy()
+    assert np.array_equal(first, _host_run(loaded, n, 7, 0))
+
+    seed.fill(8)
+    pipe.launch()
+    second = y.copy()
+    assert not np.array_equal(first, second), "R6: draws must change after the write"
+    assert np.array_equal(second, _host_run(loaded, n, 8, 0))
+
+    counter[:] = np.array([0, 1] * (n // 2), dtype=np.int64)
+    pipe.launch()
+    third = y.copy()
+    assert np.array_equal(third[0::2], _host_run(loaded, n, 8, 0)[0::2]), (
+        "R6: lane-varying counter 0 must reproduce the literal-counter-0 lanes")
+    assert np.array_equal(third[1::2], _host_run(loaded, n, 8, 1)[1::2]), (
+        "R6: lane-varying counter 1 must reproduce the literal-counter-1 lanes")
+
+    after = [c for c in calls if c.startswith("record_")]
+    assert after == recorded, f"R6: a replay after writing a wire must not record again: {after}"
+    assert calls.count("graph_launch") == 3
+    pipe.close()
+
+
+def test_a_by_value_integer_seed_reaches_the_kernel_as_that_integer(tmp_path, cache_dir):
+    """The by-value ``uniform`` INTEGER wire reaches the kernel as the integer itself, not as the bit pattern of the double
+    of the same value (``seed=7`` would read back as ``4619567317775286272``). The reference is the definition of the
+    kernel: ``seed * 1.0``, exact for an integer this small."""
+    hawk.build(readback, tmp_path / "r6_uniform_int", targets=("host",), cache_dir=cache_dir)
+    loaded = hawk.load(tmp_path / "r6_uniform_int", "readback")
+    for seed in (7, 123456789, 2**31 - 1):
+        got = hawk.plan(loaded)(seed=seed, y=np.zeros(4))
+        assert np.all(np.asarray(got) == float(seed)), f"integer uniform {seed} corrupted across the launch: {got}"
 
 
 @pytest.mark.gpu
 def test_uniform_by_value_integer_seed_crosses_the_launch_intact(tmp_path, cache_dir):
     """The by-value ``uniform`` INTEGER wire -- the "write the seed
-    wire, replay" form -- reaches the device intact. The previous version
-    of this row found that eagle's ``_uniform_box`` packed every
-    uniform as a C double, so ``seed=7`` read back as ``4619567317775286272``
-    (the double's bit pattern); fixed in ``eagle/plan.py``
-    (``_integer_uniforms`` reads the sidecar's v2 ``params`` ``dtype``, and
-    ``hawk.artifact.plan_view`` now carries that block)."""
+    wire, replay" form -- reaches the device intact: a ``seed=7`` that crossed as the bit pattern of the double of the
+    same value would read back as ``4619567317775286272``. The reference is the definition of the kernel: ``seed * 1.0``."""
     import cupy as cp
-    import eagle.exec as eexec
-    from eagle import plan as eplan
 
-    bundle = build_bundle([readback], tmp_path / "r6_uniform_int", targets=("cuda",),
-                          cache_dir=cache_dir)
-    sc = sidecar_of(bundle, "readback")
-    plugin = device_plugin(bundle.directory, "readback", sc)
-    assert eplan._integer_uniforms(plugin) == {"seed"}
-    y_dev = cp.empty(4, dtype=cp.float64)
-    got = eplan.plan(plugin, structure=eexec.DeviceKernel).run(seed=7, y=y_dev)
-    cp.cuda.get_current_stream().synchronize()
-    acc = cp.asnumpy(got.get() if hasattr(got, "get") else got)
+    hawk.build([readback], tmp_path / "r6_uniform_int", targets=("cuda",), cache_dir=cache_dir)
+    loaded = hawk.load(tmp_path / "r6_uniform_int", "readback")
+    got = hawk.plan(loaded, hawk.DeviceKernel)(seed=7, y=cp.empty(4, dtype=cp.float64))
+    hawk.synchronize()
+    acc = cp.asnumpy(got)
     assert np.all(acc == 7.0), f"integer uniform corrupted across the launch: {acc}"
 
 
@@ -551,25 +581,24 @@ def _poisson1_ok(plane: np.ndarray, n: int):
 def test_poisson1_matches_the_reference_from_the_devices_own_uniforms(tmp_path, cache_dir):
     import math
 
-    import hawk.runtime as RT
 
     n = 65536
     counter = 3
-    bundle = build_bundle([draw_uniform, draw_poisson1], tmp_path / "r10",
+    bundle = hawk.build([draw_uniform, draw_poisson1], tmp_path / "r10",
                           targets=("cuda", "host"), cache_dir=cache_dir)
     sc_u = sidecar_of(bundle, "draw_uniform")
     sc_p = sidecar_of(bundle, "draw_poisson1")
-    dev = _device_run(bundle, "draw_poisson1", sc_p, n, 7, counter)
-    draws = np.stack([_device_run(bundle, "draw_uniform", sc_u, n, 7, counter * 16 + k)
+    dev = _device_run(bundle, "draw_poisson1", n, 7, counter)
+    draws = np.stack([_device_run(bundle, "draw_uniform", n, 7, counter * 16 + k)
                       for k in range(16)])
     prefix = np.cumprod(draws, axis=0)  # f64, the device's own left-to-right order
     ref = (prefix > math.exp(-1.0)).sum(axis=0).astype(np.float64)
     assert np.array_equal(dev, ref), (
         "R10: the device poisson1 plane must equal Knuth's count over the device's "
         f"own uniform sub-draws; {int((dev != ref).sum())} lanes differ")
-    host = _host_run(RT.load(bundle.directory, "draw_poisson1", sc_p), n, 7, counter)
+    host = _host_run(hawk.load(bundle.directory, "draw_poisson1", sc_p), n, 7, counter)
     assert np.array_equal(dev, host), "R10: host and device poisson1 must be bit-equal"
-    assert not np.array_equal(dev, _device_run(bundle, "draw_poisson1", sc_p, n, 7, counter + 1)), (
+    assert not np.array_equal(dev, _device_run(bundle, "draw_poisson1", n, 7, counter + 1)), (
         "R10: replicate counter+1 must draw fresh weights")
 
 
@@ -581,7 +610,7 @@ def test_poisson1_distribution_bands(tmp_path, cache_dir):
 
     import _oracle as O
 
-    build(draw_poisson1, tmp_path / "r10h", targets=("host",), cache_dir=cache_dir)
+    hawk.build(draw_poisson1, tmp_path / "r10h", targets=("host",), cache_dir=cache_dir)
     loaded = O.load(tmp_path / "r10h", "draw_poisson1")
     planes = O.planes(loaded, n, {"seed": _plane(n, 7), "counter": _plane(n, 0)})
     y = np.asarray(O.run_kernel(loaded, n, **planes))
@@ -640,7 +669,7 @@ def test_family_distribution_bands(name, tmp_path, cache_dir):
     *_, broken_ok = _family_ok(name, np.full(n, centre), n)
     assert not broken_ok, f"R11 RED: a constant plane must FAIL the {name} band"
 
-    build(kernel, tmp_path / name, targets=("host",), cache_dir=cache_dir)
+    hawk.build(kernel, tmp_path / name, targets=("host",), cache_dir=cache_dir)
     loaded = O.load(tmp_path / name, kernel.name)
     planes = O.planes(loaded, n, {"seed": _plane(n, 11), "counter": _plane(n, 0)})
     y = np.asarray(O.run_kernel(loaded, n, **planes), dtype=np.float64)
@@ -655,7 +684,7 @@ def test_multivariate_normal_mean_and_covariance(tmp_path, cache_dir):
     mean = np.array([1.0, -2.0, 0.5])
     chol = np.array([[2.0, 0.0, 0.0], [0.6, 1.5, 0.0], [-0.4, 0.3, 1.0]])
     cov = chol @ chol.T
-    build(draw_mvn, tmp_path / "mvn", targets=("host",), cache_dir=cache_dir)
+    hawk.build(draw_mvn, tmp_path / "mvn", targets=("host",), cache_dir=cache_dir)
     loaded = O.load(tmp_path / "mvn", "draw_mvn")
     planes = O.planes(loaded, n, {"seed": _plane(n, 11), "counter": _plane(n, 0),
                                   "chol": np.repeat(chol.reshape(9, 1), n, axis=1)})
@@ -668,3 +697,30 @@ def test_multivariate_normal_mean_and_covariance(tmp_path, cache_dir):
     assert np.all(np.abs(S - cov) <= band), (S, cov, band)
     assert not np.allclose(S, np.diag(np.diag(S))), "the draws must be correlated (L is not diagonal)"
 
+
+_AETHER_ROOT = os.environ.get("HAWK_AETHER_SOURCE", "")
+
+
+@pytest.mark.skipif(not os.path.isdir(_AETHER_ROOT + "/tests/random"),
+                    reason="aether/tests/random/golden_random.h not on this box")
+def test_matches_the_aether_golden_oracle(tmp_path, cache_dir):
+    import _oracle as O
+
+    hawk.build(draw_uniform, tmp_path / "r4u", targets=("host",), cache_dir=cache_dir)
+    hawk.build(draw_normal, tmp_path / "r4n", targets=("host",), cache_dir=cache_dir)
+    u_loaded = O.load(tmp_path / "r4u", "draw_uniform")
+    n_loaded = O.load(tmp_path / "r4n", "draw_normal")
+
+    for seed, counter, u_bits, n_val in _GOLDEN_ROWS:
+        u_planes = O.planes(u_loaded, 1, {"seed": _plane(1, _hawk_seed(seed, _SALT_UNIFORM)), "counter": _plane(1, counter)})
+        u = float(np.asarray(O.run_kernel(u_loaded, 1, **u_planes))[0])
+        want_u = _bits_to_double(u_bits)
+        assert u == want_u, (
+            f"R4 uniform: seed={seed:#x} counter={counter}: got {u!r}, golden "
+            f"{want_u!r} (bits {u_bits:#018x})")
+
+        n_planes = O.planes(n_loaded, 1, {"seed": _plane(1, _hawk_seed(seed, _SALT_NORMAL)), "counter": _plane(1, counter)})
+        got_n = float(np.asarray(O.run_kernel(n_loaded, 1, **n_planes))[0])
+        assert abs(got_n - n_val) <= 1e-12, (
+            f"R4 normal: seed={seed:#x} counter={counter}: got {got_n!r}, golden "
+            f"{n_val!r} (TIER-TOL 1e-12)")

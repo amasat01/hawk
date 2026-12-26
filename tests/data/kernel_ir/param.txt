@@ -1,0 +1,8 @@
+kernel drag, shapes per sample, types as traced (before a build's precision=)
+    v: array float64[3]
+    cd: Param float64
+    %2: float64 = dot(v, v)
+    %3 = sqrt(%2)
+    %4 = -cd
+    %5 = %4 * %3
+    a: float64[3] = %5 * v    # Mutable

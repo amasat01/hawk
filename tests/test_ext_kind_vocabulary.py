@@ -18,49 +18,16 @@ import linecache
 
 import pytest
 
+import hawk
 from hawk import Mutable, Scalar, Terminated, Vector, kernel
-from hawk.emit import render_body
-from hawk.ext import DEFAULT_KIND, KernelKind, Kind, Output
-from hawk.ir import HawkError
+from hawk.ext import DATA_ONLY, DEFAULT_KIND, KernelKind, Kind, Output
+from hawk.errors import HawkError
+from hawk import _ir
 
 VOCAB = {"terminated": Terminated, "scale": Scalar}
 
 
-@Kind("vocab_kind", vocabulary=VOCAB)
-def _vocab_kernel(x: Scalar, terminated, scale, y: Mutable[Scalar]):
-    y = x * scale
-
-
-@kernel
-def _annotated_twin(x: Scalar, terminated: Terminated, scale: Scalar,
-                    y: Mutable[Scalar]):
-    y = x * scale
-
-
-def test_vocabulary_kernel_matches_its_fully_annotated_twin():
-    assert _vocab_kernel.arg_spec == _annotated_twin.arg_spec
-    assert _vocab_kernel.walk.digest == _annotated_twin.walk.digest
-    a = render_body(_vocab_kernel.sinks, _vocab_kernel.walk,
-                    kind=_vocab_kernel.kind).text
-    b = render_body(_annotated_twin.sinks, _annotated_twin.walk).text
-    assert a == b
-
-
 MASK_VOCAB = {"terminated": Terminated}
-
-
-@Kind("mask_vocab", vocabulary=MASK_VOCAB)
-def _omits_terminated(x: Scalar, y: Mutable[Scalar]):
-    """The signature never names ``terminated`` — the vocabulary's
-    `terminated`-form entry binds it anyway (unconditional, item 4)."""
-    y = x + 1.0
-
-
-def test_unconditional_terminated_binds_even_when_the_signature_omits_it():
-    assert ("terminated", "terminated") in _omits_terminated.arg_spec
-    text = render_body(_omits_terminated.sinks, _omits_terminated.walk,
-                       kind=_omits_terminated.kind).text
-    assert "if (!trm_terminated[i].eval())" in text
 
 
 def test_a_conflicting_annotation_refuses():
@@ -99,18 +66,6 @@ def _scale_kind():
     return Kind("kwonly_vocabulary", vocabulary={"scale": Scalar}, guard=DATA_ONLY)
 
 
-@pytest.mark.parametrize("positional, keyword_only", [
-    (_scale_positional, _scale_keyword_only),
-    (_scale_annotated_positional, _scale_annotated_keyword_only),
-])
-def test_a_keyword_only_vocabulary_parameter_binds_like_the_positional_form(positional, keyword_only):
-    K = _scale_kind()
-    a, b = K(positional), K(keyword_only)
-    assert a.arg_spec == b.arg_spec
-    assert (render_body(a.sinks, a.walk, kind=a.kind).text
-            == render_body(b.sinks, b.walk, kind=b.kind).text)
-
-
 def test_a_keyword_only_vocabulary_parameter_with_a_disagreeing_annotation_refuses():
     with pytest.raises(HawkError, match="disagrees with"):
         _scale_kind()(_scale_disagreeing_keyword_only)
@@ -125,7 +80,6 @@ def test_a_guard_mask_outside_a_non_empty_vocabulary_refuses_at_construction():
 
 
 def test_build_with_no_kind_uses_the_kernels_own_kind(tmp_path, cache_dir):
-    from hawk.artifact import build
     from hawk.ext import compensated
 
     OWN_KIND = Kind("own_kind_comp", sink=compensated(into="c"))
@@ -134,14 +88,14 @@ def test_build_with_no_kind_uses_the_kernels_own_kind(tmp_path, cache_dir):
     def own_kind_solo(x: Scalar, y: Mutable[Scalar]):
         y = x
 
-    art = build(own_kind_solo, tmp_path / "own_kind_a", targets=("host",),
-               cache_dir=cache_dir)
-    text = (art.directory / "own_kind_solo.cpp").read_text()
+    art = hawk.build(own_kind_solo, tmp_path / "own_kind_a", targets=("host",),
+               cache_dir=cache_dir).artifacts[0]
+    text = (art.place / "own_kind_solo.cpp").read_text()
     assert "hawk_abi::store_compensated(" in text
 
     other = Kind("other_kind")
     with pytest.raises(HawkError, match="differing from the kernel's own"):
-        build(own_kind_solo, tmp_path / "own_kind_b", targets=("host",), kind=other,
+        hawk.build(own_kind_solo, tmp_path / "own_kind_b", targets=("host",), kind=other,
              cache_dir=cache_dir)
 
 
@@ -160,7 +114,7 @@ def test_a_wrapper_decorator_does_not_see_a_shadowed_vocabulary_name():
     filename = "<shadow_wrapper>"
     src = (
         "from __future__ import annotations\n"
-        "from hawk.trace import kernel, Mutable, Vector\n"
+        "from hawk import kernel, Mutable, Vector\n"
         "def mine(fn):\n"
         "    Vector = 'shadow'\n"
         "    return kernel(fn)\n"
@@ -178,7 +132,7 @@ def test_a_wrapper_decorator_does_not_see_a_shadowed_vocabulary_name():
         y = v
 
     assert k.arg_spec == bare.arg_spec
-    assert k.walk.digest == bare.walk.digest
+    assert _ir.digest(k.walk) == _ir.digest(bare.walk)
 
 
 def _make_factory(w):
@@ -192,29 +146,9 @@ def _make_factory(w):
 
 def test_a_kernel_factory_resolves_an_unused_extent_from_the_defining_frame():
     k3, k5 = _make_factory(3), _make_factory(5)
-    assert k3.walk.slot_types[("vec_in", "v")].shape == (3,)
-    assert k5.walk.slot_types[("vec_in", "v")].shape == (5,)
+    assert _ir.slot_type(k3.walk, "plane_in", "v").shape == (3,)
+    assert _ir.slot_type(k5.walk, "plane_in", "v").shape == (5,)
     assert k3.arg_spec == k5.arg_spec
-
-
-def test_returned_output_matches_the_named_twin_byte_for_byte():
-    RETURNED = Kind("returned_output", output=Output.returned(Vector[3], slot="acc"))
-
-    @RETURNED
-    def body_returns(e: Vector[3]):
-        return e
-
-    NAMED = Kind("named_output")
-
-    @NAMED
-    def body_named(e: Vector[3], acc: Mutable[Vector[3]]):
-        acc = e
-
-    assert body_returns.arg_spec == body_named.arg_spec
-    assert body_returns.walk.digest == body_named.walk.digest
-    a = render_body(body_returns.sinks, body_returns.walk, kind=RETURNED).text
-    b = render_body(body_named.sinks, body_named.walk, kind=NAMED).text
-    assert a == b
 
 
 def test_a_parameter_named_like_the_synthesised_slot_refuses():
@@ -236,49 +170,6 @@ def test_a_returned_value_of_the_wrong_rank_refuses():
 # --------------------------------------------------------------------------- #
 # The class-form spelling of Kind: sugar, one object, two spellings.
 # --------------------------------------------------------------------------- #
-def test_the_class_form_builds_the_same_kind_the_instance_form_does():
-    from hawk.ext import KernelKind
-
-    instance_kind = Kind("class_form_twin", vocabulary={"terminated": Terminated,
-                                                        "scale": Scalar})
-
-    class ClassFormTwin(KernelKind, slug="class_form_twin"):
-        terminated: Terminated
-        scale: Scalar
-
-    assert ClassFormTwin.kind == instance_kind
-
-    @Kind("class_form_twin_instance", vocabulary={"terminated": Terminated,
-                                                  "scale": Scalar})
-    def instance_spelled(x: Scalar, terminated, scale, y: Mutable[Scalar]):
-        y = x * scale
-
-    @ClassFormTwin
-    def class_spelled(x: Scalar, terminated, scale, y: Mutable[Scalar]):
-        y = x * scale
-
-    assert instance_spelled.arg_spec == class_spelled.arg_spec
-    assert instance_spelled.walk.digest == class_spelled.walk.digest
-    a = render_body(instance_spelled.sinks, instance_spelled.walk,
-                    kind=instance_spelled.kind).text
-    b = render_body(class_spelled.sinks, class_spelled.walk, kind=class_spelled.kind).text
-    assert a == b
-
-
-def test_the_class_form_sets_kind_fields_by_plain_assignment():
-    from hawk.ext import KernelKind, compensated
-
-    class Compensated(KernelKind, slug="class_form_compensated"):
-        sink = compensated(into="c")
-
-    assert Compensated.kind == Kind("class_form_compensated", sink=compensated(into="c"))
-
-    @Compensated
-    def solo(x: Scalar, y: Mutable[Scalar]):
-        y = x
-
-    text = render_body(solo.sinks, solo.walk, kind=solo.kind).text
-    assert "hawk_abi::store_compensated(" in text
 
 
 def test_the_class_form_refuses_a_class_attribute_that_is_neither_form():
@@ -319,7 +210,7 @@ def test_a_kind_decorator_takes_the_launch_keywords_of_hawk_kernel(launch):
     spelled = kernel(_launch_body(), kind=LAUNCH, **launch)
     decorated = LAUNCH(**launch)(_launch_body())
     assert decorated.name == spelled.name
-    assert decorated.walk.digest == spelled.walk.digest
+    assert _ir.digest(decorated.walk) == _ir.digest(spelled.walk)
     for field in ("group", "time", "time_step", "jump"):
         assert getattr(decorated, field) == getattr(spelled, field)
 
@@ -333,3 +224,18 @@ def test_a_kernel_kind_class_takes_them_too():
         y = x + 1.0
 
     assert body.group == 4 and body.kind is Launched.kind
+
+
+def test_a_class_form_kind_declares_its_annotated_names_as_vocabulary():
+    """The names a ``KernelKind`` class annotates are the parameters its kernels may leave undeclared, whatever the Python
+    version stores the class annotations the way."""
+
+    class Channel(KernelKind, slug="vocab_channel"):
+        scale: Scalar
+        guard = DATA_ONLY
+
+    @Channel
+    def scaled(scale, x: Scalar, y: Mutable[Scalar]):
+        y = x * scale
+
+    assert ("plane_in", "scale") in scaled.arg_spec

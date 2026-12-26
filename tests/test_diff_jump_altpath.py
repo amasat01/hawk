@@ -7,12 +7,12 @@ A switched value that reaches another comparison, a ``break`` or a nonlinear op
 is differentiated by simulating the other side of one drawn switch
 (:mod:`hawk.diff.altpath`). Rows, on the host:
 
-* **Truth.** The mean tangent over many lanes sits within four standard errors
+* **Truth.** The mean tangent over many samples sits within four standard errors
   of the exact derivative of a counting game (``gate``, ``mult``, ``chain``), of
   ``exp(5 y)``, and of the likelihood-ratio derivative of a slab transport with
-  a ``break`` (same lanes).
-* **Seed.** One ``jump_seed`` gives the same bits twice; a lane with fewer than
-  two switching instances does not depend on it, and a lane with none is the
+  a ``break`` (same samples).
+* **Seed.** One ``jump_seed`` gives the same bits twice; a sample with fewer than
+  two switching instances does not depend on it, and a sample with none is the
   plain piecewise tangent.
 * **Off.** A plan whose switched value only reaches the outputs affinely is not
   engaged and takes no seed.
@@ -26,11 +26,12 @@ import pytest
 
 import hawk
 import hawk.math as m
+from hawk.artifact import emit_source
 from hawk import Index, Kernel, Mutable, Param, Scalar, Terminated, Vector, kernel
 from hawk.diff import jvp, step_vjp, vjp
 from hawk.ext import DATA_ONLY, KernelKind
 
-H, S, STEPS, LANES, Z = 0.01, 0.3, 6, 400_000, 4.0
+H, S, STEPS, SAMPLES, Z = 0.01, 0.3, 6, 400_000, 4.0
 W = np.sqrt(5.0) * H
 
 
@@ -99,12 +100,12 @@ KERNELS = {"gate": gate, "mult": mult, "chain": chain, "blow": blow}
 
 
 @pytest.fixture(scope="module")
-def lanes():
-    return np.ascontiguousarray(np.random.default_rng(1).uniform(0.0, 1.0, (STEPS, LANES)))
+def samples():
+    return np.ascontiguousarray(np.random.default_rng(1).uniform(0.0, 1.0, (STEPS, SAMPLES)))
 
 
 @pytest.fixture(scope="module")
-def tangent(tmp_path_factory, cache_dir, lanes):
+def tangent(tmp_path_factory, cache_dir, samples):
     root = tmp_path_factory.mktemp("altpath")
     built: dict = {}
 
@@ -115,9 +116,9 @@ def tangent(tmp_path_factory, cache_dir, lanes):
             hawk.build([primal, Kernel("g", jvp(primal, wrt=("s",)))], d, targets=("host",),
                        cache_dir=cache_dir)
             built[primal.name] = hawk.load(d, "g")
-        out = {k: np.zeros(LANES) for k in ("dot_tally", "dot_alive_out")}
+        out = {k: np.zeros(SAMPLES) for k in ("dot_tally", "dot_alive_out")}
         extra = {} if primal is affine or seed is None else {"jump_seed": seed}
-        hawk.run(built[primal.name], u=lanes, s=S, dot_s=1.0, **extra, **out, n_samples=LANES)
+        hawk.run(built[primal.name], u=samples, s=S, dot_s=1.0, **extra, **out, n_samples=SAMPLES)
         return out["dot_tally"], out["dot_alive_out"]
 
     return run
@@ -135,17 +136,17 @@ def test_the_mean_tangent_is_the_derivative_of_the_game(tangent, name):
     _within(alive, TRUTH[name][1])
 
 
-def test_the_seed_fixes_the_bits_and_only_multi_event_lanes_see_it(tangent, lanes):
+def test_the_seed_fixes_the_bits_and_only_multi_event_samples_see_it(tangent, samples):
     a, _ = tangent(KERNELS["gate"], seed=0)
     again, _ = tangent(KERNELS["gate"], seed=0)
     other, _ = tangent(KERNELS["gate"], seed=1)
     assert np.array_equal(a, again)
-    events = (np.abs(lanes - S) < W).sum(axis=0)
+    events = (np.abs(samples - S) < W).sum(axis=0)
     assert np.array_equal(a[events < 2], other[events < 2])
     assert (a[events >= 2] != other[events >= 2]).any()
 
 
-def test_a_lane_with_no_switch_in_reach_is_the_plain_tangent(tangent, lanes, tmp_path, cache_dir):
+def test_a_sample_with_no_switch_in_reach_is_the_plain_tangent(tangent, samples, tmp_path, cache_dir):
     d = tmp_path / "plain"
     d.mkdir()
 
@@ -163,12 +164,12 @@ def test_a_lane_with_no_switch_in_reach_is_the_plain_tangent(tangent, lanes, tmp
         alive_out = alive
 
     hawk.build([gate_off, Kernel("g", jvp(gate_off, wrt=("s",)))], d, targets=("host",), cache_dir=cache_dir)
-    out = {k: np.zeros(LANES) for k in ("dot_tally", "dot_alive_out")}
+    out = {k: np.zeros(SAMPLES) for k in ("dot_tally", "dot_alive_out")}
     loaded = hawk.load(d, "g")
-    hawk.run(loaded, **declared(loaded, {"u": lanes, "s": S, "dot_s": 1.0}), **out, n_samples=LANES)
-    quiet = (np.abs(lanes - S) < W).sum(axis=0) == 0
+    hawk.run(loaded, **declared(loaded, {"u": samples, "s": S, "dot_s": 1.0}), **out, n_samples=SAMPLES)
+    quiet = (np.abs(samples - S) < W).sum(axis=0) == 0
     got, _ = tangent(KERNELS["gate"])
-    assert quiet.sum() > LANES // 2 and np.array_equal(got[quiet], out["dot_tally"][quiet])
+    assert quiet.sum() > SAMPLES // 2 and np.array_equal(got[quiet], out["dot_tally"][quiet])
 
 
 def test_the_default_seed_is_zero(tangent):
@@ -178,9 +179,9 @@ def test_the_default_seed_is_zero(tangent):
 
 
 @pytest.mark.parametrize("name", ("gate", "chain"))
-def test_the_reverse_is_the_transpose_of_the_forward(tmp_path, cache_dir, lanes, name):
+def test_the_reverse_is_the_transpose_of_the_forward(tmp_path, cache_dir, samples, name):
     primal, n = KERNELS[name], 50_000
-    u = np.ascontiguousarray(lanes[:, :n])
+    u = np.ascontiguousarray(samples[:, :n])
     hawk.build([primal, Kernel("j", jvp(primal, wrt=("s",))), Kernel("v", vjp(primal, wrt=("s",)))],
                tmp_path, targets=("host",), cache_dir=cache_dir)
     rng = np.random.default_rng(5)
@@ -271,8 +272,8 @@ def test_a_slab_with_a_break_matches_the_likelihood_ratio(tmp_path, cache_dir):
         ref = {k: np.zeros(n) for k in ("dot_through", "dot_back")}
         bins_alt, bins_lr = np.zeros(3), np.zeros(3)
         hawk.run(alt, dot_sigma_t=1.0, dot_sigma_ref=1.0, dot_tally=bins_alt,
-                 dot_tally_c=np.zeros(3), **got, **common)
-        hawk.run(lr, dot_sigma_t=1.0, dot_tally=bins_lr, dot_tally_c=np.zeros(3), **ref, **common)
+                 **got, **common)
+        hawk.run(lr, dot_sigma_t=1.0, dot_tally=bins_lr, **ref, **common)
         per_run["through"].append(got["dot_through"].mean() - ref["dot_through"].mean())
         per_run["back"].append(got["dot_back"].mean() - ref["dot_back"].mean())
         per_run["bins"].append((bins_alt - bins_lr) / n)
@@ -289,7 +290,7 @@ def test_the_slab_reverse_is_the_transpose_of_the_forward(tmp_path, cache_dir):
     # the primal scatters and its reverse gathers: two units, the reverse tagged
     # with the unit its primal lives in
     for sub, derived in (("j", jvp(history, wrt=wrt)),
-                         ("v", vjp(history, wrt=wrt, primal_unit="0" * 64))):
+                         ("v", vjp(history, wrt=wrt))):
         (tmp_path / sub).mkdir()
         hawk.build([history, Kernel(sub, derived)] if sub == "j" else [Kernel(sub, derived)],
                    tmp_path / sub, targets=("host",), cache_dir=cache_dir)
@@ -299,7 +300,7 @@ def test_the_slab_reverse_is_the_transpose_of_the_forward(tmp_path, cache_dir):
     vt, vb = rng.normal(size=n), rng.normal(size=n)
     dt, db = np.zeros(n), np.zeros(n)
     hawk.run(hawk.load(tmp_path / "j", "j"), dot_sigma_t=1.0, dot_sigma_ref=1.0, dot_through=dt,
-             dot_back=db, dot_tally=np.zeros(3), dot_tally_c=np.zeros(3), **common)
+             dot_back=db, dot_tally=np.zeros(3), **common)
     bar_t, bar_r = np.zeros(n), np.zeros(n)
     hawk.run(hawk.load(tmp_path / "v", "v"), bar_through=vt, bar_back=vb, bar_tally=np.zeros(3), bar_tally_c=np.zeros(3),
              bar_sigma_t=bar_t, bar_sigma_ref=bar_r, **common)
@@ -323,38 +324,39 @@ def test_the_alternate_path_is_refused_across_launches():
 
 #: sha256 of the emitted source of each derivative below, equal to the v0.7.0 tree's, apart from the host loop helpers' text in the k_loop rows
 #: (the kernels whose switched value reaches the outputs only affinely keep the plain rule)
+# Re-pinned: a host unit carries the host arms only, so every host source moved.
 PINNED = {
-    "k_lt/jvp": "31f87a0cd39ae797f8b8dd5534ac69f5c64fef99058b4fb493b69e15c69521be",
-    "k_lt/vjp": "aefec6f4affec9fde67f9b5d49edf9819d045bd60c1d7526d53eb778a6726a09",
-    "k_le/jvp": "31f87a0cd39ae797f8b8dd5534ac69f5c64fef99058b4fb493b69e15c69521be",
-    "k_le/vjp": "aefec6f4affec9fde67f9b5d49edf9819d045bd60c1d7526d53eb778a6726a09",
-    "k_gt/jvp": "13b8a98f7b83fe64cca73055763bfcc7892be596fea7825f1af4570fc3aa9120",
-    "k_gt/vjp": "959c16115f848181f0ed02c2e33ff1a3b72a75c93119888a2ed6e375d2212668",
-    "k_ge/jvp": "13b8a98f7b83fe64cca73055763bfcc7892be596fea7825f1af4570fc3aa9120",
-    "k_ge/vjp": "959c16115f848181f0ed02c2e33ff1a3b72a75c93119888a2ed6e375d2212668",
-    "k_and/jvp": "c3fa9d7a776a9edae0e3adff46223b5b94ff54ad7254b8dee43892240ffd671b",
-    "k_and/vjp": "b13a26b236d75f2d2cfb8d8fcf9585414c2e0bed1696542f9aed2b572ca35c7c",
-    "k_or/jvp": "0d2613898b302a4de57d51c4d38f7815d8aef0b9e2a2b533729f5b260f1d79a9",
-    "k_or/vjp": "5b8d2ba99a9f113d559ea93366fe38feb03767d5cc5082d83d8726d3ab971da1",
-    "k_nested/jvp": "852013a7c08399a453e9710851fe1f04b801bfb39640d664760bf5b33a248bed",
-    "k_nested/vjp": "5b259eca87017efaab130888ef784f34cbc461189b21bd24c4309f287999dddc",
-    "k_vec/jvp": "aad2e85a9de5d6cf07195edeb81ee5e0e370ef747373f9c8631003f5155204a6",
-    "k_vec/vjp": "c61ca3b283fadbe58545019ed1369ea13b1e17e17a1642f76a46349404fc9d25",
-    "k_three/jvp": "c9b10d66e00e729adab3cccbe824b0612ff9cb074374c741ec8a36b89f02bfae",
-    "k_three/vjp": "5a9eb5ae832636cae1b4e1dba2302267f48e0040bdc43180cd4726beead35c4c",
-    "k_param/jvp": "bf17dec66c542dd6c93b9021609fb58847ded3643b7bfa221deffce4cc07e96d",
-    "k_param/vjp": "b04bc111a05d0c3c395f961ce4b0c792425bd42934c39aeb8ad2c24b36cde2e8",
-    "k_const_cmp/jvp": "0dda5bd78c6219ad6a2d4514412358910062447ff7223f39dbf7591b4a0205a3",
-    "k_const_cmp/vjp": "c9d98e91abd08312faf9cebe5749a441ff39ba27f101db6ccad538a5d7822d42",
-    # these two lost the loop's self-move of an unchanged carry (`const n = v; v = n;`): nothing else differs
-    "k_loop_carried/jvp": "91b07b4f0f807cff0a07222b8c18fe8853694d495a473565a44422718bc19795",
-    "k_loop_carried/vjp": "235c2305e619481cc34974a68049f8c5c5b7689e47b790646e0a26df05304811",
-    "k_loop_sum/jvp": "34177a303c36e3484fb1f11f1ef02ab2505a7ccb50250c2b38df3763eda84ad2",
-    "k_loop_sum/vjp": "199ee9e6e3a16af72667811176c81c7e160846b08b6b89970056c98f62ceac98",
-    "k_loop_param/jvp": "98454610b74fff3fd7f8235641b6d077dfe2cd6fde0f415609153ff45bfc6c5d",
-    "k_loop_param/vjp": "b0d031393575313a06030e37fc45ca14e2f1e69d55d44c314052c83cb93b1820",
-    "step/jvp": "8d3540f8fe3cb19a54c6b11d3a517c543e47c8563aa350d953cf281a2f6fbbb9",
-    "step/vjp": "442e319e668e2a62637ed1a20b3f244e9bf8ba33a1d4074672a4a6a5e2e08a06",
+    "k_lt/jvp": "9fd4b54c9f491ae1cf8637c99f9a96074452099a07eed19bfba80aeeba40ce62",
+    "k_lt/vjp": "5ad439df1e05e9fe03d0bfe3494d963afec5afd1a702fbdfbe1420399945c729",
+    "k_le/jvp": "9fd4b54c9f491ae1cf8637c99f9a96074452099a07eed19bfba80aeeba40ce62",
+    "k_le/vjp": "5ad439df1e05e9fe03d0bfe3494d963afec5afd1a702fbdfbe1420399945c729",
+    "k_gt/jvp": "93d4b2476a96a9b2808aebc7a6f181dbad18fdc9d354ff4ed145e041003767db",
+    "k_gt/vjp": "c7b7ef20484564ff608bd6368c20e0b0429426d17b21862c7077e5708b437689",
+    "k_ge/jvp": "93d4b2476a96a9b2808aebc7a6f181dbad18fdc9d354ff4ed145e041003767db",
+    "k_ge/vjp": "c7b7ef20484564ff608bd6368c20e0b0429426d17b21862c7077e5708b437689",
+    "k_and/jvp": "774adf53bbbff04a5f27e957e8db4808718e99ec239a972dd00b18ccca18056c",
+    "k_and/vjp": "5c723d67ecebf2fe68922a10ab473e0e605fb1ffe0998e40c2ef206b3004a4d2",
+    "k_or/jvp": "de1b0876084978ea4ba5f9320999451a9acf9053828afc04628562f84c00b00f",
+    "k_or/vjp": "4ac8d21a3e619cb0771251282bac21c217639ad6f54d29075f42706e59cff9dd",
+    "k_nested/jvp": "4584d0aceb64aed2376e86ada6936204c4851f7d53d74bb8a4fcc26f5045ad3f",
+    "k_nested/vjp": "7fe07b19bc09a4f0e2df09512456b324e135342e57a09937704cb59cf990af44",
+    "k_vec/jvp": "cb7da60773865717dcc46006a5f29f2be3b805c4680a32dbc5e992482da2b572",
+    "k_vec/vjp": "2a77ad7b0af6c789829c0bf061f83787212ccff9eff670e6665dea4a1cc77c32",
+    "k_three/jvp": "c969657fc417e70493422df0724a9584dac9aa49e413c545f29d63fa184ee392",
+    "k_three/vjp": "5c3f80fadef074b6f9ab707175cb4cc94bab9b38d89dcb29475e3ef8e775ac40",
+    "k_param/jvp": "2cbc462a9a58ea862eef27a860ff2d8207c73ca66158b7904c7e879bbae1a8e8",
+    "k_param/vjp": "fa3f0195fcaf3860588990d8fbde7e7da40d65ea40f5a4201b03ccc4137c8e80",
+    "k_const_cmp/jvp": "657e8308a193f0622af269058228b00a229de145f1a396fd89f1c457f4d095fc",
+    "k_const_cmp/vjp": "d5acaff079cff22ce2852235a9fdb1c0b617196c1c529ba192230b93267aba7a",
+    # these two lost the loop's self-move of an unchanged carry (`const n = v; v = n;`): nothing else differs; the forward one also has no tangent carry for the position `xs`, which no differentiated input reaches
+    "k_loop_carried/jvp": "da81eabeff22d3b683eb41856a69702406d7e113f887adc136192fc2ba5b8c2f",
+    "k_loop_carried/vjp": "0083dd9913886890ab3fe55028e753faa421f79db5c8650aed87410ccdcd86ac",
+    "k_loop_sum/jvp": "7dfeadb7f311942d3ab9ead54fe7c8c63cec5720272147a8ab71e34fcec3a61d",
+    "k_loop_sum/vjp": "48cace3443d768f5528c95d89cee3a1148d375d4e6c523d177f9f45e7269763c",
+    "k_loop_param/jvp": "445873f9f472b9abd28ca6adf2cf01d8b044bbbc7958a639e8afe460406984a7",
+    "k_loop_param/vjp": "67c0f2be0dd391e9bc6ee02b82fa9284eea91864224667e7d254a2a1f9e28b57",
+    "step/jvp": "0e10f075736e47cadb7c9c4b9675bd8ea1d49039a16a458426bce12ba44b7da3",
+    "step/vjp": "97bd726030d912d332d7b92ac986710c4ec565e2757387ffbbcfb6c42d653c2d",
 }
 
 
@@ -372,13 +374,11 @@ def test_a_switch_that_only_reaches_the_outputs_affinely_keeps_its_source(tmp_pa
 
     got = {}
     for k in [getattr(t, n) for n in sorted({n.split("/")[0] for n in PINNED}) if n != "step"] + [step]:
-        wrt = ("t",) if "t" in k.planes else None
+        wrt = ("t",) if "t" in k.arrays else None
         for tag, derive in (("jvp", jvp), ("vjp", vjp)):
-            d = tmp_path / f"{k.name}_{tag}"
-            d.mkdir()
-            hawk.build([k, Kernel("g", derive(k, wrt=wrt))], d, targets=("host",),
-                       cache_dir=cache_dir)
-            got[f"{k.name}/{tag}"] = hashlib.sha256((d / "g.cpp").read_bytes()).hexdigest()
+            # the unit text as a consumer compiles it alone: with its self-check block (a build's unit text has none: the set carries it)
+            text = emit_source(Kernel("g", derive(k, wrt=wrt)), targets=("host",)).sources["host"].text
+            got[f"{k.name}/{tag}"] = hashlib.sha256(text.encode()).hexdigest()
     assert got == PINNED
 
 
@@ -388,10 +388,10 @@ def test_a_switch_that_only_reaches_the_outputs_affinely_keeps_its_rule():
     for k in (t.k_lt, t.k_le, t.k_gt, t.k_ge, t.k_and, t.k_or, t.k_nested, t.k_vec,
               t.k_three, t.k_param, t.k_loop_carried, t.k_loop_sum, t.k_loop_param):
         for derive in (jvp, vjp):
-            wrt = ("t",) if "t" in k.planes else None
+            wrt = ("t",) if "t" in k.arrays else None
             side = derive(k, wrt=wrt).jump
             assert side["rule"] != "altpath_v1" and "engaged" not in side, k.name
-    assert jvp(t.k_kan, wrt=("g",)).jump["rule"] == "altpath_v1"
+    assert jvp(t.k_spline, wrt=("g",)).jump["rule"] == "altpath_v1"
 
 
 @kernel(jump=H)
@@ -453,7 +453,7 @@ def test_what_the_alternate_path_cannot_follow_is_refused_by_name(derive, primal
 
 
 def test_a_vector_comparison_is_followed_per_component(tmp_path, cache_dir):
-    n = LANES
+    n = SAMPLES
     hawk.build([count_below, Kernel("g", jvp(count_below, wrt=("t",)))], tmp_path,
                targets=("host",), cache_dir=cache_dir)
     x = np.ascontiguousarray(np.random.default_rng(2).uniform(0.0, 1.0, (3, n)))

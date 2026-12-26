@@ -17,7 +17,7 @@ from test_math_parity import _ulps
 from hawk.diff import vjp
 
 
-def _lanes(rng):
+def _samples(rng):
     th = rng.normal(0.0, 0.3, size=S.W)
     th[0], th[1], th[S.W - 2], th[S.W - 1] = rng.normal(), rng.normal(), 0.0, 1.0
     return th
@@ -48,12 +48,12 @@ def test_local_equals_dense_bitwise_on_the_grid(cells):
     """Forward value and the cotangent of every coefficient and of ``w_b``,
     ``w_s`` are bit for bit the dense form's at every point inside the grid, on
     each knot and one ulp either side of it. The cotangent of ``u`` (``bar_x``
-    and the two domain lanes' ``bar_theta``) is a sum of the SAME terms the dense
+    and the two domain samples' ``bar_theta``) is a sum of the SAME terms the dense
     form sums, but the dense graph is a different walk, so the reverse pass adds
     them in another order: equal to a few ulps (at most 4), and at a few points only."""
     dense, local, _ = cells
     rng = np.random.default_rng(20261021)
-    th = _lanes(rng)
+    th = _samples(rng)
     points = [x for x in _points(rng) if -1.0 <= x < 1.0 or x == -1.0]
     off_by_order = 0
     for x in points:
@@ -73,7 +73,7 @@ def test_at_the_domain_end_the_clamped_index_differs_only_by_continuity(cells):
     bit. Just below ``-1`` the dense basis is partial and the clamped polynomial
     is not: equal only on the grid."""
     dense, local, _ = cells
-    th = _lanes(np.random.default_rng(9))
+    th = _samples(np.random.default_rng(9))
     want, got = _run(dense, 1.0, th), _run(local, 1.0, th)
     assert np.isclose(want[0], got[0], rtol=1e-14, atol=0)
     assert np.allclose(want[2], got[2], rtol=1e-13, atol=0)
@@ -85,7 +85,7 @@ def test_a_plain_floor_misplaces_a_value_on_a_knot(cells):
     the interval below. The corrected index (default) agrees with the
     indicator at every knot, the plain floor does not at all of them."""
     dense, _, plain = cells
-    th = _lanes(np.random.default_rng(3))
+    th = _samples(np.random.default_rng(3))
     knots = [S.knot(q) for q in range(S.K, S.G + S.K + 1)]
     off = [x for x in knots if _run(dense, x, th)[0] != _run(plain, x, th)[0]]
     assert off, "the plain floor was expected to misplace at least one knot"
@@ -96,5 +96,5 @@ def test_outside_the_grid_the_local_form_extends_the_end_piece(cells):
     ``K`` extension intervals, the local form (index clamped to the grid)
     continues the end polynomial piece. They agree only up to the end."""
     dense, local, _ = cells
-    th = _lanes(np.random.default_rng(5))
+    th = _samples(np.random.default_rng(5))
     assert _run(dense, 1.3, th)[0] != _run(local, 1.3, th)[0]

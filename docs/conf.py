@@ -15,8 +15,7 @@ project = "hawk"
 copyright = "2026, Alessandro Masat"
 author = "Alessandro Masat"
 
-# The version is the latest git tag (setuptools-scm), never written into the tree; hawk itself is
-# not imported: its import-time self-check refuses a _core not built from the tree beside it.
+# The version is the latest git tag (setuptools-scm), never written into the tree.
 
 
 # -- Version and indexing ------------------------------------------------------
@@ -39,8 +38,7 @@ except ImportError:   # docs/requirements.txt installs it; an offline local buil
 
 # -- General configuration ---------------------------------------------------
 
-# hawk's public surface is pure Python (the compiled hawk._core extension is
-# an internal implementation detail, never documented); no breathe/doxygen.
+# hawk is pure Python, so the API pages are written from its docstrings; no breathe/doxygen.
 extensions = [
     "myst_nb",
     "sphinx_design",
@@ -77,6 +75,9 @@ nb_output_stderr = "show"
 autosummary_generate = True
 autosummary_imported_members = False
 autosummary_ignore_module_all = False
+# `hawk.kernel` (the decorator) and `hawk.Kernel` (the class) differ only by case; on a
+# case-insensitive file system their pages would be one file.
+autosummary_filename_map = {"hawk.kernel": "hawk.kernel_decorator"}
 napoleon_google_docstring = True
 napoleon_include_special_with_doc = True
 autodoc_member_order = "bysource"
@@ -115,12 +116,8 @@ intersphinx_mapping = {
 templates_path = ["_templates"]
 exclude_patterns = ["_templates", "_build", "Thumbs.db", ".DS_Store", "README.md", "superpowers"]
 
-# Two narrow, tooling-internal rough edges, not content bugs:
-# - "autodoc": sphinx_autodoc_typehints' autodoc-process-signature hook
-#   throws formatting the synthesised __new__ of a typing.NamedTuple
-#   (hawk.compile.DeviceImage) -- a known interaction between the two, not a
-#   docstring or type-annotation problem on hawk's side.
-# - "sphinx_autodoc_typehints.forward_reference": the same plugin cannot
+# A narrow, tooling-internal rough edge, not a content bug:
+# - "sphinx_autodoc_typehints.forward_reference": the plugin cannot
 #   resolve `Mapping` while rendering hawk.ext.DEFAULT_KIND's own type (an
 #   `autodata`-documented dataclass instance, not a function/class the
 #   plugin's forward-reference resolver is built for).

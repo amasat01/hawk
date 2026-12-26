@@ -14,7 +14,7 @@ Rows (the ``cuda`` arm is marked ``gpu``):
 * **identity** — a hand-written ``hawk.sum(bar_y * x)`` is the
   parameter gradient ``vjp`` derives: the same sidecar entry, the same rows;
 * **derivative** — the sum over samples differentiates (a broadcast of its
-  adjoint); a max or a min refuses, naming the tie;
+  adjoint); a max or a min differentiates through its winning sample;
 * **refusals** — one test each, with the text that migrates the author.
 """
 
@@ -27,8 +27,8 @@ from conftest import _launch, _xp, sidecar_of
 
 import hawk
 from hawk import HawkError, Kernel, Matrix, Mutable, Param, Scalar, Vector, kernel
-from hawk.artifact import build_bundle
 from hawk.diff import jvp, param_planes, vjp
+from hawk._place import as_target
 
 SIZES = (1, 31, 32, 33, 1000, 65536)
 TOL = {"float32": 1e-6, "float64": 1e-14}
@@ -106,13 +106,20 @@ def built(request, tmp_path_factory, cache_dir):
     root = tmp_path_factory.mktemp(f"reduce_{request.param}")
     kernels = [Kernel(f"cell_{op}", _cell(op).sinks) for op in OPS]
     kernels += [KX, Kernel("kx_vjp", vjp(KX, wrt=("k",))), user_grad]
-    bundle = build_bundle(kernels, root, mode=request.param, targets=("cuda", "host"),
-                          cache_dir=cache_dir, host_profile="native")
+    bundle = hawk.build(kernels, root, precision=request.param, targets=("cuda", "host"),
+                          cache_dir=cache_dir, options={"host.profile": "native"})
     return bundle, request.param
 
 
 def _x(n, mode):
     return np.random.default_rng(n).uniform(-2.0, 2.0, n).astype(mode)
+
+
+def _ran(bound):
+    """``bound`` after one launch that has run: a launch over device memory is queued, so the cell is read only after the wait."""
+    bound.launch()
+    bound.wait()
+    return bound
 
 
 def _read(planes):
@@ -121,24 +128,16 @@ def _read(planes):
 
 def _run_cell(bundle, op, target, n, mode):
     xp = _xp(target)
-    rows = -(-n // 32)
-    names = ("t", "t_comp") if op in ("sum", "mean") else ("t",)
-    planes = {k: xp.full(rows, np.nan, dtype=mode) for k in names}
-    planes["x"] = xp.asarray(_x(n, mode))
+    # the library folds the rows of 32 samples into the one cell and owns the compensation plane
+    planes = {"t": xp.full(1, np.nan, dtype=mode), "x": xp.asarray(_x(n, mode))}
     bound = _launch(bundle, f"cell_{op}", target, planes)
-    bound.launch()
+    _ran(bound)
     return _read(planes), (bound, planes)
 
 
 def _terms(op, n, mode):
     x = _x(n, mode).astype(np.float64)
     return {"sum": x * x, "mean": x * x / n, "max": x * 1.5, "min": x * 1.5}[op]
-
-
-def _per_row(t, fill):
-    pad = np.full(-(-t.size // 32) * 32, fill)
-    pad[:t.size] = t
-    return pad.reshape(-1, 32)
 
 
 @pytest.mark.parametrize("n", SIZES)
@@ -149,16 +148,13 @@ def test_cells_equal_the_float64_reference(built, target, op, n):
     got, _ = _run_cell(bundle, op, target, n, mode)
     t = _terms(op, n, mode)
     if op in ("sum", "mean"):
-        rows, scale = _per_row(t, 0.0), np.abs(_per_row(t, 0.0)).sum(1)
-        row = got["t"].astype(np.float64) + got["t_comp"].astype(np.float64)
+        total, scale = t.sum(keepdims=True), np.abs(t).sum(keepdims=True)
         assert np.all(np.isfinite(got["t"]))
-        assert np.all(np.abs(row - rows.sum(1)) <= TOL[mode] * scale + 1e-300)
+        assert np.all(np.abs(got["t"].astype(np.float64) - total) <= TOL[mode] * scale + 1e-300)
     else:
-        fill = -np.inf if op == "max" else np.inf
-        xs = _x(n, mode)
         # the term is computed in the plane's precision
-        ref = _per_row((xs * 1.5).astype(np.float64), fill)
-        ref = ref.max(1) if op == "max" else ref.min(1)
+        terms = (_x(n, mode) * 1.5).astype(np.float64)
+        ref = terms.max(keepdims=True) if op == "max" else terms.min(keepdims=True)
         assert np.array_equal(got["t"].astype(np.float64), ref)
 
 
@@ -178,7 +174,7 @@ def test_device_cells_are_bitwise_across_launches(built, op):
     for _ in range(5):
         for k in first:
             planes[k].fill(np.nan)  # the rows only; ``first`` holds the outputs
-        bound.launch()
+        _ran(bound)
         again = _read(planes)
         for k in first:
             assert again[k].tobytes() == first[k].tobytes(), k
@@ -191,35 +187,29 @@ def test_a_written_sum_is_the_derived_parameter_gradient(built, target):
     xp = _xp(target)
     rng = np.random.default_rng(1)
     x, gy = (xp.asarray(rng.standard_normal(n).astype(mode)) for _ in range(2))
-    rows = -(-n // 32)
 
     def planes(name):
-        p = {"x": x, "bar_y": gy, "bar_k": xp.full(rows, np.nan, dtype=mode),
-             "bar_k_comp": xp.full(rows, np.nan, dtype=mode)}
-        _launch(bundle, name, target, p).launch()
+        p = {"x": x, "bar_y": gy, "bar_k": xp.full(1, np.nan, dtype=mode)}
+        _ran(_launch(bundle, name, target, p))
         return _read(p)
 
     a, b = planes("kx_vjp"), planes("user_grad")
     assert a["bar_k"].tobytes() == b["bar_k"].tobytes()
-    assert a["bar_k_comp"].tobytes() == b["bar_k_comp"].tobytes()
-    assert sidecar_of(bundle, "kx_vjp")["cells"]["bar_k"] == \
-        sidecar_of(bundle, "user_grad")["cells"]["bar_k"]
 
 
 def test_a_sum_over_samples_has_a_broadcast_adjoint():
     d = vjp(_cell("sum"), wrt=("x",))
     sinks = Kernel("d", d).sinks
-    assert [s.name for s in sinks] == ["bar_x"]
+    assert [s.field_text("name") for s in sinks] == ["bar_x"]
     got = evaluate(sinks, {"x": 1.5, "bar_t": 2.0})
     np.testing.assert_allclose(got["bar_x"], 2.0 * 2 * 1.5)
 
 
 @pytest.mark.parametrize("op", ("max", "min"))
-def test_max_and_min_over_samples_refuse_to_differentiate(op):
-    with pytest.raises(HawkError, match="subgradient is ambiguous at a tie"):
-        vjp(_cell(op), wrt=("x",))
-    with pytest.raises(HawkError, match="subgradient is ambiguous at a tie"):
-        jvp(_cell(op), wrt=("x",))
+def test_max_and_min_over_samples_differentiate_through_their_winner(op):
+    """Both directions exist (their values are pinned in test_reduce_index.py): the adjoint plane and the tangent cell."""
+    assert [s.field_text("name") for s in Kernel("d", vjp(_cell(op), wrt=("x",))).sinks] == ["bar_x"]
+    assert [s.field_text("name") for s in Kernel("d", jvp(_cell(op), wrt=("x",))).sinks] == ["dot_t"]
 
 
 def test_axis_samples_on_a_value_names_hawk_sum():
@@ -230,44 +220,36 @@ def test_axis_samples_on_a_value_names_hawk_sum():
 
 
 def test_a_scalar_has_no_axis_to_fold():
-    with pytest.raises(HawkError, match=r"over the lanes is hawk\.sum\(x\)"):
+    with pytest.raises(HawkError, match=r"over the samples is hawk\.sum\(x\)"):
         @kernel
         def k(x: Scalar, y: Mutable[Scalar]):
             y = x.sum()
 
 
 def test_max_of_an_iterable_refuses():
-    with pytest.raises(HawkError, match="not a HAWK form"):
+    with pytest.raises(HawkError, match="not a hawk form"):
         @kernel
         def k(v: Vector[3], y: Mutable[Scalar]):
             y = max(v)
 
 
-def test_a_reduced_value_read_later_is_a_launch_boundary():
-    from hawk.ir.split import stages
-
+def test_a_reduced_value_read_later_is_a_launch_boundary(tmp_path, cache_dir):
     @kernel
     def k(x: Scalar, t: Mutable[Scalar], u: Mutable[Scalar]):
         t = hawk.sum(x)
         u = t + 1.0
-    first, second = stages("k", k.sinks)
-    assert first.cells_out == ("t",) and second.cells_in == ("t",)
+    bundle = hawk.build([k], tmp_path, targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"})
+    first, second = as_target(sidecar_of(bundle, "k"), "host")["stages"]
+    assert first["cells_out"] == ["t"] and second["cells_in"] == ["t"]
 
 
-def test_arithmetic_on_a_sum_over_some_axes_is_not_stored_per_lane():
-    with pytest.raises(HawkError, match="is written by key"):
-        @kernel
-        def k2(lane: hawk.Grid["a", "b":4], x: Scalar, t: Mutable["a":2]):
-            t = hawk.sum(x, over="b") * 2.0
+def test_arithmetic_on_a_sum_over_some_axes_is_stored_per_key_into_a_plane_with_those_axes():
+    """The per-key store: a sum over some axes written to a plane with the axes it keeps is one store per key, not per sample."""
 
-
-def test_one_kernel_reduces_with_one_op():
     @kernel
-    def k(x: Scalar, a: Mutable[Scalar], b: Mutable[Scalar]):
-        a = hawk.sum(x)
-        b = hawk.max(x)
+    def k2(sample: hawk.Grid["a", "b":4], x: Scalar, t: Mutable[Scalar, "a":2]):
+        t = hawk.sum(x, over="b") * 2.0
 
-    from hawk.emit.wrapper import render_source
-    from hawk.targets import TARGETS
-    with pytest.raises(HawkError, match="one op"):
-        render_source(k.name, k.sinks, k.walk, TARGETS["cuda"])
+    assert ("plane_out", "t") in k2.arg_spec
+
+

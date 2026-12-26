@@ -6,14 +6,18 @@ view, single sample), and the refusal texts for the rest."""
 
 from __future__ import annotations
 
-from .ir import HawkError
+import sys
+from dataclasses import dataclass
+from types import MappingProxyType
+
+from .errors import HawkError
 
 # -- Sample-major planes. A per-sample plane of declared width w >= 2 is
 # component-major, (w, L); most array code stores vectors sample-major,
-# (L, w). HAWK binds by ADDRESS and never copies, so it accepts a
+# (L, w). hawk binds by ADDRESS and never copies, so it accepts a
 # sample-major plane only when its transpose is C-contiguous (its bytes
 # ARE the native (w, L) layout); any other is refused with the fix named,
-# or copied by eagle's doors under an `eagle.LayoutWarning`.
+# or copied by a backend door that warns.
 #
 # A shape that reads BOTH ways -- (w, w), i.e. N == w -- is AMBIGUOUS and is
 # refused, never guessed. The caller says which axis holds the samples, zero
@@ -22,9 +26,9 @@ from .ir import HawkError
 # ambiguous plane of the call; per array, `hawk.samples_first(x)` /
 # `hawk.samples_last(x)`, honoured for ANY shape, refused when it contradicts
 # the shape, and winning over the call's `layout=`. The marker PROTOCOL is
-# shared with eagle (which hawk does not import): any object carrying
+# shared with the backend library (which hawk does not import): any object carrying
 # `__raptor_samples_axis__` ("first" or "last") and the wrapped array as
-# `.array` is a marker, so each package accepts the other's. A marker on one
+# `.array` is a marker, so hawk and the library accept each other's. A marker on one
 # sample's value is ignored. ----------------------------------------------- #
 
 MARK_ATTR = "__raptor_samples_axis__"
@@ -47,7 +51,7 @@ class _Marked:
 def samples_first(x):
     """Mark ``x`` as sample-major: its FIRST axis holds the samples,
     ``(N, w)``. Zero-copy, honoured for any shape, accepted by every hawk
-    (and eagle) door that binds per-sample planes, and it beats the call's
+    (and backend) runtime that binds per-sample planes, and it beats the call's
     ``layout=``; a shape that contradicts it is refused naming the argument.
     hawk still binds by address, so a ``samples_first`` plane must be a free
     transposed view (its ``.T`` C-contiguous), as any sample-major plane."""
@@ -66,8 +70,8 @@ def check_layout(layout) -> None:
     ``"samples_last"``."""
     if layout is not None and layout not in LAYOUTS:
         raise HawkError(
-            f"layout={layout!r} is not one of 'samples_first' (planes are "
-            f"(N, w)), 'samples_last' (planes are (w, N)), or None")
+            f"layout={layout!r} is not one of 'samples_first' (arrays are "
+            f"(N, w)), 'samples_last' (arrays are (w, N)), or None")
 
 
 def split_marks(arrays: dict, layout=None):
@@ -83,6 +87,67 @@ def split_marks(arrays: dict, layout=None):
     if not axes:
         return arrays, axes
     return {n: (v.array if n in axes else v) for n, v in arrays.items()}, axes
+
+
+#: The ``memoryview`` format character of a DLPack ``(type code, bits)``: 0 signed, 1 unsigned, 2 float, 6 bool.
+_FORMAT_OF_DLPACK = MappingProxyType({(0, 8): "b", (0, 16): "h", (0, 32): "i", (0, 64): "q", (1, 8): "B", (1, 16): "H",
+                                      (1, 32): "I", (1, 64): "Q", (2, 16): "e", (2, 32): "f", (2, 64): "d", (6, 8): "?"})
+
+
+class _Described:
+    """What the host library states of an array that is not a NumPy array and exports DLPack: the members of a ``memoryview`` that
+    hawk's checks read (``shape``, ``ndim``, ``format``, ``itemsize``, ``readonly``, the two contiguities)."""
+
+    def __init__(self, layout: dict) -> None:
+        code, bits, _lanes = layout["dtype"]
+        self.shape = tuple(layout["shape"])
+        self.ndim = len(self.shape)
+        self.format = _FORMAT_OF_DLPACK.get((code, bits), "?")
+        self.itemsize = max(bits // 8, 1)
+        self.readonly = bool(layout["read_only"])
+        self._strides = layout["strides"]
+
+    def _contiguous(self, order) -> bool:
+        if 0 in self.shape:
+            return True         # no element: contiguous in both orders, whatever strides the library states
+        if self._strides is None:
+            return order == "C" or self.ndim <= 1
+        expect, shape = 1, self.shape
+        for axis in (reversed(range(self.ndim)) if order == "C" else range(self.ndim)):
+            if shape[axis] != 1 and self._strides[axis] != expect:
+                return False
+            expect *= shape[axis]
+        return True
+
+    @property
+    def c_contiguous(self) -> bool:
+        return self._contiguous("C")
+
+    @property
+    def f_contiguous(self) -> bool:
+        return self._contiguous("F")
+
+
+def is_ndarray(value) -> bool:
+    """Whether ``value`` is a NumPy array: the one kind of array hawk makes views of (transpose, reshape, slice) with NumPy's own
+    methods. An array of any other library is handed over as it is. NumPy is not imported here: a value cannot be one of its
+    arrays before the process has loaded it."""
+    numpy = sys.modules.get("numpy")
+    return numpy is not None and isinstance(value, numpy.ndarray)
+
+
+def describe(value, name=None):
+    """The shape, dtype and flags of ``value``: its ``memoryview`` for a NumPy array (or a plain buffer, which the checks refuse
+    by name), else what the host library reads from the DLPack tensor of an array of another library, whether or not it also
+    exports a buffer (:class:`_Described`). ``name`` is the argument ``value`` is bound as, which a refusal of its DLPack names."""
+    if is_ndarray(value) or not hasattr(value, "__dlpack__"):
+        try:
+            return memoryview(value)
+        except TypeError:
+            raise TypeError(f"{type(value).__name__} exports neither the buffer protocol nor DLPack") from None
+    from . import _place, backends  # _place reads this module's layout marker
+
+    return _Described(_place.layout(backends.host()._runtime_door(), value, name))
 
 
 def _is_single(shape: tuple, width: int) -> bool:
@@ -125,14 +190,16 @@ def plane_layout(mv: memoryview, width: int, axis=None, layout=None) -> str:
     return "view" if mv.f_contiguous else "copy"
 
 
+@dataclass(frozen=True)
 class LayoutChoice:
     """One call's layout choices: the per-call ``layout`` and the per-array
     markers. :meth:`of` classifies one bound plane under them."""
 
-    __slots__ = ("layout", "axes")
+    layout: str | None = None
+    axes: dict | None = None
 
-    def __init__(self, layout=None, axes=None):
-        self.layout, self.axes = layout, axes or {}
+    def __post_init__(self):
+        object.__setattr__(self, "axes", self.axes or {})
 
     def of(self, name: str, mv: memoryview, width: int) -> str:
         return plane_layout(mv, width, self.axes.get(name), self.layout)
@@ -172,7 +239,7 @@ def mixed_refusal(single: tuple, batch: tuple) -> str:
         f"{s_name!r} is one sample (shape {s_shape}) but {b_name!r} is a batch "
         f"of {b_n} (shape {b_shape}); a call is one sample or one batch, never "
         f"both. A value shared by every sample is a Param (scalar) or a Table "
-        f"(vector); a Grid kernel's per-lane input also takes a scalar; or tile it "
+        f"(vector); a Grid kernel's per-sample input also takes a scalar; or tile it "
         f"once: {tile}"
     )
 
@@ -181,13 +248,12 @@ def sample_major_refusal(name: str, shape: tuple, width: int) -> str:
     """The refusal for a sample-major plane only a copy could bind."""
     return (
         f"argument {name!r}: given sample-major, shape {shape}, but this "
-        f"kernel's plane is component-major ({width}, L). hawk.runtime binds "
-        f"by address and never copies, so it accepts a sample-major plane only "
+        f"kernel's array is component-major ({width}, L). hawk.runtime binds "
+        f"by address and never copies, so it accepts a sample-major array only "
         f"as a zero-copy transposed view (the .T of a contiguous ({width}, L) "
         f"array). Pass np.ascontiguousarray({name}.T), mark a free view with "
         f"hawk.samples_first({name}), allocate it as "
-        f"({width}, L), or launch through eagle, which copies it with an "
-        f"eagle.LayoutWarning"
+        f"({width}, L), or pass layout=\"samples_first\", which copies it"
     )
 
 
@@ -199,7 +265,7 @@ def ambiguous_refusal(name: str, shape: tuple, width: int) -> str:
         f"as sample-major (L, {width}) with L = {shape[-1]} (samples first); "
         f"hawk will not guess. Say which axis holds the samples, zero-copy: "
         f"pass layout=\"samples_first\" or layout=\"samples_last\" to the "
-        f"call (resolves every ambiguous plane), or mark this array: "
+        f"call (resolves every ambiguous array), or mark this array: "
         f"hawk.samples_first({name}) / hawk.samples_last({name})"
     )
 
@@ -222,3 +288,31 @@ def layout_refusal(kind: str, name: str, shape: tuple, width: int, axis=None) ->
     if kind == "conflict":
         return conflict_refusal(name, shape, width, axis)
     return sample_major_refusal(name, shape, width)
+
+
+def is_real_number(value) -> bool:
+    """Whether ``value`` is a Python ``bool``, ``int`` or ``float``, or a NumPy scalar of a real or boolean dtype."""
+    if isinstance(value, (bool, int, float)):
+        return True
+    numpy = sys.modules.get("numpy")
+    return numpy is not None and isinstance(value, numpy.generic) and value.dtype.kind in "biuf"
+
+
+def number_as_cell(name: str, value, dtype: str):
+    """The Python number ``value`` for the one-cell plane ``name`` as a 0-d array of the slot's ``dtype`` (``float64``, ``int32``,
+    ...), made once. A value the dtype cannot hold (a fraction for an integer slot, a number out of the integer range or
+    beyond the float width, a bool for a number slot or the reverse) is refused by name."""
+    import numpy
+
+    target = numpy.dtype(dtype)
+    kind = numpy.asarray(value).dtype.kind
+    if target.kind == "b":
+        fits = kind == "b"
+    elif target.kind in "iu":
+        limits = numpy.iinfo(target)
+        fits = kind in "iu" and limits.min <= int(value) <= limits.max
+    else:
+        fits = kind in "iuf" and (not numpy.isfinite(value) or bool(numpy.isfinite(numpy.array(value, dtype=target))))
+    if not fits:
+        raise HawkError(f"argument {name!r}: the Python {type(value).__name__} {value!r} does not fit the array's dtype {dtype}")
+    return numpy.array(value, dtype=target)

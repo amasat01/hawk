@@ -20,8 +20,7 @@ import hawk
 import hawk.math as hm
 from hawk import Int32, Matrix, Mutable, Scalar, Vector
 from hawk.diff import jvp, vjp
-from hawk.artifact import build_bundle, emit_source
-from hawk import runtime as rt
+from hawk.artifact import emit_source
 
 N = 128
 
@@ -34,7 +33,7 @@ def _held(m: Mutable[Vector[N]], k: Int32, y: Mutable[Scalar]):
 
 @hawk.kernel
 def _held_free(m: Mutable[Vector[N]], k: Int32, y: Mutable[Scalar]):
-    y = hm.real(k)
+    y = hm.floating(k)
     m = m * 2.0
 
 
@@ -46,7 +45,7 @@ def _held512(m: Mutable[Vector[512]], k: Int32, y: Mutable[Scalar]):
 
 @hawk.kernel
 def _free512(m: Mutable[Vector[512]], k: Int32, y: Mutable[Scalar]):
-    y = hm.real(k)
+    y = hm.floating(k)
     m = m * 2.0
 
 
@@ -110,8 +109,12 @@ def _plain(v: Vector[N], k: Int32, y: Mutable[Scalar]):
     y = v[k]
 
 
+from hawk.build_settings import BuildSettings
+
+
 def _text(kernel, target):
-    return emit_source(kernel, mode="float64", targets=(target,)).sources[target].text
+    # emit_source gives the spec's own wide form (a device build takes the team form under auto): the test pins the thread form
+    return emit_source(kernel, precision="float64", targets=(target,), settings=BuildSettings(wide_form="thread")).sources[target].text
 
 
 @pytest.mark.parametrize("target", ["host", "cuda"])
@@ -140,9 +143,9 @@ def host(tmp_path_factory, cache_dir):
     root = tmp_path_factory.mktemp("itemcopies")
     kernels = (_held, _held_free, _after, _static, _looped, _matrix, _scaled, _chain, _unary, _plain, _derived,
                _JVP, _VJP, _held512, _free512)
-    b = build_bundle(list(kernels), root, targets=("host",), cache_dir=cache_dir,
-                     host_profile="native", mode="float64")
-    return lambda kernel: rt.load(b.directory, kernel.name, sidecar_of(b, kernel.name))
+    b = hawk.build(list(kernels), root, targets=("host",), cache_dir=cache_dir,
+                     options={"host.profile": "native"}, precision="float64")
+    return lambda kernel: hawk.load(b.directory, kernel.name, sidecar_of(b, kernel.name))
 
 
 def _inputs(n, seed=5):
@@ -163,7 +166,7 @@ def test_a_mutable_read_stores_what_the_interpreter_stores_bitwise(host, kernel)
     cases = _mutable_cases(n)[kernel]
     planes = {name: a.copy() for name, a in cases.items()}
     y = np.zeros(n)
-    rt.run(host(kernel), **planes, y=y)
+    hawk.run(host(kernel), **planes, y=y)
     for j in range(n):
         env = {name: (a[:, j] if a.ndim == 2 else a[j]) for name, a in cases.items()}
         want = evaluate(kernel.sinks, env)
@@ -174,8 +177,8 @@ def test_the_derivatives_equal_the_interpreters_bitwise(host):
     n = 9
     v, dv, s, k = _inputs(n)
     dm, dy, bar = np.zeros((N, n)), np.zeros(n), np.zeros((N, n))
-    rt.run(host(_JVP), dot_m=dm, dot_y=dy, dot_v=dv, k=k)
-    rt.run(host(_VJP), k=k, bar_y=s, bar_m=np.zeros((N, n)), bar_v=bar)
+    hawk.run(host(_JVP), dot_m=dm, dot_y=dy, dot_v=dv, k=k)
+    hawk.run(host(_VJP), k=k, bar_y=s, bar_m=np.zeros((N, n)), bar_v=bar)
     for j in range(n):
         want = evaluate(_JVP.sinks, {"dot_v": dv[:, j], "k": int(k[j])})
         assert dy[j] == want["dot_y"] and np.array_equal(dm[:, j], want["dot_m"]), j
@@ -189,12 +192,12 @@ def test_the_host_values_are_the_interpreters_bitwise(host):
     cases = {_scaled: dict(v=v, s=s, k=k), _chain: dict(v=v, w=w, s=s, k=k), _unary: dict(v=v, k=k)}
     for kernel, planes in cases.items():
         y = np.zeros(n)
-        rt.run(host(kernel), **planes, y=y)
+        hawk.run(host(kernel), **planes, y=y)
         for j in range(n):
             env = {name: (a[:, j] if a.ndim == 2 else a[j]) for name, a in planes.items()}
             assert y[j] == evaluate(kernel.sinks, env)["y"], (kernel.name, j)
     y, mm = np.zeros(n), v.copy()
-    rt.run(host(_held), m=mm, k=k, y=y)
+    hawk.run(host(_held), m=mm, k=k, y=y)
     for j in range(n):
         want = evaluate(_held.sinks, {"m": v[:, j], "k": int(k[j])})
         assert y[j] == want["y"] and np.array_equal(mm[:, j], want["m"]), j
@@ -203,8 +206,6 @@ def test_the_host_values_are_the_interpreters_bitwise(host):
 @pytest.mark.gpu
 def test_the_device_value_equals_the_host(host):
     import cupy as cp
-    import eagle
-    import eagle.plan
 
     n = 33
     v, w, s, k = _inputs(n)
@@ -218,12 +219,12 @@ def test_the_device_value_equals_the_host(host):
              _VJP: (dict(k=k, bar_y=s, bar_m=zeros), dict(bar_v=zeros))}
     for kernel, (ins, outs) in cases.items():
         want = {name: a.copy() for name, a in outs.items()}
-        rt.run(host(kernel), **ins, **want)
+        hawk.run(host(kernel), **ins, **want)
         built = [_derived, kernel] if kernel in (_JVP, _VJP) else [kernel]      # a derivative ships with its primal
-        plan = eagle.plan.auto(built, targets=("cuda",), scalar_type="float64")[-1]
+        plan = hawk.deploy(built, targets=("host", "cuda"), precision="float64")[-1]
         arrays = {name: cp.asarray(a) for name, a in (ins | outs).items()}
         plan.bind(**arrays).launch()
-        cp.cuda.runtime.deviceSynchronize()
+        hawk.synchronize()
         for name, a in want.items():
             np.testing.assert_allclose(cp.asnumpy(arrays[name]), a, rtol=1e-14, err_msg=f"{kernel.name}.{name}")
 
@@ -237,7 +238,7 @@ def _best(kernel, load, planes, reps=40):
         if fresh is not None:
             planes["m"] = fresh.copy()      # the kernel doubles it: keep every run on finite values
         t0 = time.perf_counter()
-        rt.run(fn, **planes, y=out)
+        hawk.run(fn, **planes, y=out)
         best = min(best, time.perf_counter() - t0)
     return best
 

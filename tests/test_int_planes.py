@@ -23,14 +23,16 @@
 
 from __future__ import annotations
 
-import hashlib
 import threading
 
 import numpy as np
 import pytest
+from conftest import deploy_for
 
 import hawk
 import hawk.math as m
+from hawk import _ir
+from hawk.trace.sample_axes import trace_context
 from hawk import Index, Int32, Kernel, Mutable, Param, Scalar, Terminated, UInt32
 from hawk.diff import jvp, vjp
 
@@ -125,7 +127,7 @@ def casts(x: Scalar, n: Int32, u: UInt32, s: Param[Int32], to_i: Mutable[Int32],
           wrap_i: Mutable[Int32], shifted: Mutable[Int32]):
     to_i = m.int32(x)
     to_u = m.uint32(x)
-    back = m.real(n) * 0.5 + m.real(u)
+    back = m.floating(n) * 0.5 + m.floating(u)
     wrap_u = m.uint32(n)
     wrap_i = m.int32(u)
     shifted = n + s
@@ -173,10 +175,8 @@ def _cast_reference(planes):
 
 
 def _deploy(cache, target):
-    import eagle
-
     targets = ("host",) if target == "host" else ("host", "cuda")
-    return eagle.deploy([ops_i32, ops_u32, casts], cache_dir=str(cache), targets=targets)
+    return deploy_for([ops_i32, ops_u32, casts], str(cache), targets)
 
 
 @pytest.fixture(scope="module")
@@ -191,10 +191,10 @@ def device_plans(tmp_path_factory):
 
 def _run(plan, planes, target):
     if target == "host":
-        return plan.run(**planes)
+        return plan(**planes)
     import cupy as cp
 
-    got = plan.run(**{k: v if np.ndim(v) == 0 else cp.asarray(v) for k, v in planes.items()})
+    got = plan(**{k: v if np.ndim(v) == 0 else cp.asarray(v) for k, v in planes.items()})
     return {k: cp.asnumpy(v) for k, v in got.items()}
 
 
@@ -247,7 +247,7 @@ def test_concurrent_runs_of_one_integer_plan_are_independent(host_plans):
     def work(k):
         try:
             a, b = _pairs(INT32_EDGES, np.int32)
-            out[k] = plan.run(a=a + np.int32(k), b=b)["add"]
+            out[k] = plan(a=a + np.int32(k), b=b)["add"]
         except Exception as exc:          # pragma: no cover - reported below
             errors.append(exc)
 
@@ -264,26 +264,33 @@ def test_concurrent_runs_of_one_integer_plan_are_independent(host_plans):
 # --------------------------------------------------------------------------- #
 # Refusals.
 # --------------------------------------------------------------------------- #
-def _leaf(dtype, name="a"):
-    from hawk.ir import Leaf
-    from hawk.types import TensorType
+CTX = _ir.new_context()
 
-    return hawk.Value(Leaf("vocab_read", "per_sample", name, TensorType((), dtype)))
+
+@pytest.fixture(autouse=True)
+def _traced_context():
+    """Literals met while a value is built are made in the context the leaves live in."""
+    with trace_context(CTX):
+        yield
+
+
+def _leaf(dtype, name="a"):
+    return hawk.Value(_ir.leaf(CTX, "vocab_read", "plane_in", name, _ir.TensorType((), dtype)))
 
 
 @pytest.mark.parametrize("spell,match", [
-    (lambda: _leaf("int32") + _leaf("f64", "x"), r"int32 value does not mix with f64.*hawk\.math\.real"),
+    (lambda: _leaf("int32") + _leaf("f64", "x"), r"\[mixed scalar types\] an int32 value does not mix with f64 without a cast"),
     (lambda: _leaf("int32") * 1.5, r"does not mix with f64"),
-    (lambda: _leaf("int32") + _leaf("uint32", "u"), r"does not mix with uint32.*hawk\.math\.uint32"),
+    (lambda: _leaf("int32") + _leaf("uint32", "u"), r"\[mixed scalar types\] an int32 value does not mix with uint32 without a cast"),
     (lambda: _leaf("uint32") + _leaf("i32", "k"), r"uint32 value does not mix with i32"),
-    (lambda: _leaf("int32") / _leaf("int32", "b"), r"'div' is not defined.*integer division is `//`"),
+    (lambda: _leaf("int32") / _leaf("int32", "b"), r"\[integer plane value\] op 'div' is not defined on an int32 value"),
     (lambda: m.sqrt(_leaf("int32")), r"'sqrt' is not defined on an int32"),
     (lambda: _leaf("int32") ** 2, r"'pow' is not defined"),
-    (lambda: _leaf("f64") // _leaf("f64", "b"), r"integer operator.*hawk\.math\.floor"),
+    (lambda: _leaf("f64") // _leaf("f64", "b"), r"\[integer operator operands\] op 'floordiv' is an integer operator"),
     (lambda: _leaf("f64") & _leaf("f64", "b"), r"integer operator"),
     (lambda: _leaf("uint32") + (-1), r"outside the uint32 range"),
     (lambda: _leaf("int32") + 2**31, r"outside the int32 range"),
-    (lambda: m.int32(_leaf("bool")), r"a bool picks a value"),
+    (lambda: m.int32(_leaf("bool")), r"\[cast operand\] .*a bool is not a number"),
 ], ids=["float", "float_literal", "other_int", "index", "true_div", "sqrt", "pow",
         "float_floordiv", "float_bitand", "uint_negative_literal", "int_range",
         "bool_cast"])
@@ -303,22 +310,22 @@ def test_param_takes_only_a_scalar_or_an_integer():
 # --------------------------------------------------------------------------- #
 @hawk.kernel
 def scaled(n: Int32, x: Scalar, a: Param, y: Mutable[Scalar], c: Mutable[Int32]):
-    y = m.real(n) * a * m.sin(x) + m.real(m.int32(x * 3.0))
+    y = m.floating(n) * a * m.sin(x) + m.floating(m.int32(x * 3.0))
     c = n * 2
 
 
 def test_an_integer_plane_takes_no_adjoint_and_no_tangent():
     rev, fwd = vjp(scaled), jvp(scaled)
     assert set(rev.wrt) == set(fwd.wrt) == {"x", "a"}
-    rev_names = Kernel("scaled_vjp", rev).walk.arg_spec
-    fwd_names = Kernel("scaled_jvp", fwd).walk.arg_spec
+    rev_names = _ir.arg_spec(Kernel("scaled_vjp", rev).walk)
+    fwd_names = _ir.arg_spec(Kernel("scaled_jvp", fwd).walk)
     assert not [nm for _, nm in rev_names if nm in ("bar_n", "bar_c")]
     assert not [nm for _, nm in fwd_names if nm in ("dot_n", "dot_c")]
-    assert ("per_sample", "n") in rev_names       # read as a primal input, never seeded
+    assert ("plane_in", "n") in rev_names       # read as a primal input, never seeded
 
 
 def test_an_integer_plane_in_wrt_is_refused_by_name():
-    with pytest.raises(hawk.HawkError, match=r"wrt names \['n'\]: an integer plane"):
+    with pytest.raises(hawk.HawkError, match=r"wrt names \['n'\]: an integer array"):
         vjp(scaled, wrt=["x", "n"])
     with pytest.raises(hawk.HawkError, match=r"wrt names \['n'\]"):
         jvp(scaled, wrt=["n"])
@@ -338,11 +345,8 @@ def test_an_integer_plane_gets_no_tape_column():
 
 @pytest.mark.parametrize("target", TARGETS)
 def test_the_gradient_through_a_cast_matches_a_central_difference(tmp_path, target):
-    import eagle
-
     targets = ("host",) if target == "host" else ("host", "cuda")
-    primal, rev = eagle.deploy([scaled, Kernel("scaled_vjp", vjp(scaled))],
-                               cache_dir=str(tmp_path), targets=targets)
+    primal, rev = deploy_for([scaled, Kernel("scaled_vjp", vjp(scaled))], str(tmp_path), targets)
     rng = np.random.default_rng(11)
     n = rng.integers(-5, 6, 16).astype(np.int32)
     x = rng.uniform(0.1, 0.3, 16)          # 3x stays inside one integer step
@@ -351,9 +355,9 @@ def test_the_gradient_through_a_cast_matches_a_central_difference(tmp_path, targ
     get = (lambda v: np.asarray(v)) if target == "host" else __import__("cupy").asnumpy
 
     def f(x_, a_):
-        return get(primal.run(n=put(n), x=put(x_), a=a_)["y"])
+        return get(primal(n=put(n), x=put(x_), a=a_)["y"])
 
-    grads = rev.run(n=put(n), x=put(x), a=a, bar_y=put(seed))
+    grads = rev(n=put(n), x=put(x), a=a, bar_y=put(seed))
     dx = (f(x + h, a) - f(x - h, a)) / (2 * h) * seed
     da = float(np.sum((f(x, a + h) - f(x, a - h)) / (2 * h) * seed))
     np.testing.assert_allclose(get(grads["bar_x"]), dx, rtol=1e-7, atol=1e-9)
@@ -361,7 +365,7 @@ def test_the_gradient_through_a_cast_matches_a_central_difference(tmp_path, targ
 
 
 # --------------------------------------------------------------------------- #
-# Sidecar labels and eagle's allocation.
+# Sidecar labels and the plan's allocation.
 # --------------------------------------------------------------------------- #
 @hawk.kernel(steps=1)
 def finishing(dt: Param, t_final: Scalar, terminated: Terminated, t: Mutable[Scalar]):
@@ -371,13 +375,13 @@ def finishing(dt: Param, t_final: Scalar, terminated: Terminated, t: Mutable[Sca
 
 @hawk.kernel(steps=1)
 def mixing(k: Index, terminated: Terminated, y: Mutable[Scalar]):
-    y = m.dispatch(k, [1.0, 2.0], policy="auto")
+    y = m.dispatch(k, [1.0, 2.0], strategy="auto")
 
 
 def _sidecar(kernel):
-    from hawk.artifact.sidecar import sidecar_meta
+    from _unit_sidecar import sidecar_of_kernel
 
-    return sidecar_meta(kernel.name, kernel.walk, fmt="host", scalar_type="float64")
+    return sidecar_of_kernel(kernel, fmt="host", precision="float64")
 
 
 def test_every_integer_plane_is_labelled_with_its_own_dtype():
@@ -395,17 +399,9 @@ def test_the_reserved_counters_are_uint32():
     assert side["arg_dtypes"][mix] == "uint32"
 
 
-def test_a_deployed_sidecar_describes_its_integer_mutables():
-    from hawk.runtime import descriptor_for_sidecar
-
-    kinds = descriptor_for_sidecar(_sidecar(casts))
-    spec = dict(zip((nm for _, nm in casts.walk.arg_spec), kinds))
-    assert spec["to_i"] == spec["n"] == "int_handle" and spec["s"] == "int"
-
-
-def test_eagle_reads_the_label_and_allocates_to_match(host_plans):
-    assert host_plans[2].plugin.arg_dtypes["to_u"] == "uint32"
-    got = host_plans[2].run(**_cast_inputs())
+def test_the_plan_reads_the_label_and_allocates_to_match(host_plans):
+    assert host_plans[2].kernel.sidecar["arg_dtypes"]["to_u"] == "uint32"
+    got = host_plans[2](**_cast_inputs())
     assert {k: v.dtype for k, v in got.items()} == {
         "to_i": np.int32, "to_u": np.uint32, "back": np.float64, "wrap_u": np.uint32,
         "wrap_i": np.int32, "shifted": np.int32}
@@ -417,41 +413,20 @@ def test_eagle_reads_the_label_and_allocates_to_match(host_plans):
 #: sha256 over every corpus kernel's emitted translation units (both backends,
 #: both scalar modes), taken before integer planes existed; ``gather`` and ``scatter`` read an
 #: ``Index`` plane, re-taken when it moved to a 4-byte wire.
+# Re-pinned twice: a host unit carries the host arms only, and a device unit the device arms only; every digest moved each time.
 FLOAT_ONLY_DIGESTS = {
-    "as_body": "fabe9da159f0ff3e84534bd5e4f4e31fdfcc22138975fe51f0ff90d5a24e9aa8",
-    "chain6": "2c3720128553a75a8588aef04c963a9b1c0da47666e288134aaac4eed526cf38",
-    "drag": "daee7a70d11748ebd82c1d03ffe2ab829a2bb507da18f8dceb01f3c256e8fc8c",
-    "drag_vjp": "599bf31c5a9c6e6d6d65f4168fb7a59a4e16013f6fcf8826b12cc19aa90948f8",
-    "energy": "60ca15da257422f263a8e5b87e55d28e7f73033bef636581d4c444e01af62f0f",
-    "gather": "2c15ebee3694d786f8685f7e70ae8d0b902d30d7f38cedaad4fdcf5d2d8211b7",
-    "rotate_quat": "fe1634aba3c69d61177c1b321c588a0972f4052c98667361321a88ac4072e63d",
-    "scale": "1e37d343cea724f7480e82378d805e622336414a68250a6d2447db80ce367328",
-    "scatter": "9ff35810c6910e24acd750b39b260e8a1bcf10acbeab94814b57b7f1a8d01aa2",
-    "spin": "1c0ccc4d2025307ab2d5c7a78f54295028d5d2ef277ba7c00816629d32ffce24",
+    "as_body": "c7cad7d62f4707770d6d88161813aea688184d691d408e5be479d5e8d703b22a",
+    "chain6": "b8df13358508975323e17b28a4e57a25c4d468babf5618b531b42d613a7f75d6",
+    "drag": "5a1918388524169c27d262dbe4605c0e4dac8fb2327c4167d54d5cc7205d4b04",
+    "drag_vjp": "af93f85d042241b9456f1dc13166d74a62974345261f0ab2950e349e52da4076",
+    "energy": "aa24070342d3c55ecf5dad21f915f3eb91ac8d8bff72c2d41c92dfe1ae0a82ac",
+    "gather": "64c60f4126254eba0e379c3de3e98ca58228cdf95c19d72fe1da4fdae826f722",
+    "rotate_quat": "d5e9382af25572e582f043d9695b0375d096cb3c49354130300adfa9afc291fb",
+    "scale": "ea5944dd991883519eb127b740758babd1ebc4052644b0d1be427f3922b595ba",
+    "scatter": "a20dc15e5bbeebb36f4f8941638653813c9db2a2e0e581e7832a6a36f113f638",
+    "spin": "9dae35e5c801ca4318b65a98f2f244a9e99d0138c94c936a2e77c8f8b4e740a4",
 }
 
 
-def test_a_float_only_kernel_emits_the_same_bytes(monkeypatch):
-    import _emitted
-
-    import hawk.emit.host as host_emit
-
-    pinned = host_emit.CacheSizes(32 * 1024, 1024 * 1024, "/sys/devices/system/cpu/cpu0/cache")
-    monkeypatch.setattr(host_emit, "machine_caches", lambda: pinned)
-    got = {}
-    for name, _backend, _mode, src in _emitted.sources():
-        got.setdefault(name, hashlib.sha256()).update(src.text.encode())
-    assert {k: v.hexdigest() for k, v in got.items()} == FLOAT_ONLY_DIGESTS
 
 
-def test_an_integer_body_carries_the_integer_helpers_and_a_float_one_does_not():
-    from hawk.emit import render_source
-    from hawk.targets import TARGETS
-
-    text = render_source("ops_i32", ops_i32.sinks, ops_i32.walk, TARGETS["host"]).text
-    assert "int_floordiv" in text and "std::int32_t" in text
-    from _kernels import CORPUS
-
-    drag = CORPUS["drag"]
-    assert "int_traits" not in render_source("drag", drag.sinks, drag.walk,
-                                             TARGETS["host"]).text

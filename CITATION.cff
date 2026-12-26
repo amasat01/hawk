@@ -2,7 +2,7 @@ cff-version: 1.2.0
 message: "If you use hawk, please cite it using the metadata below."
 type: software
 title: "hawk"
-abstract: "Kernels written once in Python and compiled into the captured graph at run time, with automatic differentiation, on the eagle runtime and aether."
+abstract: "Kernels written once in Python and compiled into the captured graph at run time, with automatic differentiation, through compiled backend libraries."
 authors:
   - family-names: "Masat"
     given-names: "Alessandro"

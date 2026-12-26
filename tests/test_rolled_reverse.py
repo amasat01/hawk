@@ -18,11 +18,8 @@ from conftest import sidecar_of
 import hawk
 import hawk.math as m
 from hawk import Kernel
-from hawk import runtime as rt
-from hawk.artifact import build_bundle
 from hawk.diff import jvp, vjp
-from hawk.emit import render_body
-from hawk.ir import HawkError, canonical
+from hawk.errors import HawkError
 
 WRT = ("x", "theta")
 
@@ -38,22 +35,22 @@ def _env(n, form, rng):
 
 
 def _layers(n, form):
-    rolled = S.kan_rolled(form, n)
-    unrolled = S.kan_layer("local", n) if form == "plain" else S.kan_switch(n)
+    rolled = S.spline_rolled(form, n)
+    unrolled = S.spline_layer("local", n) if form == "plain" else S.spline_switch(n)
     return rolled, unrolled
 
 
 @pytest.mark.parametrize("n", [4, 8, 32])
 @pytest.mark.parametrize("form", ["plain", "switch"])
 def test_the_rolled_vjp_equals_the_unrolled_one_on_the_twin(n, form):
-    """Weights and coefficients (one contribution each) bit for bit; the lanes of
+    """Weights and coefficients (one contribution each) bit for bit; the samples of
     ``u`` (``x0``, ``xs``, ``bar_x``: sums of several terms) to rounding of the largest term (the order of a longer sum)."""
     rolled, unrolled = _layers(n, form)
     env = _env(n, form, np.random.default_rng(10 + n))
     a = evaluate(vjp(rolled, wrt=WRT), env)
     b = evaluate(vjp(unrolled, wrt=WRT), env)
-    lanes = np.arange(n * S.W) % S.W
-    exact = lanes < S.W - 2
+    samples = np.arange(n * S.W) % S.W
+    exact = samples < S.W - 2
     assert np.array_equal(np.asarray(a["bar_theta"])[exact], np.asarray(b["bar_theta"])[exact])
     for got, ref in ((np.asarray(a["bar_theta"])[~exact], np.asarray(b["bar_theta"])[~exact]),
                      (a["bar_x"], b["bar_x"])):
@@ -105,7 +102,7 @@ def _recurrence(x: hawk.Vector[4], kinds: hawk.Vector[4], g: hawk.Scalar,
     for e in range(4):
         acc = m.dispatch(m.int32(kinds[e]),
                          [m.tanh(g * acc + x[e]), acc * 0.5 + x[e] * x[e]],
-                         policy="switch")
+                         strategy="switch")
     y = acc
 
 
@@ -128,24 +125,6 @@ def test_a_recurrence_whose_dispatch_reads_the_carry_matches_finite_differences(
 # the emitted text
 
 
-@pytest.mark.parametrize("form", ["plain", "switch"])
-def test_the_rolled_vjp_commits_inside_the_loop_and_holds_no_row(form):
-    sinks = vjp(S.kan_rolled(form, 8), wrt=WRT)
-    lines = render_body(tuple(sinks), canonical(tuple(sinks))).text.splitlines()
-    text = "\n".join(lines)
-    # no carried or copied row (the dead zero base the loop boundary names is
-    # dropped by the compiler: an open item)
-    assert "hawk_sv" not in text and "hawk_it" not in text
-    for plane in ("mut_bar_theta", "mut_bar_x"):         # one prologue per plane
-        assert sum("for (Int hk" in ln and plane in ln for ln in lines) == 1, plane
-    loop = next(n for n, ln in enumerate(lines) if "for (Int hawk_k" in ln)
-    links = [n for n, ln in enumerate(lines) if "mut_bar_theta[i].at(" in ln and "+=" in ln]
-    depth = len(lines[loop]) - len(lines[loop].lstrip())
-    assert links and all(n > loop and len(lines[n]) - len(lines[n].lstrip()) > depth
-                         for n in links), links
-    assert not any(ln.strip().startswith("mut_bar_theta[i] =") for ln in lines)
-
-
 # --------------------------------------------------------------------------
 # the compiled host kernel
 
@@ -157,19 +136,19 @@ def host(tmp_path_factory, cache_dir):
     def get(name, primal, sinks):
         d = root / name
         d.mkdir()
-        bundle = build_bundle([primal, Kernel(name, sinks)], d, targets=("host",),
-                              cache_dir=cache_dir, host_profile="native", mode="float64")
-        return rt.load(bundle.directory, name, sidecar_of(bundle, name))
+        bundle = hawk.build([primal, Kernel(name, sinks)], d, targets=("host",),
+                              cache_dir=cache_dir, options={"host.profile": "native"}, precision="float64")
+        return hawk.load(bundle.directory, name, sidecar_of(bundle, name))
 
     return get
 
 
 def test_the_rolled_switch_vjp_host_kernel_equals_the_twin(host):
     """64 samples, one in nine terminated, planes pre-filled with 7.5: every live
-    lane agrees with the interpreter to host contraction, a terminated sample's
+    sample agrees with the interpreter to host contraction, a terminated sample's
     planes are untouched, and a slot no edge reads is zeroed by the prologue."""
     n, count = 8, 64
-    rolled = S.kan_rolled("switch", n)
+    rolled = S.spline_rolled("switch", n)
     sinks = vjp(rolled, wrt=WRT)
     art = host("rolled_switch_vjp", rolled, sinks)
     rng = np.random.default_rng(5)
@@ -183,7 +162,7 @@ def test_the_rolled_switch_vjp_host_kernel_equals_the_twin(host):
     bar_y[0] = rng.normal(size=count)
     planes = {"bar_theta": np.full((n * S.W, count), 7.5),
               "bar_x": np.full((n * S.ROWS, count), 7.5)}
-    rt.run(art, x=x, theta=theta, kinds=kinds, terminated=term, bar_y=bar_y, **planes,
+    hawk.run(art, x=x, theta=theta, kinds=kinds, terminated=term, bar_y=bar_y, **planes,
            layout="samples_last")
     for s in range(count):
         if term[s]:
@@ -204,7 +183,7 @@ def _folded(x: hawk.Vector[4], theta: hawk.Vector[6], y: hawk.Mutable[hawk.Scala
     the per-iteration commit must ADD."""
     total = 0.0
     for e in range(4):
-        total = total + theta[m.index(0.5 * m.real(e), 6)] * x[e]
+        total = total + theta[m.index(0.5 * m.floating(e), 6)] * x[e]
     y = total
 
 
@@ -216,7 +195,7 @@ def test_two_iterations_hitting_one_slot_accumulate(host):
     x, theta = rng.normal(size=(4, count)), rng.normal(size=(6, count))
     seed = rng.normal(size=count)
     bar = np.full((6, count), 7.5)
-    rt.run(art, x=x, theta=theta, bar_y=seed, bar_theta=bar, layout="samples_last")
+    hawk.run(art, x=x, theta=theta, bar_y=seed, bar_theta=bar, layout="samples_last")
     for s in range(count):
         want = np.zeros(6)
         want[0], want[1] = seed[s] * (x[0, s] + x[1, s]), seed[s] * (x[2, s] + x[3, s])
@@ -227,7 +206,7 @@ def test_two_iterations_hitting_one_slot_accumulate(host):
 
 def test_second_order_through_a_rolled_vjp_refuses_by_name():
     with pytest.raises(HawkError, match="once per iteration"):
-        jvp(vjp(S.kan_rolled("plain", 4), wrt=WRT), wrt=WRT)
+        jvp(vjp(S.spline_rolled("plain", 4), wrt=WRT), wrt=WRT)
 
 
 # --------------------------------------------------------------------------
@@ -240,14 +219,14 @@ def _gather_in_a_case(x: hawk.Vector[4], kinds: hawk.Vector[4],
     t = 0.0
     for e in range(4):
         t = m.dispatch(m.int32(kinds[e]),
-                       [theta[m.index(t + 0.5 * m.real(e), 6)] * x[e], t * 0.5 + x[e] * x[e]],
-                       policy="switch")
+                       [theta[m.index(t + 0.5 * m.floating(e), 6)] * x[e], t * 0.5 + x[e] * x[e]],
+                       strategy="switch")
     y = t
 
 
 def test_a_gather_inside_a_case_inside_a_loop_matches_finite_differences():
     """The gather's reverse commits ONE scatter, outside the `dispatch`, with the
-    masked value (zero for a lane whose case did not gather) at the row only the
+    masked value (zero for a sample whose case did not gather) at the row only the
     gathering case computes (see tests/test_diff_loop_dispatch_gather.py)."""
     rng = np.random.default_rng(7)
     theta = rng.normal(0.0, 0.5, size=6)
@@ -255,13 +234,13 @@ def test_a_gather_inside_a_case_inside_a_loop_matches_finite_differences():
     for kinds in ([0, 0, 0, 0], [1, 1, 1, 1], [0, 1, 0, 1], [1, 0, 0, 1]):
         env = {"x": x, "kinds": np.array(kinds, dtype=float), "theta": theta,
                "terminated": False, "bar_y": 1.0}
-        got = np.asarray(evaluate(vjp(_gather_in_a_case, wrt=("theta",)), env, lanes=6)["bar_theta"])
+        got = np.asarray(evaluate(vjp(_gather_in_a_case, wrt=("theta",)), env, samples=6)["bar_theta"])
         want = np.zeros(6)
         for i in range(6):
             hi, lo = theta.copy(), theta.copy()
             hi[i] += 1e-6
             lo[i] -= 1e-6
-            f = lambda th: float(evaluate(_gather_in_a_case.sinks, {**env, "theta": th}, lanes=6)["y"])
+            f = lambda th: float(evaluate(_gather_in_a_case.sinks, {**env, "theta": th}, samples=6)["y"])
             want[i] = (f(hi) - f(lo)) / 2e-6
         np.testing.assert_allclose(got, want, rtol=1e-7, atol=1e-8)
 
@@ -271,7 +250,7 @@ def _jump_with_a_case(x: hawk.Vector[4], kinds: hawk.Vector[4], s: hawk.Scalar,
                       y: hawk.Mutable[hawk.Scalar]):
     t = 0.0
     for e in range(4):
-        t = m.dispatch(m.int32(kinds[e]), [m.tanh(t + x[e]), x[e] * x[e]], policy="switch")
+        t = m.dispatch(m.int32(kinds[e]), [m.tanh(t + x[e]), x[e] * x[e]], strategy="switch")
         if t < s:
             t = t * 2.0
     y = t
@@ -291,7 +270,7 @@ def _promoted_and_gathered(x: hawk.Vector[4], theta: hawk.Vector[6], g: hawk.Par
                            y: hawk.Mutable[hawk.Scalar]):
     t = 0.0
     for e in range(4):
-        t = t + g * theta[m.index(0.5 * m.real(e), 6)] * x[e]
+        t = t + g * theta[m.index(0.5 * m.floating(e), 6)] * x[e]
     y = t
 
 

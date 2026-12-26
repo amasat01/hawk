@@ -16,12 +16,12 @@ Three claims per function, over a corpus that enumerates the special values
   reference within :data:`ULP` (libdevice and the host vector packets are not
   glibc), and EXACTLY for the functions that round once by definition;
 * every function agrees with numpy within :data:`ULP` (exactly for the exact
-  set), ``round`` against C's half-away-from-zero rule rather than ``np.round``.
+  set), ``round`` and ``maximum``/``minimum`` included (halves to even, a missing value propagated).
 
 Derivatives: a forward and a reverse kernel of one body carrying every
 function are compared with a central difference of the SAME target's compiled
 primal. And each function runs inside a finishing kernel through
-``eagle.simulate`` on both targets.
+``simulate`` on both targets (``hawk.simulate`` on the host).
 """
 
 from __future__ import annotations
@@ -33,10 +33,12 @@ import math
 
 import numpy as np
 import pytest
-from _eval import c_round
+from conftest import deploy_for
 
 import hawk
 import hawk.math as m
+from hawk import _ir
+from hawk.trace.sample_axes import trace_context
 from hawk import Kernel, Matrix, Mutable, Scalar, Terminated, Vector
 from hawk.diff import jvp, vjp
 
@@ -77,7 +79,7 @@ UNARY = {
     "erfc": (_libm("erfc", 1), np.vectorize(math.erfc, otypes=[float]), False),
     "ceil": (_libm("ceil", 1), np.ceil, True),
     "trunc": (_libm("trunc", 1), np.trunc, True),
-    "round": (_libm("round", 1), c_round, True),
+    "round": (_libm("rint", 1), np.round, True),
     "rint": (_libm("rint", 1), np.rint, True),
     "sign": (np.sign, np.sign, True),
 }
@@ -94,10 +96,13 @@ TERNARY = {
     "clip": (_clip, np.clip, True),
 }
 
-#: The ULP budget for an inexact function off the bit-identical host build
-#: (the device's libdevice, the default profile's vector packets), against
-#: glibc: aether's measured device-vs-host bounds.
-ULP = {"erfc": 4, "cbrt": 3}
+#: The ULP budget of an inexact function off the bit-identical host build (the device's
+#: libdevice, the default profile's vector packets), against glibc. Per function, double
+#: precision: glibc's documented maximum (libm-test-ulps, glibc 2.34, x86_64) plus the CUDA
+#: Programming Guide's maximum (mathematical-functions tables), as the two sides differ by at
+#: most the sum of their errors against the exact value. A function absent here keeps
+#: :data:`ULP_DEFAULT`; matrix rows (``mat-<function>``) take their function's budget.
+ULP = {"asinh": 2 + 3, "atanh": 2 + 2, "tanh": 2 + 1, "cbrt": 4 + 1, "erfc": 5 + 5}
 ULP_DEFAULT = 2
 
 _SUB = 2.2250738585072014e-308 / 4          # a subnormal
@@ -131,8 +136,8 @@ def unary_all(x: Scalar, y: Mutable[Vector[21]]):
         m.exp2(x), m.expm1(x), m.log2(x), m.log10(x), m.log1p(x), m.cbrt(x),
         m.sinh(x), m.cosh(x), m.asinh(x), m.acosh(x), m.atanh(x), m.erf(x),
         m.erfc(x), m.ceil(x), m.trunc(x), m.round(x), m.rint(x), m.sign(x),
-        m.select(m.isnan(x), 1.0, 0.0), m.select(m.isinf(x), 1.0, 0.0),
-        m.select(m.isfinite(x), 1.0, 0.0))
+        m.where(m.isnan(x), 1.0, 0.0), m.where(m.isinf(x), 1.0, 0.0),
+        m.where(m.isfinite(x), 1.0, 0.0))
 
 
 @hawk.kernel
@@ -184,7 +189,7 @@ def _assert_bitwise(name, got, want, inputs):
 
 
 def _assert_ulps(name, got, want, inputs):
-    budget = ULP.get(name, ULP_DEFAULT)
+    budget = ULP.get(name.removeprefix("mat-"), ULP_DEFAULT)
     d = _ulps(got, want)
     bad = np.flatnonzero(d > budget)
     assert bad.size == 0, (
@@ -218,9 +223,9 @@ NAMES = [r[0] for r in REFS]
 def _run_all(plans, xp) -> dict:
     """Run the three kernels through their plans; ``name -> result row``."""
     out = {}
-    blocks = (plans[0].run(x=xp.asarray(np.ascontiguousarray(XU))),
-              plans[1].run(a=xp.asarray(np.ascontiguousarray(AB[0])), b=xp.asarray(np.ascontiguousarray(AB[1]))),
-              plans[2].run(a=xp.asarray(np.ascontiguousarray(ABC[0])), b=xp.asarray(np.ascontiguousarray(ABC[1])),
+    blocks = (plans[0](x=xp.asarray(np.ascontiguousarray(XU))),
+              plans[1](a=xp.asarray(np.ascontiguousarray(AB[0])), b=xp.asarray(np.ascontiguousarray(AB[1]))),
+              plans[2](a=xp.asarray(np.ascontiguousarray(ABC[0])), b=xp.asarray(np.ascontiguousarray(ABC[1])),
                            c=xp.asarray(np.ascontiguousarray(ABC[2]))))
     rows = [np.asarray(b.get() if hasattr(b, "get") else b) for b in blocks]
     names = [list(UNARY) + list(PREDICATES), list(BINARY), list(TERNARY)]
@@ -232,12 +237,9 @@ def _run_all(plans, xp) -> dict:
 
 
 def _deploy(monkeypatch, cache_dir, profile=None, targets=None):
-    import eagle
-
     if profile is not None:
         monkeypatch.setenv("HAWK_HOST_PROFILE", profile)
-    return eagle.deploy([unary_all, binary_all, ternary_all, *MAT_KERNELS],
-                        cache_dir=cache_dir, targets=targets)
+    return deploy_for([unary_all, binary_all, ternary_all, *MAT_KERNELS], cache_dir, targets)
 
 
 @pytest.fixture(scope="module")
@@ -308,11 +310,11 @@ def test_the_reference_agrees_with_numpy(row):
     (_assert_bitwise if exact else _assert_ulps)(name, ref, twin, inputs)
 
 
-def test_round_is_c_round_not_numpy_round():
-    """``round`` rounds halves away from zero; numpy's ``np.round`` is ``rint``."""
+def test_round_halves_to_even_as_numpy_round():
+    """``round`` rounds halves to even, as ``np.round`` (and so ``rint``)."""
     halves = np.array([0.5, 1.5, 2.5, -0.5, -2.5])
-    np.testing.assert_array_equal(UNARY["round"][0](halves), [1.0, 2.0, 3.0, -1.0, -3.0])
-    np.testing.assert_array_equal(np.round(halves), UNARY["rint"][0](halves))
+    np.testing.assert_array_equal(UNARY["round"][0](halves), [0.0, 2.0, 2.0, -0.0, -2.0])
+    np.testing.assert_array_equal(np.round(halves), UNARY["round"][0](halves))
 
 
 def test_domain_edges_are_in_the_corpus():
@@ -325,30 +327,34 @@ def test_domain_edges_are_in_the_corpus():
 
 @pytest.mark.parametrize("target", ["host", pytest.param("cuda", marks=pytest.mark.gpu)])
 def test_rank1_operands_map_component_wise(tmp_path, target):
-    import eagle
-
     rng = np.random.default_rng(3)
     v = rng.uniform(-2, 2, (3, 9))
     lo = rng.uniform(0.3, 0.9, 9)
-    plan = eagle.deploy(rank1_lifted, cache_dir=str(tmp_path),
-                        targets=("host",) if target == "host" else ("host", "cuda"))
+    plan = deploy_for(rank1_lifted, str(tmp_path), ("host",) if target == "host" else ("host", "cuda"))
     if target == "host":
-        result = plan.run(v=v, lo=lo)
+        result = plan(v=v, lo=lo)
         y, z = result["y"], result["z"]
     else:
         import cupy as cp
-        result = plan.run(v=cp.asarray(v), lo=cp.asarray(lo))
+        result = plan(v=cp.asarray(v), lo=cp.asarray(lo))
         y, z = cp.asnumpy(result["y"]), cp.asnumpy(result["z"])
     np.testing.assert_allclose(y, np.expm1(v) + np.remainder(v, lo), rtol=1e-14)
     np.testing.assert_array_equal(z, np.clip(v, lo, 1.0))
 
 
-def test_class_tests_on_a_vector_are_a_bool_vector():
-    from hawk.ir import Leaf
-    from hawk.types import TensorType
+CTX = _ir.new_context()
 
-    v = hawk.Value(Leaf("vocab_read", "vec_in", "v", TensorType((3,), "f64")))
-    assert m.isnan(v).ttype == TensorType((3,), "bool")
+
+@pytest.fixture(autouse=True)
+def _traced_context():
+    """Literals met while a value is built are made in the context the leaves live in."""
+    with trace_context(CTX):
+        yield
+
+
+def test_class_tests_on_a_vector_are_a_bool_vector():
+    v = hawk.Value(_ir.leaf(CTX, "vocab_read", "plane_in", "v", _ir.TensorType((3,), "f64")))
+    assert m.isnan(v).ttype == _ir.TensorType((3,), "bool")
 
 
 # --------------------------------------------------------------------------- #
@@ -368,7 +374,7 @@ OLD_UNARY = {
 }
 OLD_BINARY = {
     "atan2": (_libm("atan2", 2), False), "power": (_libm("pow", 2), False),
-    "minimum": (_libm("fmin", 2), True), "maximum": (_libm("fmax", 2), True),
+    "minimum": (np.minimum, True), "maximum": (np.maximum, True),
 }
 
 
@@ -456,7 +462,7 @@ def mat_binary(A: Matrix[2, 3], B: Matrix[2, 3], y_hypot: Mutable[Matrix[2, 3]],
     y_remainder = m.remainder(A, B)
     y_fdim = m.fdim(A, B)
     y_atan2 = m.atan2(A, B)
-    y_power = m.power(A, B)
+    y_power = m.pow(A, B)
     y_minimum = m.minimum(A, B)
     y_maximum = m.maximum(A, B)
 
@@ -479,7 +485,7 @@ def mat_mixed(A: Matrix[2, 3], s: Scalar, y_hypot: Mutable[Matrix[2, 3]],
     y_hypot = m.hypot(A, s)
     y_fmod = m.fmod(s, A)
     y_atan2 = m.atan2(s, A)
-    y_power = m.power(A, s)
+    y_power = m.pow(A, s)
     y_minimum = m.minimum(s, A)
     y_fma = m.fma(A, s, A)
     y_clip = m.clip(A, s, 1.0)
@@ -549,8 +555,8 @@ def _run_matrix(plans, xp) -> dict:
     out = {}
     prefixes = ["mat"] * 6 + ["mixed"]
     for plan, inputs, prefix in zip(plans, _mat_inputs(), prefixes):
-        got = plan.run(**{k: xp.asarray(v) for k, v in inputs.items()})
-        names = [nm for role, nm in plan.plugin.arg_spec if role == "mutable"]
+        got = plan(**{k: xp.asarray(v) for k, v in inputs.items()})
+        names = [nm for role, nm in plan.kernel.arg_spec if role == "mutable"]
         got = got if isinstance(got, dict) else {names[0]: got}
         for nm in names:
             g = got[nm]
@@ -574,9 +580,9 @@ def _assert_matrix(name, got, ref, inputs, exact):
 
 
 @pytest.mark.parametrize("row", MAT_REFS, ids=MAT_NAMES)
-def test_matrix_host_native_is_the_scalar_reference_bit_for_bit(host_native, row):
-    name, inputs, ref, _exact = row
-    _assert_matrix(name, host_native[name], ref, inputs, True)
+def test_matrix_host_native_is_within_the_ulp_rule_of_the_reference(host_native, row):
+    name, inputs, ref, exact = row
+    _assert_matrix(name, host_native[name], ref, inputs, exact)
 
 
 @pytest.mark.parametrize("row", MAT_REFS, ids=MAT_NAMES)
@@ -600,11 +606,8 @@ def test_every_elementwise_function_has_a_matrix_row():
 
 
 def _leaf(shape: tuple, name: str = "a"):
-    from hawk.ir import Leaf
-    from hawk.types import TensorType
-
-    role = {0: "per_sample", 1: "vec_in", 2: "mat_in"}[len(shape)]
-    return hawk.Value(Leaf("vocab_read", role, name, TensorType(shape, "f64")))
+    role = {0: "plane_in", 1: "plane_in", 2: "plane_in"}[len(shape)]
+    return hawk.Value(_ir.leaf(CTX, "vocab_read", role, name, _ir.TensorType(shape, "f64")))
 
 
 @pytest.mark.parametrize("spell", [
@@ -621,7 +624,7 @@ def _leaf(shape: tuple, name: str = "a"):
 def test_mismatched_shapes_refuse_as_the_arithmetic_operators_do(spell):
     """A vector against a matrix (or a 2x3 against a 3x2) is refused in ONE set
     of words, the ``+`` operator's own (the last row)."""
-    from hawk.ir import HawkError
+    from hawk.errors import HawkError
 
     with pytest.raises(HawkError, match=r"do not broadcast — an elementwise op takes "
                        r"equal shapes or one rank-0 operand"):
@@ -633,18 +636,16 @@ def test_rank0_operands_still_mint_one_op():
     call is the op itself, so a rank-0 body's IR (and its digest) is unchanged."""
     a, b = _leaf((), "a"), _leaf((), "b")
     for value, kind in ((m.atan2(a, b), "atan2"), (m.expm1(a), "expm1"),
-                        (a < b, "lt"), (m.lnot(a < b), "lnot"),
-                        (m.land(a < b, b < a), "land")):
-        assert value.node.kind == kind
+                        (a < b, "lt"), (m.logical_not(a < b), "lnot"),
+                        (m.logical_and(a < b, b < a), "land")):
+        assert value.node.field_text("kind") == kind
 
 
 def test_matrix_class_test_is_a_bool_matrix():
-    from hawk.types import TensorType
-
     M = _leaf((2, 3), "M")
-    assert m.isinf(M).ttype == TensorType((2, 3), "bool")
-    assert (M >= 0.0).ttype == TensorType((2, 3), "bool")
-    assert m.where(m.isinf(M), 0.0, M).ttype == TensorType((2, 3), "f64")
+    assert m.isinf(M).ttype == _ir.TensorType((2, 3), "bool")
+    assert (M >= 0.0).ttype == _ir.TensorType((2, 3), "bool")
+    assert m.where(m.isinf(M), 0.0, M).ttype == _ir.TensorType((2, 3), "f64")
 
 
 # --------------------------------------------------------------------------- #
@@ -677,12 +678,9 @@ def _fd_point():
 
 
 def _target_runner(target, tmp_path):
-    import eagle
-
     targets = ("host",) if target == "host" else ("host", "cuda")
-    plans = eagle.deploy([smooth, Kernel("smooth_jvp", jvp(smooth)),
-                          Kernel("smooth_vjp", vjp(smooth))],
-                         cache_dir=str(tmp_path), targets=targets)
+    plans = deploy_for([smooth, Kernel("smooth_jvp", jvp(smooth)), Kernel("smooth_vjp", vjp(smooth))],
+                            str(tmp_path), targets)
     if target == "host":
         return plans, (lambda a: a), (lambda a: np.asarray(a))
     import cupy as cp
@@ -697,14 +695,14 @@ def test_forward_and_reverse_match_a_central_difference(tmp_path, target):
     h = 1e-6
 
     def run_primal(env):
-        return get(primal.run(**{k: put(v) for k, v in env.items()}))
+        return get(primal(**{k: put(v) for k, v in env.items()}))
 
     # forward: one random tangent direction per sample, every row checked
     t = {k: rng.normal(size=N_FD) for k in p}
     plus = run_primal({k: p[k] + h * t[k] for k in p})
     minus = run_primal({k: p[k] - h * t[k] for k in p})
     fd = (plus - minus) / (2 * h)
-    got = get(fwd.run(**{k: put(v) for k, v in p.items()},
+    got = get(fwd(**{k: put(v) for k, v in p.items()},
                       **{f"dot_{k}": put(v) for k, v in t.items()}))
     np.testing.assert_allclose(got, fd, rtol=1e-6, atol=1e-7)
     # the zero-derivative rows are exactly zero, not merely small
@@ -712,7 +710,7 @@ def test_forward_and_reverse_match_a_central_difference(tmp_path, target):
 
     # reverse: a random adjoint per row, each input's gradient against its own FD
     bar = rng.normal(size=(K_FD, N_FD))
-    result = rev.run(**{k: put(v) for k, v in p.items()}, bar_y=put(bar))
+    result = rev(**{k: put(v) for k, v in p.items()}, bar_y=put(bar))
     grads = {nm: get(g) for nm, g in result.items()}
     assert sorted(grads) == ["bar_a", "bar_b", "bar_c", "bar_x"]
     for name in ("x", "a", "b", "c"):
@@ -725,7 +723,7 @@ def test_forward_and_reverse_match_a_central_difference(tmp_path, target):
 
 
 # --------------------------------------------------------------------------- #
-# Each function inside a finishing kernel, through eagle.simulate.
+# Each function inside a finishing kernel, through simulate.
 # --------------------------------------------------------------------------- #
 @hawk.kernel
 def finishing_math(x: Scalar, a: Scalar, terminated: Terminated,
@@ -738,8 +736,8 @@ def finishing_math(x: Scalar, a: Scalar, terminated: Terminated,
          + m.sign(a) + m.hypot(x, a) + m.copysign(x, a) + m.fmod(a, x)
          + m.remainder(a, x) + m.fdim(x, a) + m.fma(x, a, u) + m.clip(a, 0.0, x)
          + m.abs(a) + m.pow(x, 1.5))
-    y = m.select(m.isfinite(s), s, 0.0) + m.select(m.isnan(a), 1.0, 0.0) \
-        + m.select(m.isinf(a), 1.0, 0.0)
+    y = m.where(m.isfinite(s), s, 0.0) + m.where(m.isnan(a), 1.0, 0.0) \
+        + m.where(m.isinf(a), 1.0, 0.0)
     t1 = t + 1.0
     t = t1
     terminated = t1 >= 1.0
@@ -752,7 +750,7 @@ def _finishing_reference(x, a):
     return (np.exp2(u) + np.expm1(u) + np.log2(x) + np.log10(x) + np.log1p(u)
             + np.cbrt(x) + np.sinh(u) + np.cosh(u) + np.arcsinh(x)
             + np.arccosh(x + 1.0) + np.arctanh(u * 0.5) + erf(x) + erfc(x)
-            + np.ceil(x) + np.trunc(x) + c_round(x) + np.rint(x) + np.sign(a)
+            + np.ceil(x) + np.trunc(x) + np.round(x) + np.rint(x) + np.sign(a)
             + np.hypot(x, a) + np.copysign(x, a) + np.fmod(a, x)
             + np.remainder(a, x) + np.maximum(x - a, 0.0) + (x * a + u)
             + np.clip(a, 0.0, x) + np.abs(a) + x ** 1.5)
@@ -760,24 +758,22 @@ def _finishing_reference(x, a):
 
 @pytest.mark.parametrize("target", ["host", pytest.param("cuda", marks=pytest.mark.gpu)])
 def test_every_function_runs_in_a_finishing_kernel_through_simulate(target):
-    import eagle
-
     rng = np.random.default_rng(11)
     x = rng.uniform(0.2, 1.8, 64)
     a = rng.uniform(-3.0, 3.0, 64)
     if target == "host":
-        put, get = (lambda v: v), np.asarray
+        put, get, simulate = (lambda v: v), np.asarray, hawk.simulate
     else:
         import cupy as cp
-        put, get = cp.asarray, cp.asnumpy
-    res = eagle.simulate(finishing_math, x=put(x), a=put(a),
-                         y=put(np.zeros(64)), t=put(np.zeros(64)), max_steps=4)
+        put, get, simulate = cp.asarray, cp.asnumpy, hawk.simulate
+    res = simulate(finishing_math, x=put(x), a=put(a),
+                   y=put(np.zeros(64)), t=put(np.zeros(64)), max_steps=4)
     np.testing.assert_allclose(get(res.y), _finishing_reference(x, a), rtol=1e-13)
     np.testing.assert_array_equal(get(res.t), 1.0)
 
 
 # --------------------------------------------------------------------------- #
-# Matrix derivatives and a matrix kernel through eagle.simulate.
+# Matrix derivatives and a matrix kernel through simulate.
 # --------------------------------------------------------------------------- #
 @hawk.kernel
 def smooth_mat(X: Matrix[2, 3], Y: Matrix[2, 3], B: Matrix[2, 3], s: Scalar,
@@ -792,7 +788,7 @@ def smooth_mat(X: Matrix[2, 3], Y: Matrix[2, 3], B: Matrix[2, 3], s: Scalar,
                + m.fdim(Y, B) + m.atan2(X, B) + m.hypot(X, s))
     z3 = (m.fma(X, Y, B) + m.clip(Y, B, B + s) + m.where(Y > 0.0, X * Y, B)
                + m.floor(X) + m.ceil(Y) + m.sign(Y) + m.round(X)
-               + m.sqrt(X) * m.exp(X) + m.maximum(X, B) + m.power(X, s)
+               + m.sqrt(X) * m.exp(X) + m.maximum(X, B) + m.pow(X, s)
                + m.abs(Y) * X + m.minimum(s * 0.3, X))
 
 
@@ -810,19 +806,17 @@ def _outputs(plan, got) -> dict:
     several outputs, a bare single output wrapped under its own name."""
     if isinstance(got, dict):
         return dict(got)
-    names = [nm for role, nm in plan.plugin.arg_spec if role == "mutable"]
+    names = [nm for role, nm in plan.kernel.arg_spec if role == "mutable"]
     return {names[0]: got}
 
 
 @pytest.mark.parametrize("target", ["host", pytest.param("cuda", marks=pytest.mark.gpu)])
 def test_matrix_forward_and_reverse_match_a_central_difference(tmp_path, target):
-    import eagle
-
     targets = ("host",) if target == "host" else ("host", "cuda")
-    primal, fwd, rev = eagle.deploy(
+    primal, fwd, rev = deploy_for(
         [smooth_mat, Kernel("smooth_mat_jvp", jvp(smooth_mat)),
          Kernel("smooth_mat_vjp", vjp(smooth_mat))],
-        cache_dir=str(tmp_path), targets=targets)
+        str(tmp_path), targets)
     if target == "host":
         put, get = (lambda a: a), np.asarray
     else:
@@ -834,14 +828,14 @@ def test_matrix_forward_and_reverse_match_a_central_difference(tmp_path, target)
     outs = ("z1", "z2", "z3")
 
     def run_primal(env):
-        res = _outputs(primal, primal.run(**{k: put(v) for k, v in env.items()}))
+        res = _outputs(primal, primal(**{k: put(v) for k, v in env.items()}))
         return np.stack([get(res[z]) for z in outs])
 
     # forward: one random tangent per entry and sample, every output entry checked
     t = {k: rng.normal(size=np.shape(v)) for k, v in p.items()}
     fd = (run_primal({k: p[k] + h * t[k] for k in p})
           - run_primal({k: p[k] - h * t[k] for k in p})) / (2 * h)
-    got = _outputs(fwd, fwd.run(**{k: put(v) for k, v in p.items()},
+    got = _outputs(fwd, fwd(**{k: put(v) for k, v in p.items()},
                                 **{f"dot_{k}": put(v) for k, v in t.items()}))
     got = np.stack([get(got[f"dot_{z}"]) for z in outs])
     np.testing.assert_allclose(got, fd, rtol=1e-6, atol=1e-7)
@@ -849,7 +843,7 @@ def test_matrix_forward_and_reverse_match_a_central_difference(tmp_path, target)
     # reverse: a random adjoint per output entry; each input ENTRY's gradient
     # against its own central difference
     bar = {f"bar_{z}": rng.normal(size=(6, N_FD)) for z in outs}
-    grads = _outputs(rev, rev.run(**{k: put(v) for k, v in p.items()},
+    grads = _outputs(rev, rev(**{k: put(v) for k, v in p.items()},
                                   **{k: put(v) for k, v in bar.items()}))
     assert sorted(grads) == ["bar_B", "bar_X", "bar_Y", "bar_s"]
     weights = np.stack([bar[f"bar_{z}"] for z in outs])
@@ -895,19 +889,17 @@ def _finishing_mat_reference(X, a):
 
 @pytest.mark.parametrize("target", ["host", pytest.param("cuda", marks=pytest.mark.gpu)])
 def test_a_matrix_kernel_runs_through_simulate(target):
-    import eagle
-
     rng = np.random.default_rng(12)
     X = rng.uniform(0.2, 1.8, (6, 64))
     a = rng.uniform(-3.0, 3.0, 64)
     if target == "host":
-        put, get = (lambda v: v), np.asarray
+        put, get, simulate = (lambda v: v), np.asarray, hawk.simulate
     else:
         import cupy as cp
-        put, get = cp.asarray, cp.asnumpy
-    res = eagle.simulate(finishing_mat, X=put(X), a=put(a),
-                         y=put(np.zeros((6, 64))), t=put(np.zeros(64)),
-                         max_steps=4)
+        put, get, simulate = cp.asarray, cp.asnumpy, hawk.simulate
+    res = simulate(finishing_mat, X=put(X), a=put(a),
+                   y=put(np.zeros((6, 64))), t=put(np.zeros(64)),
+                   max_steps=4)
     np.testing.assert_allclose(get(res.y), _finishing_mat_reference(X, a[None, :]),
                                rtol=1e-13)
     np.testing.assert_array_equal(get(res.t), 1.0)

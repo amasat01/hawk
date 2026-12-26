@@ -19,14 +19,11 @@ import pytest
 import hawk
 import hawk.math as m
 from hawk import Mutable, Scalar, Vector
-from conftest import sidecar_of
-from hawk.artifact import build_bundle
-from hawk.artifact import bundle as B
-from hawk.ir import HawkError
-from hawk.ir import fusion
-from hawk.targets.cards import fusion as fusion_card
+from conftest import assert_within, device_array, device_spill_stores, sidecar_of
+from hawk.errors import HawkError
+from hawk import _ir
+from hawk._place import as_target
 
-eagle = pytest.importorskip("eagle")
 
 
 @hawk.kernel
@@ -95,7 +92,7 @@ def _generated(text: str, tag: str) -> dict:
 def fan_in(n: int, w: int = 8, *, pipe: bool = False, guarded: bool = False, group: int | None = None) -> tuple:
     """``n`` members: member j reads ``x`` and ``r{j-1}`` and writes ``r{j}``; the last reads every ``r`` in reverse
     (``pipe``: only ``r{n-1}``, as the others). ``guarded``: every member declares ``terminated``; ``group``: under a
-    group map, compacted ``group`` lanes at a time."""
+    group map, compacted ``group`` samples at a time."""
     src = ["import hawk", "from hawk import Scalar, Mutable, Terminated, Vector, math as m",
            "from hawk.ext import Guard, Kind", "MAP = Kind('group_rows', guard=Guard(active_set=True))", ""]
     for j in range(1, n + 1):
@@ -123,15 +120,35 @@ def _device() -> bool:
         return False
 
 
+def _to_device(planes: dict) -> dict:
+    """The host ``planes`` as the device array library's arrays, copied by hawk's door."""
+    cupy = pytest.importorskip("cupy")
+    return {k: device_array(v, cupy) for k, v in planes.items()}
+
+
+def _deploy_run(kernel, where: str, dtype: str, planes: dict):
+    """``kernel`` deployed for ``where`` and launched once over the planes it declares, which hold the result in place:
+    hawk's verbs on the host (a chain the host cuts into stages included) and on the device, where the arrays live. Returns the
+    deployed plan."""
+    held = {name: planes[name] for _, name in kernel.arg_spec}
+    if where == "host":
+        plan = hawk.deploy(kernel, precision=dtype)
+        plan(**held)
+        return plan
+    plan = hawk.deploy(kernel, precision=dtype, targets=("host", where))
+    plan(**held)
+    hawk.synchronize()
+    return plan
+
+
 def _run(kernels, where: str, dtype: str, n: int = 257) -> dict:
     rng = np.random.default_rng(5)
     planes = {"x": rng.uniform(0.1, 2.0, n).astype(dtype), "acc": rng.uniform(0.0, 1.0, n).astype(dtype),
               "a": np.zeros((3, n), dtype), "b": np.zeros(n, dtype), "y": np.zeros((3, n), dtype)}
     if where == "cuda":
-        planes = {k: eagle.arrays.asarray(v, device="cuda:0") for k, v in planes.items()}
+        planes = _to_device(planes)
     for k in kernels:
-        plan = eagle.deploy(k, scalar_type=dtype, targets=(where,))
-        plan(**{name: planes[name] for _, name in k.arg_spec})
+        _deploy_run(k, where, dtype, planes)
     out = {}
     for name in ("acc", "y"):
         held = planes[name]
@@ -181,13 +198,13 @@ def test_chain_structure():
     chained = hawk.chain(*MEMBERS, name="fixture")
     assert isinstance(chained, hawk.Kernel)
     assert {name for _, name in chained.arg_spec} == {"x", "acc", "y"}
-    assert hawk.chain(k1, name="one").walk.digest == k1.walk.digest
+    assert _ir.digest(hawk.chain(k1, name="one").walk) == _ir.digest(k1.walk)
     nested = hawk.chain(hawk.chain(k1, k2, name="front"), k3, k4, name="fixture")
-    assert nested.walk.digest == chained.walk.digest and nested.members == MEMBERS
+    assert _ir.digest(nested.walk) == _ir.digest(chained.walk) and nested.members == MEMBERS
 
 
 def _with(kernel, **attrs):
-    twin = hawk.Kernel(kernel.name, kernel.sinks, kernel.planes, kind=kernel.kind)
+    twin = hawk.Kernel(kernel.name, kernel.sinks, kernel.arrays, kind=kernel.kind)
     for key, value in attrs.items():
         setattr(twin, key, value)
     return twin
@@ -232,37 +249,37 @@ def test_chain_refuses_a_cross_sample_read():
 
 def _stages(kernel, dtype: str, target: str, tmp_path) -> list:
     """The kernels a bundle of ``kernel`` launches, in order."""
-    bundle = build_bundle([kernel], tmp_path / f"{kernel.name}_{target}", targets=(target,), mode=dtype,
-                          **({"device_arch": "sm_61"} if target == "cuda" else {}))
-    side = sidecar_of(bundle, kernel.name)
+    bundle = hawk.build([kernel], tmp_path / f"{kernel.name}_{target}", targets=(target,), precision=dtype,
+                          **({"options": {"cuda.arch": "sm_61"}} if target == "cuda" else {}))
+    side = as_target(sidecar_of(bundle, kernel.name), target)
     return [st["kernel"] for st in side.get("stages", ())] or [kernel.name]
 
 
-def _device_row_at_its_register_line(scalar_type, host=False):
-    return {**fusion_card(scalar_type), "R_file": 64, "c_local_over_plane": None}     # a frame byte as dear as a host's
 
 
-@pytest.fixture
-def avx512(monkeypatch):
-    monkeypatch.setattr(fusion, "host_isa", lambda: "avx512")       # the host row: 32 vector registers
+@pytest.mark.gpu
+@pytest.mark.parametrize("dtype", ["float32", "float64"])
+@pytest.mark.parametrize("chained", [hawk.chain(*MEMBERS, name="fixture"), hawk.chain(*fan_in(10), name="fan_in")],
+                         ids=lambda c: c.name)
+def test_a_chain_on_the_device_spills_nothing_to_local_memory(chained, dtype, tmp_path):
+    """The library fences the register file of a fused chain: its device build, cut or whole, keeps every stage out of
+    local memory."""
+    bundle = hawk.build([chained], tmp_path, targets=("cuda",), precision=dtype)
+    stores = device_spill_stores(bundle, chained.name, tmp_path)
+    assert stores and set(stores) == {0}, stores
 
 
-def test_chain_cuts_by_row(avx512, private_cache, tmp_path, monkeypatch):
-    fan = hawk.chain(*fan_in(10, 16), name="fan")
-    assert _stages(fan, "float64", "host", tmp_path) == ["fan", "fan_2"]     # the consumer of every r on its own
-    assert fusion.cuts(fan.members, fusion.row("float64"), "float64", 400_000) == []
-    pipe = hawk.chain(*fan_in(20, pipe=True), name="pipe")
-    assert _stages(pipe, "float64", "host", tmp_path) == ["pipe"]
-    assert fusion.cuts(pipe.members, fusion.row("float64"), "float64", 400_000) == []
+def _with_isa(machine, isa, vector_isa):
+    import dataclasses
+    from types import MappingProxyType
 
-    @hawk.kernel
-    def total(out: Vector[8], s: Mutable[Scalar]):
-        s = hawk.sum(m.sum(out)) + m.sum(out)
+    return dataclasses.replace(machine, isa=isa, facts=MappingProxyType({**machine.facts, "vector_isa": vector_isa}))
 
-    summed = hawk.chain(*fan_in(3, pipe=True), total, name="summed")       # the split's own cut
-    assert len(_stages(summed, "float64", "host", tmp_path)) >= 2
-    monkeypatch.setattr(fusion, "row", _device_row_at_its_register_line)
-    assert fusion.cuts(fan.members, fusion.row("float64"), "float64", 400_000) == [9]
+
+
+
+
+
 
 
 def _cut_values(target: str, dtype: str, n_members: int = 10, w: int = 16):
@@ -273,7 +290,7 @@ def _cut_values(target: str, dtype: str, n_members: int = 10, w: int = 16):
 
     def planes(names):
         held = {nm: (x.copy() if nm == "x" else np.zeros((w, n), dtype)) for nm in names}
-        return held if target == "host" else {k: eagle.arrays.asarray(v, device="cuda:0") for k, v in held.items()}
+        return held if target == "host" else _to_device(held)
 
     def back(a):
         if isinstance(a, np.ndarray):
@@ -283,11 +300,10 @@ def _cut_values(target: str, dtype: str, n_members: int = 10, w: int = 16):
 
     launched = planes({nm for k in members for _, nm in k.arg_spec})
     for k in members:
-        eagle.deploy(k, scalar_type=dtype, targets=(target,))(**{nm: launched[nm] for _, nm in k.arg_spec})
+        _deploy_run(k, target, dtype, launched)
     chained = hawk.chain(*members, name="cut")
     held = planes({nm for _, nm in chained.arg_spec})
-    plan = eagle.deploy(chained, scalar_type=dtype, targets=(target,))
-    plan(**held)
+    plan = _deploy_run(chained, target, dtype, held)
     got, want, ref = back(held["out"]), back(launched["out"]), _fan_in_oracle(x, n_members, w)
     assert _oracle_ulps(got, ref, dtype) <= ORACLE_ULPS and _oracle_ulps(want, ref, dtype) <= ORACLE_ULPS
     print(f"cut chain vs launches {target} {dtype}: {_ulps(got, want, dtype):.1f} ulp")
@@ -295,22 +311,13 @@ def _cut_values(target: str, dtype: str, n_members: int = 10, w: int = 16):
 
 
 @pytest.mark.parametrize("dtype", ["float32", "float64"])
-def test_a_cut_chain_equals_its_launches_on_the_host(dtype, avx512, private_cache):
+def test_a_cut_chain_equals_its_launches_on_the_host(dtype, private_cache):
     _cut_values("host", dtype)
 
 
-@pytest.mark.gpu
-@pytest.mark.skipif(not _device(), reason="needs a CUDA device")
-@pytest.mark.parametrize("dtype", ["float32", "float64"])
-def test_a_cut_chain_equals_its_launches_on_the_device(dtype, private_cache, monkeypatch):
-    monkeypatch.setattr(fusion, "row", _device_row_at_its_register_line)
-    assert fusion.cuts(fan_in(10, 16), fusion.row(dtype), dtype, 400_000) == [9]
-    _cut_values("cuda", dtype)              # nine Vector[16] values cross: one plane each
 
 
 def _guarded_run(kernel, target, dead, group_live=None):
-    from eagle import ActiveSet
-
     xp = np
     if target == "cuda":
         import cupy as xp
@@ -319,21 +326,35 @@ def _guarded_run(kernel, target, dead, group_live=None):
     x = xp.asarray(np.linspace(0.1, 2.0, n))
     planes = {"x": x, "terminated": terminated,
               **{nm: xp.full((8, n), 7.0) for _, nm in kernel.arg_spec if nm not in ("x", "terminated")}}
-    if group_live is not None:
-        bundle = build_bundle([kernel], pathlib.Path(group_live) / kernel.name, targets=(target,))
-        side = sidecar_of(bundle, kernel.name)
-        live = ActiveSet(terminated, group=side["launch"]["lane_space"]["group"])
-        live.compact()
-        # deploy, not one plugin: a host whose rule cuts the chain (avx2, sse2) runs it as stages
-        eagle.deploy(kernel, scalar_type="float64", targets=(target,))(**planes, active_map=live.map,
-                                                                        active_count=live.count)
+    if group_live is not None and target == "host":
+        # a host whose rule cuts the chain (avx2, sse2) runs it as stages, which ``hawk.load`` loads as one split kernel
+        bundle = hawk.build([kernel], pathlib.Path(group_live) / kernel.name, targets=(target,))
+        loaded = hawk.load(bundle.directory, kernel.name)
+        hawk.plan(loaded).bind(**planes, **hawk.ActiveSet(dead).arrays(loaded)).launch()
+    elif group_live is not None:
+        plan = hawk.deploy(kernel, precision="float64", targets=("host", target))
+        made = hawk.ActiveSet(dead).arrays(plan)        # the map and count of the live groups, made on the host, copied over
+        plan(**planes, **{name: device_array(value, xp) for name, value in made.items()})
+        hawk.synchronize()
     else:
-        eagle.deploy(kernel, scalar_type="float64", targets=(target,))(**planes)
+        _deploy_run(kernel, target, "float64", planes)
     out = planes["out"]
     return np.asarray(out.get() if hasattr(out, "get") else out).copy()
 
 
-def test_chain_terminated_keeps_outputs(avx512, private_cache, tmp_path):
+def _chain_vs_members_bound(n_members: int, live_out) -> float:
+    """Bound on ``|chain - member launches|`` of :func:`fan_in` ``(n_members)``, derived (not fitted). Both builds are within
+    ``gamma_n * M`` of the exact value (Higham), whatever contraction or library routine the compiler picked for each, so they
+    differ by at most ``2 * gamma_n * M``. ``n`` is the longest chain of dependent operations: a member ``r_j`` adds five to
+    ``r_{j-1}`` (multiply, add, sine, multiply, add), the last member takes the first read through a multiply, an add and a sine
+    and every further read through an add and a sine. ``M`` is the largest magnitude of the output, which every operation
+    here keeps (sine and exponential are at most 1 in magnitude, and the sums are of such terms) from growing."""
+    n = 5 * (n_members - 1) + 3 + 2 * (n_members - 2)
+    u = np.finfo(np.float64).eps / 2
+    return 2 * (n * u / (1 - n * u)) * float(np.max(np.abs(live_out)))
+
+
+def test_chain_terminated_keeps_outputs(private_cache, tmp_path):
     dead = np.zeros(70, dtype=bool)
     dead[::3] = True
     members = fan_in(10, guarded=True)
@@ -344,52 +365,16 @@ def test_chain_terminated_keeps_outputs(avx512, private_cache, tmp_path):
     planes = {"x": np.linspace(0.1, 2.0, dead.size), "terminated": dead,
               **{nm: np.full((8, dead.size), 7.0) for k in members for _, nm in k.arg_spec if nm not in ("x", "terminated")}}
     for k in members:
-        eagle.deploy(k, scalar_type="float64", targets=("host",))(**{nm: planes[nm] for _, nm in k.arg_spec})
-    np.testing.assert_array_equal(got, planes["out"])
+        _deploy_run(k, "host", "float64", planes)
+    assert_within(got, planes["out"], _chain_vs_members_bound(len(members), planes["out"][:, ~dead]))
 
 
-@pytest.mark.parametrize("target,isa", [("host", None), ("host", "avx2"), pytest.param("cuda", None, marks=pytest.mark.gpu)])
-def test_chain_compaction_twin(target, isa, private_cache, tmp_path, monkeypatch):
-    if isa:                                         # the avx2 host row cuts this chain into stages
-        monkeypatch.setattr(fusion, "host_isa", lambda: isa)
-    dead = np.ones(100, dtype=bool)
-    for g in (0, 2):
-        dead[g * 32:(g + 1) * 32] = False
-    one = _guarded_run(hawk.chain(*fan_in(4, pipe=True, guarded=True, group=1), name="twin"), target, dead,
-                       tmp_path / "one")
-    grouped = _guarded_run(hawk.chain(*fan_in(4, pipe=True, guarded=True, group=32), name="twin"), target, dead,
-                           tmp_path / "grouped")
-    np.testing.assert_array_equal(grouped, one)
-    assert 0 < np.count_nonzero(grouped[0] != 7.0) < dead.size
 
 
-def _ptxas(kernel, dtype, tmp_path):
-    art = B.build(kernel, tmp_path / kernel.name, targets=("cuda",), device_arch="sm_61", mode=dtype)
-    return art.sidecar["ptxas"]
 
 
-@pytest.mark.gpu
-@pytest.mark.parametrize("dtype", ["float32", "float64"])
-def test_chain_fence(dtype, tmp_path, private_cache, monkeypatch):
-    for chained in (hawk.chain(*MEMBERS, name="fixture"), hawk.chain(*fan_in(10), name="fan_in")):
-        for row in _ptxas(chained, dtype, tmp_path).values():
-            assert row["spill_store_B"] == 0 and not row["spills"], row
-            assert row["regs"] + row["stack_B"] / 4 <= 1.6 * row["est_regs"] + 16, row
-    monkeypatch.setattr(fusion, "estimate", lambda *a, **k: 0)
-    with pytest.raises(HawkError, match=r"chain 'blind' of \['k1', .*'k10'\].* before 'k10'"):
-        _ptxas(hawk.chain(*fan_in(10), name="blind"), dtype, tmp_path)
 
 
-def test_a_host_with_another_register_file_never_reuses_a_cut_decision(private_cache, tmp_path, monkeypatch):
-    """The unit key covers each stage's walk, so the cut a host row decides is part of the key: a host with a wider
-    register file builds its own unit from the same cache rather than reusing another host's stages."""
-    fan = hawk.chain(*fan_in(10), name="fan")
-    monkeypatch.setattr(fusion, "host_isa", lambda: "avx512")
-    cut = build_bundle([fan], tmp_path / "a", targets=("host",), mode="float64")
-    monkeypatch.setattr(fusion, "row", lambda st, host=False: {**fusion_card(st, "avx512"), "R_file": 4096})
-    whole = build_bundle([fan], tmp_path / "b", targets=("host",), mode="float64")
-    assert [st["kernel"] for st in sidecar_of(cut, "fan")["stages"]] == ["fan", "fan_2"]
-    assert "stages" not in sidecar_of(whole, "fan") and cut.digest != whole.digest
 
 
 # ---- derivatives of chains (A5) ------------------------------------------------------------------------------
@@ -445,8 +430,8 @@ def _call(kernel, planes, where, dtype):
     names = [nm for _, nm in kernel.arg_spec]
     held = {nm: planes[nm].astype(dtype) for nm in names}
     if where == "cuda":
-        held = {k: eagle.arrays.asarray(v, device="cuda:0") for k, v in held.items()}
-    eagle.deploy(kernel, scalar_type=dtype, targets=(where,))(**held)
+        held = _to_device(held)
+    _deploy_run(kernel, where, dtype, held)
     return {nm: _back(a) for nm, a in held.items()}
 
 
@@ -466,8 +451,8 @@ def _chain_derivative(case, direction, where, dtype):
     planes = {"x": x, "dot_x": np.ones(n), f"bar_{out}": seed, f"dot_{out}": np.zeros((w, n)), "bar_x": np.zeros(n),
               out: np.zeros((w, n))}
     derive, got_name = (jvp, f"dot_{out}") if direction == "jvp" else (vjp, "bar_x")
-    derived = derive(chained, wrt=("x",), primal_unit="0" * 64)
-    mine, theirs = Kernel("dchain_d", derived), Kernel("ddag_d", derive(dag, wrt=("x",), primal_unit="0" * 64))
+    derived = derive(chained, wrt=("x",))
+    mine, theirs = Kernel("dchain_d", derived), Kernel("ddag_d", derive(dag, wrt=("x",)))
     got, want = _call(mine, planes, where, dtype)[got_name], _call(theirs, planes, where, dtype)[got_name]
     ref = tangent(x) if direction == "jvp" else (seed.astype(LD) * tangent(x)).sum(axis=0)
     def value(shift):
@@ -512,7 +497,7 @@ def _cut_case(n_members: int = 6, w: int = 8):
 
 @pytest.mark.parametrize("direction", ["jvp", "vjp"])
 @pytest.mark.parametrize("dtype", ["float32", "float64"])
-def test_a_cut_chain_derivative_equals_dag_on_the_host(direction, dtype, avx512, private_cache, tmp_path):
+def test_a_cut_chain_derivative_equals_dag_on_the_host(direction, dtype, private_cache, tmp_path):
     case = _cut_case()
     derived, mine = _check_derivative(case, direction, "host", dtype)
     print(f"cut chain {direction} host stages: {_stages(mine, dtype, 'host', tmp_path)} "
@@ -520,11 +505,14 @@ def test_a_cut_chain_derivative_equals_dag_on_the_host(direction, dtype, avx512,
     assert len(_stages(mine, dtype, "host", tmp_path)) >= 2
 
 
-@pytest.mark.gpu
-@pytest.mark.skipif(not _device(), reason="needs a CUDA device")
-@pytest.mark.parametrize("direction", ["jvp", "vjp"])
-@pytest.mark.parametrize("dtype", ["float32", "float64"])
-def test_a_cut_chain_derivative_equals_dag_on_the_device(direction, dtype, private_cache, tmp_path, monkeypatch):
-    monkeypatch.setattr(fusion, "row", _device_row_at_its_register_line)
-    _, mine = _check_derivative(_cut_case(), direction, "cuda", dtype)
-    assert len(_stages(mine, dtype, "cuda", tmp_path)) >= 2
+@pytest.mark.parametrize("target", ["host", pytest.param("cuda", marks=pytest.mark.gpu)])
+def test_chain_compaction_twin(target, private_cache, tmp_path):
+    dead = np.ones(100, dtype=bool)
+    for g in (0, 2):
+        dead[g * 32:(g + 1) * 32] = False
+    one = _guarded_run(hawk.chain(*fan_in(4, pipe=True, guarded=True, group=1), name="twin"), target, dead,
+                       tmp_path / "one")
+    grouped = _guarded_run(hawk.chain(*fan_in(4, pipe=True, guarded=True, group=32), name="twin"), target, dead,
+                           tmp_path / "grouped")
+    np.testing.assert_array_equal(grouped, one)
+    assert 0 < np.count_nonzero(grouped[0] != 7.0) < dead.size

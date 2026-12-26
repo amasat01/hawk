@@ -1,6 +1,6 @@
 # Work with wide values
 
-A wide value is a vector with hundreds of components per lane. hawk places it for you; `Wide` and `WideOut` are the planes for wide data that is bigger than a lane.
+A wide value is a vector with hundreds of components per sample. hawk places it for you; `Wide` and `WideOut` are the arrays for wide data that is bigger than a sample.
 
 ## A wide vector in a kernel
 
@@ -29,9 +29,9 @@ def fill_mask(a: Scalar, mask: Table["i": W], bf: Mutable[Vector[W]]):
 
 A vector used in a loop (`bf[j]`) is read from memory where it is indexed, not built in registers. A value used whole is placed by its size against the device's registers and local memory, so a wide kernel no longer spills because it was written naturally. There is nothing to set: the placement follows the device a kernel is built for, and the [spill report](emit_form) shows the result.
 
-`hawk.ir.recognize(kernel)` reads a sum of products over one loop (a matrix-vector product, a masked sum, several outputs sharing an operand, with `bf[j]` or table reads as operands) as a plain record of operands, reduce axis and outputs, for tools that route such a sum elsewhere. It only reads: it never changes the code a kernel generates.
+Whether a sum of products over one loop runs as a matrix product is the library's decision, not a setting. `hawk.artifact.describe` states it in the `contractions` member: for each dense contraction, the `route` (`gemm` or `direct`) and the `products` with their shapes. A sum that is not one the library routes as a matrix product (a masked sum, component reads of a vector) has no such member.
 
-Keep constants and lookup tables in a `Table` read with `.at()` (it clamps the index to the table), never in a `Vector` plane that repeats the same numbers for every sample. See [best practices](best_practices).
+Keep constants and lookup tables in a `Table` read with `.at()` (it clamps the index to the table), never in a `Vector` array that repeats the same numbers for every sample. See [best practices](best_practices).
 
 A very large source is usually a wide kernel unrolled; see [the compile guard](compiling).
 
@@ -57,11 +57,11 @@ hawk.run(hawk.load(directory, "gather"), n_samples=3, edges=edges, y=y,
 # y == [1., 8., 9.]   (edges[e * 3 + c])
 ```
 
-`directory` is where `hawk.artifact.build` put the kernel. Because the length is not part of the build, one build serves any number of edges. A `Table` is the better choice when the data has named axes; `Wide` is for a flat `edge x component` block.
+`directory` is where `hawk.build` put the kernel. Because the length is not part of the build, one build serves any number of edges. A `Table` is the better choice when the data has named axes; `Wide` is for a flat `edge x component` block.
 
 ## A wide output: `WideOut`
 
-`WideOut[Scalar]` is an output plane whose length is also set at run time. Assign it as you would a `Mutable`:
+`WideOut[Scalar]` is an output array whose length is also set at run time. Assign it as you would a `Mutable`:
 
 ```python
 from hawk import WideOut
@@ -71,7 +71,7 @@ def dbl(x: Scalar, w: WideOut[Scalar]):
     w = 2.0 * x
 ```
 
-Each lane writes its own element. To write an element chosen at run time instead, store it by key:
+Each sample writes its own element. To write an element chosen at run time instead, store it by key:
 
 ```python
 from hawk import Index
@@ -81,8 +81,8 @@ def put(x: Scalar, k: Index, w: WideOut[Scalar]):
     hawk.scatter(w)[k] = 2.0 * x
 ```
 
-Two lanes storing to the same key leave one of the two values. The payload is a scalar: a vector payload is refused when the kernel is built, with the reason. For an output of several components per lane, use `Mutable[Vector[W]]`.
+Two samples storing to the same key leave one of the two values. The payload is a scalar: a vector payload is refused when the kernel is built, with the reason. For an output of several components per sample, use `Mutable[Vector[W]]`.
 
-Which form a wide per-lane value takes on a device is chosen from a table of measured rows, `wide.json`; where a chain of kernels is cut is chosen from `fusion.json`, beside it. Both are plain JSON, with a row per device.
+Which form a wide per-sample value takes on a device is chosen from a table of measured rows, `wide.json`; where a chain of kernels is cut is chosen from `fusion.json`, beside it. Both are plain JSON, with a row per device.
 
-The names are on the [API reference](api/index).
+The names are on the [API reference](reference/api-reference).

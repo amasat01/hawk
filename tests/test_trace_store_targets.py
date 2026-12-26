@@ -12,7 +12,7 @@ import ast
 
 import pytest
 
-from hawk.ir import HawkError
+from hawk.errors import HawkError
 from hawk.trace.astpass import _check_targets
 
 

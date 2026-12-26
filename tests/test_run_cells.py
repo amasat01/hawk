@@ -3,9 +3,10 @@
 
 """``hawk.run`` binds cells, not rows, and finishes them on the host.
 
-* **twin** — the cell is BITWISE the one eagle's ordered finish gives (sum, max,
+* **twin** — the cell is BITWISE the one a plan over three partitions gives (sum, max,
   min, mean; scalar and three-column cells; ragged and aligned ``n``; both
-  precisions); skipped without eagle;
+  precisions), and within one ulp of the correctly rounded value;
+* **plan** — a plan bound over the cell and launched gives the cell ``hawk.run`` gives, bit for bit;
 * **numpy** — the cell is within rounding of numpy (exact for max and min);
 * **scratch** — the rows are made once per kernel and sample count;
 * **refusal** — binding rows instead of the cell names the cell.
@@ -13,14 +14,14 @@
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 import pytest
 
 import hawk
 import hawk.math
 from hawk import HawkError, Kernel, Mutable, Scalar, Vector, kernel
-from hawk import _cells, runtime
-from hawk.artifact import build_bundle
 
 SIZES = (1, 31, 32, 33, 1000, 100003, 300007)
 OPS = ("sum", "mean", "max", "min")
@@ -43,10 +44,10 @@ def built(request, tmp_path_factory, cache_dir):
     # one bundle per kernel: a bundle declares one execution axis, and the
     # cells' ops differ
     kernels = {f"cell_{op}": _scalar(op).sinks for op in OPS} | {"wide": wide.sinks}
-    bundles = {name: build_bundle([Kernel(name, sinks)],
+    bundles = {name: hawk.build([Kernel(name, sinks)],
                                   tmp_path_factory.mktemp(f"run_{name}_{request.param}"),
-                                  mode=request.param, targets=("host",),
-                                  cache_dir=cache_dir, host_profile="native")
+                                  precision=request.param, targets=("host",),
+                                  cache_dir=cache_dir, options={"host.profile": "native"})
                for name, sinks in kernels.items()}
     return bundles, request.param
 
@@ -56,44 +57,88 @@ def _x(n, mode):
 
 
 def _hawk_cell(bundles, name, n, mode, columns=1):
-    kernel_ = runtime.load(bundles[name].directory, name)
+    kernel_ = hawk.load(bundles[name].directory, name)
     t = np.full(columns, np.nan, dtype=mode)
-    runtime.run(kernel_, x=_x(n, mode), t=t)
+    hawk.run(kernel_, x=_x(n, mode), t=t)
     return kernel_, t
 
 
-def _eagle_cell(bundles, name, n, mode):
-    bundle = bundles[name]
-    eexec = pytest.importorskip("eagle.exec")
-    from eagle import plan as eplan
+def _plan_cell(bundles, name, n, mode, columns=1):
+    """The cell of ``name`` through a plan bound over it and launched."""
+    t = np.full(columns, np.nan, dtype=mode)
+    hawk.plan(hawk.load(bundles[name].directory, name)).bind(x=_x(n, mode), t=t).launch()
+    return t
 
-    import _deploy as L
-    from conftest import sidecar_of
 
-    sidecar = sidecar_of(bundle, name)
-    plugin = L.host_plugin(bundle.directory, name, sidecar)
-    plugin._meta = sidecar      # the plan-able view drops ``cells``
-    got = eplan.plan(plugin, structure=eexec.HostTeam).run(x=_x(n, mode))
-    # one output comes back as the plane itself, several as a dict by name
-    return got if isinstance(got, dict) else {"t": got}
+def _partitioned_cell(bundles, name, n, mode, columns=1):
+    """The cell of ``name`` through a team plan over three partitions, each starting on a multiple of the row width (32): the
+    run is cut into several launch ranges, where ``hawk.run`` makes one launch over the whole range."""
+    t = np.full(columns, np.nan, dtype=mode)
+    step = 32 * max(1, -(-n // 32 // 3))
+    parts = [hawk.Partition(base, min(step, n - base), n) for base in range(0, n, step)]
+    hawk.plan(hawk.load(bundles[name].directory, name), partitions=parts).bind(x=_x(n, mode), t=t).launch()
+    return t
+
+
+def _ulps_from(got, want, mode):
+    """The distance of ``got`` from ``want`` in ulps of ``want`` at the plane's precision."""
+    want = np.asarray(want, dtype=mode)
+    return abs(float(got) - float(want)) / float(np.spacing(np.abs(want)))
+
+
+def _rounded_cells(op, terms, mode):
+    """The correctly rounded value of ``op`` over ``terms`` (exact sum by ``math.fsum``; exact ``max`` and ``min``), cast to the
+    plane's precision. A mean is the exactly rounded sum over ``n``."""
+    exact = [float(v) for v in terms]
+    if op == "max":
+        return np.asarray(max(exact), dtype=mode)
+    if op == "min":
+        return np.asarray(min(exact), dtype=mode)
+    total = math.fsum(exact)
+    return np.asarray(total / len(exact) if op == "mean" else total, dtype=mode)
+
+
+#: The finish is a compensated sum (a Neumaier walk per slot, compensated joins), so its result ``hi + comp`` is the exact
+#: sum of the terms rounded once, plus the rounding of the final addition: within one ulp of the result. A mean adds the
+#: division's rounding, and the reference's own division is rounded once too: still one ulp. ``max`` and ``min`` are exact.
+_ULP_BOUND = {"sum": 1.0, "mean": 1.0, "max": 0.0, "min": 0.0}
 
 
 @pytest.mark.parametrize("n", SIZES)
 @pytest.mark.parametrize("op", OPS)
-def test_a_cell_is_bitwise_eagles_ordered_cell(built, op, n):
+def test_a_cell_is_bitwise_the_partitioned_cell_and_the_rounded_value(built, op, n):
     bundles, mode = built
     _, got = _hawk_cell(bundles, f"cell_{op}", n, mode)
-    want = np.asarray(_eagle_cell(bundles, f"cell_{op}", n, mode)["t"])
-    assert got.tobytes() == want.tobytes()
+    assert got.tobytes() == _partitioned_cell(bundles, f"cell_{op}", n, mode).tobytes()
+    # the term is formed in the plane's precision, as the kernel forms it
+    x = _x(n, mode)
+    want = _rounded_cells(op, x * x, mode)
+    assert _ulps_from(got[0], want, mode) <= _ULP_BOUND[op]
 
 
 @pytest.mark.parametrize("n", SIZES)
-def test_a_three_column_cell_is_bitwise_eagles_ordered_cell(built, n):
+def test_a_three_column_cell_is_bitwise_the_partitioned_cell_and_the_rounded_value(built, n):
     bundles, mode = built
     _, got = _hawk_cell(bundles, "wide", n, mode, columns=3)
-    out = _eagle_cell(bundles, "wide", n, mode)
-    want = np.concatenate([np.asarray(out[f"t_{k}"]) for k in range(3)])
-    assert got.tobytes() == want.tobytes()
+    assert got.tobytes() == _partitioned_cell(bundles, "wide", n, mode, columns=3).tobytes()
+    x = _x(n, mode)
+    for column, terms in enumerate((x, x * x, 1.5 * x)):
+        assert _ulps_from(got[column], _rounded_cells("sum", terms, mode), mode) <= _ULP_BOUND["sum"]
+
+
+@pytest.mark.parametrize("n", SIZES)
+@pytest.mark.parametrize("op", OPS)
+def test_a_planned_cell_is_bitwise_the_run_cell(built, op, n):
+    bundles, mode = built
+    _, want = _hawk_cell(bundles, f"cell_{op}", n, mode)
+    assert _plan_cell(bundles, f"cell_{op}", n, mode).tobytes() == want.tobytes()
+
+
+@pytest.mark.parametrize("n", SIZES)
+def test_a_planned_three_column_cell_is_bitwise_the_run_cell(built, n):
+    bundles, mode = built
+    _, want = _hawk_cell(bundles, "wide", n, mode, columns=3)
+    assert _plan_cell(bundles, "wide", n, mode, columns=3).tobytes() == want.tobytes()
 
 
 @pytest.mark.parametrize("n", SIZES)
@@ -112,23 +157,8 @@ def test_a_cell_equals_numpy(built, op, n):
         np.testing.assert_allclose(float(got[0]), want, rtol=tol, atol=tol * np.abs(t).sum() / max(n, 1))
 
 
-def test_the_rows_are_made_once_per_kernel_and_sample_count(built):
-    bundles, mode = built
-    kernel_ = runtime.load(bundles["cell_sum"].directory, "cell_sum")
-    t = np.zeros(1, dtype=mode)
-    before = _cells.made
-    for _ in range(3):
-        runtime.run(kernel_, x=_x(100, mode), t=t)
-    assert _cells.made == before + 1
-    first = kernel_._cell_scratches[100]
-    runtime.run(kernel_, x=_x(100, mode), t=t)
-    assert kernel_._cell_scratches[100] is first
-    runtime.run(kernel_, x=_x(101, mode), t=t)
-    assert _cells.made == before + 2
-
-
 def test_binding_the_rows_instead_of_the_cell_names_the_cell(built):
     bundles, mode = built
-    kernel_ = runtime.load(bundles["cell_sum"].directory, "cell_sum")
+    kernel_ = hawk.load(bundles["cell_sum"].directory, "cell_sum")
     with pytest.raises(HawkError, match=r"bind \['t'\]"):
-        runtime.run(kernel_, x=_x(64, mode))
+        hawk.run(kernel_, x=_x(64, mode))

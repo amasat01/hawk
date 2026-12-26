@@ -3,7 +3,7 @@
 
 """The hybrid orbit example runs end to end on the host arm, at tiny sizes.
 
-The example needs eagle, torch and a C++ compiler, so this row skips cleanly when any is absent.
+The example needs torch and a C++ compiler, so this row skips cleanly when any is absent.
 """
 
 from __future__ import annotations
@@ -34,7 +34,6 @@ def example():
     """The example module, or a clean skip when its toolchain is absent."""
     pytest.importorskip("numpy")
     pytest.importorskip("torch")
-    pytest.importorskip("eagle")
     pytest.importorskip("hawk")
     if shutil.which("g++") is None and importlib.util.find_spec("ziglang") is None:
         pytest.skip("no host C++ compiler available to build the kernel")
@@ -67,6 +66,6 @@ def test_the_traced_kernel_declares_one_state_in_and_one_state_out(example):
 
     assert kernel.name == example.KERNEL_NAME
     assert set(roles) == {"x", "w1", "b1", "w2", "b2", "dt", "x_next"}
-    assert roles["x"] == "vec_in" and roles["x_next"] == "mutable"
+    assert roles["x"] == "plane_in" and roles["x_next"] == "mutable"
     assert roles["w1"] == roles["b1"] == roles["w2"] == roles["b2"] == "lookup"
     assert roles["dt"] == "uniform"

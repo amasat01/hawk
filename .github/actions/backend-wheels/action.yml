@@ -1,0 +1,53 @@
+# Copyright 2026 Alessandro Masat
+# SPDX-License-Identifier: Apache-2.0
+name: Backend wheels
+description: Build the four backend wheels (raptor-backend, raptor-backend-cpu, raptor-backend-cuda, raptor-backend-embedded-c) from the backends repository with its own gate leg, into one folder. The binding wheel is built for the interpreter on PATH (a stable-ABI wheel for a regular one, a wheel of its own tag for a free-threaded one).
+inputs:
+  aerie:
+    description: The checkout of the backends repository (its root holds contract/, binding/, backends/ and ci/).
+    required: true
+  aether:
+    description: The aether checkout; the library's build reads it as the sibling folder aether beside the repository folder.
+    required: false
+    default: aether
+  raptor:
+    description: The raptor checkout; the library's build reads it as the sibling folder raptor beside the repository folder.
+    required: false
+    default: raptor
+  eagle:
+    description: The eagle checkout (its eagle/door/ and plugin/ folders; the library builds from them).
+    required: true
+  out:
+    description: Folder that receives the wheels.
+    required: false
+    default: backend-wheels
+runs:
+  using: composite
+  steps:
+    # The gate of the repository reads the eagle checkout itself (its eagle/door/ and plugin/ folders) as AERIE_EAGLE_SRC and builds
+    # the runtime from it: no door library is built here. Paths are made absolute first: the gate changes directory.
+    - shell: bash
+      env:
+        AERIE: ${{ inputs.aerie }}
+        AETHER: ${{ inputs.aether }}
+        RAPTOR: ${{ inputs.raptor }}
+        EAGLE: ${{ inputs.eagle }}
+        OUT: ${{ inputs.out }}
+      run: |
+        set -euo pipefail
+        mkdir -p "$OUT"
+        AERIE=$(cd "$AERIE" && pwd); EAGLE=$(cd "$EAGLE" && pwd); OUT=$(cd "$OUT" && pwd)
+        # the repository names its two siblings by relative path, so each checkout is linked beside the repository folder
+        for pair in "aether:$AETHER" "raptor:$RAPTOR"; do
+          name=${pair%%:*}; from=$(cd "${pair#*:}" && pwd)
+          [ -e "$AERIE/../$name" ] || ln -s "$from" "$AERIE/../$name"
+        done
+        # the binding build reads the static libraries of the contract with LLVM's nm
+        nm=$(command -v llvm-nm || ls /usr/lib/llvm-*/bin/llvm-nm | tail -n 1)
+        cd "$AERIE"
+        # the wheels leg builds the binding and runs its own checks on it, and those pass NumPy arrays
+        python -m pip install --quiet --prefer-binary "numpy>=2.2.5"
+        # the gate reads RAPTOR as the raptor sibling: it is named by the link made above, not by this step's relative input
+        NM="$nm" PYTHON="$(command -v python)" RAPTOR="$AERIE/../raptor" AERIE_AETHER_SRC="$AERIE/../aether" AERIE_EAGLE_SRC="$EAGLE" \
+          sh ci/gate.sh wheels
+        cp dist/wheels/raptor_backend*.whl "$OUT/"

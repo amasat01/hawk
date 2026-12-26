@@ -1,10 +1,10 @@
 # Quickstart
 
 The shortest path from install to a first answer: one kernel, built for
-the CPU, run, and read back. New words (plane, kernel kind, ...) are in the
+the CPU, run, and read back. New words (array, kernel kind, ...) are in the
 [glossary](glossary).
 
-Install first (`pip install raptor-hawk raptor-eagle matplotlib` for the CPU route; see [installation](installation)).
+Install first (`pip install raptor-hawk matplotlib` for the CPU route; see [installation](installation)).
 Then write a kernel. It is a plain Python function decorated
 `@hawk.kernel`; each parameter's type says what role it plays for every
 sample, and `return` is the output:
@@ -24,6 +24,14 @@ def scale(x: Scalar,              # a per-sample input
 
 x = np.linspace(0.0, 7.0, 8)
 scale(x, 2.0, 1.0)                # call it: the first call builds and caches it
+```
+
+A one-expression kernel can be a lambda. It has no name of its own, so `name=` gives it one, and `types=` declares
+its parameters when it has no annotations; the value is the output `out` (a tuple gives `out0`, `out1`). A branch on a
+traced value is written `hawk.math.where(cond, a, b)`, or the kernel is a `def`:
+
+```python
+add = hawk.kernel(lambda a, b: a + b, name="add", types=(Scalar, Scalar))
 ```
 
 The printed answer, as recorded in the

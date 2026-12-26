@@ -3,8 +3,8 @@
 
 """The authoring surface spells EVERY op the IR carries.
 
-WHY THIS ROW EXISTS. ``hawk.ir.ops.OP_KINDS`` is the vocabulary, the rule
-table is keyed on it and ``hawk/emit/render.py`` renders it — three consumers
+WHY THIS ROW EXISTS. the library's op kinds is the vocabulary, the rule
+table is keyed on it and the library's writer renders it — three consumers
 that a row already checks against each other. Nobody was checking the FOURTH:
 the surface an author writes a kernel through. ``outer`` was in ``MATRIX_OPS``,
 carried a derivative rule, and rendered as ``aether::outer(...)``, but
@@ -43,7 +43,7 @@ traced at import::
 and with that one term removed so the module could collect, the two enumeration
 rows failed on their own::
 
-    AssertionError: these op kinds are in hawk.ir.ops.OP_KINDS but no name
+    AssertionError: these op kinds are in raptor.ir.ops.OP_KINDS but no name
     re-exported by hawk.trace mints them: ['outer']. An op the IR types, the
     rule table differentiates and the emitter renders, that an author cannot
     write, is a hole in the language
@@ -57,7 +57,7 @@ name behind the key did not exist.
 (b) the rank-2 reduction spelled ``.sum()`` again (``_Renderer._matrix_sum``
 bypassed). The VJP half stopped compiling, on ``bar_k`` exactly::
 
-    hawk.ir.nodes.HawkError: host compile of 'matvocab_vjp' failed (rc=1).
+    hawk.HawkError: host compile of 'matvocab_vjp' failed (rc=1).
     matvocab_vjp.cpp:126:64:
       126 | mut_bar_k[i] = mtx_bar_W_i.cwiseMul((t1 * mtx_A_i)).sum();
     aether/expr/Expression.h:246:54: error: static assertion failed:
@@ -66,7 +66,6 @@ bypassed). The VJP half stopped compiling, on ``bar_k`` exactly::
 
 from __future__ import annotations
 
-from types import SimpleNamespace
 
 import _oracle as O
 import numpy as np
@@ -75,35 +74,39 @@ from _eval import evaluate
 
 import hawk
 import hawk.math as hm
-from hawk.artifact import build
 from hawk.diff import vjp
-from hawk.ir import Leaf, canonical
-from hawk.ir.ops import OP_KINDS
+from hawk import Kernel, _ir
+from hawk.trace.sample_axes import trace_context
 from hawk.trace.value import TableRef, node_of
-from hawk.types import TensorType
 
-S = TensorType((), "f64")
-B = TensorType((), "bool")
-I32 = TensorType((), "i32")
-I32_PLANE = TensorType((), "int32")
-V3 = TensorType((3,), "f64")
-Q = TensorType((4,), "f64", "quaternion")
-M33 = TensorType((3, 3), "f64")
+CTX = _ir.new_context()
+OP_KINDS, MINTED_OPS = _ir.OP_KINDS, _ir.MINTED_OPS
+#: ``round`` is spelled as ``rint`` (halves to even, as NumPy), so no name mints the ``round`` op any more; it stays in the
+#: IR's list until its owner drops it, and the test below fails the day it is dropped so this line is removed.
+UNSPELLED_ROUND_OP = ("round",)
+
+S = _ir.TensorType((), "f64")
+B = _ir.TensorType((), "bool")
+I32 = _ir.TensorType((), "i32")
+I32_PLANE = _ir.TensorType((), "int32")
+V3 = _ir.TensorType((3,), "f64")
+Q = _ir.TensorType((4,), "f64", "quaternion")
+M33 = _ir.TensorType((3, 3), "f64")
 
 #: Samples the end-to-end half runs. Every column differs, so a body that read
 #: a fixed sample would be visible.
 N = 5
 
 
-def _v(t: TensorType, name: str = "a"):
+def _v(t: _ir.TensorType, name: str = "a"):
     """A traced value over a fresh leaf of type ``t``, built through the surface.
 
     A bool payload binds the reserved ``terminated`` mask role, which is the one
     boolean leaf HAWK's vocabulary has; everything else binds by rank."""
     if t.dtype == "bool":
-        return hawk.Value(Leaf("terminated", "terminated", name, t))
-    role = {0: "per_sample", 1: "vec_in", 2: "mat_in"}[len(t.shape)]
-    return hawk.Value(Leaf("vocab_read", role, name, t))
+        return hawk.Value(_ir.leaf(CTX, "terminated", "terminated", name, t))
+    role = {0: "plane_in", 1: "plane_in", 2: "plane_in"}[len(t.shape)]
+    return hawk.Value(_ir.leaf(CTX, "vocab_read", role, name, t))
 
 
 def _spell_at():
@@ -131,8 +134,8 @@ SPELLINGS = {
     "mul": lambda: _v(V3) * _v(S, "b"),
     "div": lambda: _v(V3) / _v(S, "b"),
     "pow": lambda: _v(S) ** _v(S, "b"),
-    "min": lambda: hm.minimum(_v(V3), _v(V3, "b")),
-    "max": lambda: hm.maximum(_v(V3), _v(V3, "b")),
+    "min": lambda: hm.fmin(_v(V3), _v(V3, "b")),
+    "max": lambda: hm.fmax(_v(V3), _v(V3, "b")),
     "atan2": lambda: hm.atan2(_v(S), _v(S, "b")),
     "neg": lambda: -_v(V3),
     "abs": lambda: abs(_v(V3)),
@@ -161,7 +164,6 @@ SPELLINGS = {
     "atanh": lambda: hm.atanh(_v(S)),
     "ceil": lambda: hm.ceil(_v(S)),
     "trunc": lambda: hm.trunc(_v(S)),
-    "round": lambda: hm.round(_v(S)),
     "rint": lambda: hm.rint(_v(S)),
     "sign": lambda: hm.sign(_v(S)),
     "spacing": lambda: hm.spacing(_v(S)),
@@ -187,13 +189,13 @@ SPELLINGS = {
     "ge": lambda: _v(S) >= _v(S, "b"),
     "eq": lambda: _v(S) == _v(S, "b"),
     "ne": lambda: _v(S) != _v(S, "b"),
-    "land": lambda: hm.land(_v(B), _v(B, "b")),
-    "lor": lambda: hm.lor(_v(B), _v(B, "b")),
-    "lnot": lambda: hm.lnot(_v(B)),
+    "land": lambda: hm.logical_and(_v(B), _v(B, "b")),
+    "lor": lambda: hm.logical_or(_v(B), _v(B, "b")),
+    "lnot": lambda: hm.logical_not(_v(B)),
     "dot": lambda: hm.dot(_v(V3), _v(V3, "b")),
     "cross": lambda: hm.cross(_v(V3), _v(V3, "b")),
     "norm": lambda: hm.norm(_v(V3)),
-    "sum": lambda: hm.vsum(_v(V3)),
+    "sum": lambda: hm.sum(_v(V3)),
     "component": lambda: _v(V3)[1],
     "vec": lambda: hm.vec(_v(S), _v(S, "b"), _v(S, "c")),
     "mv": lambda: _v(M33) @ _v(V3, "b"),
@@ -206,11 +208,11 @@ SPELLINGS = {
     "quat_rotate": lambda: hm.quat_rotate(_v(Q), _v(V3, "b")),
     "as_pure": lambda: hm.as_pure(_v(V3)),
     "as_vec3": lambda: hm.as_vec3(_v(Q)),
-    "select": lambda: hm.select(_v(B), _v(S, "b"), _v(S, "c")),
+    "select": lambda: hm.where(_v(B), _v(S, "b"), _v(S, "c")),
     "dispatch": lambda: hm.dispatch(_v(I32, "k"), [_v(S, "b"), _v(S, "c")]),
     "at": _spell_at,
-    "random_uniform": lambda: hm.random_uniform(_v(I32, "seed"), _v(I32, "counter")),
-    "random_normal": lambda: hm.random_normal(_v(I32, "seed"), _v(I32, "counter")),
+    "random_uniform": lambda: hm.random.uniform(_v(I32, "seed"), _v(I32, "counter")),
+    "random_normal": lambda: hm.random.normal(_v(I32, "seed"), _v(I32, "counter")),
     "floordiv": lambda: _v(I32_PLANE) // _v(I32_PLANE, "b"),
     "mod": lambda: _v(I32_PLANE) % _v(I32_PLANE, "b"),
     "band": lambda: _v(I32_PLANE) & _v(I32_PLANE, "b"),
@@ -219,10 +221,10 @@ SPELLINGS = {
     "shl": lambda: _v(I32_PLANE) << _v(I32_PLANE, "b"),
     "shr": lambda: _v(I32_PLANE) >> _v(I32_PLANE, "b"),
     "invert": lambda: ~_v(I32_PLANE),
-    "cast": lambda: hm.real(_v(I32_PLANE)),
-    "lu": lambda: hm.lu(_v(M33))[0],
-    "lu_solve": lambda: hm.lu_solve(hm.lu(_v(M33))[0], _v(V3, "b")),
-    "lu_info": lambda: hm.lu(_v(M33))[1],
+    "cast": lambda: hm.floating(_v(I32_PLANE)),
+    "lu": lambda: hm.lu_factor(_v(M33))[0],
+    "lu_solve": lambda: hm.lu_solve(hm.lu_factor(_v(M33))[0], _v(V3, "b")),
+    "lu_info": lambda: hm.lu_factor(_v(M33))[1],
     "lu_det": lambda: hm.det(_v(M33)),
     "chol": lambda: hm.cholesky(_v(M33))[0],
     # the projection is minted where an author uses L as a matrix: the operand
@@ -235,30 +237,15 @@ SPELLINGS = {
     "eigh_w": lambda: hm.eigh(_v(M33))[0],
     "eigh_v": lambda: hm.eigh(_v(M33))[1],
     "eigh_info": lambda: hm.eigh(_v(M33))[2],
-    "qr": lambda: node_of(hm.lstsq(_v(TensorType((40, 34), "f64")), _v(TensorType((40,), "f64"), "b"))[0]).operands[0],
-    "qr_solve": lambda: hm.lstsq(_v(TensorType((40, 34), "f64")), _v(TensorType((40,), "f64"), "b"))[0],
-    "qr_info": lambda: hm.lstsq(_v(TensorType((40, 34), "f64")), _v(TensorType((40,), "f64"), "b"))[1],
+    "lstsq": lambda: hm.lstsq(_v(_ir.TensorType((40, 34), "f64")), _v(_ir.TensorType((40,), "f64"), "b"))[0],
+    "lstsq_info": lambda: hm.lstsq(_v(_ir.TensorType((40, 34), "f64")), _v(_ir.TensorType((40,), "f64"), "b"))[1],
     "ray_tri": lambda: hm.ray_tri(*(_v(V3, n) for n in "oabcd")),
     "ray_aabb": lambda: hm.ray_aabb(*(_v(V3, n) for n in "odlh")),
     "ray_sphere": lambda: hm.ray_sphere(_v(V3, "o"), _v(V3, "d"), _v(V3, "c"), _v(S, "r")),
 }
 
-#: The kinds with no authoring spelling, and why. ``add_at`` is the adjoint of
-#: ``component_at``: ``v[k]`` reverses into "add ``g`` at ``k``", IR the
-#: transform mints (an author accumulates with ``+``). ``splat`` is a BROADCAST
-#: node: an author never writes one, because writing ``a + 1.0`` against a
-#: rank-1 value already broadcasts through the elementwise type rule.
-#: The kind exists so a DERIVATIVE can name the transpose of that broadcast —
-#: ``hawk/diff/rules.zero_like`` and the ``sum``/``splat`` pair — which is IR
-#: the transform mints, never text an author types.
-UNSPELLED = {"lu_solve_t": "the transposed solve a derivative of lu_solve/lu_det mints",
-             "tri_lower": "the forward half of the Cholesky solve a derivative mints",
-             "tri_upper_t": "the back half of the Cholesky solve a derivative mints",
-             "qr_gram_solve": "the solve with J^T J a derivative of lstsq mints (two triangular solves on R)",
-             "splat": "the broadcast a derivative mints; an author's rank-0 "
-                      "operand broadcasts through the elementwise type rule",
-             "add_at": "the adjoint of component_at, minted by the derivative rule",
-             "clamp_index": "the bound Table.at holds its index in, minted by the read itself"}
+#: The ops with no authoring spelling are DECLARED by raptor (``MINTED_OPS`` in raptor/ir/core.json): a derivative rule, a
+#: lowering or a table read mints them. This row reads that declaration; it keeps no list of its own.
 
 
 def _mint(spell):
@@ -270,27 +257,35 @@ def _mint(spell):
     op" fails naming the kind, rather than passing because the table has a key
     for it."""
     try:
-        return node_of(spell())
+        with trace_context(CTX):
+            return node_of(spell())
     except Exception as exc:                            # noqa: BLE001 - reported
         return exc
 
 
 #: Every spelling, RUN once at collection: ``kind -> the node it minted`` or the
 #: exception it raised.
+def _kind(node) -> str | None:
+    """The op kind a node states: an op's own, or ``select`` / ``dispatch`` for those two core classes; ``None`` otherwise."""
+    if _ir.is_a(node, "op"):
+        return node.field_text("kind")
+    return next((kind for kind in ("select", "dispatch") if _ir.is_a(node, kind)), None)
+
+
 MINTED = {kind: _mint(spell) for kind, spell in SPELLINGS.items()}
 
 
 def test_every_op_kind_has_an_authoring_spelling():
     covered = {kind for kind, got in MINTED.items()
-               if not isinstance(got, Exception) and got.kind == kind}
-    missing = sorted(set(OP_KINDS) - covered - set(UNSPELLED))
+               if not isinstance(got, Exception) and _kind(got) == kind}
+    missing = sorted(set(OP_KINDS) - covered - set(MINTED_OPS) - set(UNSPELLED_ROUND_OP))
     assert not missing, (
-        "these op kinds are in hawk.ir.ops.OP_KINDS but no name re-exported by "
+        "these op kinds are in the library's op kinds but no name re-exported by "
         f"hawk.trace mints them: {missing}. An op the IR types, the rule table "
         "differentiates and the emitter renders, that an author cannot write, is "
         "a hole in the language")
     stale = sorted(set(SPELLINGS) - set(OP_KINDS))
-    assert not stale, f"this row spells {stale}, which ops.py no longer declares"
+    assert not stale, f"this row spells {stale}, which the library no longer declares"
 
 
 @pytest.mark.parametrize("kind", sorted(SPELLINGS), ids=sorted(SPELLINGS))
@@ -299,15 +294,20 @@ def test_each_spelling_mints_the_kind_it_claims(kind):
     node = MINTED[kind]
     assert not isinstance(node, Exception), (
         f"the surface spelling recorded for {kind!r} does not run: {node!r}")
-    assert node.kind == kind, (
-        f"the surface spelling recorded for {kind!r} mints {node.kind!r} instead")
+    assert _kind(node) == kind, (
+        f"the surface spelling recorded for {kind!r} mints {_kind(node)!r} instead")
 
 
-def test_the_unspelled_kinds_are_named_with_a_reason():
-    """An exception list is only honest while it is short and explained."""
-    assert set(UNSPELLED) <= set(OP_KINDS)
-    for kind, why in UNSPELLED.items():
-        assert why, f"{kind!r} is excused with no reason"
+def test_the_unspelled_round_op_is_still_in_the_ir_list():
+    assert set(UNSPELLED_ROUND_OP) <= set(OP_KINDS)
+
+
+def test_a_declared_minted_op_has_no_authoring_spelling():
+    """The declaration is exact: a minted op is an op, and none of them is spelled by an author."""
+    assert set(MINTED_OPS) <= set(OP_KINDS)
+    spelled = sorted(set(MINTED_OPS) & {kind for kind, got in MINTED.items()
+                                        if not isinstance(got, Exception) and _kind(got) == kind})
+    assert not spelled, f"declared minted in raptor, yet an authoring name spells them: {spelled}"
 
 
 # --------------------------------------------------------------------------- #
@@ -335,7 +335,7 @@ def _planes(rng) -> dict:
 
 
 def _env(planes: dict, i: int) -> dict:
-    """Sample ``i`` in the interpreter's shapes (a ``mat_in`` binds FLAT, (R*C, n))."""
+    """Sample ``i`` in the interpreter's shapes (a ``plane_in`` binds FLAT, (R*C, n))."""
     return {"A": planes["A"][:, i].reshape(3, 3), "x": planes["x"][:, i],
             "k": planes["k"], "bar_y": planes["bar_y"][:, i],
             "bar_W": planes["bar_W"][:, i].reshape(3, 3)}
@@ -343,7 +343,7 @@ def _env(planes: dict, i: int) -> dict:
 
 def _run(kernel, directory, cache, planes: dict) -> dict:
     """Emit, compile and RUN one kernel on the host; outputs by name."""
-    build(kernel, directory, targets=("host",), cache_dir=cache)
+    hawk.build(kernel, directory, targets=("host",), cache_dir=cache)
     loaded = O.load(directory, kernel.name)
     wanted = {name: planes[name] for role, name in loaded.arg_spec
               if role in O.INPUT_ROLES or role == "uniform"}
@@ -358,8 +358,7 @@ def matvocab_run(tmp_path_factory) -> dict:
     cache = str(tmp_path_factory.mktemp("hawk_op_exports_cache"))
     planes = _planes(np.random.default_rng(20260905))
     sinks = vjp(matvocab)
-    derived = SimpleNamespace(name="matvocab_vjp", sinks=sinks,
-                              walk=canonical(sinks))
+    derived = Kernel("matvocab_vjp", sinks)
     return {"planes": planes,
             "primal": (matvocab.sinks,
                        _run(matvocab, root / "primal", cache, planes)),

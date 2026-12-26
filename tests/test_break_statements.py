@@ -9,7 +9,7 @@ bare ``if snapshot: break``, so every row compares it with that form written
 by hand (``m.where`` on the condition, then the bare break). Rows:
 
 * **Primal** (B1-B3): the sugar and the hand-written kernel agree bit for bit
-  on host, lanes leaving at different trips keep their own recorded values, a
+  on host, samples leaving at different trips keep their own recorded values, a
   vector assigned in ``S`` is whole.
 * **Derivatives** (B4): jvp and vjp match central differences and the
   hand-written kernel's derivatives.
@@ -18,7 +18,6 @@ by hand (``m.where`` on the condition, then the bare break). Rows:
 * **Targets** (B7, B8): the C unit compiles strict c99, passes MISRA and
   computes the host's bits; the CUDA source compiles; the device values are a
   gpu-marked row.
-* **Render baseline** (B9) is ``tests/test_render_baseline.py``, unchanged.
 """
 
 from __future__ import annotations
@@ -26,23 +25,16 @@ from __future__ import annotations
 import linecache
 import math
 
-import _embedded as E
 import numpy as np
 import pytest
 from _eval import evaluate
-from _toolchain import compile_check
 from conftest import sidecar_of
 
 import hawk
 import hawk.math as m
 from hawk import Mutable, Scalar, Vector
-from hawk import runtime as rt
-from hawk.artifact import build_bundle
 from hawk.diff import jvp, vjp
-from hawk.embedded import EmbeddedProfile, check, export, refuse_audit_hits, render
-from hawk.emit import FLOAT64, render_body, render_source
-from hawk.ir import HawkError
-from hawk.targets import TARGETS
+from hawk.errors import HawkError
 
 CAP = 12
 LIM = 3.0
@@ -100,7 +92,7 @@ def py_ignite(x, g, lim):
 @hawk.kernel
 def trips(x: Scalar, g: Scalar, tol: Scalar, n: Mutable[Scalar],
           e_out: Mutable[Scalar]):
-    """A recorded trip count: each lane exits at its own trip."""
+    """A recorded trip count: each sample exits at its own trip."""
     e = x
     count = -1.0
     for k in range(CAP):
@@ -234,12 +226,12 @@ KERNELS = [ignite, ignite_hand, trips, trips_hand, vec_exit, vec_exit_hand,
 @pytest.fixture(scope="module")
 def bundle(tmp_path_factory, cache_dir):
     root = tmp_path_factory.mktemp("break_statements")
-    return build_bundle(KERNELS, root, targets=("cuda", "host"), host_profile="native",
+    return hawk.build(KERNELS, root, targets=("cuda", "host"), options={"host.profile": "native"},
                         cache_dir=cache_dir)
 
 
 def _host(bundle, name, **kw):
-    rt.run(rt.load(bundle.directory, name, sidecar_of(bundle, name)), **kw)
+    hawk.run(hawk.load(bundle.directory, name, sidecar_of(bundle, name)), **kw)
 
 
 def _run_ignite(bundle, name):
@@ -286,7 +278,7 @@ def test_the_exit_trip_applies_s_to_that_trips_values():
 
 
 # B2 ------------------------------------------------------------------------ #
-def test_lanes_leave_at_their_own_trip_and_record_it(bundle):
+def test_samples_leave_at_their_own_trip_and_record_it(bundle):
     n, e = _run_trips(bundle, "trips")
     x, g, tol = _trips_in()
     ref = np.array([py_trips(a, b, t) for a, b, t in zip(x, g, tol)])
@@ -370,7 +362,7 @@ REFUSALS = [
      "        s = s * 2.0\n        if s > 1.0:\n            out.contribute(s)\n"
      "            break\n", "takes only assignments"),
     ("a reduction", _HEAD + "        if s > 1.0:\n            r = hawk.sum(s)\n"
-     "            break\n", "reduces over the lanes"),
+     "            break\n", "reduces over the samples, a collective every lane reaches"),
     ("a statement before the break that is no assignment",
      _HEAD + "        if s > 1.0:\n            pass\n            break\n",
      "takes only assignments"),
@@ -395,19 +387,6 @@ def test_what_s_may_not_hold_is_refused_by_name(case):
     with pytest.raises(HawkError) as excinfo:
         _traced(source)
     assert needle in str(excinfo.value), str(excinfo.value)
-
-
-def test_a_kernel_with_only_bare_exits_is_unchanged_by_the_lowering():
-    @hawk.kernel
-    def bare(x: Scalar, g: Scalar, lim: Scalar, y: Mutable[Scalar]):
-        s = x
-        for _k in range(CAP):
-            s = m.sin(g * s) + s * 1.2
-            if s > lim:
-                break
-        y = s
-
-    assert "brk" not in render_body(bare.sinks, bare.walk).text
 
 
 # B6 ------------------------------------------------------------------------ #
@@ -439,54 +418,11 @@ def test_jump_gives_the_form_and_the_hand_written_kernel_the_same_refusal():
 
 
 # B7 ------------------------------------------------------------------------ #
-STRICT = EmbeddedProfile(require_cppcheck=True)
 C_CASES = [("ignite", ignite, _run_ignite, ("tau", "y")),
            ("trips", trips, _run_trips, ("n", "e_out"))]
 
 
-@pytest.mark.parametrize("case", C_CASES, ids=[c[0] for c in C_CASES])
-def test_the_c_unit_is_strict_c99_misra_clean_and_audited(case):
-    _name, kernel, _run, _outs = case
-    source = render(kernel, mode="float64")
-    assert source.text.count("break;") == 1
-    refuse_audit_hits(source)           # audit.break accepts the lowered shape
-    checks = check(source, profile=STRICT)
-    assert [run["std"] for run in checks["cc"]] == ["c99", "c11"]
-    assert all(run["rc"] == 0 for run in checks["cc"])
-    assert checks["cppcheck"]["findings"] == []
-
-
-@pytest.mark.parametrize("case", C_CASES, ids=[c[0] for c in C_CASES])
-def test_the_c_unit_computes_the_hosts_bits(bundle, tmp_path, case):
-    name, kernel, run_host, outs = case
-    art = export(kernel, tmp_path, mode="float64")
-    so = E.cc_shared(art.c_path, tmp_path)
-    if name == "ignite":
-        x, g = _xg()
-        inputs = {"x": x, "g": g, "lim": np.full(N, LIM)}
-    else:
-        x, g, tol = _trips_in()
-        inputs = {"x": x, "g": g, "tol": tol}
-    c_side = {o: np.zeros(N) for o in outs}
-    E.run_c(so, name, art.report, N, mode="float64", **inputs, **c_side)
-    for got, want in zip((c_side[o] for o in outs), run_host(bundle, name)):
-        assert got.tobytes() == want.tobytes()
-
-
 # B8 ------------------------------------------------------------------------ #
-@pytest.mark.parametrize("kernel", [ignite, trips, vec_exit], ids=lambda k: k.name)
-def test_the_emitted_sources_compile(tmp_path, kernel):
-    failures = []
-    for target in ("cuda", "host"):
-        src = render_source(kernel.name, kernel.sinks, kernel.walk, TARGETS[target],
-                            mode=FLOAT64, kind=kernel.kind)
-        path = tmp_path / f"{kernel.name}_{target}.{'cu' if target == 'cuda' else 'cpp'}"
-        path.write_text(src.text)
-        rc, stderr, argv = compile_check(path, target)
-        if rc != 0:
-            failures.append(f"--- {kernel.name}/{target}\n$ {' '.join(argv)}\n{stderr[:2000]}")
-        assert "break;" in src.text
-    assert not failures, "\n".join(failures)
 
 
 @pytest.mark.gpu

@@ -8,10 +8,12 @@ history in a local tape of the inner trip count; forward carries the inner tange
 in the inner loop. Rows: central finite differences, the forward/reverse duality
 ``<bar, J t> == <J^T bar, t>``, a vector carry, a triple nest, an inner gather of an
 input that is not differentiated, an outer ``break``; and the shapes that stay
-refused BY NAME: an inner ``break``, an inner gather of a differentiated plane in
+refused BY NAME: an inner gather of a differentiated plane in
 reverse, ``jump=``."""
 
 from __future__ import annotations
+
+import re
 
 import numpy as np
 from conftest import declared
@@ -20,9 +22,10 @@ from _eval import evaluate
 
 import hawk
 import hawk.math as m
+from hawk import _ir
 from hawk.diff import jvp, vjp
-from hawk.emit import render_body
-from hawk.ir import HawkError, canonical
+from hawk.trace.kernel import Kernel
+from hawk.errors import HawkError
 
 S = hawk.Scalar
 OUT = hawk.Mutable[hawk.Scalar]
@@ -90,7 +93,7 @@ def stop_outer(x: S, g: S, out: OUT, n: hawk.Mutable[S]):
 
 
 def _prim(kernel, **env):
-    got = evaluate(kernel.sinks, {**env, "terminated": False}, lanes=4)
+    got = evaluate(kernel.sinks, {**env, "terminated": False}, samples=4)
     return {k: np.asarray(v, dtype=float) for k, v in got.items()}
 
 
@@ -175,15 +178,6 @@ def test_an_outer_break_around_a_nested_loop_is_exact():
     np.testing.assert_allclose(fwd["dot_out"], _fd(stop_outer, "stop", env, "x"), rtol=1e-6, atol=1e-8)
 
 
-def test_the_emitted_inner_tape_is_local_to_the_reversed_iteration():
-    d = vjp(carried_into_inner, wrt=("x", "g"))
-    text = render_body(tuple(d), canonical(tuple(d))).text
-    # the inner forward loop, its local tape and the inner reverse sit INSIDE the
-    # reversed outer loop (the outer tape is declared before it)
-    outer_reverse = text.index("--hawk_k")
-    assert text.index("Real hawk_tp", outer_reverse) > outer_reverse
-
-
 # -- gathers ------------------------------------------------------------------
 
 N = 4
@@ -201,10 +195,10 @@ def inner_gather(x: S, w: hawk.Table["row":N], out: OUT):
 def test_an_inner_gather_of_an_undifferentiated_plane_is_exact_both_ways():
     w = np.array([0.4, -0.3, 0.2, 0.7])
     env = {"x": 0.5, "w": w, "terminated": False}
-    rev = evaluate(vjp(inner_gather, wrt=("x",)), {**env, "bar_out": 1.0}, lanes=N)
+    rev = evaluate(vjp(inner_gather, wrt=("x",)), {**env, "bar_out": 1.0}, samples=N)
     want = _fd(inner_gather, "ig", env, "x")
     np.testing.assert_allclose(rev["bar_x"], want, rtol=1e-7, atol=1e-9)
-    fwd = evaluate(jvp(inner_gather, wrt=("x", "w")), {**env, "dot_x": 0.0, "dot_w": np.eye(N)[1]}, lanes=N)
+    fwd = evaluate(jvp(inner_gather, wrt=("x", "w")), {**env, "dot_x": 0.0, "dot_w": np.eye(N)[1]}, samples=N)
     hi, lo = w.copy(), w.copy()
     hi[1] += 1e-6
     lo[1] -= 1e-6
@@ -213,28 +207,11 @@ def test_an_inner_gather_of_an_undifferentiated_plane_is_exact_both_ways():
 
 
 def test_an_inner_gather_of_a_differentiated_plane_is_refused_in_reverse_by_name():
-    with pytest.raises(HawkError, match="gathers a plane being differentiated"):
+    with pytest.raises(HawkError, match="gathers an array being differentiated"):
         vjp(inner_gather, wrt=("x", "w"))
 
 
 # -- the shapes that stay refused ----------------------------------------------
-
-
-@hawk.kernel
-def inner_break(x: S, out: OUT):
-    acc = x
-    for _r in range(3):
-        for _c in range(3):
-            acc = acc * 1.3
-            if acc > 2.0:
-                break
-    out = acc
-
-
-def test_an_inner_break_is_refused_by_name_in_both_directions():
-    for f in (vjp, jvp):
-        with pytest.raises(HawkError, match="nested `for` over '_c' with a `break`"):
-            f(inner_break, wrt=("x",))
 
 
 @hawk.kernel(jump=0.04)
@@ -285,30 +262,27 @@ def test_forward_over_reverse_through_a_nested_loop_is_exact():
 
 def test_the_compiled_host_kernels_equal_the_twin(tmp_path_factory, cache_dir):
     """Reverse and forward of ``carried_into_inner`` compiled for the host: every
-    lane of 16 equals the interpreter to host contraction."""
+    sample of 16 equals the interpreter to host contraction."""
     from conftest import sidecar_of
-
-    from hawk import runtime as rt
-    from hawk.artifact import build_bundle
     from hawk.trace.kernel import Kernel
 
     rev = vjp(carried_into_inner, wrt=("x", "g"))
     fwd = jvp(carried_into_inner, wrt=("x", "g"))
     root = tmp_path_factory.mktemp("nested_loops")
-    bundle = build_bundle([carried_into_inner, Kernel("nested_rev", rev), Kernel("nested_fwd", fwd)],
-                          root, targets=("host",), cache_dir=cache_dir, host_profile="native",
-                          mode="float64")
+    bundle = hawk.build([carried_into_inner, Kernel("nested_rev", rev), Kernel("nested_fwd", fwd)],
+                          root, targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"},
+                          precision="float64")
     rng = np.random.default_rng(3)
     n = 16
     x, g = rng.uniform(-0.6, 0.6, n), rng.uniform(0.4, 1.4, n)
     bar = rng.normal(size=n)
     bx, bg = np.zeros(n), np.zeros(n)
-    rev_run = rt.load(bundle.directory, "nested_rev", sidecar_of(bundle, "nested_rev"))
-    rt.run(rev_run, **declared(rev_run, {"x": x, "g": g, "bar_out": bar, "terminated": np.zeros(n, dtype=bool)}),
+    rev_run = hawk.load(bundle.directory, "nested_rev", sidecar_of(bundle, "nested_rev"))
+    hawk.run(rev_run, **declared(rev_run, {"x": x, "g": g, "bar_out": bar, "terminated": np.zeros(n, dtype=bool)}),
            bar_x=bx, bar_g=bg)
     dx, dg, dout = rng.normal(size=n), rng.normal(size=n), np.zeros(n)
-    fwd_run = rt.load(bundle.directory, "nested_fwd", sidecar_of(bundle, "nested_fwd"))
-    rt.run(fwd_run, **declared(fwd_run, {"x": x, "g": g, "dot_x": dx, "dot_g": dg,
+    fwd_run = hawk.load(bundle.directory, "nested_fwd", sidecar_of(bundle, "nested_fwd"))
+    hawk.run(fwd_run, **declared(fwd_run, {"x": x, "g": g, "dot_x": dx, "dot_g": dg,
                                          "terminated": np.zeros(n, dtype=bool)}), dot_out=dout)
     for s in range(n):
         env = {"x": x[s], "g": g[s], "terminated": False}
@@ -316,3 +290,71 @@ def test_the_compiled_host_kernels_equal_the_twin(tmp_path_factory, cache_dir):
         np.testing.assert_allclose([bx[s], bg[s]], [want["bar_x"], want["bar_g"]], rtol=1e-12, atol=1e-13)
         wf = evaluate(fwd, {**env, "dot_x": dx[s], "dot_g": dg[s]})
         np.testing.assert_allclose(dout[s], wf["dot_out"], rtol=1e-12, atol=1e-13)
+
+
+@hawk.kernel
+def counters_in_one_loop(x: S, out: OUT):
+    turns = 0
+    level = 0.0
+    acc = 1.0
+    for _n in range(4):
+        turns = turns + 1
+        level = level + 1.5
+        acc = acc * x + level
+    out = acc + level + turns
+
+
+@hawk.kernel
+def counters_in_nested_loops(x: S, out: OUT):
+    turns = 0
+    level = 0.0
+    acc = 1.0
+    for _n in range(3):
+        inner_turns = 0
+        inner_level = 0.0
+        for _k in range(3):
+            inner_turns = inner_turns + 1
+            inner_level = inner_level + 0.5
+            acc = acc * x + inner_level
+        turns = turns + inner_turns
+        level = level + inner_level
+    out = acc + level + turns
+
+
+@hawk.kernel
+def counters_in_nested_loops_that_leave(x: S, count: S, out: OUT):
+    turns = 0
+    level = 0.0
+    acc = 1.0
+    for n in range(4):
+        if n >= count:
+            break
+        inner_turns = 0
+        inner_level = 0.0
+        for k in range(4):
+            if k >= count:
+                break
+            inner_turns = inner_turns + 1
+            inner_level = inner_level + 0.5
+            acc = acc * x + inner_level
+        turns = turns + inner_turns
+        level = level + inner_level
+    out = acc + level + turns
+
+
+@pytest.mark.parametrize(
+    ("kernel", "loops"),
+    [
+        (counters_in_one_loop, 1),
+        (counters_in_nested_loops, 2),
+        (counters_in_nested_loops_that_leave, 2),
+    ],
+)
+def test_the_forward_derivative_of_a_loop_carries_a_tangent_only_for_carried_values_that_depend_on_a_differentiated_input(
+    kernel, loops
+):
+    """Only ``acc`` reads ``x``: the integer counters and the real counters with a constant step carry no tangent."""
+    derived = Kernel("derivative", jvp(kernel, wrt=("x",)))
+    carries = _ir.dump_text(_ir.walk_order(derived.walk)).splitlines()
+    names = [re.search(r"'name', '(\w+)'", line)[1] for line in carries if "|LoopCarry|" in line]
+    assert sorted(n for n in names if n.startswith("dot_")) == ["dot_acc"] * loops

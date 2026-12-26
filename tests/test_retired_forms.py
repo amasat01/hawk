@@ -28,8 +28,8 @@ def test_all_samples_is_gone_in_every_form():
             t = hawk.all_samples(x).sum()
     with pytest.raises(HawkError, match=r"a store by key is hawk\.scatter\(y\)\[key\] \+= v"):
         @kernel
-        def by_key(x: Scalar, lane: Index, y: Mutable[Scalar]):
-            hawk.all_samples(y)[lane] += x
+        def by_key(x: Scalar, sample: Index, y: Mutable[Scalar]):
+            hawk.all_samples(y)[sample] += x
 
 
 def test_a_masked_store_is_gone_naming_where():
@@ -45,7 +45,7 @@ def test_a_masked_store_is_gone_naming_where():
 
 
 def test_the_samples_axis_is_gone_naming_hawk_sum():
-    with pytest.raises(HawkError, match=r"axis='samples'\) is gone: the sum over every lane "
+    with pytest.raises(HawkError, match=r"axis='samples'\) is gone: the sum over every sample "
                                         r"is hawk\.sum\(x\)"):
         @kernel
         def k(v: Vector[3], t: Mutable[Scalar]):

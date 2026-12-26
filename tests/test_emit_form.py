@@ -13,29 +13,18 @@ through its proxy; the resource report puts a kernel's frame beside its working 
 from __future__ import annotations
 
 import pathlib
-import warnings
 
 import numpy as np
 import pytest
 from conftest import sidecar_of
 
 import hawk
+from hawk.build_settings import BuildSettings
 import hawk.math as m
 from hawk import Matrix, Mutable, Scalar, Vector
-from hawk import runtime as rt
-from hawk.artifact import build_bundle
-from hawk.artifact.bundle import _resource_report
-from hawk.artifact.layout import exports
-from hawk.diff import jvp, vjp
-from hawk.emit import render_source
-from hawk.emit import policy
-from hawk.emit.wrapper import scalar_mode
-from hawk.ir.cost import working_set_bytes
-from hawk.ir import HawkError
-from hawk.targets import TARGETS
-from hawk.trace.kernel import Kernel
+from hawk.errors import HawkError
 
-LANES = 12
+SAMPLES = 12
 
 
 def reductions(n):
@@ -75,51 +64,23 @@ def eigen(n):
     return k_eigh
 
 
-def _text(kernel, form="auto", target="cuda"):
-    with policy.using(form):
-        return render_source(kernel.name, kernel.sinks, kernel.walk, TARGETS[target],
-                             mode=scalar_mode("float64"), exports=exports(target)).text
-
-
-def test_the_three_forms_spell_a_reduction_three_ways():
-    k = reductions(20)
-    assert _text(k, "auto").count("aether::rt::") == 3 and _text(k, "rolled").count("aether::rt::") == 3
-    assert "aether::rt::" not in _text(k, "static")
-    assert "aether::rt::" not in _text(reductions(16), "auto")
-    assert _text(reductions(16), "rolled").count("aether::rt::") == 3
-
-
-def test_rolled_is_every_site_and_static_is_none():
-    assert "aether::rt::matVecItems(" in _text(product(3, 3), "rolled")
-    assert "aether::rt::" not in _text(product(32, 32), "static")
-
-
 def test_an_unknown_form_is_refused_by_name(tmp_path):
     with pytest.raises(HawkError, match="emit_form must be one of"):
-        build_bundle([product(3, 3)], tmp_path, targets=("host",), emit_form="fast")
-
-
-@pytest.mark.parametrize("derive", [vjp, jvp], ids=["vjp", "jvp"])
-def test_a_derivative_kernel_goes_through_the_same_policy(derive):
-    k = product(20, 20)
-    d = Kernel(f"{k.name}_d", derive(k))
-    text = _text(d)
-    assert "aether::rt::matVecItems(" in text
-    assert "aether::rt::" not in _text(d, "static")
+        hawk.build([product(3, 3)], tmp_path, targets=("host",), settings=BuildSettings(emit_form="fast"))
 
 
 def test_the_forms_compute_the_same_bits_on_the_host(tmp_path, cache_dir):
     n = 20
     rng = np.random.default_rng(3)
-    a, b = rng.standard_normal((2, LANES, n)) * np.exp(rng.uniform(-8, 8, (2, LANES, n)))
+    a, b = rng.standard_normal((2, SAMPLES, n)) * np.exp(rng.uniform(-8, 8, (2, SAMPLES, n)))
     a[0, 3], a[1, :], b[2, 0], b[4, :2] = np.nan, -0.0, np.inf, (-0.0, -np.inf)
     got = {}
     for form in ("static", "rolled"):
-        bundle = build_bundle([reductions(n)], pathlib.Path(tmp_path) / form, targets=("host",), cache_dir=cache_dir,
-                              host_profile="native", emit_form=form)
-        loaded = rt.load(bundle.directory, "k_red", sidecar_of(bundle, "k_red"))
-        out = {k: np.zeros(LANES) for k in "srt"}
-        rt.run(loaded, a=np.ascontiguousarray(a.T), b=np.ascontiguousarray(b.T), **out)
+        bundle = hawk.build([reductions(n)], pathlib.Path(tmp_path) / form, targets=("host",), cache_dir=cache_dir,
+                              options={"host.profile": "native"}, settings=BuildSettings(emit_form=form))
+        loaded = hawk.load(bundle.directory, "k_red", sidecar_of(bundle, "k_red"))
+        out = {k: np.zeros(SAMPLES) for k in "srt"}
+        hawk.run(loaded, a=np.ascontiguousarray(a.T), b=np.ascontiguousarray(b.T), **out)
         got[form] = out
     for k in "srt":
         s_, r_ = got["static"][k], got["rolled"][k]
@@ -127,46 +88,3 @@ def test_the_forms_compute_the_same_bits_on_the_host(tmp_path, cache_dir):
         assert (s_.view(np.uint64) == r_.view(np.uint64))[~both_nan].all(), k
 
 
-def test_a_solve_is_written_into_the_plane_it_is_stored_to():
-    text = _text(solve(5))
-    assert "aether::linalg::luSolve<1>(hawk_lf" in text and ", mut_x[i]);" in text
-    assert "mut_x[i] = " not in text and "aether::Item<Real, 5> hawk_la" not in text
-
-
-def test_an_eigh_result_is_written_into_both_planes():
-    text = _text(eigen(6))
-    assert "mut_w[i].at(hawk_lk) = " in text and "mut_V[i].at(hawk_lk / 6, hawk_lk % 6) = " in text
-
-
-def test_a_plane_read_as_prior_keeps_the_result_in_a_local():
-    text = _text(solve_in_place(5))
-    assert "mut_x[i] = hawk_la" in text
-
-
-def test_the_working_set_counts_the_factor_and_the_result_of_a_library_call():
-    assert working_set_bytes(solve(8).sinks) == (8 * 8 * 8 + 4 * 8 + 4) + 8 * 8
-    assert working_set_bytes(reductions(20).sinks) == 0
-
-
-def test_a_frame_past_the_working_set_is_reported_and_warned():
-    k = solve(8)
-    ws = working_set_bytes(k.sinks)
-    fine = {"k": {"regs": 32, "stack_B": ws, "spill_store_B": 0, "spill_load_B": 0}}
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        assert _resource_report(k, fine)["k"]["spills"] is False
-    for row in ({"stack_B": ws, "spill_store_B": 16}, {"stack_B": 2 * ws, "spill_store_B": 0}):
-        with pytest.warns(UserWarning, match="local frame"):
-            report = _resource_report(k, {"k": {"regs": 255, "spill_load_B": 0, **row}})
-        assert report["k"]["spills"] is True and report["k"]["working_set_B"] == ws
-
-
-def test_a_kernel_with_no_working_set_still_has_its_frame_read():
-    k = reductions(20)
-    assert working_set_bytes(k.sinks) == 0
-    row = {"regs": 48, "spill_store_B": 0, "spill_load_B": 0}
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        assert _resource_report(k, {"k": {**row, "stack_B": 40}})["k"]["spills"] is False
-    with pytest.warns(UserWarning, match="local frame"):
-        assert _resource_report(k, {"k": {**row, "stack_B": 1832}})["k"]["spills"] is True

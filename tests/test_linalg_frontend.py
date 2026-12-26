@@ -1,7 +1,7 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-"""Per-lane linear algebra written through the front end.
+"""Per-sample linear algebra written through the front end.
 
 ``hawk.math``'s linear-algebra names are traced inside ``@hawk.kernel`` bodies,
 built for the host and read back against NumPy. The rows after the surface are
@@ -22,16 +22,14 @@ from conftest import sidecar_of
 import hawk
 import hawk.math as m
 from hawk import Grid, Index, Matrix, Mutable, Param, Scalar, Vector
-from hawk import runtime as rt
-from hawk.artifact import build_bundle
 from hawk.diff import jvp, vjp
 from hawk.ext import Guard, Kind
-from hawk.ir import HawkError
-from hawk.types import TensorType
+from hawk.errors import HawkError
+from hawk import _ir
 
-LANES = 8
+SAMPLES = 8
 BAD = 3
-I32 = TensorType((), "int32")
+I32 = _ir.TensorType((), "int32")
 
 
 @pytest.fixture(scope="module")
@@ -39,28 +37,28 @@ def host(tmp_path_factory, cache_dir):
     root = tmp_path_factory.mktemp("la_front")
 
     def build(kernel, primal=None):
-        kw = dict(targets=("host",), cache_dir=cache_dir, host_profile="native")
+        kw = dict(targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"})
         extra = {}
         if primal is not None:
-            home = build_bundle([primal], pathlib.Path(root) / primal.name, **kw)
-            extra = {"derivative": {kernel.name: (primal.name, home.digest)}}
-        bundle = build_bundle([kernel], pathlib.Path(root) / kernel.name, **kw, **extra)
-        return rt.load(bundle.directory, kernel.name, sidecar_of(bundle, kernel.name))
+            home = hawk.build([primal], pathlib.Path(root) / primal.name, **kw)
+            extra = {"derivative": {kernel.name: (primal.name, home.key)}}
+        bundle = hawk.build([kernel], pathlib.Path(root) / kernel.name, **kw, **extra)
+        return hawk.load(bundle.directory, kernel.name, sidecar_of(bundle, kernel.name))
     return build
 
 
-def _plane(a, lanes=LANES):
-    plane = np.ascontiguousarray(np.asarray(a).reshape(lanes, -1).T)
+def _plane(a, samples=SAMPLES):
+    plane = np.ascontiguousarray(np.asarray(a).reshape(samples, -1).T)
     return plane[0] if plane.shape[0] == 1 else plane
 
 
-def _run(compiled, inputs, outs, lanes=LANES):
+def _run(compiled, inputs, outs, samples=SAMPLES):
     """``outs``: name -> width (``info`` planes are ``int32``)."""
-    sink = {name: np.zeros(lanes if width == 1 else (width, lanes),
+    sink = {name: np.zeros(samples if width == 1 else (width, samples),
                            dtype=np.int32 if name.startswith("i_") else np.float64)
             for name, width in outs.items()}
-    rt.run(compiled, **{k: _plane(v, lanes) for k, v in inputs.items()}, **sink)
-    return {name: plane.reshape(outs[name], lanes).T for name, plane in sink.items()}
+    hawk.run(compiled, **{k: _plane(v, samples) for k, v in inputs.items()}, **sink)
+    return {name: plane.reshape(outs[name], samples).T for name, plane in sink.items()}
 
 
 def _spd(rng, n):
@@ -91,50 +89,50 @@ def surface(M: Matrix[3, 3], S: Matrix[3, 3], b: Vector[3], J: Matrix[4, 3],
     shape = m.tril(M) + m.diag(m.diagonal(M)) + m.eye(3) * m.trace(M)
 
 
-def test_the_surface_matches_numpy_and_zeroes_a_failed_lane(host):
+def test_the_surface_matches_numpy_and_zeroes_a_failed_sample(host):
     rng = np.random.default_rng(5)
-    mats = rng.standard_normal((LANES, 3, 3)) + 3.0 * np.eye(3)
-    spd = np.stack([_spd(rng, 3) for _ in range(LANES)])
+    mats = rng.standard_normal((SAMPLES, 3, 3)) + 3.0 * np.eye(3)
+    spd = np.stack([_spd(rng, 3) for _ in range(SAMPLES)])
     mats[BAD, 1] = 0.0                                   # singular
     spd[BAD, 1, 1] = -1.0                                # not positive definite
-    jac = rng.standard_normal((LANES, 4, 3))
-    inputs = {"M": mats, "S": spd, "b": rng.standard_normal((LANES, 3)), "J": jac,
-              "r": rng.standard_normal((LANES, 4)), "mu": 0.25}
+    jac = rng.standard_normal((SAMPLES, 4, 3))
+    inputs = {"M": mats, "S": spd, "b": rng.standard_normal((SAMPLES, 3)), "J": jac,
+              "r": rng.standard_normal((SAMPLES, 4)), "mu": 0.25}
     widths = {"x": 3, "i_x": 1, "Ainv": 9, "d": 1, "L": 9, "xc": 3, "i_c": 1, "w": 3, "V": 9,
               "i_e": 1, "xl": 3, "i_l": 1, "step": 3, "shape": 9}
     compiled = host(surface)
-    sink = {name: np.zeros(LANES if width == 1 else (width, LANES),
+    sink = {name: np.zeros(SAMPLES if width == 1 else (width, SAMPLES),
                            dtype=np.int32 if name.startswith("i_") else np.float64)
             for name, width in widths.items()}
     planes = {k: (v if k == "mu" else _plane(v)) for k, v in inputs.items()}
-    rt.run(compiled, **planes, **sink)
-    got = {name: plane.reshape(widths[name], LANES).T for name, plane in sink.items()}
-    for lane in range(LANES):
-        a, s, rhs = mats[lane], spd[lane], inputs["b"][lane]
-        if lane == BAD:
-            assert got["i_x"][lane, 0] > 0 and got["i_c"][lane, 0] > 0
+    hawk.run(compiled, **planes, **sink)
+    got = {name: plane.reshape(widths[name], SAMPLES).T for name, plane in sink.items()}
+    for sample in range(SAMPLES):
+        a, s, rhs = mats[sample], spd[sample], inputs["b"][sample]
+        if sample == BAD:
+            assert got["i_x"][sample, 0] > 0 and got["i_c"][sample, 0] > 0
             for name in ("x", "Ainv", "d", "L", "xc"):
-                assert not np.any(got[name][lane]), name
+                assert not np.any(got[name][sample]), name
         else:
-            assert got["i_x"][lane, 0] == 0 and got["i_c"][lane, 0] == 0
-            np.testing.assert_allclose(got["x"][lane], np.linalg.solve(a, rhs), rtol=1e-12)
-            np.testing.assert_allclose(got["Ainv"][lane].reshape(3, 3), np.linalg.inv(a),
+            assert got["i_x"][sample, 0] == 0 and got["i_c"][sample, 0] == 0
+            np.testing.assert_allclose(got["x"][sample], np.linalg.solve(a, rhs), rtol=1e-12)
+            np.testing.assert_allclose(got["Ainv"][sample].reshape(3, 3), np.linalg.inv(a),
                                        rtol=1e-11, atol=1e-13)
-            np.testing.assert_allclose(got["d"][lane, 0], np.linalg.det(a), rtol=1e-12)
-            np.testing.assert_allclose(got["L"][lane].reshape(3, 3), np.linalg.cholesky(s),
+            np.testing.assert_allclose(got["d"][sample, 0], np.linalg.det(a), rtol=1e-12)
+            np.testing.assert_allclose(got["L"][sample].reshape(3, 3), np.linalg.cholesky(s),
                                        rtol=1e-12, atol=1e-13)
-            np.testing.assert_allclose(got["xc"][lane], np.linalg.solve(s, rhs), rtol=1e-12)
+            np.testing.assert_allclose(got["xc"][sample], np.linalg.solve(s, rhs), rtol=1e-12)
         ws, vs = np.linalg.eigh((s + s.T) / 2)
-        np.testing.assert_allclose(got["w"][lane], ws, rtol=1e-11, atol=1e-12)
-        np.testing.assert_allclose(np.abs(got["V"][lane].reshape(3, 3)), np.abs(vs), atol=1e-10)
-        j, res = jac[lane], inputs["r"][lane]
-        np.testing.assert_allclose(got["xl"][lane], np.linalg.lstsq(j, res, rcond=None)[0],
+        np.testing.assert_allclose(got["w"][sample], ws, rtol=1e-11, atol=1e-12)
+        np.testing.assert_allclose(np.abs(got["V"][sample].reshape(3, 3)), np.abs(vs), atol=1e-10)
+        j, res = jac[sample], inputs["r"][sample]
+        np.testing.assert_allclose(got["xl"][sample], np.linalg.lstsq(j, res, rcond=None)[0],
                                    rtol=1e-9, atol=1e-11)
         np.testing.assert_allclose(
-            got["step"][lane], -np.linalg.solve(j.T @ j + 0.25 * np.eye(3), j.T @ res),
+            got["step"][sample], -np.linalg.solve(j.T @ j + 0.25 * np.eye(3), j.T @ res),
             rtol=1e-11, atol=1e-13)
         want = np.tril(a) + np.diag(np.diag(a)) + np.eye(3) * np.trace(a)
-        np.testing.assert_allclose(got["shape"][lane].reshape(3, 3), want, rtol=1e-13)
+        np.testing.assert_allclose(got["shape"][sample].reshape(3, 3), want, rtol=1e-13)
 
 
 @hawk.kernel
@@ -149,18 +147,18 @@ def from_factor(L: Matrix[3, 3], b: Vector[3], x: Mutable[Vector[3]], i_x: Mutab
 def test_a_factor_built_in_the_kernel_solves_and_reports_its_diagonal(host):
     rng = np.random.default_rng(8)
     low = np.stack([np.tril(rng.standard_normal((3, 3)), -1) + np.diag(1.0 + rng.random(3))
-                    for _ in range(LANES)])
+                    for _ in range(SAMPLES)])
     low[BAD, 1, 1] = 0.0
-    rhs = rng.standard_normal((LANES, 3))
+    rhs = rng.standard_normal((SAMPLES, 3))
     got = _run(host(from_factor), {"L": low, "b": rhs}, {"x": 3, "i_x": 1, "F": 9})
-    for lane in range(LANES):
-        if lane == BAD:
-            assert got["i_x"][lane, 0] == 2 and not np.any(got["x"][lane]) and not np.any(got["F"][lane])
+    for sample in range(SAMPLES):
+        if sample == BAD:
+            assert got["i_x"][sample, 0] == 2 and not np.any(got["x"][sample]) and not np.any(got["F"][sample])
         else:
-            assert got["i_x"][lane, 0] == 0
-            np.testing.assert_allclose(got["x"][lane], np.linalg.solve(low[lane] @ low[lane].T, rhs[lane]),
+            assert got["i_x"][sample, 0] == 0
+            np.testing.assert_allclose(got["x"][sample], np.linalg.solve(low[sample] @ low[sample].T, rhs[sample]),
                                        rtol=1e-12)
-            np.testing.assert_array_equal(got["F"][lane].reshape(3, 3), low[lane])
+            np.testing.assert_array_equal(got["F"][sample].reshape(3, 3), low[sample])
 
 
 def test_chol_from_refuses_a_matrix_that_is_not_square():
@@ -182,7 +180,7 @@ def test_an_lu_factor_is_not_a_matrix():
     with pytest.raises(HawkError, match="an LU factor is not a matrix"):
         @hawk.kernel
         def arithmetic(A: Matrix[3, 3], y: Mutable[Matrix[3, 3]]):
-            factor, _ = m.lu(A)
+            factor, _ = m.lu_factor(A)
             y = factor * 2.0
 
 
@@ -198,7 +196,7 @@ def draw(seed: Index, counter: Index, mu: Vector[3], S: Matrix[3, 3],
 def draw_by_hand(seed: Index, counter: Index, mu: Vector[3], S: Matrix[3, 3],
                  y: Mutable[Vector[3]]):
     chol, _ = m.cholesky(S)
-    y = m.random_multivariate_normal(seed, counter, mu, chol)
+    y = m.random.multivariate_normal(seed, counter, mu, chol)
 
 
 def test_mvn_sample_is_the_mean_plus_the_cholesky_factor_times_the_draws(host):
@@ -208,9 +206,9 @@ def test_mvn_sample_is_the_mean_plus_the_cholesky_factor_times_the_draws(host):
     inputs = {"seed": np.full(count, 7, np.int32), "counter": np.zeros(count, np.int32),
               "mu": np.tile(mean, (count, 1)), "S": np.tile(cov.ravel(), (count, 1))}
     sink = {"y": np.zeros((3, count))}
-    rt.run(host(draw), **{k: _plane(v, count) for k, v in inputs.items()}, **sink)
+    hawk.run(host(draw), **{k: _plane(v, count) for k, v in inputs.items()}, **sink)
     twin = {"y": np.zeros((3, count))}
-    rt.run(host(draw_by_hand), **{k: _plane(v, count) for k, v in inputs.items()}, **twin)
+    hawk.run(host(draw_by_hand), **{k: _plane(v, count) for k, v in inputs.items()}, **twin)
     assert np.array_equal(sink["y"], twin["y"])
     y = sink["y"].T
     assert np.all(np.abs(y.mean(axis=0) - mean) < 5 * np.sqrt(np.diag(cov) / count))
@@ -247,8 +245,8 @@ def _newton_reference(a, b, tol):
 
 def _newton_inputs(rng):
     mats = np.stack([np.array([[4.0, 1, 0], [1, 3, 0.5], [0, 0.5, 2]]) + 0.2 * rng.standard_normal((3, 3))
-                     for _ in range(LANES)])
-    return mats, rng.standard_normal((LANES, 3))
+                     for _ in range(SAMPLES)])
+    return mats, rng.standard_normal((SAMPLES, 3))
 
 
 def test_a_solve_in_a_loop_that_breaks_runs_on_the_host_and_in_the_interpreter(host):
@@ -256,10 +254,10 @@ def test_a_solve_in_a_loop_that_breaks_runs_on_the_host_and_in_the_interpreter(h
     mats, rhs = _newton_inputs(rng)
     tols = np.array([1e-12, 1e-12, 1e-12, 1e-12, 5.0, 1.0, 1e-3, 1e-12])   # some leave early
     got = _run(host(newton), {"A": mats, "b": rhs, "tol": tols}, {"y": 3})["y"]
-    for lane in range(LANES):
-        want = _newton_reference(mats[lane], rhs[lane], tols[lane])
-        np.testing.assert_allclose(got[lane], want, rtol=1e-12, atol=1e-13)
-        interp = evaluate(newton.sinks, {"A": mats[lane], "b": rhs[lane], "tol": tols[lane]})["y"]
+    for sample in range(SAMPLES):
+        want = _newton_reference(mats[sample], rhs[sample], tols[sample])
+        np.testing.assert_allclose(got[sample], want, rtol=1e-12, atol=1e-13)
+        interp = evaluate(newton.sinks, {"A": mats[sample], "b": rhs[sample], "tol": tols[sample]})["y"]
         np.testing.assert_allclose(interp, want, rtol=1e-12, atol=1e-13)
 
 
@@ -292,14 +290,14 @@ def vocab_solve(b: Vector[3], damping, A, y: Mutable[Vector[3]]):
 
 def test_a_solve_inside_a_kinds_vocabulary_binds_the_declared_matrix(host):
     rng = np.random.default_rng(12)
-    mats = rng.standard_normal((LANES, 3, 3)) + 3.0 * np.eye(3)
-    rhs = rng.standard_normal((LANES, 3))
-    assert ("mat_in", "A") in vocab_solve.arg_spec
-    got = _run(host(vocab_solve), {"A": mats, "b": rhs, "damping": np.linspace(0.1, 0.8, LANES)},
+    mats = rng.standard_normal((SAMPLES, 3, 3)) + 3.0 * np.eye(3)
+    rhs = rng.standard_normal((SAMPLES, 3))
+    assert ("plane_in", "A") in vocab_solve.arg_spec
+    got = _run(host(vocab_solve), {"A": mats, "b": rhs, "damping": np.linspace(0.1, 0.8, SAMPLES)},
                {"y": 3})["y"]
-    for lane, damping in enumerate(np.linspace(0.1, 0.8, LANES)):
+    for sample, damping in enumerate(np.linspace(0.1, 0.8, SAMPLES)):
         np.testing.assert_allclose(
-            got[lane], np.linalg.solve(mats[lane] + damping * np.eye(3), rhs[lane]), rtol=1e-12)
+            got[sample], np.linalg.solve(mats[sample] + damping * np.eye(3), rhs[sample]), rtol=1e-12)
 
 
 # --- beside a broadcast input ---------------------------------------------------------
@@ -308,12 +306,12 @@ A_AXIS, B_AXIS, C_AXIS = 3, 4, 6
 
 
 @hawk.kernel
-def grid_solve(lane: Grid["a", "b":4, "c":6], M: Matrix[4, 4], rhs: Vector[4]) -> Vector[4]:
+def grid_solve(sample: Grid["a", "b":4, "c":6], M: Matrix[4, 4], rhs: Vector[4]) -> Vector[4]:
     x, _ = m.solve(M, rhs)
     return x
 
 
-def test_a_per_lane_matrix_beside_a_broadcast_vector(cache_dir, tmp_path, monkeypatch):
+def test_a_per_sample_matrix_beside_a_broadcast_vector(cache_dir, tmp_path, monkeypatch):
     monkeypatch.setenv("HAWK_CACHE_DIR", str(tmp_path / "cache"))
     rng = np.random.default_rng(1)
     mats = rng.standard_normal((4, 4, A_AXIS, B_AXIS, C_AXIS)) + 5.0 * np.eye(4)[:, :, None, None, None]
@@ -326,7 +324,7 @@ def test_a_per_lane_matrix_beside_a_broadcast_vector(cache_dir, tmp_path, monkey
                 np.testing.assert_allclose(out[:, i, j, k],
                                            np.linalg.solve(mats[:, :, i, j, k], rhs[:, 0, 0, k]),
                                            rtol=1e-12)
-    with pytest.raises(ValueError, match="16 component"):
+    with pytest.raises(hawk.HawkError, match="16 component"):
         grid_solve(mats[:, :, :1].reshape(16, -1), rhs, a=A_AXIS)      # a matrix plane is exact
 
 
@@ -336,18 +334,18 @@ def test_a_per_lane_matrix_beside_a_broadcast_vector(cache_dir, tmp_path, monkey
 def test_the_compiled_derivative_of_the_loop_matches_the_interpreter(host, derive):
     rng = np.random.default_rng(11)
     mats, rhs = _newton_inputs(rng)
-    tols = np.full(LANES, 1e-12)
-    tols[::2] = 1.0                                          # half the lanes leave early
+    tols = np.full(SAMPLES, 1e-12)
+    tols[::2] = 1.0                                          # half the samples leave early
     kernel = hawk.Kernel(f"newton_{derive.__name__}", derive(newton, wrt=("A", "b")))
-    seeds = rng.standard_normal((LANES, 3))
-    tangents = {"dot_A": rng.standard_normal((LANES, 3, 3)), "dot_b": rng.standard_normal((LANES, 3))}
+    seeds = rng.standard_normal((SAMPLES, 3))
+    tangents = {"dot_A": rng.standard_normal((SAMPLES, 3, 3)), "dot_b": rng.standard_normal((SAMPLES, 3))}
     extra = {"bar_y": seeds} if derive is vjp else tangents
     outs = {"bar_A": 9, "bar_b": 3} if derive is vjp else {"dot_y": 3}
     got = _run(host(kernel, primal=newton), {"A": mats, "b": rhs, "tol": tols, **extra}, outs)
-    for lane in range(LANES):
-        env = {"A": mats[lane], "b": rhs[lane], "tol": tols[lane],
-               **{k: v[lane] for k, v in extra.items()}}
+    for sample in range(SAMPLES):
+        env = {"A": mats[sample], "b": rhs[sample], "tol": tols[sample],
+               **{k: v[sample] for k, v in extra.items()}}
         want = evaluate(kernel.sinks, env)
         for name, width in outs.items():
-            np.testing.assert_allclose(got[name][lane], np.asarray(want[name]).reshape(width),
-                                       rtol=1e-11, atol=1e-12, err_msg=f"{name} lane {lane}")
+            np.testing.assert_allclose(got[name][sample], np.asarray(want[name]).reshape(width),
+                                       rtol=1e-11, atol=1e-12, err_msg=f"{name} lane {sample}")

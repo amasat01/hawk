@@ -1,0 +1,4 @@
+kernel square_plus, shapes per sample, types as traced (before a build's precision=)
+    x: array float64
+    %1: float64 = x * x
+    y = %1 + 1.0          # Mutable
