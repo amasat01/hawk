@@ -26,7 +26,7 @@ import _eval
 import numpy as np
 import pytest
 from _eval import evaluate
-from conftest import sidecar_of
+from conftest import gamma, normal_equations_bound, roundoff, sidecar_of
 
 import hawk
 import hawk.math as hm
@@ -640,7 +640,7 @@ def test_a_step_reading_a_solve_of_a_value_the_step_does_not_change_builds_and_r
 # (and qr at every size) it is refused by name. Each sample stops at its own ``end``, so the samples take different step
 # counts over different operands.
 
-FACTOR_SIZES = (4, 8, 9, 16, 32)
+FACTOR_SIZES = (4, 5, 6, 7, 8, 9, 16, 32)
 ENDS = np.array([2.0, 3.0, 5.0])
 FACTOR_FAMILIES = ("lu", "chol", "chol_from", "eigh")
 
@@ -884,18 +884,21 @@ def test_an_lu_factor_of_33_read_by_a_step_is_refused_by_name():
     assert IN_A_LOOP in str(refused.value)
 
 
-def _least_squares_step(unknowns):
-    rows = unknowns + 4
+def _least_squares_step(rows, cols, varying):
+    """A step ``x <- (x + lstsq(J_t, r)) / 2``, written as the solve of ``r + J_t x``; ``J_t`` is the sample's ``j``, or
+    ``(1 + t / 10) j`` when it varies with the step."""
 
     @hawk.kernel(steps="auto")
     def least_squares_step(
-        j: Matrix[rows, unknowns],
+        j: Matrix[rows, cols],
+        r: Vector[rows],
         end: Scalar,
         terminated: Terminated,
-        x: Mutable[Vector[unknowns]],
+        x: Mutable[Vector[cols]],
         t: Mutable[Scalar],
     ):
-        d, _ = hm.lstsq(j, j @ (1.0 * x))
+        jt = j * (1.0 + 0.1 * t) if varying else j
+        d, _ = hm.lstsq(jt, r + jt @ x)
         x = 0.5 * d
         t = t + 1.0
         terminated = t >= end
@@ -903,16 +906,77 @@ def _least_squares_step(unknowns):
     return least_squares_step
 
 
-@pytest.mark.parametrize("unknowns", (4, 33))
-def test_a_least_squares_solve_read_by_a_step_is_refused_by_name(unknowns):
-    rng = np.random.default_rng(unknowns)
-    j = rng.standard_normal((SAMPLES, unknowns + 4, unknowns))
-    with pytest.raises(hawk.HawkError, match=IN_A_LOOP):
+LSQ_STEP_SHAPES = [(3, 2), (6, 4), (8, 4), (10, 8)]
+
+
+@pytest.mark.parametrize("varying", [False, True], ids=["fixed", "varying"])
+@pytest.mark.parametrize(
+    "rows,cols", LSQ_STEP_SHAPES, ids=[f"{r}x{c}" for r, c in LSQ_STEP_SHAPES]
+)
+def test_a_least_squares_solve_read_by_a_step_matches_numpy_at_each_samples_own_step_count(
+    rows, cols, varying
+):
+    """Oracle: NumPy's ``lstsq`` of the same ``J_t`` and right-hand side at each step. Bound per step: the normal
+    equations' componentwise error of the solve, with the right-hand side's own rounding (``gamma(cols + 1)``) carried
+    through ``|G^-1| |J^T|``, an earlier step's error passed on whole (the solve of ``J e`` is ``e``), and halved."""
+    rng = np.random.default_rng(rows * 10 + cols)
+    head = np.vstack([2.0 * np.eye(cols), np.zeros((rows - cols, cols))])
+    j = np.stack(
+        [
+            rng.standard_normal((rows, cols)) / np.sqrt(rows) + head
+            for _ in range(SAMPLES)
+        ]
+    )
+    r, x0 = rng.standard_normal((SAMPLES, rows)), rng.standard_normal((SAMPLES, cols))
+    result = hawk.simulate(
+        _least_squares_step(rows, cols, varying),
+        max_steps=20,
+        j=_plane(j),
+        r=_plane(r),
+        end=ENDS,
+        x=_plane(x0),
+        t=np.zeros(SAMPLES),
+        layout="samples_last",
+    )
+    assert result.status == "done" and np.array_equal(np.asarray(result.t), ENDS)
+    got = np.asarray(result.x).reshape(cols, SAMPLES).T
+    for sample in range(SAMPLES):
+        x, error = x0[sample], np.zeros(cols)
+        for step in range(int(ENDS[sample])):
+            jt = j[sample] * (1.0 + 0.1 * step) if varying else j[sample]
+            rhs = r[sample] + jt @ x
+            d = np.linalg.lstsq(jt, rhs, rcond=None)[0]
+            carry = np.abs(np.linalg.inv(jt.T @ jt)) @ np.abs(jt.T)
+            moved = gamma(cols + 1, "float64") * (
+                np.abs(r[sample]) + np.abs(jt) @ np.abs(x)
+            )
+            solve = normal_equations_bound(jt, rhs, d, 0.0, "float64") + carry @ moved
+            x = 0.5 * d
+            error = 0.5 * (error + solve) + roundoff("float64") * np.abs(x)
+        excess = np.abs(got[sample] - x) - error
+        assert excess.max() <= 0, (
+            f"sample {sample}: passes the bound by {excess.max():.3g}"
+        )
+
+
+#: Words of the library's own pipeline that a refusal a user reads must not carry.
+PIPELINE_WORDS = ("team stage", "thread's body", "lower:", "not in this build")
+
+
+def test_a_least_squares_solve_of_33_unknowns_read_by_a_step_is_refused_naming_the_operation_and_its_size():
+    """The sentence names least squares and the matrix's size, in the words of what the user wrote."""
+    rows, cols = 37, 33
+    rng = np.random.default_rng(cols)
+    with pytest.raises(hawk.HawkError) as refused:
         hawk.simulate(
-            _least_squares_step(unknowns),
+            _least_squares_step(rows, cols, False),
             max_steps=20,
-            j=_plane(j),
+            j=_plane(rng.standard_normal((SAMPLES, rows, cols))),
+            r=_plane(rng.standard_normal((SAMPLES, rows))),
             end=ENDS,
-            x=_plane(rng.standard_normal((SAMPLES, unknowns))),
+            x=_plane(rng.standard_normal((SAMPLES, cols))),
             t=np.zeros(SAMPLES),
         )
+    sentence = str(refused.value)
+    assert "least-squares" in sentence and f"{rows} x {cols}" in sentence, sentence
+    assert not [w for w in PIPELINE_WORDS if w in sentence], sentence

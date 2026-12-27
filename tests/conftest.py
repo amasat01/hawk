@@ -357,6 +357,30 @@ def assert_within(got, want, bound):
     assert (gap <= bound).all(), f"gap {gap} beyond the bound {bound}"
 
 
+def roundoff(precision: str) -> float:
+    """The unit roundoff ``u`` of a build's ``precision`` (``"float64"`` or ``"float32"``)."""
+    return 2.0**-53 if precision == "float64" else 2.0**-24
+
+
+def gamma(k: int, precision: str) -> float:
+    """``gamma(k) = k u / (1 - k u)``: the relative error bound of a sum of ``k`` products, each operand exact."""
+    u = roundoff(precision)
+    return k * u / (1 - k * u)
+
+
+def normal_equations_bound(j, r, x, damping, precision):
+    """The componentwise error of solving ``(J^T J + damping I) x = J^T r``: forming ``J^T J`` and ``J^T r`` moves each
+    by ``gamma(rows)`` of ``|J^T| |J|`` and ``|J^T| |r|``, the Cholesky solve by ``gamma(3 cols)`` of ``|J^T| |J|``, and
+    ``|G^-1|`` carries both to ``x``; then ``u |x|`` for its rounding."""
+    rows, cols = j.shape
+    carry = np.abs(np.linalg.inv(j.T @ j + damping * np.eye(cols)))
+    gram = np.abs(j.T) @ np.abs(j)
+    moved = gamma(rows, precision) * np.abs(j.T) @ np.abs(r) + (
+        gamma(rows, precision) + gamma(3 * cols, precision)
+    ) * gram @ np.abs(x)
+    return carry @ moved + roundoff(precision) * np.abs(x)
+
+
 def run_threads(fns):
     """Start every callable at once; return ``(results, errors)`` by index."""
     barrier = threading.Barrier(len(fns))

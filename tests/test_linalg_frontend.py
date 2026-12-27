@@ -17,7 +17,7 @@ import pathlib
 import numpy as np
 import pytest
 from _eval import evaluate
-from conftest import sidecar_of
+from conftest import gamma, normal_equations_bound, roundoff, sidecar_of
 
 import hawk
 import hawk.math as m
@@ -366,15 +366,6 @@ TARGETS = [pytest.param("host", id="host"), pytest.param("cuda", marks=DEVICE, i
 PRECISIONS = ["float64", "float32"]
 
 
-def _roundoff(precision):
-    return 2.0**-53 if precision == "float64" else 2.0**-24
-
-
-def _gamma(k, precision):
-    u = _roundoff(precision)
-    return k * u / (1 - k * u)
-
-
 def _tall(rng, rows, cols):
     """``LSQ_SAMPLES`` full-rank ``rows x cols`` matrices, a different one per sample."""
     head = np.vstack([2.0 * np.eye(cols), np.zeros((rows - cols, cols))])
@@ -411,19 +402,6 @@ def _lstsq_kernel(rows, cols):
     return least_squares
 
 
-def _normal_equations_bound(j, r, x, damping, precision):
-    """The componentwise error of solving ``(J^T J + damping I) x = J^T r``: forming ``J^T J`` and ``J^T r`` moves each by
-    ``gamma(rows)`` of ``|J^T| |J|`` and ``|J^T| |r|``, the Cholesky solve by ``gamma(3 cols)`` of ``|J^T| |J|``, and
-    ``|G^-1|`` carries both to ``x``; then ``u |x|`` for its rounding."""
-    rows, cols = j.shape
-    g = j.T @ j + damping * np.eye(cols)
-    carry = np.abs(np.linalg.inv(g))
-    gram = np.abs(j.T) @ np.abs(j)
-    moved = _gamma(rows, precision) * np.abs(j.T) @ np.abs(r) \
-        + (_gamma(rows, precision) + _gamma(3 * cols, precision)) * gram @ np.abs(x)
-    return carry @ moved + _roundoff(precision) * np.abs(x)
-
-
 @pytest.mark.parametrize("precision", PRECISIONS)
 @pytest.mark.parametrize("target", TARGETS)
 @pytest.mark.parametrize("rows,cols", LSQ_SHAPES, ids=[f"{r}x{c}" for r, c in LSQ_SHAPES])
@@ -436,7 +414,7 @@ def test_lstsq_over_a_per_sample_matrix_matches_numpys_lstsq(rows, cols, target,
     got = _deployed_run(_lstsq_kernel(rows, cols), {"J": j, "r": r}, {"x": (cols,)}, target, precision)
     for sample in range(LSQ_SAMPLES):
         want = np.linalg.lstsq(j[sample], r[sample], rcond=None)[0]
-        bound = _normal_equations_bound(j[sample], r[sample], want, 0.0, precision)
+        bound = normal_equations_bound(j[sample], r[sample], want, 0.0, precision)
         _assert_within(got["x"][sample], want, bound, f"x of sample {sample}")
 
 
@@ -462,7 +440,7 @@ def test_the_levenberg_marquardt_step_over_a_10_by_8_per_sample_matrix_matches_n
     for sample in range(LSQ_SAMPLES):
         a, b = j[sample], r[sample]
         want = -np.linalg.solve(a.T @ a + mu * np.eye(cols), a.T @ b)
-        bound = _normal_equations_bound(a, b, want, mu, "float64")
+        bound = normal_equations_bound(a, b, want, mu, "float64")
         _assert_within(got[sample], want, bound, f"step of sample {sample}")
 
 
@@ -507,32 +485,32 @@ def _form_kernel(form, rows, cols):
 def _form_reference(form, j, r, v, precision):
     """NumPy's value of the form in float64, and its derived bound."""
     rows, cols = j.shape
-    u = _roundoff(precision)
+    u = roundoff(precision)
     if form == "transpose_times_vector":
         want, size = j.T @ r, np.abs(j.T) @ np.abs(r)
-        return want, _gamma(rows, precision) * size + u * np.abs(want)
+        return want, gamma(rows, precision) * size + u * np.abs(want)
     if form == "gram":
         want = j.T @ j
-        return want, _gamma(rows, precision) * np.abs(j.T) @ np.abs(j) + u * np.abs(want)
+        return want, gamma(rows, precision) * np.abs(j.T) @ np.abs(j) + u * np.abs(want)
     if form == "elementwise_after_transpose":
         want = 2.0 * j.T + 1.0
         return want, u * np.abs(want)                 # 2 x is exact: one rounding, of the sum
     if form == "row_in_a_product":
         want = j[1] @ v
-        return np.array(want), np.array(_gamma(cols, precision) * np.abs(j[1]) @ np.abs(v) + u * abs(want))
+        return np.array(want), np.array(gamma(cols, precision) * np.abs(j[1]) @ np.abs(v) + u * abs(want))
     if form == "outer":
         jv = j @ v
         want = j * np.outer(jv, v)
         size = np.abs(j) * np.outer(np.abs(j) @ np.abs(v), np.abs(v))
-        return want, (_gamma(cols, precision) + _gamma(2, precision)) * size + u * np.abs(want)
+        return want, (gamma(cols, precision) + gamma(2, precision)) * size + u * np.abs(want)
     if form == "select":
         want = np.where(j > 0.0, j, 0.5 * j)
         return want, np.zeros_like(want)              # a choice and a halving are exact
     if form == "product":
         want = j @ v
-        return want, _gamma(cols, precision) * np.abs(j) @ np.abs(v) + u * np.abs(want)
+        return want, gamma(cols, precision) * np.abs(j) @ np.abs(v) + u * np.abs(want)
     want = j.sum()
-    return np.array(want), np.array(_gamma(rows * cols, precision) * np.abs(j).sum())
+    return np.array(want), np.array(gamma(rows * cols, precision) * np.abs(j).sum())
 
 
 FORMS = ["transpose_times_vector", "gram", "elementwise_after_transpose", "row_in_a_product", "outer", "select",
