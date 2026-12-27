@@ -9,7 +9,8 @@ into a keyed plane the runtime owns and zeroes for every run, the next reads it
 at its own sample's key.
 
 * **forward** — matches numpy, f64 and f32; a mean; a vector payload read per
-  component; ``auto`` and ``compensated`` within the per-key ``math.fsum`` contract;
+  component, also into a value per key over a row axis the run sizes; ``auto`` and ``compensated`` within the
+  per-key ``math.fsum`` contract;
 * **derivative** — the vjp has three stages and, like the jvp, matches central
   differences; the derivative of a sum keeps its key, count and contract;
 * **runs** — two runs are identical (the plane is zeroed each run);
@@ -34,6 +35,7 @@ from hawk._place import as_target
 
 R, COL = 4, 64
 N = R * COL
+EPS = np.finfo(np.float64).eps
 
 
 @kernel
@@ -55,6 +57,12 @@ def centred(sample: Grid["row", "col":COL], x: Scalar) -> Scalar:
 def pair(sample: Grid["row", "col":COL], x: Scalar) -> Vector[2]:
     v = m.vec(x, x * x)
     return v / hawk.sum(v, over="col")
+
+
+@kernel
+def row_dot(sample: Grid["row", "col":COL], v: Vector[3], y: Mutable[Scalar, "row"]):  # noqa: F821 axis labels
+    s = hawk.sum(v, over="col")
+    y = m.dot(s, s)
 
 
 @kernel
@@ -117,6 +125,22 @@ def test_a_vector_payload_is_read_back_per_component(tmp_path, cache_dir, mode):
     for k, v in enumerate((rows, rows * rows)):
         np.testing.assert_allclose(z[k], (v / v.sum(axis=1, keepdims=True)).ravel(),
                                    rtol=_tol(mode))
+
+
+@pytest.mark.parametrize("rows", [8, 1024])
+def test_a_value_per_key_reads_each_component_of_a_vector_summed_over_its_row_when_the_run_sizes_the_rows(rows):
+    """Oracle: NumPy's sum of each row's columns per component, then the dot product of that row's sum with itself.
+    Each row sum adds ``COL`` terms in some order (``COL`` eps of the row's absolute sum), and the dot product adds
+    three products of them."""
+    rng = np.random.default_rng(rows)
+    v = rng.standard_normal((3, rows * COL))
+    y = np.zeros(rows)
+    hawk.deploy(row_dot, targets=("host",))(v=np.ascontiguousarray(v), y=y, layout="samples_last")
+    sums = v.reshape(3, rows, COL).sum(axis=2)
+    magnitude = np.abs(v).reshape(3, rows, COL).sum(axis=2)
+    want = (sums**2).sum(axis=0)
+    bound = 2 * 3 * COL * EPS * magnitude.max(axis=0) * np.abs(sums).max(axis=0) + 3 * EPS * want
+    np.testing.assert_array_less(np.abs(y - want), bound + 1e-300)
 
 
 @pytest.mark.parametrize("mode", ["float64", "float32"])
