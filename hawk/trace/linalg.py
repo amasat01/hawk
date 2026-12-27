@@ -23,9 +23,10 @@ from typing import Any
 from .. import _ir
 from ..errors import HawkError
 from .sample_axes import current_context
-from .value import Value, node_of, random_normal, vec
+from .value import Value, node_of, outer, random_normal, vec, where
 
 _F64 = _ir.TensorType((), "f64")
+_BOOL = _ir.TensorType((), "bool")
 
 
 def _square(name: str, a: Any) -> Any:
@@ -85,11 +86,36 @@ def _zero() -> Any:
     return _constant(0.0)
 
 
+def _table(n: int, test, on: Any, off: Any) -> Value:
+    """The constant ``n x n`` table whose entry ``(i, j)`` is the constant node ``on`` where ``test(i, j)`` holds and ``off``
+    elsewhere. The two nodes are shared by every entry, so the table is one node whatever ``n``."""
+    return _matrix([[on if test(i, j) else off for j in range(n)] for i in range(n)])
+
+
+def _zeros(n: int) -> Value:
+    """The ``n x n`` zero matrix, one node."""
+    zero = _zero()
+    return _matrix([[zero] * n for _ in range(n)])
+
+
+def _mask(n: int, test) -> Value:
+    """The constant ``n x n`` table of ``test(i, j)`` as booleans: the choice of a select per entry."""
+    context = current_context()
+    return _table(n, test, _ir.const(context, True, _BOOL), _ir.const(context, False, _BOOL))
+
+
+def _on_diagonal(i: int, j: int) -> bool:
+    return i == j
+
+
+def _on_or_below_diagonal(i: int, j: int) -> bool:
+    return j <= i
+
+
 def eye(n: int) -> Value:
     """The ``n x n`` identity."""
     _size("eye", n)
-    return _matrix([[_constant(1.0 if i == j else 0.0) for j in range(n)]
-                    for i in range(n)])
+    return _table(n, _on_diagonal, _constant(1.0), _zero())
 
 
 def _size(name: str, n: Any) -> None:
@@ -106,7 +132,9 @@ def diag(x: Any) -> Value:
     if len(t.shape) != 1:
         raise HawkError(f"diag: a vector or a square matrix is wanted, got {t!r}")
     v, n = Value(node), t.shape[0]
-    return _matrix([[v[i] if i == j else _zero() for j in range(n)] for i in range(n)])
+    # row i of the outer product with ones is v[i] times one, which is v[i] exactly
+    rows = outer(v, vec(*[_constant(1.0)] * n))
+    return where(_mask(n, _on_diagonal), rows, _zeros(n))
 
 
 def diagonal(a: Any) -> Value:
@@ -129,8 +157,8 @@ def trace(a: Any) -> Value:
 def tril(a: Any) -> Value:
     """A square matrix with everything above the diagonal set to zero."""
     node = _square("tril", a)
-    m, n = Value(node), _ir.type_of(node).shape[0]
-    return _matrix([[_at(m, i, j) if j <= i else _zero() for j in range(n)] for i in range(n)])
+    n = _ir.type_of(node).shape[0]
+    return where(_mask(n, _on_or_below_diagonal), Value(node), _zeros(n))
 
 
 # --- LU --------------------------------------------------------------------------
