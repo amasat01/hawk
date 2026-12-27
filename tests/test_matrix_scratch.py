@@ -631,3 +631,288 @@ def test_a_step_reading_a_solve_of_a_value_the_step_does_not_change_builds_and_r
             np.abs(got[sample] - want).max()
             < 50 * STEPS * n * EPS * cond * np.abs(want).max()
         )
+
+
+# --- a factorisation a step reads ---------------------------------------------------
+#
+# A factorisation of a per-sample operand that a step reads is made once ahead of the step loop and read in each step:
+# up to 8x8 its factor stays in the thread, from 9 to 32 it is held in per-sample planes and solved in place, above 32
+# (and qr at every size) it is refused by name. Each sample stops at its own ``end``, so the samples take different step
+# counts over different operands.
+
+FACTOR_SIZES = (4, 8, 9, 16, 32)
+ENDS = np.array([2.0, 3.0, 5.0])
+FACTOR_FAMILIES = ("lu", "chol", "chol_from", "eigh")
+
+
+def _factor_step(family, n):
+    """A stepping kernel whose step solves against a factor of ``a`` (computed from it ahead of the loop)."""
+    if family == "lu":
+
+        @hawk.kernel(steps="auto")
+        def lu_step(
+            a: Matrix[n, n],
+            end: Scalar,
+            terminated: Terminated,
+            x: Mutable[Vector[n]],
+            t: Mutable[Scalar],
+        ):
+            y, _ = hm.solve(a + 4.0 * hm.eye(n), 1.0 * x)
+            x = y
+            t = t + 1.0
+            terminated = t >= end
+
+        return lu_step
+    if family == "chol":
+
+        @hawk.kernel(steps="auto")
+        def chol_step(
+            a: Matrix[n, n],
+            end: Scalar,
+            terminated: Terminated,
+            x: Mutable[Vector[n]],
+            t: Mutable[Scalar],
+        ):
+            factor, _ = hm.cholesky(a @ hm.transpose(a) + 4.0 * hm.eye(n))
+            x = hm.cho_solve(factor, 1.0 * x)
+            t = t + 1.0
+            terminated = t >= end
+
+        return chol_step
+    if family == "chol_from":
+
+        @hawk.kernel(steps="auto")
+        def chol_from_step(
+            a: Matrix[n, n],
+            end: Scalar,
+            terminated: Terminated,
+            x: Mutable[Vector[n]],
+            t: Mutable[Scalar],
+        ):
+            factor, _ = hm.chol_from(hm.tril(a) + 4.0 * hm.eye(n))
+            x = hm.cho_solve(factor, 1.0 * x)
+            t = t + 1.0
+            terminated = t >= end
+
+        return chol_from_step
+
+    @hawk.kernel(steps="auto")
+    def eigh_step(
+        a: Matrix[n, n],
+        end: Scalar,
+        terminated: Terminated,
+        x: Mutable[Vector[n]],
+        t: Mutable[Scalar],
+        w: Mutable[Vector[n]],
+        v: Mutable[Matrix[n, n]],
+    ):
+        values, vectors, _ = hm.eigh(a)
+        x = vectors @ ((hm.transpose(vectors) @ (1.0 * x)) / values)
+        w = values
+        v = vectors
+        t = t + 1.0
+        terminated = t >= end
+
+    return eigh_step
+
+
+def _factor_operands(family, n):
+    """Per-sample ``a`` and ``x0``; for eigh a symmetric ``a`` with eigenvalues 1, 3, 5, ... (gaps of 2)."""
+    rng = np.random.default_rng(100 * n + FACTOR_FAMILIES.index(family))
+    x0 = rng.standard_normal((SAMPLES, n))
+    if family != "eigh":
+        return rng.standard_normal((SAMPLES, n, n)) / np.sqrt(n), x0
+    mats = []
+    for _ in range(SAMPLES):
+        q, _ = np.linalg.qr(rng.standard_normal((n, n)))
+        s = (q * (1.0 + 2.0 * np.arange(n))) @ q.T
+        mats.append((s + s.T) / 2)
+    return np.stack(mats), x0
+
+
+def _factor_run(family, n, a, x0, xp=np):
+    """Run the family's stepping kernel over the samples; the arrays are NumPy's or CuPy's (``xp``)."""
+    planes = dict(
+        a=xp.asarray(_plane(a)),
+        end=xp.asarray(ENDS),
+        x=xp.asarray(_plane(x0)),
+        t=xp.zeros(SAMPLES),
+    )
+    if family == "eigh":
+        planes.update(w=xp.zeros((n, SAMPLES)), v=xp.zeros((n * n, SAMPLES)))
+    result = hawk.simulate(_factor_step(family, n), max_steps=20, **planes)
+    outputs = ("x", "t", "w", "v") if family == "eigh" else ("x", "t")
+    host = {
+        name: np.asarray(
+            getattr(result, name).get() if xp is not np else getattr(result, name)
+        )
+        for name in outputs
+    }
+    assert result.status == "done" and np.array_equal(host["t"], ENDS), result.report
+    return host
+
+
+def _solve_reference(family, a):
+    """The matrix each step solves against, and the magnitude of what its factorisation touches."""
+    n = len(a)
+    if family == "lu":
+        m = a + 4.0 * np.eye(n)
+        return m, np.abs(m)
+    if family == "chol":
+        return a @ a.T + 4.0 * np.eye(n), np.abs(a) @ np.abs(a).T + 4.0 * np.eye(n)
+    low = np.tril(a) + 4.0 * np.eye(n)
+    return low @ low.T, np.abs(low) @ np.abs(low).T
+
+
+def _assert_solve_steps(family, n, a, x0, got):
+    """Oracle: NumPy's ``solve`` applied ``end`` times. Bound per step: a solve of ``M y = x`` is the exact solve of a
+    problem moved by ``4 n u`` times its operands' magnitudes, ``|M^-1| (|M| |y| + |x|)``, and an earlier step's error
+    passes through ``|M^-1|``."""
+    for sample in range(SAMPLES):
+        m, magnitude = _solve_reference(family, a[sample])
+        inverse = np.abs(np.linalg.inv(m))
+        x, error = x0[sample], np.zeros(n)
+        for _ in range(int(ENDS[sample])):
+            y = np.linalg.solve(m, x)
+            error = (
+                4 * n * UNIT_ROUNDOFF * inverse @ (magnitude @ np.abs(y) + np.abs(x))
+                + inverse @ error
+            )
+            x = y
+        excess = np.abs(got["x"].T[sample] - x) - error
+        assert excess.max() <= 0, (
+            f"sample {sample}: passes the bound by {excess.max():.3g}"
+        )
+
+
+def _assert_eigh_steps(n, a, x0, got):
+    """Oracle: NumPy's eigenvalues of each sample (the residual bound of the eigh rows) and the step ``V ((V^T x) / w)``
+    applied ``end`` times with the kernel's own ``w``, ``V``, each product held to ``4 n u`` times its operands'
+    magnitudes."""
+    for sample in range(SAMPLES):
+        w, v = got["w"].T[sample], got["v"].T[sample].reshape(n, n)
+        s = a[sample]
+        tol = 100 * n * n * EPS * np.abs(s).max()
+        np.testing.assert_allclose(w, np.linalg.eigvalsh(s), rtol=0, atol=tol)
+        np.testing.assert_allclose(s @ v, v * w, rtol=0, atol=tol)
+        x, error = x0[sample], np.zeros(n)
+        for _ in range(int(ENDS[sample])):
+            y = v @ ((v.T @ x) / w)
+            magnitude = np.abs(v) @ ((np.abs(v.T) @ np.abs(x)) / np.abs(w))
+            error = 4 * n * UNIT_ROUNDOFF * magnitude + np.abs(v) @ (
+                (np.abs(v.T) @ error) / np.abs(w)
+            )
+            x = y
+        excess = np.abs(got["x"].T[sample] - x) - error
+        assert excess.max() <= 0, (
+            f"sample {sample}: passes the bound by {excess.max():.3g}"
+        )
+
+
+def _assert_factor_steps(family, n, a, x0, got):
+    if family == "eigh":
+        _assert_eigh_steps(n, a, x0, got)
+    else:
+        _assert_solve_steps(family, n, a, x0, got)
+
+
+@pytest.mark.parametrize("n", FACTOR_SIZES)
+@pytest.mark.parametrize("family", FACTOR_FAMILIES)
+def test_a_step_reading_a_factor_made_ahead_of_the_loop_matches_numpy_at_each_samples_own_step_count(
+    family, n
+):
+    a, x0 = _factor_operands(family, n)
+    _assert_factor_steps(family, n, a, x0, _factor_run(family, n, a, x0))
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("n", FACTOR_SIZES)
+@pytest.mark.parametrize("family", FACTOR_FAMILIES)
+def test_on_the_device_a_step_reading_a_factor_made_ahead_of_the_loop_matches_numpy(
+    family, n
+):
+    import cupy as cp
+
+    a, x0 = _factor_operands(family, n)
+    _assert_factor_steps(family, n, a, x0, _factor_run(family, n, a, x0, xp=cp))
+
+
+def _invariant_operand(n):
+    """A fixed well-conditioned matrix the kernel writes as literals: the same operand in every sample."""
+    rng = np.random.default_rng(n)
+    return rng.standard_normal((n, n)) / np.sqrt(n) + 4.0 * np.eye(n)
+
+
+def _invariant_step(n):
+    rows = _invariant_operand(n).tolist()
+
+    @hawk.kernel(steps="auto")
+    def invariant_step(
+        end: Scalar, terminated: Terminated, x: Mutable[Vector[n]], t: Mutable[Scalar]
+    ):
+        y, _ = hm.solve(hm.mat(rows), 1.0 * x)
+        x = y
+        t = t + 1.0
+        terminated = t >= end
+
+    return invariant_step
+
+
+@pytest.mark.parametrize("n", (8,))
+def test_a_step_reading_a_factor_of_an_operand_every_sample_shares_matches_numpy(n):
+    """Oracle and bound: the solve rows' (NumPy's ``solve`` applied ``end`` times)."""
+    x0 = np.random.default_rng(n + 7).standard_normal((SAMPLES, n))
+    result = hawk.simulate(
+        _invariant_step(n), max_steps=20, end=ENDS, x=_plane(x0), t=np.zeros(SAMPLES)
+    )
+    assert result.status == "done" and np.array_equal(np.asarray(result.t), ENDS), (
+        result.report
+    )
+    a = np.stack([_invariant_operand(n) - 4.0 * np.eye(n)] * SAMPLES)
+    _assert_solve_steps("lu", n, a, x0, {"x": np.asarray(result.x)})
+
+
+IN_A_LOOP = "cannot sit inside a loop of the body"
+
+
+def test_an_lu_factor_of_33_read_by_a_step_is_refused_by_name():
+    a, x0 = _factor_operands("lu", 33)
+    with pytest.raises(
+        hawk.HawkError, match=r'op "lu_solve" at n=33 is worked by a team of threads'
+    ) as refused:
+        _factor_run("lu", 33, a, x0)
+    assert IN_A_LOOP in str(refused.value)
+
+
+def _least_squares_step(unknowns):
+    rows = unknowns + 4
+
+    @hawk.kernel(steps="auto")
+    def least_squares_step(
+        j: Matrix[rows, unknowns],
+        end: Scalar,
+        terminated: Terminated,
+        x: Mutable[Vector[unknowns]],
+        t: Mutable[Scalar],
+    ):
+        d, _ = hm.lstsq(j, j @ (1.0 * x))
+        x = 0.5 * d
+        t = t + 1.0
+        terminated = t >= end
+
+    return least_squares_step
+
+
+@pytest.mark.parametrize("unknowns", (4, 33))
+def test_a_least_squares_solve_read_by_a_step_is_refused_by_name(unknowns):
+    rng = np.random.default_rng(unknowns)
+    j = rng.standard_normal((SAMPLES, unknowns + 4, unknowns))
+    with pytest.raises(hawk.HawkError, match=IN_A_LOOP):
+        hawk.simulate(
+            _least_squares_step(unknowns),
+            max_steps=20,
+            j=_plane(j),
+            end=ENDS,
+            x=_plane(rng.standard_normal((SAMPLES, unknowns))),
+            t=np.zeros(SAMPLES),
+        )

@@ -137,6 +137,24 @@ _UNITS = (
 )
 
 
+@pytest.fixture(autouse=True)
+def current_card_restored(request):
+    """After a device row, the card that was current before it is current again. JAX, CuPy, Torch and Warp each make a
+    card current as they work, and a row that left another card current would move the next row's arrays off the card
+    its streams name."""
+    if request.node.get_closest_marker("gpu") is None:
+        yield
+        return
+    try:
+        import cupy
+    except ImportError:
+        yield
+        return
+    card = cupy.cuda.runtime.getDevice()
+    yield
+    cupy.cuda.runtime.setDevice(card)
+
+
 @pytest.fixture(scope="session")
 def cache_dir(tmp_path_factory) -> str:
     return str(tmp_path_factory.mktemp("hawk_compile_cache"))

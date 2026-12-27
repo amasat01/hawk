@@ -341,10 +341,12 @@ class Captured:
 
 @pytest.fixture
 def scaled_on_card(tmp_path):
-    """CuPy, the plan of :func:`scaled` and its two inputs in CuPy arrays."""
+    """CuPy, the plan of :func:`scaled` and its two inputs in CuPy arrays, with card 0 current for the row: the card the
+    rows' own streams (``cuda:0``) and arrays are made on."""
     cupy = pytest.importorskip("cupy")
     x = np.arange(16.0)
-    return cupy, hawk.deploy(scaled, cache_dir=tmp_path), cupy.asarray(x), cupy.asarray(x[::-1].copy())
+    with cupy.cuda.Device(0):
+        yield cupy, hawk.deploy(scaled, cache_dir=tmp_path), cupy.asarray(x), cupy.asarray(x[::-1].copy())
 
 
 #: The values of :func:`scaled` over the two inputs, by NumPy.

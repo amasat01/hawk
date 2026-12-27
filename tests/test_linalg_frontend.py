@@ -349,3 +349,216 @@ def test_the_compiled_derivative_of_the_loop_matches_the_interpreter(host, deriv
         for name, width in outs.items():
             np.testing.assert_allclose(got[name][sample], np.asarray(want[name]).reshape(width),
                                        rtol=1e-11, atol=1e-12, err_msg=f"{name} lane {sample}")
+
+
+# --- least squares and the forms around it, over per-sample inputs read in place --------------
+#
+# A per-sample input above the fold threshold (16 elements) is read where it lies; these rows put such an input under
+# every operation that takes it as an operand, at sizes above 16 and above 64 elements, and check the values against
+# NumPy evaluated in float64 on the same inputs. Each bound is derived: ``gamma(k) = k u / (1 - k u)`` times the
+# operands' magnitudes for a sum of ``k`` products, plus ``u`` of the result for the final rounding.
+
+LSQ_SHAPES = [(5, 3), (6, 4), (8, 5), (10, 8), (12, 4)]
+FORM_SHAPES = [(6, 4), (10, 8)]                       # 24 and 80 elements: past 16, and past 64
+LSQ_SAMPLES = 4
+DEVICE = pytest.mark.gpu
+TARGETS = [pytest.param("host", id="host"), pytest.param("cuda", marks=DEVICE, id="cuda")]
+PRECISIONS = ["float64", "float32"]
+
+
+def _roundoff(precision):
+    return 2.0**-53 if precision == "float64" else 2.0**-24
+
+
+def _gamma(k, precision):
+    u = _roundoff(precision)
+    return k * u / (1 - k * u)
+
+
+def _tall(rng, rows, cols):
+    """``LSQ_SAMPLES`` full-rank ``rows x cols`` matrices, a different one per sample."""
+    head = np.vstack([2.0 * np.eye(cols), np.zeros((rows - cols, cols))])
+    return np.stack([rng.standard_normal((rows, cols)) / np.sqrt(rows) + head for _ in range(LSQ_SAMPLES)])
+
+
+def _deployed_run(kernel, inputs, outs, target, precision):
+    """Run ``kernel`` on ``target`` over ``inputs`` (``{name: (LSQ_SAMPLES, ...)}``); the outputs ``{name: (LSQ_SAMPLES,
+    *shape)}`` as float64 NumPy arrays."""
+    dtype = np.float64 if precision == "float64" else np.float32
+    if target == "cuda":
+        xp = pytest.importorskip("cupy")
+    else:
+        xp = np
+    planes = {k: xp.asarray(_plane(np.asarray(v, dtype), LSQ_SAMPLES)) for k, v in inputs.items()}
+    sinks = {name: xp.zeros((int(np.prod(shape)), LSQ_SAMPLES) if shape else LSQ_SAMPLES, dtype)
+             for name, shape in outs.items()}
+    hawk.deploy(kernel, targets=(target,), precision=precision)(**planes, **sinks, layout="samples_last")
+    host = {name: (xp.asnumpy(a) if xp is not np else a) for name, a in sinks.items()}
+    return {name: host[name].T.reshape(LSQ_SAMPLES, *outs[name]).astype(np.float64) for name in outs}
+
+
+def _assert_within(got, want, bound, what):
+    excess = np.abs(got - want) - bound
+    assert excess.max() <= 0, f"{what}: |got - numpy| passes its bound by {excess.max():.3g} (largest |numpy| " \
+                              f"{np.abs(want).max():.3g})"
+
+
+def _lstsq_kernel(rows, cols):
+    @hawk.kernel
+    def least_squares(J: Matrix[rows, cols], r: Vector[rows], x: Mutable[Vector[cols]]):
+        x, _ = m.lstsq(J, r)
+
+    return least_squares
+
+
+def _normal_equations_bound(j, r, x, damping, precision):
+    """The componentwise error of solving ``(J^T J + damping I) x = J^T r``: forming ``J^T J`` and ``J^T r`` moves each by
+    ``gamma(rows)`` of ``|J^T| |J|`` and ``|J^T| |r|``, the Cholesky solve by ``gamma(3 cols)`` of ``|J^T| |J|``, and
+    ``|G^-1|`` carries both to ``x``; then ``u |x|`` for its rounding."""
+    rows, cols = j.shape
+    g = j.T @ j + damping * np.eye(cols)
+    carry = np.abs(np.linalg.inv(g))
+    gram = np.abs(j.T) @ np.abs(j)
+    moved = _gamma(rows, precision) * np.abs(j.T) @ np.abs(r) \
+        + (_gamma(rows, precision) + _gamma(3 * cols, precision)) * gram @ np.abs(x)
+    return carry @ moved + _roundoff(precision) * np.abs(x)
+
+
+@pytest.mark.parametrize("precision", PRECISIONS)
+@pytest.mark.parametrize("target", TARGETS)
+@pytest.mark.parametrize("rows,cols", LSQ_SHAPES, ids=[f"{r}x{c}" for r, c in LSQ_SHAPES])
+def test_lstsq_over_a_per_sample_matrix_matches_numpys_lstsq(rows, cols, target, precision):
+    """Oracle: NumPy's ``lstsq`` in float64 of each sample's ``J`` and ``r``, bound by the normal equations' error."""
+    rng = np.random.default_rng(rows * 100 + cols)
+    j, r = _tall(rng, rows, cols), rng.standard_normal((LSQ_SAMPLES, rows))
+    dtype = np.float64 if precision == "float64" else np.float32
+    j, r = j.astype(dtype).astype(np.float64), r.astype(dtype).astype(np.float64)
+    got = _deployed_run(_lstsq_kernel(rows, cols), {"J": j, "r": r}, {"x": (cols,)}, target, precision)
+    for sample in range(LSQ_SAMPLES):
+        want = np.linalg.lstsq(j[sample], r[sample], rcond=None)[0]
+        bound = _normal_equations_bound(j[sample], r[sample], want, 0.0, precision)
+        _assert_within(got["x"][sample], want, bound, f"x of sample {sample}")
+
+
+def _lm_kernel(rows, cols):
+    @hawk.kernel
+    def damped(J: Matrix[rows, cols], r: Vector[rows], mu: Param, step: Mutable[Vector[cols]]):
+        step = m.lm_step(J, r, mu)
+
+    return damped
+
+
+@pytest.mark.parametrize("target", TARGETS)
+def test_the_levenberg_marquardt_step_over_a_10_by_8_per_sample_matrix_matches_numpy(target):
+    """Oracle: NumPy's ``-solve(J^T J + mu I, J^T r)`` in float64, bound by the damped normal equations' error."""
+    rows, cols, mu = 10, 8, 0.25
+    rng = np.random.default_rng(108)
+    j, r = _tall(rng, rows, cols), rng.standard_normal((LSQ_SAMPLES, rows))
+    xp = np if target == "host" else pytest.importorskip("cupy")
+    planes = {k: xp.asarray(_plane(v, LSQ_SAMPLES)) for k, v in {"J": j, "r": r}.items()}
+    step = xp.zeros((cols, LSQ_SAMPLES))
+    hawk.deploy(_lm_kernel(rows, cols), targets=(target,))(**planes, mu=mu, step=step, layout="samples_last")
+    got = (step if xp is np else xp.asnumpy(step)).T
+    for sample in range(LSQ_SAMPLES):
+        a, b = j[sample], r[sample]
+        want = -np.linalg.solve(a.T @ a + mu * np.eye(cols), a.T @ b)
+        bound = _normal_equations_bound(a, b, want, mu, "float64")
+        _assert_within(got[sample], want, bound, f"step of sample {sample}")
+
+
+def _form_kernel(form, rows, cols):
+    """One operation over the per-sample ``J`` (and the vectors ``r``, ``v``), stored whole."""
+    if form == "transpose_times_vector":
+        @hawk.kernel
+        def kernel(J: Matrix[rows, cols], r: Vector[rows], y: Mutable[Vector[cols]]):
+            y = m.transpose(J) @ r
+    elif form == "gram":
+        @hawk.kernel
+        def kernel(J: Matrix[rows, cols], y: Mutable[Matrix[cols, cols]]):
+            y = m.transpose(J) @ J
+    elif form == "elementwise_after_transpose":
+        @hawk.kernel
+        def kernel(J: Matrix[rows, cols], y: Mutable[Matrix[cols, rows]]):
+            y = 2.0 * m.transpose(J) + 1.0
+    elif form == "row_in_a_product":
+        @hawk.kernel
+        def kernel(J: Matrix[rows, cols], v: Vector[cols], y: Mutable[Scalar]):
+            y = m.dot(J.rows[1], v)
+    elif form == "outer":
+        @hawk.kernel
+        def kernel(J: Matrix[rows, cols], v: Vector[cols], y: Mutable[Matrix[rows, cols]]):
+            y = J * m.outer(J @ v, v)
+    elif form == "select":
+        @hawk.kernel
+        def kernel(J: Matrix[rows, cols], y: Mutable[Matrix[rows, cols]]):
+            y = m.where(J > 0.0, J, 0.5 * J)
+    elif form == "product":
+        @hawk.kernel
+        def kernel(J: Matrix[rows, cols], v: Vector[cols], y: Mutable[Vector[rows]]):
+            y = J @ v
+    else:
+        @hawk.kernel
+        def kernel(J: Matrix[rows, cols], y: Mutable[Scalar]):
+            y = m.sum(J)
+    kernel.name = f"{form}_{rows}x{cols}"
+    return kernel
+
+
+def _form_reference(form, j, r, v, precision):
+    """NumPy's value of the form in float64, and its derived bound."""
+    rows, cols = j.shape
+    u = _roundoff(precision)
+    if form == "transpose_times_vector":
+        want, size = j.T @ r, np.abs(j.T) @ np.abs(r)
+        return want, _gamma(rows, precision) * size + u * np.abs(want)
+    if form == "gram":
+        want = j.T @ j
+        return want, _gamma(rows, precision) * np.abs(j.T) @ np.abs(j) + u * np.abs(want)
+    if form == "elementwise_after_transpose":
+        want = 2.0 * j.T + 1.0
+        return want, u * np.abs(want)                 # 2 x is exact: one rounding, of the sum
+    if form == "row_in_a_product":
+        want = j[1] @ v
+        return np.array(want), np.array(_gamma(cols, precision) * np.abs(j[1]) @ np.abs(v) + u * abs(want))
+    if form == "outer":
+        jv = j @ v
+        want = j * np.outer(jv, v)
+        size = np.abs(j) * np.outer(np.abs(j) @ np.abs(v), np.abs(v))
+        return want, (_gamma(cols, precision) + _gamma(2, precision)) * size + u * np.abs(want)
+    if form == "select":
+        want = np.where(j > 0.0, j, 0.5 * j)
+        return want, np.zeros_like(want)              # a choice and a halving are exact
+    if form == "product":
+        want = j @ v
+        return want, _gamma(cols, precision) * np.abs(j) @ np.abs(v) + u * np.abs(want)
+    want = j.sum()
+    return np.array(want), np.array(_gamma(rows * cols, precision) * np.abs(j).sum())
+
+
+FORMS = ["transpose_times_vector", "gram", "elementwise_after_transpose", "row_in_a_product", "outer", "select",
+         "product", "sum"]
+
+_OUTPUT = {"transpose_times_vector": lambda r, c: (c,), "gram": lambda r, c: (c, c),
+           "elementwise_after_transpose": lambda r, c: (c, r), "row_in_a_product": lambda r, c: (),
+           "outer": lambda r, c: (r, c), "select": lambda r, c: (r, c), "product": lambda r, c: (r,),
+           "sum": lambda r, c: ()}
+
+
+@pytest.mark.parametrize("precision", PRECISIONS)
+@pytest.mark.parametrize("target", TARGETS)
+@pytest.mark.parametrize("rows,cols", FORM_SHAPES, ids=[f"{r}x{c}" for r, c in FORM_SHAPES])
+@pytest.mark.parametrize("form", FORMS)
+def test_an_operation_over_a_per_sample_matrix_read_in_place_matches_numpy(form, rows, cols, target, precision):
+    """Oracle: NumPy in float64 on the same inputs; bound: ``gamma`` of the form's sums times its operands' magnitudes."""
+    rng = np.random.default_rng(rows * 10 + cols + FORMS.index(form))
+    dtype = np.float64 if precision == "float64" else np.float32
+    j = rng.standard_normal((LSQ_SAMPLES, rows, cols)).astype(dtype).astype(np.float64)
+    r = rng.standard_normal((LSQ_SAMPLES, rows)).astype(dtype).astype(np.float64)
+    v = rng.standard_normal((LSQ_SAMPLES, cols)).astype(dtype).astype(np.float64)
+    kernel = _form_kernel(form, rows, cols)
+    declared = {name for _, name in kernel.arg_spec}
+    inputs = {k: a for k, a in {"J": j, "r": r, "v": v}.items() if k in declared}
+    got = _deployed_run(kernel, inputs, {"y": _OUTPUT[form](rows, cols)}, target, precision)
+    for sample in range(LSQ_SAMPLES):
+        want, bound = _form_reference(form, j[sample], r[sample], v[sample], precision)
+        _assert_within(got["y"][sample].reshape(want.shape), want, bound, f"y of sample {sample}")

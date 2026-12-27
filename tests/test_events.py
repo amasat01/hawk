@@ -145,6 +145,13 @@ def test_a_reader_that_waits_on_an_event_sees_the_writers_values_in_100_runs():
     """Oracle: NumPy. The writer's stream replays a graph that makes ``2 x``; the reader's stream waits for its event and
     replays a graph that doubles it again, so a read before the write finished would show the previous run's values."""
     cupy = pytest.importorskip("cupy")
+    with cupy.cuda.Device(
+        0
+    ):  # the card the streams below are made on, whatever card is current
+        _reader_sees_the_writers_values(cupy)
+
+
+def _reader_sees_the_writers_values(cupy):
     x = cupy.zeros((3, 1_000_000))
     writer_graph = hawk.Graph.builder(double)(x)
     reader_graph = hawk.Graph.builder(double)(writer_graph.y)
@@ -173,7 +180,11 @@ def test_two_chains_on_two_streams_overlap_in_time_by_their_event_stamps():
     never show."""
     cupy = pytest.importorskip("cupy")
     streams = [hawk.Stream(device="cuda:0"), hawk.Stream(device="cuda:0")]
-    graphs = [hawk.Graph.builder(chain)(cupy.zeros((3, 1_000_000))) for _ in streams]
+    with cupy.cuda.Device(
+        0
+    ):  # the card the streams are made on, whatever card is current
+        inputs = [cupy.zeros((3, 1_000_000)) for _ in streams]
+    graphs = [hawk.Graph.builder(chain)(x) for x in inputs]
     starts, stops = [hawk.Event(), hawk.Event()], [hawk.Event(), hawk.Event()]
     for stream, graph, start, stop in zip(streams, graphs, starts, stops):
         with stream:
