@@ -1017,7 +1017,7 @@ def test_a_reverse_build_of_an_automatic_dispatch_group_that_may_run_segmented_i
     """``deploy(dispatch="auto", reverse=True)`` builds the units of the segmented form beside the fused one, and the lowering
     refuses the vjp of a kernel with those units; the refusal is the user's text until the reverse of that form is written."""
     pick = _picker("auto")
-    with pytest.raises(HawkError, match=r"refuses 'pick': lower: derived kernel pick: a set over a kernel that lowers to \d+ units"):
+    with pytest.raises(HawkError, match=r"refuses 'pick': derived kernel pick: a set over a kernel that lowers to \d+ units"):
         hawk.deploy(pick, reverse=True, dispatch="auto")
 
 
