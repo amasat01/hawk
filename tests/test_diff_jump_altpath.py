@@ -340,8 +340,9 @@ PINNED = {
     "k_or/vjp": "4ac8d21a3e619cb0771251282bac21c217639ad6f54d29075f42706e59cff9dd",
     "k_nested/jvp": "4584d0aceb64aed2376e86ada6936204c4851f7d53d74bb8a4fcc26f5045ad3f",
     "k_nested/vjp": "7fe07b19bc09a4f0e2df09512456b324e135342e57a09937704cb59cf990af44",
-    "k_vec/jvp": "cb7da60773865717dcc46006a5f29f2be3b805c4680a32dbc5e992482da2b572",
-    "k_vec/vjp": "2a77ad7b0af6c789829c0bf061f83787212ccff9eff670e6665dea4a1cc77c32",
+    # these two hold the operands of the switch's two sides in named locals (`x + A`, `x - B`, then their difference): the same arithmetic
+    "k_vec/jvp": "10c54c7beeb38769d3dcda3522717dcae8487c7eb4638eecbbcfc2dad7012c67",
+    "k_vec/vjp": "08d2f9182382d3eb894cead7cc25a7950a6faad545b0b8c8092c93ab9f2a7aed",
     "k_three/jvp": "c969657fc417e70493422df0724a9584dac9aa49e413c545f29d63fa184ee392",
     "k_three/vjp": "5c3f80fadef074b6f9ab707175cb4cc94bab9b38d89dcb29475e3ef8e775ac40",
     "k_param/jvp": "2cbc462a9a58ea862eef27a860ff2d8207c73ca66158b7904c7e879bbae1a8e8",
