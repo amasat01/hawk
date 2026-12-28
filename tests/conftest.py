@@ -27,6 +27,7 @@ import pytest
 
 import hawk
 import hawk.artifact
+from hawk._place import as_target
 from hawk.errors import ToolchainAbsentError
 
 BOTH = ("cuda", "host")
@@ -355,6 +356,43 @@ def assert_within(got, want, bound):
     """``|got - want| <= bound`` element by element, ``bound`` a scalar or one value per element."""
     gap = np.abs(np.asarray(got, dtype=np.float64) - np.asarray(want, dtype=np.float64))
     assert (gap <= bound).all(), f"gap {gap} beyond the bound {bound}"
+
+
+def held_planes(description):
+    """The names of the per-sample scratch planes (``hd<k>``) anywhere in a host view's ``team_planes``."""
+    found = set()
+
+    def walk(node):
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if key == "team_planes" and isinstance(value, dict):
+                    found.update(p for p in value if p.startswith("hd"))
+                walk(value)
+        elif isinstance(node, list):
+            for item in node:
+                walk(item)
+
+    walk(description)
+    return found
+
+
+def host_storage(bundle, name: str) -> tuple[set, int, int]:
+    """Where the host backend keeps the held values of kernel ``name``, as its descriptions state it: the held planes
+    listed anywhere in them, and the count and bytes of the values each of its units states as ``local_arrays`` (the
+    generated function's own arrays), summed. A cut kernel's units are its artifacts ``name`` and ``name_<k>``."""
+    unit = re.compile(rf"{re.escape(name)}(_\d+)?")
+    views = [
+        as_target(a.description, "host")
+        for a in bundle.artifacts
+        if unit.fullmatch(a.name)
+    ]
+    local = [view["local_arrays"] for view in views if "local_arrays" in view]
+    planes = set().union(*(held_planes(view) for view in views))
+    return (
+        planes,
+        sum(entry["values"] for entry in local),
+        sum(entry["bytes"] for entry in local),
+    )
 
 
 def roundoff(precision: str) -> float:

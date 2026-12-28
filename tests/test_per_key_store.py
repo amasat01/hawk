@@ -13,6 +13,7 @@ keyed plane, and every unit builds under ``-std=c11 -Wall -Wextra -Werror -pedan
 from __future__ import annotations
 
 import _embedded as E
+from conftest import gamma, host_storage, sidecar_of
 import numpy as np
 import pytest
 
@@ -166,6 +167,52 @@ def test_a_per_key_vector_is_refused_by_name():
 def test_the_author_text_has_no_spelling_for_the_store_and_refuses_by_name():
     with pytest.raises(HawkError, match="has no author spelling"):
         hawk.write_kernel(shifted)
+
+
+# -- matrix products held once per key ---------------------------------------------------------------------------------------------
+
+
+def _key_products(n):
+    """Per key, ``S = c A0 + d B0`` from two keyed sums, then three products ``P = S S``, ``Q = P S``, ``Q P``; the value
+    stored is the sum of the entries of ``Q P``."""
+    rng = np.random.default_rng(n)
+    a0, b0 = rng.uniform(-1.0, 1.0, (2, n, n)) / n
+
+    def blend(c, d):
+        return m.mat([[c * float(a0[i, j]) + d * float(b0[i, j]) for j in range(n)] for i in range(n)])
+
+    @hawk.kernel
+    def key_products(sample: Grid["a", "b":4], x: Scalar, y: Scalar, v: Mutable[Scalar, "a"]):  # noqa: F821
+        s = blend(hawk.sum(x, over="b"), hawk.sum(y, over="b"))
+        p = s @ s
+        q = p @ s
+        v = m.sum(q @ p)
+
+    return key_products, a0, b0
+
+
+@pytest.mark.parametrize(("n", "keys", "arrays", "holds"), [(9, 1024, 4, False), (20, 1024, 4, False), (70, 16, 3, True)])
+def test_matrix_products_made_once_per_key_match_numpy_and_need_a_plane_only_above_the_backend_budget(
+        tmp_path, cache_dir, n, keys, arrays, holds):
+    """The four matrices of a key live in the stage's own arrays on the host backend, and its description states them as
+    ``local_arrays`` with no held plane; four 70 x 70 values (157 kB) pass the per-stage budget (131072 bytes): three are
+    local arrays and one is held in a plane. Oracle: NumPy
+    on the same sums; the bound is twice ``gamma(4 n + n^2 + 25)`` of the same value on ``|c| |A0| + |d| |B0|`` (each
+    entry of ``S`` within ``gamma(5)``, four products of ``n`` terms, the sum of ``n^2`` entries), for both sides."""
+    kernel, a0, b0 = _key_products(n)
+    bundle = hawk.build([kernel], tmp_path, targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"})
+    held, values, size = host_storage(bundle, kernel.name)
+    assert (values, size, bool(held)) == (arrays, arrays * n * n * 8, holds)
+    rng = np.random.default_rng(keys)
+    x, y = rng.uniform(0.0, 1.0, (2, keys * SAMPLES))
+    got = np.zeros(keys)
+    hawk.run(hawk.load(bundle.directory, kernel.name, sidecar_of(bundle, kernel.name)), x=x, y=y, v=got)
+    c, d = x.reshape(keys, SAMPLES).sum(axis=1), y.reshape(keys, SAMPLES).sum(axis=1)
+    s = c[:, None, None] * a0 + d[:, None, None] * b0
+    size = c[:, None, None] * np.abs(a0) + d[:, None, None] * np.abs(b0)
+    want = (s @ s @ s @ (s @ s)).sum(axis=(1, 2))
+    bound = 2 * gamma(4 * n + n * n + 25, "float64") * np.linalg.matrix_power(size, 5).sum(axis=(1, 2))
+    assert (np.abs(got - want) <= bound).all()
 
 
 # -- the plain C target: the unit that stores the value runs over the keys after the caller folded the keyed plane --------------

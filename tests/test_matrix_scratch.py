@@ -26,12 +26,11 @@ import _eval
 import numpy as np
 import pytest
 from _eval import evaluate
-from conftest import gamma, normal_equations_bound, roundoff, sidecar_of
+from conftest import gamma, host_storage, normal_equations_bound, roundoff, sidecar_of
 
 import hawk
 import hawk.math as hm
 from hawk import Matrix, Mutable, Param, Scalar, Terminated, Vector, _ir
-from hawk._place import as_target
 from hawk.diff import jvp, vjp
 from hawk.trace.kernel import Kernel
 
@@ -395,39 +394,30 @@ def test_the_second_derivative_of_the_eigenvalues_at_33_is_finite(build):
 # --- the held planes ---------------------------------------------------------------
 
 
-def _held_planes(description):
-    """The names of the per-sample scratch planes (``hd<k>``) anywhere in a host view's ``team_planes``."""
-    found = set()
-
-    def walk(node):
-        if isinstance(node, dict):
-            for key, value in node.items():
-                if key == "team_planes" and isinstance(value, dict):
-                    found.update(p for p in value if p.startswith("hd"))
-                walk(value)
-        elif isinstance(node, list):
-            for item in node:
-                walk(item)
-
-    walk(description)
-    return found
-
-
-@pytest.mark.parametrize("n", SIZES)
 @pytest.mark.parametrize(
-    "family,mode,holds",
-    [("eigh_wv", "jvp", True), ("chol_l", "vjp", True), ("lu_det", "vjp", False)],
+    "family,mode,n,arrays,planes",
+    [
+        ("eigh_wv", "jvp", 33, True, False),
+        ("eigh_wv", "jvp", 48, True, False),
+        ("chol_l", "vjp", 33, True, False),
+        ("chol_l", "vjp", 48, True, False),
+        ("lu_det", "vjp", 33, False, False),
+        ("eigh_wv", "jvp", 64, True, True),
+    ],
 )
-def test_the_description_shows_the_held_planes_of_the_derivative_stages_that_hold_a_matrix(
-    build, family, mode, holds, n
+def test_the_host_description_shows_whether_a_derivative_keeps_its_matrices_in_local_arrays_or_planes(
+    build, family, mode, n, arrays, planes
 ):
+    """Each held matrix of a derivative stage is stated where the host backend keeps it: in the function's own arrays
+    (``local_arrays``: a count, and its bytes, n x n doubles each) or in a held plane. At 64 the five 32 kB values of the
+    eigenvector tangent pass the per-stage budget (131072 bytes): four fill it and the fifth is a plane."""
     primal = _family_kernel(family, n)
     derived = Kernel(f"{primal.name}_{mode}", DERIVATIVES[mode](primal))
-    view = as_target(sidecar_of(build(derived, primal), derived.name), "host")
-    planes = _held_planes(view)
-    assert bool(planes) == holds, (
-        f"held planes {sorted(planes)}; a held matrix is expected: {holds}"
+    held, values, size = host_storage(build(derived, primal), derived.name)
+    assert (values > 0, bool(held)) == (arrays, planes), (
+        f"local arrays {values} ({size} bytes), held planes {sorted(held)}"
     )
+    assert size == values * n * n * 8 <= 131072
 
 
 def test_the_lu_reverse_of_128_builds_in_under_30_seconds(build, tmp_path):
@@ -438,6 +428,91 @@ def test_the_lu_reverse_of_128_builds_in_under_30_seconds(build, tmp_path):
     start = time.perf_counter()
     build(derived, primal, cache=str(tmp_path / "cold"))
     assert time.perf_counter() - start < 30
+
+
+# --- a held product read by a dispatch and by a loop -------------------------------
+
+
+def _product_bound(magnitude, products, n):
+    """Twice ``gamma(products n + 1)`` of the same expression evaluated on ``|A|``: the first-order bound of a chain of
+    ``products`` matrix products of ``n`` terms each (and one addition), for this result and for NumPy's alike."""
+    return 2 * gamma(products * n + 1, "float64") * magnitude
+
+
+def _dispatched(n, strategy):
+    @hawk.kernel
+    def held_then_dispatched(
+        A: Matrix[n, n], arm: hawk.Int32, y: Mutable[Matrix[n, n]]
+    ):
+        p = A @ A
+        y = hm.dispatch(arm, [p @ A, p + A, p @ p], strategy=strategy)
+
+    return held_then_dispatched
+
+
+@pytest.mark.parametrize("strategy", ("switch", "predicated", "segmented"))
+@pytest.mark.parametrize("n", (9, 33))
+def test_a_dispatch_whose_arms_read_a_product_made_before_it_matches_numpy(
+    build, n, strategy
+):
+    rng = np.random.default_rng(n)
+    a = rng.uniform(-1, 1, (SAMPLES, n, n)) / np.sqrt(n)
+    arm = np.arange(SAMPLES, dtype=np.int32) % 3
+    kernel = _dispatched(n, strategy)
+    bundle = build(kernel)
+    # a segmented dispatch is published as one unit per arm; a launch of the first runs the whole group
+    name = f"{kernel.name}__k0" if strategy == "segmented" else kernel.name
+    compiled = hawk.load(bundle.directory, name, sidecar_of(bundle, name))
+    y = np.zeros((n * n, SAMPLES))
+    hawk.run(compiled, A=_plane(a), arm=arm, y=y)
+    got = y.T.reshape(SAMPLES, n, n)
+    for k in range(SAMPLES):
+        x, size = a[k], np.abs(a[k])
+        want, magnitude = (
+            (x @ x @ x, size @ size @ size),
+            (x @ x + x, size @ size + size),
+            (x @ x @ x @ x, size @ size @ size @ size),
+        )[arm[k]]
+        assert (np.abs(got[k] - want) <= _product_bound(magnitude, 3, n)).all(), (
+            f"sample {k}, arm {arm[k]}"
+        )
+
+
+def _carried(n, trips):
+    @hawk.kernel
+    def carried_through_a_product(
+        A: Matrix[n, n], M0: Matrix[n, n], y: Mutable[Matrix[n, n]]
+    ):
+        carry = M0
+        for _k in range(trips):
+            p = carry @ A
+            carry = p @ A
+        y = carry
+
+    return carried_through_a_product
+
+
+@pytest.mark.parametrize("n", (9, 33))
+def test_a_loop_whose_carried_value_is_read_through_a_product_made_in_the_body_matches_numpy(
+    build, n
+):
+    trips = 3
+    rng = np.random.default_rng(100 + n)
+    a = rng.uniform(-1, 1, (SAMPLES, n, n)) / np.sqrt(n)
+    m0 = rng.uniform(-1, 1, (SAMPLES, n, n))
+    kernel = _carried(n, trips)
+    bundle = build(kernel)
+    compiled = hawk.load(bundle.directory, kernel.name, sidecar_of(bundle, kernel.name))
+    y = np.zeros((n * n, SAMPLES))
+    hawk.run(compiled, A=_plane(a), M0=_plane(m0), y=y)
+    got = y.T.reshape(SAMPLES, n, n)
+    for k in range(SAMPLES):
+        step, size = (
+            np.linalg.matrix_power(a[k], 2 * trips),
+            np.linalg.matrix_power(np.abs(a[k]), 2 * trips),
+        )
+        bound = _product_bound(np.abs(m0[k]) @ size, 2 * trips, n)
+        assert (np.abs(got[k] - m0[k] @ step) <= bound).all(), f"sample {k}"
 
 
 # --- eye, diag, tril ---------------------------------------------------------------
