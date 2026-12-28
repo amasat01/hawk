@@ -960,7 +960,7 @@ def node(
                 "the two arrays two names"
             )
     planes = {**reads, **writes}
-    # asked here: the node's callback must not call the door on its context
+    # asked here: the node's callback must not launch on its own context
     host = _place.door_of(_place.HOST).ctx_info()["platform"]
 
     def run(**arrays) -> None:

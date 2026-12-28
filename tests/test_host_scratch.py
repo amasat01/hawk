@@ -1,19 +1,19 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-"""A host kernel whose function keeps large stack arrays runs on any thread that launches it.
+"""A host kernel with wide working rows runs from any thread that launches it, and its description states the scratch it holds.
 
-The forward derivative of a stepping kernel over 8 fused steps keeps one row of each wide value per lane of its tile on the
-function's stack: at a state of 768 doubles that is 384 kB, most of a small thread's stack. The host backend starts its workers
-with a stack it states, and a launch from a thread short of stack hands its tiles to them. Each case runs in its own Python process,
-so a thread that runs out of stack is a return code, never the end of the test session. Oracle: the serial plan of the same
-kernel launched on the process's main thread; the same compiled function runs every sample, so the values are equal bit for bit.
+The forward derivative of a stepping kernel over 8 fused steps keeps one row of each wide value per lane of its tile. The host
+backend keeps those rows in scratch each host thread holds for the unit, not on the thread's stack, so neither a width nor the
+thread that launches decides whether the kernel runs; ``host_scratch_bytes`` in the description is the figure each thread holds.
+Each launch runs in its own Python process, so a thread that fails is a return code, never the end of the test session. Oracle:
+the serial plan of the same kernel launched on the process's main thread; the same compiled function runs every sample, so the
+values are equal bit for bit.
 """
 
 from __future__ import annotations
 
-import json
-import re
+import ctypes
 import subprocess
 import sys
 
@@ -22,7 +22,7 @@ import pytest
 
 import hawk
 from hawk import Mutable, Scalar, Terminated, Vector
-from hawk.backends import found
+from hawk.artifact import emit_source
 from hawk.diff import step_jvp
 
 SAMPLES = 2000  # enough that a team plan of 8 threads shares the samples among its workers; equal to no width
@@ -48,19 +48,25 @@ def _tangent(width):
 
 
 def _coupled_tangent(width):
-    """The same on two states of ``width`` doubles that read each other."""
+    """The same on four states of ``width`` doubles, each reading the next."""
 
     def step(
         a: Scalar,
         g0: Vector[width],
         g1: Vector[width],
+        g2: Vector[width],
+        g3: Vector[width],
         terminated: Terminated,
         c: Mutable[Scalar],
         s0: Mutable[Vector[width]],
         s1: Mutable[Vector[width]],
+        s2: Mutable[Vector[width]],
+        s3: Mutable[Vector[width]],
     ):
         s0 = s0 * 0.5 + a * g0 + s1 * 0.25
-        s1 = s1 * 0.5 + a * g1 + s0 * 0.25
+        s1 = s1 * 0.5 + a * g1 + s2 * 0.25
+        s2 = s2 * 0.5 + a * g2 + s3 * 0.25
+        s3 = s3 * 0.5 + a * g3 + s0 * 0.25
         cn = c + 1.0
         c = cn
         terminated = cn >= 8.0
@@ -155,8 +161,8 @@ def _assert_equal_to_serial(bundle, width, states, case, folder):
 
 @pytest.fixture(scope="module")
 def built(tmp_path_factory, cache_dir):
-    """A state of 768 doubles: about 384 kB of stack arrays, most of a small thread's stack."""
-    return _build(_tangent(768), tmp_path_factory.mktemp("host_stack"), cache_dir)
+    """A state of 768 doubles: its rows take more than a small thread's whole stack would leave a body."""
+    return _build(_tangent(768), tmp_path_factory.mktemp("host_scratch"), cache_dir)
 
 
 @pytest.mark.parametrize(
@@ -168,18 +174,17 @@ def built(tmp_path_factory, cache_dir):
         "a serial plan from a small thread",
     ],
 )
-def test_a_kernel_with_large_stack_arrays_runs_from_any_thread_and_equals_the_serial_run(
+def test_a_kernel_with_wide_rows_runs_from_any_thread_and_equals_the_serial_run(
     built, case, tmp_path
 ):
     _assert_equal_to_serial(built, 768, 1, case, tmp_path)
 
 
-@pytest.mark.parametrize("width", [1024, 2048])
-def test_a_team_plan_whose_rows_pass_a_default_thread_stack_runs_on_the_workers_and_equals_the_serial_run(
+@pytest.mark.parametrize("width", [1024, 2048, 4096])
+def test_a_team_plan_of_a_kernel_with_wide_rows_runs_on_the_workers_and_equals_the_serial_run(
     width, tmp_path, cache_dir
 ):
-    """Rows of 0.75 and 1.5 MB per function at the host's own tile: past a platform's default thread stack, within the one the
-    backend starts its workers with."""
+    """Rows of about 0.5, 1 and 2.6 MB for each host thread at this host's tile."""
     _assert_equal_to_serial(
         _build(_tangent(width), tmp_path / "bundle", cache_dir),
         width,
@@ -189,53 +194,44 @@ def test_a_team_plan_whose_rows_pass_a_default_thread_stack_runs_on_the_workers_
     )
 
 
-def test_a_kernel_whose_rows_pass_the_stack_at_the_tile_it_would_choose_runs_at_a_lower_tile_and_equals_the_serial_run(
-    tmp_path, cache_dir
+@pytest.mark.parametrize(
+    "case",
+    ["main_team", "small_thread_team"],
+    ids=["from the main thread", "from a small thread"],
+)
+def test_four_coupled_states_of_512_run_on_a_team_and_equal_the_serial_run(
+    case, tmp_path, cache_dir
 ):
-    """Two coupled states of 256 doubles take about 18 kB per sample of the tile, so the tile the build would choose for them
-    passes the stack figure the backend states; the build lowers it and the run gives the serial values."""
+    """Four states that read each other keep their rows for a whole chunk of samples: 2.6 MB for each host thread here."""
     _assert_equal_to_serial(
-        _build(_coupled_tangent(256), tmp_path / "bundle", cache_dir),
-        256,
-        2,
-        "main_team",
+        _build(_coupled_tangent(512), tmp_path / "bundle", cache_dir),
+        512,
+        4,
+        case,
         tmp_path,
     )
 
 
-def test_a_kernel_too_wide_for_the_stack_even_at_the_smallest_tile_is_refused_naming_its_largest_arrays_and_the_way_out(
-    tmp_path, cache_dir
+def test_a_host_unit_states_the_scratch_its_compiled_function_needs_and_a_device_unit_states_none(
+    built,
 ):
-    """4096 doubles is the narrowest power of two whose rows pass the stack figure at the smallest tile the build may run
-    (2048 builds); the refusal names that tile, the bytes it would take, the largest arrays and what to change."""
-    stated = _stated_stack_bytes()
-    with pytest.raises(hawk.HawkError) as refused:
-        _build(_tangent(4096), tmp_path / "bundle", cache_dir)
-    sentence = str(refused.value)
-    assert re.search(
-        r"take \d+ bytes at the smallest (interchange )?tile of \d+ samples", sentence
-    ), sentence
-    assert f"past the {stated} bytes one thread's stack allows a body" in sentence, (
-        sentence
-    )
-    assert "(largest: " in sentence, sentence
-    assert (
-        "fewer or narrower state vectors, fewer steps fused per launch, or a narrower element type bring it under"
-        in (sentence)
-    ), sentence
-
-
-def _stated_stack_bytes():
-    """The stack figure the host backend states in its build facts."""
-    backend = next(b for b in found().values() if "host" in b.targets)
-    return json.loads((backend.folder / "facts" / "build.json").read_text())["form"][
-        "host_stack_bytes"
-    ]
-
-
-def test_every_host_unit_states_the_stack_figure_of_the_backend_that_built_it(built):
+    """The figure is the one the compiled library exports for the entry (``<entry>_scratch_bytes``), read here from the library
+    itself; a device target of the same kind of kernel states no host scratch."""
     description = built.artifacts[0].description
+    host = description["targets"]["host"]
+    exported = ctypes.c_uint64.in_dll(
+        ctypes.CDLL(str(built.library)), f"{host['entry']}_scratch_bytes"
+    ).value
     assert (
-        description["targets"]["host"]["facts"]["host_stack_bytes"]
-        == _stated_stack_bytes()
+        description["host_scratch_bytes"]
+        == host["facts"]["host_scratch_bytes"]
+        == exported
+        > 0
     )
+
+    @hawk.kernel
+    def doubled(x: Scalar, y: Mutable[Scalar]):
+        y = x * 2.0
+
+    emitted = emit_source(doubled, targets=("cuda", "host")).description
+    assert "host_scratch_bytes" not in emitted["targets"]["cuda"]["facts"]
