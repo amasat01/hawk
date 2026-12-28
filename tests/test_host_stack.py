@@ -13,6 +13,7 @@ kernel launched on the process's main thread; the same compiled function runs ev
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 
@@ -205,10 +206,15 @@ def test_a_kernel_whose_rows_pass_the_stack_at_the_tile_it_would_choose_runs_at_
 def test_a_kernel_too_wide_for_the_stack_even_at_the_smallest_tile_is_refused_naming_its_largest_arrays_and_the_way_out(
     tmp_path, cache_dir
 ):
+    """4096 doubles is the narrowest power of two whose rows pass the stack figure at the smallest tile the build may run
+    (2048 builds); the refusal names that tile, the bytes it would take, the largest arrays and what to change."""
     stated = _stated_stack_bytes()
     with pytest.raises(hawk.HawkError) as refused:
         _build(_tangent(4096), tmp_path / "bundle", cache_dir)
     sentence = str(refused.value)
+    assert re.search(
+        r"take \d+ bytes at the smallest (interchange )?tile of \d+ samples", sentence
+    ), sentence
     assert f"past the {stated} bytes one thread's stack allows a body" in sentence, (
         sentence
     )
