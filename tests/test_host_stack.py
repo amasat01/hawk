@@ -24,27 +24,52 @@ from hawk import Mutable, Scalar, Terminated, Vector
 from hawk.backends import found
 from hawk.diff import step_jvp
 
-WIDTH = 768  # the widest state the backend builds into one host function within its stack figure
-SAMPLES = (
-    2048  # enough that a team plan of 8 threads shares the samples among its workers
-)
+SAMPLES = 2000  # enough that a team plan of 8 threads shares the samples among its workers; equal to no width
 SMALL_STACK = 512 * 1024  # a thread's stack as a platform gives it by default
 
 
-def step(
-    a: Scalar,
-    g: Vector[WIDTH],
-    terminated: Terminated,
-    c: Mutable[Scalar],
-    s: Mutable[Vector[WIDTH]],
-):
-    s = s * 0.5 + a * g
-    cn = c + 1.0
-    c = cn
-    terminated = cn >= 8.0
+def _tangent(width):
+    """The forward derivative of a step on one state of ``width`` doubles, 8 steps fused in one launch."""
+
+    def step(
+        a: Scalar,
+        g0: Vector[width],
+        terminated: Terminated,
+        c: Mutable[Scalar],
+        s0: Mutable[Vector[width]],
+    ):
+        s0 = s0 * 0.5 + a * g0
+        cn = c + 1.0
+        c = cn
+        terminated = cn >= 8.0
+
+    return hawk.steps(step_jvp(hawk.kernel(step, steps=1), wrt=("a",)), 8)
 
 
-TANGENT = hawk.steps(step_jvp(hawk.kernel(step, steps=1), wrt=("a",)), 8)
+def _coupled_tangent(width):
+    """The same on two states of ``width`` doubles that read each other."""
+
+    def step(
+        a: Scalar,
+        g0: Vector[width],
+        g1: Vector[width],
+        terminated: Terminated,
+        c: Mutable[Scalar],
+        s0: Mutable[Vector[width]],
+        s1: Mutable[Vector[width]],
+    ):
+        s0 = s0 * 0.5 + a * g0 + s1 * 0.25
+        s1 = s1 * 0.5 + a * g1 + s0 * 0.25
+        cn = c + 1.0
+        c = cn
+        terminated = cn >= 8.0
+
+    return hawk.steps(step_jvp(hawk.kernel(step, steps=1), wrt=("a",)), 8)
+
+
+def _build(kernel, folder, cache_dir):
+    return hawk.build([kernel], folder, targets=("host",), cache_dir=cache_dir)
+
 
 #: The child process: it loads the built kernel, launches it as the case says and saves the state and its tangent.
 CHILD = """
@@ -53,13 +78,16 @@ import numpy as np
 import hawk
 
 directory, name, case, out, small = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], int(sys.argv[5])
-width, samples = int(sys.argv[6]), int(sys.argv[7])
+width, states, samples = int(sys.argv[6]), int(sys.argv[7]), int(sys.argv[8])
 rng = np.random.default_rng(3)
 planes = dict(
-    a=rng.uniform(0.0, 1.0, samples), g=rng.uniform(0.0, 1.0, (width, samples)), dot_a=np.ones(samples),
+    a=rng.uniform(0.0, 1.0, samples), dot_a=np.ones(samples),
     c=np.zeros(samples), dot_c=np.zeros(samples), terminated=np.zeros(samples, bool),
-    s=np.zeros((width, samples)), dot_s=np.zeros((width, samples)),
 )
+for k in range(states):
+    planes[f"g{k}"] = rng.uniform(0.0, 1.0, (width, samples))
+    planes[f"s{k}"] = np.zeros((width, samples))
+    planes[f"dot_s{k}"] = np.zeros((width, samples))
 loaded = hawk.load(directory, name)
 hawk.set_host_threads(8)
 structure = hawk.HostSerial if case.endswith("serial") else hawk.HostTeam
@@ -81,35 +109,26 @@ else:
     launch()
 if failed:
     raise failed[0]
-np.savez(out, s=planes["s"], dot_s=planes["dot_s"])
+np.savez(out, **{key: value for key, value in planes.items() if key.startswith(("s", "dot_s"))})
 """
 
 
-@pytest.fixture(scope="module")
-def built(tmp_path_factory, cache_dir):
-    """The derivative built for the host once."""
-    return hawk.build(
-        [TANGENT],
-        tmp_path_factory.mktemp("host_stack"),
-        targets=("host",),
-        cache_dir=cache_dir,
-    )
-
-
-def _launched(built, case, folder):
-    """The state and its tangent after a launch of ``case`` in a process of its own; the process must end with 0."""
+def _launched(bundle, width, states, case, folder):
+    """The states and their tangents after a launch of ``case`` in a process of its own; the process must end with 0."""
     out = folder / f"{case}.npz"
+    name = bundle.artifacts[0].name
     ran = subprocess.run(
         [
             sys.executable,
             "-c",
             CHILD,
-            str(built.directory),
-            TANGENT.name,
+            str(bundle.directory),
+            name,
             case,
             str(out),
             str(SMALL_STACK),
-            str(WIDTH),
+            str(width),
+            str(states),
             str(SAMPLES),
         ],
         capture_output=True,
@@ -120,13 +139,23 @@ def _launched(built, case, folder):
         f"{case}: return code {ran.returncode}\n{ran.stderr[-2000:]}"
     )
     with np.load(out) as saved:
-        return {name: saved[name] for name in saved.files}
+        return {key: saved[key] for key in saved.files}
+
+
+def _assert_equal_to_serial(bundle, width, states, case, folder):
+    """``case`` launched in its own process gives the values of the serial plan launched on the main thread."""
+    want = _launched(bundle, width, states, "main_serial", folder)
+    got = _launched(bundle, width, states, case, folder)
+    for key, value in want.items():
+        assert np.array_equal(got[key], value), (
+            f"{case}: {key} differs from the serial run on the main thread"
+        )
 
 
 @pytest.fixture(scope="module")
-def serial(built, tmp_path_factory):
-    """The oracle: the serial plan launched on the main thread."""
-    return _launched(built, "main_serial", tmp_path_factory.mktemp("serial"))
+def built(tmp_path_factory, cache_dir):
+    """A state of 768 doubles: about 384 kB of stack arrays, most of a small thread's stack."""
+    return _build(_tangent(768), tmp_path_factory.mktemp("host_stack"), cache_dir)
 
 
 @pytest.mark.parametrize(
@@ -139,19 +168,68 @@ def serial(built, tmp_path_factory):
     ],
 )
 def test_a_kernel_with_large_stack_arrays_runs_from_any_thread_and_equals_the_serial_run(
-    built, serial, case, tmp_path
+    built, case, tmp_path
 ):
-    got = _launched(built, case, tmp_path)
-    for name, want in serial.items():
-        assert np.array_equal(got[name], want), (
-            f"{case}: {name} differs from the serial run on the main thread"
-        )
+    _assert_equal_to_serial(built, 768, 1, case, tmp_path)
+
+
+@pytest.mark.parametrize("width", [1024, 2048])
+def test_a_team_plan_whose_rows_pass_a_default_thread_stack_runs_on_the_workers_and_equals_the_serial_run(
+    width, tmp_path, cache_dir
+):
+    """Rows of 0.75 and 1.5 MB per function at the host's own tile: past a platform's default thread stack, within the one the
+    backend starts its workers with."""
+    _assert_equal_to_serial(
+        _build(_tangent(width), tmp_path / "bundle", cache_dir),
+        width,
+        1,
+        "main_team",
+        tmp_path,
+    )
+
+
+def test_a_kernel_whose_rows_pass_the_stack_at_the_tile_it_would_choose_runs_at_a_lower_tile_and_equals_the_serial_run(
+    tmp_path, cache_dir
+):
+    """Two coupled states of 256 doubles take about 18 kB per sample of the tile, so the tile the build would choose for them
+    passes the stack figure the backend states; the build lowers it and the run gives the serial values."""
+    _assert_equal_to_serial(
+        _build(_coupled_tangent(256), tmp_path / "bundle", cache_dir),
+        256,
+        2,
+        "main_team",
+        tmp_path,
+    )
+
+
+def test_a_kernel_too_wide_for_the_stack_even_at_the_smallest_tile_is_refused_naming_its_largest_arrays_and_the_way_out(
+    tmp_path, cache_dir
+):
+    stated = _stated_stack_bytes()
+    with pytest.raises(hawk.HawkError) as refused:
+        _build(_tangent(4096), tmp_path / "bundle", cache_dir)
+    sentence = str(refused.value)
+    assert f"past the {stated} bytes one thread's stack allows a body" in sentence, (
+        sentence
+    )
+    assert "(largest: " in sentence, sentence
+    assert (
+        "fewer or narrower state vectors, fewer steps fused per launch, or a narrower element type bring it under"
+        in (sentence)
+    ), sentence
+
+
+def _stated_stack_bytes():
+    """The stack figure the host backend states in its build facts."""
+    backend = next(b for b in found().values() if "host" in b.targets)
+    return json.loads((backend.folder / "facts" / "build.json").read_text())["form"][
+        "host_stack_bytes"
+    ]
 
 
 def test_every_host_unit_states_the_stack_figure_of_the_backend_that_built_it(built):
-    backend = next(b for b in found().values() if "host" in b.targets)
-    stated = json.loads((backend.folder / "facts" / "build.json").read_text())["form"][
-        "host_stack_bytes"
-    ]
-    description = next(a.description for a in built.artifacts if a.name == TANGENT.name)
-    assert description["targets"]["host"]["facts"]["host_stack_bytes"] == stated
+    description = built.artifacts[0].description
+    assert (
+        description["targets"]["host"]["facts"]["host_stack_bytes"]
+        == _stated_stack_bytes()
+    )
