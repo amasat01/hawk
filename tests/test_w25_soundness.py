@@ -33,9 +33,10 @@ def gn_loop(J: Matrix[4, 3], r: Vector[4], x: Mutable[Vector[3]]):
 
 
 
-def test_lstsq_above_max_dim_in_a_loop_body_is_lowered_to_qr_and_the_per_sample_writer_refuses_it_by_name(tmp_path, cache_dir):
-    """Above ``linalg.max_dim`` the lowering gives Householder QR inside the body (it is built); one sample cannot hold it, and a team
-    stage has no place inside a loop body: that refusal is the writer's, by name, not a missing lowering."""
+def test_lstsq_above_32_unknowns_in_a_loop_body_is_refused_naming_the_kernel_the_size_the_limit_and_the_way_out(
+        tmp_path, cache_dir):
+    """A least-squares solve a loop reads is factored by one sample up to 32 in each direction; above that the refusal names
+    the kernel, the matrix's size, the limit and what to do instead."""
     from hawk.errors import HawkError
 
     @kernel
@@ -46,8 +47,11 @@ def test_lstsq_above_max_dim_in_a_loop_body_is_lowered_to_qr_and_the_per_sample_
             acc = acc + 0.5 * dx
         x = acc
 
-    with pytest.raises(HawkError, match="op qr of rank > 0"):
+    with pytest.raises(HawkError, match=r"refuses 'wide': a least-squares solve or QR over a 36 x 34 matrix") as refused:
         hawk.build([wide], tmp_path / "wide", targets=("host",), cache_dir=cache_dir)
+    sentence = str(refused.value)
+    assert "more than the 32 a step factors" in sentence, sentence
+    assert "solve it before the steps, or use a smaller matrix" in sentence, sentence
 
 
 @pytest.mark.parametrize("k,rows,cols,trips", [(gn_loop, 4, 3, 3)])

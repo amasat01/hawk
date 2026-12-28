@@ -219,10 +219,15 @@ def test_a_22_by_22_newton_matches_numpy(build):
 
 
 def test_the_device_source_compiles_and_assembles_entry_by_entry(build):
-    bundle, _ = build(assembled_solve(22), targets=("cuda",))
+    """Each entry of the 22 x 22 operand is one assignment of its own, reading its entry of ``C``; no initializer list of
+    the whole matrix (a run of zeros) is written first."""
+    n = 22
+    bundle, _ = build(assembled_solve(n), targets=("cuda",))
     text = (bundle.place / f"{bundle.artifacts[0].name}.cu").read_text()
     assert bundle.library.stat().st_size > 0
-    assert (
-        "hawk_la0(21, 21) =" in text
-        and "static_cast<Real>(0.0), static_cast<Real>(0.0)" not in text
-    )
+    assignments = [line for line in text.splitlines() if " = " in line and "mtx_C_i.eval<" in line]
+    for row in range(n):
+        for column in range(n):
+            entry = f"mtx_C_i.eval<{row}, {column}>()"
+            assert sum(entry in line for line in assignments) == 1, entry
+    assert "static_cast<Real>(0.0), static_cast<Real>(0.0)" not in text
