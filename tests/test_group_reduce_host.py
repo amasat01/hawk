@@ -473,6 +473,16 @@ def test_an_exclusive_scan_is_numpys_cumulative_sum_shifted_by_one_in_each_group
     )
 
 
+def _in_the_unit(text):
+    """How many work arrays of ``text`` are the unit's own memory: an array of the function or a slot of its host scratch."""
+    own = re.findall(r"^\s+alignas\(64\) Real hawk_work_\d+\[\d+\];", text, re.M)
+    slots = re.findall(
+        r"Real\* const hawk_work_\d+ = ::new \(hawk_abi::scratch_at\(hawk_scratch, \d+\)\) Real\[\d+\];",
+        text,
+    )
+    return len(own) + len(slots)
+
+
 def _in_the_runtime(text, count):
     """Whether exactly ``count`` work arrays of ``text`` are slices of the runtime's plane."""
     return text.count("reinterpret_cast<Real*>(lut_group_scratch_hawk_work_") == count
@@ -538,8 +548,10 @@ def test_a_scratch_within_the_limit_and_a_reduction_that_does_not_fit_beside_it_
 
 
 def test_a_work_array_is_local_while_the_unit_holds_at_most_the_limit_and_a_slice_of_the_runtime_past_it():
+    """The unit's own memory is an array of its function, or a slot of the scratch each host thread holds for it once the
+    function's rows pass what it keeps as its own arrays; past the unit's limit a work array is a slice of the runtime's plane."""
     text = _host_text(three_sums)
-    assert len(re.findall(r"^\s+Real hawk_work_\d+\[4096\];", text, re.M)) == 2
+    assert _in_the_unit(text) == 2
     assert _in_the_runtime(text, 1)
     assert _in_the_runtime(_host_text(third_sum_alone), 0)
     assert _in_the_runtime(_host_text(many_maxima), MANY - 2)

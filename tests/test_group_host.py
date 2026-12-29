@@ -708,7 +708,8 @@ def test_the_same_in_place_kernel_launched_twice_on_one_array_carries_the_state(
 def test_an_in_place_update_declares_no_restrict_pointer_for_its_plane():
     """The plane is read and written, so its stores and reads go through its view."""
     text = _host_text(scale_in_place)
-    assert "__restrict" not in text
+    restricted = [line for line in text.splitlines() if "__restrict" in line]
+    assert all("hawk_scratch" in line for line in restricted), restricted  # only the function's own scratch is restricted
     assert "mut_x[i] = " in text
 
 
@@ -897,9 +898,9 @@ def test_two_run_time_sample_axes_cannot_be_authored_so_a_group_over_them_is_not
         Grid["row", "col"]
 
 
-# ---- a group whose scratch is too large for a worker's stack is held by the runtime as a plane ----
+# ---- a group whose scratch is too large for the unit's own memory is held by the runtime as a plane ----
 
-#: Doubles of scratch per group at which the runtime stops keeping it on the stack: 65,536 bytes.
+#: Doubles of scratch per group at which the runtime stops keeping it in the unit's own memory: 65,536 bytes.
 LOCAL_LIMIT = 8192
 
 
@@ -956,7 +957,7 @@ def _scratch_run(bundle, lanes, n):
 def test_a_group_just_below_and_just_above_the_limit_gives_the_numpy_values_with_a_short_last_group(
     scratch_bundle, lanes
 ):
-    """Oracle: ``_scratch_ring_oracle``. The group kept on the stack and the group held as a plane do the same two operations on
+    """Oracle: ``_scratch_ring_oracle``. The group kept in the unit's memory and the group held as a plane do the same two operations on
     the same entries, so every lane equals the NumPy value exactly (there is no reduction whose order could differ)."""
     x, y = _scratch_run(scratch_bundle, lanes, 3 * lanes + 5)
     np.testing.assert_array_equal(y, _scratch_ring_oracle(x, lanes))
@@ -979,11 +980,13 @@ def test_more_than_sixty_four_groups_of_eighty_thousand_doubles_run_on_pool_thre
     np.testing.assert_array_equal(y, _scratch_ring_oracle(x, 80_000))
 
 
-def test_a_group_keeps_its_scratch_on_the_stack_up_to_the_limit_and_reads_a_plane_above_it():
-    """The emitted text states which: an array of the group's size, or a restrict pointer into the slice of the group."""
+def test_a_group_keeps_its_scratch_in_the_unit_own_memory_up_to_the_limit_and_reads_a_plane_above_it():
+    """The emitted text states which: an array of the group's size in the scratch each host thread holds for the unit (64 KiB
+    here, past what the function keeps as its own arrays), or a restrict pointer into the slice of the group."""
     below = _host_text(_scratch_ring(LOCAL_LIMIT))
     above = _host_text(_scratch_ring(LOCAL_LIMIT + 1))
-    assert f"Real scr_t[{LOCAL_LIMIT}];" in below and "__restrict scr_t" not in below
+    assert f"Real* const scr_t = ::new (hawk_abi::scratch_at(hawk_scratch, 0)) Real[{LOCAL_LIMIT}];" in below
+    assert "__restrict scr_t" not in below and "lut_group_scratch_t.data()" not in below
     assert (
         "Real* __restrict scr_t = " in above
         and f"Real scr_t[{LOCAL_LIMIT + 1}]" not in above

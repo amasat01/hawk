@@ -322,42 +322,42 @@ def test_the_alternate_path_is_refused_across_launches():
         step_vjp(step)
 
 
-#: sha256 of the emitted source of each derivative below, equal to the v0.7.0 tree's, apart from the host loop helpers' text in the k_loop rows
-#: (the kernels whose switched value reaches the outputs only affinely keep the plain rule)
-# Re-pinned: a host unit carries the host arms only, so every host source moved.
+#: sha256 of the host source of each derivative below, as a consumer compiles the unit alone: the host arms only, an entry that
+#: takes the scratch argument, rows kept as arrays of the function when they fit 32 KiB, and each local of inferred type written
+#: through the bounded helper. The kernels whose switched value reaches the outputs only affinely keep the plain rule.
 PINNED = {
-    "k_lt/jvp": "9fd4b54c9f491ae1cf8637c99f9a96074452099a07eed19bfba80aeeba40ce62",
-    "k_lt/vjp": "5ad439df1e05e9fe03d0bfe3494d963afec5afd1a702fbdfbe1420399945c729",
-    "k_le/jvp": "9fd4b54c9f491ae1cf8637c99f9a96074452099a07eed19bfba80aeeba40ce62",
-    "k_le/vjp": "5ad439df1e05e9fe03d0bfe3494d963afec5afd1a702fbdfbe1420399945c729",
-    "k_gt/jvp": "93d4b2476a96a9b2808aebc7a6f181dbad18fdc9d354ff4ed145e041003767db",
-    "k_gt/vjp": "c7b7ef20484564ff608bd6368c20e0b0429426d17b21862c7077e5708b437689",
-    "k_ge/jvp": "93d4b2476a96a9b2808aebc7a6f181dbad18fdc9d354ff4ed145e041003767db",
-    "k_ge/vjp": "c7b7ef20484564ff608bd6368c20e0b0429426d17b21862c7077e5708b437689",
-    "k_and/jvp": "774adf53bbbff04a5f27e957e8db4808718e99ec239a972dd00b18ccca18056c",
-    "k_and/vjp": "5c723d67ecebf2fe68922a10ab473e0e605fb1ffe0998e40c2ef206b3004a4d2",
-    "k_or/jvp": "de1b0876084978ea4ba5f9320999451a9acf9053828afc04628562f84c00b00f",
-    "k_or/vjp": "4ac8d21a3e619cb0771251282bac21c217639ad6f54d29075f42706e59cff9dd",
-    "k_nested/jvp": "4584d0aceb64aed2376e86ada6936204c4851f7d53d74bb8a4fcc26f5045ad3f",
-    "k_nested/vjp": "7fe07b19bc09a4f0e2df09512456b324e135342e57a09937704cb59cf990af44",
+    "k_lt/jvp": "d29a26fc2f5b91ab5c2548ad5cad154d4e22f677501a6a41c2b6f1b312ac4e7c",
+    "k_lt/vjp": "1b831c531ee48a343e80604fb79154959c46e4fb804d760c6f3fe0d462c1ac05",
+    "k_le/jvp": "d29a26fc2f5b91ab5c2548ad5cad154d4e22f677501a6a41c2b6f1b312ac4e7c",
+    "k_le/vjp": "1b831c531ee48a343e80604fb79154959c46e4fb804d760c6f3fe0d462c1ac05",
+    "k_gt/jvp": "76fa2695d7a1c76e50187fd6bd2bc49f6763f7e859bdd943b94289f3049cf8d3",
+    "k_gt/vjp": "2b98b7b9d2a08656f25e9873fd2cb53753a38e06443bd1bdd6ebe11439b43ced",
+    "k_ge/jvp": "76fa2695d7a1c76e50187fd6bd2bc49f6763f7e859bdd943b94289f3049cf8d3",
+    "k_ge/vjp": "2b98b7b9d2a08656f25e9873fd2cb53753a38e06443bd1bdd6ebe11439b43ced",
+    "k_and/jvp": "b73b2490ad0a64e3476cca2000109ca3fb46f76d1649673e60d3892a537c2b3b",
+    "k_and/vjp": "82b2735e2a76864cc8da0e3c0189d3e9bda4847d518b39d46c008d587d8c5022",
+    "k_or/jvp": "f4510795295dd602d8a3d650b3c2d59326a398ad124b813fd2836256dbb078e3",
+    "k_or/vjp": "f63dddba8972575330a5516a030a232e75500a1be3422233d20f16c495c3b903",
+    "k_nested/jvp": "5574773a9134c63049bd77177a3993d8a77a902a760ca252c726cca41ed10bf6",
+    "k_nested/vjp": "4983e2c57dfd37dec4ce24f6fce83ba90614fd27edf7d52b9d86257b6cf71c17",
     # these two hold the operands of the switch's two sides in named locals (`x + A`, `x - B`, then their difference): the same arithmetic
-    "k_vec/jvp": "10c54c7beeb38769d3dcda3522717dcae8487c7eb4638eecbbcfc2dad7012c67",
-    "k_vec/vjp": "08d2f9182382d3eb894cead7cc25a7950a6faad545b0b8c8092c93ab9f2a7aed",
-    "k_three/jvp": "c969657fc417e70493422df0724a9584dac9aa49e413c545f29d63fa184ee392",
-    "k_three/vjp": "5c3f80fadef074b6f9ab707175cb4cc94bab9b38d89dcb29475e3ef8e775ac40",
-    "k_param/jvp": "2cbc462a9a58ea862eef27a860ff2d8207c73ca66158b7904c7e879bbae1a8e8",
-    "k_param/vjp": "fa3f0195fcaf3860588990d8fbde7e7da40d65ea40f5a4201b03ccc4137c8e80",
-    "k_const_cmp/jvp": "657e8308a193f0622af269058228b00a229de145f1a396fd89f1c457f4d095fc",
-    "k_const_cmp/vjp": "d5acaff079cff22ce2852235a9fdb1c0b617196c1c529ba192230b93267aba7a",
+    "k_vec/jvp": "4ed43bb3359fe80b3ee4da87d2d26a8ec5722ada3c682d5f6f456b075b593b29",
+    "k_vec/vjp": "9c9200de3ba60e1552ff9d5babe5c078a1db6a804f7baa3d0de60e5e77be1465",
+    "k_three/jvp": "8b78cf276bc9c0a3d163bf4d761575c66791a6f87f9b02780c9ae1dd5eeefbfc",
+    "k_three/vjp": "ae1a144e3e01fb37cc92bafb6a95bae80efcdfe1261ce53ff376c633d9eff45e",
+    "k_param/jvp": "0b7d4c7e188e3a35925cc0f6dddabde109ddb4bc75c97817ba56c6e8bdfd531b",
+    "k_param/vjp": "2c82b6a2535c7fd6ea47917060c3565a7eb50baa5b2b6b9f3339147cc90249f7",
+    "k_const_cmp/jvp": "b519e555d9a9fb76efc85311e3eeeedc20eddd0c5596b5e503aa1c0e3de3d5f3",
+    "k_const_cmp/vjp": "d03223dca58c9e7f987c192bc4c14c4fd8f1908f10295f1cd3775ef4d148188b",
     # these two lost the loop's self-move of an unchanged carry (`const n = v; v = n;`): nothing else differs; the forward one also has no tangent carry for the position `xs`, which no differentiated input reaches
-    "k_loop_carried/jvp": "da81eabeff22d3b683eb41856a69702406d7e113f887adc136192fc2ba5b8c2f",
-    "k_loop_carried/vjp": "0083dd9913886890ab3fe55028e753faa421f79db5c8650aed87410ccdcd86ac",
-    "k_loop_sum/jvp": "7dfeadb7f311942d3ab9ead54fe7c8c63cec5720272147a8ab71e34fcec3a61d",
-    "k_loop_sum/vjp": "48cace3443d768f5528c95d89cee3a1148d375d4e6c523d177f9f45e7269763c",
-    "k_loop_param/jvp": "445873f9f472b9abd28ca6adf2cf01d8b044bbbc7958a639e8afe460406984a7",
-    "k_loop_param/vjp": "67c0f2be0dd391e9bc6ee02b82fa9284eea91864224667e7d254a2a1f9e28b57",
-    "step/jvp": "0e10f075736e47cadb7c9c4b9675bd8ea1d49039a16a458426bce12ba44b7da3",
-    "step/vjp": "97bd726030d912d332d7b92ac986710c4ec565e2757387ffbbcfb6c42d653c2d",
+    "k_loop_carried/jvp": "4efddae595a507367d912a8ea435ad9bc3df1c27ee8bf1496248edea553cff84",
+    "k_loop_carried/vjp": "fc557fa67c1642e30be413497e7d291adc96bbcf4cfd3e5f46b496140ebe1af1",
+    "k_loop_sum/jvp": "55d6d9c2bda8323b06a15ba173710d0176472ac4f0e7df0529aae4428e5d9e14",
+    "k_loop_sum/vjp": "c76732bd724a6041df506b88c507684a0b45fbf68dab23c7d6a115746afbd7d9",
+    "k_loop_param/jvp": "93a34861ecf7b5e12054895bd7a58a135100bac15c3c0167caca84b524870802",
+    "k_loop_param/vjp": "05c5253a21b9e49d28fc2ecc60576101939069796a39d6e78813646e9719b69c",
+    "step/jvp": "d40fd5272014c7544ab0445d4848d95dde6732f8b904356e182741e24e5fbaec",
+    "step/vjp": "9349fd05ad84cf6e81fec9653fb2abd4582843f4d80318436769516d61b24904",
 }
 
 

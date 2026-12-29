@@ -402,15 +402,17 @@ def test_the_second_derivative_of_the_eigenvalues_at_33_is_finite(build):
         ("chol_l", "vjp", 33, True, False),
         ("chol_l", "vjp", 48, True, False),
         ("lu_det", "vjp", 33, False, False),
-        ("eigh_wv", "jvp", 64, True, True),
+        ("eigh_wv", "jvp", 64, True, False),
+        ("eigh_wv", "jvp", 72, True, True),
     ],
 )
 def test_the_host_description_shows_whether_a_derivative_keeps_its_matrices_in_local_arrays_or_planes(
     build, family, mode, n, arrays, planes
 ):
     """Each held matrix of a derivative stage is stated where the host backend keeps it: in the function's own arrays
-    (``local_arrays``: a count, and its bytes, n x n doubles each) or in a held plane. At 64 the five 32 kB values of the
-    eigenvector tangent pass the per-stage budget (131072 bytes): four fill it and the fifth is a plane."""
+    (``local_arrays``: a count, and its bytes, n x n doubles each) or in a held plane. The eigenvector tangent holds four
+    values: at 64 the four of 32 KiB fill the per-stage budget (131072 bytes) exactly, and at 72 three fill it and the fourth
+    is a plane."""
     primal = _family_kernel(family, n)
     derived = Kernel(f"{primal.name}_{mode}", DERIVATIVES[mode](primal))
     held, values, size = host_storage(build(derived, primal), derived.name)

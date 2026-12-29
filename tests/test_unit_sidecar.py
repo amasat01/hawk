@@ -517,8 +517,13 @@ _UNMEASURED_COSTS = {
 
 
 def _expected(name: str) -> dict:
-    """The written-out description of the unit kind ``name``, with the dispatch costs the description states from the start."""
-    return {**EXPECTED[name], "dispatch_costs": _UNMEASURED_COSTS}
+    """The written-out description of the unit kind ``name``, with the dispatch costs the description states from the start and
+    no host scratch: every unit here is narrow enough to keep its rows in its own function."""
+    return {
+        **EXPECTED[name],
+        "dispatch_costs": _UNMEASURED_COSTS,
+        "host_scratch_bytes": 0,
+    }
 
 
 def _kept(document: dict) -> dict:
