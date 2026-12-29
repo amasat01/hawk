@@ -768,42 +768,18 @@ def where(cond: Any, on_true: Any, on_false: Any) -> Value:
     return Value(_ir.make_node("Select", ttype, [c, a, b]))
 
 
-def _propagating(pick: Any, a: Any, b: Any) -> Value:
-    """``pick`` (:func:`fmax` or :func:`fmin`) of ``a`` and ``b``, except that a missing value (NaN) in either gives
-    NaN, in any argument order. It is ONE choice, so that a fold of it in a loop is differentiated in reverse like any
-    other choice: where an operand that can hold a missing value (a float value, not an integer or a finite number
-    written in the body) is missing, the result is the sum of the two, which is NaN, and its derivative the sum's."""
-    maybe = [x for x in (a, b) if _can_be_missing(x)]
-    if not maybe:
-        return pick(a, b)
-    if len(maybe) == 1:
-        missing = isnan(maybe[0])
-    else:
-        # `isnan(a) or isnan(b)`, as the test of one value: a, where it is missing, else b (an `or` of two tests is not
-        # lowered at every rank)
-        missing = isnan(where(isnan(a), a, b))
-    return where(missing, a + b, pick(a, b))
-
-
-def _can_be_missing(x: Any) -> bool:
-    if isinstance(x, (Value, _ir.Node)):
-        dtype = _ir.type_of(node_of(x)).dtype
-        return dtype != "bool" and dtype not in _ir.INT_PLANE_DTYPES
-    return isinstance(x, float) and x != x
-
-
 def maximum(a: Any, b: Any) -> Value:
-    """The larger of two values, as ``np.maximum``: a missing value (NaN) in either operand gives NaN.
-    ``np.max(a)`` reduces an array; this takes two values (a value's own maximum is ``v.max()``), and
-    :func:`fmax` is the one that ignores a missing value. Any rank."""
-    return _propagating(fmax, a, b)
+    """The larger of two values, as ``np.maximum``: a missing value (NaN) in either operand gives a missing value.
+    Of ``+0.0`` and ``-0.0`` either zero may be returned. ``np.max(a)`` reduces an array; this takes two values (a value's
+    own maximum is ``v.max()``), and :func:`fmax` is the one that ignores a missing value. Any rank."""
+    return _op("maximum", a, b)
 
 
 def minimum(a: Any, b: Any) -> Value:
-    """The smaller of two values, as ``np.minimum``: a missing value (NaN) in either operand gives NaN.
-    ``np.min(a)`` reduces an array; this takes two values (a value's own minimum is ``v.min()``), and
-    :func:`fmin` is the one that ignores a missing value. Any rank."""
-    return _propagating(fmin, a, b)
+    """The smaller of two values, as ``np.minimum``: a missing value (NaN) in either operand gives a missing value.
+    Of ``+0.0`` and ``-0.0`` either zero may be returned. ``np.min(a)`` reduces an array; this takes two values (a value's
+    own minimum is ``v.min()``), and :func:`fmin` is the one that ignores a missing value. Any rank."""
+    return _op("minimum", a, b)
 
 
 def dispatch(index: Any = None, branches: Any = None, strategy: str = "switch", **moved: Any) -> Value:

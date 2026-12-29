@@ -89,8 +89,12 @@ def _fold(op: str, items: list) -> Value:
             out + item
             if op == "sum"
             else (
+                # a value's own maximum and minimum keep a missing entry, as NumPy's ``ndarray.max`` and ``.min`` do
                 Value(
-                    _ir.make("max" if op == "max" else "min", (out.node, node_of(item)))
+                    _ir.make(
+                        "maximum" if op == "max" else "minimum",
+                        (out.node, node_of(item)),
+                    )
                 )
             )
         )

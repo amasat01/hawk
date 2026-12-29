@@ -23,10 +23,17 @@ from scipy.linalg import lapack
 
 from hawk import _ir
 
+def _divide(a, b):
+    """``a / b`` as the generated code computes it: a zero divisor gives an infinity or a missing value, never an error."""
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return np.divide(a, b)
+
+
 _BINARY = {
     "add": lambda a, b: a + b, "sub": lambda a, b: a - b,
-    "mul": lambda a, b: a * b, "div": lambda a, b: a / b,
-    "pow": lambda a, b: a ** b, "min": np.minimum, "max": np.maximum,
+    "mul": lambda a, b: a * b, "div": lambda a, b: _divide(a, b),
+    "pow": lambda a, b: a ** b, "min": np.fmin, "max": np.fmax,
+    "minimum": np.minimum, "maximum": np.maximum,
     "atan2": np.arctan2, "lt": np.less, "le": np.less_equal, "gt": np.greater,
     "ge": np.greater_equal, "eq": np.equal, "ne": np.not_equal,
     "land": np.logical_and, "lor": np.logical_or,

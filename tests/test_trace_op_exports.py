@@ -136,6 +136,8 @@ SPELLINGS = {
     "pow": lambda: _v(S) ** _v(S, "b"),
     "min": lambda: hm.fmin(_v(V3), _v(V3, "b")),
     "max": lambda: hm.fmax(_v(V3), _v(V3, "b")),
+    "minimum": lambda: hm.minimum(_v(V3), _v(V3, "b")),
+    "maximum": lambda: hm.maximum(_v(V3), _v(V3, "b")),
     "atan2": lambda: hm.atan2(_v(S), _v(S, "b")),
     "neg": lambda: -_v(V3),
     "abs": lambda: abs(_v(V3)),

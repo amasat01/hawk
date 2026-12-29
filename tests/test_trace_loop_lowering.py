@@ -563,19 +563,18 @@ def test_a_choice_of_two_values_has_the_value_numpy_gives_and_the_central_differ
 
 @pytest.mark.parametrize(("subject", "op"), CHOICES)
 @pytest.mark.parametrize(("a", "b"), [(np.nan, 1.0), (1.0, np.nan), (np.nan, np.nan)])
-def test_a_choice_with_a_missing_operand_is_missing_and_its_derivatives_are_the_sums(
+def test_a_choice_with_a_missing_operand_is_missing_and_so_are_its_derivatives(
     subject, op, a, b
 ):
     """NumPy's value is the oracle; finite differences have no derivative of a missing result, so the derivatives are the
-    stated ones: the missing result is the sum of the operands, whose derivative is 1 in each."""
+    stated ones: a missing result has a missing derivative in each operand, in both directions."""
     assert np.isnan(op(a, b)) and np.isnan(
         evaluate(subject.sinks, {"a": a, "b": b})["y"]
     )
     reverse = evaluate(vjp(subject), {"a": a, "b": b, "bar_y": 1.0})
-    assert (reverse["bar_a"], reverse["bar_b"]) == (1.0, 1.0)
-    assert (
+    assert np.isnan(reverse["bar_a"]) and np.isnan(reverse["bar_b"])
+    assert np.isnan(
         evaluate(jvp(subject), {"a": a, "b": b, "dot_a": 2.0, "dot_b": 3.0})["dot_y"]
-        == 5.0
     )
 
 

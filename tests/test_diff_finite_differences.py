@@ -364,6 +364,8 @@ CASES = [
     ("pow", ("sp", "sp"), _b("pow")),
     ("min", ("v3", "v3"), _b("min")),
     ("max", ("v3", "v3"), _b("max")),
+    ("minimum", ("v3", "v3"), _b("minimum")),
+    ("maximum", ("v3", "v3"), _b("maximum")),
     ("atan2", ("s", "sp"), _b("atan2")),
     ("neg", ("v3",), _u("neg")),
     ("abs", ("s",), _u("abs")),
