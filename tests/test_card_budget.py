@@ -6,7 +6,8 @@
 The persistent entry of an automatic kernel is its large-batch entry, and its residency is set by its register count (per
 sub-partition, in 256-register units: 168 registers hold 12 warps per SM, 40 hold 48). The entry keeps its own bookkeeping lean
 so it lands on those steps without a register cap and without spilling. Compile-only (no card): the kernel's CUDA unit is
-built for every arch below the toolkit supports, and ``ptxas -v`` plus the SASS are read back:
+built for every arch below the toolkit supports; the figures the build states from ``ptxas -v`` need only the device
+compiler, and the rows that count instructions also read the SASS back with ``cuobjdump``:
 
 * ``rkf78_attempt_persist`` uses at most its pinned per-arch register count (per CUDA release);
 * its source holds ONE ``atomicAdd(hawk_next`` (the chunk head's warp-wide claim), and its unrolled step loop no atomic and no
@@ -157,32 +158,42 @@ def _cuobjdump() -> str:
     return found
 
 
-def _compile(arch, tmp) -> dict:
-    """``{entry: {regs, stack, spill, local, ops}}`` of the kernel's cubin on ``arch``: the registers, stack and spills from the
-    figures the build states, the instruction counts from the SASS."""
-    bundle = hawk.build(
+def _build(arch, tmp):
+    """The build of the kernel for ``arch``, with the fast entries the card's attempt compiles."""
+    return hawk.build(
         [rkf78_attempt],
         tmp / arch,
         targets=("cuda",),
         settings=BuildSettings(fast_entries=True),
         options={"cuda.arch": arch},
     )
+
+
+def _figures(bundle) -> dict:
+    """``{entry: {regs, stack, spill, local}}`` of the kernel's device entries, as the build's description states them: no
+    tool beyond the device compiler reads them."""
     art = next(a for a in bundle.artifacts if a.name == rkf78_attempt.name)
-    entries = {}
-    for name, figures in cuda_target(art.description)["figures"].items():
-        entries[name] = {
-            "ops": collections.Counter(),
+    target = cuda_target(art.description)
+    return {
+        name: {
             "regs": figures["regs"],
             "stack": figures["stack_B"],
             "spill": figures["spill_store_B"] + figures["spill_load_B"],
-            "local": cuda_target(art.description)["measured"]["local_bytes"],
+            "local": target["measured"]["local_bytes"],
         }
+        for name, figures in target["figures"].items()
+    }
+
+
+def _opcodes(bundle) -> dict:
+    """``{entry: Counter of opcodes}`` of the kernel's device entries, read from the SASS of the build's library."""
     sass = subprocess.run(
         [_cuobjdump(), "-sass", str(bundle.library)],
         capture_output=True,
         text=True,
         check=True,
     ).stdout
+    entries = collections.defaultdict(collections.Counter)
     current = None
     for line in sass.splitlines():
         head = re.match(r"\s*Function : (\S+)", line)
@@ -193,8 +204,8 @@ def _compile(arch, tmp) -> dict:
             r"^\s*/\*[0-9a-f]{4,6}\*/\s+(?:@!?U?P[T0-9]+\s+)?([A-Z][A-Z0-9_]*)", line
         )
         if op and current is not None:
-            current["ops"][op.group(1)] += 1
-    return entries
+            current[op.group(1)] += 1
+    return dict(entries)
 
 
 @pytest.fixture(scope="module")
@@ -207,15 +218,32 @@ def release() -> str:
 
 
 @pytest.fixture(scope="module")
-def compiled(tmp_path_factory, release) -> dict:
-    """``{entry: {arch: row}}`` for every arch the compiler supports among the pinned ones."""
+def builds(tmp_path_factory, release) -> dict:
+    """``{arch: bundle}`` for every arch the compiler supports among the pinned ones."""
     supported = _compiler()["archs"]
-    out = {}
     tmp = tmp_path_factory.mktemp("card_budget")
-    for arch in (a for a in ARCHS if int(a[3:]) in supported):
-        for entry, row in _compile(arch, tmp).items():
+    return {arch: _build(arch, tmp) for arch in ARCHS if int(arch[3:]) in supported}
+
+
+def _by_entry(rows_of_arch: dict) -> dict:
+    """``{arch: {entry: row}}`` turned to ``{entry: {arch: row}}``."""
+    out = {}
+    for arch, rows in rows_of_arch.items():
+        for entry, row in rows.items():
             out.setdefault(entry, {})[arch] = row
     return out
+
+
+@pytest.fixture(scope="module")
+def compiled(builds) -> dict:
+    """``{entry: {arch: figures}}`` of every build, from its description."""
+    return _by_entry({arch: _figures(bundle) for arch, bundle in builds.items()})
+
+
+@pytest.fixture(scope="module")
+def disassembled(builds) -> dict:
+    """``{entry: {arch: opcode counts}}`` of every build, from the SASS its library holds."""
+    return _by_entry({arch: _opcodes(bundle) for arch, bundle in builds.items()})
 
 
 def test_every_card_entry_was_compiled(compiled, release):
@@ -246,20 +274,25 @@ def test_the_persist_entry_claims_once_per_chunk_head():
         assert token not in step, token
 
 
-def test_no_entry_spills_or_touches_local_memory(compiled):
+def test_no_entry_spills_or_states_stack_or_local_bytes(compiled):
     for entry, rows in compiled.items():
         for arch, row in rows.items():
             assert (row["spill"], row["stack"], row["local"]) == (0, 0, 0), (
                 entry,
                 arch,
             )
-            assert row["ops"]["LDL"] + row["ops"]["STL"] == 0, (entry, arch)
 
 
-def test_the_arithmetic_of_every_entry_is_unchanged(compiled, release):
-    for entry, rows in compiled.items():
-        for arch, row in rows.items():
-            got = tuple(row["ops"][op] for op in ARITH)
+def test_no_entry_loads_or_stores_local_memory_in_its_sass(disassembled):
+    for entry, rows in disassembled.items():
+        for arch, ops in rows.items():
+            assert ops["LDL"] + ops["STL"] == 0, (entry, arch)
+
+
+def test_the_arithmetic_of_every_entry_is_unchanged(disassembled, release):
+    for entry, rows in disassembled.items():
+        for arch, ops in rows.items():
+            got = tuple(ops[op] for op in ARITH)
             assert got == ARITH_COUNTS[release][entry], (
                 entry,
                 arch,
