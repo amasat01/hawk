@@ -149,10 +149,10 @@ def _stages(s0, h):
 
 def _error_ratio(s0, s8, err):
     """The mixed max-norm of the error."""
-    ratio = abs(err[0]) / (TOL + TOL * m.max(abs(s8[0]), abs(s0[0])))
+    ratio = abs(err[0]) / (TOL + TOL * m.fmax(abs(s8[0]), abs(s0[0])))
     for d in range(1, 6):
-        r = abs(err[d]) / (TOL + TOL * m.max(abs(s8[d]), abs(s0[d])))
-        ratio = m.max(ratio, r)
+        r = abs(err[d]) / (TOL + TOL * m.fmax(abs(s8[d]), abs(s0[d])))
+        ratio = m.fmax(ratio, r)
     return ratio
 
 
@@ -169,7 +169,7 @@ def rkf78_attempt(t_final: Scalar, terminated: Terminated, s: Mutable[Vector[6]]
     ratio = _error_ratio(s0, s8, err)
     accept = ratio < 1.0
     expo = m.where(accept, EXP_ACCEPT, EXP_REJECT)
-    h = step * m.min(MAX_SCALE, m.max(MIN_SCALE, SAFETY * ratio ** expo))
+    h = step * m.fmin(MAX_SCALE, m.fmax(MIN_SCALE, SAFETY * ratio ** expo))
     s = m.where(accept, m.vec(s8), s0)
     t1 = m.where(accept, m.where(last, t_final, t0 + step), t0)
     t = t1

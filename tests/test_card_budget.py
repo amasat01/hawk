@@ -132,7 +132,7 @@ def rkf78_attempt(
     ratio = _error_ratio(s0, s8, err)
     accept = ratio < 1.0
     expo = m.where(accept, EXP_ACCEPT, EXP_REJECT)
-    h = step * m.min(MAX_SCALE, m.max(MIN_SCALE, SAFETY * ratio**expo))
+    h = step * m.fmin(MAX_SCALE, m.fmax(MIN_SCALE, SAFETY * ratio**expo))
     s = m.where(accept, m.vec(s8), s0)
     t1 = m.where(accept, m.where(last, t_final, t0 + step), t0)
     t = t1

@@ -35,10 +35,10 @@ def rkf78_attempt(t_final: Param, terminated: Terminated, s: Mutable[Vector[6]],
     last = h >= t_final - t0
     step = m.where(last, t_final - t0, h)  # clip onto the final time
     s8, err = rkf78_stages(s0, step, m.sqrt)
-    ratio = error_ratio(s0, s8, err, abs, m.max)
+    ratio = error_ratio(s0, s8, err, abs, m.fmax)
     accept = ratio < 1.0
     expo = m.where(accept, EXP_ACCEPT, EXP_REJECT)
-    h = step * m.min(MAX_SCALE, m.max(MIN_SCALE, SAFETY * ratio ** expo))
+    h = step * m.fmin(MAX_SCALE, m.fmax(MIN_SCALE, SAFETY * ratio ** expo))
     s = m.where(accept, m.vec(s8), s0)
     t1 = m.where(accept, m.where(last, t_final, t0 + step), t0)
     t = t1
