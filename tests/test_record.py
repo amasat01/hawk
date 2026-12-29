@@ -131,6 +131,12 @@ def test_a_build_states_whether_the_store_answered_it_and_a_repeat_runs_no_compi
     assert hawk.artifact.read_published(tmp_path / "out", key=first.key).hit is True
 
 
+def test_a_host_unit_states_no_device_image(tmp_path, cache_dir):
+    """A host target makes a library and no device image, so its build record names no image file for the unit."""
+    built = hawk.build(doubled, tmp_path, targets=HOST, cache_dir=cache_dir).artifacts[0]
+    assert built.image is None
+
+
 def test_the_entries_of_an_artifact_and_the_entry_record_are_refused_naming_where_their_facts_are(
     tmp_path, cache_dir
 ):

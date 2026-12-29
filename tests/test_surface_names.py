@@ -156,7 +156,7 @@ TRIGGERS = {
     "Artifact.entries": (
         lambda: (
             importlib.import_module("hawk.artifact")
-            .Artifact("k", Path("out"), Path("out"), {}, Path("out/k"), True)
+            .Artifact("k", Path("out"), Path("out"), {}, Path("out/k"), True, None)
             .entries
         ),
         {},

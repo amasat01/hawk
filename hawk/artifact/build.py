@@ -52,7 +52,9 @@ class Artifact:
     """One unit of a stored build: its ``name``; ``directory``, the folder the build was asked into (a work folder, or the cache
     root); ``place``, the build's own folder under it, as the backend answered it; its ``description`` (the dict the lowering
     stated and the build completed); ``library``, the set library under ``place`` that holds it; ``hit``, its build's
-    :attr:`Bundle.hit`; and, read from the record, :attr:`seconds` and :attr:`complaint` per target. What a build made of the
+    :attr:`Bundle.hit`; ``image``, the file of the unit's device image under ``place`` as the record states it (``None`` for a
+    unit whose targets make no image, such as a host unit); and, read from the record, :attr:`seconds` and :attr:`complaint`
+    per target. What a build made of the
     unit for each target is ``description["targets"][id]``."""
 
     name: str
@@ -61,6 +63,7 @@ class Artifact:
     description: dict
     library: Path
     hit: bool
+    image: Path | None
 
     @property
     def seconds(self) -> dict:
@@ -131,7 +134,15 @@ def _bundle_of(directory: Path, record: dict, hit: bool = True) -> Bundle:
         record["key"],
         library,
         tuple(
-            Artifact(u["name"], directory, place, u["description"], library, hit)
+            Artifact(
+                u["name"],
+                directory,
+                place,
+                u["description"],
+                library,
+                hit,
+                place / u["image_file"] if "image_file" in u else None,
+            )
             for u in record["units"]
             if u["description"][
                 "targets"

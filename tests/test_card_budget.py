@@ -185,10 +185,21 @@ def _figures(bundle) -> dict:
     }
 
 
+#: The image forms the SASS reader disassembles: a PTX image is text the driver compiles at load and holds no SASS.
+_MACHINE_FORMS = ("cubin", "fatbin")
+
+
 def _opcodes(bundle) -> dict:
-    """``{entry: Counter of opcodes}`` of the kernel's device entries, read from the SASS of the build's library."""
+    """``{entry: Counter of opcodes}`` of the kernel's device entries, read from the SASS of the unit's device image."""
+    art = next(a for a in bundle.artifacts if a.name == rkf78_attempt.name)
+    form = cuda_target(art.description)["format"]
+    if form not in _MACHINE_FORMS:
+        raise AssertionError(
+            f"the build made a {form} image, which holds no SASS to count: these rows need a machine image "
+            f"({' or '.join(_MACHINE_FORMS)})"
+        )
     sass = subprocess.run(
-        [_cuobjdump(), "-sass", str(bundle.library)],
+        [_cuobjdump(), "-sass", str(art.image)],
         capture_output=True,
         text=True,
         check=True,
