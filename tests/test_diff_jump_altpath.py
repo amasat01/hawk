@@ -20,6 +20,8 @@ is differentiated by simulating the other side of one drawn switch
 
 from __future__ import annotations
 
+import re
+
 import numpy as np
 from conftest import declared
 import pytest
@@ -322,9 +324,10 @@ def test_the_alternate_path_is_refused_across_launches():
         step_vjp(step)
 
 
-#: sha256 of the host source of each derivative below, as a consumer compiles the unit alone: the host arms only, an entry that
-#: takes the scratch argument, rows kept as arrays of the function when they fit 32 KiB, and each local of inferred type written
-#: through the bounded helper. The kernels whose switched value reaches the outputs only affinely keep the plain rule.
+#: sha256 of the host source of each derivative below, as a consumer compiles the unit alone (the host arms only, an entry that
+#: takes the scratch argument, rows kept as arrays of the function when they fit 32 KiB, each local of inferred type written
+#: through the bounded helper), with every bound the writer models from the machine's vector width written as N (see
+#: ``_machine_free``). The kernels whose switched value reaches the outputs only affinely keep the plain rule.
 PINNED = {
     "k_lt/jvp": "d29a26fc2f5b91ab5c2548ad5cad154d4e22f677501a6a41c2b6f1b312ac4e7c",
     "k_lt/vjp": "1b831c531ee48a343e80604fb79154959c46e4fb804d760c6f3fe0d462c1ac05",
@@ -350,15 +353,35 @@ PINNED = {
     "k_const_cmp/jvp": "b519e555d9a9fb76efc85311e3eeeedc20eddd0c5596b5e503aa1c0e3de3d5f3",
     "k_const_cmp/vjp": "d03223dca58c9e7f987c192bc4c14c4fd8f1908f10295f1cd3775ef4d148188b",
     # these two lost the loop's self-move of an unchanged carry (`const n = v; v = n;`): nothing else differs; the forward one also has no tangent carry for the position `xs`, which no differentiated input reaches
-    "k_loop_carried/jvp": "4efddae595a507367d912a8ea435ad9bc3df1c27ee8bf1496248edea553cff84",
+    "k_loop_carried/jvp": "e014453ad3ccc3c3cf57892f026d33ff2f64a01cc338ba0f7b6c497d86b7f18c",
     "k_loop_carried/vjp": "fc557fa67c1642e30be413497e7d291adc96bbcf4cfd3e5f46b496140ebe1af1",
-    "k_loop_sum/jvp": "55d6d9c2bda8323b06a15ba173710d0176472ac4f0e7df0529aae4428e5d9e14",
-    "k_loop_sum/vjp": "c76732bd724a6041df506b88c507684a0b45fbf68dab23c7d6a115746afbd7d9",
-    "k_loop_param/jvp": "93a34861ecf7b5e12054895bd7a58a135100bac15c3c0167caca84b524870802",
-    "k_loop_param/vjp": "05c5253a21b9e49d28fc2ecc60576101939069796a39d6e78813646e9719b69c",
+    "k_loop_sum/jvp": "976326fb3caf731570d751f7b03739c5ad7dcaaf2f2e5d8826c89e31c85bf18b",
+    "k_loop_sum/vjp": "b3ed2650a05725ba6e7e114649e983243294fd4e528f298a1fa70e4b05d7401d",
+    "k_loop_param/jvp": "61ccc1799224f6725fe08d5a0f9f21120431886486fc6e6b16280630afb44311",
+    "k_loop_param/vjp": "f98e724fcd2ffb31d80db1e48849747e785f3bbf45e4ecb9d3e7a74ca9cf0d8b",
     "step/jvp": "d40fd5272014c7544ab0445d4848d95dde6732f8b904356e182741e24e5fbaec",
     "step/vjp": "9349fd05ad84cf6e81fec9653fb2abd4582843f4d80318436769516d61b24904",
 }
+
+
+#: A size check of a row of the interchanged loop: its bound counts the loop's tile or chunk, which the writer takes from the
+#: vector width of the machine it writes for, so the figure differs between machines while the text around it does not.
+_MACHINE_BOUND = re.compile(
+    r"(static_assert\(sizeof\([^;]*\bhawk_(?:tile|w)\b[^;]*\) <= )\d+(, \"host scratch: \w+ is larger than the writer modelled\"\);)"
+)
+
+
+def _machine_free(text: str) -> str:
+    """``text`` with each bound the writer models from the machine's vector width written as ``N``."""
+    return _MACHINE_BOUND.sub(r"\1N\2", text)
+
+
+def test_a_machine_bound_is_the_only_figure_written_as_n():
+    """The rows of a tile keep their names and types; only the figure of their size check becomes ``N``."""
+    line = '    static_assert(sizeof(Real[1 * hawk_tile]) <= 128, "host scratch: hawk_r_t13 is larger than the writer modelled");'
+    fixed = '    static_assert(sizeof(Real[4096]) <= 32768, "host scratch: hawk_work_3 is larger than the writer modelled");'
+    assert _machine_free(line) == line.replace("<= 128", "<= N")
+    assert _machine_free(fixed) == fixed
 
 
 def test_a_switch_that_only_reaches_the_outputs_affinely_keeps_its_source(tmp_path, cache_dir):
@@ -379,7 +402,7 @@ def test_a_switch_that_only_reaches_the_outputs_affinely_keeps_its_source(tmp_pa
         for tag, derive in (("jvp", jvp), ("vjp", vjp)):
             # the unit text as a consumer compiles it alone: with its self-check block (a build's unit text has none: the set carries it)
             text = emit_source(Kernel("g", derive(k, wrt=wrt)), targets=("host",)).sources["host"].text
-            got[f"{k.name}/{tag}"] = hashlib.sha256(text.encode()).hexdigest()
+            got[f"{k.name}/{tag}"] = hashlib.sha256(_machine_free(text).encode()).hexdigest()
     assert got == PINNED
 
 

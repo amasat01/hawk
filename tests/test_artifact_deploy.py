@@ -102,23 +102,29 @@ def test_the_artifact_runs_on_the_device_through_a_plan(
     _compare(got, want, np.float32 if sc["precision"] == "float32" else np.float64)
 
 
+def test_the_host_entry_of_an_artifact_is_serial_and_takes_the_triple_and_the_scratch_of_its_thread(
+    built,
+):
+    """The host half of the rows below, on the loaded artifact's host text: the entry takes the parameters, the triple and the
+    scratch the calling thread holds for the unit, and the text opens no parallel region of its own."""
+    cpp = (built["fraction"].place / "fraction.cpp").read_text()
+    # the ABI tag of the image is pinned in aether's writer and the backend's tests
+    assert (
+        "void fraction_host(void* const* params,\n    std::int64_t base,\n"
+        "    std::int64_t count,\n    std::int64_t nSamples,\n    void* __restrict hawk_scratch)"
+    ) in cpp
+    assert "#pragma omp" not in cpp
+
+
 def test_every_gap_row_of_h51_is_closed(built):
-    """The eight rows, on ONE loaded artifact: the ABI tag, the schema
-    version, the manifest exec keys, the exported layout self-check, the SERIAL
-    host entry, the device entry's TRIPLE, the declared access class, and the
-    index width (the triple int64, the ``nsamples`` ROLE its own)."""
+    """The device rows, on ONE loaded artifact: the device entry's TRIPLE, the declared access class, and the index width (the
+    triple int64, the ``nsamples`` ROLE its own); the host entry's rows are the test above."""
     refuse_device_row()
     bundle = built["fraction"]
     sc = sidecar_of(bundle, "fraction")
     cu = (bundle.place / "fraction.cu").read_text()
-    cpp = (bundle.place / "fraction.cpp").read_text()
 
-    # the ABI tag of the image is pinned in aether's writer and the backend's tests
-    assert (
-        "void fraction_host(void* const* params,\n    std::int64_t base,\n"
-        "    std::int64_t count,\n    std::int64_t nSamples)"
-    ) in cpp
-    assert "#pragma omp" not in cpp and "#pragma omp" not in cu
+    assert "#pragma omp" not in cu
     assert ("    long long base,\n    long long count,\n    long long nSamples)") in cu
     assert sc["exec_access"] in (
         "sample_local",
