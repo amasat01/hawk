@@ -23,7 +23,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 from _eval import evaluate
-from conftest import _launch, _xp, deploy_for, sidecar_of
+from conftest import _launch, _xp, sidecar_of
 
 import hawk
 from hawk import HawkError, Kernel, Matrix, Mutable, Param, Scalar, Vector, kernel
@@ -63,13 +63,18 @@ def own_extrema(v: Vector[3], hi: Mutable[Scalar], lo: Mutable[Scalar]):
     lo = v.min()
 
 
-def test_own_max_min_keep_a_missing_value_in_any_position(tmp_path):
+@pytest.mark.parametrize("target", ["host", pytest.param("cuda", marks=pytest.mark.gpu)])
+def test_own_max_min_keep_a_missing_value_in_any_position(tmp_path, cache_dir, target):
     # one sample per column: a missing value first, in the middle, last, and none
     v = np.array(
         [[np.nan, 1.0, 2.0, 1.0], [1.0, np.nan, -2.0, 3.0], [-1.0, 2.0, np.nan, -4.0]]
     )
-    (plan,) = deploy_for([own_extrema], str(tmp_path), ("host",))
-    got = plan(v=v)
+    targets = ("host",) if target == "host" else ("cuda", "host")
+    bundle = hawk.build([own_extrema], tmp_path, targets=targets, cache_dir=cache_dir)
+    xp = _xp(target)
+    planes = {"v": xp.asarray(v), "hi": xp.full(4, 0.0), "lo": xp.full(4, 0.0)}
+    _ran(_launch(bundle, "own_extrema", target, planes))
+    got = _read(planes)
     np.testing.assert_array_equal(got["hi"], np.max(v, axis=0))
     np.testing.assert_array_equal(got["lo"], np.min(v, axis=0))
 
