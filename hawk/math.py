@@ -558,7 +558,7 @@ def pair_index() -> tuple:
 
     Sample ``k`` is pair ``(i, j)`` with ``k = j * (j - 1) / 2 + i``: ``j`` runs
     ``1 .. N - 1`` and ``i`` ``0 .. j - 1``, the last the fastest, so neighbouring
-    lanes read neighbouring ``i``. The map needs no ``N``: declare ``Grid["pair"]``
+    samples read neighbouring ``i``. The map needs no ``N``: declare ``Grid["pair"]``
     and pass ``pair=N * (N - 1) // 2``. ``i`` and ``j`` are indices of the kernel's
     sample index dtype, read items with ``table.at(i)`` / ``table.at(j)``.
 

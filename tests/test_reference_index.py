@@ -11,6 +11,7 @@ The documentation gate is not the only place this is checked: the ordinary suite
 from __future__ import annotations
 
 import ast
+import importlib
 import json
 import os
 import pathlib
@@ -26,13 +27,14 @@ INDEX = REPO / "hawk" / "reference.jsonl"
 KEYS = ["name", "kind", "sig", "summary", "text", "file", "line"]
 KINDS = {"module", "class", "function", "data"}
 
+# The generators are scripts of the docs folder, not modules of a package: they are loaded from their folder by name.
 sys.path.insert(0, str(GENERATE))
-import gen_api_reference  # noqa: E402
-import gen_reference_index  # noqa: E402
+gen_api_reference = importlib.import_module("gen_api_reference")
+gen_reference_index = importlib.import_module("gen_reference_index")
 
 # Run in a fresh interpreter in which no framework a bridge names can be imported, then print the index the generator writes.
 _WITHOUT_FRAMEWORKS = """
-import importlib.abc, sys
+import importlib, importlib.abc, sys
 
 refused = set(sys.argv[2:])
 
@@ -46,9 +48,7 @@ class Refuse(importlib.abc.MetaPathFinder):
 
 sys.meta_path.insert(0, Refuse())
 sys.path.insert(0, sys.argv[1])
-import gen_reference_index
-
-sys.stdout.buffer.write(gen_reference_index.build().encode())
+sys.stdout.buffer.write(importlib.import_module("gen_reference_index").build().encode())
 """
 
 
