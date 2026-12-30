@@ -311,6 +311,7 @@ random = SimpleNamespace(
 #: The float constants a body may write: ``nan`` marks a sample with no value
 #: (a miss), ``inf`` an unbounded start (``m.minimum(best, x)`` from ``inf``).
 nan = float("nan")
+#: Positive infinity: the start of a running minimum (``m.minimum(best, x)`` from ``inf``).
 inf = float("inf")
 
 __all__ = [

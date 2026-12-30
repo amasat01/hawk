@@ -494,8 +494,9 @@ class _ParamPlane(Plane):
     """``Param`` — one value shared by every sample, whatever type it wraps.
 
     ``Param[T]`` is the one rule: the bare type ``T`` (``Scalar``, ``Vector[W]``,
-    ``Matrix[R,C]``, ``Table[...]``) is per-sample, and ``Param`` in front of it makes it
-    ONE value that all samples read. A scalar is passed by value (``Param[Int32]``,
+    ``Matrix[R,C]``) is per-sample, and ``Param`` in front of it makes it ONE value that
+    all samples read. A ``Table[...]`` is one array every sample reads, with or without
+    ``Param``. A scalar is passed by value (``Param[Int32]``,
     ``Param[UInt32]`` an integer one, as a Python ``int``); a vector, matrix or
     named-axis table is passed as an array of its own shape and read in the body as
     ``p[j]``, ``p[i, j]``, ``p.at(...)`` or whole, from memory, never copied per sample."""

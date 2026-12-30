@@ -2,10 +2,24 @@
 
 # Command line
 
-hawk has a small command line, `python -m hawk`. It does two things, both for a project that writes C++: `derive` writes the
-derivative of a C++ kernel, and `cmake-dir` tells CMake where hawk's CMake function is.
+hawk has a small command line, `python -m hawk`. For a project that writes C++, `derive` writes the
+derivative of a C++ kernel and `cmake-dir` tells CMake where hawk's CMake function is. For any project, `guide` prints the
+usage guide and `add-guide` adds it to the project.
 
-The exit status is: 0 on success (or a current derivative), 1 when the library refuses a kernel or a derivative is stale, 2 on a usage error.
+The exit status is: 0 on success (or a current derivative), 1 when the library refuses a kernel, a derivative is stale, the guide is absent from the install or ``add-guide`` refuses to touch a file it did not write or one edited since, 2 on a usage error or when ``add-guide`` has no terminal to ask and no ``--yes``.
+
+## `add-guide`
+
+Add the usage guide to the project in the current folder: .agents/skills/hawk/ and a marked section of AGENTS.md; prints what it will write and asks first.
+
+```
+python -m hawk add-guide [options]
+```
+
+| Option | Takes | What it does |
+| --- | --- | --- |
+| `--yes` | nothing | Write without asking; needed when no terminal is there to ask. |
+| `--remove` | nothing | Remove what add-guide wrote; refuses when a file was edited since. |
 
 ## `cmake-dir`
 
@@ -38,6 +52,14 @@ An argument that starts with `@` names a file whose lines are read as one argume
 | `-o` | a value | Write the text to this file, only if its bytes differ. |
 | `--depfile` | a value | With -o, write a make dependency file for the output: the source files and headers the raise read. |
 | `--check` | nothing | Exit 0 if the derivative file is current, 1 with the command that regenerates it if not. |
+
+## `guide`
+
+Print the usage guide, after one line naming where the guide and the reference index are installed.
+
+```
+python -m hawk guide
+```
 
 ## From CMake
 

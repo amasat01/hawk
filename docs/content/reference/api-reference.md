@@ -120,6 +120,13 @@ The calls from a kernel to a run, and the arrays they use.
 
 Modules `hawk` opens for you on first use. Each has its own section below.
 
+```{eval-rst}
+.. py:module:: hawk.embedded
+.. py:module:: hawk.geometry
+.. py:module:: hawk.math
+.. py:currentmodule:: None
+```
+
 - `hawk.embedded`
 - `hawk.geometry`
 - `hawk.math`

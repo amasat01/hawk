@@ -187,8 +187,9 @@ def build() -> str:
 
 # Command line
 
-hawk has a small command line, `python -m hawk`. It does two things, both for a project that writes C++: `derive` writes the
-derivative of a C++ kernel, and `cmake-dir` tells CMake where hawk's CMake function is.
+hawk has a small command line, `python -m hawk`. For a project that writes C++, `derive` writes the
+derivative of a C++ kernel and `cmake-dir` tells CMake where hawk's CMake function is. For any project, `guide` prints the
+usage guide and `add-guide` adds it to the project.
 
 {_exit_status()}
 

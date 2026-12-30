@@ -62,6 +62,15 @@ def _autosummary(names: list[str]) -> str:
     )
 
 
+def _module_targets(names: list[str]) -> str:
+    """One block declaring each of ``names`` a module, so that the inventory and the module index hold it.
+
+    The declaration writes no text. The current module is reset after it, so that it does not carry into the sections below.
+    """
+    lines = "".join(f".. py:module:: {name}\n" for name in names)
+    return f"```{{eval-rst}}\n{lines}.. py:currentmodule:: None\n```\n\n"
+
+
 def _root_homes(tree) -> set[tuple[str, str]]:
     """The ``(module, name)`` of each name the top level of ``hawk`` takes from a module."""
     homes = {
@@ -76,24 +85,27 @@ def _root_homes(tree) -> set[tuple[str, str]]:
     return homes
 
 
-def build() -> str:
-    """The text of the page."""
+def sections() -> list[tuple[str, str, list[str], bool]]:
+    """The page's sections in order, as ``(heading, sentence, qualified names, are_modules)``.
+
+    This is the one list of what is public: the page shows these names and the reference index records them. A section
+    whose names ``are_modules`` declares each as a module and gives it no page of its own, because each module's names have
+    a section of their own.
+    """
     root = parse(PACKAGE / "__init__.py")
     homes = _root_homes(root)
-    parts = [
-        f"% Written by docs/generate/gen_api_reference.py; do not edit by hand.\n\n{INTRO}"
-    ]
+    found = []
     for title, sentence, variable in TOP_SECTIONS:
         names = sorted(names_of(assigned(root, variable), root), key=str.lower)
         qualified = [f"hawk.{name}" for name in names]
         if variable == "_SUBMODULE_DOORS":
             # A module's names are listed in its own section below; a second
             # listing through the module page would document each twice.
-            body = "\n".join(f"- `{name}`" for name in qualified) + "\n"
-            sentence += " Each has its own section below."
+            found.append(
+                (title, sentence + " Each has its own section below.", qualified, True)
+            )
         else:
-            body = _autosummary(qualified)
-        parts.append(f"\n## {title}\n\n{sentence}\n\n{body}")
+            found.append((title, sentence, qualified, False))
     modules = {name: (path, parse(path)) for name, path in public_modules()}
     for module, (path, tree) in modules.items():
         if module == "hawk":
@@ -117,9 +129,23 @@ def build() -> str:
             and not name.startswith("_")
         ]
         if names:
-            parts.append(
-                f"\n## `{module}`\n\n{_autosummary([f'{module}.{n}' for n in sorted(names, key=str.lower)])}"
-            )
+            qualified = [f"{module}.{n}" for n in sorted(names, key=str.lower)]
+            found.append((f"`{module}`", "", qualified, False))
+    return found
+
+
+def build() -> str:
+    """The text of the page."""
+    parts = [
+        f"% Written by docs/generate/gen_api_reference.py; do not edit by hand.\n\n{INTRO}"
+    ]
+    for title, sentence, names, are_modules in sections():
+        if are_modules:
+            body = _module_targets(names) + "".join(f"- `{name}`\n" for name in names)
+        else:
+            body = _autosummary(names)
+        lead = f"{sentence}\n\n" if sentence else ""
+        parts.append(f"\n## {title}\n\n{lead}{body}")
     return "".join(parts)
 
 

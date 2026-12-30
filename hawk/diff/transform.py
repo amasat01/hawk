@@ -59,6 +59,7 @@ from .tape import refuse_group
 
 #: Prefixes of the planes a derivative declares (never a wire namespace).
 TANGENT_PREFIX = "dot"
+#: The prefix of the planes a reverse derivative declares: the adjoint of the plane ``x`` is the plane ``bar_x``.
 ADJOINT_PREFIX = _ir.ADJOINT_PREFIX
 
 

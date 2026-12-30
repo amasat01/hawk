@@ -53,7 +53,7 @@ jax = ["jax>=0.12.0"]
 # `make gate` builds the docs with -W and runs every notebook (the raptor-docs skin comes from the site checkout, SITE_SRC,
 # or from its repository: a VCS URL cannot be a published extra). torch (a CPU wheel) is installed by the target.
 docs = ["Sphinx", "sphinx-book-theme", "myst-nb", "sphinx-design", "sphinx-copybutton", "sphinx-autodoc-typehints", "nbformat",
-        "nbclient", "ipykernel", "matplotlib", "warp-lang", "setuptools-scm", "sphinx-sitemap>=2.6"]
+        "nbclient", "ipykernel", "matplotlib", "warp-lang", "jax>=0.12.0", "setuptools-scm", "sphinx-sitemap>=2.6"]
 # The GPU route: NVRTC + CCCL + cuda-bindings for one CUDA major (no nvcc needed).
 # CUDA 13's wheels carry no -cu13 suffix (those names on PyPI are empty placeholders).
 cuda12 = ["raptor-backend-cuda>=0.8.0.dev0,<0.9", "cuda-bindings>=12.6,<13", "nvidia-cuda-nvrtc-cu12>=12.6,<13", "nvidia-cuda-cccl-cu12>=12.6,<13",
@@ -65,7 +65,7 @@ cuda13 = ["raptor-backend-cuda>=0.8.0.dev0,<0.9", "cuda-bindings>=13,<14", "nvid
 include = ["hawk*"]
 
 [tool.setuptools.package-data]
-hawk = ["py.typed", "cmake/*.cmake"]
+hawk = ["py.typed", "cmake/*.cmake", "reference.jsonl", "guide/SKILL.md"]
 
 # The version is the latest vX.Y.Z git tag (a PR build tags its checkout first); sdists carry it in PKG-INFO. The build also writes
 # it as hawk/_version.py, which hawk/__init__.py reads: importlib.metadata at import costs more than a module.
