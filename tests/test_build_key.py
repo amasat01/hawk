@@ -109,7 +109,7 @@ def test_the_key_changes_when_the_lane_group_changes():
     from hawk.ext import Guard, Kind
 
     def grouped(group):
-        @kernel(kind=Kind("group_rows", guard=Guard(active_set=True)), group=group)
+        @kernel(kind=Kind("group_rows", guard=Guard(active_set=True)), compact_by=group)
         def rows(x: Scalar, y: Mutable[Scalar]):
             y = x * 2.0
 

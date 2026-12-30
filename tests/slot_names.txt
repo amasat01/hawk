@@ -59,7 +59,6 @@ test_an_exclusive_scan_traces_the_group_scan_without_its_own_lane	group	a test o
 test_an_if_in_the_scope_chooses_by_a_select_on_the_rank_of_the_lane	group	a test of the lanes of a group, hawk.group(lanes=N): their rank, size, membership or order (tests/test_group_body.py)
 test_an_if_whose_arms_read_scratch_chooses_between_the_own_and_the_next_lane	group	a test of the lanes of a group, hawk.group(lanes=N): their rank, size, membership or order (tests/test_group_body.py)
 test_an_output_beside_a_group_is_written_for_every_lane_as_outside_a_group	group	a test of the lanes of a group, hawk.group(lanes=N): their rank, size, membership or order (tests/test_group_device.py)
-test_group_is_a_lane_count_or_an_axis_label	group	a test of the lanes of a group, hawk.group(lanes=N): their rank, size, membership or order (tests/test_grid_declaration.py)
 test_keyed_adds_before_and_after_a_group_into_one_plane_add_every_lane_six_times	group	a test of the lanes of a group, hawk.group(lanes=N): their rank, size, membership or order (tests/test_group_host.py)
 test_no_sentence_of_hawk_says_lane_set	third	the check that no sentence of hawk says the retired phrase (tests/test_names_now.py)
 test_the_edge_lanes_of_clamp_and_zero_are_written_apart_from_the_interior	group	a test of the lanes of a group, hawk.group(lanes=N): their rank, size, membership or order (tests/test_group_host.py)

@@ -27,7 +27,7 @@ def _flat(x: Scalar, v: Vector[3]) -> Scalar:
     return x * v[0] * v[1] + v[2]
 
 
-@hawk.kernel(group=8)
+@hawk.kernel(compact_by=8)
 def _grid(grid: Grid["channel", "sample":8], x: Scalar) -> Scalar:
     return x * 2.0
 

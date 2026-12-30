@@ -54,7 +54,7 @@ def tail(x: Scalar, z: Mutable[Scalar]):
 # one step per launch, so a step cap and a compaction cadence count single steps
 lead = hawk.steps(hawk.kernel(lead_step), 1)
 mapped = hawk.steps(hawk.kernel(mapped_step, kind=MAPPED), 1)
-grouped = hawk.kernel(grouped_step, kind=MAPPED, group=GROUP, steps=1)
+grouped = hawk.kernel(grouped_step, kind=MAPPED, compact_by=GROUP, steps=1)
 
 
 @pytest.fixture(scope="module")

@@ -8,7 +8,7 @@ The reads are the SAME Index values ``split_index`` builds, so a ``Grid`` kernel
 emitted text equals the hand-split kernel's, byte for byte, on every wrapper. The
 declaration refuses what it cannot honour (a bare label past the first, a reserved
 or shadowing label, a ``group`` that names nothing) saying what to write instead.
-``@hawk.kernel(group=...)`` stores the compaction group, a sample count."""
+``@hawk.kernel(compact_by=...)`` stores the compaction count, a sample count."""
 
 from __future__ import annotations
 
@@ -31,13 +31,13 @@ def _by_label():
 
 def test_a_grid_kernel_has_the_sample_space_and_group_it_declared():
     k = _by_label()
-    assert (k.sample_space, k.group) == ((("channel", None), ("sample", 8)), 1)
+    assert (k.sample_space, k.compact_by) == ((("channel", None), ("sample", 8)), 1)
 
     @hawk.kernel
     def flat(x: Scalar) -> Scalar:
         return x + 1.0
 
-    assert (flat.sample_space, flat.group) == (((None, None),), 1)
+    assert (flat.sample_space, flat.compact_by) == (((None, None),), 1)
 
 
 def test_grid_is_not_a_slot_of_the_kernel():
@@ -108,22 +108,22 @@ def _exec(src: str):
     return ns
 
 
-# -- group ------------------------------------------------------------------
-def _grouped(group):
-    @hawk.kernel(group=group)
+# -- compact_by ------------------------------------------------------------------
+def _compacted(compact_by):
+    @hawk.kernel(compact_by=compact_by)
     def k(grid: Grid["channel", "sample":8, "mc":4], x: Scalar) -> Scalar:
         return x + 1.0
 
     return k
 
 
-def test_group_is_a_lane_count_or_an_axis_label():
-    assert _grouped(32).group == 32
-    assert _grouped("mc").group == 4
-    assert _grouped("sample").group == 32      # that axis and everything after it
+def test_compact_by_is_a_sample_count_or_an_axis_label():
+    assert _compacted(32).compact_by == 32
+    assert _compacted("mc").compact_by == 4
+    assert _compacted("sample").compact_by == 32      # that axis and everything after it
 
 
-@pytest.mark.parametrize("group,why", [
+@pytest.mark.parametrize("compact_by,why", [
     (0, r"sample count \(an int >= 1\)"),
     (-4, r"sample count \(an int >= 1\)"),
     (True, r"sample count"),
@@ -131,24 +131,24 @@ def test_group_is_a_lane_count_or_an_axis_label():
     ("nope", r"names no axis.*declares \['channel', 'sample', 'mc'\]"),
     ("channel", r"includes the runtime axis 'channel'"),
 ])
-def test_a_bad_group_is_refused(group, why):
+def test_a_bad_compact_by_is_refused(compact_by, why):
     with pytest.raises(HawkError, match=why):
-        _grouped(group)
+        _compacted(compact_by)
 
 
-def test_a_group_label_on_a_kernel_without_a_grid_is_refused():
+def test_a_compact_by_label_on_a_kernel_without_a_grid_is_refused():
     with pytest.raises(HawkError, match=r"names no axis; the kernel declares no Grid"):
-        @hawk.kernel(group="sample")
+        @hawk.kernel(compact_by="sample")
         def k(x: Scalar) -> Scalar:
             return x + 1.0
 
 
-def test_group_survives_the_default_step_kernels():
-    @hawk.kernel(group=16)
+def test_compact_by_survives_the_default_step_kernels():
+    @hawk.kernel(compact_by=16)
     def step(x: Scalar, y: Mutable[Scalar]):
         y = x + 1.0
 
-    assert step.group == 16
+    assert step.compact_by == 16
 
 
 # -- .at on a per-sample plane --------------------------------------------------
@@ -188,3 +188,9 @@ def test_a_value_computed_in_the_launch_cannot_be_read_at_another_sample():
     with pytest.raises(HawkError, match=r"only an array that existed before the launch can be "
                                         r"read at another sample"):
         _exec(src)
+
+
+def test_the_old_group_keyword_is_refused_and_compact_by_is_stored():
+    with pytest.raises(TypeError, match="group"):
+        hawk.kernel(group=32)
+    assert _compacted(32).compact_by == 32

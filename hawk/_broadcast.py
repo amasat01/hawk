@@ -287,11 +287,11 @@ def _build(kernel, patterns: dict):
         returns=step.returns,
         index_width=step.index_width,
     )
-    out.time, out.time_step, out.jump, out.group = (
+    out.time, out.time_step, out.jump, out.compact_by = (
         step.time,
         step.time_step,
         step.jump,
-        step.group,
+        step.compact_by,
     )
     # the request and the description state the sample axes each input varies along; a number has none
     out.broadcast = {
@@ -300,11 +300,11 @@ def _build(kernel, patterns: dict):
     if step is kernel:
         return out
     fused = default_steps(out)
-    fused.time, fused.time_step, fused.jump, fused.group = (
+    fused.time, fused.time_step, fused.jump, fused.compact_by = (
         step.time,
         step.time_step,
         step.jump,
-        kernel.group,
+        kernel.compact_by,
     )
     fused.broadcast = out.broadcast
     return fused

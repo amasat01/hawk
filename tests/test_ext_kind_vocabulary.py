@@ -204,14 +204,14 @@ def _launch_body():
 
 
 @pytest.mark.parametrize("launch", [
-    {"group": 4}, {"steps": 16}, {"time_step": "dt", "time": "t"}, {"jump": 0.05},
+    {"compact_by": 4}, {"steps": 16}, {"time_step": "dt", "time": "t"}, {"jump": 0.05},
 ])
 def test_a_kind_decorator_takes_the_launch_keywords_of_hawk_kernel(launch):
     spelled = kernel(_launch_body(), kind=LAUNCH, **launch)
     decorated = LAUNCH(**launch)(_launch_body())
     assert decorated.name == spelled.name
     assert _ir.digest(decorated.walk) == _ir.digest(spelled.walk)
-    for field in ("group", "time", "time_step", "jump"):
+    for field in ("compact_by", "time", "time_step", "jump"):
         assert getattr(decorated, field) == getattr(spelled, field)
 
 
@@ -219,11 +219,11 @@ def test_a_kernel_kind_class_takes_them_too():
     class Launched(KernelKind, slug="launched"):
         terminated: Terminated
 
-    @Launched(group=4)
+    @Launched(compact_by=4)
     def body(x: Scalar, y: Mutable[Scalar]):
         y = x + 1.0
 
-    assert body.group == 4 and body.kind is Launched.kind
+    assert body.compact_by == 4 and body.kind is Launched.kind
 
 
 def test_a_class_form_kind_declares_its_annotated_names_as_vocabulary():

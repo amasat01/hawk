@@ -386,8 +386,8 @@ def matvec_in_seg(
     terminated = cn >= SEG_STEPS
 
 
-fill_mask_grp = hawk.kernel(fill_mask_grp, kind=GROUP_KIND, group=GROUP)
-matvec_in_grp = hawk.kernel(matvec_in_grp, kind=GROUP_KIND, group=GROUP)
+fill_mask_grp = hawk.kernel(fill_mask_grp, kind=GROUP_KIND, compact_by=GROUP)
+matvec_in_grp = hawk.kernel(matvec_in_grp, kind=GROUP_KIND, compact_by=GROUP)
 fill_mask_seg = hawk.kernel(fill_mask_seg)
 matvec_in_seg = hawk.kernel(matvec_in_seg)
 
@@ -1206,7 +1206,7 @@ def run_device(
         kw = {k: up(v) for k, v in planes.items()}
         kw[entry.out] = up(np.zeros(entry.shape(n), real))
         if (
-            entry.kernel.group > 1
+            entry.kernel.compact_by > 1
         ):  # the group map comes from the ActiveSet, which reads the group the kernel was built for
             made = hawk.ActiveSet(planes["terminated"]).arrays(plan)
             kw.update({k: up(v) for k, v in made.items()})

@@ -26,7 +26,7 @@ def ramp(rate: Scalar, goal: Param, terminated: Terminated, x: Mutable[Scalar]):
     terminated = xn >= goal
 
 
-@hawk.kernel(kind=LISTED, group=32, steps=1)
+@hawk.kernel(kind=LISTED, compact_by=32, steps=1)
 def grouped(rate: Scalar, goal: Param, terminated: Terminated, x: Mutable[Scalar]):
     xn = x + rate
     x = xn

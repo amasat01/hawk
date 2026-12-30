@@ -48,24 +48,24 @@ def _strides(axes: tuple) -> list:
     return out[::-1]
 
 
-def check_group(name: str, group: object, planes: dict) -> int:
-    """``group`` (a sample count, or the label of an axis) as a sample count."""
+def check_compact_by(name: str, compact_by: object, planes: dict) -> int:
+    """``compact_by`` (a sample count, or the label of an axis) as a sample count."""
     axes = sample_space(planes)
-    if isinstance(group, str):
+    if isinstance(compact_by, str):
         labels = [label for label, _ in axes]
-        if group not in labels:
+        if compact_by not in labels:
             raise HawkError(
-                f"kernel {name!r}: group={group!r} names no axis; "
+                f"kernel {name!r}: compact_by={compact_by!r} names no axis; "
                 + (
                     f"this kernel's Grid declares {labels}"
                     if axes[0][0] is not None
                     else "the kernel declares no Grid[...] parameter"
                 )
             )
-        tail = axes[labels.index(group) :]
+        tail = axes[labels.index(compact_by) :]
         if any(extent is None for _label, extent in tail):
             raise HawkError(
-                f"kernel {name!r}: group={group!r} includes the runtime axis "
+                f"kernel {name!r}: compact_by={compact_by!r} includes the runtime axis "
                 f"{axes[0][0]!r}, so its sample count is not known when the kernel is "
                 "built; name a later axis or give a number"
             )
@@ -73,12 +73,16 @@ def check_group(name: str, group: object, planes: dict) -> int:
         for _label, extent in tail:
             count *= extent
         return count
-    if isinstance(group, bool) or not isinstance(group, int) or group < 1:
+    if (
+        isinstance(compact_by, bool)
+        or not isinstance(compact_by, int)
+        or compact_by < 1
+    ):
         raise HawkError(
-            f"kernel {name!r}: group= is a sample count (an int >= 1) or an axis label; "
-            f"got {group!r}"
+            f"kernel {name!r}: compact_by= is a sample count (an int >= 1) or an axis label; "
+            f"got {compact_by!r}"
         )
-    return group
+    return compact_by
 
 
 class _NoAxis(HawkError, AttributeError):

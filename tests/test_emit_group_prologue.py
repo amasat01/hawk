@@ -1,7 +1,7 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-"""The group-map prologue: a kernel declared ``group=G`` under ``Guard(active_set=True)``.
+"""The group-map prologue: a kernel declared ``compact_by=G`` under ``Guard(active_set=True)``.
 
 At group 1 the active-set map holds sample indices and the prologue is
 unchanged. Above 1 the map holds group indices and the count holds the
@@ -49,7 +49,7 @@ def _step(omega: Scalar, dt: Param, terminated: Terminated, x: Mutable[Scalar]):
 
 
 def _kernel(group):
-    return hawk.kernel(_step, kind=MAP, group=group)
+    return hawk.kernel(_step, kind=MAP, compact_by=group)
 
 
 def _step_until_far(omega: Scalar, dt: Param, terminated: Terminated, x: Mutable[Scalar]):
@@ -60,7 +60,7 @@ def _step_until_far(omega: Scalar, dt: Param, terminated: Terminated, x: Mutable
 
 def _runner_kernel(group):
     """The step with a stop rule no sample reaches, so that a runner (which needs a finish) takes exactly its cap."""
-    return hawk.kernel(_step_until_far, kind=MAP, group=group)
+    return hawk.kernel(_step_until_far, kind=MAP, compact_by=group)
 
 
 def _sources(group):

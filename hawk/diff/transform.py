@@ -342,7 +342,7 @@ def _rederivable(derive):
         out.source = primal
         out.rebuild = lambda other: wrapped(other, **{**kw, "wrt": out.wrt})
         out.sample_space = getattr(primal, "sample_space", ((None, None),))
-        out.group = getattr(primal, "group", 1)
+        out.compact_by = getattr(primal, "compact_by", 1)
         out.index_width = getattr(primal, "index_width", None)
         samples = _samples_of(primal)
         if samples is not None:

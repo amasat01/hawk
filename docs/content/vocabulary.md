@@ -118,7 +118,7 @@ Declaring the shape of your samples brings a few more words; the [glossary](glos
   where `hawk.math.sample_index()` is `map[t]`. See [Run only the samples you list](howto_index_set).
 - A **run-time trip count** is `for k in range(n, max=K)` with `n` an `Index` per sample: `n` iterations, held to
   `[0, K]`, never unrolled. Without `max=` `jvp` works and `vjp` is refused.
-- A **group** is the lane count in which finished lanes are compacted away (`@hawk.kernel(group=32)`).
+- **compact_by** is the sample count in which finished samples are compacted away (`@hawk.kernel(compact_by=32)`).
 - A **contract** says how a sum over samples is added up: `"auto"`, `"compensated"` or `"ordered"`.
   See [Across samples](across_lanes).
 - `Sorted[Index]` is an index array whose values never decrease. It lets hawk add each run of equal keys once.

@@ -61,7 +61,7 @@ def check_members(members: Sequence) -> None:
         if k.step is not None or k.one_step is not None:
             raise HawkError(f"chain: member {k.name!r} is a stepped kernel; chain the single step, then run "
                             "hawk.steps over the chain")
-        for what in ("kind", "sample_space", "group", "jump"):
+        for what in ("kind", "sample_space", "compact_by", "jump"):
             if getattr(k, what) != getattr(first, what):
                 raise HawkError(f"chain: members {first.name!r} and {k.name!r} disagree on {what} "
                                 f"({getattr(first, what)!r} vs {getattr(k, what)!r}); a chain runs as one launch")

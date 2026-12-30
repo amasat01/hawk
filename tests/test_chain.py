@@ -100,7 +100,7 @@ def fan_in(n: int, w: int = 8, *, pipe: bool = False, guarded: bool = False, gro
         out = "out" if j == n else f"r{j}"
         params = ", ".join(["x: Scalar", *(["terminated: Terminated"] if guarded else []),
                             *(f"{r}: Vector[{w}]" for r in reads), f"{out}: Mutable[Vector[{w}]]"])
-        src += [f"@hawk.kernel(kind=MAP, group={group})" if group else "@hawk.kernel", f"def k{j}({params}):",
+        src += [f"@hawk.kernel(kind=MAP, compact_by={group})" if group else "@hawk.kernel", f"def k{j}({params}):",
                 f"    acc = m.vec({', '.join(['x'] * w)}) * 0.0"]
         if j == n and not pipe:
             src += [f"    acc = m.sin(acc + {r} * {0.25 + 0.001 * i:.4f})" for i, r in enumerate(reversed(reads))]
@@ -229,8 +229,8 @@ def test_chain_refuses_a_second_blind_writer():
 
 
 def test_chain_refuses_members_that_disagree():
-    with pytest.raises(HawkError, match=r"members 'k1' and 'k2' disagree on group"):
-        hawk.chain(k1, _with(k2, group=32), name="c")
+    with pytest.raises(HawkError, match=r"members 'k1' and 'k2' disagree on compact_by"):
+        hawk.chain(k1, _with(k2, compact_by=32), name="c")
 
 
 def test_chain_refuses_a_stepped_member():

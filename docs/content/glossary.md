@@ -35,9 +35,9 @@ fastest axis
   The last axis a sample space declares. Consecutive samples along it are
   consecutive threads or SIMD lanes.
 
-group
-  A sample count, the unit in which finished samples are compacted away
-  (`@hawk.kernel(group=32)`, default 1).
+compact_by
+  The unit in which finished samples are compacted away: a sample count or a
+  Grid axis label (`@hawk.kernel(compact_by=32)`, default 1).
 
 cell
   One value for the whole run, made by storing a reduction over samples

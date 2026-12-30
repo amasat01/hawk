@@ -40,9 +40,9 @@ def _member(kernel, sinks, label, derivative=None):
         kind=kernel.kind,
         index_width=kernel.index_width,
     )
-    out.sample_space, out.group, out.jump = (
+    out.sample_space, out.compact_by, out.jump = (
         kernel.sample_space,
-        kernel.group,
+        kernel.compact_by,
         kernel.jump,
     )
     if derivative:

@@ -224,7 +224,7 @@ terms:
   and ``rebind`` refuse another width by name and say which type to pass; ``run`` converts per call and
   ``hawk.simulate`` once at entry, so nothing is copied at a launch.
 - ``Plan.bind`` and ``hawk.until_done`` take sample-shaped arrays the same way. A kernel
-  with a ``group`` compacts by group: see :doc:`/content/runners/scan_and_compaction`.
+  with ``compact_by`` compacts by that count: see :doc:`/content/runners/scan_and_compaction`.
 
 
 Roadmap

@@ -359,8 +359,8 @@ def _part(kernel, *, settings, position: dict) -> dict:
     one = getattr(kernel, "one_step", None)
     if one is not None:
         out["one_step"] = _member(one, one.name, position)
-    if getattr(kernel, "group", 1) != 1:
-        out["group"] = kernel.group
+    if getattr(kernel, "compact_by", 1) != 1:
+        out["group"] = kernel.compact_by
     planes = getattr(kernel, "arrays", None) or {}
     if planes:
         out["planes"] = list(planes)

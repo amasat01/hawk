@@ -105,7 +105,7 @@ member reads is an output. The values passed between members are not arrays of y
 Fusing saves the launches and the array traffic between members. Fusing everything is not always faster, so the build
 decides from a per-device row (`fusion.json`): it cuts where a body would spill registers. A cut is an ordinary launch
 with the crossing values in arrays the runtime makes; you see no difference in the answer. Members must agree on
-kind, launch grid, compaction group and jump width. A member that reads another sample's element of a chained value is
+kind, launch grid, compaction count and jump width. A member that reads another sample's element of a chained value is
 refused, with the name of the member and the value.
 
 Keep branches that do not depend on each other as a graph, not a chain. `hawk.diff.jvp` and `hawk.diff.vjp` of a

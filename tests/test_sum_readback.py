@@ -15,7 +15,7 @@ at its own sample's key.
   differences; the derivative of a sum keeps its key, count and contract;
 * **runs** — two runs are identical (the plane is zeroed each run);
 * **refused by name** — ``ordered`` and a keyed max/min read back, a stepping
-  kernel, ``group=``.
+  kernel, ``compact_by=``.
 """
 
 from __future__ import annotations

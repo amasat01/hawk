@@ -448,7 +448,7 @@ class Kind:
 
     def __call__(self, fn=None, **launch):
         """The decorator form: ``@kind`` == ``kernel(fn, kind=self)``, and
-        ``@kind(group=…, steps=…, time=…, time_step=…, jump=…)`` takes the
+        ``@kind(compact_by=…, steps=…, time=…, time_step=…, jump=…)`` takes the
         keywords :func:`hawk.kernel` takes."""
         from ..trace.kernel import kernel
 
@@ -635,7 +635,7 @@ class KernelKind:
     def __new__(cls, fn=None, **launch):
         """``@X`` / ``X(fn)`` == ``kernel(fn, kind=X.kind)`` — the SAME
         decorator :meth:`Kind.__call__` gives the instance form, launch
-        keywords included (``@X(group=32)``)."""
+        keywords included (``@X(compact_by=32)``)."""
         return cls.kind(fn, **launch)
 
 

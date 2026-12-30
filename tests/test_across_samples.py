@@ -175,7 +175,7 @@ def histogram(sample: Grid["i"], x: Scalar, bins: Mutable["bin":256]):
 MC = 500
 
 
-@kernel(group="mc")
+@kernel(compact_by="mc")
 def phobos(sample: Grid["sweep", "mc":MC], state: Vector[3], gm: Table["sweep":4],
            body: Param) -> dict:
     r = state - body
@@ -541,7 +541,7 @@ def test_a_histogram_and_a_passed_sink_keeps_its_contents(built, target):
 
 @pytest.mark.parametrize("target", TARGETS)
 def test_a_count_per_sweep_beside_a_per_sample_output(built, target):
-    """(e): ``over="mc"`` with ``group="mc"``: one count per sweep."""
+    """(e): ``over="mc"`` with ``compact_by="mc"``: one count per sweep."""
     bundle, mode = built
     rng = np.random.default_rng(7)
     sweeps = 4
@@ -552,7 +552,7 @@ def test_a_count_per_sweep_beside_a_per_sample_output(built, target):
                    sweep=sweeps)
     d = np.linalg.norm(state.astype(np.float64) - 1.0, axis=0).reshape(sweeps, MC)
     np.testing.assert_array_equal(got["close"], (d < 20.0).sum(axis=1))
-    assert phobos.group == MC
+    assert phobos.compact_by == MC
 
 
 @pytest.mark.parametrize("target", TARGETS)

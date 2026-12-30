@@ -45,7 +45,7 @@ from .decl import (
 )
 from .sample_axes import (
     SampleAxes,
-    check_group,
+    check_compact_by,
     current_context,
     sample_space,
     placed_on_axes,
@@ -95,7 +95,7 @@ class Kernel:
         "index_width",
         "returns",
         "sample_space",
-        "group",
+        "compact_by",
         "members",
         "gradients",
         "cotangents",
@@ -173,8 +173,8 @@ class Kernel:
         self.sample_space = sample_space(self.arrays)
         if self.sample_space[0][0] is None:
             self.sample_space = getattr(sinks, "sample_space", self.sample_space)
-        #: The compaction group, a lane count (``@hawk.kernel(group=...)``): 1.
-        self.group = getattr(sinks, "group", 1)
+        #: The compaction count in samples (``@hawk.kernel(compact_by=...)``): 1.
+        self.compact_by = getattr(sinks, "compact_by", 1)
         #: The kernels a chain (:func:`hawk.chain`) or the derivative of one runs in sequence; ``None`` otherwise.
         self.members = getattr(sinks, "members", None)
         #: For a reverse derivative: its gradient planes (``{plane: the input it is the gradient of}``) and its cotangent
@@ -305,7 +305,7 @@ def kernel(
     time: str | None = None,
     time_step: str | None = None,
     jump: Any = None,
-    group: int | str = 1,
+    compact_by: int | str = 1,
     name: str | None = None,
     types: tuple | None = None,
     index_width: int | None = None,
@@ -357,9 +357,9 @@ def kernel(
     ``Param[Scalar]`` holding it; ``"auto"`` picks it per batch from the
     spread of the compared values. The primal kernel is unchanged.
 
-    ``group`` is the compaction unit: a lane count (``group=32``) or the label of
-    a ``Grid`` axis (``group="sample"``: that axis and every axis after it). A
-    run that drops finished samples keeps whole groups together. The default, 1,
+    ``compact_by`` is the unit in which finished samples are compacted away: a sample count (``compact_by=32``) or the label of
+    a ``Grid`` axis (``compact_by="sample"``: that axis and every axis after it). A
+    run that drops finished samples keeps whole units together. The default, 1,
     compacts sample by sample.
 
     ``index_width`` is 32 or 64, the width of the kernel's sample index and of the addresses of its units: a kernel that runs
@@ -374,7 +374,7 @@ def kernel(
                 time=time,
                 time_step=time_step,
                 jump=jump,
-                group=group,
+                compact_by=compact_by,
                 name=name,
                 types=types,
                 index_width=index_width,
@@ -392,10 +392,10 @@ def kernel(
             "parameter the time array advances by"
         )
     built = _kernel(fn, kind, steps, index_width)
-    count = check_group(fn.__name__, group, built.arrays)
+    count = check_compact_by(fn.__name__, compact_by, built.arrays)
     for k in (built, built.step, built.one_step):
         if k is not None:
-            k.group = count
+            k.compact_by = count
     if jump is not None:
         from ..diff.jump import check_jump
 

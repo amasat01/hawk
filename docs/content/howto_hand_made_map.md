@@ -55,6 +55,6 @@ print(fresh["x"])       # [0. 2. 3. 0. 5. 6. 0. 8.]
 
 ## Kernels emitted for groups of samples
 
-A kernel declared with `group=32` reads group indices, not sample ids: one map entry is 32 samples, the count is in samples, and the map is as long as the samples. A map `[1, 0, 0, ...]` with count 32 steps samples 32 to 63 and no others. `ActiveSet(mask)` compacts a mask by group for you.
+A kernel declared with `compact_by=32` reads group indices, not sample ids: one map entry is 32 samples, the count is in samples, and the map is as long as the samples. A map `[1, 0, 0, ...]` with count 32 steps samples 32 to 63 and no others. `ActiveSet(mask)` compacts a mask by group for you.
 
 Close a bound plan with `bound.close()` when you are done with it.

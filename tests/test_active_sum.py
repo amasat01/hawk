@@ -121,7 +121,7 @@ def test_the_index_of_a_winner_is_its_sample_and_a_tie_goes_to_the_lowest_sample
 def test_a_sum_under_a_lane_group_above_one_is_refused_by_name(tmp_path, cache_dir):
     kind = KINDS["mapped"]
 
-    @kernel(kind=kind, group=4)
+    @kernel(kind=kind, compact_by=4)
     def grouped(x: Scalar, s: Mutable[Scalar]):
         s = hawk.sum(x)
 
