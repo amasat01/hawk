@@ -690,7 +690,7 @@ def _set_live(root: pathlib.Path) -> dict:
     for bits in (32, 64):
         kind = Kind(f"gate_set{bits}", samples=IndexSet(width=bits))
         where = root / f"c8_text_{bits}"
-        hawk.build(
+        built = hawk.build(
             [W.sample_set_kernel(kind)],
             where,
             precision="float32",
@@ -698,8 +698,7 @@ def _set_live(root: pathlib.Path) -> dict:
             cache_dir=where / "cache",
             kind=kind,
         )
-        (text,) = where.rglob("*.ptx")
-        out[bits] = live_words(text.read_text())
+        out[bits] = live_words(built.artifacts[0].image.read_text())
     return out
 
 
