@@ -43,14 +43,26 @@ MEANING = {
 #: Variables the compiled backend libraries read, which hawk's refusal names and a test pins; each with its evidence.
 BACKEND_MEANING = {
     "HAWK_CXX": "The C++ compiler for the host target, which must speak C++23. It is tried first.",
-    "CXX": "The C++ compiler for the host target when `HAWK_CXX` is not set. After it comes `g++` on `PATH`.",
+    "CXX": (
+        "The C++ compiler for the host target when `HAWK_CXX` is not set. A `CXX` that names no compiler is skipped; "
+        "after it comes `g++` on `PATH`. A `HAWK_CXX` that names none is refused."
+    ),
+    "HAWK_NVCC": "The CUDA compiler, `nvcc`, for the cuda target. When it is not set, `nvcc` on `PATH` is used.",
+    "HAWK_NVCC_CCBIN": "The folder of the host compiler `nvcc` is told to use, ahead of `CUDAHOSTCXX`, `CXX` and `g++` on `PATH`.",
+    "HAWK_OPT_LEVEL": "The optimisation level of a build, one of `O0`, `O1`, `O2` and `O3`. The default is `O3`.",
+    "HAWK_COMPILE_JOBS": "How many compiler processes a build runs at once. The default is 2.",
+    "HAWK_COMPILE_TIMEOUT": "The seconds a compiler process may run before the build is stopped. The default is 1800.",
 }
 BACKEND_EVIDENCE = (
-    "tests/test_first_run_messages.py",
     (
-        "set HAWK_CXX to a C++23 compiler, or CXX, or put g++ on PATH",
-        "$CXX (unset), g++ on PATH (absent)",
+        "tests/test_first_run_messages.py",
+        (
+            "set HAWK_CXX to a C++23 compiler, or CXX, or put g++ on PATH",
+            "$CXX (unset), g++ on PATH (absent)",
+        ),
     ),
+    ("tests/test_target_view.py", ("HAWK_NVCC",)),
+    ("tests/test_describe.py", ("$HAWK_OPT_LEVEL",)),
 )
 
 
@@ -132,8 +144,8 @@ def build() -> str:
             f"{sorted(reads)} but gen_environment.py explains {sorted(MEANING)}; "
             "write the sentence for each new variable and delete it for each one no longer read"
         )
-    evidence = Path(BACKEND_EVIDENCE[0])
-    require(REPO / evidence, *BACKEND_EVIDENCE[1])
+    for file, texts in BACKEND_EVIDENCE:
+        require(REPO / Path(file), *texts)
     return f"""\
 % Written by docs/generate/gen_environment.py; do not edit by hand.
 
@@ -148,7 +160,7 @@ Python, or in `os.environ` before you first use hawk.
 
 ## Read by the backend libraries
 
-hawk does not read these. The compiled libraries do, and hawk's refusal when no compiler is found lists them in this order.
+hawk does not read these. The compiled libraries do. When no host compiler is found, hawk's refusal lists the first two, then `g++` on `PATH`, in this order.
 
 {_table(BACKEND_MEANING)}
 """

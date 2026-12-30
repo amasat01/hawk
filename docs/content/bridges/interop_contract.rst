@@ -185,7 +185,7 @@ number for a ``Mutable`` is refused.
 The sample count of a ``Grid`` kernel
 -------------------------------------
 
-A hawk kernel can declare the shape of its samples, ``sample: Grid["channel", "sample":50]``
+A hawk kernel can declare the shape of its samples, ``s: Grid["channel", "sample":50]``
 (see hawk's *Across lanes*). The plan reads that declaration from the kernel's description
 (``launch.sample_space``) when it binds, so the caller gives the sample count in the kernel's own
 terms:
@@ -198,7 +198,7 @@ terms:
 
 
    @hawk.kernel
-   def per_channel(sample: Grid["channel", "sample":50], x: Scalar) -> Scalar:
+   def per_channel(s: Grid["channel", "sample":50], x: Scalar) -> Scalar:
        return hawk.sum(x * x, over="sample")
 
 

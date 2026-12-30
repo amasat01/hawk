@@ -7,15 +7,10 @@ covers the host crossing in full and then points to the device side.
 
 ## DLPack is the contract
 
-Every device crossing in the family is a DLPack exchange, stated once in
-[raptor's interoperability page](https://amasat01.github.io/raptor/content/interop_protocols.html).
-Below are hawk's own crossings.
+Every device crossing in the family is a DLPack exchange. Below are hawk's own crossings.
 
 ## The host crossing: the buffer protocol, zero-copy
 
-This page is explicitly about the runtime/binding layer itself, so its
-examples spell out `hawk.runtime`/`rt.load`/`rt.run` rather than hawk's
-top-level `hawk.load`/`hawk.run` calls (the same functions, re-exported).
 For everyday use, call the kernel, `k(...)`; [Your first kernel](tutorials/01_your_first_kernel) teaches the build.
 
 `hawk.runtime` binds an array by **address**, through the Python buffer
@@ -71,8 +66,7 @@ accepts a sample-major array only when no copy is needed:
   storage. The sample count is read from its leading axis.
 - Any other `(N, 3)` array, such as a plain C-contiguous one, would need a
   copy, so it is refused, naming the argument, both shapes and the fix:
-  pass `np.ascontiguousarray(x.T)`, allocate the array as `(3, N)`, or launch
-  through `hawk.deploy`, which copies it for you with a `hawk.errors.LayoutWarning`.
+  pass `np.ascontiguousarray(x.T)`, or allocate the array as `(3, N)`. A launch binds by address and never copies.
 - A square `(3, 3)` array at `N == 3` reads both ways, as component-major
   `(3, N)` and as sample-major `(N, 3)`, so hawk will not guess: it is refused,
   naming the argument, its shape, both readings and the two fixes below. A
@@ -114,7 +108,7 @@ A stepping kernel that hawk marks `auto` also gets a `<name>_persist` entry, whi
 
 The kernel's description carries `fp64_ops_ir`: one step's 64-bit floating-point operation count, counted in the IR. It is the cost of a step, useful for choosing a chunk length; the compiler fuses and shares operations, so the machine issues fewer. Read it from the description like any other field; it is absent for a kernel that does not step.
 
-Description schema is v3: `cells` (each cell's operation and width) replaces `sample_sums`, and a split kernel adds `stages` (a cell only a later stage reads is marked `internal`). A hawk that predates v3 refuses the artifact.
+In the description, `cells` (each cell's operation and width) replaces `sample_sums`, and a split kernel adds `stages` (a cell only a later stage reads is marked `internal`).
 
 ## torch: a kernel inside an autograd program
 
@@ -123,10 +117,22 @@ torch tensors, on the CPU or on torch's current CUDA stream, with no host
 synchronisation. Importing `hawk` does not import torch.
 
 ```python
+from hawk import Vector
 from hawk.frameworks import torch as hawk_torch
 
-fn = hawk_torch.function(drag)          # drag(v, cd, terminated) -> a
-a = fn(v, cd, terminated)               # v: (3, n); cd: a number or a one-element tensor
+
+@hawk.kernel
+def drag(v: Vector[3], cd: Scalar, a: Mutable[Vector[3]]):
+    a = -cd * v
+
+
+n = 8
+v = torch.randn(3, n, dtype=torch.float64, requires_grad=True)
+cd = torch.full((n,), 0.5, dtype=torch.float64, requires_grad=True)
+weights = torch.ones(3, n, dtype=torch.float64)
+
+fn = hawk_torch.function(drag)          # drag(v, cd) -> a
+a = fn(v, cd)                           # v: (3, n); cd: (n,)
 (a * weights).sum().backward()          # fills v.grad and cd.grad
 ```
 

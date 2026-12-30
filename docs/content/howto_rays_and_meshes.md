@@ -47,7 +47,15 @@ def nearest(o: Vector[3], d: Vector[3], tmax: Scalar, y: Mutable[Vector[5]],
 Bind `**bvh.arrays()` next to your own arrays (`bvh.arrays(np.float32)` for a single-precision kernel):
 
 ```python
-hawk.run(kernel, o=o, d=d, tmax=tmax, y=y, **bvh.arrays())
+import tempfile
+
+directory = tempfile.mkdtemp()
+hawk.build([nearest], directory, targets=("host",))
+o = np.array([[1.0, 1.0], [1.0, 1.0], [0.0, 0.0]])      # two rays, samples last
+d = np.array([[0.0, 0.0], [0.0, 0.0], [1.0, 1.0]])
+tmax = np.full(2, 100.0)
+y = np.zeros((5, 2))
+hawk.run(hawk.load(directory, "nearest"), o=o, d=d, tmax=tmax, y=y, **bvh.arrays())
 ```
 
 The result `y` is `[hit, t, u, v, leaf_position]`, with zeros when nothing is hit within `tmax`. `bvh.order[leaf_position]` is the triangle's index in your input array.

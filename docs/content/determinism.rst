@@ -21,15 +21,17 @@ deliberately does not.
 The canonical tree
 ------------------
 
-Cut the samples, in sample order, into **leaf blocks** of 256 consecutive
-samples (the last block may be shorter).
+Cut the samples, in sample order, into **leaves** of 4096 consecutive
+samples (256 slots of 16 samples each; the last leaf may be shorter).
 
-1. **Leaf.** Inside a block, slot ``t`` is combined with slot ``t + 128``, then
+1. **Slot walk.** Slot ``t`` of a leaf holds samples ``t``, ``t + 256``, ... (at
+   most 16 of them), folded in that order. A slot with no sample is absent.
+2. **In-leaf tree.** Slot ``t`` is combined with slot ``t + 128``, then
    ``t + 64``, and so on down to ``t + 1``. This is the shape a 256-thread CUDA
    block naturally uses in shared memory; the host runs the same steps in the
-   same order. A slot past the end of the data is simply absent (it is not
-   padded with zeros, which would flip a ``-0.0`` result to ``+0.0``).
-2. **Pairwise levels.** The leaf results, in block order, are combined in
+   same order. An absent slot is simply left out (it is not padded with zeros,
+   which would flip a ``-0.0`` result to ``+0.0``).
+3. **Pairwise levels.** The leaf results, in block order, are combined in
    pairs: ``(0, 1)``, ``(2, 3)``, ... If a level has an odd number of nodes,
    the last one is carried up unchanged. Repeat until one value is left.
 
@@ -37,51 +39,27 @@ That value is the answer. Because it is a function of the values in sample
 order and nothing else, it does not depend on how many OpenMP threads ran, on
 how the host scheduled the leaves, or on the CUDA grid.
 
-.. code-block:: cpp
-
-   #include <eagle/eagle.h>
-
-   // Host: identical bits for OMP_NUM_THREADS = 1, 2, 4, 8, ...
-   double total = hawk::cpu::Reduction<double, aether::SumOp<double>>::reduce(
-       hostRef, /* init= */ 0.0);
-
-   // Or call the tree directly, on any callable in(i):
-   double same = hawk::reduce::canonical::reduce<double, aether::SumOp<double>>(
-       hostRef, hostRef.samples());
-
-``cpu::Reduction`` uses the tree for floating-point sums and for any operator
-you supply yourself. Integer sums, ``MaxOp`` and ``LogicalAndOp`` are exactly
-associative, so they keep their native OpenMP clauses: any schedule gives the
-same value.
+The tree is eagle's: calling it from C++ is on
+`eagle's pages <https://amasat01.github.io/eagle/>`_. It uses the tree for
+floating-point sums and for any operator you supply yourself. Integer sums,
+maxima and logical ``and`` are exactly associative, so they keep their native
+OpenMP clauses: any schedule gives the same value.
 
 On the GPU
 ----------
 
-``hawk::reduce::canonical::enqueue`` computes the same tree on a stream: one
-256-thread block per leaf, then one small kernel per pairwise level. For a sum
-whose operands and additions are the same, the device result matches the host
-result bit for bit.
-
-.. code-block:: cpp
-
-   const idx_t nl = hawk::reduce::canonical::deviceWorkElems(n);
-   auto a = hawk::makeArray<double>(nl);
-   auto b = hawk::makeArray<double>(nl);
-   a.upload(); b.upload();
-
-   double* result = hawk::reduce::canonical::enqueue<double, aether::SumOp<double>>(
-       arr.deviceView().as_const(), n, a.deviceView().data(),
-       b.deviceView().data(), stream);
-   // after the stream has run, element 0 behind `result` holds the sum
+The same tree runs on a stream: one 256-thread block per leaf, then one small
+kernel per pairwise level. For a sum whose operands and additions are the same,
+the device result matches the host result bit for bit.
 
 Splitting the work into chunks
 ------------------------------
 
 When the data arrives in pieces you can reduce each piece and combine the
 results, and still get the same bits as one big reduction. The rule is that
-every chunk holds ``256 * 2^q`` samples (the last may be shorter) and the chunk
+every chunk holds ``4096 * 2^q`` samples (the last may be shorter) and the chunk
 results are combined with the **same pairwise function** — each chunk is then
-exactly one subtree of the big tree. ``reduceChunked`` does this and refuses a
+exactly one subtree of the big tree. eagle's chunked reduction does this and refuses a
 chunk size that breaks the rule.
 
 Two things look equivalent and are not: folding the chunk results from left to
@@ -103,7 +81,11 @@ nodes that read ``out``, including after a fork/join.
 
 .. code-block:: python
 
+   import numpy as np
+
    import hawk
+
+   energy = np.random.default_rng(0).normal(size=1000)
 
    @hawk.Graph.builder
    def build(energy) -> hawk.Graph:
@@ -200,7 +182,7 @@ One table for every sum hawk finish: ``hawk.reduce``, a hawk ``hawk.sum`` stored
      - Same bits on every run?
      - Error of the sum
    * - ``"fixed"`` (reduce), ``"ordered"`` (scatter)
-     - **Yes**: every run, every thread count, CPU and GPU. No atomics anywhere. A scatter adds each key's lanes
+     - **Yes**: every run, every thread count, CPU and GPU. No atomics anywhere. A scatter adds each key's samples
        in fixed chunks of sample order, so the same sample count and target size give the same bits; a different
        sample count or target size can differ from ``np.add.at`` in the last bits.
      - Plain floating-point addition in that fixed order. It grows with the number of terms.
@@ -209,8 +191,8 @@ One table for every sum hawk finish: ``hawk.reduce``, a hawk ``hawk.sum`` stored
        change from run to run. A scatter keeps its correction in a companion array hawk owns.
      - The tightest: a correction term is kept.
    * - ``"auto"`` (default)
-     - As ``"compensated"`` in this release for ``hawk.reduce``. For a hawk sum over samples, the fast form
-       (atomics or a segmented sum).
+     - For ``hawk.sum`` and ``hawk.scatter``: the fast form (atomics or a segmented sum). ``hawk.reduce``
+       does not take ``"auto"``: it takes ``"fixed"`` or ``"compensated"``.
      - Bound grows with the number of terms for the fast form.
    * - ``"plain"`` (scatter only)
      - No: the atomic add alone.
@@ -231,13 +213,5 @@ What is promised, and what is not
 
 * The canonical tree is **fixed-order and atomic-free**: run-to-run identical,
   and on the CPU identical for every thread count.
-* ``hawk::cuda::Reduction`` (the block-iterated GPU reducer) keeps serving C++
-  users under a weaker promise: fixed order *for a given launch geometry*. It
-  is not the canonical tree.
 * A scatter-add that accumulates from many threads with atomics is outside this
   promise: the order in which atomics land is not fixed.
-
-.. seealso::
-
-   ``module_reduce`` — the reduction module, and
-   ``api_reduce`` — the API reference.

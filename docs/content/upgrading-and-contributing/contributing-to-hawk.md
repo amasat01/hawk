@@ -47,7 +47,7 @@ GATE_REUSE=1 make gate-test PYTEST_ARGS="tests/test_foo.py"
 | `make gate-names` | Every public name has a test that mentions it. The names without one are in `ci/public_names_untested.txt`, which may only shrink. |
 | `make gate-docs` | Every notebook runs on the CPU, the Sphinx build has no warnings, and every public name has a page. |
 | `make gate-gpu` | The tests marked `gpu`, then the wide-value checks. This needs a card. |
-| `make gate-all` | Both of the above. |
+| `make gate-all` | `make gate` and `make gate-gpu`. |
 | `make gate-bridges`, `make gate-bridges-gpu` | The framework bridge tests that are not marked `gpu`, and those that are. `BRIDGE_PYTHON` names the interpreter, `BRIDGES` the frameworks (default `jax warp torch`). A framework that does not import stops the leg. |
 
 The legs read their inputs from variables. A missing one stops the gate before it starts, with a message that names it.

@@ -8,13 +8,22 @@ of where you put the arrays and which stream the work is queued on.
 ```python
 import numpy as np
 import hawk
+from hawk import Mutable, Param, Scalar
+
+
+@hawk.kernel
+def step(x: Scalar, a: Param, y: Mutable[Scalar]):
+    y = a * x
+
 
 plan = hawk.deploy(step)                      # one plan serves every device
 x0 = hawk.asarray(np.linspace(0.0, 1.0, 1_000_000), device="cuda:0")
 x1 = hawk.asarray(np.linspace(1.0, 2.0, 1_000_000), device="cuda:1")
+y0 = hawk.asarray(np.zeros(1_000_000), device="cuda:0")
+y1 = hawk.asarray(np.zeros(1_000_000), device="cuda:1")
 
-plan(x=x0, ...)                           # runs on device 0
-plan(x=x1, ...)                           # runs on device 1
+plan(x=x0, a=2.0, y=y0)                   # runs on device 0
+plan(x=x1, a=2.0, y=y1)                   # runs on device 1
 ```
 
 `hawk.device_props("cuda:1")` reports the properties of one device (name, multiprocessor count, memory, the roofline
@@ -27,9 +36,9 @@ A launch returns before the device finishes. Queue the work of each device on it
 
 ```python
 with hawk.Stream(device="cuda:0") as s0:
-    plan(x=x0, ...)
+    plan(x=x0, a=2.0, y=y0)
 with hawk.Stream(device="cuda:1") as s1:
-    plan(x=x1, ...)
+    plan(x=x1, a=2.0, y=y1)
 s0.synchronize()
 s1.synchronize()
 ```

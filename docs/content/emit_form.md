@@ -4,7 +4,19 @@
 generated code. It is a field of `hawk.build_settings.BuildSettings`, passed to `hawk.build` as `settings=`.
 
 ```python
-bundle = hawk.build(kernel, directory, settings=hawk.build_settings.BuildSettings(emit_form="auto"))   # the default
+import tempfile
+
+import hawk
+from hawk import Mutable, Scalar
+
+
+@hawk.kernel
+def scale(x: Scalar, y: Mutable[Scalar]):
+    y = 2.0 * x
+
+
+directory = tempfile.mkdtemp()
+bundle = hawk.build([scale], directory, targets=("host",), settings=hawk.build_settings.BuildSettings(emit_form="auto"))   # the default
 ```
 
 | Value | What it writes |

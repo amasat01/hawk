@@ -32,14 +32,14 @@ cache = Path(tempfile.mkdtemp()) / "cache"
 def build(name):
     with tempfile.TemporaryDirectory() as out:
         bundle = hawk.build([affine], Path(out) / name, targets=("host",), cache_dir=cache)
-        return bundle.artifacts[0].entries["host"].hit, artifact.cache_stats(cache)["cpu"]["tool_runs"]
+        return bundle.artifacts[0].hit, artifact.cache_stats(cache)["cpu"]["tool_runs"]
 
 
 print(build("first"))    # (False, 3): a miss, the compiler ran
 print(build("second"))   # (True, 3): a hit, the compiler ran no more
 ```
 
-`entries["host"].hit` says whether the cache answered. `hawk.artifact.cache_stats(cache_dir)` returns, per backend, the counters `hits`, `misses`, `tool_runs` and `damaged`. `tool_runs` is the count of compiler and tool runs: it does not rise on a hit. The first build of a kernel logs one line at INFO level on the `hawk` logger; a build the cache answers logs nothing.
+`hit` on the built artifact says whether the cache answered. `hawk.artifact.cache_stats(cache_dir)` returns, per backend, the counters `hits`, `misses`, `tool_runs` and `damaged`. `tool_runs` is the count of compiler and tool runs: it does not rise on a hit. The first build of a kernel logs one line at INFO level on the `hawk` logger; a build the cache answers logs nothing.
 
 `hawk.deploy` builds through the same cache, so a repeat deploy of an unchanged kernel compiles nothing.
 
@@ -52,4 +52,4 @@ shutil.rmtree(cache)
 print(build("third"))    # (False, 6): the compiler runs again
 ```
 
-`hawk.artifact.reset(cache_dir)` zeroes each backend's counters and removes the C headers the embedded C backend keeps. It does not remove the host backend's built units: after `reset`, a repeat build is still a hit. To start from nothing, delete the folder.
+`hawk.artifact.reset(cache_dir)` zeroes each backend's counters and empties the cache: the built units and the C headers the embedded C backend keeps. The next build is a miss. Deleting the folder does the same.

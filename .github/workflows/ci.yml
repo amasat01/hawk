@@ -79,6 +79,20 @@ jobs:
         with:
           name: ci-docs-fresh
           digest: ${{ steps.memo.outputs.digest }}
+  # docs-check: the four reference pages written by a generator are not stale. The generators read the source and need
+  # no dependency. The reference index needs the built binding: tests/test_reference_index.py checks it in the shards.
+  docs-check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: every page generator, with --check
+        run: |
+          for generator in api_reference command_line environment errors; do
+            python docs/generate/gen_$generator.py --check
+          done
   # plan: the shard indices as a list, from SHARDS, for the matrices of the jobs below
   plan:
     runs-on: ubuntu-24.04

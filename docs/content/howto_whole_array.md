@@ -8,7 +8,16 @@ of the graph, in order with the kernel launches, and a replay runs them again ov
 import numpy as np
 import hawk
 
-x = np.random.default_rng(0).normal(size=(3, 50))      # three columns of fifty samples (samples last)
+rng = np.random.default_rng(0)
+x = rng.normal(size=(3, 50))                           # three columns of fifty samples (samples last)
+a, b = rng.normal(size=(3, 4)), rng.normal(size=(5, 4))
+keep = x[0] > 0.0
+K = 4
+keys = rng.integers(0, K, size=50).astype(np.int32)
+pos, vel, mass = (rng.normal(size=50) for _ in range(3))
+src, dst = x[0].copy(), np.zeros(50)
+y = x[0].copy()
+order = rng.permutation(50).astype(np.int32)
 hawk.reduce(x, "sum")                                  # shape (3,): the sum of each column; "min", "max", "all", "any" too
 hawk.matmul(a, b, transpose_b=True, accumulate=False)  # op(a) @ op(b)
 hawk.scan(x[0], "sum")                                 # running sum of one axis; "min", "max"; exclusive=True shifts it
@@ -44,7 +53,7 @@ reverses, and no cotangent flows through `kept` or `count`.
 
 `order, starts = hawk.sort(keys, bound=K, out=None)` sorts the samples of an integer array `keys` of one axis, every key in `[0, K)`:
 `order[j]` is the sample that lands at sorted place `j` and `starts[k]` is the first sorted place of key `k`, with `starts[K]` the
-sample count, so the samples of key `k` are `order[starts[k]:starts[k + 1]]`. Lamples of equal key keep their sample order, and the result
+sample count, so the samples of key `k` are `order[starts[k]:starts[k + 1]]`. Samples of equal key keep their sample order, and the result
 is the same on every run and at any thread count. `order` is an int32 array the shape of `keys` and `starts` an int32 array of
 `K + 1` entries; `out=(order, starts)` passes your own. A key outside `[0, K)` fails the call, or in a graph builder the replay,
 naming how many there are; a real `keys` array, a `K` below 1 and a `keys` of several axes are refused by name. A recording that holds a

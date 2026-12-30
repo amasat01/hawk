@@ -13,10 +13,41 @@ A kernel that updates its arrays in place is one step of a rollout. `hawk.diff.s
 `hawk.diff.jvp` and `hawk.diff.vjp` also take a graph builder (a function decorated with `@hawk.Graph.builder`); a kernel behaves as before, and anything else that is callable is refused by name.
 
 ```python
+import numpy as np
+
+import hawk
+from hawk import Mutable, Param, Scalar
+
+
+@hawk.kernel
+def square(x: Scalar, y: Mutable[Scalar]):
+    y = x * x
+
+
+@hawk.kernel
+def twice(y: Scalar, t: Mutable[Scalar]):
+    t = 2.0 * y
+
+
+@hawk.Graph.builder
+def program(x, y, s, t):
+    g = hawk.Graph(record=True)
+    g.add(hawk.deploy(square).bind(x=x, y=y), name="square")
+    g.add(hawk.deploy(twice).bind(y=y, t=t), name="twice")
+    return g
+
+
+n = 8
+x = np.linspace(0.5, 2.0, n)
+y, s, t = np.zeros(n), np.zeros(n), np.zeros(n)
+dx, seed = np.ones(n), np.ones(n)
+```
+
+```python
 tangent_step = hawk.diff.jvp(program)                        # a builder; call it as program, plus tangents={"x": dx}
 graph = tangent_step(x, y, s, t, tangents={"x": dx})         # built; graph() replays the program with its tangents
 graph.tangent_of(t)                                          # the tangent of any array of the program
-gradients = hawk.diff.vjp(program)(x, y, s, t, cotangents={"t": seed}, wrt="x")   # replays once, then reverses it
+gradients = hawk.diff.vjp(program, wrt="x")(x, y, s, t, cotangents={"t": seed})   # replays once, then reverses it
 ```
 
 The forward derivative re-records the program: a kernel launch becomes the launch that computes its outputs and tangents together (arrays `dot_<array>`), and a whole-array node gains its tangent node. A scan or reduce sum, a reorder (the same order), a copy and a transform apply to the tangent arrays; a product is `dA B` then `A dB` added; a one-axis minimum or maximum takes the tangent at the winning sample, and a running minimum or maximum the tangent at the winner of each prefix (zero where a prefix has none). A column with no winner, one of only NaN, has a zero derivative, forward and backward. A sort, a compaction, `all` and `any` have no tangent, and conditionals, loops and forks keep their structure and their tests. A tangent array is the caller's, given by the parameter's name in `tangents=`; every other float array of the program gets zeros. A minimum over an array of two axes and a host step are refused by name.
@@ -47,15 +78,23 @@ The block writes `dot_<state>` after the event, `dot_<time>` plus the event time
 - `jump="h"` reads the width from a `Param[Scalar]`, so changing it needs no rebuild.
 - `jump="auto"` picks each comparison's width from the batch.
 - `jvp` and `vjp` run the other side of one drawn switch, chosen by the integer input `jump_seed` (default `0`), so a switched value that reaches another comparison, a `break` or a nonlinear function is differentiated correctly.
-- A switch no sample lies near contributes exactly zero, and the gradient says nothing of it; `jump_report()` of the bound plan returns one row per switch after a launch, with the compared values it held (`samples`), how many lay within `sqrt(5) * width` (`near`) and the `width` used (`samples` and `near` are `None` for a switch inside a `for`):
-
-  ```python
-  bound = hawk.deploy(derived).bind(**planes)
-  bound.launch()
-  print(bound.jump_report())  # (JumpSwitch(rule='(x < t)', samples=5000, near=0, width=0.04),)
-  ```
+- A switch no sample lies near contributes exactly zero, and the gradient says nothing of it; `jump_report()` of the bound plan returns one row per switch after a launch, with the compared values it held (`samples`), how many lay within `sqrt(5) * width` (`near`) and the `width` used (`samples` and `near` are `None` for a switch inside a `for`), as here:
 
 - Refused by name with `jump=`: `==` and `!=` on a differentiated value, a `break` that depends on one, a rounding or integer cast before the comparison, `step_vjp` and rollouts over launches, and a nested `for`.
+
+```python
+@hawk.kernel(jump=0.04)
+def clip(x: Scalar, t: Param, y: Mutable[Scalar]):
+    y = x if x < t else t
+
+
+derived = hawk.Kernel("clip_jvp", hawk.diff.jvp(clip, wrt=("x",)))
+count = 5000
+arrays = {"x": np.linspace(0.0, 2.0, count), "dot_x": np.ones(count), "t": 1.0, "dot_y": np.zeros(count)}
+bound = hawk.deploy(derived).bind(**arrays)
+bound.launch()
+print(bound.jump_report())  # (JumpSwitch(rule='(x < t)', samples=5000, near=448, width=0.04),)
+```
 
 A kernel without `jump=` derives as before. The glossary has a line for each term: [jump width](glossary), [step vjp](glossary).
 

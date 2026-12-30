@@ -134,12 +134,12 @@ def reexported(name_of_module: str, tree: ast.Module, is_package: bool) -> set[s
 
 
 def _arrives_from_public(source: str, name: str) -> bool:
-    """Whether ``name`` imported from the module ``source`` is, one way or another, a public module's own."""
-    if not any(part.startswith("_") for part in source.split(".")):
-        return True
+    """Whether ``name`` imported from the module ``source`` is, one way or another, listed by a public module (its ``__all__``)."""
     path = _file_of(source)
     if path is None:
         return False
+    if not any(part.startswith("_") for part in source.split(".")):
+        return name in module_all(parse(path))
     return name in reexported(source, parse(path), path.name == "__init__.py")
 
 

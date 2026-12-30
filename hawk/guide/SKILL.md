@@ -64,13 +64,16 @@ refused. The function's name is the kernel's name in files and the cache; a few 
 | `Scalar` | a float array of shape `(n,)`, one value per sample |
 | `Vector[W]` | a float array `(W, n)`: components first, samples last |
 | `Matrix[R, C]` | a float array `(R*C, n)`, the components in row-major order; read `m[i, j]` |
-| `Index` (or `Int32`) | an `int32` array `(n,)`; any other dtype is refused |
-| `Param` (`Param[Scalar]`) | one Python number shared by every sample |
+| `Index` | an `int32` array `(n,)`; any other dtype is refused |
+| `Param` | one Python number shared by every sample |
 | `Param[Vector[W]]` | one array `(W,)` shared by every sample |
 | `Table["i":8]` | one lookup array of 8 values shared by every sample, read `t.at(k)` (the index is clamped) |
 | `Mutable[T]` | an output of type `T`, written in place; read before written, it holds the caller's value |
 | `Grid["row", "col":4]` | nothing: the launch shape (see the grid section) |
 | `-> Scalar` or `return` | nothing: hawk allocates and returns the result |
+
+A `return` of several values (`return r, flag`) needs no `-> Scalar`: with it the kernel is refused ("the return is a
+tuple"). A returned name must be new: `return x` of a parameter is refused ("use another name (x_next)").
 
 **The body is traced once, at decoration.** Arguments inside it are symbolic values, so:
 
@@ -85,8 +88,10 @@ refused. The function's name is the kernel's name in files and the cache; a few 
 
 **Arrays are checked, never copied.** Shapes, dtypes and the sample count are checked at every call. float64 is the
 default precision; float32 arrays need a float32 build, `hawk.deploy(k, precision="float32")`. A sample-major `(n, W)`
-array is refused unless it is the transposed view of a `(W, n)` array: pass `np.ascontiguousarray(v.T)`, mark it
-`hawk.samples_first(v)`, or call with `layout="samples_first"` (which copies).
+array is refused unless it is the transposed view of a `(W, n)` array, which binds without a copy. For a contiguous
+`(n, W)` array the only way is `np.ascontiguousarray(v.T)`, a copy you make. `hawk.samples_first(v)` and
+`layout="samples_first"` copy nothing: they name which axis holds the samples of a transposed view or of a square
+array whose shape reads both ways.
 
 **The backend follows the arrays.** NumPy arrays run on the host; arrays in device memory (CuPy, a CUDA torch tensor)
 run on the GPU. A build makes every target whose backend runs on this machine; `targets=("host",)` states the list.
@@ -159,7 +164,7 @@ print(w)
  [21. 21. 21.]]
 ```
 
-A kernel may return several values: `return r, flag` gives a tuple of arrays. `hawk.deploy` takes the build's settings
+A kernel may return several values: `return r, flag`, without a `-> Scalar`, gives a tuple of arrays. `hawk.deploy` takes the build's settings
 (`targets=`, `precision=`, `cache_dir=`). Look up `hawk.deploy`, `hawk.build`, `hawk.load` and `hawk.run` in
 reference.jsonl.
 
@@ -204,6 +209,8 @@ print(dot_e)
 [2. 4. 6.]
 ```
 
+In `arg_spec`, a `plane_in` is a per-sample array the kernel reads, a `uniform` a `Param`, a `mutable` an output.
+
 The gradient of a `Param` is written per sample; its total is the sum. Branches, loops with `break`, tables and linear
 algebra differentiate. A kernel that reads a `Mutable` before writing it (a running value across calls) is refused by
 `vjp` and `jvp`: differentiate the per-call term on its own. Look up `hawk.diff.vjp`, `hawk.diff.jvp`, `hawk.diff.tape`
@@ -224,12 +231,12 @@ from hawk.math import index
 
 
 @hawk.kernel
-def plane(sample: Grid["row", "col":4], out: Mutable[Scalar]):
+def grid_values(sample: Grid["row", "col":4], out: Mutable[Scalar]):
     out = 10.0 * sample.row + sample.col
 
 
 out = np.zeros((3, 4))
-plane(out=out)
+grid_values(out=out)
 print(out)
 
 

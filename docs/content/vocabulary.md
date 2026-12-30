@@ -11,6 +11,10 @@ falling toward a central mass, written twice.
 With raw arrays, every kernel repeats every name:
 
 ```python
+import hawk
+from hawk import Mutable, Scalar, Param
+
+
 @hawk.kernel
 def kick(x: Scalar, y: Scalar, vx: Scalar, vy: Scalar, dt: Param, mu: Param,
          x_next: Mutable[Scalar], y_next: Mutable[Scalar],
@@ -26,6 +30,12 @@ With a vocabulary, the state is declared once and the kernel reads like the
 physics:
 
 ```python
+import hawk
+from hawk import Mutable, Param, Vector
+from hawk.ext import DATA_ONLY, KernelKind
+from hawk.math import norm
+
+
 class TwoBody(KernelKind, slug="two_body"):
     r: Vector[2]
     v: Vector[2]
@@ -61,7 +71,7 @@ Declaring the shape of your samples brings a few more words; the [glossary](glos
 - A **sample** is one work item, and the body of a kernel is one sample's code.
 - The **sample space** is the shape a kernel gives its samples. You declare it with a **`Grid`** parameter,
   `sample: Grid["channel", "sample":8192]`. The **fastest axis** is the last one declared: consecutive samples
-  along it are consecutive threads or SIMD lanes. A per-lane input you only read may be given **broadcast**,
+  along it are consecutive threads or SIMD lanes. A per-sample input you only read may be given **broadcast**,
   as in NumPy: a scalar, an array with axes of size 1, or one with fewer axes, lined up from the last axis.
   hawk binds your array as it is, without copying it, and compiles the kernel to read it along only the axes
   it varies along. The gradient of such an input comes back in its own shape. Arrays a kernel writes, and the
@@ -72,12 +82,16 @@ Declaring the shape of your samples brings a few more words; the [glossary](glos
   you run, and only the first axis may be bare. Give it as `node=N` or by passing an array of that length; one
   build serves every size. A label that a `Grid` axis shares takes the sample extent.
 - The **pairs of N items** (`i < j`, no sample for `i >= j`) are `sample: Grid["pair"]` and `i, j = hawk.math.pair_index()`,
-  run as `pair=N * (N - 1) // 2`. Lample `k` is the pair with `k = j * (j - 1) / 2 + i`, so `j` is the slow index and
+  run as `pair=N * (N - 1) // 2`. Sample `k` is the pair with `k = j * (j - 1) / 2 + i`, so `j` is the slow index and
   neighbouring samples read neighbouring `i`. The index is exact in 64-bit integers on every target (`float32` builds: every
   `k < 2**31`; `float64`: every `k < 2**53`). Items live in a `Table["node"]` read as `x.at(i)` and `x.at(j)`; the outputs
   are one value per pair, a keyed `+=` gives a row sum (`hawk.scatter(rs)[j] += t`) and `|=` an adjacency bit mask:
 
   ```python
+  import hawk
+  from hawk import Grid, Mutable, Table, UInt32
+
+
   @hawk.kernel
   def near(sample: Grid["pair"], x: Table["node"], mask: Mutable[UInt32]):
       i, j = hawk.math.pair_index()
@@ -98,7 +112,7 @@ Declaring the shape of your samples brings a few more words; the [glossary](glos
   its capacity) for each sample whose `when` holds, in no promised order, and gives the sample's place as an integer (`-1` when it
   asked for none). The run counts the samples that asked in a one-element array made with it: `plan.bind(...).count("out")` after
   a launch. More samples than the capacity is not an error: the values past it are dropped and the count says how many asked.
-  `jvp` stores the tangent at the place of its value. `vjp` reads the adjoint of the list at the place each lane took, which only the primal run knows: store the slot in an integer array (`place = slot` with `place: Mutable[Int32]`) and bind that array, as the primal run left it, to the reverse kernel; a kernel that stores no slot is refused by name.
+  `jvp` stores the tangent at the place of its value. `vjp` reads the adjoint of the list at the place each sample took, which only the primal run knows: store the slot in an integer array (`place = slot` with `place: Mutable[Int32]`) and bind that array, as the primal run left it, to the reverse kernel; a kernel that stores no slot is refused by name.
 - An **index set** (`Kind("screen", samples=IndexSet())`) runs a list of samples you built: launch sample `t` runs sample
   `map[t]`, with the map and its count bound as `active_map` and `active_count`. `hawk.sample_position()` is `t`
   where `hawk.math.sample_index()` is `map[t]`. See [Run only the samples you list](howto_index_set).
@@ -106,13 +120,12 @@ Declaring the shape of your samples brings a few more words; the [glossary](glos
   `[0, K]`, never unrolled. Without `max=` `jvp` works and `vjp` is refused.
 - A **group** is the lane count in which finished lanes are compacted away (`@hawk.kernel(group=32)`).
 - A **contract** says how a sum over samples is added up: `"auto"`, `"compensated"` or `"ordered"`.
-  See [Across lanes](across_lanes).
+  See [Across samples](across_lanes).
 - `Sorted[Index]` is an index array whose values never decrease. It lets hawk add each run of equal keys once.
 - A **target** is what a backend library serves, one thing `hawk.build(targets=...)` builds (`cuda`, `host`).
   [Add a target](contributing/add_a_target) shows what hawk needs to find one.
 
-`Table` (a shared read-only array) and `Param` (one value for the run) keep their names. Calling them `Const`
-and `Uniform` was considered and not taken.
+`Table` (a shared read-only array) and `Param` (one value for the run) are the names a kernel declares them by.
 
 ## Notes on an array
 
@@ -123,4 +136,4 @@ and `Uniform` was considered and not taken.
 A comparison is a bool. Combine bools with `&`, `|`, `^`, `~` or with `and`, `or`, `not` (every side is evaluated: a kernel
 body has no short circuit), and parenthesise each comparison around `&` and `|`: `x >= 0 & x <= 3` parses as
 `x >= (0 & x) <= 3`, so write `(x >= 0) & (x <= 3)`. Arithmetic on a bool (`+ - * / **`, unary `-`, `abs`, `min`, `max`) is
-refused: use `m.where(cond, x, 0.0)` for a number.
+refused: use `hawk.math.where(cond, x, 0.0)` for a number.

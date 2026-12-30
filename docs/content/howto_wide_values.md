@@ -48,8 +48,12 @@ def gather(e: Index, c: Index, edges: Wide[3], y: Mutable[Scalar]):
 ```
 
 ```python
+import tempfile
+
 import numpy as np
 
+directory = tempfile.mkdtemp()
+hawk.build([gather], directory, targets=("host",))
 edges = np.arange(12, dtype=float)               # 4 edges of 3 components
 y = np.zeros(3)
 hawk.run(hawk.load(directory, "gather"), n_samples=3, edges=edges, y=y,

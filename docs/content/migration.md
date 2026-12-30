@@ -137,7 +137,7 @@ The gradient of a by-value parameter (`Param`) is one number in one order, which
 | Old call | hawk call | Note |
 |---|---|---|
 | `hawk.build(..., embedded_profile=EmbeddedProfile(...))` | `hawk.embedded.export(kernel, directory, profile=EmbeddedProfile(...))` | or `options={"embedded-c.profile": EmbeddedProfile(...)}`; the old keyword is no longer accepted |
-| `targets=("c",)`, options `"c.<key>"` | `targets=("embedded-c",)`, options `"embedded-c.<key>"` | install the `embedded-c` extra; the old word is no longer special: no backend serves a target `c`, and the build refuses it by name |
+| `targets=("c",)`, options `"c.<key>"` | `hawk.embedded.export(kernel, directory)`, options `"embedded-c.<key>"` | install the `embedded-c` extra; the old word is no longer special: no backend serves a target `c`, and the build refuses it by name; a build is never asked for the embedded target |
 
 ## Build and deploy
 

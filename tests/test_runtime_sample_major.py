@@ -145,6 +145,25 @@ def test_a_contiguous_sample_major_output_is_refused(built):
         hawk.run(_vec3(built), x=x, a=2.0, y=y, n_samples=N)
 
 
+def test_the_refusal_of_a_contiguous_sample_major_array_recommends_a_call_that_works():
+    """The marker and ``layout=`` copy nothing, so a message that offers them sends the reader into the same refusal."""
+
+    @hawk.kernel
+    def scale(x: hawk.Vector[3], a: hawk.Param) -> hawk.Vector[3]:
+        return x * a
+
+    native = _x()
+    given = np.ascontiguousarray(native.T)
+    with pytest.raises(HawkError) as refused:
+        scale(given, 2.0)
+    text = str(refused.value)
+    for way_out in (lambda: scale(hawk.samples_first(given), 2.0), lambda: scale(given, 2.0, layout="samples_first")):
+        with pytest.raises(HawkError):
+            way_out()
+    assert "samples_first" not in text.replace("sample-major", "")
+    np.testing.assert_allclose(scale(np.ascontiguousarray(given.T), 2.0), 2.0 * native)
+
+
 def test_a_square_plane_needs_its_axis_said(built):
     """(3, 3) reads both ways at N == 3: it is refused (never guessed) and
     resolved by ``layout="samples_last"`` (see test_runtime_layout_ambiguity)."""

@@ -5,7 +5,7 @@ How hawk turns a kernel into something that runs.
 Building is done by the backend libraries you installed (one for the host, one for the GPU): they lower the kernel,
 run the compiler and keep the result in a cache. hawk asks them and hands you the files.
 
-A kernel can also be written as freestanding C source for a build of your own: ask for the `c` target, see [Embedded C target](embedded.md).
+A kernel can also be written as freestanding C source for a build of your own: use `hawk.embedded.export`, see [Embedded C target](embedded.md).
 
 ## The compile guard
 
@@ -31,7 +31,7 @@ source small and the gradient cheap.
 `hawk.targets.buildable("host")` says whether the library finds what it needs on this machine, and
 `hawk.targets.machine("host")` returns what it says about it: the compiler and its identity, the profile, the flags, and for
 the GPU the device architecture. For the host, `exact` says whether the resolved profile gives bit-exact values, and
-`asked["options"]["profile"]` is that profile. The keys are the library's own. It raises `ToolchainAbsent` with the library's reason
+`asked["options"]["profile"]` is that profile. The keys are the library's own. It raises `hawk.errors.ToolchainAbsentError` with the library's reason
 when the tools are missing. The same options you give `hawk.build` (`options=`, `opt_level=`) can be given to it.
 
 Which variables a library reads is in [Installation](installation): `HAWK_CXX`, `CXX`, `HAWK_OPT_LEVEL` and
@@ -77,11 +77,11 @@ Among its members (a key of a description that says `plane`, such as `plane_name
 ## The cache
 
 Built units are kept in one folder: `$HAWK_CACHE_DIR`, else `$XDG_CACHE_HOME/hawk`, else `~/.cache/hawk`; `cache_dir=` on a
-build names another. Each library keeps its entries under `<folder>/<two hex digits>/<key>/`. The key covers the source,
+build names another. Each library keeps its entries in the folder in its own layout. The key covers the source,
 the compile command with its flags and defines, the identity of each tool, the headers the library carries, the library
 itself, the optimisation level and the options. The same request on the same machine is the same entry, and a default you
-state is the same entry as one you leave out. The `probes/`, `headers/` and `jobs/` folders beside them belong to the
-library: read nothing from them.
+state is the same entry as one you leave out. What is inside the folder belongs to the
+libraries: read nothing from it.
 
 `hawk.artifact.cache_stats()` returns each library's counters and `hawk.artifact.reset()` empties the cache. Deleting the
 folder does the same.
@@ -90,7 +90,7 @@ A unit published to a folder holds a record file, `published.json`. It is JSON: 
 build's key (`Bundle.key`) and the digest of each published file, so you can check the files against what hawk
 published. Building the same unit again into a folder that already holds it leaves the folder alone.
 
-The first build of a kernel logs one line at INFO level on the `hawk` logger, naming the kernel, the target and the cache
+The first build of a kernel logs one line at INFO level on the `hawk` logger, naming the kernel and the cache
 folder; a build the cache answers logs nothing.
 
 ## Wide values
@@ -102,12 +102,12 @@ A wide kernel is placed by the device it is built for; see [wide values](howto_w
 `precision="emulated"` builds a kernel whose real values carry about double precision on hardware with little or no
 FP64: each value is stored as an 8-byte cell and computed as three single-precision parts. Pack your float64 arrays
 with `hawk.emulated_pack` before a run and read the results back with `hawk.emulated_unpack`. Emulated precision is a device
-feature for GPUs with weak or no FP64; on a CPU use float64. A build with a CPU target is refused.
+feature for GPUs with weak or no FP64; on a CPU use float64. A build for the host is refused: use float64 there.
 
 Values live in the FP32 exponent envelope: a stored value's magnitude is in [2^-94, 2^126). A result outside it is
 stored as ±Inf (too large) or ±0 (too small), so `isfinite` on the unpacked results tells you whether a kernel left
 the envelope. −0 is stored as +0. Each operation keeps the accuracy aether states for it, and a chain of operations
-stays within the sum of those bounds. Host and GPU results are bit-identical.
+stays within the sum of those bounds.
 
 Every sum in an emulated build runs through aether's compensated accumulator: `hawk.sum` over the samples of a warp row,
 over sample axes (both contracts), the ordered stages, a keyed `hawk.scatter` with the default or compensated contract, and
@@ -127,4 +127,4 @@ time): 512 KB. A kernel past that would fail at launch, so `hawk.build` refuses 
 way out: hold fewer live matrices per sample, build with `settings=hawk.build_settings.BuildSettings(linalg_form="team")` (see
 [small linear algebra](linear_algebra)), or use a smaller `n`. The description records the figure as
 `launch.local_bytes`, with `local_source` (how it was measured) and `local_limit`. A launch of `n` threads needs about
-`n * local_bytes` of device memory beside your arrays, and the bind is refused when the device cannot fit it; it that cannot fit it.
+`n * local_bytes` of device memory beside your arrays, and the bind is refused when the device cannot fit it.

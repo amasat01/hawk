@@ -20,7 +20,7 @@ sample
 
 lane
   One sample as execution sees it: the word is used where the run is sized (`hawk.group(lanes=N)`), or where the shape a kernel
-  declares for the sample axis is meant. See {term}`sample` and [Across lanes](across_lanes).
+  declares for the sample axis is meant. See {term}`sample` and [Across samples](across_lanes).
 
 sample space
   The shape a kernel gives its flat sample axis, as an ordered list of axes.
@@ -36,13 +36,13 @@ fastest axis
   consecutive threads or SIMD lanes.
 
 group
-  A lane count, the unit in which finished lanes are compacted away
+  A sample count, the unit in which finished samples are compacted away
   (`@hawk.kernel(group=32)`, default 1).
 
 cell
   One value for the whole run, made by storing a reduction over samples
   (`total = hawk.sum(x)`) to a `Mutable` output. A vector or
-  matrix cell comes back as one array per entry (`total_0`, `total_1`, ...).
+  matrix cell comes back as one array, one element per entry.
   A kind may state an output per sample (`Output.named("total", broadcast=("total",))`); the sum is then repeated in
   every sample of that array instead of stored as a cell.
   `low, at = hawk.min(x, with_index=True)` (also `hawk.max`) stores the minimum and the sample that won it: the lowest sample
@@ -62,7 +62,7 @@ target
 stage
   One launch of a kernel that reads a value reduced over samples. The read is
   a launch boundary: the kernel is built as stages, run in sequence, with the
-  cell passed between them. See [Across lanes](across_lanes).
+  cell passed between them. See [Across samples](across_lanes).
 
 jump width
   The `jump=` of a kernel: how far from a switch a sample still pulls on a
@@ -122,10 +122,6 @@ derived
 compile cache
   The store of compiled kernels, one folder shared by the backend libraries. Building the same kernel again copies it
   from the cache instead of recompiling; see [Compiling](compiling).
-
-device image
-  The compiled GPU code (`DeviceImage`, PTX or SASS) hawk produces for a
-  kernel; hawk launches it.
 
 integer array
   A per-sample array of 32-bit integers, declared `Int32` (`np.int32`) or

@@ -251,9 +251,8 @@ def sample_major_refusal(name: str, shape: tuple, width: int) -> str:
         f"kernel's array is component-major ({width}, L). hawk.runtime binds "
         f"by address and never copies, so it accepts a sample-major array only "
         f"as a zero-copy transposed view (the .T of a contiguous ({width}, L) "
-        f"array). Pass np.ascontiguousarray({name}.T), mark a free view with "
-        f"hawk.samples_first({name}), allocate it as "
-        f"({width}, L), or pass layout=\"samples_first\", which copies it"
+        f"array). This array is contiguous as given, so only a copy can bind: "
+        f"pass np.ascontiguousarray({name}.T), or allocate it as ({width}, L)"
     )
 
 

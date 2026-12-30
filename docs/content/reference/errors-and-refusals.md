@@ -22,7 +22,10 @@ narrower; each one is also a `HawkError`, except `LayoutWarning`, which is a war
 
 A refusal has a `code`, a short word a caller may act on. It is `None` when hawk raised the refusal itself. A refusal a
 backend library sends keeps the library's word, and the word `tool_absent` becomes a `ToolchainAbsentError`, whose
-`toolchain` says which backend lacks its tools.
+`toolchain` says which backend lacks its tools; that error's `code` is `None`.
+
+`ShapeError` comes from the framework bridges. A direct call of a kernel whose arrays fit no reading, a three-dimensional
+array for a per-sample value for instance, is a plain `HawkError`.
 
 ```python
 try:
@@ -47,8 +50,9 @@ A message starts with what refused. Four openings are worth knowing:
 
 ## Build settings
 
-A `hawk.build_settings.BuildSettings` is checked as soon as it is made, and a value outside what it allows is a
-`SettingError`, which is also a `ValueError`. These settings take one of a few words:
+A `hawk.build_settings.BuildSettings` has its words checked as soon as it is made, and a value outside what they allow is a
+`SettingError`, which is also a `ValueError`. The other settings are checked when a build takes them. These settings take one
+of a few words:
 
 | Setting | Allowed values |
 | --- | --- |
@@ -56,7 +60,7 @@ A `hawk.build_settings.BuildSettings` is checked as soon as it is made, and a va
 | `linalg_form` | `auto`, `thread`, `team` |
 | `wide_form` | `auto`, `thread`, `team` |
 
-`launch_bounds` is two positive whole numbers, `(threads, blocks_per_sm)`. `fast_entries` and `auto_segmented_set` are `True`
-or `False`. The `contraction` setting does not exist; asking for it is refused with this sentence:
+`launch_bounds` is two positive whole numbers, `(threads, blocks_per_sm)`; `hawk.build` refuses any other value. `fold_rows` is
+a whole number of rows. `fast_entries` and `auto_segmented_set` are `True` or `False`. The `contraction` setting does not exist; asking for it is refused with this sentence:
 
 > contraction is not a build setting: the backend's facts choose, per scalar type and architecture, whether a dense contraction runs as the kernel's own loop or as a matrix product

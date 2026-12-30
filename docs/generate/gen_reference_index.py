@@ -196,11 +196,11 @@ def _imported_record(name: str) -> dict[str, Any]:
 
 
 def _definition_at(path: Path, name: str, line: int) -> ast.FunctionDef | ast.ClassDef:
-    """The definition of ``name`` whose source starts at ``line`` of the file ``path``."""
+    """The definition that starts at ``line`` of the file ``path``; ``name`` is the object's, which a function made by a
+    factory (``sqrt = _unary("sqrt")``) takes from the call and not from its ``def``."""
     for node in ast.walk(parse(path)):
         if (
             isinstance(node, ast.FunctionDef | ast.ClassDef)
-            and node.name == name
             and _first_line(node) == line
         ):
             return node

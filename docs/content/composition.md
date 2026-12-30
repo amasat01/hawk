@@ -25,6 +25,11 @@ A helper defined in the kernel's own module and traced as a kernel has no parame
 A helper used many times can be written once in the generated text instead of at every use: decorate it with `@hawk.function`. Parameters may carry payload types (and the result may); a parameter without a type takes the type of its argument at each call, and the function is written once per distinct signature of its calls (a name of its own, `drag__f64_3` for a `Vector[3]`). `@hawk.function(name="...", jvp=..., vjp=...)` names it when that is not the name of the `def`, and supplies your own derivative rules. The function has one definition in the unit's source and one call per use; a plain helper stays inlined. A scalar is passed by value, a vector or a matrix by constant reference.
 
 ```python
+import hawk
+from hawk import Mutable, Param, Scalar
+from hawk import math as m
+
+
 @hawk.function
 def drag(v: hawk.Vector[3], rho: hawk.Scalar) -> hawk.Vector[3]:
     return v * (rho * m.sqrt(m.dot(v, v)))
@@ -76,6 +81,21 @@ A sum that skips some terms (a masked sum) writes each term as `m.dispatch(live,
 Several kernels that run one after another on the same samples can be one kernel:
 
 ```python
+@hawk.kernel
+def predict(x: Scalar, v: Scalar, dt: Param, guess: Mutable[Scalar]):
+    guess = x + dt * v
+
+
+@hawk.kernel
+def correct(guess: Scalar, v: Scalar, dt: Param, better: Mutable[Scalar]):
+    better = guess + 0.5 * dt * v
+
+
+@hawk.kernel
+def finish(better: Scalar, y: Mutable[Scalar]):
+    y = 2.0 * better
+
+
 step = hawk.chain(predict, correct, finish, name="step")
 ```
 
@@ -85,7 +105,7 @@ member reads is an output. The values passed between members are not arrays of y
 Fusing saves the launches and the array traffic between members. Fusing everything is not always faster, so the build
 decides from a per-device row (`fusion.json`): it cuts where a body would spill registers. A cut is an ordinary launch
 with the crossing values in arrays the runtime makes; you see no difference in the answer. Members must agree on
-kind, launch grid, compaction group and jump width. A member that reads another lane's element of a chained value is
+kind, launch grid, compaction group and jump width. A member that reads another sample's element of a chained value is
 refused, with the name of the member and the value.
 
 Keep branches that do not depend on each other as a graph, not a chain. `hawk.diff.jvp` and `hawk.diff.vjp` of a

@@ -146,6 +146,10 @@ gate-docs: gate-venv
 	CUDA_VISIBLE_DEVICES= PATH=$(VENV)/bin:$$PATH $(MAKE) -C docs nbcheck
 	PATH=$(VENV)/bin:$$PATH $(MAKE) -C docs strict
 	$(VPY) docs/generate/gen_reference_index.py --check
+	$(VPY) docs/generate/gen_api_reference.py --check
+	$(VPY) docs/generate/gen_command_line.py --check
+	$(VPY) docs/generate/gen_environment.py --check
+	$(VPY) docs/generate/gen_errors.py --check
 	@if [ -f "$(EAGLE_SRC)/docs/content/userguide/first_kernel.ipynb" ]; then $(VPY) -m raptor_docs.nb same docs/content/tutorials/01_your_first_kernel.ipynb "$(EAGLE_SRC)/docs/content/userguide/first_kernel.ipynb"; else echo "nb same: skipped: no sibling tree (set EAGLE_SRC)"; fi
 	$(VPY) -m raptor_docs.inventory docs/_build/html/objects.inv hawk
 

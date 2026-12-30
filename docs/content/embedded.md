@@ -26,15 +26,7 @@ art = hawk.embedded.export(drag, "out/")
 art.c_path, art.h_path, art.report_path   # drag.c, drag.h, drag.embedded.json
 ```
 
-or through the build call, alone or beside the native target:
-
-```python
-hawk.build([drag], "out/", targets=("embedded-c",))
-hawk.build([drag], "out/", targets=("host", "embedded-c"))
-```
-
-`export` writes three files. `targets=("embedded-c",)` writes the same three plus the build stamp, and neither a manifest nor a library;
-a build beside `host` lists `host` only in its manifest. `hawk.embedded.render(drag)` gives the same texts without keeping the
+`export` writes three files: the source, the header and the report; neither a manifest nor a library. `hawk.embedded.render(drag)` gives the same texts without keeping the
 files. The backend checks the source with the machine's C compiler (`-std=c99`, strict warnings as errors) and audits its text
 before anything is published; a re-export writes the same bytes.
 
@@ -97,8 +89,7 @@ libm operations per sample), `max_stack_bytes` (the bytes of the body's locals, 
 trips per sample, nested loops multiplied), `fp_domain="refuse"` (refuse a division or libm call whose operand is not proven in
 its domain; a sum of squares is not yet proven in its domain, so it is refused too), `index_policy`, `require_cppcheck` and `c_std`. A cap the unit exceeds is refused by name (`budget.ops`,
 `budget.stack`, `budget.trips`, `fp.domain`). The unit has no heap and no recursion, and the check compile runs under both C99 and C11.
-`require_cppcheck=True` is refused by name where cppcheck is not on the machine, with the way out. The cache's `stats` count the
-kept headers (`c_headers`) and `reset` removes them.
+`require_cppcheck=True` is refused by name where cppcheck is not on the machine, with the way out. `hawk.artifact.reset` removes the kept headers.
 
 ## The report
 

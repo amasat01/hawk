@@ -4,7 +4,27 @@ A graph you built replays as one unit. `hawk.GraphComposer` takes a set of such 
 that says which of them run in this replay, and a history of which did.
 
 ```python
+import numpy as np
+
 import hawk
+from hawk import Mutable, Scalar
+
+
+@hawk.kernel
+def twice(x: Scalar, y: Mutable[Scalar]):
+    y = x * 2.0
+
+
+@hawk.kernel
+def shift(x: Scalar, y: Mutable[Scalar]):
+    y = x + 3.0
+
+
+x = np.linspace(0.5, 2.5, 17)
+out_a, out_b = np.zeros(17), np.zeros(17)
+bound = hawk.deploy(twice).bind(x=x, y=out_a)
+graph_a = hawk.Graph().add(bound, name="a").build()
+graph_b = hawk.Graph().add(hawk.deploy(shift).bind(x=x, y=out_b), name="b").build()
 
 composer = hawk.GraphComposer([1, 1])          # one entry per member; None means all active
 composer.register(graph_a, name="a")
@@ -43,8 +63,8 @@ the cases they were for. A composer is a member only of a sequenced composer, an
 Inside one graph, a named launch can be switched off for the replays that follow, with no new recording:
 
 ```python
+graph = hawk.Graph()
 graph.add(bound, name="a")
-...
 graph.build()
 graph.is_member_toggleable("a")
 graph.set_member_enabled("a", False)

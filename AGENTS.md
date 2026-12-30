@@ -31,7 +31,7 @@ Install the four backend wheels first, then hawk (no compiler is needed to insta
 ## Commits
 
 One plain line that states what is true after the change. No trailers, no ticket ids. Every pull request to main carries one
-label: `release:patch`, `release:minor`, `release:major`, `release:rc` or `release:none` (docs only).
+label: `release:patch`, `release:minor`, `release:major`, `release:rc`, an exact `release:X.Y.Z` or `release:none` (docs only).
 
 ## Reference of public names
 

@@ -121,15 +121,31 @@ The calls from a kernel to a run, and the arrays they use.
 Modules `hawk` opens for you on first use. Each has its own section below.
 
 ```{eval-rst}
+.. py:module:: hawk.artifact
+.. py:module:: hawk.backends
+.. py:module:: hawk.build_settings
+.. py:module:: hawk.diff
 .. py:module:: hawk.embedded
+.. py:module:: hawk.frameworks
 .. py:module:: hawk.geometry
 .. py:module:: hawk.math
+.. py:module:: hawk.runner
+.. py:module:: hawk.runtime
+.. py:module:: hawk.targets
 .. py:currentmodule:: None
 ```
 
+- `hawk.artifact`
+- `hawk.backends`
+- `hawk.build_settings`
+- `hawk.diff`
 - `hawk.embedded`
+- `hawk.frameworks`
 - `hawk.geometry`
 - `hawk.math`
+- `hawk.runner`
+- `hawk.runtime`
+- `hawk.targets`
 
 ## `hawk.artifact`
 
@@ -326,22 +342,113 @@ Modules `hawk` opens for you on first use. Each has its own section below.
 .. autosummary::
    :toctree: generated
 
+   hawk.math.abs
    hawk.math.abs2
+   hawk.math.acos
+   hawk.math.acosh
    hawk.math.angle
    hawk.math.argmax
+   hawk.math.as_pure
+   hawk.math.as_vec3
+   hawk.math.asin
+   hawk.math.asinh
+   hawk.math.atan
+   hawk.math.atan2
+   hawk.math.atanh
+   hawk.math.cbrt
+   hawk.math.ceil
+   hawk.math.cho_solve
+   hawk.math.chol_from
+   hawk.math.cholesky
+   hawk.math.clip
    hawk.math.cmul
    hawk.math.conj
+   hawk.math.copysign
+   hawk.math.cos
+   hawk.math.cosh
+   hawk.math.cross
+   hawk.math.det
+   hawk.math.diag
+   hawk.math.diagonal
+   hawk.math.dispatch
+   hawk.math.dot
+   hawk.math.eigh
+   hawk.math.erf
+   hawk.math.erfc
+   hawk.math.exp
+   hawk.math.exp2
+   hawk.math.expm1
+   hawk.math.eye
+   hawk.math.fdim
+   hawk.math.floating
+   hawk.math.floor
+   hawk.math.fma
+   hawk.math.fmax
+   hawk.math.fmin
+   hawk.math.fmod
+   hawk.math.hypot
+   hawk.math.index
    hawk.math.inf
+   hawk.math.int32
+   hawk.math.inv
+   hawk.math.isfinite
+   hawk.math.isinf
+   hawk.math.isnan
+   hawk.math.lm_step
+   hawk.math.log
+   hawk.math.log10
+   hawk.math.log1p
+   hawk.math.log2
+   hawk.math.logical_and
+   hawk.math.logical_not
+   hawk.math.logical_or
+   hawk.math.lstsq
+   hawk.math.lu_factor
+   hawk.math.lu_solve
+   hawk.math.mat
    hawk.math.max
+   hawk.math.maximum
    hawk.math.mean
    hawk.math.min
+   hawk.math.minimum
+   hawk.math.mvn_sample
+   hawk.math.n_samples
    hawk.math.nan
+   hawk.math.norm
+   hawk.math.outer
    hawk.math.pair_index
+   hawk.math.pow
+   hawk.math.quat_conj
+   hawk.math.quat_mul
+   hawk.math.quat_recip
+   hawk.math.quat_rotate
    hawk.math.random
+   hawk.math.ray_aabb
+   hawk.math.ray_sphere
+   hawk.math.ray_tri
+   hawk.math.remainder
+   hawk.math.rint
+   hawk.math.round
+   hawk.math.rsqrt
+   hawk.math.sample_index
+   hawk.math.sign
+   hawk.math.sin
+   hawk.math.sinh
+   hawk.math.solve
+   hawk.math.spacing
    hawk.math.split_index
+   hawk.math.sqrt
    hawk.math.sum
    hawk.math.take
+   hawk.math.tan
+   hawk.math.tanh
+   hawk.math.trace
+   hawk.math.transpose
+   hawk.math.tril
+   hawk.math.trunc
+   hawk.math.uint32
    hawk.math.vec
+   hawk.math.where
 ```
 
 ## `hawk.plans`
@@ -401,4 +508,31 @@ Modules `hawk` opens for you on first use. Each has its own section below.
    hawk.trace.flow.lift_dash_c
    hawk.trace.flow.register_source
    hawk.trace.flow.source_available
+```
+
+## `hawk.backends`
+
+```{eval-rst}
+.. autosummary::
+   :toctree: generated
+
+   hawk.backends.refused
+```
+
+## `hawk.build_settings`
+
+```{eval-rst}
+.. autosummary::
+   :toctree: generated
+
+   hawk.build_settings.BuildSettings
+```
+
+## `hawk.targets`
+
+```{eval-rst}
+.. autosummary::
+   :toctree: generated
+
+   hawk.targets.runs_here
 ```

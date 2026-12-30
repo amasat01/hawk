@@ -24,18 +24,17 @@ From Python the reorder is an explicit opt-in on the runner:
 .. code-block:: python
 
    runner = hawk.until_done(kernel, max_steps=10_000,
-                            active=hawk.ActiveSet(every=16, reorder=0.5), **planes)
+                            active=hawk.ActiveSet(every=16, reorder=0.5), **arrays)
 
 ``reorder=theta`` is the threshold above; ``ActiveSet(every=N)`` alone
 compacts and never reorders. After the run every array is back in the order it
 was bound, so the caller sees sample ``i`` at position ``i``.
 :attr:`hawk.runner.RunReport.reorders` counts the reorders the run made.
 
-**When it pays.** On the performance card's oscillator (a memory-bound RK4
-step, stop steps spread over two decades, Quadro P2000) it pays on the
-spread-1000 distribution from about 1e5 samples: the saving grows with the
-batch size, while a uniform batch (nothing to reorder) costs a little more, and
-a spread-100 batch (few samples left to recover) can lose. Below that it does
+**When it pays.** It pays on a memory-bound step whose samples stop at widely
+different steps, and the saving grows with the batch size. A uniform batch
+(nothing to reorder) costs a little more, and a batch whose stop steps are close
+together (few samples left to recover) can lose. On a small batch it does
 not pay: the extra conditional node per loop iteration and the map-routed stop
 rule cost more than the coalescing recovers. Use compaction alone for small
 batches, and for compute-bound steps, where the map is already close to the

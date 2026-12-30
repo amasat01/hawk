@@ -77,7 +77,7 @@ Run a Python function inside a graph, give it a gradient, and run a stepping loo
 
 howto_host_step
 howto_graph_composer
-howto_whole_plane
+howto_whole_array
 howto_run_loop
 howto_hand_made_map
 howto_busy

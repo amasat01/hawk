@@ -18,7 +18,7 @@ order written). The call binds the arrays once: the caller passes every array
 but the finished counter, which the runner owns, and, optionally, the
 ``terminated`` mask (an omitted mask starts all-false, an omitted output is
 made, zeroed). It builds a loop guarded by the count of finished samples and,
-for a kernel built with ``Guard(active_set=True)``, the compaction cadence of
+for a kernel built with :class:`hawk.ext.Guard` ``(active_set=True)``, the compaction cadence of
 the :class:`hawk.ActiveSet` given as ``active=`` (``every=`` steps,
 ``reorder=theta`` for the physical reorder). Whether it compacts is read off
 the kernel, never a flag. On a device the loop is captured once on the first

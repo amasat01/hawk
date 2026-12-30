@@ -53,6 +53,13 @@ TOP_SECTIONS = (
     ),
 )
 
+# Modules that state no ``__all__`` and the few names of each a reader is sent to by the guide and the how-to pages.
+LISTED_WITHOUT_ALL = {
+    "hawk.backends": ("refused",),
+    "hawk.build_settings": ("BuildSettings",),
+    "hawk.targets": ("runs_here",),
+}
+
 
 def _autosummary(names: list[str]) -> str:
     """One ``autosummary`` block listing ``names``, each of which gets a page."""
@@ -131,6 +138,8 @@ def sections() -> list[tuple[str, str, list[str], bool]]:
         if names:
             qualified = [f"{module}.{n}" for n in sorted(names, key=str.lower)]
             found.append((f"`{module}`", "", qualified, False))
+    for module, names in sorted(LISTED_WITHOUT_ALL.items()):
+        found.append((f"`{module}`", "", [f"{module}.{n}" for n in names], False))
     return found
 
 

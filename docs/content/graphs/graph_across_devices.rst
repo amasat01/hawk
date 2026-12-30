@@ -34,7 +34,6 @@ device to device, or host to host. You never write the direction.
    import numpy as np
    import cupy as cp
    import hawk
-   import hawk
 
    # propagate on the GPU, check events on the host, propagate again
    @hawk.Graph.builder
@@ -43,7 +42,7 @@ device to device, or host to host. You never write the direction.
        state = propagate(state)                    # device arrays: a GPU node
        probe = sample(state)                       # a few values per sample, on the device
        hawk.copy(probe, into=h_probe)             # device -> host
-       check_events(h_probe, buffer=h_flags)       # the same @hawk.kernel; host arrays: a host node
+       check_events(h_probe, out=h_flags)          # the same @hawk.kernel; host arrays: a host node
        hawk.copy(h_flags, into=flags)             # host -> device
        g.result = propagate(state, flags)
        return g
@@ -96,7 +95,7 @@ such a copy reaches, and such a copy inside a conditional arm or a loop body.
    def to_host_and_back(x, y):
        g = hawk.Graph()
        hawk.copy(x, into=plain)             # device -> plain host memory: staged by the graph
-       host_kernel(plain, buffer=out)       # a kernel over host arrays reads the landed values
+       host_kernel(plain, out=out)          # a kernel over host arrays reads the landed values
        hawk.copy(out, into=y)               # plain host memory -> device
        return g
 
@@ -163,7 +162,7 @@ overwrites it waits for the copy.
                b = step(a)                          # ... while the next steps run
                c = step(b)
                w.wait(h_frame)                      # the step that overwrites `a` waits for the copy
-               a = step(c, buffer=a)
+               a = step(c, out=a)
        return g
 
 ``a``, ``b`` and ``c`` are three arrays of one shape; ``step`` is a kernel.
@@ -176,10 +175,8 @@ copy and the kernels sit on different streams, and they overlap in time when it 
 What it costs, and what it buys
 -------------------------------
 
-A host node in a captured graph adds about 24 µs per replay when the host
-function is C++ and about 100 µs when it is Python, which pays for the
-interpreter lock (a small probe on a Quadro P2000, 64 floats each way). Do not
-read that as a speed-up: on a serial chain of nodes, an eager loop with
+A host node in a captured graph runs its host function on every replay, and a Python one takes the
+interpreter lock. Do not read that as a speed-up: on a serial chain of nodes, an eager loop with
 a device sync is as fast or faster. What you get is one replayable object, a
 launch that does not block the host, and overlap with the branches next to
 it. At 8 MiB each way the copy is limited by the PCIe link and both forms

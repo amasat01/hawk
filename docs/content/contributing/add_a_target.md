@@ -14,9 +14,10 @@ A backend is a folder `aerie_<name>/` holding the library `libaerie_<name>` and 
 | `name`, `version` | the library's name and version |
 | `targets` | one row per target the library serves |
 
-A row of `targets` states `request` (the id users write: `host`, `cuda`), `target` (the library's own name for it, the
-spelling its requests and answers use), `about` (a phrase), `device` (whether it builds for a device), `entry`
-(`"host"` or `"device"`: how the runtime enters a built kernel) and `format` (the manifest's word for its object).
+A row of `targets` states `request` (the id users write: `host`, `cuda`), `about` (a phrase), `class` (the kind of
+device the target builds for), `entry` (`"host"`, `"device"` or `"source"`: how the runtime enters a built kernel) and
+`format` (the manifest's word for its object). It may state `retired`, the request words the target was once asked by,
+which a request may no longer use. The binding decides which members a row needs and refuses a folder whose row lacks one.
 
 hawk searches the folders that installed distributions declare under the entry-point group `hawk.backends` (the value is
 a data path; nothing is imported) and the folders of the environment variable `HAWK_BACKEND_PATH` (folders separated as
@@ -28,7 +29,7 @@ A folder is refused, by name and with the reason, when:
 - its manifest is missing or unreadable, or lacks `name`, `version` or `targets`;
 - its manifest has any other key (a misspelt key is refused, never ignored), including `wings`: a backend keeps its wings
   inside its library;
-- a target row lacks one of its members, or its `request` is not a target id. An id is spelled one way: lowercased, with whitespace, dashes and underscores removed (`Cu-Da` is `cuda`), and what is left must be a letter followed by letters and digits. The same spelling applies to every target name you pass to hawk.
+- a target row lacks one of its members, or its `request` is not a target id. An id is spelled one way: lowercased, each run of whitespace, dashes and underscores written as one dash, none at either end (`" CUDA "` is `cuda`, `Embedded_C` is `embedded-c`). The same spelling applies to every target name you pass to hawk.
 
 A refused folder does not stop the others: the rest load. A library that is found but cannot be opened (its file is
 missing, or it speaks another runtime) is refused by name when a call first needs it. Two libraries that serve one target (ids compared by their one spelling) stop the search with an error that names both, since a target has one library. `hawk.backends.refused()` returns `{folder: reason}` for every folder that could not

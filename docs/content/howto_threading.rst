@@ -12,8 +12,8 @@ parallel without any care.
    import threading, hawk
 
    # one runner per thread, or one runner shared by two threads: both are correct
-   def work(plan, planes):
-       runner = hawk.until_done(plan, max_steps=10_000, **planes)
+   def work(plan, arrays):
+       runner = hawk.until_done(plan, max_steps=10_000, **arrays)
        runner.run()
 
 A graph's runs stay ordered across threads: the first stage of each run waits

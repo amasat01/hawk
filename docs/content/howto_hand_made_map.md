@@ -20,15 +20,15 @@ def ramp(rate: Scalar, goal: Param, terminated: Terminated, x: Mutable[Scalar]):
 
 
 n = 8
-planes = {"rate": np.arange(1.0, n + 1), "goal": 1e9, "x": np.zeros(n), "terminated": np.zeros(n, dtype=bool)}
+arrays = {"rate": np.arange(1.0, n + 1), "goal": 1e9, "x": np.zeros(n), "terminated": np.zeros(n, dtype=bool)}
 listed = np.array([6, 2, 4], dtype=np.int32)
 count = np.array([3], dtype=np.uint32)
 
 plan = hawk.deploy(ramp)
-bound = plan.bind(**planes, active_map=listed, active_count=count)
+bound = plan.bind(**arrays, active_map=listed, active_count=count)
 for _ in range(5):
     bound.launch()
-print(planes["x"])      # [ 0.  0. 15.  0. 25.  0. 35.  0.]
+print(arrays["x"])      # [ 0.  0. 15.  0. 25.  0. 35.  0.]
 ```
 
 Only samples 6, 2 and 4 stepped, five times each; the others kept their values.
@@ -47,14 +47,14 @@ Only samples 6, 2 and 4 stepped, five times each; the others kept their values.
 ```python
 done = np.zeros(n, dtype=bool)
 done[::3] = True
-fresh = {**planes, "x": np.zeros(n)}
+fresh = {**arrays, "x": np.zeros(n)}
 bound = plan.bind(**fresh, **hawk.ActiveSet(done).arrays(plan))
 bound.launch()
 print(fresh["x"])       # [0. 2. 3. 0. 5. 6. 0. 8.]
 ```
 
-## Kernels emitted for groups of lanes
+## Kernels emitted for groups of samples
 
-A kernel declared with `group=32` reads group indices, not sample ids: one map entry is 32 lanes, the count is in lanes, and the map is as long as the samples. A map `[1, 0, 0, ...]` with count 32 steps lanes 32 to 63 and no others. `ActiveSet(mask)` compacts a mask by group for you.
+A kernel declared with `group=32` reads group indices, not sample ids: one map entry is 32 samples, the count is in samples, and the map is as long as the samples. A map `[1, 0, 0, ...]` with count 32 steps samples 32 to 63 and no others. `ActiveSet(mask)` compacts a mask by group for you.
 
 Close a bound plan with `bound.close()` when you are done with it.

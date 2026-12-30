@@ -7,7 +7,7 @@ pip install raptor-hawk matplotlib             # CPU, no extras (matplotlib: the
 pip install "raptor-hawk[cuda12]"    # GPU route; [cuda13] for CUDA 13
 ```
 
-Linux x86_64 or aarch64, or macOS arm64 (with Homebrew's LLVM clang: `brew install llvm` and `export HAWK_CXX=$(brew --prefix llvm)/bin/clang++`; Apple's clang 15 does not accept C++23 yet), CPython 3.12-3.15 (including free-threaded 3.14t and 3.15t), and on Linux a host `g++` 11 or newer (check with `g++ --version`). `raptor-hawk` pulls
+Linux x86_64 or aarch64, or macOS arm64, CPython 3.12-3.15 (including free-threaded 3.14t and 3.15t), and a host C++ compiler that accepts C++23: `g++` 11 or newer on Linux (check with `g++ --version`), Apple's clang from a current Xcode on macOS. `raptor-hawk` pulls
 in the compiled backend libraries that build and run your kernels, as two more wheels: `raptor-backend` (the module hawk talks to them
 through) and `raptor-backend-cpu` (the host backend). The `cuda12` and `cuda13` extras add `raptor-backend-cuda`, the GPU backend, and the `embedded-c` extra adds `raptor-backend-embedded-c`. hawk finds a library in
 the folder its distribution declares under the entry-point group `hawk.backends`, and in the folders of `HAWK_BACKEND_PATH`; hawk is the only Python
@@ -109,15 +109,15 @@ machine with none of them gets a refusal that names these three. The optimisatio
 to `"O3"` on `hawk.build`, or `$HAWK_OPT_LEVEL`, changes it. The compile runs under one of the host profiles. On x86-64 with a GCC host compiler the default is `native-vector-math`
 (below), which vectorises transcendental math with aether's own functions,
 faithfully rounded (error < 1 ULP), and lets the compiler fuse `a*b + c`
-into one FMA instruction; on other architectures, or with a non-GCC host compiler such as clang, the
+into one FMA instruction; on arm64 it is `native-vector-math` with any host compiler (see below); on x86-64 with a non-GCC host compiler such as clang, the
 default is `native` (asking for `native-vector-math` under such a compiler is
 an error that says so). The other two profiles are the EXACT ones: they
 keep results bit-identical to libm and to a scalar build:
 
 - **`native`**: `-O3 -march=native -ffp-contract=off`, plus
   `-mprefer-vector-width=512` on x86-64. For anything compiled on the machine
-  that runs it when results must be bit-identical to libm (and the default on
-  architectures other than x86-64). The cache key includes the CPU's
+  that runs it when results must be bit-identical to libm (and the default on x86-64
+  with a non-GCC host compiler). The cache key includes the CPU's
   identity, so a cache directory shared between machines never serves one
   CPU's binary to another.
 - **`portable`**: `-O3 -march=x86-64-v2 -ffp-contract=off`. For a host
@@ -164,13 +164,6 @@ result does not depend on whether a sample landed in a vector or a scalar
 iteration.
 `-fno-trapping-math` lets GCC if-convert the guarded loop body; it changes no
 floating-point value, only how floating-point exceptions may be raised.
-
-One caveat on GCC: on GCC 13.1-13.3 and 14.1-14.2 a masked call to a vector
-math function can be miscompiled, so the headers the library carries declare no masked
-forms there, and a loop with a conditional math call runs scalar (the rule is `AETHER_HVM_MASKED`: off on GCC 13 before 13.4 and on
-GCC 14 before 14.3, on elsewhere). hawk reports those loops as not
-`vectorised`, and results stay correct; other loops stay vectorised, and GCC 13.4,
-14.3 or newer vectorises these too.
 
 It is the default on x86-64 with GCC, so `build`/`hawk.build` and the compile cache
 use it unless a profile is named; it is part of the compile-cache key (with

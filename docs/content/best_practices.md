@@ -10,7 +10,7 @@ The short list of habits that keep hawk kernels fast and builds quiet. Each poin
 
 ```python
 import hawk
-from hawk import Index, Mutable, Scalar, Table
+from hawk import Index, Mutable, Param, Scalar, Table
 
 @hawk.kernel
 def scale(x: Scalar, k: Index, gain: Table["i": 8], y: Mutable[Scalar]):
@@ -47,6 +47,21 @@ See [wide values](howto_wide_values).
 - Do not hand-fuse many steps into one giant kernel: it compiles slowly, uses many registers and is harder to test.
 
 ```python
+@hawk.kernel
+def predict(x: Scalar, v: Scalar, dt: Param, guess: Mutable[Scalar]):
+    guess = x + dt * v
+
+
+@hawk.kernel
+def correct(guess: Scalar, v: Scalar, dt: Param, better: Mutable[Scalar]):
+    better = guess + 0.5 * dt * v
+
+
+@hawk.kernel
+def finish(better: Scalar, y: Mutable[Scalar]):
+    y = 2.0 * better
+
+
 step = hawk.chain(predict, correct, finish, name="step")
 ```
 

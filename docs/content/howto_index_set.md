@@ -3,6 +3,10 @@
 A kernel's samples are all of its sample space. When you already know which samples matter, a conjunction screen that kept 40 pairs of 100 000 items, or the cells that are occupied, declare an **index set** and pass the list. Launch sample `t` runs sample `map[t]`, for `t` below the count, and nothing else runs.
 
 ```python
+import tempfile
+
+import numpy as np
+
 import hawk
 import hawk.math as m
 from hawk import Grid, Mutable, Table
@@ -21,6 +25,11 @@ def miss(sample: Grid["pair"], pos: Table["node"], d: Mutable[hawk.Scalar], rs: 
 Bind two extra arrays next to your own: `active_map` (the sample ids) and `active_count` (a one-element `uint32`). The names are the ones `hawk.ActiveSet` already fills, so a map it built feeds the same kernel. Every id must be in `[0, extent)` and listed once; the bind refuses the first one that is not and names its position. The check runs at bind. If you rewrite a bound map in place afterwards, its contents are your contract: nothing checks them again, and a captured graph replays without checking. The extent is the size of the dense space, here `pair=N * (N - 1) // 2`.
 
 ```python
+directory = tempfile.mkdtemp()
+hawk.build([miss], directory, targets=("host",))
+n_nodes = 10
+n_pairs = n_nodes * (n_nodes - 1) // 2
+pos, d, rs = np.arange(float(n_nodes)), np.zeros(n_pairs), np.zeros(n_nodes)
 hawk.run(hawk.load(directory, "miss"), pos=pos, d=d, rs=rs, pair=n_pairs,
          active_map=np.array([3, 17, 44], dtype=np.int32),
          active_count=np.array([3], dtype=np.uint32))
@@ -30,7 +39,7 @@ hawk.run(hawk.load(directory, "miss"), pos=pos, d=d, rs=rs, pair=n_pairs,
 
 - `hawk.math.sample_index()` is the sample id, `map[t]`. `hawk.sample_position()` is `t`, so `hawk.scatter(out)[hawk.sample_position()] += v` writes a compacted output in launch order.
 - Keyed sums and scatters are allowed. They are added in the order the samples arrive, so they match a dense launch to the ULP contract, not bit for bit. `vjp` and `jvp` carry the map.
-- A kernel with `sample_sum`, a segmented dispatch and the `c` target refuse an index set by name.
+- A kernel with `sample_sum`, a segmented dispatch and the `embedded-c` target refuse an index set by name.
 
 ## A batch that changes size: `IndexSet(prefix=True)`
 
@@ -43,7 +52,7 @@ bound:
 BATCH = Kind("batch", samples=IndexSet(prefix=True))
 ```
 
-- Sums, keyed sums and `vjp` cover the live samples only. Lamples past the count are not touched: their outputs keep the
+- Sums, keyed sums and `vjp` cover the live samples only. Samples past the count are not touched: their outputs keep the
   values they held.
 - Bind at the largest size. A count above it is refused at bind. `plan.bind(..., capacity=n_max)` makes the
   count array and `set_count(m)` changes it between replays.
@@ -51,7 +60,7 @@ BATCH = Kind("batch", samples=IndexSet(prefix=True))
 
 ## When a map kernel needs more registers than you have
 
-A map-form lane index is a loaded value, so it stays live for the whole kernel, one register beyond the prefix form. When registers are tight, use the prefix form. When the kernel must fit an occupancy step instead, build with a `launch_bounds=(threads, blocks_per_sm)` setting, for example `hawk.build(..., settings=hawk.build_settings.BuildSettings(launch_bounds=(256, 2)))`. It puts `__launch_bounds__` on the kernel (the compiler fits the registers to it, the values do not change), records the block in the description so a launch uses it, and needs `threads` a multiple of 32 with `threads * blocks_per_sm` at most 2048. Check the result: a bound that is too tight spills, and the description reports the local memory.
+A map-form sample index is a loaded value, so it stays live for the whole kernel, one register beyond the prefix form. When registers are tight, use the prefix form. When the kernel must fit an occupancy step instead, build with a `launch_bounds=(threads, blocks_per_sm)` setting, for example `hawk.build(..., settings=hawk.build_settings.BuildSettings(launch_bounds=(256, 2)))`. It puts `__launch_bounds__` on the kernel (the compiler fits the registers to it, the values do not change), records the block in the description so a launch uses it, and needs `threads` a multiple of 32 with `threads * blocks_per_sm` at most 2048. Check the result: a bound that is too tight spills, and the description reports the local memory.
 
 ## Emit without compiling
 

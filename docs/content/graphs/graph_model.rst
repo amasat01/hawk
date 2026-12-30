@@ -33,7 +33,6 @@ declare what comes out with ``g.result``:
 
    import numpy as np
    import hawk
-   import hawk
    from hawk import Param, Scalar
 
 
@@ -161,29 +160,28 @@ cases and ``_``:
 With ``pick(x, cell, which)``, setting ``cell[0] = 0`` and calling
 ``g()`` again takes the next arm with no rebuild.
 
-**Keep an array: ``buffer=``.** A kernel's result is a temporary. Pass
-``buffer=True`` to a kernel call and hawk keeps the array (or
-``buffer=my_array`` to use yours). It stays readable after a run and becomes a
-name a gradient can use.
+**Keep an array: ``out=``.** A kernel's result is a temporary. Pass your own array as ``out=`` and the kernel
+writes into it. It stays readable after a run and becomes a name a gradient can use.
 
 **Gradients name what enters and leaves.** Build with ``record=True`` and
-reverse. Seeds and ``wrt`` are always explicit: the seed is ``"result"`` (or
-``"result.key"`` for a dict) an array a kernel wrote through a ``Mutable``, or a ``buffer=`` array;
-``wrt`` names builder arguments or a top-level ``buffer=`` array (one made inside a loop or branch is not a key).
+reverse. Seeds and ``wrt`` are always explicit: a key is ``"<kernel>.out"`` for the array a kernel wrote
+(``"square.out"`` for the kernel ``square``), or a builder argument for ``wrt``. A name that is not an array of the
+graph, such as ``"result"``, is refused with the list of the names it has.
 
 .. code-block:: python
 
    @hawk.Graph.builder
    def fit(x, record=False):
        g = hawk.Graph(record=record)
-       a = scale(x, 2.0, 1.0, buffer=True)   # a name the gradient can use
+       a = np.zeros(4)                       # your array, and a name the gradient can use
+       scale(x, 2.0, 1.0, out=a)
        g.result = square(a)
        return g
 
    gr = fit(np.arange(4.0), record=True)
    gr()
-   grads = hawk.reverse(gr.record, {"result": np.ones(4)}, wrt=("x", "a"))
-   print(grads["x"], grads["a"])
+   grads = hawk.reverse(gr.record, {"square.out": np.ones(4)}, wrt=("x", "scale.out"))
+   print(grads["x"], grads["scale.out"])
 
 .. code-block:: text
 
@@ -412,9 +410,9 @@ A graph in the graph
 branch handle (``b.add(subgraph=...)``) and inside a builder, in an ``if``, ``while``, ``for`` or ``match`` arm or a branch,
 where the line stands.
 
-**A graph hawk built.** ``g.add(inner)`` and ``g.add(subgraph=inner)`` of a built ``hawk.Graph`` mean the same: its launches are
-recorded again where it stands, so they stay visible, reversible, race-checked and switchable by member. It states its own
-arrays and its own reverse, so ``subgraph=inner`` takes no ``reads=``, ``writes=``, ``vjp=`` or buffer keywords. A graph that is
+**A graph hawk built.** ``g.add(subgraph=inner)`` of a built ``hawk.Graph`` records its launches
+again where it stands, so they stay visible, reversible, race-checked and switchable by member. It states its own
+arrays and its own reverse, so ``subgraph=inner`` takes no ``reads=``, ``writes=``, ``vjp=`` or ``out=``. A graph that is
 not built yet is refused.
 
 **A graph another library captured.** A Warp ``wp.Graph``, a torch ``CUDAGraph`` made with ``keep_graph=True``, or any object
@@ -484,8 +482,8 @@ A hawk kernel declared with ``samples=IndexSet()`` runs only the samples in a ma
 
 .. code-block:: python
 
-   planes = hawk.ActiveSet(positions=close_pairs).arrays(plan)   # the sample ids
-   plan(pos=pos, d=d, **planes)
+   arrays = hawk.ActiveSet(positions=close_pairs).arrays(plan)   # the sample ids
+   plan(pos=pos, d=d, **arrays)
 
 ``plan(...)`` and ``bind`` check the map when they bind it (every id inside ``[0, extent)``, none twice) and name the
 first bad position. A captured graph replays *without* that check. If you rewrite a bound map or its count in
@@ -743,8 +741,7 @@ For your own docs and tools there are two text formats:
    print(g.to_mermaid())     # flowchart TD ... paste into a Markdown page
    print(g.to_dot())         # Graphviz DOT
 
-All four pictures come from one layout engine (C++, shared with the C++ graphs
-described in :doc:`/content/graphs/graph_view`), so they always agree.
+All four pictures come from one layout engine, so they always agree.
 
 Handing a graph to another runtime
 ----------------------------------
@@ -804,5 +801,4 @@ Where next
 
 - :doc:`/content/graphs/graph_forms`: every form of the builder, executed; :doc:`/content/under_the_hood`: how it works.
 - :doc:`/content/graphs/tutorial_graph_model`: build, inspect and break a graph, hands on.
-- :doc:`/content/graphs/graph_view`: print and lay out a C++ graph with the same engine.
-- :doc:`/content/graphs/cuda_graphs`: the C++ capture/replay machinery a GPU build lowers to.
+- `eagle's documentation <https://amasat01.github.io/eagle/>`_: the C++ side of graphs, their view and the capture/replay machinery a GPU build lowers to.

@@ -50,12 +50,10 @@ def scale(x: Scalar, a: Param, b: Param, y: Mutable[Scalar]):
     y = a * x + b
 ```
 
-That is the whole authoring surface: a declared vocabulary of arrays — a
-array is the role one argument plays for every sample, such as a per-sample
-input, a shared constant, or an output — and each parameter's type says
-which array it fills (`Scalar` a per-sample input, `Param` a uniform
-constant, `Mutable[...]` an output array; defined in full in the first
-tutorial, next), plus an ordinary arithmetic body.
+That is the whole authoring surface: each parameter's type says the role
+its argument plays for every sample (`Scalar` a per-sample input, `Param` a
+uniform constant, `Mutable[...]` an output array; defined in full in the
+first tutorial, next), plus an ordinary arithmetic body.
 `hawk.build` compiles it for host and device in one call —
 `pip install raptor-hawk` (the CPU route; for a GPU add the `[cuda12]` or `[cuda13]` extra, see the
 [full install guide](content/installation)) is all it takes to try it.
@@ -106,14 +104,16 @@ defines and [aether](https://amasat01.github.io/aether/) provides the
 vector-algebra vocabulary for.
 
 ```text
-aether (numerics core)  --->  eagle (execution)  <---  raptor (contracts)  --->  hawk (kernel authoring)
+hawk (kernel authoring)  --->  backend libraries (compile and run)  --->  eagle (execution) and aether (numerics core)
 ```
 
-aether lays out arrays and provides the device-safe vector-algebra
-vocabulary; eagle launches and captures what runs on top of it; raptor is
-the dependency-free foundation that defines the manifest and protocol
-contracts eagle and hawk both build to without depending on each other;
-hawk authors and compiles the kernels eagle deploys.
+hawk authors the kernels. A backend is a compiled library, one per kind of
+machine, that compiles the kernels and runs them; hawk talks to it through
+the contracts raptor defines. aether lays out arrays and provides the
+device-safe vector-algebra vocabulary; eagle launches and captures what
+runs on top of it. raptor is the dependency-free foundation that defines
+the manifest and protocol contracts hawk and eagle both build to without
+depending on each other.
 
 ```{toctree}
 :caption: Start here
@@ -122,6 +122,10 @@ hawk authors and compiles the kernels eagle deploys.
 
 content/installation
 content/quickstart
+content/coming_from_jax
+content/coming_from_pytorch
+content/coming_from_numpy
+content/coming_from_warp
 content/migration
 ```
 
@@ -134,7 +138,7 @@ content/tutorials
 ```
 
 ```{toctree}
-:caption: How-to guides
+:caption: Examples
 :maxdepth: 1
 :hidden:
 
@@ -165,8 +169,11 @@ content/howto_fft
 content/howto_threading
 content/howto_several_devices
 content/howto_build_cache
+content/howto_describe_a_build
+content/howto_precision_settings_options
 content/howto_host_compiler
 content/howto_read_a_kernel_ir
+content/howto_cpp_kernels
 content/determinism
 ```
 
@@ -201,7 +208,6 @@ content/concepts/derivatives
 content/linear_algebra
 content/emit_form
 content/embedded
-content/migration
 content/glossary
 ```
 

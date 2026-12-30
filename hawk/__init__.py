@@ -151,7 +151,19 @@ _TOP_LEVEL_DOORS = {
 
 #: Submodules ``import hawk`` resolves lazily: the door returns the module
 #: itself, imported on first access.
-_SUBMODULE_DOORS = ("embedded", "geometry", "math")
+_SUBMODULE_DOORS = (
+    "artifact",
+    "backends",
+    "build_settings",
+    "diff",
+    "embedded",
+    "frameworks",
+    "geometry",
+    "math",
+    "runner",
+    "runtime",
+    "targets",
+)
 
 __all__ = ["__version__", *_AUTHORING, *_TOP_LEVEL_DOORS, *_SUBMODULE_DOORS]
 

@@ -19,6 +19,9 @@ public paths unless approved is ``tests/test_second_ways.py``.
 
 from __future__ import annotations
 
+import subprocess
+import sys
+
 import hawk
 import hawk.artifact
 import hawk.compose
@@ -108,6 +111,14 @@ _EXPECTED_MANIFEST = {
         "derivative_record",
         "device_props",
         "embedded",
+        "artifact",
+        "backends",
+        "build_settings",
+        "diff",
+        "frameworks",
+        "runner",
+        "runtime",
+        "targets",
         "fft",
         "function",
         "geometry",
@@ -353,3 +364,39 @@ def test_the_public_manifest_is_exactly_this():
             f"  missing (pinned, not exported): {sorted(set(want) - set(got))}\n"
             f"  extra (exported, not pinned):    {sorted(set(got) - set(want))}"
         )
+
+
+_SUBMODULES = (
+    "artifact",
+    "backends",
+    "build_settings",
+    "diff",
+    "embedded",
+    "frameworks",
+    "geometry",
+    "math",
+    "runner",
+    "runtime",
+    "targets",
+)
+
+
+def test_every_public_submodule_is_reachable_after_a_plain_import():
+    """``import hawk`` then ``hawk.<submodule>`` resolves in a fresh interpreter, before any kernel is called."""
+    probe = "import hawk\n" + "".join(
+        f"assert hawk.{name}.__name__ == 'hawk.{name}'\n" for name in _SUBMODULES
+    )
+    run = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+
+
+def test_a_plain_import_loads_no_public_submodule():
+    """A submodule is imported on first use: ``import hawk`` alone leaves each of them unloaded."""
+    probe = (
+        "import sys, hawk\n"
+        f"loaded = [name for name in {_SUBMODULES!r} if 'hawk.' + name in sys.modules]\n"
+        "print(','.join(loaded))\n"
+    )
+    run = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+    assert run.stdout.strip() == "", f"import hawk loaded: {run.stdout.strip()}"

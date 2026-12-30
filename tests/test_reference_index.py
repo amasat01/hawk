@@ -141,6 +141,37 @@ def test_the_index_holds_exactly_the_names_the_api_page_lists_sorted_by_name():
     assert len(names) == len(set(names))
 
 
+def test_every_public_name_of_every_public_module_has_a_record():
+    """A name in a public module's ``__all__`` has a record under that module or at the top level, where ``hawk`` takes it from it."""
+    _source = importlib.import_module("_source")
+
+    recorded = {record["name"] for record in _committed()}
+    missing = [
+        f"{module}.{name}"
+        for module, path in _source.public_modules()
+        for name in _source.module_all(_source.parse(path))
+        if not name.startswith("_")
+        and f"{module}.{name}" not in recorded
+        and f"hawk.{name}" not in recorded
+    ]
+    assert missing == []
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "hawk.targets.runs_here",
+        "hawk.backends.refused",
+        "hawk.build_settings.BuildSettings",
+        "hawk.math.where",
+        "hawk.math.solve",
+        "hawk.math.index",
+    ],
+)
+def test_a_name_the_guide_sends_a_reader_to_has_a_record(name):
+    assert name in {record["name"] for record in _committed()}
+
+
 def test_the_index_stays_under_its_size_budget():
     size = INDEX.stat().st_size
     assert size <= gen_reference_index.BUDGET_BYTES, (
