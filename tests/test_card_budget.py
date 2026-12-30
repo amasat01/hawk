@@ -39,7 +39,7 @@ import subprocess
 
 import hawk
 import pytest
-from conftest import cuda_target
+from conftest import cuda_target, device_image
 from test_host_interchange import (
     _error_ratio,
     _stages,
@@ -199,7 +199,7 @@ def _opcodes(bundle) -> dict:
             f"({' or '.join(_MACHINE_FORMS)})"
         )
     sass = subprocess.run(
-        [_cuobjdump(), "-sass", str(art.image)],
+        [_cuobjdump(), "-sass", str(device_image(bundle, art.name))],
         capture_output=True,
         text=True,
         check=True,

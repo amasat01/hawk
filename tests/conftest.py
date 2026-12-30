@@ -203,19 +203,30 @@ def cuda_target(desc: dict) -> dict:
     return desc["targets"]["cuda"]
 
 
-def device_spill_stores(bundle, name: str, directory) -> list[int]:
+def device_image(bundle, name: str) -> pathlib.Path:
+    """The device image file of unit ``name`` of ``bundle``, as its build record states it, refused by name where it states
+    none: no target of the unit makes one, or the build was stored before builds stated their images."""
+    image = next(a for a in bundle.artifacts if a.name == name).image
+    if image is None:
+        raise AssertionError(
+            f"kernel {name!r}: its stored build states no device image file: none of its targets makes one, or the build "
+            f"was stored before builds stated their images and must be built again: empty the store with "
+            f"hawk.artifact.reset(cache_dir) and build again"
+        )
+    return image
+
+
+def device_spill_stores(bundle, name: str) -> list[int]:
     """The bytes each device entry of ``name`` spills to local memory: the sidecar's ptxas figures when the build made a
-    CUBIN, else ``ptxas`` on the PTX it left (the frame the driver would build); the test is skipped when neither is there."""
+    CUBIN, else ``ptxas`` on the PTX image its build record states (the frame the driver would build); the test is skipped when
+    there is no ``ptxas``."""
     target = cuda_target(sidecar_of(bundle, name))
     if target["format"] == "cubin":
         return [row["spill_store_B"] for row in target["figures"].values()]
     tool = shutil.which("ptxas")
     if tool is None:
         pytest.skip("PTX only and no ptxas on PATH: no spill figures to read")
-    found = next(pathlib.Path(directory).rglob("*.ptx"), None)
-    if found is None:
-        pytest.skip(f"the build left no .ptx under {directory}: no frame to read")
-    ptx = found
+    ptx = device_image(bundle, name)
     arch = re.search(r"^\.target (sm_\d+)", ptx.read_text(), re.M).group(1)
     log = subprocess.run(
         [tool, "-v", f"-arch={arch}", str(ptx), "-o", os.devnull],

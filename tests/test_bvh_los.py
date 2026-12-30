@@ -177,5 +177,5 @@ def test_the_f32_traversal_at_depth_32_has_no_spills(world, cache_dir, tmp_path)
     bvh = world[3]
     k = _kernel(bvh, depth=32)
     bundle = hawk.build([k], tmp_path, targets=("cuda",), cache_dir=cache_dir, precision="float32")
-    stores = device_spill_stores(bundle, k.name, tmp_path)
+    stores = device_spill_stores(bundle, k.name)
     assert stores and set(stores) == {0}, stores

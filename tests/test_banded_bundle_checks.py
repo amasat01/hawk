@@ -36,5 +36,5 @@ def stepping(x: hawk.Scalar, out: hawk.Mutable[hawk.Scalar]):
 def test_a_banded_device_build_has_no_fp64_and_no_spills(kernel, tmp_path):
     """The build itself refuses an FP64 instruction; the sidecar's figures of the device library say the frame does not spill."""
     bundle = hawk.build([kernel], tmp_path / kernel.name, precision="emulated", targets=("cuda",), options={"host.profile": "native"})
-    stores = device_spill_stores(bundle, kernel.name, tmp_path / kernel.name)
+    stores = device_spill_stores(bundle, kernel.name)
     assert stores and set(stores) == {0}, stores

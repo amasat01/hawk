@@ -15,6 +15,8 @@ import pytest
 
 import hawk
 from hawk import HawkError, Mutable, Scalar, backends, kernel
+from hawk.artifact.build import _bundle_of
+from conftest import device_image
 
 HOST = ("host",)
 N = 8
@@ -131,10 +133,50 @@ def test_a_build_states_whether_the_store_answered_it_and_a_repeat_runs_no_compi
     assert hawk.artifact.read_published(tmp_path / "out", key=first.key).hit is True
 
 
-def test_a_host_unit_states_no_device_image(tmp_path, cache_dir):
+#: The refusal of a unit whose build record states no device image, whatever the reason.
+NO_IMAGE = (
+    r"kernel '{name}': its stored build states no device image file: none of its targets makes one, or the build was "
+    r"stored before builds stated their images and must be built again: empty the store with "
+    r"hawk\.artifact\.reset\(cache_dir\) and build again"
+)
+
+
+def test_a_host_unit_states_no_device_image_and_asking_for_one_is_refused_by_name(tmp_path, cache_dir):
     """A host target makes a library and no device image, so its build record names no image file for the unit."""
-    built = hawk.build(doubled, tmp_path, targets=HOST, cache_dir=cache_dir).artifacts[0]
-    assert built.image is None
+    bundle = hawk.build(doubled, tmp_path, targets=HOST, cache_dir=cache_dir)
+    assert bundle.artifacts[0].image is None
+    with pytest.raises(AssertionError, match=NO_IMAGE.format(name="doubled")):
+        device_image(bundle, "doubled")
+
+
+def _record(tmp_path, units) -> dict:
+    """A published record of a build in ``tmp_path`` with ``units`` (name, the targets it was built for, its image file or
+    ``None``), as the store writes one: a unit with an image states its file, any other states none."""
+    return {
+        "place": str(tmp_path),
+        "library": "units",
+        "key": "0" * 64,
+        "units": [
+            {"name": name, "description": {"targets": {target: {} for target in targets}}}
+            | ({"image_file": image} if image else {})
+            for name, targets, image in units
+        ],
+    }
+
+
+def test_each_unit_of_a_build_states_its_own_device_image(tmp_path):
+    record = _record(
+        tmp_path,
+        [("a", ("cuda",), "a.cubin"), ("b", ("cuda",), "b.cubin"), ("c", ("host",), None)],
+    )
+    bundle = _bundle_of(tmp_path, record)
+    assert [art.image for art in bundle.artifacts] == [tmp_path / "a.cubin", tmp_path / "b.cubin", None]
+
+
+def test_a_device_unit_whose_record_states_no_image_is_refused_naming_the_kernel_and_the_way_out(tmp_path):
+    bundle = _bundle_of(tmp_path, _record(tmp_path, [("stale", ("cuda",), None)]))
+    with pytest.raises(AssertionError, match=NO_IMAGE.format(name="stale")):
+        device_image(bundle, "stale")
 
 
 def test_the_entries_of_an_artifact_and_the_entry_record_are_refused_naming_where_their_facts_are(

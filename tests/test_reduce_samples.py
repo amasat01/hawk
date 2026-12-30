@@ -23,7 +23,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 from _eval import evaluate
-from conftest import _launch, _xp, sidecar_of
+from conftest import _launch, _xp, deploy_for, sidecar_of
 
 import hawk
 from hawk import HawkError, Kernel, Matrix, Mutable, Param, Scalar, Vector, kernel
@@ -55,6 +55,23 @@ def test_own_axes_equal_numpy():
     want = (v.mean() + m.sum() + m.mean() + v[1] + m[1, 2] + m[0, 2] + v.sum()
             + max(x, 0.5) + min(x, v[0]))
     np.testing.assert_allclose(got["r"], want, rtol=1e-13)
+
+
+@kernel
+def own_extrema(v: Vector[3], hi: Mutable[Scalar], lo: Mutable[Scalar]):
+    hi = v.max()
+    lo = v.min()
+
+
+def test_own_max_min_keep_a_missing_value_in_any_position(tmp_path):
+    # one sample per column: a missing value first, in the middle, last, and none
+    v = np.array(
+        [[np.nan, 1.0, 2.0, 1.0], [1.0, np.nan, -2.0, 3.0], [-1.0, 2.0, np.nan, -4.0]]
+    )
+    (plan,) = deploy_for([own_extrema], str(tmp_path), ("host",))
+    got = plan(v=v)
+    np.testing.assert_array_equal(got["hi"], np.max(v, axis=0))
+    np.testing.assert_array_equal(got["lo"], np.min(v, axis=0))
 
 
 def test_builtin_max_min_keep_python_numbers():

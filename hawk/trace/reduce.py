@@ -83,6 +83,7 @@ def _entry(value: Value, index: tuple) -> Value:
 
 
 def _fold(op: str, items: list) -> Value:
+    """The sum, maximum or minimum of ``items``; a missing value among them makes the maximum and the minimum missing."""
     out = items[0]
     for item in items[1:]:
         out = (

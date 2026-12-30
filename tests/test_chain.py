@@ -265,7 +265,7 @@ def test_a_chain_on_the_device_spills_nothing_to_local_memory(chained, dtype, tm
     """The library fences the register file of a fused chain: its device build, cut or whole, keeps every stage out of
     local memory."""
     bundle = hawk.build([chained], tmp_path, targets=("cuda",), precision=dtype)
-    stores = device_spill_stores(bundle, chained.name, tmp_path)
+    stores = device_spill_stores(bundle, chained.name)
     assert stores and set(stores) == {0}, stores
 
 
