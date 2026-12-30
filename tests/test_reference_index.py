@@ -12,7 +12,9 @@ from __future__ import annotations
 
 import ast
 import json
+import os
 import pathlib
+import re
 import subprocess
 import sys
 
@@ -70,6 +72,56 @@ def test_the_index_is_the_same_when_no_framework_can_be_imported():
         check=True,
     ).stdout
     assert written == INDEX.read_bytes()
+
+
+def test_the_index_is_the_same_when_the_backends_are_found_in_the_reverse_order():
+    found = os.environ.get("HAWK_BACKEND_PATH", "").split(os.pathsep)
+    if len([folder for folder in found if folder]) < 2:
+        pytest.skip("HAWK_BACKEND_PATH names fewer than two backend folders")
+    written = subprocess.run(
+        [sys.executable, "-c", _WITHOUT_FRAMEWORKS, str(GENERATE)],
+        capture_output=True,
+        check=True,
+        env={**os.environ, "HAWK_BACKEND_PATH": os.pathsep.join(reversed(found))},
+    ).stdout
+    assert written == INDEX.read_bytes()
+
+
+def _definition_at(path: pathlib.Path, line: int) -> ast.FunctionDef | ast.ClassDef:
+    """The function or class definition whose source, decorators included, starts at ``line`` of ``path``."""
+    for node in ast.walk(ast.parse(path.read_text())):
+        if isinstance(node, ast.FunctionDef | ast.ClassDef):
+            if min([node.lineno, *(d.lineno for d in node.decorator_list)]) == line:
+                return node
+    raise AssertionError(f"no definition starts at {path}:{line}")
+
+
+def test_no_signature_holds_a_value_of_the_running_machine():
+    for record in _committed():
+        assert "ForwardRef" not in record["sig"], record["name"]
+        assert " object at 0x" not in record["sig"], record["name"]
+        if record["kind"] != "function":
+            continue
+        arguments = _definition_at(REPO / record["file"], record["line"]).args
+        for default in [*arguments.defaults, *arguments.kw_defaults]:
+            if isinstance(default, ast.Name | ast.Attribute):
+                written = ast.unparse(default)
+                assert re.search(rf"= ?{re.escape(written)}[,)]", record["sig"]), (
+                    f"{record['name']}: the default {written} is not printed as the source writes it"
+                )
+
+
+def test_a_named_tuple_prints_its_fields_as_the_source_writes_them(tmp_path):
+    source = tmp_path / "pairs.py"
+    source.write_text(
+        "from __future__ import annotations\n\nfrom typing import NamedTuple\n\nLIMIT = 3\n\n\n"
+        "class Pair(NamedTuple):\n    kernel: str\n    count: int = LIMIT\n"
+    )
+    pair = ast.parse(source.read_text()).body[-1]
+    assert (
+        gen_reference_index.signature_of(pair, source)
+        == "(kernel: str, count: int = LIMIT)"
+    )
 
 
 def test_every_record_has_the_keys_in_order_a_kind_a_summary_and_a_text():

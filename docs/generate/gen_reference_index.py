@@ -10,16 +10,23 @@ page. ``kind`` is ``module``, ``class``, ``function`` or ``data``; ``file`` is r
 
 Where each part of a record comes from:
 
-- a module, class or function is imported: its text is ``inspect.getdoc``, its signature ``inspect.signature``, its file and
-  line those of its source;
+- a module, class or function is imported: its text is ``inspect.getdoc``, its file and line those of its source;
 - every other object (a string, a number, a tuple, a namespace, an instance) has no text of its own, whatever its type says: its
   text is the ``#:`` comment lines directly above the assignment that defines it, read from the source of the module that
   assignment is in, and its file and line are that assignment's. The defining assignment is found by following the listed
   module's imports (and the lazy table of the top level of ``hawk``) to the first module that assigns the name;
 - the names of a bridge module, ``hawk.frameworks.<name>`` for each certified entry of ``hawk.frameworks.BRIDGES``, are never
   imported: such a module imports its framework, which an environment may lack. They are read from the module's source with
-  ``ast``, a function's or class's text being its docstring and its signature the one ``inspect.signature`` would give, built
-  from the definition as written. The file therefore comes out the same whichever frameworks are installed.
+  ``ast``, a function's or class's text being its docstring.
+
+Every signature is read from the definition in the source, never from the live object, so that it holds no value, ordering
+or annotation spelling of the machine that runs this: annotations and defaults print as the source writes them (a default
+written as a name stays that name), in the layout ``inspect.signature`` uses. A class's signature is that of its own
+``__init__`` or ``__new__``, else the fields of a dataclass or named tuple (a ``field`` default as its ``default``, or a call
+of its ``default_factory``), else its first base's; a class of no base prints ``()`` and one whose constructor comes from a
+base outside the package (an exception) prints empty. What the source alone cannot state stops the run by name: a dataclass
+with a base or with keyword-only fields. The file therefore comes out the same on every Python and whichever frameworks and
+backends are installed.
 
 A record whose text is empty stops the run, naming the file and line where the text belongs. The file stays under
 ``BUDGET_BYTES``. Run ``python docs/generate/gen_reference_index.py`` to write the file and add ``--check`` to fail when the
@@ -36,22 +43,20 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from _source import PACKAGE, REPO, assigned, first_sentence, names_of, parse
+from _source import (
+    PACKAGE,
+    REPO,
+    assigned,
+    first_sentence,
+    module_name,
+    names_of,
+    parse,
+)
 from gen_api_reference import sections
 
 INDEX = PACKAGE / "reference.jsonl"
 #: the most bytes the index may take: the package's added text stays within a megabyte
 BUDGET_BYTES = 1_000_000
-
-
-class _Source:
-    """A default value as the source writes it, so that a signature built from a definition prints it as written."""
-
-    def __init__(self, text: str) -> None:
-        self.text = text
-
-    def __repr__(self) -> str:
-        return self.text
 
 
 def _relative(path: str | Path) -> str:
@@ -171,7 +176,8 @@ def _data_record(name: str) -> dict[str, Any]:
 
 
 def _imported_record(name: str) -> dict[str, Any]:
-    """The record of a name of an importable module, from the imported object."""
+    """The record of a name of an importable module: text, file and line from the imported object, the signature from its
+    definition in the source."""
     module, _, attribute = name.rpartition(".")
     parent = importlib.import_module(module)
     obj = getattr(parent, attribute)
@@ -180,80 +186,168 @@ def _imported_record(name: str) -> dict[str, Any]:
     if inspect.isclass(obj) or inspect.isroutine(obj):
         kind = "class" if inspect.isclass(obj) else "function"
         source = inspect.unwrap(obj) if kind == "function" else obj
+        path = Path(inspect.getsourcefile(source))
         _, line = inspect.getsourcelines(source)
+        definition = _definition_at(path, source.__name__, line)
         return _record(
-            name,
-            kind,
-            _imported_signature(obj),
-            inspect.getdoc(obj),
-            inspect.getsourcefile(source),
-            line,
+            name, kind, signature_of(definition, path), inspect.getdoc(obj), path, line
         )
     return _data_record(name)
 
 
-def _imported_signature(obj: Any) -> str:
-    """``inspect.signature`` of a class or function, as text; empty for a class built in C that states none (an exception)."""
-    try:
-        return str(inspect.signature(obj))
-    except ValueError:
-        if inspect.isclass(obj):
-            return ""
-        raise
+def _definition_at(path: Path, name: str, line: int) -> ast.FunctionDef | ast.ClassDef:
+    """The definition of ``name`` whose source starts at ``line`` of the file ``path``."""
+    for node in ast.walk(parse(path)):
+        if (
+            isinstance(node, ast.FunctionDef | ast.ClassDef)
+            and node.name == name
+            and _first_line(node) == line
+        ):
+            return node
+    raise SystemExit(
+        f"{_relative(path)}:{line}: no definition of {name} starts here; its signature cannot be read from the source"
+    )
 
 
-def _parameters(arguments: ast.arguments) -> list[inspect.Parameter]:
-    """The parameters of a definition's argument list as ``inspect`` names them, annotations and defaults as written."""
+def _parameter(argument: ast.arg, default: ast.expr | None, star: str = "") -> str:
+    """One parameter as ``inspect`` spells it, its annotation and default as the source writes them."""
+    text = star + argument.arg
+    if argument.annotation is not None:
+        text += f": {ast.unparse(argument.annotation)}"
+    if default is not None:
+        text += (" = " if argument.annotation is not None else "=") + ast.unparse(
+            default
+        )
+    return text
+
+
+def _arguments(arguments: ast.arguments, drop_first: bool) -> list[str]:
+    """The parameters of an argument list, without the first (the bound instance or class) when ``drop_first``."""
     positional = [*arguments.posonlyargs, *arguments.args]
     defaults = [None] * (len(positional) - len(arguments.defaults)) + list(
         arguments.defaults
     )
-    found = []
-    for at, (argument, default) in enumerate(zip(positional, defaults)):
-        kind = (
-            inspect.Parameter.POSITIONAL_ONLY
-            if at < len(arguments.posonlyargs)
-            else inspect.Parameter.POSITIONAL_OR_KEYWORD
-        )
-        found.append(_parameter(argument, kind, default))
+    found = [_parameter(a, d) for a, d in zip(positional, defaults)]
+    if arguments.posonlyargs:
+        found.insert(len(arguments.posonlyargs), "/")
     if arguments.vararg:
-        found.append(
-            _parameter(arguments.vararg, inspect.Parameter.VAR_POSITIONAL, None)
-        )
-    for argument, default in zip(arguments.kwonlyargs, arguments.kw_defaults):
-        found.append(_parameter(argument, inspect.Parameter.KEYWORD_ONLY, default))
+        found.append(_parameter(arguments.vararg, None, "*"))
+    elif arguments.kwonlyargs:
+        found.append("*")
+    found += [
+        _parameter(a, d) for a, d in zip(arguments.kwonlyargs, arguments.kw_defaults)
+    ]
     if arguments.kwarg:
-        found.append(_parameter(arguments.kwarg, inspect.Parameter.VAR_KEYWORD, None))
+        found.append(_parameter(arguments.kwarg, None, "**"))
+    if drop_first:
+        found.pop(0)
+        if found and found[0] == "/":
+            found.pop(0)
     return found
 
 
-def _parameter(argument: ast.arg, kind, default: ast.expr | None) -> inspect.Parameter:
-    """One parameter; an annotation stays the string the source writes, as under postponed annotations."""
-    return inspect.Parameter(
-        argument.arg,
-        kind,
-        default=inspect.Parameter.empty
-        if default is None
-        else _Source(ast.unparse(default)),
-        annotation=inspect.Parameter.empty
-        if argument.annotation is None
-        else ast.unparse(argument.annotation),
-    )
+def _call_name(node: ast.expr) -> str:
+    """The dotted name a decorator or call is spelled with, without its arguments."""
+    return ast.unparse(node.func if isinstance(node, ast.Call) else node)
 
 
-def _signature(definition: ast.FunctionDef, drop_first: bool) -> str:
-    """The signature ``inspect.signature`` gives the function ``definition``, without its first parameter when it is bound."""
-    parameters = _parameters(definition.args)
-    returns = (
-        inspect.Signature.empty
-        if definition.returns is None or drop_first
-        else ast.unparse(definition.returns)
-    )
-    return str(
-        inspect.Signature(
-            parameters[1:] if drop_first else parameters, return_annotation=returns
+def _fields(definition: ast.ClassDef, path: Path) -> list[str]:
+    """The constructor parameters of a dataclass or named tuple: its annotated fields in order, defaults as written."""
+    found = []
+    for statement in definition.body:
+        if not (
+            isinstance(statement, ast.AnnAssign)
+            and isinstance(statement.target, ast.Name)
+        ):
+            continue
+        annotation = ast.unparse(statement.annotation)
+        if annotation.split("[")[0].rsplit(".", 1)[-1] == "ClassVar":
+            continue
+        default = statement.value
+        if isinstance(default, ast.Call) and _call_name(default) in (
+            "field",
+            "dataclasses.field",
+        ):
+            options = {k.arg: k.value for k in default.keywords}
+            if "kw_only" in options:
+                raise SystemExit(
+                    f"{_relative(path)}:{statement.lineno}: {definition.name}: a keyword-only field cannot be read from the source"
+                )
+            if (
+                isinstance(options.get("init"), ast.Constant)
+                and not options["init"].value
+            ):
+                continue
+            if "default" in options:
+                default = options["default"]
+            elif "default_factory" in options:
+                default = ast.Call(options["default_factory"], [], [])
+            else:
+                default = None
+        found.append(
+            _parameter(ast.arg(statement.target.id, statement.annotation), default)
         )
-    )
+    return found
+
+
+def _class_definition(path: Path, name: str) -> tuple[Path, ast.ClassDef] | None:
+    """The definition of the class ``name`` as the file ``path`` sees it, through its imports; ``None`` when it is not a
+    class of the package."""
+    module = module_name(path)
+    tree = parse(path)
+    for statement in tree.body:
+        if isinstance(statement, ast.ClassDef) and statement.name == name:
+            return path, statement
+    for statement in tree.body:
+        if isinstance(statement, ast.ImportFrom):
+            source = _imported_from(module, path, statement)
+            for alias in statement.names:
+                if (alias.asname or alias.name) == name and source.split(".")[
+                    0
+                ] == "hawk":
+                    return _class_definition(_module_file(source), alias.name)
+    return None
+
+
+def _class_signature(definition: ast.ClassDef, path: Path) -> str:
+    """The constructor signature of a class: its own ``__init__`` or ``__new__``, the fields of a dataclass or named tuple,
+    else its first base's. A class of no base takes nothing; one whose constructor a base outside the package makes (an
+    exception's) states no signature and prints empty."""
+    for method in ("__init__", "__new__"):
+        for statement in definition.body:
+            if isinstance(statement, ast.FunctionDef) and statement.name == method:
+                return f"({', '.join(_arguments(statement.args, drop_first=True))})"
+    decorators = [_call_name(d) for d in definition.decorator_list]
+    bases = [ast.unparse(b) for b in definition.bases]
+    if {"dataclass", "dataclasses.dataclass"} & set(decorators):
+        if bases or any(
+            k.arg == "kw_only"
+            for d in definition.decorator_list
+            if isinstance(d, ast.Call)
+            for k in d.keywords
+        ):
+            raise SystemExit(
+                f"{_relative(path)}:{definition.lineno}: {definition.name}: the fields of a dataclass with a base or "
+                "keyword-only fields cannot be read from its source alone"
+            )
+        return f"({', '.join(_fields(definition, path))})"
+    if bases and bases[0].rsplit(".", 1)[-1] == "NamedTuple":
+        return f"({', '.join(_fields(definition, path))})"
+    if not bases:
+        return "()"
+    base = _class_definition(path, bases[0])
+    return "" if base is None else _class_signature(base[1], base[0])
+
+
+def signature_of(definition: ast.FunctionDef | ast.ClassDef, path: Path) -> str:
+    """The signature of a function or class defined in the file ``path``, every annotation and default as the source writes
+    it: a default written as a name stays that name, whatever value it has on this machine."""
+    if isinstance(definition, ast.ClassDef):
+        return _class_signature(definition, path)
+    text = f"({', '.join(_arguments(definition.args, drop_first=False))})"
+    if definition.returns is not None:
+        text += f" -> {ast.unparse(definition.returns)}"
+    return text
 
 
 def _first_line(definition: ast.FunctionDef | ast.ClassDef) -> int:
@@ -273,23 +367,14 @@ def _source_record(name: str) -> dict[str, Any]:
             break
     else:
         return _data_record(name)
-    if isinstance(statement, ast.FunctionDef):
-        sig = _signature(statement, drop_first=False)
-        kind = "function"
-    else:
-        init = [
-            s
-            for s in statement.body
-            if isinstance(s, ast.FunctionDef) and s.name == "__init__"
-        ]
-        if not init:
-            raise SystemExit(
-                f"{_relative(path)}:{statement.lineno}: {name} defines no __init__; its signature cannot be read from the source"
-            )
-        sig = _signature(init[0], drop_first=True)
-        kind = "class"
+    kind = "class" if isinstance(statement, ast.ClassDef) else "function"
     return _record(
-        name, kind, sig, ast.get_docstring(statement), path, _first_line(statement)
+        name,
+        kind,
+        signature_of(statement, path),
+        ast.get_docstring(statement),
+        path,
+        _first_line(statement),
     )
 
 
