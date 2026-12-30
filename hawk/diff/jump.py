@@ -467,6 +467,7 @@ class JumpPlan:
 
     # -- the boolean-op rules ---------------------------------------------
     def is_live(self, node: Any) -> bool:
+        """Whether ``node`` is a condition node that reaches a switching comparison, so the jump rules apply to it."""
         return self.key(node) in self.live
 
     def select_cond_vjp(self, node: Any, g: Any) -> Any:
@@ -504,6 +505,7 @@ class JumpPlan:
         return self.logic_jvp(node, t)
 
     def logic_vjp(self, node: Any, g: Any) -> tuple:
+        """The reverse contributions ``(operand, adjoint)`` of a live ``and``, ``or`` or ``not`` node with adjoint ``g``."""
         ops = node.operands
         kind = node.field_text("kind")
         if kind == "lnot":
@@ -521,6 +523,9 @@ class JumpPlan:
         return tuple(out)
 
     def compare_vjp(self, node: Any, g: Any) -> tuple:
+        """The reverse contributions ``(operand, adjoint)`` of a switching comparison with adjoint ``g``:
+        ``-K(d) g`` to the left operand for ``<``/``<=`` and ``+K(d) g`` to the right, the signs swapped for ``>``/``>=``. An operand that no differentiated input
+        reaches gets none."""
         lhs, rhs = node.operands
         sign = _ORDERED[node.field_text("kind")]  # bar_l += sign * K bar_c
         out = []
@@ -532,6 +537,8 @@ class JumpPlan:
         return tuple(out)
 
     def compare_jvp(self, node: Any, t) -> Any:
+        """The tangent of a switching comparison, ``sign * K(d) * (l' - r')`` with ``t(operand)`` the operand's tangent,
+        or ``None`` when neither operand has one."""
         lhs, rhs = node.operands
         tl, tr = t(lhs), t(rhs)
         if tl is None and tr is None:
@@ -544,6 +551,8 @@ class JumpPlan:
         return self._supported(node, lambda kern: _ir.make("mul", (kern, diff)), sign)
 
     def logic_jvp(self, node: Any, t) -> Any:
+        """The tangent of a live ``and``, ``or`` or ``not`` node from its operands' tangents ``t(operand)``,
+        or ``None`` when no operand has one."""
         ops = node.operands
         kind = node.field_text("kind")
         if kind == "lnot":
@@ -670,6 +679,8 @@ class JumpPlan:
         return tuple(out)
 
     def record(self, wrt: Sequence[str]) -> dict | None:
+        """The ``jump`` record of the derivative's description: the kernel, the width rule, the cells and one entry per
+        switching site with the ``wrt`` inputs it reaches. ``None`` when the plan has no site."""
         if not self.sites:
             return None
         param = width_param(self.jump)

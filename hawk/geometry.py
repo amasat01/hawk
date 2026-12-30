@@ -65,6 +65,7 @@ class BVH:
 
     @property
     def n_nodes(self) -> int:
+        """The number of nodes of the tree, internal nodes and leaves together."""
         return int(self.left.shape[0])
 
     @property

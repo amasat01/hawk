@@ -161,6 +161,8 @@ except ImportError:  # a checkout that was never built: hawk/_version.py is gene
     try:
         from importlib.metadata import version as _metadata_version
 
+        #: The installed version of ``raptor-hawk``: from the generated ``hawk/_version.py`` or the package
+        #: metadata, ``"0.0.0+unknown"`` when neither can be read.
         __version__ = _metadata_version("raptor-hawk")
     except Exception:
         __version__ = "0.0.0+unknown"

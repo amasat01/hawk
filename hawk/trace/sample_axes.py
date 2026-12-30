@@ -102,6 +102,7 @@ class SampleAxes:
 
     @property
     def labels(self) -> tuple:
+        """The axis labels, in declaration order; ``None`` for an axis declared without a label."""
         return tuple(label for label, _ in self._axes)
 
     def _divisor(self, i: int) -> Value:

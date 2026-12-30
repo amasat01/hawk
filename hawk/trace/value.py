@@ -559,6 +559,27 @@ quat_mul = _binary("quat_mul")
 quat_rotate = _binary("quat_rotate")
 norm = _unary("norm")
 transpose = _unary("transpose")
+sqrt.__doc__ = "Square root of ``x`` (``np.sqrt``)."
+rsqrt.__doc__ = "Reciprocal square root, ``1 / sqrt(x)``."
+exp.__doc__ = "``e ** x`` (``np.exp``)."
+log.__doc__ = "Natural logarithm of ``x`` (``np.log``)."
+sin.__doc__ = "Sine of ``x`` in radians (``np.sin``)."
+cos.__doc__ = "Cosine of ``x`` in radians (``np.cos``)."
+tan.__doc__ = "Tangent of ``x`` in radians (``np.tan``)."
+tanh.__doc__ = "Hyperbolic tangent of ``x`` (``np.tanh``)."
+asin.__doc__ = "Inverse sine, ``|x| <= 1``, in radians (``np.arcsin``)."
+acos.__doc__ = "Inverse cosine, ``|x| <= 1``, in radians (``np.arccos``)."
+atan.__doc__ = "Inverse tangent of ``x`` in radians (``np.arctan``)."
+quat_conj.__doc__ = "Conjugate of a quaternion (components ``w, i, j, k``): the first kept, the other three negated."
+quat_recip.__doc__ = "Reciprocal of a quaternion (components ``w, i, j, k``): its conjugate divided by the sum of its squared components."
+as_pure.__doc__ = "The pure quaternion of a 3-vector: a zero first component, then the three components of the vector."
+as_vec3.__doc__ = "The vector part of a quaternion (components ``w, i, j, k``): its last three components."
+dot.__doc__ = "Inner product of two vectors, a rank-0 value (``np.dot``); the contracting product, unlike :func:`outer`."
+cross.__doc__ = "Cross product of two 3-vectors (``np.cross``)."
+quat_mul.__doc__ = "Hamilton product of two quaternions ``a * b`` (components ``w, x, y, z``)."
+quat_rotate.__doc__ = "Rotation of the 3-vector ``b`` by the quaternion ``a`` (components ``w, x, y, z``): ``b + w t + u x t`` with ``t = 2 u x b``, ``w`` the scalar and ``u`` the vector part of ``a``. For a unit ``a`` this is ``a b a*``."
+norm.__doc__ = "Euclidean norm over all entries of a value of rank 1 or more, a rank-0 value (``np.linalg.norm``)."
+transpose.__doc__ = "Transpose of a matrix (``np.transpose``); a value of another rank is refused."
 
 
 def _entries(shape: tuple) -> list:

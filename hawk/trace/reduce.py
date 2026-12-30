@@ -461,6 +461,7 @@ class Reduced:
 
     @property
     def ttype(self) -> Any:
+        """The type of the reduced value: the type of its IR node."""
         return _ir.type_of(self.node)
 
     def __bool__(self) -> bool:

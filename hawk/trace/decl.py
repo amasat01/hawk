@@ -75,6 +75,7 @@ class PayloadType(_ir.TensorType):
         raise TypeError(f"Index[...] takes int32 (the default) or int64, got {width!r}")
 
 
+#: ``Scalar``: one floating-point value per sample (an ``f64`` plane).
 Scalar = PayloadType((), "f64")
 #: ``Index``: a 32-bit index plane (an ``int32`` column); arithmetic on it is 32-bit and wraps
 #: the same way on every backend. ``Index[int64]`` is the 64-bit plane (an ``int64`` column),
@@ -86,7 +87,9 @@ _INDEX64 = PayloadType((), "i64")
 #: bitwise operators and shifts; mixed with a float only through
 #: ``hawk.math.floating``/``int32``/``uint32``; never differentiated.
 Int32 = PayloadType((), "int32")
+#: ``UInt32``: the unsigned 32-bit plane payload; see ``Int32``.
 UInt32 = PayloadType((), "uint32")
+#: ``Quat``: a quaternion payload, four ``f64`` components per sample.
 Quat = PayloadType((4,), "f64", "quaternion")
 
 

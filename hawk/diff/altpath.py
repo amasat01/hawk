@@ -283,6 +283,8 @@ class AltPath:
 
     @classmethod
     def of(cls, plan: JumpPlan | None, seq: Sequence, reverse: bool = False) -> AltPath | None:
+        """The alternate path of ``plan`` over ``seq``, or ``None`` when there is no plan or the plan is not engaged
+        (:func:`engaged`). A returned path marks ``plan`` as engaged; ``reverse`` selects reverse mode."""
         if plan is None or not engaged(plan, seq):
             return None
         plan.engaged = True
@@ -475,6 +477,7 @@ class AltPath:
             self.amap[node] = out
 
     def affects(self, loop) -> bool:
+        """Whether the alternate path changes ``loop``: it holds a sweep of its own, or one of its operands has an alternate."""
         return loop in self.cum0 or any(o in self.amap for o in loop.operands)
 
     # -- the joint loop -----------------------------------------------------------
@@ -636,6 +639,7 @@ class AltPath:
         return tuple((site, _ir.make("mul", (coef, self.g))) for site, coef in self.top)
 
     def sites_of(self, loop) -> tuple:
+        """The switching comparisons inside ``loop`` that reverse mode taped, or ``()`` when the loop has none taped."""
         got = self.tapes.get(loop)
         return self.bodies[loop].sites if got is not None else ()
 

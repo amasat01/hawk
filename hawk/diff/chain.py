@@ -96,6 +96,8 @@ def _resolve(chain, wrt) -> tuple:
 
 
 def jvp_chain(chain, wrt, primal_unit) -> Derived:
+    """The forward-mode derivative of ``chain`` with respect to ``wrt``: one tangent kernel per member that a ``wrt``
+    input reaches, in chain order, with any earlier member whose values those tangents read, bound into one :class:`Derived` that keeps its ``members``."""
     names = _resolve(chain, wrt)
     tangent_of, tangents, jump = set(names), [], None
     for k in chain.members:
@@ -117,6 +119,9 @@ def jvp_chain(chain, wrt, primal_unit) -> Derived:
 
 
 def vjp_chain(chain, wrt, primal_unit, strategy) -> Derived:
+    """The reverse-mode derivative of ``chain`` with respect to ``wrt``: the members before the last that an adjoint
+    needs, then, in reverse order, the adjoint kernel of each member a ``wrt`` input reaches (``strategy`` is as for :func:`vjp`). Adjoints that several
+    readers send to one name add. The result is one :class:`Derived` that keeps its ``members``."""
     names = _resolve(chain, wrt)
     made, reach = (
         [],
