@@ -27,6 +27,10 @@ INDEX = REPO / "hawk" / "reference.jsonl"
 KEYS = ["name", "kind", "sig", "summary", "text", "file", "line"]
 KINDS = {"module", "class", "function", "data"}
 
+# A copy of the suite without the docs folder (a run from the installed package) has no generator to compare with.
+if not (GENERATE / "gen_reference_index.py").is_file():
+    pytest.skip("needs the repository's docs/generate scripts", allow_module_level=True)
+
 # The generators are scripts of the docs folder, not modules of a package: they are loaded from their folder by name.
 sys.path.insert(0, str(GENERATE))
 gen_api_reference = importlib.import_module("gen_api_reference")
