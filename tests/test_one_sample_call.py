@@ -181,6 +181,29 @@ def test_a_number_beside_device_arrays_is_placed_where_they_live(number):
     assert y.get() == 5.0 * 4 + 1.0
 
 
+class _StatedNumber(np.float64):
+    """A NumPy number that states a host DLPack device, as the numbers of NumPy 2.6 do."""
+
+    def __dlpack_device__(self):
+        return (1, 0)
+
+
+class _DeviceArray:
+    """An array that states the first device of DLPack type 2."""
+
+    def __dlpack_device__(self):
+        return (2, 0)
+
+
+def test_a_numpy_number_that_states_a_dlpack_device_is_a_number_in_no_place():
+    from hawk import _place
+
+    number, array = _StatedNumber(2.0), _DeviceArray()
+    assert _place.device_of(number) is None
+    assert _place.place_of({"s": number, "y": array}, "units") == ((2, 0), array)
+    assert _place.place_of({"s": number}, "units") is None
+
+
 @pytest.mark.gpu
 def test_a_number_beside_a_device_batch_is_refused_as_beside_a_host_batch():
     cupy = pytest.importorskip("cupy")

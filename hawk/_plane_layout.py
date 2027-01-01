@@ -293,8 +293,14 @@ def is_real_number(value) -> bool:
     """Whether ``value`` is a Python ``bool``, ``int`` or ``float``, or a NumPy scalar of a real or boolean dtype."""
     if isinstance(value, (bool, int, float)):
         return True
+    return is_numpy_number(value) and value.dtype.kind in "biuf"
+
+
+def is_numpy_number(value) -> bool:
+    """Whether ``value`` is a NumPy scalar (``np.float64(2.0)``): a number, which lives in no place, whatever it states of
+    itself. NumPy is not imported here, as in :func:`is_ndarray`."""
     numpy = sys.modules.get("numpy")
-    return numpy is not None and isinstance(value, numpy.generic) and value.dtype.kind in "biuf"
+    return numpy is not None and isinstance(value, numpy.generic)
 
 
 def number_as_cell(name: str, value, dtype: str):

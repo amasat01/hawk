@@ -23,7 +23,7 @@ from types import MappingProxyType
 import _aerie
 
 from . import backends
-from ._plane_layout import MARK_ATTR, describe, is_ndarray
+from ._plane_layout import MARK_ATTR, describe, is_ndarray, is_numpy_number
 from .errors import HawkError
 from .targets import runs_here
 
@@ -184,9 +184,10 @@ def host_type(kind: int) -> bool:
 
 
 def device_of(array) -> tuple | None:
-    """The DLPack ``(type, id)`` of ``array``, a host array being :data:`HOST`; ``None`` for an object that exports no DLPack."""
+    """The DLPack ``(type, id)`` of ``array``, a host array being :data:`HOST`; ``None`` for an object that exports no DLPack
+    and for a NumPy number, which is placed where the arrays beside it live even when it states a device of its own."""
     array = unmarked(array)
-    if not hasattr(array, "__dlpack_device__"):
+    if not hasattr(array, "__dlpack_device__") or is_numpy_number(array):
         return None
     kind, ordinal = (int(n) for n in array.__dlpack_device__())
     return HOST if kind in _HOST_TYPES else (kind, ordinal)
