@@ -25,7 +25,7 @@ library carries the headers it compiles against, so there is no source checkout 
 matching the CUDA version your driver reports (`nvidia-smi`, top right).
 ```
 
-**Platforms:** the wheels are Linux x86_64 and aarch64 and macOS arm64 (CPython 3.12–3.15, including free-threaded 3.14t and 3.15t; the exact versions are in `pyproject.toml`). The GPUs and CPUs hawk + eagle are measured on are listed on [eagle's performance page](https://amasat01.github.io/eagle/content/performance.html). There are no wheels for Windows, and WSL2 is untested. On free-threaded 3.14t and 3.15t, `hawk` runs GIL-free.
+**Platforms:** the wheels are Linux x86_64 and aarch64 and macOS arm64 (CPython 3.12–3.15, including free-threaded 3.14t and 3.15t; the exact versions are in `pyproject.toml`). The GPUs and CPUs hawk is measured on are listed on the [hardware page](performance/hardware). There are no wheels for Windows, and WSL2 is untested. On free-threaded 3.14t and 3.15t, `hawk` runs GIL-free.
 
 To build from source, and for the supported-version table, see [build from source](https://amasat01.github.io/build_from_source.html).
 
@@ -46,6 +46,28 @@ Verify the install itself either way:
 import hawk
 print(hawk.__version__)
 ```
+
+## See what is installed
+
+`hawk.backends.found()` lists the backend libraries hawk found, by name, each with the targets it serves;
+`hawk.backends.refused()` lists the folders of the search that cannot be used, each with the reason:
+
+```python
+from hawk import backends
+
+print(list(backends.found()))
+print(backends.refused())
+```
+
+```text
+['cpu']
+{}
+```
+
+With a plain `pip install raptor-hawk` the list holds `cpu` alone, and the host always works. A target no installed
+backend serves is refused by name when you ask for it, with the targets that are served and the folders searched:
+`targets=("cuda",)` on a machine without the `cuda` backend says so, and the fix is the extra above. The `embedded-c` backend
+comes with its extra ([Embedded C](embedded.md)).
 
 (cpu-only)=
 ## CPU-only: no GPU at all
@@ -87,7 +109,7 @@ To work on hawk itself, build it from a clone: see
 ## Requirements
 
 - Python 3.12 or newer (CPython 3.12–3.15, including free-threaded 3.14t and 3.15t).
-- CUDA 12.6 or newer for the device target (the toolkit each performance card was measured with is recorded in the card).
+- CUDA 12.6 or newer for the device target (the toolkit each performance run was measured with is recorded with its results).
 - A CUDA-capable GPU is **optional** for authoring and host execution; it is
   required only to compile and run a kernel's device target.
   `hawk.targets.buildable("cuda")` reports whether the `cuda` backend library

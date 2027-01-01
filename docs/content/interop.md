@@ -139,9 +139,9 @@ a = fn(v, cd)                           # v: (3, n); cd: (n,)
 A scalar array is `(n,)`. A vector or matrix array is `(width, n)`
 (component-major) or `(n, width)` (sample-major), the same for every array of a
 call. `layout="auto"`, the default, reads it from the shapes and refuses a call where
-nothing tells (`n` equal to `width`); `layout="component"` or `layout="sample"`
+nothing tells (`n` equal to `width`); `layout="samples_last"` or `layout="samples_first"`
 states it. Results, gradients and `out=` are in the call's layout. A sample-major or
-non-contiguous input is copied with a `LayoutWarning` (`layout="component"` is the
+non-contiguous input is copied with a `LayoutWarning` (`layout="samples_last"` is the
 form without copies), and `out=` is contiguous. `hawk.frameworks.warp` and
 `hawk.frameworks.jax` read layouts by the same rule. A call runs in
 float32 or float64; a float32 array in a float64 call is cast up with a
@@ -164,9 +164,12 @@ inputs keep the values before the step. `out=` writes into your own tensors; pas
 
 A call is not recorded inside `torch.cuda.graph`: nothing hawk queues is launched while a stream capture is open, so the call
 is refused by name there. Capture your torch work with `keep_graph=True` and add the graph to a hawk graph, which runs it as
-one node next to hawk's own steps:
+one node next to hawk's own steps (`g` is a `hawk.Graph`, see [the graph model](/content/graphs/graph_model)):
 
 ```python
+model = torch.nn.Linear(8, 8, device="cuda")     # your own module and input
+x = torch.randn(4, 8, device="cuda")
+# g is a hawk.Graph, built as on the page of the graph model
 graph = torch.cuda.CUDAGraph(keep_graph=True)
 with torch.cuda.graph(graph):
     out = model(x)

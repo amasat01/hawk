@@ -78,7 +78,11 @@ _SINK_FORMS = ("mutable", "wide_out")
 
 
 class Kernel:
-    """A traced kernel: its sink set, its canonical walk and its declarations."""
+    """A traced kernel: its sink set, its canonical walk and its declarations.
+
+    ``hawk.Kernel(name, sinks)`` names the derived kernel that :func:`hawk.diff.vjp` or :func:`hawk.diff.jvp` returns (the
+    second argument) and gives back a kernel you deploy and call like one made with ``@hawk.kernel``:
+    ``hawk.Kernel("g_vjp", hawk.diff.vjp(g, wrt=("x",)))``. The other arguments are keywords a derivative does not need."""
 
     __slots__ = (
         "name",

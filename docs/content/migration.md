@@ -154,6 +154,41 @@ The gradient of a by-value parameter (`Param`) is one number in one order, which
 | `build(..., literal_table=True)`, same on `emit_source` | `options={"cuda.literal_table": True}` | the keyword is no longer accepted |
 | `build(..., host_profile="native")`, same on `emit_source` | `options={"host.profile": "native"}` | the keyword is no longer accepted |
 
+## Forms hawk itself retired
+
+A script written against an earlier hawk meets these; each is refused by name with the sentence of the replacement.
+
+| Old form | Now | Note |
+|---|---|---|
+| `Accum`, `Reduce`, `all_samples(x).sum()` | `hawk.scatter(bins)[key] += term`, `total = hawk.sum(term)`, `hawk.sum(x)` | `all_samples(x)[mask].sum()` is `hawk.sum(x, where=mask)`; `x.sum(axis='samples')` is `hawk.sum(x)` |
+| `hawk.primitive` | `@hawk.function(name=..., jvp=..., vjp=...)` | the same rules |
+| `hawk.lane_position` | `hawk.sample_position()` | |
+| `hawk.raw_device`, `hawk.RawBlock` | `hawk.native(name, reads=..., returns=..., text={target: body})` | a body in your own text for each target |
+| `Kind(..., lanes=)`, `Kernel.lane_space`, `hawk.ext.listed_lanes` | `Kind(..., samples=IndexSet())`, `Kernel.sample_space`, `Kind.samples` | |
+| `.planes` of a kernel or artifact, `Kernel(..., planes=)`, `reorder(planes=)` | `.arrays`, `arrays=` | the declarations, by name |
+| `hawk.geometry.PLANES`, `Edge.plane` | `hawk.geometry.ARRAYS`, `Edge.array` | |
+| `Plan.run(...)` | `plan(...)` | the same arguments |
+| `Artifact.entries`, `hawk.artifact.Entry` | `Artifact.hit` (and `Bundle.hit`), `Artifact.seconds`, `Artifact.complaint`, `Artifact.description['targets'][target]` | whether the store answered, the compile time per target, the compiler's warnings, what the build made |
+| `hawk.artifact.build_bundle` | `hawk.build` | one or more kernels into one library; one kernel's unit is `hawk.build(kernel, directory).artifacts[0]` |
+| `hawk.backends.place`, `hawk.backends.reset_store` | `hawk.backends.device`, `hawk.artifact.reset(cache_dir)` | |
+| `hawk.graph_builder.make_builder` | a function decorated `@hawk.Graph.builder` | |
+| `hawk.runtime.through_door`, `hawk.streams.door_in_scope` | `hawk.HawkError` from every call, `hawk.streams.in_scope` | |
+| a build setting as a keyword of `build` | `settings=hawk.build_settings.BuildSettings(...)` | |
+| `dispatch(kind=, ...)` | `dispatch(index, branches)` | the selector is the index |
+| `ext.SinkPolicy`, `ext.sink_policy`, `ext.SINK_POLICIES` | `ext.SinkContract`, `ext.sink_contract`, `ext.SINK_CONTRACTS` | |
+| `precision="banded"`, `hawk.banded_pack`, `hawk.banded_unpack`, the sink contract `'banded'` | `precision="emulated"`, `hawk.emulated_pack`, `hawk.emulated_unpack`, `'emulated'` | |
+| `hawk.math.select`, `vsum`, `land`, `lor`, `lnot` | `hawk.math.where(cond, a, b)`, `v.sum()` or `hawk.math.sum(v)`, `logical_and`, `logical_or`, `logical_not` | |
+| `hawk.math.arg`, `real`, `lu`, `absolute`, `power` | `angle`, `floating`, `lu_factor` (read by `lu_solve`), `abs`, `pow` | |
+| `hawk.Record` | `hawk.Fields` | `Fields(pos=Vector[3], mass=Scalar)` names a group of per-sample arrays |
+| `hawk.empty` | `hawk.zeros(shape, dtype, device=)` | |
+| `hawk.BufferRequirementError` | `hawk.errors.BufferRequirementError` | beside every other exception class |
+| graph mode `'enabled'` or `'rebuild'` | `Graph.set_member_enabled`, or `mode='conditional'` | a changed routing never needs a new recording |
+
+## Stored builds
+
+Nothing stored has to be converted. A kernel is built again by its first call (or by `hawk.build`), and the compile cache
+is only a cache: deleting its folder costs a compile and nothing else.
+
 ## Removed
 
 These have no hawk call, and a script that used them just drops them:

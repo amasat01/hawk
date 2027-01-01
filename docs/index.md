@@ -19,10 +19,12 @@ the objects of your field once, and every kernel speaks them.
 
 ```{raw} html
 <figure class="perf-glimpse">
-<a href="https://amasat01.github.io/eagle/content/performance.html"><img src="https://raw.githubusercontent.com/amasat01/eagle/main/docs/_static/perf/readme_gpu.svg" alt="Bar chart of wall time per tool for a million RK4 oscillators on one GPU, log scale: hawk.simulate, NVIDIA Warp, JAX, CuPy and PyTorch; the numbers are on eagle's performance page." style="max-width:100%;height:auto"></a>
-<figcaption>A million RK4 oscillators, each stopping at its own step, written as one hawk kernel and run by `hawk.simulate`: wall time per tool, log scale. Measured by eagle's committed performance cards. <a href="https://amasat01.github.io/eagle/content/performance.html">Every device, workload and arm</a>.</figcaption>
+<img src="https://raw.githubusercontent.com/amasat01/eagle/main/docs/_static/perf/readme_gpu.svg" alt="Bar chart of wall time per tool for a million RK4 oscillators on one GPU, log scale: hawk.simulate, NVIDIA Warp, JAX, CuPy and PyTorch." style="max-width:100%;height:auto">
+<figcaption>A million RK4 oscillators, each stopping at its own step, written as one hawk kernel and run by `hawk.simulate`: wall time per tool, log scale.</figcaption>
 </figure>
 ```
+
+Every device, workload and arm is on the [performance page](content/performance).
 
 A kernel is a plain Python function decorated `@hawk.kernel`. hawk turns
 it into a small typed representation of what it computes, derives its
@@ -53,8 +55,22 @@ def scale(x: Scalar, a: Param, b: Param, y: Mutable[Scalar]):
 That is the whole authoring surface: each parameter's type says the role
 its argument plays for every sample (`Scalar` a per-sample input, `Param` a
 uniform constant, `Mutable[...]` an output array; defined in full in the
-first tutorial, next), plus an ordinary arithmetic body.
-`hawk.build` compiles it for host and device in one call —
+first tutorial, next), plus an ordinary arithmetic body. Calling the kernel
+builds it on the first call and runs it:
+
+```python
+import numpy as np
+
+x = np.linspace(0.0, 7.0, 8)
+y = np.zeros(8)
+scale(x, 2.0, 1.0, y=y)
+print(y)
+```
+
+```text
+[ 1.  3.  5.  7.  9. 11. 13. 15.]
+```
+
 `pip install raptor-hawk` (the CPU route; for a GPU add the `[cuda12]` or `[cuda13]` extra, see the
 [full install guide](content/installation)) is all it takes to try it.
 
@@ -90,10 +106,8 @@ Every public name in `hawk`, `hawk.math`, `hawk.ext`, `hawk.diff`,
 :::
 ::::
 
-New to the whole RAPTOR family? The landing page's
-[Start here](https://amasat01.github.io/start_here.html) walks through one
-kernel, a million samples and a PyTorch fit in ten minutes, across every
-repo at once.
+New to the whole RAPTOR family? The [quickstart](content/quickstart) walks through one
+kernel, a million samples, its gradient and PyTorch.
 
 ## Where hawk sits
 
@@ -191,6 +205,7 @@ content/domains
 :hidden:
 
 content/explanation
+content/concepts/derivatives
 ```
 
 ```{toctree}
@@ -202,9 +217,9 @@ content/reference/api-reference
 content/reference/errors-and-refusals
 content/reference/environment-variables
 content/reference/command-line
+content/reference/build-settings
 content/broadcasting
 content/derivatives
-content/concepts/derivatives
 content/linear_algebra
 content/emit_form
 content/embedded
@@ -217,5 +232,4 @@ content/glossary
 :hidden:
 
 content/contributing
-content/upgrading-and-contributing/contributing-to-hawk
 ```

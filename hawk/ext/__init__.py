@@ -576,7 +576,7 @@ class KernelKind:
     ever sees it here too. Every class attribute must be either an
     annotation carrying no value (a vocabulary entry) or a plain
     assignment naming one of :class:`Kind`'s own remaining fields
-    (:data:`_KIND_SEAM_FIELDS`); anything else refuses by name — the
+    (``output``, ``sink``, ``guard``, ``quantities``, ``compile_hook`` or ``samples``); anything else refuses by name — the
     class form is sugar over :class:`Kind`, never a second, arbitrary
     namespace an author can add code to."""
 

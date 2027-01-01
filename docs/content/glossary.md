@@ -5,6 +5,67 @@ DLPack, certification row, ...) see the
 [family glossary](https://amasat01.github.io/raptor/content/glossary.html).
 
 ```{glossary}
+backend
+  A compiled library, one per kind of machine, that lowers, compiles and runs what hawk hands it; you install one as a wheel
+  and never import it. See [Installation](installation).
+
+device
+  A GPU, or the host, that a launch runs on; it is named by an exact id (`"cuda:1"`) or by the class word of its target
+  (`"gpu"`). See [Run on several devices](howto_several_devices).
+
+bundle
+  What `hawk.build` returns: the stored build of one or more kernels, with one artifact per unit and whether the compiler
+  ran (`hit`). See [The build cache](howto_build_cache).
+
+work folder
+  A folder you pass to `hawk.build` that holds many builds; `hawk.load(directory, name)` loads the one that last published
+  `name`. See [Your first kernel](tutorials/01_your_first_kernel) and [The build cache](howto_build_cache).
+
+plan
+  What `hawk.deploy(kernel)` returns: the kernel built for the side its arrays live on, called to launch it. See
+  [How a kernel is compiled and run](under_the_hood).
+
+deploy
+  `hawk.deploy` builds one or more kernels into a plan. See [How a kernel is compiled and run](under_the_hood).
+
+bind
+  To attach your own arrays to a plan by name (`plan.bind(x=..., y=...)`), so that it can be launched; nothing is copied.
+  See [How a kernel is compiled and run](under_the_hood).
+
+record
+  What a recorded run or graph keeps so that `hawk.reverse` can take its gradient. See [Derivatives](derivatives).
+
+description
+  The dict in which a backend states what it built: the type and shape of every array and what each target made of it.
+  See [Describe a build](howto_describe_a_build).
+
+setting
+  A choice that steers how the code is generated, passed as `settings=` to a build. See
+  [Precision, settings and options](howto_precision_settings_options).
+
+option
+  A choice passed to the backend of one target, as `options={"host.profile": "portable"}`; an option the backend does not
+  declare is refused by name. See [Precision, settings and options](howto_precision_settings_options).
+
+precision
+  The type of the real numbers of a kernel, `precision=` of a build: `"float32"`, `"float64"` or `"emulated"`. See
+  [Precision, settings and options](howto_precision_settings_options).
+
+runner
+  The object that steps a kernel until every sample is done (`hawk.until_done`, `hawk.simulate`). See
+  [Run a loop until every sample is done](howto_run_loop).
+
+refusal
+  The `hawk.HawkError` that names what was asked and the way out, raised instead of a silent default. See
+  [Errors and refusals](reference/errors-and-refusals).
+
+index set
+  A list of the samples a kernel runs, declared with `samples=IndexSet()`, so that only those samples run. See
+  [Run only the samples you list](howto_index_set).
+
+raise
+  To read a C++ kernel into a hawk kernel (`hawk.raise_kernel`). See [Bring a C++ kernel in, write its derivative back](howto_cpp_kernels).
+
 vocabulary
   The named per-sample arrays and parameters a family of kernels shares, declared once as a `Kind`; each kernel then
   reads them by name. See {doc}`hawk in your domain <vocabulary>`.

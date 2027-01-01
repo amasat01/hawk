@@ -215,3 +215,6 @@ What is promised, and what is not
   and on the CPU identical for every thread count.
 * A scatter-add that accumulates from many threads with atomics is outside this
   promise: the order in which atomics land is not fixed.
+
+How accurate the math functions are, and what the host vector-math profile changes, is the numerics contract of
+`aether <https://amasat01.github.io/aether/content/numerics_contract.html>`_.

@@ -111,6 +111,8 @@ RETIRED: Mapping[str, str] = MappingProxyType({
     "empty": "hawk.empty is gone: a new array is hawk.zeros(shape, dtype, device=)",
     "BufferRequirementError": "hawk.BufferRequirementError is spelled hawk.errors.BufferRequirementError, beside every "
                                    "other exception class of hawk",
+    "layout component": "{who}.function(layout={word!r}) is now layout={new!r}: arrays are (width, n)",
+    "layout sample": "{who}.function(layout={word!r}) is now layout={new!r}: arrays are (n, width)",
     "graph target options": "a graph runs where its arrays live: place them with hawk.asarray(device=), or choose targets "
                             "and dispatch per kernel with hawk.deploy(targets=, dispatch=)",
 })

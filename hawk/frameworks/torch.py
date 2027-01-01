@@ -122,7 +122,7 @@ def function(kernel, *, wrt=None, cache_dir=None, options=None, layout="auto"):
     :param options: the target options of the build (``{"<target id>.<key>": value}``, as
         :func:`hawk.deploy` takes them), one value for the kernel and its derivative.
     :param layout: how vector and matrix arrays lie: ``"auto"`` (read from each call's
-        shapes), ``"component"`` ``(width, n)`` or ``"sample"`` ``(n, width)``.
+        shapes), ``"samples_last"`` ``(width, n)`` or ``"samples_first"`` ``(n, width)``.
     :returns: a :class:`TorchFunction`.
     """
     return TorchFunction(
@@ -427,7 +427,7 @@ class TorchFunction:
                 function = object.__new__(TorchFunction)
                 key = "/".join((self._key, *_words_to(self._root, level)))
                 function._adopt(
-                    level, CallLayout(_WHO, "component"), level.sig.inputs, key
+                    level, CallLayout(_WHO, "samples_last"), level.sig.inputs, key
                 )
                 self._derived[level] = function
             return function
@@ -472,7 +472,7 @@ class TorchFunction:
         mode = "float32" if torch.float32 in floats else "float64"
         vectors = [k for k in planes if is_vector(sig, k)]
         stated = self._layout.stated
-        if stated == "sample" or (
+        if stated == "samples_first" or (
             stated == "auto"
             and vectors
             and all(planes[k].shape[0] == planes[k].shape[1] for k in vectors)
@@ -576,7 +576,7 @@ class TorchFunction:
         mode = self._mode(values)
         made = []
         for name, value in planes.items():
-            reorder = layout == "sample" and is_vector(sig, name)
+            reorder = layout == "samples_first" and is_vector(sig, name)
             dense = value.T if reorder else value
             if not dense.is_contiguous():
                 if not value.is_contiguous():
@@ -695,7 +695,7 @@ class TorchFunction:
         """Those of the outputs ``names`` that a call read as ``layout`` copies to or
         from component-major."""
         sig = self._root.sig
-        return [n for n in names if layout == "sample" and is_vector(sig, n)]
+        return [n for n in names if layout == "samples_first" and is_vector(sig, n)]
 
     def _in_layout(self, outputs, layout) -> dict:
         """The component-major ``outputs`` of a launch in the call's layout."""

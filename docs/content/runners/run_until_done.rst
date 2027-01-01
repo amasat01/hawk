@@ -12,6 +12,16 @@ until every sample is done:
                             x=x, v=v, k=k, omega=omega, dt=1e-3).run()
    assert report.done            # report.launches, .compactions, .reorders, ...
 
+To run once and get the state back, :func:`hawk.simulate` takes the same
+arguments, makes the loop, runs it, and returns a result whose ``state`` holds
+every output array (``result.x``) and whose ``report`` is the run's
+:class:`hawk.runner.RunReport`:
+
+.. code-block:: python
+
+   result = hawk.simulate(kernel, max_steps=10_000, x=x, v=v, dt=1e-3)
+   assert result.report.done
+
 The first argument is a plan, a kernel, a bound :func:`hawk.host_step` or a
 built :class:`hawk.Graph` (or an iterable of them, run as one step in the
 order written). The call binds the arrays once: the caller passes every array
@@ -72,3 +82,25 @@ launched the persistent entry, ``None`` otherwise. Pair the loop's figures with
 :meth:`hawk.runtime.BoundPlan.entry_reports`, whose entries carry registers,
 local memory, ``text_bytes`` (code size) and ``demand`` (threads per SM the
 launch asks for).
+
+What a build stores for the run
+-------------------------------
+
+A kernel passed to :func:`hawk.until_done` is built first, and what the build
+stored is part of the run. :func:`hawk.build` returns a
+:class:`hawk.artifact.Bundle`, the stored build: its ``hit`` says whether it
+compiled nothing, and each of its ``artifacts`` carries the unit's
+``description``. When a kernel has an automatic dispatch group, the run decides
+the group from the branch mix as it goes and states the outcome in
+:attr:`hawk.runner.RunReport.dispatch`. The cost figures the build stored for
+that decision are read with :func:`hawk.runtime.dispatch_costs`:
+
+.. code-block:: python
+
+   bundle = hawk.build([kernel], work_dir, targets=("host",))
+   hawk.runtime.dispatch_costs(bundle.artifacts[0].description)
+   # {'launch_us': None, 'plane_us_per_byte': None, 'local_over_plane': None}
+
+An empty record, or one whose figures are ``None`` as here, means the answer
+stated no costs for that profile. Dispatch groups are explained in
+:doc:`../tutorials/08_choosing_a_dispatch_strategy`.

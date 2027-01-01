@@ -1406,7 +1406,7 @@ def test_a_promotion_copy_can_be_made_an_error_by_a_filter(ops):
 
 
 @pytest.mark.parametrize("stated", [False, True], ids=["auto", "stated"])
-@pytest.mark.parametrize("layout", ["component", "sample"])
+@pytest.mark.parametrize("layout", ["samples_last", "samples_first"])
 def test_values_and_gradients_in_either_layout_match_numpy(tmp_path, layout, stated):
     rng = np.random.default_rng(0)
     v, w, g = (rng.normal(size=(3, 7)) for _ in range(3))
@@ -1414,7 +1414,7 @@ def test_values_and_gradients_in_either_layout_match_numpy(tmp_path, layout, sta
         vec_sum, cache_dir=tmp_path, layout=layout if stated else "auto"
     )
     with jax.default_device(_device("cpu")):
-        turn = (lambda a: a.T) if layout == "sample" else (lambda a: a)
+        turn = (lambda a: a.T) if layout == "samples_first" else (lambda a: a)
         args = jnp.asarray(turn(v)), jnp.asarray(turn(w))
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", LayoutWarning)
@@ -1439,7 +1439,7 @@ def test_a_layout_is_read_refused_settled_or_stated(tmp_path):
             for _ in range(3):
                 np.testing.assert_array_equal(fn(rows, rows), 2 * rows)
         assert [w.category for w in seen] == [LayoutWarning]
-        stated = hawk_jax.function(vec_sum, cache_dir=tmp_path, layout="sample")
+        stated = hawk_jax.function(vec_sum, cache_dir=tmp_path, layout="samples_first")
         np.testing.assert_array_equal(stated(square, square), 2 * square)
         with pytest.raises(ValueError, match=r"'v' must have shape \(n, 3\)"):
             stated(rows.T, rows.T)

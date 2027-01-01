@@ -143,7 +143,7 @@ def function(kernel, *, wrt=None, cache_dir=None, options=None, layout="auto"):
     :param options: the target options of the build (``{"<target id>.<key>": value}``, as
         :func:`hawk.deploy` takes them), one value for the kernel and every derivative.
     :param layout: how vector and matrix arrays lie: ``"auto"`` (read from each call's
-        shapes), ``"component"`` ``(width, n)`` or ``"sample"`` ``(n, width)``.
+        shapes), ``"samples_last"`` ``(width, n)`` or ``"samples_first"`` ``(n, width)``.
     :returns: a :class:`KernelFunction`.
     """
     return KernelFunction(
@@ -218,7 +218,7 @@ class KernelFunction:
             planes[name] = value if traced else jnp.asarray(value)
         shapes = {n: v.shape for n, v in planes.items()}
         layout = self._layout.read(self.name, sig, shapes, {}, stacklevel=2)
-        if layout == "sample":
+        if layout == "samples_first":
             self._transpose_in(planes)
         floats = [(n, v.dtype) for n, v in planes.items() if sig.is_float(n)]
         sample_floats = [(n, d) for n, d in floats if n not in self._params]
@@ -236,7 +236,7 @@ class KernelFunction:
             planes[name] = jnp.reshape(value, (1,)) if jnp.ndim(value) == 0 else value
         call = self._stepped or _primitive(self.level, self)
         out = list(call(*(planes[n] for n in sig.inputs)))
-        if layout == "sample":
+        if layout == "samples_first":
             out = [
                 value.T if is_vector(sig, name) else value
                 for name, value in zip(sig.outputs, out)
@@ -250,7 +250,7 @@ class KernelFunction:
         for name, value in planes.items():
             if not is_vector(sig, name):
                 continue
-            want = sample_shape(sig, name, "n", "sample")
+            want = sample_shape(sig, name, "n", "samples_first")
             if value.ndim != 2 or value.shape[1] != want[1]:
                 raise ShapeError(
                     f"{_WHO}: {self.name}: input {name!r} must have shape "

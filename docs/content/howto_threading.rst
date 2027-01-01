@@ -13,8 +13,17 @@ parallel without any care.
 
    # one runner per thread, or one runner shared by two threads: both are correct
    def work(plan, arrays):
-       runner = hawk.until_done(plan, max_steps=10_000, **arrays)
-       runner.run()
+       with hawk.until_done(plan, max_steps=10_000, **arrays) as runner:
+           runner.run()
+
+Closing
+-------
+
+A bound plan (``plan.bind(...)``), a runner and a graph free what the library holds for them when they are closed:
+``close()`` does it at once, closing twice is harmless, and every later call on a closed object is refused by name. Each is
+also a context manager, so ``with`` closes it when the block is left, an exception included (the exception passes on). A
+plan that a graph or a runner holds keeps running after its own ``close()``. A graph refuses to close while a host table
+or a driver graph taken from it is still alive; drop those first.
 
 A graph's runs stay ordered across threads: the first stage of each run waits
 on the device for the run before it, whichever thread launched it.
@@ -43,6 +52,14 @@ there would otherwise compete for the pool.
 hawk's launches make no OpenMP call. Forking while another thread makes its
 first call into an OpenMP runtime (an OpenMP-backed op, or your own parallel
 region) can hang the child under libomp: that is a limit of the runtime, not of hawk.
+
+Team threads of a build
+-----------------------
+
+``hawk.set_host_threads`` sizes the pool that runs a launch. The threads of a team stage of a *build* (the stages that
+reduce or factor across samples) are a build setting: ``HAWK_TEAM_THREADS`` is a whole number of threads to use in every
+team stage, and ``0``, or not set, leaves each stage its own size. It is read when a build states no settings of its own;
+``hawk.build_settings.BuildSettings(team_threads=N)`` states it for one build.
 
 Free-threaded CPython (3.14t and 3.15t) is supported and tested in CI. See
 :doc:`/content/graphs/graph_model` for the graph guard in context and :doc:`/content/installation` for

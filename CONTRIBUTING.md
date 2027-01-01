@@ -51,7 +51,7 @@ above the target in `docs/Makefile` say what it needs. Settings for these tools 
 
 - **Generated code mirrors the user's Python.** The emitted C++ keeps the user's names and structure, so it reads beside their
   source. A change to emit shows the generated code before and after for a small kernel.
-- **A new native function touches six files in two repos.** Follow
+- **A new native function is five edits in four repositories.** Follow
   [Add a native function](https://amasat01.github.io/hawk/content/contributing/add_a_native_function.html); the gate
   (`tests/test_math_namespace.py`) fails if a step is missed.
 - **Limits.** What hawk cannot spell is stated once, with the way out, in
@@ -61,8 +61,8 @@ above the target in `docs/Makefile` say what it needs. Settings for these tools 
 
 ## Style specifics
 
-`ruff` as configured in `pyproject.toml` (line length 88, pep257 docstrings). Run `ruff check .` before pushing.
+`ruff` as configured in `pyproject.toml` (rule set `F`). Run `ruff check .` before pushing.
 
 ## Release
 
-Every pull request to main carries one label: `release:patch`, `release:minor`, `release:major`, `release:rc`, or `release:none` for a docs-only change. The version is the latest `vX.Y.Z` git tag plus that label; nothing in the tree holds it. The pull request body is the release note. The whole flow is in [RELEASING.md](https://github.com/amasat01/raptor/blob/main/RELEASING.md).
+Every pull request to main carries one label: `release:patch`, `release:minor`, `release:major`, `release:rc`, or `release:none` for a docs-only change. The version is the one in the top heading of `CHANGELOG.md`; the label is checked against it (the release gate fails when the heading and the label give different versions). The pull request body is the release note. The whole flow is in [RELEASING.md](https://github.com/amasat01/raptor/blob/main/RELEASING.md).

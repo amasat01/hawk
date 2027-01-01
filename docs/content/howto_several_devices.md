@@ -26,6 +26,10 @@ plan(x=x0, a=2.0, y=y0)                   # runs on device 0
 plan(x=x1, a=2.0, y=y1)                   # runs on device 1
 ```
 
+A device is named by its exact id (`"cuda:1"`) or by the class word of its target: `"gpu"` is the first device of the GPU target and
+`"gpu:1"` the second, the same devices as `"cuda:0"` and `"cuda:1"`. Where a *target* is named (`targets=("cpu",)`, `targets=("gpu",)`),
+`"cpu"` is the class word of the host and `"gpu"` of the GPU. A class word that two served targets share is refused by name.
+
 `hawk.device_props("cuda:1")` reports the properties of one device (name, multiprocessor count, memory, the roofline
 ridge), so a script can size each device's share of the work. A launch refuses arrays that live on different devices, and
 names the two.

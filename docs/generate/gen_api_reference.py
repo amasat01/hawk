@@ -53,9 +53,11 @@ TOP_SECTIONS = (
     ),
 )
 
-# Modules that state no ``__all__`` and the few names of each a reader is sent to by the guide and the how-to pages.
+# Modules that state no ``__all__`` (and the version string of the top level, which no section lists) and the few names of
+# each a reader is sent to by the guide and the how-to pages.
 LISTED_WITHOUT_ALL = {
-    "hawk.backends": ("refused",),
+    "hawk.backends": ("found", "forget", "refused", "serving", "target_id"),
+    "hawk": ("__version__",),
     "hawk.build_settings": ("BuildSettings",),
     "hawk.targets": ("runs_here",),
 }

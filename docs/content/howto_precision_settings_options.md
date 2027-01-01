@@ -170,7 +170,7 @@ except hawk.HawkError as refusal:
 option 'profile' must be spelled '<target id>.<key>'
 ```
 
-The embedded C target takes its limits as the `profile=` of `hawk.embedded.export`; see [Embedded C target](embedded).
+The embedded C target takes its limits as the `profile=` of `hawk.embedded.export`; see [Embedded C target](embedded.md).
 
 ## See what a build would use
 

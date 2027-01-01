@@ -50,5 +50,22 @@ optimisation level and the options; a change in any of them is another entry. Se
 program, or a second kernel that generates the same code, does not compile again. Delete the
 folder to start fresh; it is only a cache.
 
+## Backend, target and device
+
+A **backend** is the compiled library that turns a description into a unit and runs it (`cpu`, `cuda`, `embedded-c`; see
+[Installation](installation)). A **target** is what a backend serves, the thing `hawk.build(targets=...)` builds: its exact ids
+are `host`, `cuda` and `embedded-c`. A **device** is where a launch runs: the host, or a GPU named `"cuda:0"`. Wherever a
+target is named you may also write its class word: `"cpu"` is the served host target and `"gpu"` the served GPU target, so
+`hawk.backends.exact_id("gpu")` is `"cuda"` on a machine whose GPU backend is installed. An exact id always wins over a class
+word, and a class two served targets share is refused by name. [Run on several devices](howto_several_devices) names the devices.
+
+## Load, plan and record
+
+`hawk.build(kernel, directory)` writes the built unit with its description into a folder, and `hawk.load(directory, name)` opens
+it again, so a later process runs it without compiling. `hawk.deploy(kernel)` is the **plan**: it builds on first use, keeps
+what it built, and is called to launch. `hawk.deploy(kernel, record=True)`, or a `hawk.Graph(record=True)`, makes a
+**record** of the run, which `hawk.reverse` reads to take a gradient ([Derivatives](derivatives)). Nothing in a plan or a record
+is needed to write a kernel.
+
 [Every form of a kernel, executed](examples/06_every_form_of_a_kernel) shows each of these
 steps from the outside. For how several kernels run as one graph, see `hawk.Graph`.

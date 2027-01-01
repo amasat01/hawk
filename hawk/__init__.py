@@ -167,17 +167,18 @@ _SUBMODULE_DOORS = (
 
 __all__ = ["__version__", *_AUTHORING, *_TOP_LEVEL_DOORS, *_SUBMODULE_DOORS]
 
+#: The installed version of ``raptor-hawk``: from the generated ``hawk/_version.py`` or the package
+#: metadata, ``"0.0.0+unknown"`` when neither can be read.
+__version__ = "0.0.0+unknown"
 try:
     from ._version import version as __version__
 except ImportError:  # a checkout that was never built: hawk/_version.py is generated
     try:
         from importlib.metadata import version as _metadata_version
 
-        #: The installed version of ``raptor-hawk``: from the generated ``hawk/_version.py`` or the package
-        #: metadata, ``"0.0.0+unknown"`` when neither can be read.
         __version__ = _metadata_version("raptor-hawk")
     except Exception:
-        __version__ = "0.0.0+unknown"
+        pass
 
 
 def __getattr__(name: str) -> Any:

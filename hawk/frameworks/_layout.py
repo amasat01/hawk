@@ -9,7 +9,8 @@ as the kernel takes it, or sample-major, ``(N, w)``. All arrays of a call share 
 the two. Under ``layout="auto"`` it is read from the shapes of the call: an array that
 fits only one of the two settles it, for the arrays that fit both (``N == w``) too;
 arrays that settle it differently, and a call whose vector arrays all fit both, are
-refused. ``"component"`` and ``"sample"`` state it and nothing is read. A plane of
+refused. ``"samples_last"`` (``(w, N)``) and ``"samples_first"`` (``(N, w)``) state it and
+nothing is read; the older words ``"component"`` and ``"sample"`` are refused by name. A plane of
 width 1, shape ``(N,)``, has one layout and settles none, but its length states
 ``N``: an array that fits both layouts only for another ``N`` fits neither.
 
@@ -26,6 +27,7 @@ from __future__ import annotations
 import warnings
 
 from hawk.errors import HawkError, LayoutWarning, ShapeError
+from hawk.retired import refuse_retired
 
 __all__ = [
     "LAYOUTS",
@@ -40,7 +42,12 @@ __all__ = [
 ]
 
 #: The values of a bridge's ``layout=``.
-LAYOUTS = ("auto", "component", "sample")
+LAYOUTS = ("auto", "samples_last", "samples_first")
+
+#: Each retired word of ``layout=`` and the row of :data:`hawk.retired.RETIRED` that refuses it.
+_MAJOR = {"samples_last": "component-major", "samples_first": "sample-major"}
+
+_RETIRED_WORDS = {"component": "layout component", "sample": "layout sample"}
 
 
 def warn_promoted(name, have, want, *, stacklevel=1) -> None:
@@ -73,7 +80,7 @@ def is_vector(sig, name) -> bool:
 def sample_shape(sig, name, n, layout, cells=1) -> tuple:
     """The shape of slot ``name`` for ``n`` samples in a call read as ``layout``."""
     shape = sig.shape(name, n, cells)
-    return shape[::-1] if layout == "sample" and is_vector(sig, name) else shape
+    return shape[::-1] if layout == "samples_first" and is_vector(sig, name) else shape
 
 
 def scalar_plane(sig, shapes) -> tuple | None:
@@ -87,7 +94,7 @@ def scalar_plane(sig, shapes) -> tuple | None:
 
 
 def _fits(shape, width) -> str | None:
-    """``"component"``, ``"sample"``, ``"both"``, or ``None`` for a shape that is
+    """``"samples_last"``, ``"samples_first"``, ``"both"``, or ``None`` for a shape that is
     neither (the shape check refuses it)."""
     if len(shape) != 2:
         return None
@@ -95,7 +102,7 @@ def _fits(shape, width) -> str | None:
     if component and sample:
         return "both"
     if component or sample:
-        return "component" if component else "sample"
+        return "samples_last" if component else "samples_first"
     return None
 
 
@@ -104,6 +111,13 @@ class CallLayout:
 
     def __init__(self, who, stated) -> None:
         """``who`` names the bridge in refusals."""
+        if stated in _RETIRED_WORDS:
+            refuse_retired(
+                _RETIRED_WORDS[stated],
+                who=who,
+                word=stated,
+                new=LAYOUTS[1] if stated == "component" else LAYOUTS[2],
+            )
         if stated not in LAYOUTS:
             raise HawkError(
                 f"{who}: layout={stated!r} is not one of {', '.join(map(repr, LAYOUTS))}"
@@ -113,7 +127,7 @@ class CallLayout:
         self._warned = False
 
     def read(self, kernel, sig, inputs, outs, *, stacklevel=1) -> str:
-        """The layout, ``"component"`` or ``"sample"``, of a call of ``kernel`` over
+        """The layout, ``"samples_last"`` or ``"samples_first"``, of a call of ``kernel`` over
         the input shapes ``inputs`` and the ``out=`` shapes ``outs`` (``{name: shape}``).
         The inputs settle it, the ``out=`` arrays only where no input does. An ``out=``
         in the other layout is refused. The first call ``"auto"`` reads as sample-major
@@ -135,20 +149,20 @@ class CallLayout:
                         if kind == "both" and shapes[name][0] != counted[1]:
                             found[name] = None
             layout, witness = self._detect(kernel, sig, inputs, kinds, outs, given)
-        other = "sample" if layout == "component" else "component"
+        other = "samples_first" if layout == "samples_last" else "samples_last"
         wrong = sorted(name for name, kind in given.items() if kind == other)
         if wrong:
             raise ShapeError(
                 f"{self.who}: {kernel!r}: out[{wrong[0]!r}] has shape "
-                f"{tuple(outs[wrong[0]])}, {other}-major, in a call read as "
-                f"{layout}-major; pass every array in one layout"
+                f"{tuple(outs[wrong[0]])}, {_MAJOR[other]}, in a call read as "
+                f"{_MAJOR[layout]}; pass every array in one layout"
             )
-        if self.stated == "auto" and layout == "sample" and not self._warned:
+        if self.stated == "auto" and layout == "samples_first" and not self._warned:
             name, shape = witness
             warnings.warn(
                 f"{self.who}: {kernel!r}: {name!r} has shape {shape}, sample-major: "
                 "arrays are copied into the component-major layout and results copied "
-                'back; pass component-major arrays (layout="component") to bind them '
+                'back; pass component-major arrays (layout="samples_last") to bind them '
                 "without a copy (warned once for this function)",
                 LayoutWarning,
                 stacklevel=stacklevel + 1,
@@ -161,11 +175,11 @@ class CallLayout:
         ``"auto"`` call."""
         for shapes, found in ((inputs, kinds), (outs, given)):
             settled = {
-                name: k for name, k in found.items() if k in ("component", "sample")
+                name: k for name, k in found.items() if k in ("samples_last", "samples_first")
             }
             if len(set(settled.values())) > 1:
                 listed = ", ".join(
-                    f"{n!r} {tuple(shapes[n])} is {k}-major"
+                    f"{n!r} {tuple(shapes[n])} is {_MAJOR[k]}"
                     for n, k in sorted(settled.items())
                 )
                 raise ShapeError(
@@ -182,7 +196,7 @@ class CallLayout:
                     raise ShapeError(
                         f"{self.who}: {kernel!r}: {name!r} has shape {shape}, which "
                         f"reads both as component-major ({sig.width(name)}, N) and as "
-                        'sample-major (N, width); state layout="component" or '
-                        'layout="sample" on the function'
+                        'sample-major (N, width); state layout="samples_last" or '
+                        'layout="samples_first" on the function'
                     )
-        return "component", None
+        return "samples_last", None

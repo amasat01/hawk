@@ -64,3 +64,5 @@ of a few words:
 a whole number of rows. `fast_entries` and `auto_segmented_set` are `True` or `False`. The `contraction` setting does not exist; asking for it is refused with this sentence:
 
 > contraction is not a build setting: the backend's facts choose, per scalar type and architecture, whether a dense contraction runs as the kernel's own loop or as a matrix product
+
+Every setting, with what it sets, and every key of a description are on [Build settings and description keys](build-settings.md).

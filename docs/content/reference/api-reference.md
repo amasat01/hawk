@@ -510,13 +510,26 @@ Modules `hawk` opens for you on first use. Each has its own section below.
    hawk.trace.flow.source_available
 ```
 
+## `hawk`
+
+```{eval-rst}
+.. autosummary::
+   :toctree: generated
+
+   hawk.__version__
+```
+
 ## `hawk.backends`
 
 ```{eval-rst}
 .. autosummary::
    :toctree: generated
 
+   hawk.backends.found
+   hawk.backends.forget
    hawk.backends.refused
+   hawk.backends.serving
+   hawk.backends.target_id
 ```
 
 ## `hawk.build_settings`

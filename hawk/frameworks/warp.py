@@ -103,7 +103,7 @@ def function(kernel, *, wrt=None, cache_dir=None, options=None, layout="auto"):
     :param options: the target options of the build (``{"<target id>.<key>": value}``, as
         :func:`hawk.deploy` takes them), one value for the kernel and its derivative.
     :param layout: how vector and matrix arrays lie: ``"auto"`` (read from each call's
-        shapes), ``"component"`` ``(width, n)`` or ``"sample"`` ``(n, width)``.
+        shapes), ``"samples_last"`` ``(width, n)`` or ``"samples_first"`` ``(n, width)``.
     :returns: a :class:`WarpFunction`.
     """
     return WarpFunction(
@@ -356,7 +356,7 @@ class WarpFunction:
         sig = self._root.sig
         made = dict(values)
         for name, array in values.items():
-            reorder = layout == "sample" and is_vector(sig, name)
+            reorder = layout == "samples_first" and is_vector(sig, name)
             view = array.transpose() if reorder else array
             if not view.is_contiguous:
                 if not array.is_contiguous:
@@ -428,7 +428,7 @@ class WarpFunction:
                         f"{self.name}: out[{name!r}] is the input array, and the step "
                         "overwrites the value its gradient needs; pass a new array"
                     )
-            if layout == "sample" and is_vector(sig, name):
+            if layout == "samples_first" and is_vector(sig, name):
                 reordered[name] = array if array is not None else empty(name, shape)
                 array = None
             outs.append(array if array is not None else empty(name, sig.shape(name, n)))

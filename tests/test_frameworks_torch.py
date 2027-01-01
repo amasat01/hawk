@@ -380,17 +380,17 @@ def _pair_case(dev, n, seed=0):
 
 def _as(layout, array, dev, **kwargs):
     """The component-major NumPy ``array`` as a contiguous tensor of ``layout``."""
-    return _tensor(array.T if layout == "sample" else array, dev, **kwargs)
+    return _tensor(array.T if layout == "samples_first" else array, dev, **kwargs)
 
 
 def _from(layout, tensor):
     """A tensor of ``layout`` as a component-major NumPy array."""
     array = _numpy(tensor)
-    return array.T if layout == "sample" else array
+    return array.T if layout == "samples_first" else array
 
 
-@pytest.mark.parametrize("stated", ["auto", "component", "sample"])
-@pytest.mark.parametrize("layout", ["component", "sample"])
+@pytest.mark.parametrize("stated", ["auto", "samples_last", "samples_first"])
+@pytest.mark.parametrize("layout", ["samples_last", "samples_first"])
 @pytest.mark.parametrize("dev", DEVICES)
 def test_values_and_gradients_in_either_layout_match_numpy(cache, dev, layout, stated):
     fn = _wrap(pair, cache, layout=stated)
@@ -404,7 +404,7 @@ def test_values_and_gradients_in_either_layout_match_numpy(cache, dev, layout, s
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", LayoutWarning)
         a = fn(tv, tu)
-    assert a.shape == ((7, 3) if layout == "sample" else (3, 7))
+    assert a.shape == ((7, 3) if layout == "samples_first" else (3, 7))
     assert a.is_contiguous()
     (a * _as(layout, w, dev)).sum().backward()
     np.testing.assert_allclose(_from(layout, a), value, rtol=1e-15, atol=1e-15)
@@ -425,9 +425,9 @@ def test_a_square_plane_is_refused_alone_settled_by_another_or_by_a_statement(
         square(_tensor(v, dev), cd, mask)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", LayoutWarning)
-        settled = auto(_as("sample", v, dev), _as("sample", u, dev))
+        settled = auto(_as("samples_first", v, dev), _as("samples_first", u, dev))
     np.testing.assert_allclose(_numpy(settled).T, value, rtol=1e-15, atol=1e-15)
-    for stated, rows in (("component", v), ("sample", v.T)):
+    for stated, rows in (("samples_last", v), ("samples_first", v.T)):
         a = _wrap(drag, cache, layout=stated)(_tensor(rows, dev), cd, mask)
         want = -0.3 * np.linalg.norm(v, axis=0) * v
         np.testing.assert_allclose(_from(stated, a), want, rtol=1e-14, atol=0)
@@ -436,13 +436,13 @@ def test_a_square_plane_is_refused_alone_settled_by_another_or_by_a_statement(
 def test_arrays_that_disagree_on_the_layout_are_refused(cache):
     v, u, *_ = _pair_case("cpu", 7)
     with pytest.raises(HawkError, match="share one layout"):
-        _wrap(pair, cache)(_as("sample", v, "cpu"), _tensor(u, "cpu"))
+        _wrap(pair, cache)(_as("samples_first", v, "cpu"), _tensor(u, "cpu"))
 
 
 def test_a_sample_major_call_warns_once_for_a_function(cache):
     v, u, *_ = _pair_case("cpu", 7)
     fn = _wrap(pair, cache)
-    args = _as("sample", v, "cpu"), _as("sample", u, "cpu")
+    args = _as("samples_first", v, "cpu"), _as("samples_first", u, "cpu")
     with warnings.catch_warnings(record=True) as seen:
         warnings.simplefilter("always")
         for _ in range(3):
@@ -468,8 +468,8 @@ def test_a_noncontiguous_input_is_copied_with_a_warning(cache, dev):
 @pytest.mark.parametrize("dev", DEVICES)
 def test_out_is_written_in_the_layout_of_the_call(cache, dev):
     v, u, _, value, _ = _pair_case(_device(dev), 7)
-    fn = _wrap(pair, cache, layout="sample")
-    args = _as("sample", v, dev), _as("sample", u, dev)
+    fn = _wrap(pair, cache, layout="samples_first")
+    args = _as("samples_first", v, dev), _as("samples_first", u, dev)
     out = torch.empty((7, 3), dtype=torch.float64, device=dev)
     version = out._version
     assert fn(*args, out=(out,)) is out and out._version > version
@@ -484,7 +484,7 @@ def test_out_is_written_in_the_layout_of_the_call(cache, dev):
 
 @pytest.mark.parametrize("dev", DEVICES)
 def test_a_sample_major_state_plane_steps_in_place(cache, dev):
-    fn = _wrap(push, cache, layout="sample")
+    fn = _wrap(push, cache, layout="samples_first")
     p = _tensor(np.arange(10.0).reshape(5, 2), _device(dev))
     mask = torch.arange(5, device=dev) == 2
     assert fn(mask, p, out=(p,)) is p
@@ -495,7 +495,7 @@ def test_a_sample_major_state_plane_steps_in_place(cache, dev):
 
 def test_a_free_transposed_view_is_bound_without_a_copy(cache):
     v, u, *_ = _pair_case("cpu", 7)
-    fn = _wrap(pair, cache, layout="sample")
+    fn = _wrap(pair, cache, layout="samples_first")
     held = _tensor(v, "cpu"), _tensor(u, "cpu")
     with torch.no_grad():
         a = fn(held[0].T, held[1].T)
@@ -666,13 +666,13 @@ def _drag_directions(dev):
     return _tensor(rng.normal(size=(3, 7)), dev), _tensor([0.4], dev)
 
 
-@pytest.mark.parametrize("layout", ["component", "sample"])
+@pytest.mark.parametrize("layout", ["samples_last", "samples_first"])
 @pytest.mark.parametrize("dev", DEVICES)
 def test_tangents_match_torch_forward_mode_of_the_law(cache, dev, layout):
     c = _case(_device(dev), grad=False)
     along = _drag_directions(dev)
     fn = _wrap(drag, cache, layout=layout)
-    turn = (lambda a: a.T.contiguous()) if layout == "sample" else (lambda a: a)
+    turn = (lambda a: a.T.contiguous()) if layout == "samples_first" else (lambda a: a)
     (got,) = _forward(
         lambda v, cd: fn(v, cd, c["t"]),
         (turn(c["v"]), c["cd"]),
@@ -937,8 +937,8 @@ def test_a_compiled_sum_param_number_and_state_step_match_eager(
 
 def test_a_call_only_eager_code_serves_breaks_a_compiled_graph(cache):
     v, u, _, value, _ = _pair_case("cpu", 7)
-    fn = _wrap(pair, cache, layout="sample")
-    args = _as("sample", v, "cpu"), _as("sample", u, "cpu")
+    fn = _wrap(pair, cache, layout="samples_first")
+    args = _as("samples_first", v, "cpu"), _as("samples_first", u, "cpu")
     broken = torch.compile(lambda v, u: fn(v, u) * 1.0, backend="aot_eager")
     np.testing.assert_allclose(_numpy(broken(*args)).T, value, rtol=1e-15, atol=1e-15)
     whole = torch.compile(

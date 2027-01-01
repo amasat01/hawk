@@ -63,7 +63,7 @@ class Structure:
 HostTeam = Structure("HostTeam", _aerie.EG_STRUCTURE_HOST_TEAM)
 #: One serial call per partition: the reference every other structure is judged against.
 HostSerial = Structure("HostSerial", _aerie.EG_STRUCTURE_HOST_SERIAL)
-#: One device launch per partition, on the device library's door.
+#: One device launch per partition, through the device library's runtime.
 DeviceKernel = Structure("DeviceKernel", _aerie.EG_STRUCTURE_DEVICE)
 
 

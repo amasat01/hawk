@@ -7,8 +7,8 @@ in the same runtime calls.
 
 hawk's part is what no target decides: it resolves an array's name to its slot from the kernel's description,
 classifies each array's layout, infers and checks the sample count and refuses a wrong argument by name, all
-the failures of one call together. Everything that runs is the library's, reached through one
-:class:`_aerie.Door` (:meth:`hawk.backends.Backend._runtime_door`): the unit is loaded, each array is wrapped as an array,
+the failures of one call together. Everything that runs is the library's, reached through the runtime of the
+backend that serves the target: the unit is loaded, each array is wrapped as an array,
 a plan is made over the range, the arrays are bound and the plan is launched. The scratch arrays a kernel
 owns (the finished counter, the active set of a runner's plans, the compensation companions, the rows of a sum over samples, the
 arrays between the stages of a split kernel) are made and folded by the runtime, so no array library is needed
@@ -2581,7 +2581,7 @@ def run(
     name (``base=`` and ``count=`` are a loaded kernel's).
 
     ``count`` defaults to ``n_samples``, and ``n_samples`` to the count
-    every bound per-sample array agrees on (:func:`_n_from`). Output
+    every bound per-sample array agrees on. Output
     arrays are the caller's, written in place; this returns nothing. A
     thread-box kernel (description ``launch.box``) and a kernel that reads an index set run over the
     whole range: the library refuses ``base=`` and ``count=`` for them.

@@ -49,7 +49,7 @@ def in_scope() -> bool:
 
 
 def apply(door: Any) -> None:
-    """State the stream of the scope to ``door`` on the calling thread, at call time, before every launch a runtime queues. The
+    """State the stream of the scope to the runtime passed as the argument, on the calling thread, at call time, before every launch a runtime queues. The
     scope is read on the calling thread and the runtime keeps its stream in use per thread, so a launch made on another thread is
     placed by that thread's own scope. Outside every scope there is nothing to state: leaving a scope has already put back the
     runtimes its thread used."""

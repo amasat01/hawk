@@ -55,7 +55,7 @@ def sample_count(name, sig, values, layout) -> int:
     per sample, else off its first per-sample array, once every array has the shape
     ``sig`` declares for it in that layout."""
     counts = [
-        a.shape[0] if layout == "sample" and is_vector(sig, n) else a.shape[-1]
+        a.shape[0] if layout == "samples_first" and is_vector(sig, n) else a.shape[-1]
         for n, a in values.items()
         if not sig.is_cell(n) and len(a.shape)
     ]

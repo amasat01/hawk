@@ -169,6 +169,14 @@ TRIGGERS = {
         {"where": "hawk.scatter(bits)[key] |= v", "name": "bits"},
     ),
     "dispatch kind=": (lambda: hm.dispatch(kind=1, branches=[1.0, 2.0]), {}),
+    "layout component": (
+        lambda: _bridge_layout("component"),
+        {"who": "hawk.frameworks.jax", "word": "component", "new": "samples_last"},
+    ),
+    "layout sample": (
+        lambda: _bridge_layout("sample"),
+        {"who": "hawk.frameworks.jax", "word": "sample", "new": "samples_first"},
+    ),
     "sink banded": (lambda: hawk.ext.sink_contract("banded"), {}),
     "ext.SinkPolicy": (_ext_name("SinkPolicy"), {}),
     "ext.sink_policy": (_ext_name("sink_policy"), {}),
@@ -211,6 +219,12 @@ TRIGGERS = {
     "backends.reset_store": (lambda: importlib.import_module("hawk.backends").reset_store, {}),
     "graph_builder.make_builder": (lambda: importlib.import_module("hawk.graph_builder").make_builder, {}),
 }
+
+
+def _bridge_layout(word):
+    from hawk.frameworks._layout import CallLayout
+
+    return CallLayout("hawk.frameworks.jax", word)
 
 
 def test_every_retired_form_has_a_row_and_every_row_a_form():
