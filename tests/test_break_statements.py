@@ -362,7 +362,7 @@ REFUSALS = [
      "        s = s * 2.0\n        if s > 1.0:\n            out.contribute(s)\n"
      "            break\n", "takes only assignments"),
     ("a reduction", _HEAD + "        if s > 1.0:\n            r = hawk.sum(s)\n"
-     "            break\n", "reduces over the samples, a collective every lane reaches"),
+     "            break\n", "reduces over the samples, a collective every sample reaches"),
     ("a statement before the break that is no assignment",
      _HEAD + "        if s > 1.0:\n            pass\n            break\n",
      "takes only assignments"),

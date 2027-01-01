@@ -1911,7 +1911,7 @@ def _check_view_store(
                         n,
                         filename,
                         f"hawk.{n.func.attr}(...) reduces over the samples, a "
-                        "collective every lane reaches: it may not sit inside a "
+                        "collective every sample reaches: it may not sit inside a "
                         "branch or a `for`; reduce at the top level and fold the "
                         "condition into where=",
                     )
