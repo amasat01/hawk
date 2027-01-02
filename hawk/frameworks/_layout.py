@@ -25,6 +25,7 @@ from the caller of the warning function to the line that is the call site.
 from __future__ import annotations
 
 import warnings
+from types import MappingProxyType
 
 from hawk.errors import HawkError, LayoutWarning, ShapeError
 from hawk.retired import refuse_retired
@@ -45,9 +46,13 @@ __all__ = [
 LAYOUTS = ("auto", "samples_last", "samples_first")
 
 #: Each retired word of ``layout=`` and the row of :data:`hawk.retired.RETIRED` that refuses it.
-_MAJOR = {"samples_last": "component-major", "samples_first": "sample-major"}
+_MAJOR = MappingProxyType(
+    {"samples_last": "component-major", "samples_first": "sample-major"}
+)
 
-_RETIRED_WORDS = {"component": "layout component", "sample": "layout sample"}
+_RETIRED_WORDS = MappingProxyType(
+    {"component": "layout component", "sample": "layout sample"}
+)
 
 
 def warn_promoted(name, have, want, *, stacklevel=1) -> None:
@@ -175,7 +180,9 @@ class CallLayout:
         ``"auto"`` call."""
         for shapes, found in ((inputs, kinds), (outs, given)):
             settled = {
-                name: k for name, k in found.items() if k in ("samples_last", "samples_first")
+                name: k
+                for name, k in found.items()
+                if k in ("samples_last", "samples_first")
             }
             if len(set(settled.values())) > 1:
                 listed = ", ".join(
