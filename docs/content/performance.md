@@ -1,0 +1,54 @@
+# Performance
+
+RAPTOR lets you focus on the application while still making efficient use of
+GPUs. This section measures that on two workloads, a fixed-step one and an
+adaptive one, against other common ways of writing the same computation, on
+both a GPU and a CPU, and publishes every number the run produced, including
+the regimes where another approach is faster.
+
+Wall time to integrate a million samples, each stopping at its own step: one
+bar per tool, log scale. Pick a device with the tabs; the pick carries over to
+every page in this section.
+
+## Where each tool covers the work
+
+How hawk compares with the other tools on the same committed cards is on the [family site](https://amasat01.github.io/compare.html).
+
+## Adaptive RK7(8) orbits: GPU
+
+```{include} /content/_generated/perf_card_gpu_overview.md
+```
+
+## Adaptive RK7(8) orbits: CPU
+
+```{include} /content/_generated/perf_card_cpu_overview.md
+```
+
+## Where to go next
+
+- [Adaptive RK7(8)](/content/performance/rk78): every arm and every N, and how to swap in another embedded pair.
+- [Which commits ran](https://github.com/amasat01/hawk/blob/main/benchmarks/card_provenance.json): the hawk
+  commit behind every card file.
+- [Reading the numbers](/content/performance/reading): where each approach wins, and why.
+- [Where the performance comes from](/content/performance/mechanism): the mechanisms behind the
+  numbers, each with its card evidence.
+- [Workloads](/content/performance/workload): what is
+  measured and what each arm does.
+- [Method](/content/performance/method): how a number is produced.
+- [Reproduce](/content/performance/reproduce): the cards on your machine or a cloud VM.
+- [What the cards cover](/content/performance/coverage): every feature, its row, stage or reason.
+- [Hardware caveat](/content/performance/hardware): what transfers to other devices.
+
+```{toctree}
+:hidden:
+:maxdepth: 1
+
+/content/performance/rk78
+/content/performance/reading
+/content/performance/mechanism
+/content/performance/workload
+/content/performance/method
+/content/performance/reproduce
+/content/performance/hardware
+/content/performance/coverage
+```

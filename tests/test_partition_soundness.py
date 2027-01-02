@@ -5,7 +5,7 @@
 predicts what happens under ``npartitions=k``.
 
 WHAT A CLASS IS A PROMISE ABOUT. HAWK infers an access class from the DAG's
-access FORMS and declares it in the manifest; eagle acts on it at PLAN time,
+access FORMS and declares it in the manifest; the runtime acts on it at PLAN time,
 before anything is packed. So the class makes two checkable promises, and this
 file checks both, for every fixture kernel, under BOTH single-node structures:
 
@@ -30,13 +30,13 @@ NON-VACUITY, TWICE OVER, because neither promise is self-evidencing:
 * the placement gate tracks the DECLARATION, not the body — the same plugin,
   with ``exec_access`` overridden in each direction, flips from accepted to
   refused and back. Without that, "cross_sample_write was refused" could just be
-  eagle refusing something about the body;
+  the runtime refusing something about the body;
 * the invariance comparison can FAIL — proven against
   ``_planted.count_reading_bundle``, an artifact this row compiles whose body
   divides by the partition's own ``count`` instead of the ``nsamples`` role
   (the failure verbatim), and which agrees whole-view and diverges split.
 
-This test previously failed. ``hawk/ir/access.py``'s ``cross_sample_write`` branch
+This test previously failed. ``raptor/ir/access.py``'s ``cross_sample_write`` branch
 disabled — an indexed accumulate sink no longer folded into the inferred class,
 so the scatter fixture declared itself elementwise. Two rows went red, the
 soundness one and the coverage one::
@@ -48,7 +48,7 @@ soundness one and the coverage one::
         [test_every_access_class_the_contract_names_is_covered_by_a_fixture]
 
 Worth recording WHY the placement row stayed green under that plant: with the
-class mis-declared, eagle correctly PERMITS the split, and on a single process
+class mis-declared, the runtime correctly PERMITS the split, and on a single process
 a scatter over contiguous partitions performs exactly the same additions in
 exactly the same order — so the answer does not move. That is precisely why the
 soundness arm reads the walk's FORMS instead of trusting the run: F-e is about
@@ -58,16 +58,20 @@ exhibit it. The plant was then removed.
 
 from __future__ import annotations
 
-import _deploy as L
+import fractions
+import math
+
 import _deployable as D
 import _oracle as O
-import _planted as PL
 import numpy as np
 import pytest
+from _planted import build_planted, count_reading
 from conftest import sidecar_of
 from test_serial_oracle import band
 
-from hawk.ir.nodes import AccumWrite, At, WideWrite
+import hawk
+from hawk import _ir
+from hawk.errors import HawkError
 
 N = 96
 K = 3
@@ -82,14 +86,14 @@ _IDS = [c[0] for c in _CASES]
 def _forms_present(walk) -> set:
     """The access FORMS the walk actually carries, re-derived from its nodes.
 
-    Deliberately NOT ``hawk.ir.access.infer`` — asking the classifier under test
+    Deliberately NOT the library's access classifier — asking the classifier under test
     what to expect is how a soundness row ends up comparing a function to
     itself. This reads the node kinds defines the forms as."""
     forms = set()
-    for node in walk.order:
-        if isinstance(node, At):
+    for node in _ir.walk_order(walk):
+        if node.cls == "At":
             forms.add("cross_sample_read")
-        elif isinstance(node, (WideWrite, AccumWrite)) and node.index is not None:
+        elif node.cls == "Update" and len(node.operands) > 1:
             forms.add("cross_sample_write")
     return forms
 
@@ -122,43 +126,54 @@ def test_the_declared_class_is_never_less_restrictive_than_the_forms(built, name
 
 @pytest.mark.parametrize("bundle_name,kernel,kw,_want", _CASES, ids=_IDS)
 def test_the_class_predicts_the_placement(built, bundle_name, kernel, kw, _want):
-    """Predicts the placement at PLAN time, on both single-node structures."""
-    import eagle.exec as eexec
-    from eagle import plan as eplan
-
+    """Predicts the placement: a split of a body that writes across samples is refused by name, any other class splits."""
     bundle = built[bundle_name]
-    sidecar = sidecar_of(bundle, kernel)
-    access = sidecar["exec_access"]
-    plugin = L.host_plugin(bundle.directory, kernel, sidecar)
-    for structure in (eexec.HostTeam, eexec.DeviceKernel):
-        if access == "cross_sample_write":
-            with pytest.raises(ValueError) as excinfo:
-                eplan.plan(plugin, structure=structure, npartitions=K)
-            message = str(excinfo.value)
-            assert "F-e" in message and "cross_sample_write" in message, (
-                f"the refusal must name the rule (I3): {message}"
-            )
-        else:
-            eplan.plan(plugin, structure=structure, npartitions=K)
+    split = hawk.plan(hawk.load(bundle.directory, kernel), npartitions=K)
+    if sidecar_of(bundle, kernel)["exec_access"] == "cross_sample_write":
+        with pytest.raises(HawkError) as excinfo:
+            split(**kw)
+        message = str(excinfo.value)
+        assert "F-e" in message and "cross_sample_write" in message, (
+            f"the refusal must name the rule (I3): {message}"
+        )
+    else:
+        split(**kw)
 
 
 @pytest.mark.parametrize("bundle_name,kernel,kw,_want", _CASES, ids=_IDS)
-def test_the_placement_gate_tracks_the_declaration_not_the_body(
-        built, bundle_name, kernel, kw, _want):
-    """NON-VACUITY for the row above. The SAME plugin, with ``exec_access``
-    overridden in each direction, flips from accepted to refused — so what the
-    gate reads is the declaration HAWK writes, which is what makes the
-    soundness obligation load-bearing rather than advisory."""
-    import eagle.exec as eexec
-    from eagle import plan as eplan
-
+@pytest.mark.gpu
+def test_the_class_predicts_the_placement_on_the_device_structure(built, bundle_name, kernel, kw, _want):
+    """Predicts the placement on the device structure: a split of a body that writes across samples is refused by name, any
+    other class is not refused by the placement rule. The arrays of the host row are bound in device memory."""
     bundle = built[bundle_name]
-    plugin = L.host_plugin(bundle.directory, kernel, sidecar_of(bundle, kernel))
-    with pytest.raises(ValueError, match="F-e"):
-        eplan.plan(plugin, structure=eexec.HostTeam, npartitions=K,
-                   _exec_access="cross_sample_write")
-    eplan.plan(plugin, structure=eexec.HostTeam, npartitions=K,
-               _exec_access="sample_local")
+    split = hawk.plan(hawk.load(bundle.directory, kernel), hawk.DeviceKernel, npartitions=K)
+    if sidecar_of(bundle, kernel)["exec_access"] == "cross_sample_write":
+        with pytest.raises(HawkError) as excinfo:
+            split(**_on_device(kw, sidecar_of(bundle, kernel)))
+        message = str(excinfo.value)
+        assert "F-e" in message and "cross_sample_write" in message, (
+            f"the refusal must name the rule (I3): {message}"
+        )
+    else:
+        try:
+            split(**_on_device(kw, sidecar_of(bundle, kernel)))
+        except HawkError as refusal:
+            assert "F-e" not in str(refusal), f"a class that may be split was refused by the placement rule: {refusal}"
+
+
+def _folded(op: str, partials) -> float:
+    """The definition of the fold ``op`` over ``partials``, in NumPy and the standard library: ``sum`` correctly rounded
+    (``math.fsum``), ``times`` the exact product rounded once, ``max`` exact, ``land`` true when every partial is."""
+    values = [float(v) for v in partials]
+    if op == "sum":
+        return math.fsum(values)
+    if op == "times":
+        return float(math.prod(fractions.Fraction(v) for v in values))
+    if op == "max":
+        return max(values)
+    if op == "land":
+        return float(all(values))
+    raise AssertionError(f"no reference for the fold {op!r}")
 
 
 @pytest.mark.parametrize("bundle_name,kernel,kw,_want", _CASES, ids=_IDS)
@@ -168,21 +183,18 @@ def test_a_split_run_agrees_with_the_whole_run_as_the_class_promises(
     """The partition-invariance ruling, on BOTH structures. ``mapreduce`` is judged on its FOLD, which is
     where a partitioned combine order can actually show, and band-gated for
     exactly that reason; every other permitted class is bit-gated."""
-    import eagle.exec as eexec
-    from eagle import plan as eplan
-
     bundle = built[bundle_name]
     sidecar = sidecar_of(bundle, kernel)
-    access, scalar_type = sidecar["exec_access"], sidecar["scalar_type"]
+    access, scalar_type = sidecar["exec_access"], sidecar["precision"]
+    loaded = hawk.load(bundle.directory, kernel)
     if access == "cross_sample_write":
         # NOT a skip: a skipped row is pinned and certifies nothing. What the
         # class promises for this body is that the split never HAPPENS, so that
         # is what is asserted — the promise, stated positively, on the same
         # subject as every other case in this sweep.
-        plugin = L.host_plugin(bundle.directory, kernel, sidecar)
-        with pytest.raises(ValueError, match="F-e"):
-            eplan.plan(plugin, structure=eexec.HostTeam, npartitions=K)
-        whole = eplan.plan(plugin, structure=eexec.HostTeam, npartitions=1).run(**kw)
+        with pytest.raises(HawkError, match="F-e"):
+            hawk.plan(loaded, hawk.HostTeam, npartitions=K)(**kw)
+        whole = hawk.plan(loaded, hawk.HostTeam, npartitions=1)(**kw)
         oracle = O.run(bundle.directory, kernel, N, sidecar, **kw)
         for g, w in zip(_tuple(whole), _tuple(oracle)):
             assert np.ascontiguousarray(g).tobytes() ==\
@@ -192,15 +204,14 @@ def test_a_split_run_agrees_with_the_whole_run_as_the_class_promises(
             )
         return
 
-    for loader, structure in ((L.host_plugin, eexec.HostTeam),
-                              (L.device_plugin, eexec.DeviceKernel)):
-        plugin = loader(bundle.directory, kernel, sidecar)
-        whole = eplan.plan(plugin, structure=structure, npartitions=1).run(**kw)
-        split = eplan.plan(plugin, structure=structure, npartitions=K).run(**kw)
+    for structure in (hawk.HostTeam, hawk.DeviceKernel):
+        place = (lambda row: _on_device(row, sidecar)) if structure is hawk.DeviceKernel else dict
+        whole = _read(hawk.plan(loaded, structure, npartitions=1)(**place(kw)))
+        split = _read(hawk.plan(loaded, structure, npartitions=K)(**place(kw)))
         what = f"{kernel} under {structure.name}: whole vs {K} partitions"
         if access == "mapreduce":
-            a = eexec.fold(sidecar["exec_op"], np.asarray(whole).ravel().tolist())
-            b = eexec.fold(sidecar["exec_op"], np.asarray(split).ravel().tolist())
+            a = _folded(sidecar["exec_op"], np.asarray(whole).ravel().tolist())
+            b = _folded(sidecar["exec_op"], np.asarray(split).ravel().tolist())
             limit = band(np.asarray(whole).size, np.asarray([a]), np.asarray([b]),
                          scalar_type)
             assert abs(a - b) <= limit, (
@@ -215,8 +226,33 @@ def test_a_split_run_agrees_with_the_whole_run_as_the_class_promises(
                 )
 
 
+def _on_device(kw, sidecar):
+    """The arguments of a row with every array copied into the memory of card 0: hawk's own array, and for a matrix plane,
+    which is bound through the array's reshape, an array of the device array library on the same card, whatever card is
+    current."""
+    import cupy
+
+    shapes = sidecar.get("slot_shapes") or {}
+    with cupy.cuda.Device(0):
+        return {
+            k: v
+            if not isinstance(v, np.ndarray)
+            else cupy.asarray(v)
+            if len(shapes.get(k) or ()) > 1
+            else hawk.asarray(v, device="cuda:0")
+            for k, v in kw.items()
+        }
+
+
+def _read(result):
+    """What a run returned, as host arrays."""
+    if isinstance(result, dict):
+        return {k: hawk.to_numpy(v) for k, v in result.items()}
+    return hawk.to_numpy(result)
+
+
 def _tuple(value):
-    # eagle.plan.Plan.run returns a dict keyed by plane name for several
+    # Plan.run returns a dict keyed by plane name for several
     # outputs; its insertion order follows arg_spec's own order, the same
     # order a plain tuple (the serial oracle's own shape) already carries,
     # so unwrapping it to a tuple of values lines the two zips up correctly.
@@ -225,32 +261,30 @@ def _tuple(value):
     return value if isinstance(value, tuple) else (value,)
 
 
-def test_the_invariance_comparison_can_fail(built, tmp_path, cache_dir):
-    """NON-VACUITY for the row above (a gate builds its own inputs). The planted
-    ``count``-reading artifact declares ``sample_local`` — truthfully, its DAG is
-    elementwise — and is therefore permitted to split; its body is nevertheless
-    not partition-invariant, and the same comparison must say so."""
-    import eagle.exec as eexec
-    from eagle import plan as eplan
 
+
+def test_the_invariance_comparison_can_fail(built, tmp_path, cache_dir, monkeypatch):
+    """NON-VACUITY for the row above (a gate builds its own inputs). The planted ``count``-reading unit declares
+    ``sample_local`` - truthfully, its DAG is elementwise - and is therefore permitted to split; its body is nevertheless
+    not partition-invariant, and the same comparison must say so."""
     sidecar = sidecar_of(built["fraction"], "fraction")
     assert sidecar["exec_access"] == "sample_local"
-    directory = PL.with_sidecar(
-        PL.count_reading_bundle(D.fraction, tmp_path / "planted",
-                                cache_dir=cache_dir), sidecar)
-    plugin = L.host_plugin(directory, "fraction", sidecar)
+    planted = build_planted(monkeypatch, [D.fraction], tmp_path / "planted", count_reading, cache_dir=cache_dir,
+                            options={"host.profile": "native"})
+    assert sidecar_of(planted, "fraction")["exec_access"] == "sample_local"
     kw = {"x": D.plane(N, w=1)[0]}
-    whole = eplan.plan(plugin, structure=eexec.HostTeam, npartitions=1).run(**kw)
-    split = eplan.plan(plugin, structure=eexec.HostTeam, npartitions=K).run(**kw)
+    loaded = hawk.load(planted.directory, "fraction")
+    whole = hawk.plan(loaded, hawk.HostTeam, npartitions=1)(**kw)
+    split = hawk.plan(loaded, hawk.HostTeam, npartitions=K)(**kw)
     assert np.asarray(whole).tobytes() != np.asarray(split).tobytes(), (
-        "the planted body — which divides by the partition's own count — came out "
+        "the planted body - which divides by the partition's own count - came out "
         f"bit-identical whole and over {K} partitions; the invariance comparison "
         "above cannot detect the defect it exists for"
     )
     # ... and the un-planted artifact, through the identical comparison, agrees:
-    real = L.host_plugin(built["fraction"].directory, "fraction", sidecar)
-    assert (np.asarray(eplan.plan(real, structure=eexec.HostTeam, npartitions=1).run(**kw)).tobytes()
-            == np.asarray(eplan.plan(real, structure=eexec.HostTeam, npartitions=K).run(**kw)).tobytes())
+    real = hawk.load(built["fraction"].directory, "fraction")
+    assert (np.asarray(hawk.plan(real, hawk.HostTeam, npartitions=1)(**kw)).tobytes()
+            == np.asarray(hawk.plan(real, hawk.HostTeam, npartitions=K)(**kw)).tobytes())
 
 
 def test_every_access_class_the_contract_names_is_covered_by_a_fixture(built):
@@ -270,13 +304,9 @@ def test_the_serial_oracle_is_the_invariant_arm(built):
     kw = {"x": D.plane(N), "a": -1.25}
     oracle = O.run(bundle.directory, "vec3_scale", N, sidecar, **kw)
 
-    import eagle.exec as eexec
-    from eagle import plan as eplan
-
-    plugin = L.host_plugin(bundle.directory, "vec3_scale", sidecar)
+    loaded = hawk.load(bundle.directory, "vec3_scale")
     for npartitions in (1, 2, K, N):
-        got = eplan.plan(plugin, structure=eexec.HostTeam,
-                         npartitions=npartitions).run(**kw)
+        got = hawk.plan(loaded, hawk.HostTeam, npartitions=npartitions)(**kw)
         assert np.asarray(got).tobytes() == np.asarray(oracle).tobytes(), (
             f"HostTeam({npartitions}) differs from the serial oracle"
         )

@@ -28,7 +28,7 @@ import hawk
 from hawk import Index, Mutable, Param, Scalar, Terminated, kernel
 from hawk.diff import jvp
 from hawk.diff.event import event_guard, guard_kernel
-from hawk.ir import HawkError
+from hawk.errors import HawkError
 
 _H = 1e-6
 _REFUSAL = (r'events="refine": the stop rule of {name!r} is not a smooth crossing '
@@ -68,7 +68,7 @@ def either(dt: Param, terminated: Terminated, x: Mutable[Scalar], t: Mutable[Sca
     x = x + dt
     tn = t + dt
     t = tn
-    terminated = hawk.math.lor(x > 1.0, tn >= 2.0)
+    terminated = hawk.math.logical_or(x > 1.0, tn >= 2.0)
 
 
 def _env(rng, names):
@@ -83,7 +83,7 @@ def _env(rng, names):
 def test_g_is_nonpositive_exactly_where_the_sample_stops(k, inputs):
     eg = event_guard(k)
     assert len(eg.guards) == 1 and eg.mask == "terminated"
-    finish = next(s for s in k.sinks if type(s).__name__ == "Finish")
+    finish = next(s for s in k.sinks if s.cls == "Finish")
     gk = guard_kernel(k)
     rng = np.random.default_rng(7)
     flips = set()
@@ -145,13 +145,13 @@ def test_a_moving_surface_keeps_its_time_and_parameter_dependence():
 @kernel(steps=1)
 def both(dt: Param, terminated: Terminated, x: Mutable[Scalar]):
     x = x + dt
-    terminated = hawk.math.land(x > 1.0, x < 2.0)
+    terminated = hawk.math.logical_and(x > 1.0, x < 2.0)
 
 
 @kernel(steps=1)
 def negated(dt: Param, terminated: Terminated, x: Mutable[Scalar]):
     x = x + dt
-    terminated = hawk.math.lnot(x < 1.0)
+    terminated = hawk.math.logical_not(x < 1.0)
 
 
 @kernel(steps=1)

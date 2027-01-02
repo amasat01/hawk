@@ -1,0 +1,10 @@
+kernel first_cross, shapes per sample, types as traced (before a build's precision=)
+    x: array float64
+    lim: Param float64
+    %7 = for _k in range(0, 8) with s = x:
+        %5: float64 = s * 1.2
+        %6: bool = %5 > lim
+        s = %5
+        if %6: break
+    %8: float64 = %7.s
+    y = %8                                   # Mutable

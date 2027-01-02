@@ -27,11 +27,18 @@ import re
 
 import pytest
 
+# reads the repository's README, its tools and its docs folder, which a wheel install does not carry
+pytestmark = pytest.mark.repo_local
+
 _REPO = pathlib.Path(__file__).resolve().parent.parent
 _README = _REPO / "README.md"
 _SNAPSHOT = _REPO / "docs" / "perf_claims.json"
-if not (_REPO / "tools" / "sync_perf_claims.py").is_file():  # the suite also runs from a copy of tests/ outside the repository
-    pytest.skip("needs the repository's tools/sync_perf_claims.py", allow_module_level=True)
+if not (
+    _REPO / "tools" / "sync_perf_claims.py"
+).is_file():  # the suite also runs from a copy of tests/ outside the repository
+    pytest.skip(
+        "needs the repository's tools/sync_perf_claims.py", allow_module_level=True
+    )
 _spec = importlib.util.spec_from_file_location(
     "hawk_sync_perf_claims", _REPO / "tools" / "sync_perf_claims.py"
 )
@@ -43,7 +50,7 @@ def _snapshot():
     return json.loads(_SNAPSHOT.read_text())
 
 
-def test_readme_spans_match_the_snapshot():
+def test_every_measured_number_in_the_readme_is_the_text_of_its_claim_in_the_snapshot():
     snap = _snapshot()
     text = _README.read_text()
     found = {m.group("spec"): m.group("body") for m in sync.SPAN.finditer(text)}
@@ -60,7 +67,7 @@ def test_readme_spans_match_the_snapshot():
         )
 
 
-def test_readme_headline_matches_the_snapshot():
+def test_the_readme_headline_is_the_snapshot_headline():
     snap = _snapshot()
     if snap["hero"] is None:
         pytest.skip(
@@ -72,7 +79,7 @@ def test_readme_headline_matches_the_snapshot():
     assert m.group(2) == snap["hero"]
 
 
-def test_no_measured_number_is_typed_by_hand():
+def test_no_measured_number_in_the_readme_is_typed_outside_a_claim_span():
     text = _README.read_text()
     section = text[text.index("## Performance") : text.index("## Going deeper")]
     section = sync.SPAN.sub(" ", section)
@@ -97,7 +104,7 @@ def _eagle_root():
     return root
 
 
-def test_snapshot_card_md5s_match_the_cards():
+def test_the_snapshot_card_checksums_are_those_of_the_cards_when_a_checkout_is_given():
     root = _eagle_root()
     if root is None:
         pytest.skip(
@@ -117,7 +124,7 @@ def test_snapshot_card_md5s_match_the_cards():
     )
 
 
-def test_snapshot_matches_the_cards():
+def test_the_snapshot_equals_what_the_sync_tool_renders_from_the_cards_when_a_checkout_is_given():
     root = _eagle_root()
     if root is None:
         pytest.skip(

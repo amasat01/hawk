@@ -1,0 +1,89 @@
+# Copyright 2026 Alessandro Masat
+# SPDX-License-Identifier: Apache-2.0
+#
+# Runs hawk's GPU evidence on a free Kaggle T4, for CUDA 12 and CUDA 13: the rows marked `gpu` (with the wide-value placement
+# checks) and EVERY docs notebook (site and hawk; found by glob, nothing listed by hand). GitHub's hosted runners have no GPU,
+# so this is where those rows and the GPU-only notebooks run on real hardware. Each CUDA leg pushes two private Kaggle kernels
+# (.github/kaggle/kernel.py), `tests` and `notebooks`, separate so neither shares the other's time limit; at most two run at once.
+# Each waits for its kernel and fails if any test or notebook failed; the job summary lists the counts and, for the notebooks,
+# PASS / FAIL / SKIP and the seconds of each. A CUDA 13 run on a machine whose driver is older than 580 is reported as a warning and a
+# green job.
+#
+# The kernel installs hawk the way a user does and the workflow uploads no repository source to Kaggle:
+#   source pypi         `pip install "raptor-hawk[cuda12]"` (or cuda13), at `version` when given: the release-time proof. Run it from
+#                       the release tag (or give hawk_ref that tag) so the tests are those of the release.
+#   source prerelease   before anything is on PyPI: the backend wheels are the assets of a GitHub pre-release of amasat01/aerie
+#                       (`aerie_ref`, empty = the newest one); hawk is built by the kernel from a checkout of `hawk_ref`, against the
+#                       aether and eagle checkouts that pre-release's .github/companions pins.
+# Started by hand (workflow_dispatch) only. Uses the `kaggle` environment (required reviewer) and the secret KAGGLE_API_TOKEN.
+
+name: Kaggle GPU
+
+on:
+  workflow_dispatch:
+    inputs:
+      hawk_ref:
+        description: hawk branch or tag (tests, notebooks, and the build when source is prerelease); empty = the ref you run from
+        default: ""
+      aerie_ref:
+        description: source prerelease, tag of the aerie pre-release holding the backend wheels; empty = the newest pre-release
+        default: ""
+      site_ref:
+        description: landing-site ref (its docs tooling and notebooks)
+        default: main
+      source:
+        description: Where the packages come from
+        type: choice
+        options: [pypi, prerelease]
+        default: pypi
+      cuda:
+        description: CUDA major
+        type: choice
+        options: ["12", "13", both]
+        default: both
+      version:
+        description: Exact raptor-hawk version (source pypi, optional)
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  kaggle-gpu:
+    runs-on: ubuntu-24.04
+    environment: kaggle
+    timeout-minutes: 210  # the notebooks kernel may run 180 minutes (drive.py LIMITS)
+    strategy:
+      fail-fast: false
+      max-parallel: 2  # at most two Kaggle kernels at once
+      matrix:
+        cuda: ${{ fromJSON(inputs.cuda == 'both' && '[12, 13]' || format('[{0}]', inputs.cuda)) }}
+        mode: [tests, notebooks]
+    env:
+      KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --quiet kaggle six  # kaggle 2.2.5 imports six without declaring it
+      - name: Run the kernel on Kaggle
+        env:
+          INPUT_HAWK_REF: ${{ inputs.hawk_ref || github.ref_name }}
+          INPUT_AERIE_REF: ${{ inputs.aerie_ref }}
+          INPUT_SITE_REF: ${{ inputs.site_ref }}
+          INPUT_SOURCE: ${{ inputs.source }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          args=(--cuda "${{ matrix.cuda }}" --mode "${{ matrix.mode }}" --run-id "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+                --hawk-ref "$INPUT_HAWK_REF" --aerie-ref "$INPUT_AERIE_REF" --site-ref "$INPUT_SITE_REF"
+                --source "$INPUT_SOURCE" --out kaggle-out)
+          if [ -n "$INPUT_VERSION" ]; then args+=(--version "$INPUT_VERSION"); fi
+          python .github/kaggle/drive.py "${args[@]}"
+      - name: Keep the kernel log and result
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: kaggle-gpu-cuda${{ matrix.cuda }}-${{ matrix.mode }}
+          path: kaggle-out
+          if-no-files-found: warn

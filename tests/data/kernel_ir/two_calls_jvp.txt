@@ -1,0 +1,22 @@
+kernel two_calls_jvp, shapes per sample, types as traced (before a build's precision=)
+    v: array float64[3]
+    w: array float64[3]
+    rho: Param float64
+    dot_v: array float64[3]
+    dot_rho: Param float64
+    dot_w: array float64[3]
+    def drag_jvp(v, rho, dot_v, dot_rho):
+        %10: float64 = norm(v)
+        %11 = rho * %10
+        %12: float64[3] = dot_v * %11
+        %13: float64 = dot_rho * %10
+        %14: float64[3] = v * dot_v
+        %15: float64 = sum(%14)
+        %16 = %15 / %10
+        %17 = rho * %16
+        %18 = %13 + %17
+        %19: float64[3] = v * %18
+        return %12 + %19
+    %22: float64[3] = drag_jvp(v, rho, dot_v, dot_rho)
+    %23 = drag_jvp(w, rho, dot_w, dot_rho)
+    dot_a = %22 + %23                                    # Mutable

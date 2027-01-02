@@ -26,7 +26,7 @@ from hawk import (
 )
 from hawk.diff import vjp
 from hawk.math import as_vec3, dot, exp, norm, quat_rotate, sqrt
-from hawk.types import Wire
+from hawk import _ir
 
 
 @kernel
@@ -43,8 +43,7 @@ def drag(state: Vector[3], rho: Param, out: Mutable[Vector[3]]):
 #: per-sample scalar wire, namespaced by the DECLARATION (``earth__orientation__q``).
 ORIENTATION = Quantity(
     slug="earth", name="orientation",
-    wires=[Wire("q", "vec_in", (4,), tag="quaternion"), Wire("w", "per_sample", ())],
-    reconstruct=lambda q, w: (q, w),
+    wires=[_ir.Wire("q", "plane_in", (4,), tag="quaternion"), _ir.Wire("w", "plane_in", ())]
 )
 
 
@@ -77,8 +76,8 @@ def energy(v: Vector[3], total: Mutable[Scalar]):
 
 
 @kernel
-def scatter(x: Scalar, lane: Index, acc: Mutable[Scalar]):
-    hawk.scatter(acc)[lane] += x * x
+def scatter(x: Scalar, sample: Index, acc: Mutable[Scalar]):
+    hawk.scatter(acc)[sample] += x * x
 
 
 @kernel

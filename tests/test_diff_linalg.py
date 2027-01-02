@@ -1,13 +1,13 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-"""The derivatives of the per-lane linear-algebra kinds.
+"""The derivatives of the per-sample linear-algebra kinds.
 
 Checked four ways: against central differences (``test_diff_finite_differences.py``
 holds one row per kind; here the sizes and the hard matrices), against the
 algebraic identity ``<bar, jvp(E)> == <vjp(bar), E>`` that a reverse rule must
 meet to rounding, against closed forms, and as COMPILED derivative kernels run
-on the host. A failed lane has the defined output zero, so its derivatives are
+on the host. A failed sample has the defined output zero, so its derivatives are
 exactly zero, never NaN; a derivative holds one factorisation per call site.
 """
 
@@ -21,45 +21,46 @@ from _eval import evaluate
 from _linalg_kernels import chol_from_kernel, chol_kernel, eigh_kernel, lu_kernel
 from conftest import sidecar_of
 
-from hawk import runtime as rt
-from hawk.artifact import build_bundle
+import hawk
 from hawk.diff import jvp, vjp
-from hawk.ir import Assign, Leaf
-from hawk.ir import make as mk
-from hawk.ir.linalg import FACTORISATIONS, as_matrix
-from hawk.ir.walk import canonical_nodes
 from hawk.trace.kernel import Kernel
-from hawk.types import TensorType
+from hawk import _ir
 
-# A failed or degenerate lane still evaluates the branch its mask discards.
+# A failed or degenerate sample still evaluates the branch its mask discards.
 pytestmark = pytest.mark.filterwarnings("ignore::RuntimeWarning")
 
 F64 = "f64"
 RNG = np.random.default_rng(20261025)
+#: One context holds every node these rows build, so a row's leaves meet in one graph.
+CTX = _ir.new_context()
 
 
 def _t(*shape):
-    return TensorType(shape, F64)
+    return _ir.TensorType(shape, F64)
 
 
 def _leaf(name, *shape):
-    return Leaf("vocab_read", {0: "per_sample", 1: "vec_in", 2: "mat_in"}[len(shape)], name,
-                _t(*shape))
+    role = {0: "plane_in", 1: "plane_in", 2: "plane_in"}[len(shape)]
+    return _ir.leaf(CTX, "vocab_read", role, name, _t(*shape))
+
+
+def _assign(name, value, ttype):
+    return _ir.make_node("Assign", ttype, (value,), name=name)
 
 
 def _sym(m):
     return (m + m.T) / 2
 
 
-def _spd(n, eigs):
-    q, _ = np.linalg.qr(RNG.standard_normal((n, n)))
+def _spd(n, eigs, rng=RNG):
+    q, _ = np.linalg.qr(rng.standard_normal((n, n)))
     return q @ np.diag(eigs) @ q.T
 
 
 def _factor_kernel(n):
     """``L = chol(A)`` as the only output."""
     a = _leaf("A", n, n)
-    return Kernel(f"la_chol_factor_{n}", (Assign("L", as_matrix(mk("chol", (a,))), _t(n, n)),))
+    return Kernel(f"la_chol_factor_{n}", (_assign("L", _ir.as_matrix(_ir.make("chol", (a,))), _t(n, n)),))
 
 
 def _inputs(kernel, n, a):
@@ -72,7 +73,7 @@ def _general(n):
 
 
 def _outputs(kernel):
-    return [(s.name, s.ttype.shape) for s in kernel.sinks if s.ttype.dtype not in ("int32",)]
+    return [(s.field_text("name"), _ir.type_of(s).shape) for s in kernel.sinks if _ir.type_of(s).dtype not in ("int32",)]
 
 
 def _random_like(shape):
@@ -110,7 +111,7 @@ def test_the_cholesky_factor_vjp_is_the_adjoint_of_its_jvp(n):
 @pytest.mark.parametrize("n", [1, 3, 5])
 def test_every_kernels_vjp_is_the_adjoint_of_its_jvp(which, n):
     make, matrix = KERNELS[which]
-    kernel = make(n)
+    kernel = make(CTX, n)
     inputs, env = _inputs(kernel, n, matrix(n))
     tangents = {f"dot_{k}": _random_like(np.shape(v)) for k, v in inputs.items()}
     cotangents = {f"bar_{name}": _random_like(shape) for name, shape in _outputs(kernel)}
@@ -127,7 +128,7 @@ def test_every_kernels_vjp_is_the_adjoint_of_its_jvp(which, n):
 @pytest.mark.parametrize("n", [1, 2, 5])
 def test_every_kernels_jvp_matches_central_differences(which, n):
     make, matrix = KERNELS[which]
-    kernel = make(n)
+    kernel = make(CTX, n)
     inputs, env = _inputs(kernel, n, matrix(n))
     tangents = {k: _random_like(np.shape(v)) for k, v in inputs.items()}
     got = evaluate(jvp(kernel), {**env, **{f"dot_{k}": t for k, t in tangents.items()}})
@@ -148,23 +149,49 @@ def _steps(eigs, e):
     return min(1e-6, 1e-3 * eigs.min() / np.abs(e).max())
 
 
+SPECTRA = [("well", lambda n: np.linspace(1, 10, n)),
+           ("cond1e8", lambda n: np.logspace(0, -8, n)),
+           ("near_semidefinite", lambda n: np.r_[np.ones(n - 1), 1e-10])]
+
+
+def _cholesky_jvp_closed_form(a, e):
+    """``dL = L Phi(L^-1 E L^-T)`` with ``E = (e + e^T) / 2`` (the factor reads a symmetric input) and ``Phi`` the lower
+    triangle with half its diagonal: the textbook tangent of ``A = L L^T``, computed in NumPy, independent of HAWK."""
+    lower = np.linalg.cholesky(a)
+    inner = np.linalg.solve(lower, np.linalg.solve(lower, _sym(e).T).T)
+    return lower @ (np.tril(inner, -1) + 0.5 * np.diag(np.diag(inner)))
+
+
 @pytest.mark.parametrize("n", [3, 8])
-@pytest.mark.parametrize("name,eigs,tol", [
-    ("well", lambda n: np.linspace(1, 10, n), 1e-8),
-    ("cond1e8", lambda n: np.logspace(0, -8, n), 1e-5),
-    ("near_semidefinite", lambda n: np.r_[np.ones(n - 1), 1e-10], 1e-2)])
-def test_the_cholesky_factor_jvp_matches_fd_with_h_from_lambda_min(n, name, eigs, tol):
-    spectrum = eigs(n)
-    a = _spd(n, spectrum)
-    e = RNG.standard_normal((n, n))
+@pytest.mark.parametrize("name,eigs", SPECTRA)
+def test_the_cholesky_factor_jvp_matches_the_closed_form_where_it_is_hard(n, name, eigs):
+    """The closed form is the oracle on every spectrum: a central difference on a condition-1e8 or near-semidefinite
+    matrix is limited by its own step, so its verdict would depend on the draw, never on the rule."""
+    rng = np.random.default_rng(20261027 + n)           # this row's own draw, whatever ran before
+    a = _spd(n, eigs(n), rng)
+    e = rng.standard_normal((n, n))
+    got = evaluate(jvp(_factor_kernel(n)), {"A": a, "dot_A": e})["dot_L"]
+    expect = _cholesky_jvp_closed_form(a, e)
+    assert np.isfinite(got).all()
+    # the rounding of A is amplified by its condition number in both computations
+    cond = eigs(n).max() / eigs(n).min()
+    assert np.abs(got - expect).max() <= max(1e-9, 10 * np.finfo(float).eps * cond) * np.abs(expect).max()
+
+
+@pytest.mark.parametrize("n", [3, 8])
+def test_the_cholesky_factor_jvp_matches_fd_on_a_well_conditioned_matrix(n):
+    """A second, independent oracle where a central difference is accurate: lambda_min 1, step 1e-3 lambda_min capped at 1e-6."""
+    rng = np.random.default_rng(20261028 + n)
+    spectrum = np.linspace(1, 10, n)
+    a = _spd(n, spectrum, rng)
+    e = rng.standard_normal((n, n))
     h = _steps(spectrum, e)
     kernel = _factor_kernel(n)
     sides = [evaluate(kernel.sinks, {"A": a + s * h * e}) for s in (1, -1)]
     assert all(np.any(side["L"]) for side in sides), "a side left the cone"
     expect = (sides[0]["L"] - sides[1]["L"]) / (2 * h)
     got = evaluate(jvp(kernel), {"A": a, "dot_A": e})["dot_L"]
-    assert np.abs(got - expect).max() <= tol * np.abs(expect).max()
-    assert np.isfinite(got).all()
+    assert np.abs(got - expect).max() <= 1e-8 * np.abs(expect).max()
 
 
 @pytest.mark.parametrize("n", [1, 3, 8, 32])
@@ -197,7 +224,7 @@ def test_the_derivative_grows_as_the_boundary_is_approached_and_stays_finite(k):
     got = evaluate(jvp(kernel), {"A": a, "dot_A": np.array([[0.0, 0.0], [0.0, 1.0]])})["dot_L"]
     assert np.isfinite(got).all()
     assert got[1, 1] == pytest.approx(0.5 / np.sqrt(d), rel=1e-9)
-    assert evaluate(chol_kernel(2).sinks, {"A": a, "b": np.zeros(2), "B": np.zeros((2, 2))})["info"] == 0
+    assert evaluate(chol_kernel(CTX, 2).sinks, {"A": a, "b": np.zeros(2), "B": np.zeros((2, 2))})["info"] == 0
 
 
 def test_a_non_symmetric_input_is_the_factor_of_its_symmetric_part():
@@ -208,15 +235,15 @@ def test_a_non_symmetric_input_is_the_factor_of_its_symmetric_part():
     assert np.array_equal(*both)
 
 
-# --- failed lanes: the derivative of a defined constant is zero ------------------
+# --- failed samples: the derivative of a defined constant is zero ------------------
 
 def _all_zero(values):
     return all(np.all(np.asarray(v) == 0) and not np.any(np.isnan(v)) for v in values)
 
 
-def test_a_failed_cholesky_lane_has_zero_tangents_and_adjoints():
+def test_a_failed_cholesky_sample_has_zero_tangents_and_adjoints():
     n = 3
-    kernel = chol_kernel(n)
+    kernel = chol_kernel(CTX, n)
     a = np.diag([1.0, -1.0, 1.0])
     env = {"A": a, "b": RNG.standard_normal(n), "B": RNG.standard_normal((n, 2))}
     assert evaluate(kernel.sinks, env)["info"] == 2
@@ -231,9 +258,9 @@ def test_a_failed_cholesky_lane_has_zero_tangents_and_adjoints():
 
 
 @pytest.mark.parametrize("bad", [0.0, -1.0, np.nan, np.inf])
-def test_a_failed_built_factor_lane_has_zero_tangents_and_adjoints(bad):
+def test_a_failed_built_factor_sample_has_zero_tangents_and_adjoints(bad):
     n = 3
-    kernel = chol_from_kernel(n)
+    kernel = chol_from_kernel(CTX, n)
     low = _built_factor(n)
     low[1, 1] = bad
     env = {"A": low, "b": RNG.standard_normal(n), "B": RNG.standard_normal((n, 2))}
@@ -253,16 +280,16 @@ def test_a_built_factor_solves_with_its_product_and_ignores_above_the_diagonal()
     n = 5
     low = _built_factor(n)
     b = RNG.standard_normal(n)
-    got = evaluate(chol_from_kernel(n).sinks, {"A": low, "b": b, "B": np.zeros((n, 2))})
+    got = evaluate(chol_from_kernel(CTX, n).sinks, {"A": low, "b": b, "B": np.zeros((n, 2))})
     tril = np.tril(low)
     np.testing.assert_allclose(got["x"], np.linalg.solve(tril @ tril.T, b), rtol=1e-12)
     np.testing.assert_array_equal(got["L"], tril)
     assert got["info"] == 0
 
 
-def test_a_failed_lu_lane_has_zero_tangents_and_adjoints():
+def test_a_failed_lu_sample_has_zero_tangents_and_adjoints():
     n = 3
-    kernel = lu_kernel(n)
+    kernel = lu_kernel(CTX, n)
     a = RNG.standard_normal((n, n))
     a[1] = 0.0
     env = {"A": a, "b": RNG.standard_normal(n), "B": RNG.standard_normal((n, 2))}
@@ -276,9 +303,9 @@ def test_a_failed_lu_lane_has_zero_tangents_and_adjoints():
     assert _all_zero(reverse[f"bar_{k}"] for k in ("A", "b", "B"))
 
 
-def test_a_degenerate_eigh_lane_sets_bit_two_and_zeroes_only_the_vector_derivatives():
+def test_a_degenerate_eigh_sample_sets_bit_two_and_zeroes_only_the_vector_derivatives():
     n = 3
-    kernel = eigh_kernel(n)
+    kernel = eigh_kernel(CTX, n)
     a = np.diag([1.0, 1.0, 2.0])
     e = RNG.standard_normal((n, n))
     assert evaluate(kernel.sinks, {"A": a})["info"] & 2
@@ -293,15 +320,18 @@ def test_a_degenerate_eigh_lane_sets_bit_two_and_zeroes_only_the_vector_derivati
 # --- one factorisation per call site --------------------------------------------
 
 def _factorisations(sinks):
-    nodes, _ = canonical_nodes(tuple(sinks))
-    return sorted(n.kind for n in nodes if getattr(n, "kind", None) in FACTORISATIONS)
+    return sorted(
+        n.field_text("kind")
+        for n in _ir.post_order(sinks)
+        if _ir.is_a(n, "op") and n.field_text("kind") in _ir.LINALG_FACTORISATIONS
+    )
 
 
 @pytest.mark.parametrize("which,kind", [("lu", "lu"), ("chol", "chol"), ("eigh", "eigh"),
                                         ("chol_from", "chol_from")])
 @pytest.mark.parametrize("derive", [vjp, jvp])
 def test_a_derivative_never_refactors(which, kind, derive):
-    kernel = KERNELS[which][0](4)
+    kernel = KERNELS[which][0](CTX, 4)
     assert _factorisations(kernel.sinks) == [kind]
     assert _factorisations(derive(kernel)) == [kind]
 
@@ -309,8 +339,8 @@ def test_a_derivative_never_refactors(which, kind, derive):
 @pytest.mark.parametrize("derive", [vjp, jvp])
 def test_two_call_sites_hold_two_factorisations(derive):
     a, c, b = _leaf("A", 3, 3), _leaf("C", 3, 3), _leaf("b", 3)
-    out = mk("add", (mk("lu_solve", (mk("lu", (a,)), b)), mk("cho_solve", (mk("chol", (c,)), b))))
-    sinks = (Assign("out", out, _t(3)),)
+    out = _ir.make("add", (_ir.make("lu_solve", (_ir.make("lu", (a,)), b)), _ir.make("cho_solve", (_ir.make("chol", (c,)), b))))
+    sinks = (_assign("out", out, _t(3)),)
     assert _factorisations(sinks) == ["chol", "lu"]
     assert _factorisations(derive(sinks)) == ["chol", "lu"]
 
@@ -322,7 +352,7 @@ def _mvn(n):
     a plane standing for the counter generator's draws (independent of every
     differentiated input, so it carries no derivative)."""
     mean, cov, z = _leaf("mu", n), _leaf("S", n, n), _leaf("z", n)
-    return (Assign("x", mk("add", (mean, mk("mv", (mk("chol", (cov,)), z)))), _t(n)),)
+    return (_assign("x", _ir.make("add", (mean, _ir.make("mv", (_ir.make("chol", (cov,)), z)))), _t(n)),)
 
 
 def test_the_pathwise_sample_differentiates_both_ways_to_the_closed_forms():
@@ -357,7 +387,7 @@ def test_the_pathwise_sample_differentiates_both_ways_to_the_closed_forms():
 
 # --- compiled derivative kernels, run on the host ---------------------------------
 
-LANES = 8
+SAMPLES = 8
 BAD = 3
 
 
@@ -366,20 +396,20 @@ def host(tmp_path_factory, cache_dir):
     root = tmp_path_factory.mktemp("la_diff_artifacts")
 
     def build(primal, derived, tag):
-        home = build_bundle([primal], pathlib.Path(root) / f"{primal.name}_primal",
-                            targets=("host",), cache_dir=cache_dir, host_profile="native")
+        home = hawk.build([primal], pathlib.Path(root) / f"{primal.name}_primal",
+                            targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"})
         kernel = Kernel(f"{primal.name}_{tag}", derived)
-        bundle = build_bundle([kernel], pathlib.Path(root) / kernel.name,
-                              targets=("host",), cache_dir=cache_dir, host_profile="native",
-                              derivative={kernel.name: (primal.name, home.digest)})
-        return kernel, rt.load(bundle.directory, kernel.name, sidecar_of(bundle, kernel.name))
+        bundle = hawk.build([kernel], pathlib.Path(root) / kernel.name,
+                              targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"},
+                              derivative={kernel.name: (primal.name, home.key)})
+        return kernel, hawk.load(bundle.directory, kernel.name, sidecar_of(bundle, kernel.name))
     return build
 
 
-def _lanes(which, n):
-    """``LANES`` matrices; lane ``BAD`` is a failing one for ``which``."""
+def _samples(which, n):
+    """``SAMPLES`` matrices; sample ``BAD`` is a failing one for ``which``."""
     make, matrix = KERNELS[which]
-    mats = np.stack([matrix(n) for _ in range(LANES)])
+    mats = np.stack([matrix(n) for _ in range(SAMPLES)])
     if which == "lu":
         mats[BAD, min(1, n - 1)] = 0.0
     elif which in ("chol", "chol_from"):
@@ -390,41 +420,41 @@ def _lanes(which, n):
 
 
 def _plane(a):
-    plane = np.ascontiguousarray(a.reshape(LANES, -1).T)
+    plane = np.ascontiguousarray(a.reshape(SAMPLES, -1).T)
     return plane[0] if plane.shape[0] == 1 else plane
 
 
 def _run(compiled, planes, outs):
-    sink = {name: np.zeros(LANES if width == 1 else (width, LANES)) for name, width in outs.items()}
+    sink = {name: np.zeros(SAMPLES if width == 1 else (width, SAMPLES)) for name, width in outs.items()}
     declared = {name for _, name in compiled.arg_spec}
-    rt.run(compiled, **{k: _plane(v) for k, v in planes.items() if k in declared}, **sink)
-    return {name: plane.reshape(outs[name], LANES).T for name, plane in sink.items()}
+    hawk.run(compiled, **{k: _plane(v) for k, v in planes.items() if k in declared}, **sink)
+    return {name: plane.reshape(outs[name], SAMPLES).T for name, plane in sink.items()}
 
 
 @pytest.mark.parametrize("derive", [vjp, jvp], ids=["vjp", "jvp"])
 @pytest.mark.parametrize("which", sorted(KERNELS))
 @pytest.mark.parametrize("n", [1, 5])
-def test_the_compiled_derivative_matches_the_interpreter_and_zeroes_failed_lanes(
+def test_the_compiled_derivative_matches_the_interpreter_and_zeroes_failed_samples(
         host, which, n, derive):
-    primal = KERNELS[which][0](n)
+    primal = KERNELS[which][0](CTX, n)
     derived = derive(primal)
     kernel, compiled = host(primal, derived, derive.__name__)
-    mats = _lanes(which, n)
-    inputs = {"A": mats, "b": RNG.standard_normal((LANES, n)), "B": RNG.standard_normal((LANES, n, 2))}
+    mats = _samples(which, n)
+    inputs = {"A": mats, "b": RNG.standard_normal((SAMPLES, n)), "B": RNG.standard_normal((SAMPLES, n, 2))}
     if derive is vjp:
-        seeds = {f"bar_{name}": RNG.standard_normal((LANES, *shape))
+        seeds = {f"bar_{name}": RNG.standard_normal((SAMPLES, *shape))
                  for name, shape in _outputs(primal)}
     else:
         seeds = {f"dot_{k}": RNG.standard_normal(v.shape) for k, v in inputs.items()}
-    outs = {s.name: int(np.prod(s.ttype.shape or (1,))) for s in kernel.sinks}
+    outs = {s.field_text("name"): int(np.prod(_ir.type_of(s).shape or (1,))) for s in kernel.sinks}
     got = _run(compiled, {**inputs, **seeds}, outs)
-    for lane in range(LANES):
-        env = {k: v[lane] for k, v in {**inputs, **seeds}.items()}
+    for sample in range(SAMPLES):
+        env = {k: v[sample] for k, v in {**inputs, **seeds}.items()}
         want = evaluate(derived, env)
         for name, width in outs.items():
             reference = np.asarray(want[name], dtype=float).reshape(width)
             scale = max(1.0, np.abs(reference).max())
-            np.testing.assert_allclose(got[name][lane], reference, rtol=0, atol=1e-8 * scale,
-                                       err_msg=f"{name} lane {lane}")
-        if lane == BAD and which != "eigh":
-            assert all(np.all(got[name][lane] == 0) for name in outs), "a failed lane's derivative"
+            np.testing.assert_allclose(got[name][sample], reference, rtol=0, atol=1e-8 * scale,
+                                       err_msg=f"{name} sample {sample}")
+        if sample == BAD and which != "eigh":
+            assert all(np.all(got[name][sample] == 0) for name in outs), "a failed sample's derivative"

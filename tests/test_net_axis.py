@@ -9,20 +9,21 @@ different width are padded to ``H`` and a per-net mask row zeroes the unused uni
 is exactly zero. A gradient is summed over its own net's samples only, so perturbing net i moves
 no value of net j (bitwise) and no gradient of net j beyond the ULPs of its atomic commits (the
 default, compensated gradient adds its per-warp partials atomically, so their order varies from launch
-to launch once a net spans three warps). The device row runs K = 16384 nets; the ordered policy
+to launch once a net spans three warps). The device row runs K = 16384 nets; the ordered contract
 replays bitwise."""
 
 from __future__ import annotations
 
-import _deploy as L
 import _net_axis_kernels as N
 import numpy as np
 import pytest
-from conftest import _xp, sidecar_of
+from _team_stages import run_staged
+from conftest import _launch, _xp, sidecar_of
 
+import hawk
 from hawk import Kernel
-from hawk.artifact import build_bundle
 from hawk.diff import vjp
+from hawk._place import as_target
 
 H, P = N.H, N.P
 S = 40
@@ -32,20 +33,20 @@ TARGETS = ["host", pytest.param("cuda", marks=pytest.mark.gpu)]
 
 @pytest.fixture(scope="module")
 def bundles(tmp_path_factory, cache_dir):
-    """``{kernel name: bundle}``: the loss under both policies at S = 40, 48, 64, and the
+    """``{kernel name: bundle}``: the loss under both contracts at S = 40, 48, 64, and the
     compensated gradient at S = 40 and 64."""
     root = tmp_path_factory.mktemp("net_axis")
     out = {}
-    for s, policy in ((40, "compensated"), (40, "ordered"), (48, "ordered"), (48, "compensated"),
+    for s, contract in ((40, "compensated"), (40, "ordered"), (48, "ordered"), (48, "compensated"),
                       (64, "compensated")):
-        loss = N.net_loss_for(s, policy)
-        home = build_bundle([loss], root / loss.name, targets=("cuda", "host"),
-                            cache_dir=cache_dir, host_profile="native")
+        loss = N.net_loss_for(s, contract)
+        home = hawk.build([loss], root / loss.name, targets=("cuda", "host"),
+                            cache_dir=cache_dir, options={"host.profile": "native"})
         out[loss.name] = home
-        if s != 48 or policy == "ordered":
-            grad = Kernel(f"net_grad_{s}_{policy}", vjp(loss, wrt=("W",), primal_unit=home.digest))
-            out[grad.name] = build_bundle([grad], root / grad.name, targets=("cuda", "host"),
-                                          cache_dir=cache_dir, host_profile="native")
+        if s != 48 or contract == "ordered":
+            grad = Kernel(f"net_grad_{s}_{contract}", vjp(loss, wrt=("W",), primal_unit=home.key))
+            out[grad.name] = hawk.build([grad], root / grad.name, targets=("cuda", "host"),
+                                          cache_dir=cache_dir, options={"host.profile": "native"})
     return out
 
 
@@ -74,16 +75,7 @@ def _oracle(w, x, y, mask):
 
 
 def _plan(bundles, name, target, planes, k):
-    import eagle.exec as eexec
-    from eagle import plan as eplan
-
-    bundle = bundles[name]
-    sidecar = sidecar_of(bundle, name)
-    if target == "host":
-        plugin, structure = L.host_plugin(bundle.directory, name, sidecar), eexec.HostTeam
-    else:
-        plugin, structure = L.device_plugin(bundle.directory, name, sidecar), eexec.DeviceKernel
-    return eplan.plan(plugin, structure=structure).bind(net=k, **planes)
+    return _launch(bundles[name], name, target, {"net": k, **planes})
 
 
 def _planes(target, w, x, y, mask):
@@ -95,6 +87,8 @@ def _planes(target, w, x, y, mask):
 
 
 def _host(a):
+    """``a`` on the host, once every queued launch has run: a launch over device memory is queued."""
+    hawk.synchronize()
     return np.array(a.get() if hasattr(a, "get") else a)
 
 
@@ -142,23 +136,16 @@ def test_perturbing_one_net_moves_no_other_net(bundles, target):
     assert not np.array_equal(moved[1][2], base[1][2])
 
 
-def _grad(bundles, target, w, x, y, mask, policy, launches=1):
+def _grad(bundles, target, w, x, y, mask, contract, launches=1):
     """The gradient from ``launches`` launches. The ordered kernel has a fold stage, which the host
     runtime runs and the device driver of ``_team_stages`` launches."""
-    from hawk import runtime as rt
     k, s = w.shape[0], x.shape[1]
-    name = f"net_grad_{s}_{policy}"
+    name = f"net_grad_{s}_{contract}"
     seen = []
     for _ in range(launches):
         planes = _planes(target, w, x, y, mask)
         back = {n: planes[n] for n in ("W", "mask", "x", "y", "bar_out", "bar_W")}
-        if policy == "compensated":
-            _plan(bundles, name, target, back, k).launch()
-        elif target == "host":
-            rt.run(rt.load(bundles[name].directory, name, sidecar_of(bundles[name], name)), **back)
-        else:
-            from _team_stages import run_device
-            run_device(bundles[name], name, back, k * s)
+        run_staged(bundles[name], name, {"net": k, **back}, target)
         seen.append(_host(planes["bar_W"]).reshape(k, P))
     return seen
 
@@ -193,28 +180,54 @@ def test_sixteen_thousand_nets_compensated_match_the_loop_and_replay_when_aligne
         assert seen[0].tobytes() == seen[1].tobytes() == seen[2].tobytes()
 
 
-def _loss(bundles, target, w, x, y, mask, policy):
+def _device_grad_text(loss):
+    """The device text of the gradient of ``loss`` with respect to ``W``; no GPU is needed to emit it."""
+    from hawk.artifact import emit_source
+
+    grad = Kernel(f"{loss.name}_grad", vjp(loss, wrt=("W",)))
+    return emit_source(grad, targets=("cuda",)).sources["cuda"].text
+
+
+def _commits_to(text, plane):
+    """The lines of ``text`` that commit into ``plane``: (per-sample atomic adds, run commits)."""
+    lines = [line for line in text.splitlines() if f"({plane}(" in line]
+    return ([line for line in lines if "accum_add_at(" in line],
+            [line for line in lines if "accum::run::addAt<32>(" in line])
+
+
+@pytest.mark.parametrize("contract", ("compensated", "auto"))
+def test_a_net_spanning_whole_warps_commits_its_gradient_once_per_warp_run(contract):
+    """The gradient of a per-net loss at 64 samples per net adds into ``bar_W[net, p]``: the net and the
+    unit are the same for the 32 lanes of a warp, so the device text sums the warp's terms and commits
+    once, at the element, not once per sample (the promise of the module docstring)."""
+    samples, runs = _commits_to(_device_grad_text(N.net_loss_for(64, contract)), "aout_bar_W")
+    assert not samples
+    assert len(runs) == 3        # one commit per partial derivative of a unit (a, b, c)
+
+
+def test_an_add_whose_second_index_moves_with_the_sample_keeps_the_per_sample_commit():
+    """A run needs every index to be the same across the warp: an index that is the lane's own sample
+    is not, so each sample commits its own element."""
+
+    @hawk.kernel
+    def moving(grid: hawk.Grid["net", "sample":64], W: hawk.Table["net", "p":P], x: hawk.Scalar, y: hawk.Scalar) -> hawk.Scalar:
+        r = W.at(net=grid.net, p=grid.sample) * x - y
+        return hawk.sum(r * r, over="sample")
+
+    samples, runs = _commits_to(_device_grad_text(Kernel("moving", moving.sinks, moving.arrays)), "aout_bar_W")
+    assert samples and not runs
+
+
+def _loss(bundles, target, w, x, y, mask, contract):
     """The loss from 3 launches; the ordered one has team stages, which the host runtime runs and
     the device driver of ``_team_stages`` launches."""
-    from hawk import runtime as rt
     k, s = w.shape[0], x.shape[1]
-    name = f"net_loss_{s}_{policy}"
+    name = f"net_loss_{s}_{contract}"
     seen = []
     for _ in range(3):
-        if policy == "compensated":
-            planes = _planes(target, w, x, y, mask)
-            _plan(bundles, name, target, {n: planes[n] for n in ("W", "mask", "x", "y", "out")}, k).launch()
-            seen.append(_host(planes["out"]))
-        elif target == "host":
-            out = np.zeros(k)
-            rt.run(rt.load(bundles[name].directory, name, sidecar_of(bundles[name], name)),
-                   W=w.ravel(), mask=mask.ravel(), x=x, y=y, out=out)
-            seen.append(out)
-        else:
-            from _team_stages import run_device
-            planes = _planes(target, w, x, y, mask)
-            run_device(bundles[name], name, {n: planes[n] for n in ("W", "mask", "x", "y", "out")}, k * s)
-            seen.append(_host(planes["out"]))
+        planes = _planes(target, w, x, y, mask)
+        run_staged(bundles[name], name, {"net": k, **{n: planes[n] for n in ("W", "mask", "x", "y", "out")}}, target)
+        seen.append(_host(planes["out"]))
     return seen
 
 
@@ -251,8 +264,8 @@ def test_stage_kernels_of_a_derivative_inherit_the_primal_its_parent_names(bundl
     loss = N.net_loss_for(40, "ordered")
     grad = Kernel("net_grad_inherit", vjp(loss, wrt=("W",)))
     home = bundles[loss.name]
-    built = build_bundle([grad], tmp_path / "g", targets=("host",), cache_dir=cache_dir,
-                         host_profile="native", derivative={grad.name: (loss.name, home.digest)})
-    stages = sidecar_of(built, grad.name)["stages"]
+    built = hawk.build([grad], tmp_path / "g", targets=("host",), cache_dir=cache_dir,
+                         options={"host.profile": "native"}, derivative={grad.name: (loss.name, home.key)})
+    stages = as_target(sidecar_of(built, grad.name), "host")["stages"]
     assert len(stages) == 2
     assert {sidecar_of(built, st["kernel"])["derivative"]["primal"] for st in stages} == {loss.name}

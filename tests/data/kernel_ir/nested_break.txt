@@ -1,0 +1,14 @@
+kernel nest, shapes per sample, types as traced (before a build's precision=)
+    x: array float64
+    lim: Param float64
+    %12 = for i in range(0, 3) with s = x:
+        %10 = for i_1 in range(0, 5) with s_1 = s:
+            %7: float64 = s_1 * 1.1
+            %8 = %7 + i_1
+            %9: bool = %8 > lim
+            s_1 = %8
+            if %9: break
+        %11: float64 = %10.s_1
+        s = %11
+    %13: float64 = %12.s
+    y = %13                                          # Mutable

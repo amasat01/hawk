@@ -7,7 +7,7 @@ finite difference alone); the device arm (hawk's vjp/jvp checked against
 runs wherever a GPU, cupy and torch are all present and skips cleanly
 otherwise.
 
-The example needs eagle, so this row skips cleanly when eagle is absent.
+The example needs only the build toolchain and hawk.
 """
 
 from __future__ import annotations
@@ -37,7 +37,6 @@ def _load_example():
 def example():
     """The example module, or a clean skip when its toolchain is absent."""
     pytest.importorskip("numpy")
-    pytest.importorskip("eagle")
     pytest.importorskip("hawk")
     if shutil.which("g++") is None and importlib.util.find_spec("ziglang") is None:
         pytest.skip("no host C++ compiler available to build the kernel")
@@ -78,7 +77,7 @@ def test_the_host_arm_runs_without_cupy_or_torch(example, monkeypatch):
     results = example.run_demo(batch=64, dt=0.02, seed=0, target="host", verbose=False)
 
     assert results["target"] == "host"
-    assert results["exec_targets"] == ["host"]
+    assert results["targets"] == ["host"]
     assert results["torch_available"] is False
     assert results["vjp_fd_rel_err"] <= example.REL_TOL
     assert results["jvp_fd_rel_err"] <= example.REL_TOL
@@ -100,7 +99,7 @@ def test_the_host_arm_torch_cpu_cross_check_when_available(example):
 def test_the_device_arm_matches_torch_and_zero_copy_holds(example):
     """Reverse (vjp) and forward (jvp) hawk derivatives agree with
     ``torch.autograd.grad``/``torch.func.jvp`` and the float64 FD, and every
-    torch<->eagle crossing this arm exercises is a measured alias, not a
+    torch<->cupy crossing this arm exercises is a measured alias, not a
     copy."""
     if not _torch_and_gpu_available():
         pytest.skip("no CUDA-capable torch installation visible to this process")
@@ -109,7 +108,7 @@ def test_the_device_arm_matches_torch_and_zero_copy_holds(example):
                                verbose=False)
 
     assert results["target"] == "device"
-    assert results["exec_targets"] == ["device"]
+    assert results["targets"] == ["cuda"]
     assert results["primal_torch_rel_err"] <= example.REL_TOL
     assert results["vjp_torch_rel_err"] <= example.REL_TOL
     assert results["jvp_torch_rel_err"] <= example.REL_TOL
@@ -157,7 +156,7 @@ def test_a_wrong_cotangent_fails_the_same_agreement_check(example):
 
 
 def test_the_traced_derivative_kernels_declare_the_expected_planes(example):
-    """The primal declares one vec_in and one uniform in, one mutable out;
+    """The primal declares one plane_in and one uniform in, one mutable out;
     the vjp/jvp kernels' OWN planes are read from the built bundle's
     sidecars (never assumed) and must carry the roles the naming rule
     (``hawk.diff.ADJOINT_PREFIX``/``TANGENT_PREFIX``) implies."""
@@ -165,31 +164,31 @@ def test_the_traced_derivative_kernels_declare_the_expected_planes(example):
 
     with tempfile.TemporaryDirectory() as tmp:
         bundle = example.build_artifact(tmp, ("host",))
-        primal_spec = example._sidecar(bundle, example.KERNEL_NAME)["arg_spec"]
-        vjp_spec = example._sidecar(bundle, example.VJP_NAME)["arg_spec"]
-        jvp_spec = example._sidecar(bundle, example.JVP_NAME)["arg_spec"]
+        primal_spec = example._description(bundle, example.KERNEL_NAME)["arg_spec"]
+        vjp_spec = example._description(bundle, example.VJP_NAME)["arg_spec"]
+        jvp_spec = example._description(bundle, example.JVP_NAME)["arg_spec"]
 
     primal_roles = {name: role for role, name in primal_spec}
     vjp_roles = {name: role for role, name in vjp_spec}
     jvp_roles = {name: role for role, name in jvp_spec}
 
-    assert primal_roles == {"x": "vec_in", "dt": "uniform", "x_next": "mutable"}
+    assert primal_roles == {"x": "plane_in", "dt": "uniform", "x_next": "mutable"}
 
     names = example._plane_names()
-    assert vjp_roles["x"] == "vec_in"
+    assert vjp_roles["x"] == "plane_in"
     assert vjp_roles["dt"] == "uniform"
-    assert vjp_roles[names.bar_out] == "vec_in"
+    assert vjp_roles[names.bar_out] == "plane_in"
     assert vjp_roles[names.bar_wrt] == "mutable"
 
-    assert jvp_roles["x"] == "vec_in"
+    assert jvp_roles["x"] == "plane_in"
     assert jvp_roles["dt"] == "uniform"
-    assert jvp_roles[names.dot_wrt] == "vec_in"
+    assert jvp_roles[names.dot_wrt] == "plane_in"
     assert jvp_roles[names.dot_out] == "mutable"
 
     # each derivative's sidecar names its OWN primal and direction.
-    vjp_sidecar = example._sidecar(bundle, example.VJP_NAME)
-    jvp_sidecar = example._sidecar(bundle, example.JVP_NAME)
-    assert vjp_sidecar["derivative"] == {"kind": "vjp", "wrt": list(example.WRT),
-                                         "primal": example.KERNEL_NAME, "primal_unit": None}
-    assert jvp_sidecar["derivative"] == {"kind": "jvp", "wrt": list(example.WRT),
-                                         "primal": example.KERNEL_NAME, "primal_unit": None}
+    vjp_sidecar = example._description(bundle, example.VJP_NAME)
+    jvp_sidecar = example._description(bundle, example.JVP_NAME)
+    assert vjp_sidecar["derivative"] == {"kind": "Vjp", "wrt": list(example.WRT),
+                                         "primal": example.KERNEL_NAME}
+    assert jvp_sidecar["derivative"] == {"kind": "Jvp", "wrt": list(example.WRT),
+                                         "primal": example.KERNEL_NAME}

@@ -1,0 +1,7 @@
+kernel power, shapes per sample, types as traced (before a build's precision=)
+    x: array float64
+    %5 = for i in range(0, 4) with acc = 1.0:
+        %4: float64 = acc * x
+        acc = %4
+    %6: float64 = %5.acc
+    y = %6                                      # Mutable

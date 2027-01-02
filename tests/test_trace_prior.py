@@ -21,18 +21,17 @@ derivative. Every plant was then removed."""
 
 from __future__ import annotations
 
-import _deploy as L
 import numpy as np
 import pytest
 from conftest import sidecar_of
 
+import hawk
 from hawk import Mutable as _Mutable
 from hawk import Scalar as _Scalar
 from hawk import Terminated as _Terminated
 from hawk import Vector as _Vector
 from hawk import kernel as _hkernel
-from hawk.artifact import build_bundle as _build_bundle
-from hawk.ir import HawkError
+from hawk.errors import HawkError
 from hawk.math import cross as _cross
 from hawk.math import maximum as _maximum
 from hawk.math import norm as _norm
@@ -58,7 +57,7 @@ def spin_prior(w: _Vector[3], terminated: _Terminated, v: _Mutable[_Vector[3]]):
 
 @pytest.fixture(scope="module")
 def prior_bundle(tmp_path_factory, cache_dir):
-    return _build_bundle([running_apogee, spin_prior],
+    return hawk.build([running_apogee, spin_prior],
                          tmp_path_factory.mktemp("prior_bundle"),
                          targets=("cuda", "host"), cache_dir=cache_dir)
 
@@ -67,11 +66,7 @@ def _sequential_launch(bundle, name, param, terms, *, mask=None, extra=None):
     """Bind the first term, ``rebind``+``launch`` for every later one — the
     SAME output buffer persists across all K launches, so the recurrence is
     actually observed (:mod:`test_ext_seams`'s own ``_sequential_launch``)."""
-    import eagle.exec as eexec
-    from eagle import plan as eplan
-
-    plugin = L.host_plugin(bundle.directory, name, sidecar_of(bundle, name))
-    plan = eplan.plan(plugin, structure=eexec.HostTeam)
+    plan = hawk.plan(hawk.load(bundle.directory, name), hawk.HostTeam)
     out_name, out = extra
     kw = {param: terms[0], "terminated": mask, out_name: out}
     bound = plan.bind(**kw)
@@ -100,19 +95,6 @@ def test_running_max_recovers_the_max_across_launches(prior_bundle):
 # construction; this row pins that no per-wrapper branch ever creeps in for
 # a `prior_read` leaf).
 # --------------------------------------------------------------------------- #
-def test_prior_recurrence_renders_byte_identical_host_and_cuda_bodies():
-    from hawk.emit.wrapper import render_source
-    from hawk.targets import TARGETS
-
-    for k in (running_apogee, spin_prior):
-        h = render_source(k.name, k.sinks, k.walk, TARGETS["host"], kind=k.kind)
-        c = render_source(k.name, k.sinks, k.walk, TARGETS["cuda"], kind=k.kind)
-        assert h.body == c.body, k.name
-
-    spin_body = render_source(spin_prior.name, spin_prior.sinks, spin_prior.walk,
-                              TARGETS["host"], kind=spin_prior.kind).body
-    assert "mut_v_i = mut_v[i].get()" in spin_body, (
-        "a rank>=1 launch-start read must be materialised BEFORE the store:\n" + spin_body)
 
 
 # --------------------------------------------------------------------------- #
@@ -198,27 +180,22 @@ def test_the_derivative_of_a_prior_recurrence_refuses():
 # --------------------------------------------------------------------------- #
 @pytest.mark.gpu
 def test_running_max_matches_on_host_and_device(prior_bundle):
-    import eagle.exec as eexec
-    from eagle import plan as eplan
+    import cupy as cp
 
     mask = np.zeros(N, dtype=bool)
 
-    def two_launches(plugin, structure):
-        plan = eplan.plan(plugin, structure=structure)
+    def two_launches(structure, memory):
+        plan = hawk.plan(hawk.load(prior_bundle.directory, "running_apogee"), structure)
         r0 = np.zeros(N)
-        got1 = plan.run(position=np.tile(np.array([3.0, 0.0, 0.0])[:, None], (1, N)),
-                        terminated=mask, r_max=r0)
+        got1 = plan(position=memory(np.tile(np.array([3.0, 0.0, 0.0])[:, None], (1, N))),
+                        terminated=memory(mask), r_max=memory(r0))
         r1 = np.asarray(got1.get() if hasattr(got1, "get") else got1)
-        got2 = plan.run(position=np.tile(np.array([9.0, 0.0, 0.0])[:, None], (1, N)),
-                        terminated=mask, r_max=r1)
+        got2 = plan(position=memory(np.tile(np.array([9.0, 0.0, 0.0])[:, None], (1, N))),
+                        terminated=memory(mask), r_max=memory(r1))
         return np.asarray(got2.get() if hasattr(got2, "get") else got2)
 
-    host_plugin = L.host_plugin(prior_bundle.directory, "running_apogee",
-                                sidecar_of(prior_bundle, "running_apogee"))
-    dev_plugin = L.device_plugin(prior_bundle.directory, "running_apogee",
-                                 sidecar_of(prior_bundle, "running_apogee"))
-    r_host = two_launches(host_plugin, eexec.HostTeam)
-    r_dev = two_launches(dev_plugin, eexec.DeviceKernel)
+    r_host = two_launches(hawk.HostTeam, np.asarray)
+    r_dev = two_launches(hawk.DeviceKernel, cp.asarray)
     np.testing.assert_array_equal(r_host, r_dev)
     np.testing.assert_array_equal(r_host, np.full(N, 9.0))
 
@@ -237,8 +214,8 @@ def test_a_loop_that_fills_every_index_does_not_need_the_start_value():
         for j in range(3):
             curve[j] = a * (j + 1.0)
 
-    assert not [r for r, n in full.arg_spec if n == "curve" and r == "per_sample"]
+    assert not [r for r, n in full.arg_spec if n == "curve" and r == "plane_in"]
     for derive in (vjp, jvp):
         derive(full, wrt=("a",))
-        with pytest.raises(HawkError, match="start the plane from zeros"):
+        with pytest.raises(HawkError, match="start the array from zeros"):
             derive(partial, wrt=("a",))

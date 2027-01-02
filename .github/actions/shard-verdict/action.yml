@@ -1,0 +1,21 @@
+# Copyright 2026 Alessandro Masat
+# SPDX-License-Identifier: Apache-2.0
+name: Verdict of the shards
+description: >-
+  Fail unless every shard of one build configuration left its files and, together, the shards collected every test of the
+  suite exactly once (ci/shard.py check). SHARDS comes from the workflow's env. Needs a checkout of hawk at the workspace root.
+inputs:
+  name:
+    description: The build configuration, as given to the shard action.
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/download-artifact@v8
+      with:
+        pattern: shard-${{ inputs.name }}-*
+        path: shards
+    - shell: bash
+      env:
+        NAME: ${{ inputs.name }}
+      run: python3 ci/shard.py check "$SHARDS" shards "$NAME"

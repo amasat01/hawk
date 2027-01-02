@@ -1,0 +1,6 @@
+kernel clip, shapes per sample, types as traced (before a build's precision=)
+    x: array float64
+    %2: bool = x > 0.0
+    %3: float64 = -x
+    %4 = where(%2, x, %3)
+    y = %4                  # Mutable

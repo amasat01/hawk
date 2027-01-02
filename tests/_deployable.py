@@ -7,7 +7,7 @@ Kept out of ``_kernels.py`` on purpose — that corpus is emitter sweep and
 its rows count it. These are the kernels rows /////////
  BUILD, COMPILE and RUN, and between them they cover every role shape eagle's
 packer resolves: a ``Vector[3]`` output plane (the 40-byte GRef mirror), a
-``vec_in``, a ``mat_in``, a ``float32`` arm, TWO output planes, a ``lookup``
+``plane_in``, a ``plane_in``, a ``float32`` arm, TWO output planes, a ``lookup``
 gather (``cross_sample_read``), a mapreduce partial, a scatter
 (``cross_sample_write``), the compensated-accum kind and the mask-free
 guard kind, plus a vocabulary sweep over the aether spellings the rank>=1
@@ -38,14 +38,13 @@ from hawk import (
     Vector,
     kernel,
 )
-from hawk.ext import DATA_ONLY, Guard, Kind, sink_policy
+from hawk.ext import DATA_ONLY, Guard, Kind, sink_contract
 from hawk.math import dot, maximum, minimum, n_samples, norm, quat_rotate, tanh
-from hawk.types import Wire
+from hawk import _ir
 
 ORIENTATION = Quantity(
     slug="earth", name="orientation",
-    wires=[Wire("q", "vec_in", (4,), tag="quaternion"), Wire("w", "per_sample", ())],
-    reconstruct=lambda q, w: (q, w),
+    wires=[_ir.Wire("q", "plane_in", (4,), tag="quaternion"), _ir.Wire("w", "plane_in", ())]
 )
 
 
@@ -96,18 +95,18 @@ def speed(v: Vector[3], y: Mutable[Scalar]):
 
 
 @kernel
-def scatter(x: Scalar, lane: Index, acc: Mutable[Scalar]):
-    hawk.scatter(acc, policy="plain")[lane] += x
+def scatter(x: Scalar, sample: Index, acc: Mutable[Scalar]):
+    hawk.scatter(acc, contract="plain")[sample] += x
 
 
 @kernel
-def scatter_c(x: Scalar, lane: Index, acc: Mutable[Scalar], acc_c: Mutable[Scalar]):
+def scatter_c(x: Scalar, sample: Index, acc: Mutable[Scalar], acc_c: Mutable[Scalar]):
     """ fixture: the SAME body as :func:`scatter`, but built under the
     compensated kind, which commits its Neumaier correction to ``acc_c``. The
     second plane is the kernel's own declaration; the SEAM decides the
     arithmetic."""
-    hawk.scatter(acc, policy="plain")[lane] += x
-    hawk.scatter(acc_c, policy="plain")[lane] += 0.0
+    hawk.scatter(acc, contract="plain")[sample] += x
+    hawk.scatter(acc_c, contract="plain")[sample] += 0.0
 
 
 @kernel
@@ -156,7 +155,7 @@ def spin(orientation: ORIENTATION, v: Vector[3], out: Mutable[Vector[3]]):
 def two_wire(orientation: ORIENTATION, out_q: Mutable[Quat],
              out_w: Mutable[Scalar]):
     """The fixture (the row). ONE quantity read mints TWO wires —
-    a ``vec_in`` quaternion and a ``per_sample`` scalar — and this body writes
+    a ``plane_in`` quaternion and a ``plane_in`` scalar — and this body writes
     each wire's VALUE to its own output plane, scaled by a different exact
     constant. That is what makes the row POSITIVE rather than a refusal: if the
     second wire read the first mirror's bytes, ``out_w`` would carry a
@@ -178,7 +177,7 @@ def vocab(v: Vector[3], k: Param, y: Mutable[Vector[3]]):
 
 
 #: The compensated kind and the mask-free kind.
-COMPENSATED = Kind("compensated", sink=sink_policy("compensated", into="acc_c"))
+COMPENSATED = Kind("compensated", sink=sink_contract("compensated", into="acc_c"))
 MASK_FREE = Kind("data_only", guard=DATA_ONLY)
 #: The two-mask kind: a sample commits only when neither mask is set.
 TWO_MASKS = Kind("two_masks", guard=Guard(masks=("terminated", "rejected")))
@@ -216,9 +215,9 @@ def ref_speed(v):
     return np.linalg.norm(np.asarray(v), axis=0)
 
 
-def ref_scatter(x, lane, lanes):
-    out = np.zeros(lanes, dtype=np.asarray(x).dtype)
-    np.add.at(out, np.asarray(lane).astype(int), np.asarray(x))
+def ref_scatter(x, sample, samples):
+    out = np.zeros(samples, dtype=np.asarray(x).dtype)
+    np.add.at(out, np.asarray(sample).astype(int), np.asarray(x))
     return out
 
 
@@ -274,23 +273,23 @@ def cases(n: int) -> list:
     m = np.arange(9 * n, dtype=float).reshape(3, 3, n) * 0.1
     table = np.arange(n, dtype=float) * 3.0
     # An INDEX plane binds at the emitted wire width: HAWK spells every integer
-    # element `Int` (`long long`, hawk/emit/render.element_spelling), and eagle's
+    # element `Int` (`long long`, the library's element spelling), and eagle's
     # packer passes an integer array through AT ITS OWN dtype rather than
     # re-casting it -- so an int32 array would be decoded 8 bytes at a time.
     where = ((np.arange(n) * 7 + 3) % n).astype(np.int32)
-    # a PERMUTATION of [0, n): the scatter targets a lane that is not the
-    # sample's own column (so the class is cross_sample_write) while every lane
+    # a PERMUTATION of [0, n): the scatter targets a sample that is not the
+    # sample's own column (so the class is cross_sample_write) while every sample
     # has exactly ONE writer -- a multi-writer scatter's DEVICE commit is the 
     # seam's `atomic` slot, which is named and not built (hawk/ext), and racing
     # a plain read-modify-write here would be measuring that gap, not the row.
-    lane = ((np.arange(n) * 7 + 3) % n).astype(np.int32)
+    sample = ((np.arange(n) * 7 + 3) % n).astype(np.int32)
     q, w = quat(n), np.linspace(0.5, 2.0, n)
     return [
         ("axpb", "axpb", {"x": xs, "a": 2.0, "b": -1.0}, ref_axpb(xs, 2.0, -1.0)),
         ("vec3", "vec3_scale", {"x": x3, "a": 2.0}, ref_vec3_scale(x3, 2.0)),
         ("vec3_f32", "vec3_scale", {"x": x3.astype(np.float32), "a": 2.0},
          ref_vec3_scale(x3.astype(np.float32), np.float32(2.0))),
-        # a `mat_in` binds as eagle packs it: the FLAT (R*C, n) plane whose
+        # a `plane_in` binds as eagle packs it: the FLAT (R*C, n) plane whose
         # component pitch is the mirror's `compStride_` (eagle.roles' own note --
         # "a matrix GRef is a width-R*C vector GRef").
         ("mat", "mat_apply", {"m": m.reshape(9, n), "v": x3}, ref_mat_apply(m, x3)),
@@ -300,7 +299,7 @@ def cases(n: int) -> list:
         ("gather", "gather", {"table": table, "where": where},
          ref_gather(table, where)),
         ("speed", "speed", {"v": x3}, ref_speed(x3)),
-        ("scatter", "scatter", {"x": xs, "lane": lane}, ref_scatter(xs, lane, n)),
+        ("scatter", "scatter", {"x": xs, "sample": sample}, ref_scatter(xs, sample, n)),
         ("fraction", "fraction", {"x": xs}, ref_fraction(xs, n)),
         ("spin", "spin", {"earth__orientation__q": q, "v": x3,
                           "earth__orientation__w": w}, ref_spin(q, w, x3)),

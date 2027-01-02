@@ -1,69 +1,115 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-"""Runtime severance: no module under
-``hawk/hawk/`` (the installable package) imports ``raptor`` or
-``eagle`` at runtime.
+"""The import directions of the ``hawk`` package, each as strong as its line, with no exemption list.
 
-This is a pure intra-repo, regex-over-source check: HAWK never imports the
-packages it is severed from merely to prove it doesn't import them. Mirrors
-the shape of ``eagle/python/tests/test_roles_raptor_repoint.py``'s structural
-AST scan, but a plain source grep is enough here: ``grep`` finds no
-``raptor``/``eagle`` import under ``hawk/hawk/``.
+One scanner reads every module of the package: ``import`` and ``from`` statements at module level and inside functions,
+classes and ``try`` blocks, and the string literals given to ``importlib.import_module``, ``__import__`` and
+``importlib.util.find_spec``. Relative imports stay inside the package and are not edges.
+
+1. hawk imports no ``raptor``, ``aether`` or ``aerie`` package, at any level;
+2. hawk imports no runtime (``eagle``) at import time;
+3. at most one module of hawk names the runtime at all, and it does so lazily.
 """
 
 from __future__ import annotations
 
-import re
+import ast
+import importlib.util
 from pathlib import Path
+from typing import NamedTuple
 
-import pytest
-
-#: matches a top-level or indented ``import X`` / ``from X import ...`` for
-#: any of the three severed packages, as either the leaf module or a dotted
-#: submodule (``import raptor.schema`` counts; ``import raptorish`` must not).
-_SEVERED_IMPORT_RE = re.compile(
-    r"^\s*(?:import|from)\s+(raptor|eagle)(?:\.\S*)?\b", re.MULTILINE
-)
-
-_PACKAGE_ROOT = Path(__file__).resolve().parent.parent / "hawk"
-
-#: The one module that may import them, lazily inside a function: a kernel is
-#: called through eagle (``Kernel.__call__``) and its source is lifted by
-#: ``raptor.flow`` (``python -c``). Nothing at import time, nowhere else.
-_LAZY_IMPORTERS = {Path("trace") / "kernel.py"}
-
-#: Named exemption: ``targets/cards/sweep.py`` and its ``_probe_wide.py`` are cards tools, run with eagle installed (they time
-#: eagle launches) and imported by nothing in the hawk runtime (only the cards tests read them). Removal condition: it moves
-#: out of hawk/hawk after the 0.7.3 cards.
-_CARDS_TOOL_EXEMPT = {Path("targets") / "cards" / "sweep.py", Path("targets") / "cards" / "_probe_wide.py"}
+HAWK = Path(importlib.util.find_spec("hawk").origin).resolve().parent
+IMPORT_CALLS = {"import_module", "__import__", "find_spec"}
 
 
-def _severed_imports_under(root: Path) -> list[str]:
-    hits: list[str] = []
-    for path in sorted(root.rglob("*.py")):
-        if path.relative_to(root) in _LAZY_IMPORTERS | _CARDS_TOOL_EXEMPT:
-            continue
-        text = path.read_text()
-        for m in _SEVERED_IMPORT_RE.finditer(text):
-            hits.append(f"{path}:{text.count(chr(10), 0, m.start()) + 1}: {m.group(0).strip()}")
-    return hits
+class Edge(NamedTuple):
+    """One import found in ``file``: the top-level package it names, and whether it runs when the module is imported."""
+
+    file: str
+    line: int
+    top: str
+    at_import: bool
 
 
-@pytest.mark.repo_local
-def test_the_lazy_importer_imports_only_inside_functions():
-    text = (_PACKAGE_ROOT / "trace" / "kernel.py").read_text()
-    assert not re.search(r"^(?:import|from)[ \t]+(raptor|eagle)\b", text, re.MULTILINE)
+def edges_of(file: str, tree: ast.Module) -> list:
+    """Every absolute import of ``tree``, with whether it sits at module level outside any function."""
+    found = []
+
+    def visit(node, inside_function):
+        for child in ast.iter_child_nodes(node):
+            nested = inside_function or isinstance(
+                child, ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda
+            )
+            if isinstance(child, ast.Import):
+                found.extend(
+                    Edge(file, child.lineno, a.name.split(".")[0], not inside_function)
+                    for a in child.names
+                )
+            elif isinstance(child, ast.ImportFrom) and child.level == 0:
+                found.append(
+                    Edge(
+                        file,
+                        child.lineno,
+                        (child.module or "").split(".")[0],
+                        not inside_function,
+                    )
+                )
+            elif (
+                isinstance(child, ast.Call)
+                and child.args
+                and isinstance(child.args[0], ast.Constant)
+            ):
+                func = child.func
+                name = (
+                    func.id
+                    if isinstance(func, ast.Name)
+                    else func.attr
+                    if isinstance(func, ast.Attribute)
+                    else ""
+                )
+                if name in IMPORT_CALLS and isinstance(child.args[0].value, str):
+                    found.append(
+                        Edge(
+                            file,
+                            child.lineno,
+                            child.args[0].value.split(".")[0],
+                            not inside_function,
+                        )
+                    )
+            visit(child, nested)
+
+    visit(tree, False)
+    return found
 
 
-@pytest.mark.repo_local
-def test_package_root_exists():
-    assert _PACKAGE_ROOT.is_dir(), f"expected the installable package at {_PACKAGE_ROOT}"
+def hawk_edges() -> list:
+    """The imports of every module of the installed ``hawk`` package."""
+    paths = sorted(HAWK.rglob("*.py"))
+    assert len(paths) > 20, f"the scan found {len(paths)} modules under {HAWK}"
+    return [
+        e
+        for p in paths
+        for e in edges_of(p.relative_to(HAWK).as_posix(), ast.parse(p.read_text()))
+    ]
 
 
-def test_no_raptor_eagle_import_under_hawk_hawk():
-    hits = _severed_imports_under(_PACKAGE_ROOT)
-    assert not hits, (
-        "runtime severance broken — hawk/hawk/ must import zero "
-        "raptor/eagle at runtime, found:\n" + "\n".join(hits)
+def test_hawk_imports_no_package_of_the_backends_at_any_level():
+    """The backend libraries are reached through the compiled binding, so no Python package of theirs is named."""
+    bad = [e for e in hawk_edges() if e.top in {"eagle", "raptor", "aether", "aerie"}]
+    assert not bad, "\n".join(f"  hawk/{e.file}:{e.line} imports {e.top}" for e in bad)
+
+
+def test_the_scan_tells_an_import_at_module_level_from_one_inside_a_function_and_reads_a_string_given_to_import_module():
+    """Planted source: a top-level import and a literal-named import are at import time, the one in a function is not."""
+    tree = ast.parse(
+        "import json\nimport importlib\nimportlib.import_module('os.path')\n"
+        "def door():\n    import abc\nfrom . import sibling\n"
     )
+    found = {(e.top, e.at_import) for e in edges_of("planted.py", tree)}
+    assert found == {
+        ("json", True),
+        ("importlib", True),
+        ("os", True),
+        ("abc", False),
+    }

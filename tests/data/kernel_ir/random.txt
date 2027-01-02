@@ -1,0 +1,13 @@
+kernel noisy, shapes per sample, types as traced (before a build's precision=)
+    x: array float64
+    seed: Index int32
+    ctr: Index int32
+    %2: index32 = astype(seed, index32)
+    %4 = astype(ctr, index32)
+    %5: float64 = Op.random_normal(%2, %4)
+    %7 = %5 * 0.1
+    %9 = %7 + 0.0
+    %11: index32 = %4 + 1
+    %12: float64 = Op.random_uniform(%2, %11)
+    %13 = %9 * %12
+    y = x + %13                                 # Mutable

@@ -30,13 +30,11 @@ from collections import Counter
 
 import numpy as np
 import pytest
-from conftest import sidecar_of
+from conftest import one_cell_outputs, refuse_device_row, sidecar_of
 
-import _deploy as L
 import hawk
 import hawk.math as hm
 from hawk import Kernel, Mutable, Param, Scalar, Terminated, Vector
-from hawk.artifact import build_bundle
 from hawk.diff import jvp, param_planes, vjp
 
 N = 12
@@ -147,8 +145,8 @@ def bundle(request, tmp_path_factory, cache_dir):
     root = tmp_path_factory.mktemp("nested_" + request.param)
     kernels = [law, LAW_P] + [k for c, k in PLAIN.items() if c] + [
         k for c, k in PROMOTED.items() if c]
-    built = build_bundle(kernels, root, mode=request.param, targets=("cuda", "host"),
-                         cache_dir=cache_dir, host_profile="native")
+    built = hawk.build(kernels, root, precision=request.param, targets=("cuda", "host"),
+                         cache_dir=cache_dir, options={"host.profile": "native"})
     return request.param, built
 
 
@@ -157,30 +155,25 @@ def bundle64(tmp_path_factory, cache_dir):
     root = tmp_path_factory.mktemp("nested_ref64")
     kernels = [law, LAW_P] + [k for c, k in PLAIN.items() if c] + [
         k for c, k in PROMOTED.items() if c]
-    return build_bundle(kernels, root, mode="float64", targets=("cuda", "host"),
-                        cache_dir=cache_dir, host_profile="native")
+    return hawk.build(kernels, root, precision="float64", targets=("cuda", "host"),
+                        cache_dir=cache_dir, options={"host.profile": "native"})
 
 
 def _run(built, kernel, target, values: dict, dtype) -> dict:
-    """One launch of ``kernel`` over ``values``; every mutable plane back as numpy,
-    and every sample_sum plane as its row sums (plane plus compensation)."""
-    import eagle.exec as eexec
-    from eagle import plan as eplan
-
+    """One launch of ``kernel`` over ``values``; every mutable plane and every one-element output back as numpy."""
     xp = np
     if target == "cuda":
         import cupy as xp
     sidecar = sidecar_of(built, kernel.name)
     widths = sidecar.get("arg_widths", {})
     bound, outs = {}, {}
-    summed = set(sidecar.get("cells", ()))
+    one_cell = one_cell_outputs(built, kernel)
     for role, name in kernel.arg_spec:
         if role == "mutable":
             outs[name] = bound[name] = xp.zeros(_shape(widths, name), dtype=dtype)
-        elif role == "accum_out":
-            bound[name] = xp.full(-(-N // 32), np.nan, dtype=dtype)
-            if name in summed:
-                outs[name] = bound[name]
+        elif role == "plane_out":
+            if name in one_cell:
+                outs[name] = bound[name] = xp.full(1, np.nan, dtype=dtype)
         elif role == "terminated":
             bound[name] = xp.zeros(N, dtype=bool)
         elif role == "uniform":
@@ -190,17 +183,16 @@ def _run(built, kernel, target, values: dict, dtype) -> dict:
         else:
             bound[name] = xp.asarray(np.asarray(values[name], dtype=dtype))
     if target == "host":
-        plugin, structure = L.host_plugin(built.directory, kernel.name, sidecar), eexec.HostTeam
+        bound_plan = hawk.plan(hawk.load(built.directory, kernel.name)).bind(**bound)
     else:
-        plugin, structure = (L.device_plugin(built.directory, kernel.name, sidecar),
-                             eexec.DeviceKernel)
-    eplan.plan(plugin, structure=structure).bind(**bound).launch()
+        bound_plan = hawk.plan(hawk.load(built.directory, kernel.name), hawk.DeviceKernel).bind(**bound)
+    bound_plan.launch()
+    bound_plan.wait()                   # a launch over device memory is queued: the planes are read after it has run
 
     def host(a):
         return np.asarray(a.get() if target == "cuda" else a, dtype=np.float64)
 
-    return {n: host(a) + (host(bound[n + "_comp"]) if n in summed else 0.0)
-            for n, a in outs.items()}
+    return {n: host(a) for n, a in outs.items()}
 
 
 TARGETS = ["host", pytest.param("cuda", marks=pytest.mark.gpu)]
@@ -215,7 +207,7 @@ def _draw(kernel, seed: int, widths: dict | None = None) -> dict:
     rng = np.random.default_rng(seed)
     out = {}
     for role, name in kernel.arg_spec:
-        if role in ("per_sample", "vec_in"):
+        if role in ("plane_in", "plane_in"):
             out[name] = rng.uniform(0.3, 1.2, _shape(widths or {}, name))
         elif role == "uniform":
             out[name] = float(rng.uniform(0.7, 1.4))
@@ -234,7 +226,7 @@ def _new(child, parent, prefix: str, base: str) -> str:
 
 
 def _floats(kernel):
-    return [n for r, n in kernel.arg_spec if r in ("per_sample", "vec_in", "uniform", "lookup")]
+    return [n for r, n in kernel.arg_spec if r in ("plane_in", "plane_in", "uniform", "lookup")]
 
 
 def _bump(values: dict, step: dict, sign: float) -> dict:
@@ -260,7 +252,7 @@ def _against_a_difference(built, parent, child, chain, target):
     widths = sidecar_of(built, child.name).get("arg_widths", {})
     roles = _roles(child)
     base = _draw(child, 7 + len(chain), widths)
-    summed = set(sidecar_of(built, parent.name).get("cells", ()))
+    summed = one_cell_outputs(built, parent)
     sinks = [n for r, n in parent.arg_spec if r == "mutable" or n in summed]
     wanted = _floats(parent)
     cell = lambda n: roles[n] in ("uniform", "lookup")
@@ -436,13 +428,14 @@ def _doubles(text: str) -> list:
 
 
 def test_the_float32_source_of_every_derivative_names_no_double(bundle):
+    refuse_device_row()
     mode, built = bundle
     if mode != "float32":
         pytest.skip("the float32 row")
     checked = 0
     for kernel in ALL.values():
         for suffix in (".cu", ".cpp"):
-            text = (built.directory / (kernel.name + suffix)).read_text()
+            text = (built.place / (kernel.name + suffix)).read_text()
             hits = _doubles(text)
             assert hits == [], (kernel.name, suffix, hits[:5])
             checked += 1
@@ -465,8 +458,8 @@ DRAG_ALL = {**{f"drag:{c}": k for c, k in DRAG.items()},
 
 def _drag_bundle(root, mode, cache_dir):
     kernels = [k for t in (DRAG, DRAG_P) for k in t.values()]
-    return build_bundle(kernels, root, mode=mode, targets=("cuda", "host"),
-                        cache_dir=cache_dir, host_profile="native")
+    return hawk.build(kernels, root, precision=mode, targets=("cuda", "host"),
+                        cache_dir=cache_dir, options={"host.profile": "native"})
 
 
 @pytest.fixture(scope="module", params=["float64", "float32"])
@@ -517,10 +510,12 @@ def test_a_float32_vector_derivative_agrees_with_the_float64_one(
 
 
 def test_the_float32_source_of_a_vector_derivative_names_no_double(vbundle):
+    refuse_device_row()
     mode, built = vbundle
     if mode != "float32":
         pytest.skip("the float32 row")
     for kernel in DRAG_ALL.values():
         for suffix in (".cu", ".cpp"):
-            hits = _doubles((built.directory / (kernel.name + suffix)).read_text())
+            hits = _doubles((built.place / (kernel.name + suffix)).read_text())
             assert hits == [], (kernel.name, suffix, hits[:5])
+

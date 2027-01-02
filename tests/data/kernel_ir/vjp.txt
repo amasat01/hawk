@@ -1,0 +1,20 @@
+kernel drag_vjp, shapes per sample, types as traced (before a build's precision=)
+    v: array float64[3]
+    cd: Param float64
+    bar_a: array float64[3]
+    %2: float64 = -cd
+    %3 = dot(v, v)
+    %4 = sqrt(%3)
+    %5 = %2 * %4
+    %7: float64[3] = bar_a * v
+    %8 = bar_a * %5
+    %9: float64 = sum(%7)
+    %10 = %9 * %4
+    %11 = %9 * %2
+    %13 = 0.5 / %4
+    %14 = %11 * %13
+    %15: float64[3] = %14 * v
+    %16 = %14 * v
+    %17 = %8 + %15
+    bar_cd: float64 = %10 * (-1.0)   # Mutable
+    bar_v: float64[3] = %17 + %16    # Mutable

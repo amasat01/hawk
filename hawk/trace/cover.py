@@ -1,16 +1,16 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-"""Which elements of a Mutable plane a kernel body stores before it reads any.
+"""Which elements of a Mutable array a kernel body stores before it reads any.
 
 A kernel that fills ``out[0]``, ``out[1]``, ... and reads no element it has not
 yet stored never reads the launch-start value of ``out``: its derivative is well
-defined, and the plane starts from zeros. A body that reads an element it has not
+defined, and the array starts from zeros. A body that reads an element it has not
 stored (``out[j+1]`` in a stencil, a partial fill that keeps the rest) needs the
 launch-start value, a recurrence across launches that autodiff refuses by name.
 
 The decision has two halves. The front end (:mod:`hawk.trace.astpass`) turns the
-statements that mention the plane into a SPEC: a nested tuple whose leaves are
+statements that mention the array into a SPEC: a nested tuple whose leaves are
 lambdas over the loop variables in scope, compiled in the kernel's own namespace,
 so a bound such as ``range(DAYS)`` or an index ``3 * i + d`` resolves to the same
 integers the trace sees. :func:`cover_of` then walks the spec with static ints,
@@ -19,9 +19,9 @@ set of stored indices, or ``None`` the moment it cannot prove the answer.
 
 Spec nodes: ``("seq", [node, ...])``; ``("for", var, args_fn, body)``;
 ``("if", then, else)``; ``("stmt", reads, stores)`` where ``reads`` is a list of
-``fn`` (an element read) or ``None`` (the whole plane) and ``stores`` an index
-``fn``, ``None`` (no element store) or ``"all"`` (a whole-plane write);
-``("opaque",)`` for anything else that mentions the plane. Each ``fn`` is
+``fn`` (an element read) or ``None`` (the whole array) and ``stores`` an index
+``fn``, ``None`` (no element store) or ``"all"`` (a whole-array write);
+``("opaque",)`` for anything else that mentions the array. Each ``fn`` is
 ``(fn, scope)``: ``fn(*values of scope)``.
 """
 

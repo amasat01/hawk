@@ -1,184 +1,91 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-"""The C target refuses every unbuilt feature BY NAME, before anything renders.
-
-One planted kernel per :data:`hawk.embedded.verify.UNSUPPORTED` key, each
-tripping only its own row; the message names the C target, the kernel, the
-feature (``unsupported.<key>``) and the alternative an author can take.
-"""
+"""What the C target does not write is refused by name, and a machine with no c backend says so at every door."""
 
 from __future__ import annotations
 
-import _deployable as D
+
 import _kernels as K
 import pytest
 
 import hawk
-import hawk.math as hm
-from hawk import Index, Mutable, Param, Scalar, Terminated, Vector
-from hawk.embedded.verify import UNSUPPORTED, refuse_unsupported
-from hawk.emit import compose
-from hawk.ext import DEFAULT_KIND, Guard, Kind
-from hawk.ir import Assign, HawkError, Leaf, canonical
-from hawk.ir.loop_nodes import Loop, LoopCarry, LoopIndex, LoopValue
-from hawk.ir.nodes import AccumWrite, Const
-from hawk.ir.ops import make
-from hawk.trace.kernel import Kernel
-from hawk.types import TensorType
-
-F64 = TensorType((), "f64")
+import hawk.artifact
+from hawk.embedded import export
+from hawk.errors import HawkError
 
 
 @hawk.kernel
-def draw(seed: Index, counter: Index, y: Mutable[Scalar]):
-    y = hm.random.uniform(seed, counter)
+def _segmented(
+    k: hawk.Index, b0: hawk.Scalar, b1: hawk.Scalar, y: hawk.Mutable[hawk.Scalar]
+):
+    y = hawk.math.dispatch(k, [b0, b1], strategy="segmented")
 
 
-_COPY = hawk.raw_device("mut_y = psc_x;", access="sample_local", returns=Scalar)
+def test_a_segmented_dispatch_is_refused_by_the_backend_naming_the_kernel(
+    tmp_path, cache_dir
+):
+    with pytest.raises(
+        HawkError, match="refuses '_segmented': .*writes the unit whole"
+    ):
+        export(_segmented, tmp_path, cache_dir=cache_dir)
 
 
-@hawk.kernel
-def spliced(x: Scalar, y: Mutable[Scalar]):
-    y = _COPY(x)
+def test_a_refused_kernel_leaves_no_file_behind(tmp_path, cache_dir):
+    with pytest.raises(HawkError):
+        export(_segmented, tmp_path / "out", cache_dir=cache_dir)
+    assert not (tmp_path / "out").exists()
 
 
-ACTIVE = Kind("verify_active_rows", guard=Guard(active_set=True))
+def test_a_level_the_backend_does_not_list_is_refused_by_name(tmp_path, cache_dir):
+    with pytest.raises(HawkError, match="O9"):
+        export(K.drag, tmp_path, opt_level="O9", cache_dir=cache_dir)
 
 
-@hawk.kernel(kind=ACTIVE)
-def active(omega: Scalar, dt: Param, terminated: Terminated, x: Mutable[Scalar]):
-    x = x + dt * omega
+@pytest.fixture
+def without_the_c_backend(monkeypatch):
+    """The search list with the c backend's folder taken out, whether a distribution or the variable declared it."""
+    declared = hawk.backends._declared_folders()
+    kept = [folder for folder in declared if folder.name != "aerie_embedded_c"]
+    assert len(kept) < len(declared), (
+        "the c backend is in the search list before it is taken out"
+    )
+    monkeypatch.setattr(hawk.backends, "_declared_folders", lambda: kept)
+    hawk.backends.forget()
+    yield
+    monkeypatch.undo()
+    hawk.backends.forget()
 
 
-@hawk.kernel
-def segmented(k: Index, b0: Scalar, b1: Scalar, y: Mutable[Scalar]):
-    y = hm.dispatch(k, [b0, b1], policy="segmented")
+@pytest.mark.parametrize("door", ["export", "hawk.build"])
+def test_every_door_says_no_backend_serves_c_when_the_library_is_absent(
+    door, without_the_c_backend, tmp_path, cache_dir
+):
+    calls = {
+        "export": lambda: export(K.drag, tmp_path / "e", cache_dir=cache_dir),
+        "hawk.build": lambda: hawk.build(
+            [K.drag], tmp_path / "u", targets=("embedded-c",), cache_dir=cache_dir
+        ),
+    }
+    with pytest.raises(HawkError, match="embedded"):
+        calls[door]()
 
 
-@hawk.kernel
-def lane_a(x: Scalar, p: Mutable[Scalar]):
-    p = x * 2.0
+def test_the_old_word_c_is_an_unserved_target_refused_by_name(tmp_path, cache_dir):
+    """No backend serves a target ``c``: the roster refuses the old word by name, with the spelling that replaced it."""
+    with pytest.raises(
+        HawkError,
+        match=r'the target "c" is spelled "embedded-c": write targets=\("embedded-c",\)',
+    ):
+        hawk.build([K.drag], tmp_path, targets=("c",), cache_dir=cache_dir)
 
 
-@hawk.kernel
-def lane_b(x: Scalar, q: Mutable[Scalar]):
-    q = x + 2.0
-
-
-@hawk.kernel(steps=1)
-def advance(dt: Param, t_final: Scalar, terminated: Terminated, x: Mutable[Scalar]):
-    xn = x + dt
-    x = xn
-    terminated = xn >= t_final
-
-
-@hawk.kernel
-def int_hypot(a: Index, b: Index, y: Mutable[Index]):
-    y = hm.hypot(a, b)
-
-
-@hawk.kernel
-def int_min_max_abs(a: Index, b: Index, y: Mutable[Index]):
-    y = hm.minimum(a, b) + hm.maximum(a, b) + abs(a)
-
-
-def _vector_scatter():
-    """A scattered accumulate of a ``Vector[3]``, as IR: hawk's tracer refuses
-    ``hawk.scatter(acc)[lane] += v`` for a vector itself (one plane per
-    component), so no ``@hawk.kernel`` reaches the node; the C target keeps
-    its own refusal behind that one."""
-    v = Leaf("vocab_read", "vec_in", "v", TensorType((3,), "f64"))
-    lane = Leaf("vocab_read", "per_sample", "lane", TensorType((), "i64"))
-    return Kernel("vector_scatter",
-                  (AccumWrite("acc", v, lane, TensorType((3,), "f64")),))
-
-
-@hawk.kernel
-def gather_other(x: Scalar, i: Index, y: Mutable[Scalar]):
-    y = x.at(i)
-
-
-def _zero_trip():
-    """A ``range(0)`` loop as IR. The frontend collapses ``for _ in range(0)``
-    to the loop's initial values before a ``Loop`` is minted
-    (``hawk/trace/astpass.py``), so no ``@hawk.kernel`` reaches the node; the
-    IR constructor does, and the C target must still refuse it (MISRA 14.3)."""
-    x = Leaf("vocab_read", "per_sample", "x", F64)
-    carry = LoopCarry(0, 0, "s", F64)
-    loop = Loop(LoopIndex(0, "k"), (carry,), (x,),
-                (make("mul", (carry, Const(2.0, F64))),), start=0, stop=0, step=1)
-    return Kernel("zero_trip", (Assign("y", LoopValue(loop, 0), F64),))
-
-
-@hawk.kernel
-def tensor_select(v: Vector[3], y: Mutable[Vector[3]]):
-    y = hm.where(v > 0.0, v, -v)
-
-
-def _case(kernel, kind=None):
-    name = kernel.name
-    kind = kind if kind is not None else getattr(kernel, "kind", DEFAULT_KIND)
-    return name, kernel, kind, kernel.walk, kernel.sinks
-
-
-#: feature -> (planted case, the FIX text the message must name).
-CASES = {
-    "random": (lambda: _case(draw), "no counter-based draw is built for C yet"),
-    "raw_device": (lambda: _case(spliced), "spell the block with hawk.math"),
-    "sample_reduction": (lambda: _case(K.energy),
-                         "commit the own column and reduce in the caller"),
-    "cross_sample_at": (lambda: _case(gather_other),
-                        "pass the values the kernel needs as a Table plane"),
-    "active_set": (lambda: _case(active), "run without the index map"),
-    "segmented": (lambda: _case(segmented), "export each branch as its own kernel"),
-    "compensated": (lambda: _case(D.scatter_c, D.COMPENSATED),
-                    "use the plain sink policy"),
-    "fused_lanes": (lambda: _case(compose([lane_a, lane_b], "fused"), DEFAULT_KIND),
-                    "export each lane as its own kernel"),
-    "two_path": (lambda: _case(hawk.steps(advance, "auto")),
-                 "export `kernel.step` (the single step) or `hawk.steps(step, K)` "
-                 "with an integer K"),
-    "int_libm": (lambda: _case(int_hypot),
-                 "use maximum(minimum(i, hi), lo) (Int min/max are allowed) or "
-                 "convert to Real explicitly"),
-    "scattered_tensor_accum": (lambda: _case(_vector_scatter()),
-                               "declare one scalar accumulate plane per component"),
-    "zero_trip_loop": (lambda: _case(_zero_trip()), "give the loop at least one trip"),
-    "tensor_select_cond": (lambda: _case(tensor_select), "select per component"),
-}
-
-
-def test_every_unsupported_feature_has_a_planted_kernel():
-    assert list(CASES) == list(UNSUPPORTED)
-
-
-@pytest.mark.parametrize("feature", list(UNSUPPORTED))
-def test_each_row_carries_a_why_and_a_specific_fix(feature):
-    why, fix = UNSUPPORTED[feature][1]
-    assert why and fix and CASES[feature][1] in fix
-
-
-@pytest.mark.parametrize("feature", list(UNSUPPORTED))
-def test_the_c_target_refuses_by_name(feature):
-    build, alternative = CASES[feature]
-    name, kernel, kind, walk, sinks = build()
-    with pytest.raises(HawkError) as err:
-        refuse_unsupported(name, kernel, kind, walk, sinks)
-    message = str(err.value)
-    for needle in ("the C target", f"unsupported.{feature}", f"{name!r}", alternative):
-        assert needle in message, (needle, message)
-
-
-@pytest.mark.parametrize("kernel", [K.drag, K.gather, D.scatter, int_min_max_abs,
-                                    advance, hawk.steps(advance, 4)],
-                         ids=lambda k: k.name)
-def test_a_supported_kernel_passes(kernel):
-    refuse_unsupported(kernel.name, kernel, kernel.kind, kernel.walk, kernel.sinks)
-
-
-def test_a_derivative_twin_passes():
-    from hawk.diff import vjp
-
-    sinks = vjp(K.drag)
-    refuse_unsupported("drag_vjp", sinks, DEFAULT_KIND, canonical(sinks), sinks)
+def test_an_option_the_c_backend_does_not_declare_is_refused_by_name(
+    tmp_path, cache_dir
+):
+    with pytest.raises(
+        HawkError, match=r'the option "opt_level" .*its options are \["profile"\]'
+    ):
+        export(
+            K.drag, tmp_path, options={"embedded-c.opt_level": "x"}, cache_dir=cache_dir
+        )

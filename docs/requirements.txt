@@ -1,5 +1,5 @@
 # Documentation build dependencies (Sphinx + MyST-NB). hawk's own runtime
-# dependencies (aether-dsc, plus eagle/raptor for a docs build that imports
+# dependencies (raptor-hawk with its backend wheels, for a docs build that imports
 # and runs kernels) are installed separately -- see docs.yml / the
 # installation page's "from source" instructions.
 Sphinx==8.2.3

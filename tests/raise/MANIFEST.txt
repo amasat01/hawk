@@ -1,0 +1,83 @@
+Hand-over: the raise tests that import hawk, moved out of aether's tests/raise.
+Copy this folder to a test folder of hawk's tree (for example tests/raise/); the files keep their names and relative
+places. Unchanged except: the 29 Python files that read aether's raise output take its folder from AETHER_RAISE_TESTS
+(set by the two runners from AETHER_SRC) in place of their own folder, and driver_check.py reads the driver's normal
+arm from out/driver_values.txt, which run.sh here writes.
+
+What every file needs from aether: one stated variable, AETHER_SRC, an aether checkout on which tests/raise/run.sh
+(and, for round_trip.sh, tests/raise/round_trip.sh) has run. From it: tests/raise/out/ (raised .ir and .planes
+documents, the normal-arm and native value files), tests/raise/expected/digests.txt (the digests run.sh compares with),
+tests/raise/project/ and the aether/ headers (driver_values.cpp,
+round_trip_native.cpp), tests/facts/cpu and rs/writers/target/release/examples/author_text (derivative_check.py).
+No file reaches a sibling checkout by a relative path. pilot/ needs only AERIE_AETHER_SRC (its costs, COSTS=1).
+
+Run (from hawk's tree, with hawk and a cpu backend importable by PYTHON):
+  PYTHON=python CXX=c++ RAPTOR_IR=<raptor> AETHER_SRC=<aether> sh run.sh          # 33 legs, ALL OK
+  PYTHON=python CXX=c++ RAPTOR_IR=<raptor> AETHER_SRC=<aether> sh round_trip.sh   # digests and VALUE rows, ROUND TRIP OK
+  PYTHON=python AERIE_AETHER_SRC=<aether> sh pilot/run.sh                         # the pilot, unchanged
+
+old path (aether)  |  runs under / role
+tests/raise/accumulate_check.py  |  run.sh
+tests/raise/atomic_check.py  |  run.sh
+tests/raise/atomic_or_check.py  |  run.sh
+tests/raise/check_bucket.py  |  run.sh
+tests/raise/compensated_check.py  |  run.sh and round_trip.sh
+tests/raise/coupled_check.py  |  run.sh
+tests/raise/derivative_check.py  |  round_trip.sh
+tests/raise/digest_twins.py  |  run.sh
+tests/raise/driver_check.py  |  run.sh
+tests/raise/early_break_check.py  |  run.sh
+tests/raise/edge_check.py  |  run.sh; also imported by edge_native_check.py (its reference)
+tests/raise/edge_native_check.py  |  run.sh; also imported by round_trip_native_check.py
+tests/raise/edge_zero_check.py  |  run.sh
+tests/raise/factor_check.py  |  run.sh and round_trip.sh
+tests/raise/geometry_check.py  |  run.sh and round_trip.sh
+tests/raise/group_check.py  |  run.sh and round_trip.sh
+tests/raise/index_check.py  |  run.sh
+tests/raise/lane_sum_check.py  |  run.sh and round_trip.sh
+tests/raise/loop_bounds_check.py  |  run.sh
+tests/raise/loop_stores_check.py  |  run.sh
+tests/raise/matrix_check.py  |  run.sh and round_trip.sh
+tests/raise/ops_common.py  |  imported by the value checks
+tests/raise/plane_report.py  |  imported by the value checks (no hawk import of its own; used by no aether leg)
+tests/raise/raised_kernels.py  |  run.sh; also imported by digest_twins.py
+tests/raise/round_trip_digest.py  |  round_trip.sh
+tests/raise/round_trip_native_check.py  |  round_trip.sh
+tests/raise/sample_check.py  |  run.sh
+tests/raise/scalar_check.py  |  run.sh and round_trip.sh
+tests/raise/scatter_edge_check.py  |  run.sh and round_trip.sh
+tests/raise/scratch_loops_check.py  |  run.sh
+tests/raise/small_check.py  |  run.sh
+tests/raise/tensor_compare_check.py  |  run.sh
+tests/raise/traced_values_check.py  |  run.sh
+tests/raise/ulp.py  |  imported by the value checks (no hawk import of its own; used by no aether leg)
+tests/raise/vector_check.py  |  run.sh
+tests/raise/views_check.py  |  run.sh
+tests/raise/wave_unit.py  |  run.sh
+tests/raise/pilot/costs.py  |  pilot/run.sh (unchanged)
+tests/raise/pilot/entry.cpp  |  pilot/run.sh (unchanged)
+tests/raise/pilot/gravity.h  |  pilot/run.sh (unchanged)
+tests/raise/pilot/pilot_check.py  |  pilot/run.sh (unchanged)
+tests/raise/pilot/pilot_common.py  |  pilot/run.sh (unchanged)
+tests/raise/pilot/probes/integerArithmetic.cpp  |  pilot/run.sh (unchanged)
+tests/raise/pilot/probes/integerArithmetic.h  |  pilot/run.sh (unchanged)
+tests/raise/pilot/probes/j2GravityAdded.cpp  |  pilot/run.sh (unchanged)
+tests/raise/pilot/probes/j2GravityAdded.h  |  pilot/run.sh (unchanged)
+tests/raise/pilot/probes/j2GravityAddedByComponent.cpp  |  pilot/run.sh (unchanged)
+tests/raise/pilot/probes/j2GravityAddedByComponent.h  |  pilot/run.sh (unchanged)
+tests/raise/pilot/probes/j2GravityReadsMask.cpp  |  pilot/run.sh (unchanged)
+tests/raise/pilot/probes/j2GravityReadsMask.h  |  pilot/run.sh (unchanged)
+tests/raise/pilot/probes/j2GravityUnlessFinished.cpp  |  pilot/run.sh (unchanged)
+tests/raise/pilot/probes/j2GravityUnlessFinished.h  |  pilot/run.sh (unchanged)
+tests/raise/pilot/probes/zonalByBreak.cpp  |  pilot/run.sh (unchanged)
+tests/raise/pilot/probes/zonalByBreak.h  |  pilot/run.sh (unchanged)
+tests/raise/pilot/probes/zonalByInclusiveFor.cpp  |  pilot/run.sh (unchanged)
+tests/raise/pilot/probes/zonalByInclusiveFor.h  |  pilot/run.sh (unchanged)
+tests/raise/pilot/probes/zonalByTracedFor.cpp  |  pilot/run.sh (unchanged)
+tests/raise/pilot/probes/zonalByTracedFor.h  |  pilot/run.sh (unchanged)
+tests/raise/pilot/probes/zonalByWhile.cpp  |  pilot/run.sh (unchanged)
+tests/raise/pilot/probes/zonalByWhile.h  |  pilot/run.sh (unchanged)
+tests/raise/pilot/reference.py  |  pilot/run.sh (unchanged)
+tests/raise/pilot/run.sh  |  pilot/run.sh (unchanged)
+tests/raise/driver_values.cpp  |  run.sh: the driver leg's normal arm, built with -I$AETHER_SRC and the project's include folders
+tests/raise/round_trip_native.cpp  |  round_trip.sh: the native row, built with -I$AETHER_SRC on the written texts under aether's out/round_trip

@@ -3,11 +3,9 @@
 
 """``import hawk`` still imports no heavy tier: ``hawk/__init__.py`` binds
 authoring names lazily (PEP 562 ``__getattr__``), so importing the package
-alone does not import ``hawk.ir``, ``hawk.trace``, ``hawk.diff``,
-``hawk.emit`` or ``hawk.compile``. The pinned module set is an exact
-equality, checked in a fresh subprocess, and allows only ``hawk``,
-``hawk._core`` (the binding the import-time self-check reads) and
-``hawk._contracts`` (the layout it compares against).
+alone does not import ``raptor.ir``, ``hawk.trace``, ``hawk.diff``,
+``aether.wings.base`` or ``hawk.backends``. The pinned module set is an exact
+equality, checked in a fresh subprocess, and allows only ``hawk``.
 """
 
 from __future__ import annotations
@@ -15,6 +13,9 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+from pathlib import Path
+
+_REPO = Path(__file__).resolve().parent.parent
 
 _BARE = ("import sys, json; import hawk; "
          "print(json.dumps(sorted(m for m in sys.modules if m.startswith('hawk'))))")
@@ -29,37 +30,21 @@ def _modules(probe: str) -> list[str]:
 
 
 #: What ``import hawk`` may pull in, and nothing else.
-_ALLOWED_BARE = ["hawk", "hawk._contracts", "hawk._core"]
+_ALLOWED_BARE = ["hawk"]
 
-#: Modules only a wheel build writes: a wheel install has no source tree beside
-#: the package, so its self-check compares against the stamped digest module
-#: instead, and the version comes from the generated module (see hawk/__init__.py).
-_WHEEL_GENERATED = ("hawk._build_digest", "hawk._version")
+#: The module a build writes: the version comes from it (see hawk/__init__.py).
+_GENERATED = ("hawk._version",)
 
 
-def _without_wheel_digest(mods: list[str]) -> list[str]:
-    return [m for m in mods if m not in _WHEEL_GENERATED]
+def _without_generated(mods: list[str]) -> list[str]:
+    return [m for m in mods if m not in _GENERATED]
 
 
 def test_importing_hawk_imports_no_heavy_module():
-    assert _without_wheel_digest(_modules(_BARE)) == _ALLOWED_BARE, (
-        "importing hawk must not import hawk.ir / hawk.trace / hawk.diff "
-        "/ hawk.emit / hawk.compile — the authoring names are bound lazily, and the "
-        "only modules the self-check may add are the binding it reads and the "
-        "constants it compares against"
+    assert _without_generated(_modules(_BARE)) == _ALLOWED_BARE, (
+        "importing hawk must not import raptor.ir / hawk.trace / hawk.diff "
+        "/ hawk.backends — the authoring names are bound lazily"
     )
-
-
-def test_the_import_time_self_check_actually_ran():
-    """Non-vacuity for the row above: the set is allowed to contain ``_core``
-    only BECAUSE the check reads it. If the check were removed, the set would
-    shrink and this row — not the equality above — is what says so."""
-    probe = ("import hawk, json; "
-             "print(json.dumps([hawk._core.build_digest(), "
-             "sorted(hawk._core.build_info())]))")
-    digest, info_keys = _modules(probe)
-    assert len(digest) == 64, f"the stamped build digest is not a sha256: {digest!r}"
-    assert "aether_include" in info_keys and "eagle_include" in info_keys, info_keys
 
 
 def test_hawk_imports_with_a_version_when_the_generated_module_is_absent():
@@ -73,13 +58,30 @@ def test_hawk_imports_with_a_version_when_the_generated_module_is_absent():
 
 def test_touching_an_authoring_name_binds_the_tracer():
     modules = _modules(_TOUCHED)
-    assert "hawk.trace" in modules and "hawk.ir" in modules, (
+    assert "hawk.trace" in modules, (
         f"touching hawk.kernel must resolve through hawk.trace; got {modules}"
     )
 
 
+def _run(probe: str) -> subprocess.CompletedProcess:
+    return subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True)
+
+
+_ALL_PROBE = ("import hawk, json; "
+              "print(json.dumps([n for n in hawk.__all__ if n != '__version__' and getattr(hawk, n, None) is None]))")
+
+
 def test_every_authoring_name_resolves():
-    probe = ("import hawk, json; "
-             "print(json.dumps([n for n in hawk.__all__ "
-             "if n != '__version__' and getattr(hawk, n, None) is None]))")
-    assert _modules(probe) == [], "every name in hawk.__all__ must resolve"
+    r = _run(_ALL_PROBE)
+    assert r.returncode == 0, r.stderr[-800:]
+    assert json.loads(r.stdout.strip().splitlines()[-1]) == [], "every name in hawk.__all__ must resolve"
+
+
+def test_star_import_never_needs_an_optional_backend():
+    r = _run("from hawk import *")
+    assert r.returncode == 0, r.stderr[-800:]
+
+
+def test_the_embedded_door_opens_on_use():
+    opened = _run("import hawk; hawk.embedded.export")
+    assert opened.returncode == 0, opened.stderr[-800:]

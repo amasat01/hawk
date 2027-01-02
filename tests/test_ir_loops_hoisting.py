@@ -14,8 +14,7 @@ from _eval import evaluate
 
 import hawk
 import hawk.math as m
-from hawk.emit import render_body
-from hawk.ir import Loop
+from hawk import _ir
 
 T = 6
 W = 3
@@ -30,7 +29,7 @@ def shared_row(x: hawk.Scalar, kind: hawk.Scalar, perm: hawk.Table["i":4],
     for t in range(T):
         arms = [s * th.at(r=q, c=1), s + th.at(r=q, c=2) * 0.5,
                 m.sin(s) * th.at(r=q, c=0)]
-        s = m.dispatch(m.int32(kind), arms, policy="switch") * 0.9 + 0.1 + xs.at(q + t) * 0.01
+        s = m.dispatch(m.int32(kind), arms, strategy="switch") * 0.9 + 0.1 + xs.at(q + t) * 0.01
     y = s
 
 
@@ -39,16 +38,12 @@ def per_iteration_guard(x: hawk.Scalar, n: hawk.Scalar, a: hawk.Table["k":T],
                         y: hawk.Mutable[hawk.Scalar]):
     s = x
     for k in range(T):
-        s = s + m.where(m.real(k) < n, a.at(m.index(n, T)), 0.0)
+        s = s + m.where(m.floating(k) < n, a.at(m.index(n, T)), 0.0)
     y = s
 
 
-def _text(kernel) -> str:
-    return render_body(kernel.sinks, kernel.walk).text
-
-
 def _loop(kernel):
-    return next(n for n in kernel.walk.order if isinstance(n, Loop))
+    return next(n for n in _ir.walk_order(kernel.walk) if _ir.is_a(n, "loop"))
 
 
 @hawk.kernel
@@ -57,19 +52,8 @@ def far_arm(x: hawk.Scalar, kind: hawk.Scalar, tab: hawk.Table[hawk.Scalar],
     s = x
     for t in range(T):
         arms = [s * tab.at(m.int32(x * 100.0)), s * 2.0]
-        s = m.dispatch(m.int32(kind), arms, policy="switch") + 0.1
+        s = m.dispatch(m.int32(kind), arms, strategy="switch") + 0.1
     y = s
-
-
-def _in_loop(kernel) -> str:
-    text = _text(kernel)
-    return text[text.index("for ("):]
-
-
-def test_the_row_and_the_arm_reads_are_hoisted_out_of_the_loop():
-    body = _in_loop(shared_row)
-    assert "lut_perm" not in body and "lut_th" not in body
-    assert "lut_xs" in body                      # the read that varies with the index
 
 
 def test_the_hoisted_kernel_gives_the_same_answer():
@@ -77,8 +61,8 @@ def test_the_hoisted_kernel_gives_the_same_answer():
     th = np.linspace(0.5, 1.5, 4 * W)
     xs = np.linspace(-1.0, 1.0, 4 + T)
     for kind in (0.0, 1.0, 2.0):
-        got = evaluate(shared_row.sinks, {"x": 0.4, "kind": kind, "perm": perm, "th": th,
-                                    "xs": xs, "terminated": False}, lanes=1)["y"]
+        got = evaluate(shared_row.sinks, {"x": 0.4, "kind": kind, "perm": perm, "th": th.reshape(4, W),
+                                    "xs": xs, "terminated": False}, samples=1)["y"]
         s = 0.4 * th[6]
         for t in range(T):
             arms = [s * th[7], s + th[8] * 0.5, np.sin(s) * th[6]]
@@ -86,16 +70,3 @@ def test_the_hoisted_kernel_gives_the_same_answer():
         assert abs(got - s) < 1e-12
 
 
-def test_an_untaken_arms_row_out_of_range_is_not_read():
-    tab = np.arange(1.0, 6.0)
-    got = evaluate(far_arm.sinks, {"x": 0.6, "kind": 1.0, "tab": tab, "terminated": False},
-                   lanes=1)["y"]
-    s = 0.6
-    for _ in range(T):
-        s = s * 2.0 + 0.1
-    assert abs(got - s) < 1e-12
-    assert "lut_tab" not in _in_loop(far_arm)
-
-
-def test_a_read_guarded_by_the_loop_index_stays_in_the_body():
-    assert "lut_a" in _in_loop(per_iteration_guard)

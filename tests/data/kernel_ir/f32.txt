@@ -1,0 +1,3 @@
+kernel mixed, shapes per sample, types as traced (before a build's precision=)
+    x: array float64
+    y: float64 = fma(x, x, 1.0)   # Mutable

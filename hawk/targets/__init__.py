@@ -1,74 +1,148 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-"""The targets table: one row per thing ``hawk.build(targets=...)`` can build.
+"""The targets table: a read-only view of the targets the found backends serve (:mod:`hawk.backends`).
 
-A row pairs a writer (how the language spells each construct) with a wrapper
-(how a kernel is wrapped for one execution model) and carries what the build
-and the package step need: how it compiles, what eagle enters it as, its
-file suffixes and the features it builds. The build and the compile drivers
-read the row; none of them compares a target's name.
-
-A row without a wrapper is written whole by its writer; one without a
-compiler is exported, not built. Adding a target is adding a row to
-:data:`TARGETS`.
+A row is what the manifest of the serving backend states about one target, as plain data. Nothing here knows how a target is
+built: that is the library's.
 """
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
-from .. import embedded
-from ..embedded.writer import CWriter
-from ..emit.cuda import CUDA
-from ..emit.host import HOST
-from ..emit.writer_aether import AETHER
-from ..emit.wrapper import Wrapper
-from .features import FEATURES as FEATURES
-
-#: The toolchains a row compiles with: the device compiler or the host one.
-GPU = "gpu"
-CPU = "cpu"
-#: How eagle enters a built kernel (the manifest's ``exec_targets`` words).
-ENTRY_KINDS = ("device", "host")
-ENTRY_DEVICE, ENTRY_HOST = ENTRY_KINDS
+from .. import backends
+from ..errors import HawkError
 
 
 @dataclass(frozen=True)
 class Target:
-    """One row of :data:`TARGETS`.
-
-    ``wrapper`` is ``None`` when the writer produces the whole file;
-    ``compile`` is ``None`` when the row is exported rather than built, and
-    then ``export`` is the module that renders, audits and reports the unit
-    (:mod:`hawk.embedded`); ``entry`` is ``None`` when eagle never enters it.
-    ``artifact`` and ``source`` are the file suffixes, ``format`` the
-    manifest format, ``about`` the words that say what the row builds, and
-    ``features`` the names from :data:`FEATURES` it builds (plus ``vectorise``
-    when its loop over samples may be vectorised). Both scalar modes build
-    on every row."""
+    """One served target: ``id`` (how users and requests spell it), ``backend`` (the name of the backend that serves it, as a user reads it),
+    ``about`` (what it builds, in words),
+    ``entry`` (``"host"``, ``"device"`` or ``"source"``: how the library enters it, shown as the manifest states it) and ``format`` (the manifest's word for its
+    compiled object)."""
 
     id: str
+    backend: str
     about: str
-    writer: object
-    wrapper: Wrapper | None
-    compile: str | None
-    entry: str | None
+    entry: str
     format: str
-    artifact: str
-    source: str
-    features: frozenset
-    export: object = None
 
 
-TARGETS: dict[str, Target] = {t.id: t for t in (
-    Target("cuda", "builds for the GPU", AETHER, CUDA, GPU, ENTRY_DEVICE, "ptx",
-           ".ptx", ".cu", frozenset(FEATURES)),
-    Target("host", "for the CPU", AETHER, HOST, CPU, ENTRY_HOST, "host",
-           ".so", ".cpp", frozenset(FEATURES) | {"vectorise"}),
-    Target("c", "a standalone MISRA C unit for an embedded build", CWriter, None,
-           None, None, "c", ".h", ".c", frozenset({"linalg"}), export=embedded),
-)}
+class _Targets(Mapping):
+    """The served targets by id, in the order the backends were found."""
 
-#: What ``build`` builds when ``targets`` is not given: every row with a compiler.
-DEFAULT_TARGETS = tuple(t for t, row in TARGETS.items() if row.compile is not None)
+    def __getitem__(self, key) -> Target:
+        try:
+            key = backends.exact_id(key)
+        except HawkError:
+            raise KeyError(key) from None
+        for backend in backends.found().values():
+            if key in backend.targets:
+                return Target(
+                    key,
+                    backend.name,
+                    **{
+                        k: backend.targets[key][k] for k in ("about", "entry", "format")
+                    },
+                )
+        raise KeyError(key)
+
+    def __iter__(self):
+        return iter(backends.targets())
+
+    def __len__(self):
+        return len(backends.targets())
+
+
+class _Default(Sequence):
+    """What ``build`` builds when ``targets`` is not given: every served target the binding's plan does not build alone, as
+    source, in the order the backends were found."""
+
+    @staticmethod
+    def _ids() -> tuple:
+        served = tuple(backends.targets())
+        if not served:
+            return ()
+        alone = {row["target"] for row in backends._plan(served)["alone"]}
+        return tuple(t for t in served if t not in alone)
+
+    def __getitem__(self, i):
+        return self._ids()[i]
+
+    def __len__(self):
+        return len(self._ids())
+
+    def __repr__(self):
+        return repr(self._ids())
+
+
+TARGETS = _Targets()
+DEFAULT_TARGETS = _Default()
+
+
+def buildable(target: str) -> bool:
+    """Whether the backend serving ``target`` says its tools are present on this machine.
+
+    A target no backend serves is refused by name.
+    """
+    from ..artifact import (
+        default_cache_dir,
+    )  # the artifact package imports this one: a module-level import would be a cycle
+
+    target = backends.exact_id(target)
+    ask = {
+        "target": target,
+        "options": {},
+        "opt_level": "",
+        "root": str(default_cache_dir()),
+    }
+    return backends.serving(target).machine(ask)["tools_absent"] is None
+
+
+def runs_here(target: str) -> tuple:
+    """``(whether the backend serving ``target`` runs on this machine, its reason)``, as the library's machine answer states them.
+
+    A library whose answer does not state ``runs_here`` is not taken to run here: the reason says it does not say.
+    """
+    from ..artifact import (
+        default_cache_dir,
+    )  # the artifact package imports this one: a module-level import would be a cycle
+
+    target = backends.exact_id(target)
+    ask = {
+        "target": target,
+        "options": {},
+        "opt_level": "",
+        "root": str(default_cache_dir()),
+    }
+    answer = backends.serving(target).machine(ask)
+    if "runs_here" not in answer:
+        return (
+            False,
+            f"the {backends.serving(target).name} library does not say whether it runs here",
+        )
+    return bool(answer["runs_here"]), answer.get("why", "")
+
+
+def machine(target: str, *, options=None, opt_level: str = "") -> dict:
+    """What the library says about this machine for ``target``: the ``stated`` record of its machine answer, as given (compiler
+    path and identity, profile, flags, device architecture). The keys are the library's; hawk reads none of them.
+
+    ``options`` and ``opt_level`` are those of :func:`hawk.artifact.build`. Raises :class:`~hawk.errors.ToolchainAbsentError` with the
+    library's reason when the machine lacks the tools the target is built with, and :class:`~hawk.errors.HawkError` for a target
+    no library serves.
+    """
+    from ..artifact.build import (
+        _machines,
+        _user_options,
+        default_cache_dir,
+    )  # the artifact package imports this one: a cycle
+
+    target = backends.exact_id(target)
+    machine = _machines(
+        (target,), _user_options(options), opt_level, default_cache_dir()
+    )[target]
+    backends.serving(target).require_tools(machine)
+    return machine["stated"]

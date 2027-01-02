@@ -1,0 +1,11 @@
+kernel two_calls, shapes per sample, types as traced (before a build's precision=)
+    v: array float64[3]
+    w: array float64[3]
+    rho: Param float64
+    def drag(v, rho):
+        %5: float64 = norm(v)
+        %6 = rho * %5
+        return v * %6
+    %9: float64[3] = drag(v, rho)
+    %10 = drag(w, rho)
+    a = %9 + %10                    # Mutable

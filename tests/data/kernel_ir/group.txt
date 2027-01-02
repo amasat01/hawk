@@ -1,0 +1,5 @@
+kernel lane_sum, shapes per sample, types as traced (before a build's precision=)
+    x: array float64
+    with hawk.group(lanes=8) as g:
+        %1: float64 = g.sum(x)
+        y = %1                       # Mutable

@@ -28,16 +28,16 @@ Rows (host; the ``cuda`` arm of each compiled row is marked ``gpu``):
 
 from __future__ import annotations
 
-import _deploy as L
 import numpy as np
 import pytest
-from conftest import sidecar_of
+from _unit_sidecar import finish_mask
+from conftest import _launch, _xp, sidecar_of
 
 import hawk
 from hawk import Index, Mutable, Param, Scalar, Terminated, Vector, kernel
-from hawk.artifact import build_bundle
 from hawk.diff.tape import tape, tape_width, taped_planes
-from hawk.ir import HawkError
+from hawk.errors import HawkError
+from hawk import _ir
 
 N = 37
 DT = 0.0625
@@ -105,14 +105,14 @@ def bundle(tmp_path_factory, cache_dir):
     root = tmp_path_factory.mktemp("tape")
     # distinct names: the W=8 twin is the same kernel name, so it gets its own unit
     return {
-        "main": build_bundle([osc, TWINS["osc"], TWINS["spin"], spin],
+        "main": hawk.build([osc, TWINS["osc"], TWINS["spin"], spin],
                              root / "main", targets=("cuda", "host"),
-                             cache_dir=cache_dir, host_profile="native"),
-        "w8": build_bundle([TWINS["osc_w8"]], root / "w8", targets=("cuda", "host"),
-                           cache_dir=cache_dir, host_profile="native"),
-        "auto": build_bundle([TWINS["osc_auto"], TWINS["osc_timed"]], root / "auto",
+                             cache_dir=cache_dir, options={"host.profile": "native"}),
+        "w8": hawk.build([TWINS["osc_w8"]], root / "w8", targets=("cuda", "host"),
+                           cache_dir=cache_dir, options={"host.profile": "native"}),
+        "auto": hawk.build([TWINS["osc_auto"], TWINS["osc_timed"]], root / "auto",
                              targets=("cuda", "host"), cache_dir=cache_dir,
-                             host_profile="native"),
+                             options={"host.profile": "native"}),
     }
 
 
@@ -125,7 +125,7 @@ def _initial(which, xp):
                 "v": xp.array(rng.uniform(-1, 1, N)), "t": xp.zeros(N)}
     return {"limit": xp.array(rng.uniform(0.1, 0.8, N)),
             "r": xp.array(rng.uniform(0.4, 1.0, (3, N))), "s": xp.zeros(N),
-            "e": xp.zeros(N), "n": xp.zeros(N, dtype=xp.int64)}
+            "e": xp.zeros(N), "n": xp.zeros(N, dtype=xp.int32)}
 
 
 def _host(a):
@@ -137,18 +137,8 @@ class _Run:
 
     def __init__(self, bundle, name, which, target, *, twin_width=None,
                  window=W_BIG, tape_on=1, timed=False):
-        import eagle.exec as eexec
-        from eagle import plan as eplan
-
         sidecar = sidecar_of(bundle, name)
-        if target == "host":
-            plugin, structure, xp = (L.host_plugin(bundle.directory, name, sidecar),
-                                     eexec.HostTeam, np)
-        else:
-            import cupy as cp
-
-            plugin, structure, xp = (L.device_plugin(bundle.directory, name, sidecar),
-                                     eexec.DeviceKernel, cp)
+        xp = _xp(target)
         self.xp = xp
         self.planes = _initial(which, xp)
         self.planes["terminated"] = xp.zeros(N, dtype=bool)
@@ -160,15 +150,13 @@ class _Run:
             self.planes["dt"] = xp.asarray(rng.uniform(0.5, 1.5, N) * DT)
             self.planes["t_0"] = xp.zeros(N)
         if twin_width is not None:
-            self.planes["applied_steps"] = xp.zeros(N, dtype=xp.int64)  # Int wire
+            self.planes["applied_steps"] = xp.zeros(N, dtype=xp.int32)  # Index wire
             self.planes["tape"] = xp.full((window * twin_width, N), -7.0)
             uniforms["tape_on"] = tape_on
         if sidecar.get("finish", {}).get("steps") == "auto":
-            extra["fused_steps"] = xp.zeros(1, dtype=xp.int64)
+            extra["fused_steps"] = xp.zeros(1, dtype=xp.int32)
         self.extra = extra
-        self.bound = eplan.plan(plugin, structure=structure).bind(
-            finished_count=self.counter, **uniforms,
-            **self.planes, **extra)
+        self.bound = _launch(bundle, name, target, {"finished_count": self.counter, **uniforms, **self.planes, **extra})
 
     def launch(self, k=None):
         if k is not None:
@@ -289,11 +277,7 @@ def test_a_fused_launch_of_k_steps_equals_k_single_step_launches(bundle, target)
             single.launch(1)
         a, b = fused.snap(), single.snap()
         for plane in a:
-            if target == "host":
-                np.testing.assert_array_equal(a[plane], b[plane], err_msg=f"{plane} k={k}")
-            else:
-                np.testing.assert_allclose(a[plane], b[plane], rtol=1e-12, atol=1e-14,
-                                           err_msg=f"{plane} k={k}")
+            np.testing.assert_array_equal(a[plane], b[plane], err_msg=f"{plane} k={k}")
     assert fused.done()
 
 
@@ -301,22 +285,22 @@ def test_the_width_is_derived_from_the_read_and_overwritten_state():
     assert [n for n, _ in taped_planes(spin)] == ["r", "s"]
     assert tape_width(spin) == 4
     tw = TWINS["spin"]
-    assert tw.walk.slot_types[("out", "tape")].shape == (W_BIG * 4,)
+    assert _ir.slot_type(tw.walk, "out", "tape").shape == (W_BIG * 4,)
     assert [n for n, _ in taped_planes(osc)] == ["t", "v", "x"]
-    assert ("mutable", "applied_steps") in tw.walk.arg_spec
-    assert ("uniform", "tape_on") in tw.walk.arg_spec
+    assert ("mutable", "applied_steps") in _ir.arg_spec(tw.walk)
+    assert ("uniform", "tape_on") in _ir.arg_spec(tw.walk)
 
 
 def test_a_taped_kernel_stays_sample_local_and_the_plain_kernel_is_untouched():
-    before = osc.walk.digest
+    before = _ir.digest(osc.walk)
     for tw in TWINS.values():
-        assert tw.walk.access.cls == "sample_local", tw.name
-    assert tape(osc, 4).walk.access.cls == "sample_local"
-    assert osc.walk.digest == before
+        assert _ir.access_class(tw.walk) == "sample_local", tw.name
+    assert _ir.access_class(tape(osc, 4).walk) == "sample_local"
+    assert _ir.digest(osc.walk) == before
     assert TWINS["osc"].name == "osc_tape" and TWINS["osc_auto"].name == "osc_auto_tape"
-    assert TWINS["osc_auto"].walk.finish == ("terminated", "auto")
-    assert TWINS["osc_auto"].step.walk.finish == ("terminated", 1)
-    assert TWINS["osc"].walk.finish == ("terminated", 1)
+    assert (finish_mask(TWINS["osc_auto"]), TWINS["osc_auto"].steps) == ("terminated", "auto")
+    assert (finish_mask(TWINS["osc_auto"].step), TWINS["osc_auto"].step.steps) == ("terminated", 1)
+    assert (finish_mask(TWINS["osc"]), TWINS["osc"].steps) == ("terminated", 1)
 
 
 def test_refusals_name_the_kernel():
@@ -345,9 +329,9 @@ def test_a_fixed_k_kernel_tapes_through_its_single_step():
     fixed = hawk.steps(osc, 4)
     assert fixed.step is osc and fixed.name == "osc_x4"
     twin, auto = tape(fixed, 8), tape(osc_auto, 8)
-    assert ("lookup", "fused_steps") in twin.walk.arg_spec
-    assert twin.walk.arg_spec == auto.walk.arg_spec
-    assert twin.one_step.walk.arg_spec == tape(osc, 8).walk.arg_spec
+    assert ("lookup", "fused_steps") in _ir.arg_spec(twin.walk)
+    assert _ir.arg_spec(twin.walk) == _ir.arg_spec(auto.walk)
+    assert _ir.arg_spec(twin.one_step.walk) == _ir.arg_spec(tape(osc, 8).walk)
 
 
 @pytest.mark.parametrize("target", ["host", pytest.param("cuda", marks=pytest.mark.gpu)])

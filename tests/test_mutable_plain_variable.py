@@ -28,9 +28,11 @@ from __future__ import annotations
 
 import pytest
 
+import hawk
+from hawk import _ir
 from hawk import Mutable, Param, Scalar, Terminated, Vector, WideOut, kernel
 from hawk.diff import jvp, vjp
-from hawk.ir import HawkError
+from hawk import HawkError
 from hawk.math import dot
 
 
@@ -46,7 +48,7 @@ def test_a_tuple_target_reads_every_name_s_old_value():
     def tupled(dt: Param, w2: Param, x: Mutable[Scalar], v: Mutable[Scalar]):
         x, v = x + dt * v, v - dt * w2 * x
 
-    assert sorted(tupled.walk.prior_reads) == ["v", "x"]
+    assert sorted(_ir.prior_reads(tupled.walk)) == ["v", "x"]
 
 
 def test_a_sequential_pair_reads_the_first_statement_s_new_value():
@@ -63,10 +65,10 @@ def test_a_sequential_pair_reads_the_first_statement_s_new_value():
     def tupled(dt: Param, w2: Param, x: Mutable[Scalar], v: Mutable[Scalar]):
         x, v = x + dt * v, v - dt * w2 * x
 
-    assert sequential.walk.digest != tupled.walk.digest
+    assert _ir.digest(sequential.walk) != _ir.digest(tupled.walk)
     # `v`'s term in the sequential form reads `x`'s NEW value -- a single
     # `prior_read` leaf for `x` (the FIRST statement's read), not two.
-    assert sorted(sequential.walk.prior_reads) == ["v", "x"]
+    assert sorted(_ir.prior_reads(sequential.walk)) == ["v", "x"]
 
 
 def test_an_augmented_assignment_reads_then_stores():
@@ -76,7 +78,7 @@ def test_an_augmented_assignment_reads_then_stores():
     def ticked(dt: Param, t: Mutable[Scalar]):
         t += dt
 
-    assert sorted(ticked.walk.prior_reads) == ["t"]
+    assert sorted(_ir.prior_reads(ticked.walk)) == ["t"]
 
 
 # --------------------------------------------------------------------------- #
@@ -88,9 +90,8 @@ def test_a_one_sided_if_keeps_the_launch_start_value_on_the_other_path():
         if c > 0.0:
             x = c
 
-    assert sorted(clamp_up.walk.prior_reads) == ["x"]
-    from hawk.ir import Select
-    assert any(isinstance(n, Select) for n in clamp_up.walk.order), (
+    assert sorted(_ir.prior_reads(clamp_up.walk)) == ["x"]
+    assert any(_ir.is_a(n, "select") for n in _ir.canonical_nodes(clamp_up.sinks)[0]), (
         "a one-sided `if` on a Mutable's own name must still fold to a select "
         "against its launch-start value on the path that does not store it")
 
@@ -103,8 +104,8 @@ def test_a_write_only_plane_has_no_prior_read_leaf():
     def energy(v: Vector[3], out: Mutable[Scalar]):
         out = 0.5 * dot(v, v)
 
-    assert energy.walk.prior_reads == frozenset()
-    assert not any(n.kind == "prior_read" for n in energy.walk.order)
+    assert _ir.prior_reads(energy.walk) == ()
+    assert not any(_ir.is_a(n, "prior_read") for n in _ir.walk_order(energy.walk))
 
 
 def test_a_mutable_read_before_it_is_ever_committed_refuses():
@@ -122,10 +123,9 @@ def test_a_component_store_on_the_plane_s_own_name_updates_one_entry():
     def bump_z(dt: Param, x: Mutable[Vector[3]]):
         x[2] = x[2] + dt
 
-    assert sorted(bump_z.walk.prior_reads) == ["x"]
-    from hawk.ir.nodes import Assign
-    sinks = [s for s in bump_z.sinks if isinstance(s, Assign) and s.name == "x"]
-    assert len(sinks) == 1 and sinks[0].value.kind == "set_component_at"
+    assert sorted(_ir.prior_reads(bump_z.walk)) == ["x"]
+    sinks = [s for s in bump_z.sinks if _ir.is_a(s, "assign") and s.field_text("name") == "x"]
+    assert len(sinks) == 1 and sinks[0].operands[0].field_text("kind") == "set_component_at"
 
 
 # --------------------------------------------------------------------------- #
@@ -145,21 +145,21 @@ def test_a_derivative_refuses_a_launch_start_read_naming_the_plane(transform):
 # the old spellings raise with the rewrite, naming the line.
 # --------------------------------------------------------------------------- #
 def test_an_old_style_prior_read_refuses_with_the_rewrite():
-    with pytest.raises(HawkError, match=r"`\.prior` is no longer a HAWK form"):
+    with pytest.raises(HawkError, match=r"`\.prior` is no longer a hawk form"):
         @kernel(steps=1)
         def bad(dt: Param, x: Mutable[Scalar]):
             x = x.prior + dt  # noqa: F821 - the refused spelling itself
 
 
 def test_an_old_style_subscript_store_refuses_with_the_rewrite():
-    with pytest.raises(HawkError, match=r"`x\[\.\.\.\] = …` is no longer a HAWK form"):
+    with pytest.raises(HawkError, match=r"`x\[\.\.\.\] = …` is no longer a hawk form"):
         @kernel(steps=1)
         def bad(dt: Param, x: Mutable[Scalar]):
             x[...] = x + dt
 
 
 def test_an_old_style_terminated_store_refuses_with_the_rewrite():
-    with pytest.raises(HawkError, match=r"`terminated\[\.\.\.\] = …` is no longer a HAWK form"):
+    with pytest.raises(HawkError, match=r"`terminated\[\.\.\.\] = …` is no longer a hawk form"):
         @kernel(steps=1)
         def bad(t: Scalar, terminated: Terminated):
             terminated[...] = t > 1.0
@@ -185,7 +185,7 @@ def test_a_write_only_wideout_plane_traces_inside_an_if():
         else:
             y = 2.0
 
-    assert wo_if.walk.prior_reads == frozenset()
+    assert _ir.prior_reads(wo_if.walk) == ()
 
 
 def test_a_write_only_wideout_plane_assigned_only_inside_a_for_is_refused():
@@ -201,11 +201,30 @@ def test_a_write_only_wideout_plane_assigned_only_inside_a_for_is_refused():
 def test_a_wideout_plane_stored_only_by_key_traces():
     """``hawk.scatter(y)[k] = v`` passes ``y`` to the store as a marker, not as a
     read: a WideOut stored only by key mints no seed."""
-    import hawk
     from hawk import Index
 
     @kernel(steps=1)
     def wo_key(x: Scalar, k: Index, y: WideOut[Scalar]):
         hawk.scatter(y)[k] = 2.0 * x
 
-    assert wo_key.walk.prior_reads == frozenset()
+    assert _ir.prior_reads(wo_key.walk) == ()
+
+
+def test_outputs_declared_against_their_statement_order_hold_the_values_python_gives(tmp_path):
+    """Each plane commits once, from its last assignment, and a read after an assignment is the assigned value: the order in which
+    the outputs are declared never decides a value. The reference is the same statements in NumPy."""
+    import numpy as np
+
+
+    @kernel
+    def crossed(x: Scalar, b: Mutable[Scalar], a: Mutable[Scalar]):
+        a = x
+        a = a + 1.0
+        b = a * 2.0
+
+    x = np.arange(1.0, 6.0)
+    a, b = np.zeros(5), np.zeros(5)
+    bundle = hawk.build([crossed], tmp_path / "bundle", targets=("host",), cache_dir=tmp_path / "cache")
+    hawk.run(hawk.load(bundle.directory, crossed.name), x=x, a=a, b=b)
+    np.testing.assert_array_equal(a, x + 1.0)
+    np.testing.assert_array_equal(b, (x + 1.0) * 2.0)

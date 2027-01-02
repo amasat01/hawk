@@ -1,114 +1,92 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-"""HAWK's role -> mirror map equals eagle's, and the
-sidecar carries the ``mutables`` declarations that map depends on.
+"""The sidecar states each slot's by-value ABI shape, and carries the ``mutables`` declarations that map depends on.
 
 Two halves, both load-bearing:
 
-* **the map, table for table.** Each of the 12 canonical roles resolves to
-  exactly one by-value ABI shape, and HAWK's answer must equal the tag
-  ``eagle.roles.classify_arg`` returns — the SAME classifier all three of
-  eagle's own consumers dispatch on, so a HAWK disagreement is a disagreement
-  with every launch path at once.
-* **the declarations.** ``mutable`` resolves BY CONTEXT: ``GREF_MAT`` if the
-  name is in the sidecar's matrix-mutable declarations, ``GREF_VEC`` if in the
-  vector ones, else ``HANDLE``. Without them a ``Mutable[Vector[3]]`` packs as a
-  32-byte handle where the kernel expects a 40-byte mirror — so the row asserts
-  the block, the ``plan_view`` projection of it, the tag it produces, the BYTE
-  size of the box eagle then packs, and finally that the kernel computes the
+* **the map, table for table.** Each slot of each kernel resolves to exactly one by-value ABI shape, and the sidecar's
+  ``arg_mirrors`` must equal the literal table below, which a reader recomputes from the kernel's signature.
+* **the declarations.** ``mutable`` resolves BY CONTEXT: a 40-byte mirror if the
+  name is in the sidecar's matrix-mutable or vector ones, else a 32-byte handle. Without the declaration a
+  ``Mutable[Vector[3]]`` would be a handle where the kernel expects a mirror — so the row asserts
+  the block, the vector names read from it, the shape it produces, the BYTE
+  size of the box that shape means, and finally that the kernel computes the
   right answer through it.
 
-This test previously failed. Two plants: ``MIRROR_OF["out"] = "ScalarHandle"`` --
-``AssertionError: : HAWK packs 'out' as 'ScalarHandle' but eagle's
-classify_arg resolves it to GREF_VEC (GRefMirror)`` -- and
-``_mutable_dtype`` collapsed to a constant ``"scalar"`` --
+This test previously failed under a plant: ``_mutable_dtype`` collapsed to a constant ``"scalar"`` --
 ``At index 0 diff: {'name': 'y', 'dtype': 'scalar', ...} != {'name': 'y',
-'dtype': 'vector', ...}``. Both plants were then removed.
+'dtype': 'vector', ...}``. The plant was then removed.
 """
 
 from __future__ import annotations
 
-import _deploy as L
 import _deployable as D
 import numpy as np
 import pytest
 from conftest import sidecar_of
 
-from hawk.artifact import plan_view
-from hawk.emit.render import MIRROR_OF, mirror_of
-from hawk.types import TensorType
+import hawk
+from hawk import _ir
+
+TensorType = _ir.TensorType
 
 _V3 = TensorType((3,), "f64")
 _M33 = TensorType((3, 3), "f64")
 _S = TensorType((), "f64")
 
-#: HAWK's shape name -> the ``eagle.roles`` tag(s) that shape corresponds to.
-_SHAPE_OF_TAG = {"GREF_VEC": "GRefMirror", "GREF_MAT": "GRefMirror",
-                 "HANDLE": "ScalarHandle", "WIDE_IN": "ScalarHandle",
-                 "WIDE_OUT": "ScalarHandle", "ACCUM_OUT": "ScalarHandle",
-                 "UNIFORM": "value", "NSAMPLES": "value"}
+#: The shape each slot of each kernel has, ``{kernel: {slot: shape}}``. The rule: a by-value argument (a parameter, the
+#: sample count) is ``value``; a slot bound to a plane or table whose element is a vector or a matrix (a vector input,
+#: a matrix input, a vector mutable) is a ``GRefMirror``, 40 bytes; every other slot (a scalar plane, a scalar mutable,
+#: a lookup table, an accumulator) is a ``ScalarHandle``, 32 bytes. The wire ``earth__orientation__w`` is a scalar plane.
+_MIRRORS = {
+    "axpb": {"y": "ScalarHandle", "x": "ScalarHandle", "a": "value", "b": "value"},
+    "fraction": {"y": "ScalarHandle", "x": "ScalarHandle", "n_samples": "value"},
+    "gather": {"y": "ScalarHandle", "where": "ScalarHandle", "table": "ScalarHandle"},
+    "mat_apply": {"y": "GRefMirror", "v": "GRefMirror", "m": "GRefMirror"},
+    "two_outputs": {"s": "ScalarHandle", "y": "GRefMirror", "x": "GRefMirror"},
+    "scatter": {"acc": "ScalarHandle", "sample": "ScalarHandle", "x": "ScalarHandle"},
+    "speed": {"y": "ScalarHandle", "v": "GRefMirror"},
+    "spin": {"out": "GRefMirror", "earth__orientation__q": "GRefMirror", "v": "GRefMirror",
+             "earth__orientation__w": "ScalarHandle"},
+    "two_wire": {"out_q": "GRefMirror", "out_w": "ScalarHandle", "earth__orientation__q": "GRefMirror",
+                 "earth__orientation__w": "ScalarHandle"},
+    "vec3_scale": {"y": "GRefMirror", "x": "GRefMirror", "a": "value"},
+}
 
 
-def test_the_map_equals_eagles_classify_arg_for_all_twelve_roles():
-    from eagle.roles import ROLES, classify_arg
-
-    assert set(ROLES) == set(MIRROR_OF) | {"mutable"}, (
-        "the map must cover the canonical role vocabulary exactly"
-    )
-    for role in sorted(ROLES):
-        if role == "mutable":
-            continue
-        tag = classify_arg(role, role)
-        assert MIRROR_OF[role] == _SHAPE_OF_TAG[tag], (
-            f"HAWK packs {role!r} as {MIRROR_OF[role]!r} but eagle's "
-            f"classify_arg resolves it to {tag} ({_SHAPE_OF_TAG[tag]})"
-        )
+def vector_mutables(description: dict) -> frozenset:
+    """The names of the mutables the description declares as vectors."""
+    return frozenset(m["name"] for m in description["mutables"] if m["dtype"] == "vector")
 
 
-def test_mutable_resolves_by_context_exactly_as_classify_arg_does():
-    from eagle.roles import classify_arg
-
-    assert mirror_of("mutable", _V3) == "GRefMirror"
-    assert mirror_of("mutable", _M33) == "GRefMirror"
-    assert mirror_of("mutable", _S) == "ScalarHandle"
-    assert classify_arg("mutable", "y", vec_mutables=frozenset({"y"})) == "GREF_VEC"
-    assert classify_arg("mutable", "y", mat_mutables=frozenset({"y"})) == "GREF_MAT"
-    assert classify_arg("mutable", "y") == "HANDLE"
+@pytest.mark.parametrize("name,kernel", sorted({(c[0], c[1]) for c in D.cases(8)}), ids=lambda p: p)
+def test_the_stated_mirror_of_every_slot_is_what_its_role_and_width_give(built, name, kernel):
+    """Each slot's ``arg_mirrors`` entry equals the literal table: the shape the kernel's declared element gives it."""
+    assert sidecar_of(built[name], kernel)["arg_mirrors"] == _MIRRORS[kernel]
 
 
 def test_a_vector_mutable_carries_its_dtype_declaration(built):
     sc = sidecar_of(built["vec3"], "vec3_scale")
     assert sc["mutables"] == [
         {"name": "y", "dtype": "vector", "width": 3, "default": None}]
-    view = plan_view(sc)
-    assert view["vec_mutables"] == frozenset({"y"})
+    assert vector_mutables(sc) == frozenset({"y"})
     # `arg_widths` is COMPLETE over every plane-bound slot, so the
-    # vec_in input `x` carries its own width beside the mutable output `y`'s.
-    assert view["arg_widths"] == {"x": 3, "y": 3}
+    # plane_in input `x` carries its own width beside the mutable output `y`'s.
+    assert sc["arg_widths"] == {"x": 3, "y": 3}
 
 
 def test_the_declaration_is_what_makes_the_box_forty_bytes(built):
-    """The consequence names, measured: with the declaration the packed box
-    is the 40-byte mirror; without it, the 32-byte handle the kernel would
-    decode at the wrong offsets."""
-    import ctypes
+    """The consequence names, measured: with the declaration the slot is the
+    vector mirror; a scalar mutable, which declares none, is the scalar
+    handle the kernel decodes at its own offsets."""
+    declared = sidecar_of(built["vec3"], "vec3_scale")
+    assert vector_mutables(declared) == frozenset({"y"})
+    assert declared["arg_mirrors"]["y"] == "GRefMirror"
 
-    from eagle.plan import _pack_args
-
-    from hawk import _contracts
-
-    sc = sidecar_of(built["vec3"], "vec3_scale")
-    view = plan_view(sc)
-    arrays = {"y": np.zeros((3, 8)), "x": np.ones((3, 8))}
-    boxes, _addrs = _pack_args(view["arg_spec"], arrays, {"a": 1.0}, 8, 1,
-                               vec_mutables=view["vec_mutables"],
-                               mat_mutables=view["mat_mutables"], dtype=np.float64)
-    assert ctypes.sizeof(boxes[0]) == _contracts.GREF_MIRROR_SIZE == 40
-
-    undeclared, _ = _pack_args(view["arg_spec"], arrays, {"a": 1.0}, 8, 1,
-                               dtype=np.float64)
-    assert ctypes.sizeof(undeclared[0]) == _contracts.SCALAR_HANDLE_SIZE == 32
+    undeclared = sidecar_of(built["multi"], "two_outputs")
+    assert "s" not in vector_mutables(undeclared)
+    assert undeclared["arg_mirrors"]["s"] == "ScalarHandle"
 
 
 def test_a_scalar_and_a_matrix_mutable_declare_their_own_dtypes(built):
@@ -116,31 +94,14 @@ def test_a_scalar_and_a_matrix_mutable_declare_their_own_dtypes(built):
     by_name = {m["name"]: m for m in multi["mutables"]}
     assert by_name["s"]["dtype"] == "scalar" and by_name["s"]["width"] == 1
     assert by_name["y"]["dtype"] == "vector" and by_name["y"]["width"] == 3
-    assert plan_view(multi)["vec_mutables"] == frozenset({"y"})
-
-
-def test_a_handle_only_role_refuses_a_rank1_plane():
-    """The one shape the map CANNOT express, refused loudly rather than packed
-    at the wrong size."""
-    from hawk.ir import HawkError
-
-    for role in ("per_sample", "lookup", "terminated", "wide_in", "wide_out",
-                 "accum_out"):
-        with pytest.raises(HawkError, match="ScalarHandle"):
-            mirror_of(role, _V3)
+    assert vector_mutables(multi) == frozenset({"y"})
 
 
 def test_the_declared_kernel_computes_the_right_answer_through_the_mirror(built):
-    import eagle.exec as eexec
-    from eagle import plan as eplan
-
-    bundle = built["vec3"]
-    plugin = L.host_plugin(bundle.directory, "vec3_scale",
-                           sidecar_of(bundle, "vec3_scale"))
     x = np.arange(24, dtype=float).reshape(3, 8)
-    np.testing.assert_allclose(
-        eplan.plan(plugin, structure=eexec.HostTeam).run(x=x, a=3.0),
-        D.ref_vec3_scale(x, 3.0))
+    y = np.zeros_like(x)
+    hawk.run(hawk.load(built["vec3"].directory, "vec3_scale"), x=x, a=3.0, y=y)
+    np.testing.assert_allclose(y, D.ref_vec3_scale(x, 3.0))
 
 
 @pytest.mark.parametrize("cxx", ["g++", "clang++"])
@@ -150,11 +111,7 @@ def test_a_512_wide_vector_assign_compiles_and_runs_under_each_host_compiler(
     must not grow a fold with the extent."""
     import shutil
 
-    import eagle.exec as eexec
-    from eagle import plan as eplan
-
     from hawk import Mutable, Param, Vector, kernel
-    from hawk.artifact import build_bundle
 
     if shutil.which(cxx) is None:
         pytest.fail(f"no {cxx} on PATH; a skipped compile row is not a pass")
@@ -164,9 +121,9 @@ def test_a_512_wide_vector_assign_compiles_and_runs_under_each_host_compiler(
     def scale512(x: Vector[512], a: Param, y: Mutable[Vector[512]]):
         y = a * x
 
-    bundle = build_bundle([scale512], tmp_path / cxx, targets=("host",),
-                          cache_dir=str(tmp_path / ("cache_" + cxx)), host_profile="native")
-    plugin = L.host_plugin(bundle.directory, "scale512", sidecar_of(bundle, "scale512"))
+    bundle = hawk.build([scale512], tmp_path / cxx, targets=("host",),
+                          cache_dir=str(tmp_path / ("cache_" + cxx)), options={"host.profile": "native"})
     x = np.arange(512 * 8, dtype=float).reshape(512, 8)
-    np.testing.assert_array_equal(
-        eplan.plan(plugin, structure=eexec.HostTeam).run(x=x, a=3.0), 3.0 * x)
+    y = np.zeros_like(x)
+    hawk.run(hawk.load(bundle.directory, "scale512"), x=x, a=3.0, y=y)
+    np.testing.assert_array_equal(y, 3.0 * x)

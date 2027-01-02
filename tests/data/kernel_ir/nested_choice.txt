@@ -1,0 +1,17 @@
+kernel pick, shapes per sample, types as traced (before a build's precision=)
+    x: array float64
+    k: Index int32
+    %2: index32 = astype(k, index32)
+    %4: bool = x > 0.0
+    %6 = x > 1.0
+    %7: float64 = exp(x)
+    %8 = dispatch(%2, [x, %7])
+    %10: bool = x < 0.5
+    %11: float64 = -x
+    %12 = x * x
+    %15: index32 = where(%10, 1, 2)
+    %17 = where(%6, 0, %15)
+    %18: float64 = dispatch(%17, [%8, %11, %12])
+    %22: index32 = where(%4, 0, 1)
+    %23: float64 = dispatch(%22, [%18, 0.0])
+    y = %23                                        # Mutable

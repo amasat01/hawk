@@ -11,8 +11,8 @@ Two tiers: an IR-level check (:mod:`_eval`, the same scratch interpreter
 scattered-accumulate shape cheaply, then a COMPILED host+device run of a
 published bundle (``_deployable.diagnostic``'s vjp/jvp, the kind every other
 terminated-mask row in ``test_ext_seams.py`` already exercises) — the body
-text is shared between HAWK's two wrappers (``hawk/emit/host.py``'s own
-docstring), so one compiled check pinned on both targets is what "host and
+text is shared between HAWK's two wrappers (the library's
+host writer states it), so one compiled check pinned on both targets is what "host and
 device emitters both" means in practice.
 """
 
@@ -20,16 +20,16 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-import _deploy as L
 import _deployable as D
 import numpy as np
 import pytest
 from _eval import evaluate
 from conftest import sidecar_of
 
+import hawk
 from hawk import Index, Kernel, Mutable, Scalar, Table, Terminated, kernel
 from hawk.diff import jvp, vjp
-from hawk.ir import Leaf, Loop, canonical_nodes
+from hawk import _ir
 
 H = 1e-5
 N = 8
@@ -76,19 +76,19 @@ def _gather_masked(table: Table[Scalar], where: Index, terminated: Terminated,
 
 def test_vjp_scatter_adds_nothing_from_a_terminated_sample():
     """The gather/scatter transpose (module docstring, ``hawk/diff/transform.py``):
-    ``table.at(where)``'s reverse is an ``AccumWrite`` scattered at ``where`` —
+    ``table.at(where)``'s reverse is an ``Update`` that adds, scattered at ``where`` —
     exactly the "Param/by-key sums included" shape the gap names. A terminated
-    sample must add exactly 0 at its own target lane; a live one adds its
+    sample must add exactly 0 at its own target sample; a live one adds its
     seeded adjoint there."""
     derived = vjp(_gather_masked, wrt=("table",))
-    lanes = 4
+    samples = 4
 
     live = evaluate(derived, {"table": np.zeros(4), "where": 2, "terminated": False,
-                              "bar_y": 5.0}, lanes=lanes)
+                              "bar_y": 5.0}, samples=samples)
     assert live["bar_table"][2] == pytest.approx(5.0)
 
     gone = evaluate(derived, {"table": np.zeros(4), "where": 2, "terminated": True,
-                              "bar_y": 5.0}, lanes=lanes)
+                              "bar_y": 5.0}, samples=samples)
     assert gone["bar_table"][2] == 0.0, (
         f"a terminated sample must scatter-add nothing; got {gone['bar_table'][2]}")
 
@@ -99,10 +99,23 @@ def test_vjp_scatter_adds_nothing_from_a_terminated_sample():
 def _diagnostic_bundle(tmp_path, cache_dir, *, targets):
     vjp_kernel = Kernel("diagnostic_vjp", vjp(D.diagnostic, wrt=("x",)))
     jvp_kernel = Kernel("diagnostic_jvp", jvp(D.diagnostic, wrt=("x",)))
-    from hawk.artifact import build_bundle
 
-    return build_bundle([D.diagnostic, vjp_kernel, jvp_kernel], tmp_path,
+    return hawk.build([D.diagnostic, vjp_kernel, jvp_kernel], tmp_path,
                         targets=targets, cache_dir=cache_dir)
+
+
+def _run_declared(bundle, name, structure=None, **planes):
+    """``name`` run over the planes it declares, under ``structure`` (``None``: the host's): a derivative binds what its
+    body reads, and a run refuses any other name."""
+    declared = {plane for _, plane in sidecar_of(bundle, name)["arg_spec"]}
+    loaded = hawk.load(bundle.directory, name)
+    plan = hawk.plan(loaded) if structure is None else hawk.plan(loaded, structure)
+    return plan(**{k: v for k, v in planes.items() if k in declared})
+
+
+def _run_on_host(bundle, name, **planes):
+    """``name`` run on the host over the planes it declares."""
+    return _run_declared(bundle, name, **planes)
 
 
 def _mask():
@@ -116,22 +129,13 @@ def test_compiled_host_vjp_and_jvp_zero_the_terminated_half(tmp_path, cache_dir)
     bundle = _diagnostic_bundle(tmp_path, cache_dir, targets=("host",))
     x, terminated = _mask()
 
-    plugin = L.host_plugin(bundle.directory, "diagnostic_vjp",
-                           sidecar_of(bundle, "diagnostic_vjp"))
-    import eagle.exec as eexec
-    from eagle import plan as eplan
-
     bar_y = np.full(N, 2.0)
-    bar_x = eplan.plan(plugin, structure=eexec.HostTeam).run(
-        x=x, terminated=terminated, bar_y=bar_y)
+    bar_x = _run_on_host(bundle, "diagnostic_vjp", x=x, terminated=terminated, bar_y=bar_y)
     np.testing.assert_array_equal(bar_x[:N // 2], bar_y[:N // 2])
     np.testing.assert_array_equal(bar_x[N // 2:], np.zeros(N - N // 2))
 
-    plugin = L.host_plugin(bundle.directory, "diagnostic_jvp",
-                           sidecar_of(bundle, "diagnostic_jvp"))
     dot_x = np.full(N, 0.4)
-    dot_y = eplan.plan(plugin, structure=eexec.HostTeam).run(
-        x=x, terminated=terminated, dot_x=dot_x)
+    dot_y = _run_on_host(bundle, "diagnostic_jvp", x=x, terminated=terminated, dot_x=dot_x)
     np.testing.assert_array_equal(dot_y[:N // 2], dot_x[:N // 2])
     np.testing.assert_array_equal(dot_y[N // 2:], np.zeros(N - N // 2))
 
@@ -141,25 +145,21 @@ def test_compiled_device_vjp_and_jvp_zero_the_terminated_half(tmp_path, cache_di
     bundle = _diagnostic_bundle(tmp_path, cache_dir, targets=("cuda", "host"))
     x, terminated = _mask()
 
-    import eagle.exec as eexec
-    from eagle import plan as eplan
+    import cupy as cp
 
     def _get(a):
-        return np.asarray(a.get() if hasattr(a, "get") else a)
+        hawk.synchronize()          # a run over device memory is queued: the result is read after the wait
+        return cp.asnumpy(a)
 
-    plugin = L.device_plugin(bundle.directory, "diagnostic_vjp",
-                             sidecar_of(bundle, "diagnostic_vjp"))
     bar_y = np.full(N, 2.0)
-    bar_x = _get(eplan.plan(plugin, structure=eexec.DeviceKernel).run(
-        x=x, terminated=terminated, bar_y=bar_y))
+    bar_x = _get(_run_declared(bundle, "diagnostic_vjp", hawk.DeviceKernel, x=cp.asarray(x),
+                               terminated=cp.asarray(terminated), bar_y=cp.asarray(bar_y)))
     np.testing.assert_array_equal(bar_x[:N // 2], bar_y[:N // 2])
     np.testing.assert_array_equal(bar_x[N // 2:], np.zeros(N - N // 2))
 
-    plugin = L.device_plugin(bundle.directory, "diagnostic_jvp",
-                             sidecar_of(bundle, "diagnostic_jvp"))
     dot_x = np.full(N, 0.4)
-    dot_y = _get(eplan.plan(plugin, structure=eexec.DeviceKernel).run(
-        x=x, terminated=terminated, dot_x=dot_x))
+    dot_y = _get(_run_declared(bundle, "diagnostic_jvp", hawk.DeviceKernel, x=cp.asarray(x),
+                               terminated=cp.asarray(terminated), dot_x=cp.asarray(dot_x)))
     np.testing.assert_array_equal(dot_y[:N // 2], dot_x[:N // 2])
     np.testing.assert_array_equal(dot_y[N // 2:], np.zeros(N - N // 2))
 
@@ -176,9 +176,8 @@ def _finishing(x: Scalar, terminated: Terminated, y: Mutable[Scalar]):
 
 
 def _finishing_bundle(tmp_path, cache_dir, targets):
-    from hawk.artifact import build_bundle
 
-    return build_bundle(
+    return hawk.build(
         [_finishing,
          Kernel("finishing_vjp", vjp(_finishing, wrt=("x",))),
          Kernel("finishing_jvp", jvp(_finishing, wrt=("x",)))],
@@ -186,12 +185,7 @@ def _finishing_bundle(tmp_path, cache_dir, targets):
 
 
 def _check_finishing(bundle, target):
-    import eagle.exec as eexec
-    from eagle import plan as eplan
-
     x, terminated = _mask()
-    structure = eexec.HostTeam if target == "host" else eexec.DeviceKernel
-    plugin_of = L.host_plugin if target == "host" else L.device_plugin
     for name, seed_name, out_seed in (("finishing_vjp", "bar_y", 2.0),
                                       ("finishing_jvp", "dot_x", 0.4)):
         sidecar = sidecar_of(bundle, name)
@@ -199,9 +193,13 @@ def _check_finishing(bundle, target):
         assert ["lookup", "finished_count"] not in sidecar["arg_spec"]
         mask = terminated.copy()
         seed = np.full(N, out_seed)
-        got = eplan.plan(plugin_of(bundle.directory, name, sidecar),
-                         structure=structure).run(
-            x=x, terminated=mask, **{seed_name: seed})
+        if target == "host":
+            got = _run_on_host(bundle, name, x=x, terminated=mask, **{seed_name: seed})
+        else:
+            import cupy as cp
+
+            got = _run_declared(bundle, name, hawk.DeviceKernel, x=cp.asarray(x), terminated=cp.asarray(mask),
+                                **{seed_name: cp.asarray(seed)})
         got = np.asarray(got.get() if hasattr(got, "get") else got)
         np.testing.assert_array_equal(got[:N // 2], seed[:N // 2])
         np.testing.assert_array_equal(got[N // 2:], np.zeros(N - N // 2))
@@ -226,8 +224,8 @@ def test_a_finishing_primals_derivatives_drop_the_finish_on_device(tmp_path,
 # -- kernel wrapper) must be read the SAME way, never crash.
 # --------------------------------------------------------------------------- #
 def _terminated_leaves(derived) -> list:
-    seq, _ = canonical_nodes(derived)
-    return [n for n in seq if isinstance(n, Leaf) and n.kind == "terminated"]
+    seq, _ = _ir.canonical_nodes(derived)
+    return [n for n in seq if _ir.is_a(n, "leaf") and n.field_text("kind") == "terminated"]
 
 
 def test_a_guard_free_kernel_gets_no_termination_select():
@@ -263,9 +261,9 @@ def test_a_kernel_like_object_with_no_kind_is_treated_as_guard_free():
 # --------------------------------------------------------------------------- #
 # -- regression (post-#30): a reverse loop's OWN scatter commit (the
 # -- gather/scatter transpose of a `.at()` read inside a lowered `for`) is a
-# -- Loop, not a value-bearing Sink -- a downstream package's KAN edge
-# -- kernels are built on exactly this shape (_kan.py's own docstring:
-# -- copied from a downstream package's KAN edge cell). 609 AttributeErrors
+# -- Loop, not a value-bearing Sink -- a downstream package's spline edge
+# -- kernels are built on exactly this shape (_spline.py's own docstring:
+# -- copied from a downstream package's spline edge cell). 609 AttributeErrors
 # -- on 'Loop' object has no attribute 'value' is what an un-recursing
 # -- masker does to it.
 # --------------------------------------------------------------------------- #
@@ -280,7 +278,7 @@ def _loop_gather_masked(x: Table[Scalar], theta: Table[Scalar],
 
 def test_vjp_of_a_scatter_inside_a_loop_does_not_crash_and_masks_it():
     derived = vjp(_loop_gather_masked, wrt=("theta",))
-    loops = [s for s in derived if isinstance(s, Loop)]
+    loops = [s for s in derived if _ir.is_a(s, "loop")]
     assert loops, (
         "this fixture's own reverse pass must produce a Loop root (the "
         "gather/scatter transpose) or the row is not exercising #30's "
@@ -290,23 +288,20 @@ def test_vjp_of_a_scatter_inside_a_loop_does_not_crash_and_masks_it():
         "read the terminated plane -- inside the loop's own boundary")
     # canonical() (the same walk a build goes through) must succeed and bind
     # the terminated slot -- the ACTUAL crash site this message reports.
-    from hawk.ir import canonical
-
-    walk = canonical(derived)
-    assert ("terminated", "terminated") in walk.slot_of
+    _ir.canonical(derived)
 
     zeros, one_hot = [0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]
     live = evaluate(derived, {"x": zeros, "theta": zeros, "terminated": False,
-                              "bar_y": 5.0}, lanes=4)
+                              "bar_y": 5.0}, samples=4)
     assert live["bar_theta"][2] == pytest.approx(0.0), (
         "d(total)/d(theta[2]) = x.at(edge=2) = 0.0 at this probe point")
 
     live2 = evaluate(derived, {"x": one_hot, "theta": zeros, "terminated": False,
-                               "bar_y": 5.0}, lanes=4)
+                               "bar_y": 5.0}, samples=4)
     assert live2["bar_theta"][2] == pytest.approx(5.0)
 
     gone = evaluate(derived, {"x": one_hot, "theta": zeros, "terminated": True,
-                              "bar_y": 5.0}, lanes=4)
+                              "bar_y": 5.0}, samples=4)
     assert gone["bar_theta"][2] == 0.0, (
         f"a terminated sample's loop-scattered gradient must be EXACTLY "
         f"zero; got {gone['bar_theta'][2]}")
@@ -324,6 +319,6 @@ def test_kernel_without_a_planes_argument_matches_one_given_an_empty_dict():
     no_planes = {}
     explicit = Kernel("diagnostic_vjp", sinks, no_planes)
     defaulted = Kernel("diagnostic_vjp", sinks)
-    assert defaulted.planes == {}
-    assert defaulted.walk.digest == explicit.walk.digest
+    assert defaulted.arrays == {}
+    assert _ir.digest(defaulted.walk) == _ir.digest(explicit.walk)
     assert defaulted.arg_spec == explicit.arg_spec

@@ -29,17 +29,16 @@ Rows:
 
 from __future__ import annotations
 
-import _deploy as L
 import numpy as np
 import pytest
+from _planted import build_planted
 from conftest import sidecar_of
 
+import hawk
 from hawk import Mutable, Param, Scalar, Terminated, kernel
-from hawk.artifact import build_bundle
-from hawk.artifact.sidecar import sidecar_meta
-from hawk.diff import jvp, vjp
-from hawk.emit import render_body
-from hawk.ir import HawkError, canonical
+from _unit_sidecar import finish_mask, sidecar_of_kernel
+from hawk.errors import HawkError
+from hawk import _ir
 
 N = 40
 DT = 0.125
@@ -90,15 +89,15 @@ def smooth_finish(x: Scalar, terminated: Terminated, y: Mutable[Scalar]):
 # -- the IR and the sidecar.
 # --------------------------------------------------------------------------- #
 def test_the_walk_records_the_finish_and_binds_the_counter():
-    assert osc_finish.walk.finish == ("terminated", 1)
+    assert (finish_mask(osc_finish), osc_finish.steps) == ("terminated", 1)
     assert ("lookup", "finished_count") in osc_finish.arg_spec
-    assert osc_finish.walk.slot_types[("lookup", "finished_count")].dtype == "uint32"
-    assert stop_only.walk.finish == ("terminated", 1)
+    assert _ir.slot_type(osc_finish.walk, "lookup", "finished_count").dtype == "uint32"
+    assert (finish_mask(stop_only), stop_only.steps) == ("terminated", 1)
 
 
 def test_a_finishing_kernels_sidecar_declares_the_finish():
-    meta = sidecar_meta("osc_finish", osc_finish.walk, fmt="ptx",
-                        scalar_type="float64")
+    meta = sidecar_of_kernel(osc_finish, steps=osc_finish.steps, fmt="ptx",
+                        precision="float64")
     assert meta["finish"] == {"mask": "terminated", "counter": "finished_count",
                               "steps": 1}
     assert meta["terminated_readonly"] is False
@@ -107,22 +106,10 @@ def test_a_finishing_kernels_sidecar_declares_the_finish():
     assert keys.index("finish") == keys.index("terminated_readonly") + 1
 
 
-@pytest.mark.parametrize("transform", [vjp, jvp], ids=["vjp", "jvp"])
-def test_a_derived_kernel_drops_the_finish(transform):
-    sinks = transform(smooth_finish, wrt=("x",))
-    assert not any(getattr(s, "kind", None) == "finish" for s in sinks)
-    walk = canonical(sinks)
-    assert walk.finish is None
-    assert ("lookup", "finished_count") not in walk.arg_spec
-    meta = sidecar_meta("d", walk, fmt="ptx", scalar_type="float64")
-    assert "finish" not in meta and meta["terminated_readonly"] is True
-    assert "finish_count" not in render_body(sinks, walk).text
-
-
 def test_a_non_finishing_kernel_keeps_its_readonly_sidecar():
     import _deployable as D
 
-    plain = sidecar_meta("d", D.diagnostic.walk, fmt="ptx", scalar_type="float64")
+    plain = sidecar_of_kernel(D.diagnostic, fmt="ptx", precision="float64")
     assert "finish" not in plain and plain["terminated_readonly"] is True
     assert ["lookup", "finished_count"] not in plain["arg_spec"]
 
@@ -192,19 +179,6 @@ def test_a_finish_inside_a_for_refuses():
 # --------------------------------------------------------------------------- #
 # -- structure.
 # --------------------------------------------------------------------------- #
-def test_the_epilogue_is_the_last_text_of_the_guarded_scope():
-    lines = render_body(osc_finish.sinks, osc_finish.walk).text.splitlines()
-    assert lines[0].strip() == "if (!trm_terminated[i].eval()) {"
-    assert lines[-1].strip() == "}"
-    assert lines[-2].strip() == EPILOGUE
-    commits = [k for k, line in enumerate(lines) if "] = " in line
-               and "trm_terminated_w" not in line]
-    assert commits and max(commits) < len(lines) - 2
-
-
-def test_a_one_sided_finish_folds_to_a_select():
-    text = render_body(branch_finish.sinks, branch_finish.walk).text
-    assert "? " in text and ": false)" in text, text
 
 
 # --------------------------------------------------------------------------- #
@@ -213,7 +187,7 @@ def test_a_one_sided_finish_folds_to_a_select():
 @pytest.fixture(scope="module")
 def bundles(tmp_path_factory, cache_dir):
     root = tmp_path_factory.mktemp("finish")
-    return build_bundle([osc_finish, stop_only], root / "finish",
+    return hawk.build([osc_finish, stop_only], root / "finish",
                         targets=("cuda", "host"), cache_dir=cache_dir)
 
 
@@ -241,17 +215,13 @@ def _reference(t_final, x, v, mask):
 
 
 def _runner(bundle, name, target):
-    import eagle.exec as eexec
-    from eagle import plan as eplan
-
-    sidecar = sidecar_of(bundle, name)
+    """``(plan, array module)`` of ``name``: hawk's plan under the host structure on the host, under the device structure on the
+    device."""
     if target == "host":
-        plugin = L.host_plugin(bundle.directory, name, sidecar)
-        return eplan.plan(plugin, structure=eexec.HostTeam), np
+        return hawk.plan(hawk.load(bundle.directory, name)), np
     import cupy as cp
 
-    plugin = L.device_plugin(bundle.directory, name, sidecar)
-    return eplan.plan(plugin, structure=eexec.DeviceKernel), cp
+    return hawk.plan(hawk.load(bundle.directory, name), hawk.DeviceKernel), cp
 
 
 def _step_until_done(bundle, target, preset=None):
@@ -328,27 +298,21 @@ def test_a_stop_only_kernel_finishes_and_counts(bundles, target):
 # --------------------------------------------------------------------------- #
 # -- non-vacuity: drop the count, the counter row goes red.
 # --------------------------------------------------------------------------- #
-@pytest.mark.parametrize("target", ["host", pytest.param("cuda", marks=pytest.mark.gpu)])
-def test_dropping_the_count_from_the_epilogue_is_caught(tmp_path, cache_dir,
-                                                        monkeypatch, target):
-    from hawk.emit import render as aether
 
-    original = aether._Renderer._emit
 
-    def no_count(self, line):
-        original(self, line.replace(" hawk_abi::finish_count(lut_finished_count);",
-                                    ""))
-    monkeypatch.setattr(aether._Renderer, "_emit", no_count)
-    stripped = build_bundle([osc_finish], tmp_path / "stripped",
-                            targets=("cuda", "host"), cache_dir=cache_dir)
-    monkeypatch.undo()
-    text = (tmp_path / "stripped" / "osc_finish.cpp").read_text() \
-        if (tmp_path / "stripped" / "osc_finish.cpp").exists() else None
-    if text is not None:
-        assert "finish_count(lut_finished_count)" not in text
-    got, counted, launches, _ = _step_until_done(stripped, target)
+def test_dropping_the_count_from_the_epilogue_is_caught(tmp_path, cache_dir, monkeypatch):
+    """The finish epilogue of the unit, written without its count, leaves the counter at zero while the mask still sets:
+    the counter row above is what would catch a guard that never fires."""
+    counted = "hawk_abi::finish_count(lut_finished_count);"
+
+    def uncounted(text):
+        assert text.count(counted) == 1, "the unit text does not count a finished sample as expected"
+        return text.replace(counted, "")
+
+    stripped = build_planted(monkeypatch, [osc_finish], tmp_path / "stripped", uncounted, cache_dir=cache_dir)
+    got, counted_samples, launches, _ = _step_until_done(stripped, "host")
     assert got["terminated"].all(), "the mask still sets"
-    assert counted == 0 and launches == MAX_LAUNCHES, (
+    assert counted_samples == 0 and launches == MAX_LAUNCHES, (
         "with no count the guard never fires: the loop runs to its cap")
 
 
@@ -359,10 +323,12 @@ def test_an_active_set_build_of_a_finishing_kernel_keeps_the_finish(tmp_path,
     from hawk.ext import Guard, Kind
 
     active = Kind("finish_active", guard=Guard(active_set=True))
-    bundle = build_bundle([osc_finish], tmp_path / "active", kind=active,
+    bundle = hawk.build([osc_finish], tmp_path / "active", kind=active,
                           targets=("cuda", "host"), cache_dir=cache_dir)
     side = sidecar_of(bundle, "osc_finish")
     assert side["finish"] == {"mask": "terminated", "counter": "finished_count",
                               "steps": 1}
     for name in ("finished_count", "active_map", "active_count"):
         assert ["lookup", name] in side["arg_spec"]
+
+

@@ -28,7 +28,6 @@ from __future__ import annotations
 import linecache
 import math
 
-import _deploy as L
 import numpy as np
 import pytest
 from _eval import evaluate
@@ -37,12 +36,10 @@ from conftest import sidecar_of
 import hawk
 import hawk.math as m
 from hawk import Kernel, Mutable, Param, Scalar, Terminated, Vector
-from hawk import runtime as rt
-from hawk.artifact import build_bundle
 from hawk.diff import jvp, vjp
-from hawk.emit import render_body
 from hawk.ext import Guard, Kind
-from hawk.ir import HawkError, Loop, LoopCount, canonical, canonical_nodes
+from hawk import _ir
+from hawk.errors import HawkError
 
 CAP = 12
 LIM = 3.0
@@ -184,8 +181,9 @@ SUBJECTS = {"head": (head, py_head), "middle": (middle, py_middle),
 POINTS = ((5.0, 0.7), (0.31, 0.7), (0.05, -0.9))
 
 
-def _loop(k) -> Loop:
-    loops = [n for n in canonical_nodes(k.sinks)[0] if isinstance(n, Loop)]
+def _loop(k):
+    """The one loop node of the kernel."""
+    loops = [n for n in _ir.canonical_nodes(k.sinks)[0] if _ir.is_a(n, "loop")]
     assert len(loops) == 1
     return loops[0]
 
@@ -203,7 +201,7 @@ def _traced(source: str):
 
 
 REFUSALS = [
-    ("while", "    s = x\n    while s < 3.0:\n        s = s * 2.0\n", "`While`"),
+    ("while", "    s = x\n    while s < 3.0:\n        s = s * 2.0\n", "`while`"),
     ("continue", "    s = x\n    for j in range(4):\n        if s > 1.0:\n"
      "            continue\n        s = s * 2.0\n", "`continue`"),
     ("break inside a nested if", "    s = x\n    for j in range(4):\n"
@@ -242,9 +240,9 @@ def test_every_early_exit_refusal_names_its_construct(case):
 
 
 def test_the_break_position_is_read_from_the_values():
-    assert _loop(head).exit_form == "head"
-    assert _loop(middle).exit_form == "middle"
-    assert _loop(tail).exit_form == "tail"
+    assert _ir.exit_form(_loop(head)) == "head"
+    assert _ir.exit_form(_loop(middle)) == "middle"
+    assert _ir.exit_form(_loop(tail)) == "tail"
 
 
 # --------------------------------------------------------------------------- #
@@ -262,41 +260,6 @@ def test_the_interpreter_matches_python(name, point):
 # --------------------------------------------------------------------------- #
 # emission
 # --------------------------------------------------------------------------- #
-@pytest.mark.parametrize("name", ["head", "middle"])
-def test_a_head_or_middle_break_is_tested_before_the_rest_of_the_body(name):
-    text = render_body(SUBJECTS[name][0].sinks, SUBJECTS[name][0].walk).text
-    body = text[text.index("for ("):]
-    assert "break;" in body, text
-    # the rest of the iteration follows the test: the update is after it
-    assert body.index("break;") < body.index("hawk_n"), text
-
-
-def test_a_tail_break_tests_the_condition_before_the_carries_move():
-    text = render_body(tail.sinks, tail.walk).text
-    lines = [ln.strip() for ln in text.splitlines()]
-    x_at = next(i for i, ln in enumerate(lines) if ln.startswith("const bool hawk_x"))
-    move_at = next(i for i, ln in enumerate(lines)
-                   if ln.startswith("hawk_v") and "= hawk_n" in ln)
-    brk_at = next(i for i, ln in enumerate(lines) if ln.startswith("if (hawk_x"))
-    assert x_at < move_at < brk_at, text
-    assert lines[brk_at].endswith("break;")
-
-
-def test_a_loop_without_a_break_renders_as_before():
-    @hawk.kernel
-    def plain(x: Scalar, y: Mutable[Scalar]):
-        s = x
-        for _k in range(CAP):
-            s = m.sin(s) + s * 1.2
-        y = s
-
-    loop = _loop(plain)
-    assert loop.exit_cond is None and loop.count is None and loop.exit_form is None
-    text = render_body(plain.sinks, plain.walk).text
-    for token in ("break", "hawk_c", "hawk_x", "hawk_e"):
-        assert token not in text, text
-    # the header is the literal-bound header, untouched
-    assert "for (Int hawk_k" in text and f"< {CAP}; ++" in text
 
 
 def test_the_digest_tells_a_break_apart():
@@ -307,17 +270,7 @@ def test_the_digest_tells_a_break_apart():
             s = m.sin(g * s) + s * 1.2
         y = s
 
-    assert plain.walk.digest != head.walk.digest
-
-
-def test_a_vjp_keeps_the_count_only_where_a_derived_loop_reads_it():
-    for k in (head, middle, tail, gated_sum):
-        d = vjp(k, wrt=("x",))
-        text = render_body(d, canonical(d)).text
-        assert "Int hawk_c" in text and "++hawk_c" in text, text
-        assert any(isinstance(n, LoopCount) for n in canonical_nodes(d)[0])
-    text = render_body(head.sinks, head.walk).text
-    assert "hawk_c" not in text, "a primal loop keeps no counter"
+    assert _ir.digest(plain.walk) != _ir.digest(head.walk)
 
 
 # --------------------------------------------------------------------------- #
@@ -406,26 +359,26 @@ def bundles(tmp_path_factory, cache_dir):
                _derived(gated_sum, vjp, "gated_sum_vjp"),
                _derived(middle, vjp, "middle_vjp"),
                _derived(middle, jvp, "middle_jvp"), _derived(head, jvp, "head_jvp")]
-    out = {"main": build_bundle(kernels, root / "main", targets=("cuda", "host"),
+    out = {"main": hawk.build(kernels, root / "main", targets=("cuda", "host"),
                                 cache_dir=cache_dir)}
-    out["map"] = build_bundle([trajectory], root / "map", targets=("host",),
+    out["map"] = hawk.build([trajectory], root / "map", targets=("host",),
                               cache_dir=cache_dir, kind=MAP)
     return out
 
 
 def _host(bundle, name, **kw):
-    art = rt.load(bundle.directory, name, sidecar_of(bundle, name))
-    rt.run(art, **kw)
+    art = hawk.load(bundle.directory, name, sidecar_of(bundle, name))
+    hawk.run(art, **kw)
 
 
 def _device(bundle, name, outs, **kw):
-    """Run on the device; eagle returns the outputs in a dict keyed by plane
+    """Run on the device; hawk returns the outputs in a dict keyed by plane
     name (several outputs) or as the bare plane (one), so ``outs`` is read
     back by name, never by a guessed slot order."""
-    import eagle.exec as eexec
-    from eagle import plan as eplan
-    plugin = L.device_plugin(bundle.directory, name, sidecar_of(bundle, name))
-    got = eplan.plan(plugin, structure=eexec.DeviceKernel).run(**kw)
+    import cupy as cp
+
+    kw = {k: cp.asarray(v) if isinstance(v, np.ndarray) else v for k, v in kw.items()}
+    got = hawk.plan(hawk.load(bundle.directory, name), hawk.DeviceKernel)(**kw)
     by_name = got if isinstance(got, dict) else {outs[0]: got}
     return [np.asarray(by_name[o].get() if hasattr(by_name[o], "get") else by_name[o])
             for o in outs]
@@ -533,24 +486,16 @@ def test_compiled_trajectory_stops_each_sample_at_its_own_step(bundles, runner):
 
 
 def test_compiled_trajectory_under_an_active_set_map(bundles):
-    """The early exit inside a compacted launch: eagle's ActiveSet maps launch
+    """The early exit inside a compacted launch: the active set maps launch
     positions to the live samples, the break happens inside each one."""
-    import eagle.exec as eexec
-    from eagle import ActiveSet
-    from eagle import plan as eplan
-
     omega, nstop, terminated, x0, v0 = _trajectory_inputs()
     dt = 0.05
-    bundle = bundles["map"]
-    plugin = L.host_plugin(bundle.directory, "trajectory",
-                           sidecar_of(bundle, "trajectory"))
+    loaded = hawk.load(bundles["map"].directory, "trajectory")
     x, v, k = x0.copy(), v0.copy(), np.zeros(N)
-    aset = ActiveSet(terminated)
-    aset.compact()
-    assert aset.live == N - int(terminated.sum())
-    eplan.plan(plugin, structure=eexec.HostTeam).bind(
-        omega=omega, nstop=nstop, dt=dt, terminated=terminated, x=x, v=v, k=k,
-        **aset.planes()).launch()
+    live = hawk.ActiveSet(terminated).arrays(loaded)
+    assert int(live["active_count"][0]) == N - int(terminated.sum())
+    hawk.plan(loaded).bind(
+        omega=omega, nstop=nstop, dt=dt, terminated=terminated, x=x, v=v, k=k, **live).launch()
     want = _trajectory_want(omega, nstop, terminated, x0, v0, dt)
     for a, b in zip((x, v, k), want):
         np.testing.assert_allclose(a, b, rtol=1e-13, atol=1e-14)

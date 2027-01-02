@@ -1,0 +1,4 @@
+kernel two, shapes per sample, types as traced (before a build's precision=); runs as stages first, second (each has its own .ir)
+    x: array float64
+    %2: float64 = 2.0 * x
+    z = %2 - x              # Mutable

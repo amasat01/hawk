@@ -1,19 +1,16 @@
 # Copyright 2026 Alessandro Masat
 # SPDX-License-Identifier: Apache-2.0
 
-"""Plain ``def`` helpers, ``@hawk.primitive`` and the complex-pair helpers.
+"""Plain ``def`` helpers and the complex-pair helpers.
 
 * **Helpers.** A user function called from a kernel with traced values gets the
   kernel body's control-flow rewrite once, is inlined, and is differentiated
   through. Library functions and calls with untraced arguments are left alone.
-* **``@hawk.primitive``.** Named after the function, bare or with rules;
-  registering the same function again is a no-op.
 * **Complex pairs.** ``cmul``, ``conj``, ``abs2`` and ``arg`` on ``Vector[2]``."""
 
 from __future__ import annotations
 
 import math
-import textwrap
 
 import numpy as np
 import pytest
@@ -22,9 +19,8 @@ from _eval import evaluate
 import hawk
 import hawk.math as m
 from hawk import HawkError
+from hawk.artifact import emit_source
 from hawk.diff import jvp, vjp
-from hawk.emit import render_body
-from hawk.ir import canonical
 
 SCALE = 3.0
 
@@ -86,10 +82,6 @@ def uses_library(x: hawk.Scalar, y: hawk.Mutable[hawk.Scalar]):
     y = library_only(x)
 
 
-def _text(kernel) -> str:
-    return render_body(kernel.sinks, canonical(kernel.sinks)).text
-
-
 def _ref_nested(x):
     acc = 0.0
     for _ in range(4):
@@ -104,7 +96,7 @@ def _value(kernel, x):
 
 
 def test_a_helper_with_if_for_and_break_is_rewritten_and_inlined():
-    text = _text(uses_nested)
+    text = emit_source(uses_nested, targets=("host",)).sources["host"].text
     assert "for (" in text and "break;" in text and "?" in text
     for x in (0.1, 0.4, 0.9, 1.7, 2.5):
         assert _value(uses_nested, x) == pytest.approx(_ref_nested(x), rel=1e-14)
@@ -157,64 +149,7 @@ def test_the_rewrite_runs_once_per_function(monkeypatch):
         @hawk.kernel
         def twice(x: hawk.Scalar, y: hawk.Mutable[hawk.Scalar]):
             y = once(x) + once(x * 2.0)
-    assert seen.count("__hawk_helper__") == 1       # the kernel is the other transform
-
-
-# --------------------------------------------------------------------------- #
-# @hawk.primitive
-# --------------------------------------------------------------------------- #
-def test_a_bare_primitive_is_named_after_its_function_and_differentiates_through_it():
-    @hawk.primitive
-    def hd_softplus(x):
-        return m.log(1.0 + m.exp(x))
-
-    assert hawk.primitive is hawk.ext.primitive
-    assert hawk.ext.primitives()["hd_softplus"] is hd_softplus
-
-    @hawk.kernel
-    def k(x: hawk.Scalar, y: hawk.Mutable[hawk.Scalar]):
-        y = hd_softplus(x)
-
-    got = evaluate(vjp(k.sinks), {"x": 0.3, "bar_y": 1.0})["bar_x"]
-    assert got == pytest.approx(1.0 / (1.0 + math.exp(-0.3)), rel=1e-12)
-
-
-def test_a_primitive_with_rules_still_takes_them_and_a_helper_inside_it_is_rewritten():
-    @hawk.primitive("hd_branchy", vjp=lambda x, bar: 7.0 * bar)
-    def branchy(x):
-        return side(x)
-
-    @hawk.kernel
-    def k(x: hawk.Scalar, y: hawk.Mutable[hawk.Scalar]):
-        y = branchy(x)
-
-    assert evaluate(k.sinks, {"x": 0.8})["y"] == pytest.approx(0.64)
-    assert evaluate(vjp(k.sinks), {"x": 0.8, "bar_y": 1.0})["bar_x"] == pytest.approx(7.0)
-
-
-def test_running_a_notebook_cell_twice_registers_once():
-    cell = textwrap.dedent('''
-        import hawk, hawk.math as m
-
-        @hawk.primitive
-        def hd_cell_square(x):
-            return x * x
-    ''')
-    first, second = {}, {}
-    exec(compile(cell, "<cell>", "exec"), first)
-    exec(compile(cell, "<cell>", "exec"), second)
-    assert second["hd_cell_square"] is first["hd_cell_square"]
-
-
-def test_a_different_function_under_a_taken_name_is_refused():
-    @hawk.primitive("hd_taken")
-    def one(x):
-        return x + 1.0
-
-    with pytest.raises(HawkError, match="already registered"):
-        @hawk.primitive("hd_taken")
-        def other(x):
-            return x + 2.0
+    assert seen.count("once") == 1       # the kernel is the other transform
 
 
 # --------------------------------------------------------------------------- #
@@ -228,7 +163,7 @@ def _pairs(dtype):
         p = m.cmul(a, b)
         c = m.conj(a)
         n2 = m.abs2(a)
-        ph = m.arg(a)
+        ph = m.angle(a)
     return k
 
 
@@ -249,7 +184,7 @@ def test_the_pair_helpers_differentiate_against_central_differences():
     @hawk.kernel
     def k(a: hawk.Vector[2], b: hawk.Vector[2], y: hawk.Mutable[hawk.Scalar]):
         z = m.cmul(a, b)
-        y = m.arg(z) + m.abs2(m.conj(z))
+        y = m.angle(z) + m.abs2(m.conj(z))
 
     rng = np.random.default_rng(9)
     a, b = rng.normal(size=2) + 1.0, rng.normal(size=2) + 1.0
@@ -275,12 +210,3 @@ def test_a_pair_helper_refuses_a_non_pair():
             y = m.cmul(a, a)
 
 
-def test_the_pair_helpers_render_in_both_precisions():
-    from hawk.emit import FLOAT32, FLOAT64, render_source
-    from hawk.targets import TARGETS
-
-    k = _pairs("both")
-    host = TARGETS["host"]
-    for mode in (FLOAT32, FLOAT64):
-        text = render_source("pairs", k.sinks, canonical(k.sinks), host, mode=mode).text
-        assert "atan2" in text

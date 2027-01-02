@@ -1,0 +1,70 @@
+# Copyright 2026 Alessandro Masat
+# SPDX-License-Identifier: Apache-2.0
+#
+# Runs the GPU benchmark cards on a free Kaggle T4, where PyTorch, JAX, CuPy and Warp are installed, in one private kernel of at most
+# 4 hours. Started by hand (workflow_dispatch), or on a pull request by adding the label `cards`: then hawk is built from the
+# pull request's branch, against the newest pre-release of the backends. The card JSON and Markdown come back as the artifact
+# `kaggle-cards`; they are reviewed before anything is committed. Sources are those of kaggle-gpu.yml.
+#
+# NOT PORTED YET: the card scripts still live in eagle (benchmarks/) and import hawk modules that no longer exist, so this workflow
+# stops by name ("card script not ported", .github/kaggle/drive.py) before it pushes anything. The cards are re-measured with the
+# ported script at the 0.8.0 release; the kernel then gains a `cards` mode and drive.py loses the refusal.
+
+name: Kaggle cards
+
+on:
+  pull_request:
+    types: [labeled]
+  workflow_dispatch:
+    inputs:
+      hawk_ref:
+        description: hawk branch or tag (the card scripts, and the build when source is prerelease); empty = the ref you run from
+        default: ""
+      aerie_ref:
+        description: source prerelease, tag of the aerie pre-release holding the backend wheels; empty = the newest pre-release
+        default: ""
+      source:
+        description: Where the packages come from
+        type: choice
+        options: [pypi, prerelease]
+        default: pypi
+      version:
+        description: Exact raptor-hawk version (source pypi, optional)
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  kaggle-cards:
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'cards'
+    runs-on: ubuntu-24.04
+    environment: kaggle
+    timeout-minutes: 270
+    env:
+      KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --quiet kaggle six  # kaggle 2.2.5 imports six without declaring it
+      - name: Run the cards kernel on Kaggle
+        env:
+          INPUT_HAWK_REF: ${{ github.head_ref || inputs.hawk_ref || github.ref_name }}
+          INPUT_AERIE_REF: ${{ inputs.aerie_ref }}
+          INPUT_SOURCE: ${{ github.event_name == 'pull_request' && 'prerelease' || inputs.source }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          args=(--cuda 12 --mode cards --run-id "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+                --hawk-ref "$INPUT_HAWK_REF" --aerie-ref "$INPUT_AERIE_REF"
+                --source "$INPUT_SOURCE" --out kaggle-out)
+          if [ -n "$INPUT_VERSION" ]; then args+=(--version "$INPUT_VERSION"); fi
+          python .github/kaggle/drive.py "${args[@]}"
+      - name: Keep the cards, kernel log and result
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: kaggle-cards
+          path: kaggle-out
+          if-no-files-found: warn

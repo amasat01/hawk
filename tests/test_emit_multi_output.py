@@ -12,14 +12,11 @@ live to its end.
 from __future__ import annotations
 
 import linecache
-import re
 
 import numpy as np
 from conftest import sidecar_of
 
-from hawk import runtime as rt
-from hawk.artifact import build_bundle
-from hawk.emit.render import render_body
+import hawk
 
 
 def _source(text: str, tag: str):
@@ -48,33 +45,13 @@ def three_outputs():
                    "    a = m.sin(x)\n    b = m.exp(a)\n    c = m.cos(b)\n", "three_outputs")
 
 
-def _body(kernel) -> str:
-    return render_body(kernel.sinks, kernel.walk).text
-
-
-def test_item_temps_linear_compile():
-    texts = {n: _body(fan_in(n)) for n in (6, 12)}
-    for n, text in texts.items():
-        held = re.findall(r"^\s*const aether::Item<Real, 8> t\d+ = ", text, re.M)
-        lazy = re.findall(r"^\s*const auto t\d+ = (?!aether::Item<)", text, re.M)   # a vec literal is a leaf already
-        assert len(held) == n - 1 and not lazy, (n, held, lazy)
-    assert len(texts[12]) <= 2.2 * len(texts[6]), {n: len(t) for n, t in texts.items()}
-
-
-def test_sink_at_producer():
-    lines = _body(three_outputs()).splitlines()
-    first = {op: next(i for i, line in enumerate(lines) if f"{op}(" in line) for op in ("sin", "exp", "cos")}
-    store = {name: next(i for i, line in enumerate(lines) if line.lstrip().startswith(f"mut_{name}[i] =")) for name in "abc"}
-    assert first["sin"] <= store["a"] < first["exp"] <= store["b"] < first["cos"] <= store["c"], lines
-
-
 def test_early_stores_keep_the_values(tmp_path, cache_dir):
     kernel = three_outputs()
-    bundle = build_bundle([kernel], tmp_path / "k", targets=("host",), cache_dir=cache_dir, host_profile="native")
-    art = rt.load(bundle.directory, kernel.name, sidecar_of(bundle, kernel.name))
+    bundle = hawk.build([kernel], tmp_path / "k", targets=("host",), cache_dir=cache_dir, options={"host.profile": "native"})
+    art = hawk.load(bundle.directory, kernel.name, sidecar_of(bundle, kernel.name))
     x = np.linspace(-2.0, 2.0, 33)
     a, b, c = (np.zeros_like(x) for _ in range(3))
-    rt.run(art, x=x, a=a, b=b, c=c)
+    hawk.run(art, x=x, a=a, b=b, c=c)
     np.testing.assert_allclose(a, np.sin(x), rtol=4e-16, atol=1e-300)
     np.testing.assert_allclose(b, np.exp(a), rtol=4e-16)
     np.testing.assert_allclose(c, np.cos(b), rtol=4e-16, atol=1e-300)
